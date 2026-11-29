@@ -13,6 +13,43 @@ export interface FoliaMosaicColumn {
   tiles: FoliaMosaicTile[];
 }
 
+export interface Folia2DCell {
+  key: string;
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  song: Song;
+  queueIndex: number;
+  badge: string;
+  isCurrent: boolean;
+}
+
+export interface Folia2DHeroRect {
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  song: Song;
+  queueIndex: number;
+  badge: string;
+}
+
+export interface Folia2DLayout {
+  cols: number;
+  rows: number;
+  cellSize: number;
+  gap: number;
+  stride: number;
+  worldWidth: number;
+  worldHeight: number;
+  hero: Folia2DHeroRect;
+  /** All deterministic 1x1 background cells (excluding the 4 cells spanned by the flush 2x2 hero). */
+  cells: Folia2DCell[];
+}
+
 /**
  * Formats a 0-based queue index into Folia's thin track index badge ("01", "09", "42", "1082").
  */
@@ -22,9 +59,193 @@ export function formatTrackIndexBadge(index: number): string {
 }
 
 /**
- * Builds a virtualized 3-row (default) album-cover mosaic matrix for landscape Folia mode.
- * - Small queues seamlessly wrap across columns so the wall NEVER shows black holes.
- * - Large queues slice a centered window around `currentIndex` to maintain locked 120Hz scrolling.
+ * Computes a deterministic 2D grid layout for the Folia album mosaic wall:
+ * - Scales smoothly in BOTH X and Y (9x5 minimum for small queues, up to 41x25+ for 1,000+ track queues).
+ * - Places the currently playing song as a FLUSH 2x2 grid-aligned hero tile (zero floating overlap!).
+ * - Keeps surrounding cell coordinates and `:key`s deterministic so tapping another track NEVER
+ *   destroys & remounts the surrounding wall images (zero flicker!).
+ */
+export function computeFolia2DLayout(
+  queue: readonly Song[],
+  currentIndex: number,
+  cellSizePx = 112,
+  gapPx = 4,
+): Folia2DLayout | null {
+  const len = queue.length;
+  if (len === 0) return null;
+
+  const cellSize = Math.max(84, Math.min(168, Math.round(cellSizePx) || 112));
+  const gap = Math.max(2, Math.min(8, Math.round(gapPx) || 4));
+  const stride = cellSize + gap;
+  const safeCur = currentIndex >= 0 && currentIndex < len ? currentIndex : 0;
+
+  // Minimum 9x5 (45 slots) guarantees lush 2D panning in all 4 directions even on small queues
+  const minSlots = 45;
+  const targetSlots = Math.max(minSlots, len + 3);
+  const cols = Math.max(9, Math.ceil(Math.sqrt(targetSlots * 1.65)));
+  const rows = Math.max(5, Math.ceil(targetSlots / cols));
+
+  // Choose flush 2x2 hero origin on the grid with >= 1 surrounding ring on all 4 sides
+  let heroCol: number;
+  let heroRow: number;
+  if (len <= minSlots - 4) {
+    heroCol = Math.floor((cols - 2) / 2);
+    heroRow = Math.floor((rows - 2) / 2);
+  } else {
+    const rawCol = safeCur % cols;
+    const rawRow = Math.floor(safeCur / cols);
+    heroCol = Math.max(1, Math.min(cols - 3, rawCol));
+    heroRow = Math.max(1, Math.min(rows - 3, rawRow));
+  }
+
+  const isHeroCell = (c: number, r: number) =>
+    c >= heroCol && c <= heroCol + 1 && r >= heroRow && r <= heroRow + 1;
+
+  // For queues larger than the visible ring, collect the up-to-3 songs whose deterministic cell falls
+  // under the 2x2 hero span so they are placed cleanly into reserved tail cells (100% of tracks reachable).
+  const displacedIndices: number[] = [];
+  if (len > minSlots - 4) {
+    for (let r = heroRow; r <= heroRow + 1; r += 1) {
+      for (let c = heroCol; c <= heroCol + 1; c += 1) {
+        const idx = r * cols + c;
+        if (idx < len && idx !== safeCur) {
+          displacedIndices.push(idx);
+        }
+      }
+    }
+  }
+
+  const cells: Folia2DCell[] = [];
+  let displacedCursor = 0;
+
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      if (isHeroCell(c, r)) continue;
+      const linearIdx = r * cols + c;
+      let qIdx: number;
+      if (len <= minSlots - 4) {
+        qIdx = linearIdx % len;
+      } else if (linearIdx < len) {
+        qIdx = linearIdx;
+      } else if (displacedCursor < displacedIndices.length) {
+        qIdx = displacedIndices[displacedCursor++];
+      } else {
+        qIdx = linearIdx % len;
+      }
+      const song = queue[qIdx];
+      if (!song) continue;
+      // Stable key tied to physical grid coordinate + song id so switching currentIndex NEVER remounts tiles!
+      cells.push({
+        key: `f2d-${c}-${r}-${song.id}`,
+        col: c,
+        row: r,
+        x: c * stride,
+        y: r * stride,
+        song,
+        queueIndex: qIdx,
+        badge: formatTrackIndexBadge(qIdx),
+        isCurrent: qIdx === safeCur,
+      });
+    }
+  }
+
+  const heroSong = queue[safeCur];
+  const hero: Folia2DHeroRect = {
+    col: heroCol,
+    row: heroRow,
+    x: heroCol * stride,
+    y: heroRow * stride,
+    width: cellSize * 2 + gap,
+    height: cellSize * 2 + gap,
+    song: heroSong,
+    queueIndex: safeCur,
+    badge: formatTrackIndexBadge(safeCur),
+  };
+
+  return {
+    cols,
+    rows,
+    cellSize,
+    gap,
+    stride,
+    worldWidth: cols * stride - gap,
+    worldHeight: rows * stride - gap,
+    hero,
+    cells,
+  };
+}
+
+/**
+ * 2D viewport virtualizer: returns ONLY the 1x1 cells overlapping the visible camera window
+ * plus `overscan` ring of cells (~24–38 tiles max even for a 1,000-song queue!).
+ */
+export function computeVisibleFoliaCells(
+  layout: Folia2DLayout | null,
+  camX: number,
+  camY: number,
+  viewportW: number,
+  viewportH: number,
+  overscan = 1,
+): Folia2DCell[] {
+  if (!layout || viewportW <= 0 || viewportH <= 0) return [];
+  const pad = Math.max(0, overscan) * layout.stride;
+  const viewLeft = -camX - pad;
+  const viewTop = -camY - pad;
+  const viewRight = -camX + viewportW + pad;
+  const viewBottom = -camY + viewportH + pad;
+
+  const out: Folia2DCell[] = [];
+  for (const cell of layout.cells) {
+    if (
+      cell.x + layout.cellSize >= viewLeft &&
+      cell.x <= viewRight &&
+      cell.y + layout.cellSize >= viewTop &&
+      cell.y <= viewBottom
+    ) {
+      out.push(cell);
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes clamped camera (camX, camY) that centers the hero 2x2 tile cleanly inside the viewport.
+ */
+export function computeCenteredHeroCamera(
+  layout: Folia2DLayout,
+  viewportW: number,
+  viewportH: number,
+): { camX: number; camY: number } {
+  const heroCx = layout.hero.x + layout.hero.width / 2;
+  const heroCy = layout.hero.y + layout.hero.height / 2;
+  const rawX = viewportW / 2 - heroCx;
+  const rawY = viewportH / 2 - heroCy;
+  return clampFoliaCamera(layout, rawX, rawY, viewportW, viewportH);
+}
+
+/**
+ * Clamps 2D camera coordinates within world boundaries (with soft 16px edge bleed padding).
+ */
+export function clampFoliaCamera(
+  layout: Folia2DLayout,
+  camX: number,
+  camY: number,
+  viewportW: number,
+  viewportH: number,
+  edgePad = 12,
+): { camX: number; camY: number } {
+  const maxX = edgePad;
+  const minX = Math.min(maxX, viewportW - layout.worldWidth - edgePad);
+  const maxY = edgePad;
+  const minY = Math.min(maxY, viewportH - layout.worldHeight - edgePad);
+  return {
+    camX: Math.max(minX, Math.min(maxX, camX)),
+    camY: Math.max(minY, Math.min(maxY, camY)),
+  };
+}
+
+/**
+ * Legacy 1D helper preserved for backwards-compatible unit tests & fallback callers.
  */
 export function buildFoliaMosaicColumns(
   queue: readonly Song[],
@@ -45,7 +266,6 @@ export function buildFoliaMosaicColumns(
     const half = Math.floor(totalSlots / 2);
     startOffset = Math.max(0, Math.min(len - totalSlots, safeCur - half));
   } else {
-    // Center the current song near the middle column so adjacent songs flank the hero card
     const midSlot = Math.floor(totalSlots / 2);
     startOffset = ((safeCur - midSlot) % len + len) % len;
   }

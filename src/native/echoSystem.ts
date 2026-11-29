@@ -55,6 +55,34 @@ export interface DesktopLyricsConfigResult {
   needsOverlayPermission?: boolean;
 }
 
+export interface LocalAudioTrackInfo {
+  id: string;
+  mediaStoreId?: number;
+  contentUri: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  sizeBytes: number;
+  fileName: string;
+  folder: string;
+  mimeType: string;
+  format: string;
+  dateAdded: number;
+}
+
+export interface LocalAudioFolderInfo {
+  name: string;
+  count: number;
+}
+
+export interface LocalAudioScanResult {
+  granted: boolean;
+  tracks: LocalAudioTrackInfo[];
+  total: number;
+  folders: LocalAudioFolderInfo[];
+}
+
 export interface EchoSystemPluginInterface {
   kvGet(options: { key: string }): Promise<{ value: string | null }>;
   kvSet(options: { key: string; value: string }): Promise<void>;
@@ -84,6 +112,9 @@ export interface EchoSystemPluginInterface {
   getLaunchFlags(): Promise<AppLaunchFlags>;
   checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }>;
   requestNotificationPermission(): Promise<{ granted: boolean }>;
+  checkLocalAudioPermission(): Promise<{ granted: boolean; apiLevel?: number }>;
+  requestLocalAudioPermission(): Promise<{ granted: boolean }>;
+  scanLocalAudio(options?: { minDurationSec?: number; limit?: number }): Promise<LocalAudioScanResult>;
   openAppNotificationSettings(): Promise<{ opened: boolean }>;
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
@@ -351,7 +382,7 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.0', versionCode: 26 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.1', versionCode: 27 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -371,6 +402,40 @@ export const echoSystem = {
       return Boolean(res?.granted);
     }
     return true;
+  },
+
+  async checkLocalAudioPermission(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.checkLocalAudioPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return false;
+  },
+
+  async requestLocalAudioPermission(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.requestLocalAudioPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return false;
+  },
+
+  async scanLocalAudio(options?: { minDurationSec?: number; limit?: number }): Promise<LocalAudioScanResult> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.scanLocalAudio(options || {}).catch(() => ({
+        granted: false,
+        tracks: [],
+        total: 0,
+        folders: [],
+      }));
+      return {
+        granted: Boolean(res?.granted),
+        tracks: Array.isArray(res?.tracks) ? res.tracks : [],
+        total: Number(res?.total || 0),
+        folders: Array.isArray(res?.folders) ? res.folders : [],
+      };
+    }
+    return { granted: false, tracks: [], total: 0, folders: [] };
   },
 
   async openAppNotificationSettings(): Promise<boolean> {

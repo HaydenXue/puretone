@@ -31,10 +31,15 @@ interface CachedStreamEntry {
 export const PREFETCH_TTL_MS = 5 * 60 * 1000;
 const resolvedCache = new Map<string, CachedStreamEntry>();
 
+export function isLocalAudioUri(url?: string | null): boolean {
+  const clean = String(url || '').trim();
+  return /^content:\/\//i.test(clean) || /^file:\/\//i.test(clean);
+}
+
 export function classifyAudioSourceBucket(sourceTag?: string, isUnblocked?: boolean): string {
   const tag = String(sourceTag || '').trim();
   if (tag === '试听片段' || /试听/i.test(tag)) return 'trial';
-  if (/本地缓存/i.test(tag)) return 'local';
+  if (/本地缓存|本地音频|本地无损|本地音乐/i.test(tag)) return 'local';
   if (/酷狗异版|kugou-alt/i.test(tag)) return 'kugou-alt';
   if (/酷我|kuwo/i.test(tag)) return 'kuwo';
   if (/joox/i.test(tag)) return 'joox';
@@ -320,6 +325,23 @@ export async function resolvePlayableStream(
   preferredQuality: AudioQuality = '320',
   options: { enableUnblock?: boolean; bypassCache?: boolean; forceUnblock?: boolean } = {},
 ): Promise<ResolvedStream> {
+  // 0. Local device audio fast-path (content:// or file:// plays 0ms offline directly via Media3 DefaultDataSource)
+  if (isLocalAudioUri(song.resolvedUrl)) {
+    const rawTag = String(song.sourceTag || '').trim();
+    const isLossless =
+      song.resolvedQuality === 'flac' ||
+      song.resolvedQuality === 'high' ||
+      /flac|wav|ape|alac|dsd|无损/i.test(rawTag) ||
+      /\.(flac|wav|ape|alac|dsf|dff)(?:$|\?)/i.test(song.resolvedUrl || '');
+    return {
+      url: song.resolvedUrl!,
+      quality: song.resolvedQuality || (isLossless ? 'flac' : '320'),
+      sourceTag: rawTag || (isLossless ? '本地无损 FLAC' : '本地音频'),
+      isUnblocked: false,
+      cacheKey: undefined,
+    };
+  }
+
   const hasPluginResolver = pluginRuntime.hasAudioResolvers();
   const enablePluginFallback = options.enableUnblock !== false && hasPluginResolver;
   const forcePluginFallback = Boolean(options.forceUnblock) && hasPluginResolver;

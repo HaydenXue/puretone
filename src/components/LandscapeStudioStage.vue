@@ -42,6 +42,10 @@ const props = defineProps<{
   climaxRange: SongClimaxRange | null;
 }>();
 
+const emit = defineEmits<{
+  (e: 'mode-change', mode: 'studio' | 'mosaic' | 'coverflow'): void;
+}>();
+
 const router = useRouter();
 const player = usePlayerStore();
 const settings = useSettingsStore();
@@ -55,6 +59,14 @@ const rightPane = ref<'lyrics' | 'queue'>('lyrics');
 const showOffsetBar = ref(false);
 const hudVisible = ref(true);
 const heartBurst = ref(false);
+
+watch(
+  mode,
+  (nextMode) => {
+    emit('mode-change', nextMode);
+  },
+  { immediate: true },
+);
 
 watch(
   () => settings.landscapeDefaultMode,

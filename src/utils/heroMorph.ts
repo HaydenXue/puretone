@@ -276,14 +276,14 @@ export function computeCoverFlowCardTransform(
 
   if (absOff <= 1) {
     tx = offset * safeSize * 0.72;
-    tz = (1 - absOff) * 68 - absOff * 36;
-    rotateY = -offset * 52;
+    tz = (1 - absOff) * 30 - absOff * 28;
+    rotateY = -offset * 48;
     scale = 1 - absOff * 0.18;
   } else {
     const extra = absOff - 1;
     tx = sign * (safeSize * 0.72 + extra * safeSize * 0.34);
-    tz = -36 - extra * 24;
-    rotateY = -sign * Math.min(60, 52 + extra * 3);
+    tz = -28 - extra * 22;
+    rotateY = -sign * Math.min(58, 48 + extra * 3);
     scale = Math.max(0.62, 0.82 - extra * 0.055);
   }
 

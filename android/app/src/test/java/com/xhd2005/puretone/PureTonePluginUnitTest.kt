@@ -497,4 +497,43 @@ class PureTonePluginUnitTest {
             DesktopLyricsOverlayManager.shouldOverlayBeVisible(true, true, false, false, false),
         )
     }
+
+    @Test
+    fun localAudioRoutingAndMediaStoreHelpers_validateUrisFilteringFileNamesAndFolders() {
+        // EchoPlaybackService local URI scheme routing guard
+        assertTrue(EchoPlaybackService.isLocalAudioUri("content://media/external/audio/media/101"))
+        assertTrue(EchoPlaybackService.isLocalAudioUri("file:///storage/emulated/0/Music/song.flac"))
+        assertTrue(EchoPlaybackService.isLocalAudioUri("  CONTENT://media/external/audio/media/9  "))
+        assertFalse(EchoPlaybackService.isLocalAudioUri("https://trackercdn.kugou.com/song.flac"))
+        assertFalse(EchoPlaybackService.isLocalAudioUri("http://imge.kugou.com/song.mp3"))
+        assertFalse(EchoPlaybackService.isLocalAudioUri(""))
+        assertFalse(EchoPlaybackService.isLocalAudioUri(null))
+
+        // EchoSystemPlugin read-only MediaStore eligibility filter
+        assertTrue(EchoSystemPlugin.isEligibleLocalAudio(245_000L, 28_000_000L, "晴天.flac", "audio/flac", 15))
+        assertTrue(EchoSystemPlugin.isEligibleLocalAudio(180_000L, 4_200_000L, "稻香.mp3", "audio/mpeg", 15))
+        assertFalse("Short <15s notification clip must be filtered", EchoSystemPlugin.isEligibleLocalAudio(6_000L, 90_000L, "ding.mp3", "audio/mpeg", 15))
+        assertTrue("Short clip allowed when minDurationSec = 0", EchoSystemPlugin.isEligibleLocalAudio(6_000L, 90_000L, "intro.mp3", "audio/mpeg", 0))
+        assertFalse("Tiny <4KB stub must be rejected", EchoSystemPlugin.isEligibleLocalAudio(200_000L, 1024L, "broken.mp3", "audio/mpeg", 15))
+        assertFalse("Voice AMR clip must be excluded", EchoSystemPlugin.isEligibleLocalAudio(60_000L, 150_000L, "call.amr", "audio/amr", 15))
+        assertFalse("WeChat voice msg_ clip must be excluded", EchoSystemPlugin.isEligibleLocalAudio(35_000L, 120_000L, "msg_12345.mp3", "audio/mpeg", 15))
+
+        // Filename cleaner -> (title, artist)
+        assertEquals("晴天" to "周杰伦", EchoSystemPlugin.inferTitleArtistFromFileName("01. 周杰伦 - 晴天 [FLAC].flac"))
+        assertEquals("稻香" to "周杰伦", EchoSystemPlugin.inferTitleArtistFromFileName("周杰伦-稻香 (HQ).mp3"))
+        assertEquals("Anne-Marie" to "2002", EchoSystemPlugin.inferTitleArtistFromFileName("2002 - Anne-Marie.m4a"))
+        assertEquals("夜曲" to "", EchoSystemPlugin.inferTitleArtistFromFileName("夜曲.flac"))
+
+        // Folder normalizer (Android 10+ RELATIVE_PATH & legacy DATA)
+        assertEquals("Music/QQMusic", EchoSystemPlugin.normalizeLocalAudioFolder("Music/QQMusic/"))
+        assertEquals("NetEase/cloudmusic", EchoSystemPlugin.normalizeLocalAudioFolder("/storage/emulated/0/Download/NetEase/cloudmusic/song.flac"))
+        assertEquals("Download", EchoSystemPlugin.normalizeLocalAudioFolder("/storage/emulated/0/Download/track.mp3"))
+        assertEquals("根目录", EchoSystemPlugin.normalizeLocalAudioFolder("/storage/emulated/0/root.mp3"))
+        assertEquals("根目录", EchoSystemPlugin.normalizeLocalAudioFolder(""))
+
+        // Audio format label extractor
+        assertEquals("FLAC", EchoSystemPlugin.inferAudioFormatLabel("song.FLAC", "audio/flac"))
+        assertEquals("MP3", EchoSystemPlugin.inferAudioFormatLabel("song.mp3", "audio/mpeg"))
+        assertEquals("M4A", EchoSystemPlugin.inferAudioFormatLabel("unknown_ext", "audio/mp4"))
+    }
 }

@@ -6,6 +6,8 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconAlertCircle from '@iconify/icons-tabler/alert-circle';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
+import iconMusic from '@iconify/icons-tabler/music';
+import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import type { MelunePanelBlock, MelunePanelView } from '@/services/plugins/types';
 import { echoSystem } from '@/native/echoSystem';
@@ -57,9 +59,20 @@ async function refresh() {
   }
 }
 
-async function runAction(action: string, payload?: Record<string, unknown>, key = '') {
-  if (actingKey.value) return;
+async function runAction(
+  action: string,
+  payload?: Record<string, unknown>,
+  key = '',
+  allowWhileBusy = false,
+) {
+  if (actingKey.value && !allowWhileBusy) return;
   echoSystem.haptic('light');
+  if (actingKey.value && allowWhileBusy) {
+    // Non-blocking control action (e.g. Stop / Cancel during a long import or scan task)
+    await pluginRuntime.dispatchPluginAction(props.pluginId, action, payload);
+    await refresh();
+    return;
+  }
   actingKey.value = key || action;
   try {
     await pluginRuntime.dispatchPluginAction(props.pluginId, action, payload);
@@ -67,6 +80,13 @@ async function runAction(action: string, payload?: Record<string, unknown>, key 
   } finally {
     actingKey.value = '';
   }
+}
+
+function progressPercent(current: number, total: number): number {
+  const safeTotal = Math.max(0, Number(total) || 0);
+  const safeCurrent = Math.max(0, Number(current) || 0);
+  if (safeTotal <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((safeCurrent / safeTotal) * 100)));
 }
 
 async function submitTextInput(id: string, action: string) {
@@ -251,8 +271,8 @@ onUnmounted(() => {
                       ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                 "
-                :disabled="btn.disabled || Boolean(actingKey)"
-                @click="runAction(btn.action, btn.payload, btn.id)"
+                :disabled="btn.disabled || (Boolean(actingKey) && !btn.allowWhileBusy)"
+                @click="runAction(btn.action, btn.payload, btn.id, Boolean(btn.allowWhileBusy))"
               >
                 <Icon
                   v-if="btn.loading || actingKey === btn.id"
@@ -443,6 +463,100 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <!-- Progress Bar Block (Live Import / Scan / Match Progress) -->
+            <div v-else-if="blk.type === 'progress'" class="space-y-2" data-plugin-progress>
+              <div class="flex items-center justify-between gap-2 text-[12.5px]">
+                <span class="font-semibold text-[var(--text-primary)] truncate">{{ blk.label }}</span>
+                <span class="text-[12px] font-bold tabular-nums shrink-0 am-accent-text">
+                  {{ blk.current }} / {{ blk.total }} · {{ progressPercent(blk.current, blk.total) }}%
+                </span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                <div
+                  class="h-full rounded-full transition-all duration-200"
+                  :class="
+                    blk.tone === 'success'
+                      ? 'bg-[#34c759]'
+                      : blk.tone === 'warning'
+                        ? 'bg-[#ff9500]'
+                        : 'am-accent-bg'
+                  "
+                  :style="{ width: `${progressPercent(blk.current, blk.total)}%` }"
+                />
+              </div>
+              <div v-if="blk.detail" class="text-[11.5px] text-[var(--text-secondary)] leading-snug truncate">
+                {{ blk.detail }}
+              </div>
+            </div>
+
+            <!-- Native Track List Block (MELUNE Liquid Glass Song Rows) -->
+            <div v-else-if="blk.type === 'track-list'" class="space-y-2" data-plugin-track-list>
+              <div v-if="blk.title" class="text-[12px] font-medium text-[var(--text-secondary)]">
+                {{ blk.title }}
+              </div>
+              <div
+                v-if="!blk.items.length"
+                class="rounded-2xl bg-[var(--bg-subtle)]/45 px-3.5 py-5 text-center text-[12.5px] text-[var(--text-secondary)]"
+              >
+                {{ blk.emptyText || '暂无曲目' }}
+              </div>
+              <div
+                v-else
+                class="rounded-2xl bg-[var(--bg-subtle)]/40 divide-y divide-[var(--hairline)] overflow-hidden"
+              >
+                <button
+                  v-for="(item, ti) in blk.items"
+                  :key="item.id || ti"
+                  type="button"
+                  class="w-full px-3 py-2.5 flex items-center gap-3 bg-transparent border-0 text-left am-tap cursor-pointer"
+                  :class="item.active ? 'bg-[var(--bg-subtle)]/80' : ''"
+                  @click="runAction(item.action, item.payload, `track:${item.id || ti}`)"
+                >
+                  <div class="w-10.5 h-10.5 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center relative">
+                    <img
+                      v-if="item.coverUrl"
+                      :src="item.coverUrl"
+                      :alt="item.title"
+                      loading="lazy"
+                      class="w-full h-full object-cover"
+                    />
+                    <Icon v-else :icon="iconMusic" class="w-5 h-5 text-[var(--text-tertiary)]" />
+                    <span
+                      v-if="item.active"
+                      class="absolute inset-0 bg-black/38 flex items-center justify-center text-white"
+                    >
+                      <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
+                    </span>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div
+                      class="text-[13.5px] font-semibold truncate leading-snug"
+                      :class="item.active ? 'am-accent-text' : 'text-[var(--text-primary)]'"
+                    >
+                      {{ item.title }}
+                    </div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                      {{ item.artist }}{{ item.album ? ` · ${item.album}` : '' }}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span
+                      v-if="item.badge"
+                      class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                    >
+                      {{ item.badge }}
+                    </span>
+                    <span
+                      v-if="item.durationText"
+                      class="text-[11px] text-[var(--text-tertiary)] tabular-nums"
+                    >
+                      {{ item.durationText }}
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
             <!-- Collapsible Advanced Section (keeps primary UI clean & effortless!) -->
             <div v-else-if="blk.type === 'collapsible'" class="space-y-3" data-plugin-collapsible>
               <button
@@ -566,8 +680,8 @@ onUnmounted(() => {
                             ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
                             : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                       "
-                      :disabled="btn.disabled || Boolean(actingKey)"
-                      @click="runAction(btn.action, btn.payload, btn.id)"
+                      :disabled="btn.disabled || (Boolean(actingKey) && !btn.allowWhileBusy)"
+                      @click="runAction(btn.action, btn.payload, btn.id, Boolean(btn.allowWhileBusy))"
                     >
                       <span class="truncate">{{ btn.label }}</span>
                     </button>

@@ -1,6 +1,15 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import type { NativeHttpRequestOptions, NativeHttpResponse } from '@/native/echoHttp';
-import type { HapticStyle } from '@/native/echoSystem';
+import type {
+  HapticStyle,
+  LocalAudioFolderInfo,
+  LocalAudioScanResult,
+  LocalAudioTrackInfo,
+} from '@/native/echoSystem';
+
+export type PluginLocalAudioTrack = LocalAudioTrackInfo;
+export type PluginLocalAudioFolder = LocalAudioFolderInfo;
+export type PluginLocalAudioScanResult = LocalAudioScanResult;
 
 export const MELUNE_EXT_PROTOCOL = 'melune-ext/v1' as const;
 export const MELUNE_REGISTRY_PROTOCOL = 'melune-registry/v1' as const;
@@ -38,7 +47,8 @@ export type MelunePermission =
   | 'lyric.filter'
   | 'ui.panel'
   | 'lifecycle.launch'
-  | 'player.control';
+  | 'player.control'
+  | 'media.local';
 
 export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'storage',
@@ -51,6 +61,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'ui.panel',
   'lifecycle.launch',
   'player.control',
+  'media.local',
 ] as const;
 
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
@@ -187,6 +198,7 @@ export type MelunePanelBlock =
         variant?: 'primary' | 'secondary' | 'danger';
         disabled?: boolean;
         loading?: boolean;
+        allowWhileBusy?: boolean;
       }>;
     }
   | {
@@ -238,6 +250,31 @@ export type MelunePanelBlock =
         label: string;
         active?: boolean;
         action?: string;
+        payload?: Record<string, unknown>;
+      }>;
+    }
+  | {
+      type: 'progress';
+      label: string;
+      current: number;
+      total: number;
+      detail?: string;
+      tone?: 'accent' | 'success' | 'warning';
+    }
+  | {
+      type: 'track-list';
+      title?: string;
+      emptyText?: string;
+      items: Array<{
+        id: string;
+        title: string;
+        artist: string;
+        album?: string;
+        coverUrl?: string;
+        badge?: string;
+        durationText?: string;
+        active?: boolean;
+        action: string;
         payload?: Record<string, unknown>;
       }>;
     }
@@ -347,6 +384,11 @@ export interface MelunePluginContext {
     pause: () => Promise<void>;
     playTracks: (tracks: Song[], startIndex?: number) => Promise<void>;
     onTrackChange: (handler: (track: PluginTrackSummary | null) => void) => void;
+  };
+  readonly media: {
+    checkPermission: () => Promise<boolean>;
+    requestPermission: () => Promise<boolean>;
+    scanLocalAudio: (options?: { minDurationSec?: number; limit?: number }) => Promise<LocalAudioScanResult>;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;

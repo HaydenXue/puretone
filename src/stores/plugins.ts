@@ -201,6 +201,9 @@ export const usePluginsStore = defineStore('plugins', () => {
         const list = await playlistsStore.fetchPlaylists(true);
         return list.map(toPluginPlaylist);
       },
+      checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
+      requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
+      scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
     });
   }
 
@@ -647,6 +650,19 @@ export const usePluginsStore = defineStore('plugins', () => {
     return installed.value.find((p) => p.manifest.id === id);
   }
 
+  function isPluginActive(pluginId: string): boolean {
+    void runtimeTick.value;
+    if (safeMode.value) return false;
+    return installed.value.some((p) => p.manifest.id === pluginId && p.enabled);
+  }
+
+  function openPluginPanel(pluginId: string): boolean {
+    if (!isPluginActive(pluginId)) return false;
+    activePanelPluginId.value = pluginId;
+    detailPluginId.value = pluginId;
+    return true;
+  }
+
   function openPluginDetail(pluginId: string) {
     if (!getInstalledPlugin(pluginId)) return;
     detailPluginId.value = pluginId;
@@ -816,6 +832,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     addOrRefreshRegistry,
     removeRegistry,
     getInstalledPlugin,
+    isPluginActive,
+    openPluginPanel,
     getAvailableUpdate,
     openPluginDetail,
     closePluginDetail,

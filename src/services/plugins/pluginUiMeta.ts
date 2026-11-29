@@ -96,4 +96,5 @@ export const PLUGIN_PERMISSION_META: Record<MelunePermission, { label: string; d
   'ui.panel': { label: '扩展控制面板', desc: '在扩展中心展示声明式控制卡片（禁止原始 HTML 注入）' },
   'lifecycle.launch': { label: '启动与登录事件', desc: '允许按扩展内用户开关响应应用启动或登录完成事件' },
   'player.control': { label: '播放控制与队列', desc: '允许读取播放状态、定时暂停或直接播放扩展导入的曲目队列' },
+  'media.local': { label: '本机音频只读扫描', desc: '仅通过系统 MediaStore 只读扫描本机音频并本地播放，绝不修改或删除文件' },
 };

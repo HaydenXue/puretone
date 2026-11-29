@@ -1,6 +1,6 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
-import { echoSystem, type HapticStyle } from '@/native/echoSystem';
+import { echoSystem, type HapticStyle, type LocalAudioScanResult } from '@/native/echoSystem';
 import { callKugouRoute, kugouApi } from '@/services/kugou/kugouEngine';
 import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { computeUtf8Sha256Hex } from './registryClient';
@@ -38,6 +38,9 @@ export interface PluginHostBridge {
   createUserPlaylist?: (name: string, isPrivate?: boolean) => Promise<PluginPlaylistSummary | null>;
   addTracksToUserPlaylist?: (listId: string, tracks: Song[]) => Promise<number>;
   refreshUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
+  checkLocalAudioPermission?: () => Promise<boolean>;
+  requestLocalAudioPermission?: () => Promise<boolean>;
+  scanLocalAudio?: (options?: { minDurationSec?: number; limit?: number }) => Promise<LocalAudioScanResult>;
 }
 
 const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
@@ -55,6 +58,9 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   createUserPlaylist: async () => null,
   addTracksToUserPlaylist: async () => 0,
   refreshUserPlaylists: async () => [],
+  checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
+  requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
+  scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
 };
 
 const ALLOWED_KUGOU_PLUGIN_ROUTES = new Set<string>([
@@ -422,6 +428,26 @@ class MelunePluginRuntime {
           if (typeof handler === 'function') {
             entry.trackChangeHooks.push(handler);
           }
+        },
+      },
+      media: {
+        checkPermission: async () => {
+          this.assertPermission(id, granted, 'media.local');
+          return this.host.checkLocalAudioPermission
+            ? Boolean(await this.host.checkLocalAudioPermission())
+            : echoSystem.checkLocalAudioPermission();
+        },
+        requestPermission: async () => {
+          this.assertPermission(id, granted, 'media.local');
+          return this.host.requestLocalAudioPermission
+            ? Boolean(await this.host.requestLocalAudioPermission())
+            : echoSystem.requestLocalAudioPermission();
+        },
+        scanLocalAudio: async (options?: { minDurationSec?: number; limit?: number }) => {
+          this.assertPermission(id, granted, 'media.local');
+          return this.host.scanLocalAudio
+            ? this.host.scanLocalAudio(options)
+            : echoSystem.scanLocalAudio(options);
         },
       },
       log: (level: PluginLogLevel, message: string) => {

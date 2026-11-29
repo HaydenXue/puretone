@@ -58,6 +58,8 @@ export const zhCN = {
   'library.loginPrompt': '登录酷狗账号以同步你的歌单',
   'library.emptyPlaylists': '暂无同步歌单',
   'library.syncNow': '刷新同步',
+  'library.localMusicTitle': '本地识曲',
+  'library.localMusicSub': '扫描本机音频 · 联网补全高清封面与逐字歌词',
 
   // Search & Hot Charts
   'search.title': '搜索',
@@ -161,6 +163,7 @@ export const zhCN = {
   'np.landscapeMosaic': '封面矩阵',
   'np.mosaicNowPlaying': '正在播放',
   'np.mosaicNoLyrics': '纯音乐或暂无同步歌词',
+  'np.mosaicRecenter': '回到当前播放',
   'np.landscapeArtCover': '切换封面',
   'np.landscapeArtVinyl': '切换黑胶',
   'np.coverFlowPlaying': '正在播放',
@@ -675,6 +678,8 @@ export const zhTW: Record<I18nKey, string> = {
   'library.loginPrompt': '登入酷狗帳號以同步你的歌單',
   'library.emptyPlaylists': '暫無同步歌單',
   'library.syncNow': '重新整理',
+  'library.localMusicTitle': '本機識曲',
+  'library.localMusicSub': '掃描本機音訊 · 聯網補全高清封面與逐字歌詞',
 
   'search.title': '搜尋',
   'search.placeholder': '搜尋歌曲、歌手、專輯或歌單',
@@ -775,6 +780,7 @@ export const zhTW: Record<I18nKey, string> = {
   'np.landscapeMosaic': '封面矩陣',
   'np.mosaicNowPlaying': '正在播放',
   'np.mosaicNoLyrics': '純音樂或暫無同步歌詞',
+  'np.mosaicRecenter': '回到目前播放',
   'np.landscapeArtCover': '切換封面',
   'np.landscapeArtVinyl': '切換黑膠',
   'np.coverFlowPlaying': '正在播放',
@@ -1274,6 +1280,8 @@ export const enUS: Record<I18nKey, string> = {
   'library.loginPrompt': 'Sign in to sync your playlists',
   'library.emptyPlaylists': 'No playlists synced yet',
   'library.syncNow': 'Refresh',
+  'library.localMusicTitle': 'Local Music',
+  'library.localMusicSub': 'Scan device audio · enrich HD art & synced lyrics',
 
   'search.title': 'Search',
   'search.placeholder': 'Songs, artists, albums, or playlists',
@@ -1374,6 +1382,7 @@ export const enUS: Record<I18nKey, string> = {
   'np.landscapeMosaic': 'Mosaic Wall',
   'np.mosaicNowPlaying': 'NOW PLAYING',
   'np.mosaicNoLyrics': 'Instrumental or no synced lyrics',
+  'np.mosaicRecenter': 'Back to Now Playing',
   'np.landscapeArtCover': 'Artwork',
   'np.landscapeArtVinyl': 'Vinyl',
   'np.coverFlowPlaying': 'Now Playing',

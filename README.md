@@ -102,7 +102,7 @@
 - **歌手与专辑档案**：提供高清歌手主页（作品/专辑/粉丝统计、简介弹窗、关注/取关、热门与最新筛选、合唱多歌手选择器）与完整专辑详情页。
 - **进阶播放**：基于 Jetpack Media3 原生 2 曲前瞻队列，支持队列置顶/移除、播放模式切换、倍速播放、余弦淡入淡出切歌（关闭 / `1.5s` / `3s` / `5s`），并在 seek 短暂缓冲期保持播放态稳定，彻底消除封面缩放抽搐与进度条回弹。
 - **零中断自愈与试听拦截**：每首曲目独立绑定 HTTP 请求头，彻底隔离预加载下一首报错；全链路拦截 30s / 60s 试听片段与提前 EOF 截断流，异常时按多级原地精确秒数续播，绝不中途自动切歌。
-- **全局竖屏锁定 & 零闪屏三模式横屏沉浸台**：日常使用全局锁死竖屏绝不误旋转；在播放页轻点「横屏」触发原生 `FluidTransitionCurtainView` 动态流光幕布零白屏旋转，提供 **「双栏沉浸台」「Folia 封面矩阵画廊」「3D 封面墙」** 三档流畅切换（记忆上次模式），其中封面矩阵画廊采用 3 行暗调密铺专辑墙防误触浏览 + 中央发光动态彩边主卡 2 行实时逐字同步歌词与贴底细进度条，退出或按返回键优雅回归竖屏；竖屏封面切歌采用 Direct-DOM 3-Slot 环形槽位与 120Hz 物理弹簧，零卡顿、零反向回弹。
+- **全局竖屏锁定 & 零闪屏三模式横屏沉浸台**：日常使用全局锁死竖屏绝不误旋转；在播放页轻点「横屏」触发原生 `FluidTransitionCurtainView` 动态流光幕布零白屏旋转，提供 **「双栏沉浸台」「2D 自由平铺 Folia 封面矩阵」「Direct-DOM 120Hz 3D 封面墙」** 三档流畅切换（记忆上次模式）。封面矩阵支持上下左右 2D 惯性拖拽、2D 视口虚拟化（千首歌单恒定挂载 ~24–36 个可见砖块，零闪烁切歌）、当前播放严丝合缝嵌在网格内 `2×2` 发光格位与「回到当前播放」胶囊，并自动暂停底层隐藏流体背景省电降热；3D 封面墙采用 `touch-action: none` 与 Direct-DOM 120Hz 变换，零卡死、零裁切。竖屏封面切歌采用 Direct-DOM 3-Slot 环形槽位与 120Hz 物理弹簧。
 - **原生 Kotlin 旗舰桌面悬浮歌词**：零 WebView `TYPE_APPLICATION_OVERLAY` 悬浮窗直连 `EchoPlaybackService`，支持 **弥音前台自动隐藏、退至桌面自动浮现**、设置页 5 秒原地预览、双行/译文、3 档字号、4 档配色（含动态封面取色）、垂直拖动记忆、Liquid Glass 迷你播控条及 `FLAG_NOT_TOUCHABLE` 触摸穿透锁定 + 通知栏一键解锁。
 - **原创 `melune-ext/v1` 沙箱扩展生态**：主程序核心保持 100% 纯净合规，坚持 **「UI 100% 弥音原生统一 · 能做成插件的尽量做成插件」** 原则；预置官方精选扩展源 [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（冷启动零请求、按需同步、绝不自动安装），提供 **普通模式 / 开发者模式** 双视图、App Store 级「精选推荐」大卡、4 字极简短名与实时状态徽章、**独立于 App 本体的单插件/批量热更新**（实时防缓存通道 + SHA-256 校验 + 无损保留数据）、首页快捷胶囊直达及 `melune://ext/install` 深链安装。
 - **私人 FM**：智能推荐个性化电台，并在播放接近队列尾部时提前续载，息屏不断流。
@@ -122,7 +122,7 @@
 
 弥音主程序保持极简与合规，不内置签到脚本、自动组队或第三方音源爬虫。所有可选进阶能力均通过原创的 **`melune-ext/v1`** 沙箱扩展体系承载：
 
-- **默认官方精选源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精选 6 款 4 字短名官方扩展：**「每日签到」「自动组队」「音源解灰」「歌单导入」「助眠定时」「歌词净化」**）。冷启动零额外请求，仅在打开 **我的 → 扩展插件** 时按需拉取，插件独立于软件本身随时热更新，**绝不自动安装**。
+- **默认官方精选源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精选 7 款 4 字短名官方扩展：**「每日签到」「自动组队」「音源解灰」「歌单导入」「本地识曲」「助眠定时」「歌词净化」**；支持千首大歌单断点续传导入与只读 MediaStore 本机扫描词图补全）。冷启动零额外请求，仅在打开 **我的 → 扩展插件** 时按需拉取，插件独立于软件本身随时热更新，**绝不自动安装**。
 - **普通/开发者双模式与硬核安全**：普通用户零技术噪音，一键开关即用并可「放到首页快捷直达」；开启「开发者模式」可解锁自定义源、安全模式、20 条沙箱日志与权限审计。底层强制 UTF-8 SHA-256 校验、零明文 Token 暴露、`ext.data.<id>:*` 隔离存储与声明式原生 Liquid Glass UI（零 `v-html`）。
 - **插件开发与演进文档**：详见 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)** 与 **[`docs/ROADMAP.md`](docs/ROADMAP.md)**（含 Pad 适配、本地识曲/下载与无头多音源路线图）。
 
@@ -138,7 +138,7 @@
 - **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1（`ExoPlayer` + `MediaSessionService` + `SimpleCache`）
 - **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（`server` 子模块，端侧零中转直连）
-- **Testing**: [Vitest](https://vitest.dev/) 3（146 项前端测试）+ JUnit 4（Android 原生单测）
+- **Testing**: [Vitest](https://vitest.dev/) 3（153 项前端测试）+ JUnit 4（Android 原生单测）
 
 ## 🚀 快速开始
 

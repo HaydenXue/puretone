@@ -11,8 +11,10 @@ import {
 import {
   deletePlaylistSnapshot,
   prependSongsToPlaylistSnapshot,
+  readPlaylistSnapshot,
   removeSongsFromPlaylistSnapshot,
   stampPlaylistSnapshotVersion,
+  writePlaylistSnapshot,
 } from '@/services/playback/playlistSnapshotCache';
 import { useAccountsStore } from './accounts';
 import { usePlayerStore } from './player';
@@ -173,6 +175,34 @@ export function mergeCloudPlaylistsWithPendingGuards(
   return merged;
 }
 
+/**
+ * Mirrors an optimistic local snapshot saved under a temporary `listId` onto the real
+ * cloud `globalCollectionId` key once `/user/playlist` reconcile resolves it, preventing
+ * an empty-snapshot miss when reopening a freshly created playlist that already had songs added.
+ */
+export async function mirrorPlaylistSnapshotOnIdUpgrade(
+  oldCacheKey: string,
+  newCacheKey: string,
+  cloudMeta?: { totalVer?: number; trackCount?: number },
+): Promise<boolean> {
+  const fromKey = String(oldCacheKey || '').trim();
+  const toKey = String(newCacheKey || '').trim();
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  const oldSnap = await readPlaylistSnapshot(fromKey);
+  if (!oldSnap || !oldSnap.songs.length) return false;
+  const existingNew = await readPlaylistSnapshot(toKey);
+  if (existingNew && existingNew.songs.length >= oldSnap.songs.length && existingNew.updatedAt >= oldSnap.updatedAt) {
+    return false;
+  }
+  await writePlaylistSnapshot(
+    toKey,
+    oldSnap.songs,
+    Math.max(oldSnap.totalCount, cloudMeta?.trackCount ?? 0),
+    cloudMeta?.totalVer || oldSnap.totalVer,
+  );
+  return true;
+}
+
 export const usePlaylistsStore = defineStore('playlists', () => {
   const playlists = ref<PlaylistSummary[]>([]);
   const loading = ref(false);
@@ -236,15 +266,23 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
       reconcileTimers.delete(key);
-      void fetchPlaylists(true).then((freshList) => {
+      void fetchPlaylists(true).then(async (freshList) => {
         if (!opts?.cacheKey) return;
         const fresh = freshList.find(
           (p) =>
             (opts.targetListId && p.listId === opts.targetListId) ||
             (opts.playlistId && p.id === opts.playlistId),
         );
-        if (fresh?.totalVer) {
-          void stampPlaylistSnapshotVersion(opts.cacheKey, fresh.totalVer, fresh.trackCount);
+        if (!fresh) return;
+        const freshCacheKey = getPlaylistCacheKey(fresh);
+        if (freshCacheKey && freshCacheKey !== opts.cacheKey) {
+          await mirrorPlaylistSnapshotOnIdUpgrade(opts.cacheKey, freshCacheKey, {
+            totalVer: fresh.totalVer,
+            trackCount: fresh.trackCount,
+          });
+        }
+        if (fresh.totalVer) {
+          await stampPlaylistSnapshotVersion(freshCacheKey || opts.cacheKey, fresh.totalVer, fresh.trackCount);
         }
       });
     }, delayMs);

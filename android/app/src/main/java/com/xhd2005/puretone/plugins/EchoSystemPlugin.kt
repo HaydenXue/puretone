@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -173,6 +174,8 @@ private object SensitiveKvCipher {
     name = "EchoSystem",
     permissions = [
         Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
+        Permission(strings = [Manifest.permission.READ_MEDIA_AUDIO], alias = "audioMedia"),
+        Permission(strings = [Manifest.permission.READ_EXTERNAL_STORAGE], alias = "legacyStorage"),
     ],
 )
 class EchoSystemPlugin : Plugin() {
@@ -762,6 +765,186 @@ class EchoSystemPlugin : Plugin() {
     private fun notificationsPermissionCallback(call: PluginCall) {
         val granted = getPermissionState("notifications") == PermissionState.GRANTED
         call.resolve(JSObject().put("granted", granted))
+    }
+
+    private fun isLocalAudioPermissionGranted(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @PluginMethod
+    fun checkLocalAudioPermission(call: PluginCall) {
+        call.resolve(
+            JSObject()
+                .put("granted", isLocalAudioPermissionGranted())
+                .put("apiLevel", Build.VERSION.SDK_INT),
+        )
+    }
+
+    @PluginMethod
+    fun requestLocalAudioPermission(call: PluginCall) {
+        if (isLocalAudioPermissionGranted()) {
+            call.resolve(JSObject().put("granted", true))
+            return
+        }
+        val alias = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            "audioMedia"
+        } else {
+            "legacyStorage"
+        }
+        requestPermissionForAlias(alias, call, "localAudioPermissionCallback")
+    }
+
+    @PermissionCallback
+    private fun localAudioPermissionCallback(call: PluginCall) {
+        call.resolve(JSObject().put("granted", isLocalAudioPermissionGranted()))
+    }
+
+    @PluginMethod
+    fun scanLocalAudio(call: PluginCall) {
+        if (!isLocalAudioPermissionGranted()) {
+            call.resolve(
+                JSObject()
+                    .put("granted", false)
+                    .put("tracks", JSArray())
+                    .put("total", 0)
+                    .put("folders", JSArray()),
+            )
+            return
+        }
+        val minDurationSec = (call.getInt("minDurationSec") ?: 15).coerceIn(0, 600)
+        val limit = (call.getInt("limit") ?: 1500).coerceIn(1, 5000)
+
+        ioExecutor.execute {
+            val tracks = JSArray()
+            val folderCounts = LinkedHashMap<String, Int>()
+            try {
+                val useRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                @Suppress("DEPRECATION")
+                val pathCol = if (useRelativePath) {
+                    MediaStore.Audio.Media.RELATIVE_PATH
+                } else {
+                    MediaStore.Audio.Media.DATA
+                }
+                val projection = arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.MIME_TYPE,
+                    MediaStore.Audio.Media.DATE_ADDED,
+                    pathCol,
+                )
+                val selection = if (minDurationSec > 0) {
+                    "${MediaStore.Audio.Media.DURATION} >= ?"
+                } else {
+                    null
+                }
+                val selectionArgs = if (minDurationSec > 0) {
+                    arrayOf((minDurationSec * 1000L).toString())
+                } else {
+                    null
+                }
+                val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+
+                context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    sortOrder,
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                    val artistIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                    val albumIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                    val durIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                    val sizeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                    val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+                    val addedIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                    val pathIdx = cursor.getColumnIndex(pathCol)
+
+                    var count = 0
+                    while (cursor.moveToNext() && count < limit) {
+                        val id = cursor.getLong(idIdx)
+                        val durationMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                        val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                        val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val mimeType = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+
+                        if (!isEligibleLocalAudio(durationMs, sizeBytes, displayName, mimeType, minDurationSec)) {
+                            continue
+                        }
+
+                        val rawTitle = if (titleIdx >= 0) cursor.getString(titleIdx)?.trim().orEmpty() else ""
+                        val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
+                        val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx)?.trim().orEmpty() else ""
+                        val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
+                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+
+                        val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
+                        val unknownArtist = rawArtist.isEmpty() ||
+                            rawArtist.equals("<unknown>", ignoreCase = true) ||
+                            rawArtist.equals("unknown", ignoreCase = true) ||
+                            rawArtist == "未知歌手"
+                        val baseNoExt = displayName.substringBeforeLast('.').trim()
+                        val titleLooksRawFilename = rawTitle.isEmpty() ||
+                            (inferredArtist.isNotEmpty() && rawTitle.equals(baseNoExt, ignoreCase = true))
+
+                        val title = if (titleLooksRawFilename && inferredTitle.isNotEmpty()) inferredTitle else rawTitle.ifEmpty { inferredTitle.ifEmpty { "本地音频" } }
+                        val artist = if (unknownArtist) inferredArtist.ifEmpty { "未知歌手" } else rawArtist
+                        val album = if (rawAlbum.isEmpty() || rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
+                        val folder = normalizeLocalAudioFolder(rawPath)
+                        val format = inferAudioFormatLabel(displayName, mimeType)
+                        val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
+
+                        folderCounts[folder] = (folderCounts[folder] ?: 0) + 1
+                        tracks.put(
+                            JSObject()
+                                .put("id", "local_$id")
+                                .put("mediaStoreId", id)
+                                .put("contentUri", contentUri)
+                                .put("title", title)
+                                .put("artist", artist)
+                                .put("album", album)
+                                .put("duration", (durationMs / 1000L).toInt())
+                                .put("sizeBytes", sizeBytes)
+                                .put("fileName", displayName)
+                                .put("folder", folder)
+                                .put("mimeType", mimeType)
+                                .put("format", format)
+                                .put("dateAdded", dateAdded),
+                        )
+                        count += 1
+                    }
+                }
+            } catch (_: Exception) {
+                // Return partial/empty gracefully on OEM MediaStore quirks
+            }
+
+            val foldersArr = JSArray()
+            folderCounts.entries
+                .sortedByDescending { it.value }
+                .forEach { (name, cnt) ->
+                    foldersArr.put(JSObject().put("name", name).put("count", cnt))
+                }
+
+            call.resolve(
+                JSObject()
+                    .put("granted", true)
+                    .put("tracks", tracks)
+                    .put("total", tracks.length())
+                    .put("folders", foldersArr),
+            )
+        }
     }
 
     @PluginMethod
@@ -1462,6 +1645,143 @@ class EchoSystemPlugin : Plugin() {
         fun sha256Hex(data: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(data)
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        private val AUDIO_EXT_REGEX = Regex("\\.(flac|mp3|m4a|ogg|wav|aac|ape|opus|wma|alac|aiff|dsf|dff)$", RegexOption.IGNORE_CASE)
+        private val EXCLUDED_VOICE_EXT_REGEX = Regex("\\.(amr|awb|3gp|3gpp|mid|midi|slk|silk)$", RegexOption.IGNORE_CASE)
+        private val QUALITY_BRACKET_REGEX = Regex(
+            "[\\[\\(【（]\\s*(flac|hq|sq|hr|hi-?res|320k|128k|mp3|wav|m4a|lossless|无损|母带|高品|试听|伴奏)?\\s*(flac|hq|sq|hr|hi-?res|320k|128k|lossless|无损|母带|高品)\\s*[\\]\\)】）]",
+            RegexOption.IGNORE_CASE,
+        )
+        private val LEADING_TRACK_NUM_REGEX = Regex("^\\d{1,2}\\s*[\\.\\-_、]\\s*(?=\\S)")
+
+        /**
+         * Pure JVM filter deciding whether a MediaStore audio row is a legitimate music track
+         * (filters out short voice alerts, call recordings, WeChat voice clips, and <4KB stubs).
+         */
+        fun isEligibleLocalAudio(
+            durationMs: Long,
+            sizeBytes: Long,
+            displayName: String?,
+            mimeType: String?,
+            minDurationSec: Int = 15,
+        ): Boolean {
+            if (minDurationSec > 0 && durationMs < minDurationSec * 1000L) return false
+            if (sizeBytes < 4096L) return false
+            val name = displayName?.trim().orEmpty()
+            val mime = mimeType?.trim()?.lowercase().orEmpty()
+            if (EXCLUDED_VOICE_EXT_REGEX.containsMatchIn(name)) return false
+            if (mime.contains("amr") || mime.contains("3gpp") || mime.contains("midi")) return false
+            if (name.startsWith("msg_", ignoreCase = true) || name.startsWith("voice_", ignoreCase = true)) {
+                return false
+            }
+            if (AUDIO_EXT_REGEX.containsMatchIn(name)) return true
+            return mime.startsWith("audio/")
+        }
+
+        /**
+         * Cleans common local download filenames (e.g. `01. 周杰伦 - 晴天 [FLAC].flac`)
+         * into `(title, artist)` so tracks without ID3 tags still display and match cleanly.
+         */
+        fun inferTitleArtistFromFileName(displayName: String?): Pair<String, String> {
+            val raw = displayName?.trim().orEmpty()
+            if (raw.isEmpty()) return "" to ""
+            val withoutExt = raw.replace(AUDIO_EXT_REGEX, "").trim()
+            val withoutQuality = withoutExt.replace(QUALITY_BRACKET_REGEX, "").trim()
+            val cleaned = withoutQuality.replace(LEADING_TRACK_NUM_REGEX, "").trim()
+            if (cleaned.isEmpty()) return withoutExt to ""
+
+            val spacedDash = Regex("\\s+[-–—―]\\s+")
+            val spacedParts = spacedDash.split(cleaned, limit = 2)
+            if (spacedParts.size == 2) {
+                val left = spacedParts[0].trim()
+                val right = spacedParts[1].trim()
+                if (left.isNotEmpty() && right.isNotEmpty()) {
+                    return right to left
+                }
+            }
+
+            val tightDashIdx = cleaned.indexOf('-')
+            if (tightDashIdx > 0 && tightDashIdx < cleaned.lastIndex) {
+                val left = cleaned.substring(0, tightDashIdx).trim()
+                val right = cleaned.substring(tightDashIdx + 1).trim()
+                if (left.length >= 2 && right.isNotEmpty() && !right.contains('-')) {
+                    return right to left
+                }
+            }
+
+            return cleaned to ""
+        }
+
+        /**
+         * Normalizes Android `RELATIVE_PATH` (`Music/QQMusic/`) or legacy `DATA`
+         * (`/storage/emulated/0/Download/song.flac`) into a concise human-readable folder badge.
+         */
+        fun normalizeLocalAudioFolder(rawPath: String?): String {
+            var p = rawPath?.trim().orEmpty().replace('\\', '/')
+            if (p.isEmpty()) return "根目录"
+            // If legacy full file path, strip trailing filename segment
+            val lastSlash = p.lastIndexOf('/')
+            val lastSeg = if (lastSlash >= 0) p.substring(lastSlash + 1) else p
+            if (AUDIO_EXT_REGEX.containsMatchIn(lastSeg)) {
+                p = if (lastSlash >= 0) p.substring(0, lastSlash) else ""
+            }
+            p = p.trim('/')
+            val prefixes = listOf(
+                "storage/emulated/0/",
+                "storage/emulated/0",
+                "storage/self/primary/",
+                "storage/self/primary",
+                "mnt/sdcard/",
+                "mnt/sdcard",
+                "sdcard/",
+                "sdcard",
+            )
+            for (prefix in prefixes) {
+                if (p.equals(prefix.trimEnd('/'), ignoreCase = true)) {
+                    p = ""
+                    break
+                }
+                if (p.startsWith(prefix, ignoreCase = true)) {
+                    p = p.substring(prefix.length)
+                    break
+                }
+            }
+            val segments = p.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+            if (segments.isEmpty()) return "根目录"
+            return if (segments.size <= 2) {
+                segments.joinToString("/")
+            } else {
+                segments.takeLast(2).joinToString("/")
+            }
+        }
+
+        fun inferAudioFormatLabel(displayName: String?, mimeType: String?): String {
+            val name = displayName?.trim()?.lowercase().orEmpty()
+            val ext = name.substringAfterLast('.', "")
+            return when (ext) {
+                "flac" -> "FLAC"
+                "mp3" -> "MP3"
+                "m4a", "alac" -> "M4A"
+                "ogg" -> "OGG"
+                "wav" -> "WAV"
+                "aac" -> "AAC"
+                "ape" -> "APE"
+                "opus" -> "OPUS"
+                "wma" -> "WMA"
+                "dsf", "dff" -> "DSD"
+                else -> {
+                    val mime = mimeType?.trim()?.lowercase().orEmpty()
+                    when {
+                        mime.contains("flac") -> "FLAC"
+                        mime.contains("mpeg") || mime.contains("mp3") -> "MP3"
+                        mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") -> "M4A"
+                        mime.contains("ogg") -> "OGG"
+                        mime.contains("wav") -> "WAV"
+                        else -> "AUDIO"
+                    }
+                }
+            }
         }
     }
 }

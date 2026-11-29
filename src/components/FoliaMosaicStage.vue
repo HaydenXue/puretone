@@ -9,11 +9,15 @@ import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-f
 import iconRepeat from '@iconify/icons-tabler/repeat';
 import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
+import iconCurrentLocation from '@iconify/icons-tabler/current-location';
 import {
-  buildFoliaMosaicColumns,
+  clampFoliaCamera,
   computeActiveLineSweepRatio,
-  formatTrackIndexBadge,
+  computeCenteredHeroCamera,
+  computeFolia2DLayout,
+  computeVisibleFoliaCells,
 } from '@/utils/foliaMosaic';
+import { stepCriticallyDampedSpring } from '@/utils/heroMorph';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useI18n } from '@/i18n';
@@ -28,105 +32,310 @@ const player = usePlayerStore();
 const settings = useSettingsStore();
 const { t } = useI18n();
 
-const wallScrollRef = ref<HTMLElement | null>(null);
+const viewportRef = ref<HTMLElement | null>(null);
+const canvasRef = ref<HTMLElement | null>(null);
+const viewportW = ref(780);
+const viewportH = ref(360);
 
-// ---- Mosaic Wall Columns ----
+// Sizing: ~3 rows tall so the flush in-grid 2x2 hero occupies ~66% of viewport height with full album rings around it
+const cellSizePx = computed(() => Math.max(92, Math.min(136, Math.floor((viewportH.value - 12) / 3.05))));
+const GAP_PX = 4;
 
-const mosaicColumns = computed(() =>
-  buildFoliaMosaicColumns(player.queue, player.currentIndex, 14, 3),
+const layout = computed(() =>
+  computeFolia2DLayout(player.queue, player.currentIndex, cellSizePx.value, GAP_PX),
 );
 
-const currentBadge = computed(() => formatTrackIndexBadge(player.currentIndex));
+// ---- Pure-GPU 2D Camera Pan & Spring Physics (Zero Vue 120Hz Ref Thrash!) ----
 
-function centerWallScroll(smooth = false) {
-  const el = wallScrollRef.value;
+let camX = 0;
+let camY = 0;
+let velX = 0;
+let velY = 0;
+let targetCamX: number | null = null;
+let targetCamY: number | null = null;
+let panRafId = 0;
+let lastPanRaf = 0;
+
+// Quantized camera position for 2D viewport virtualization (updates only when crossing ~half-cell bucket)
+const cullCamX = ref(0);
+const cullCamY = ref(0);
+const heroOffscreen = ref(false);
+
+const visibleCells = computed(() =>
+  computeVisibleFoliaCells(
+    layout.value,
+    cullCamX.value,
+    cullCamY.value,
+    viewportW.value,
+    viewportH.value,
+    1,
+  ),
+);
+
+function applyCameraDirect() {
+  const el = canvasRef.value;
+  if (el) {
+    el.style.transform = `translate3d(${camX.toFixed(1)}px, ${camY.toFixed(1)}px, 0)`;
+  }
+  const lay = layout.value;
+  if (!lay) return;
+  const bucket = Math.max(40, lay.stride * 0.45);
+  if (Math.abs(camX - cullCamX.value) >= bucket || Math.abs(camY - cullCamY.value) >= bucket) {
+    cullCamX.value = camX;
+    cullCamY.value = camY;
+  }
+  const centered = computeCenteredHeroCamera(lay, viewportW.value, viewportH.value);
+  const dist = Math.hypot(camX - centered.camX, camY - centered.camY);
+  const shouldShowBtn = dist > lay.cellSize * 1.45;
+  if (shouldShowBtn !== heroOffscreen.value) {
+    heroOffscreen.value = shouldShowBtn;
+  }
+}
+
+function syncCullNow() {
+  cullCamX.value = camX;
+  cullCamY.value = camY;
+  applyCameraDirect();
+}
+
+function stopPanAnim() {
+  if (panRafId) {
+    cancelAnimationFrame(panRafId);
+    panRafId = 0;
+  }
+  lastPanRaf = 0;
+  targetCamX = null;
+  targetCamY = null;
+  velX = 0;
+  velY = 0;
+}
+
+function stepPanSpring(now: number) {
+  const dt = lastPanRaf > 0 ? Math.min(0.05, (now - lastPanRaf) / 1000) : 1 / 120;
+  lastPanRaf = now;
+
+  if (targetCamX !== null && targetCamY !== null) {
+    const sx = stepCriticallyDampedSpring(camX, targetCamX, velX, dt, 10.5, 0.4, 8);
+    const sy = stepCriticallyDampedSpring(camY, targetCamY, velY, dt, 10.5, 0.4, 8);
+    camX = sx.position;
+    camY = sy.position;
+    velX = sx.velocity;
+    velY = sy.velocity;
+    applyCameraDirect();
+
+    if (sx.settled && sy.settled) {
+      camX = targetCamX;
+      camY = targetCamY;
+      stopPanAnim();
+      syncCullNow();
+      return;
+    }
+    panRafId = requestAnimationFrame(stepPanSpring);
+    return;
+  }
+
+  stopPanAnim();
+}
+
+function animateCameraTo(tx: number, ty: number, initVx = 0, initVy = 0) {
+  const lay = layout.value;
+  if (!lay) return;
+  const clamped = clampFoliaCamera(lay, tx, ty, viewportW.value, viewportH.value);
+  targetCamX = clamped.camX;
+  targetCamY = clamped.camY;
+  velX = initVx;
+  velY = initVy;
+  if (!panRafId) {
+    lastPanRaf = typeof performance !== 'undefined' ? performance.now() : 0;
+    panRafId = requestAnimationFrame(stepPanSpring);
+  }
+}
+
+function recenterOnHero(smooth = true) {
+  const lay = layout.value;
+  if (!lay) return;
+  const target = computeCenteredHeroCamera(lay, viewportW.value, viewportH.value);
+  if (!smooth) {
+    stopPanAnim();
+    camX = target.camX;
+    camY = target.camY;
+    syncCullNow();
+    return;
+  }
+  animateCameraTo(target.camX, target.camY);
+}
+
+function measureViewport() {
+  const el = viewportRef.value;
   if (!el) return;
-  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-  if (maxScroll <= 0) return;
-  const target = Math.round(maxScroll * 0.5);
-  try {
-    el.scrollTo({ left: target, behavior: smooth ? 'smooth' : 'auto' });
-  } catch {
-    el.scrollLeft = target;
+  const w = el.clientWidth;
+  const h = el.clientHeight;
+  if (w < 120 || h < 120) return;
+  const changed = Math.abs(w - viewportW.value) > 2 || Math.abs(h - viewportH.value) > 2;
+  viewportW.value = w;
+  viewportH.value = h;
+  if (changed && layout.value) {
+    recenterOnHero(false);
   }
 }
 
 watch(
-  () => [props.active, player.currentIndex, player.queue.length],
-  ([isAct]) => {
-    if (!isAct) return;
-    void nextTick(() => centerWallScroll(false));
+  () => props.active,
+  (isAct) => {
+    if (isAct) {
+      void nextTick(() => {
+        measureViewport();
+        recenterOnHero(false);
+      });
+    } else {
+      stopPanAnim();
+    }
   },
   { immediate: true },
 );
 
-// ---- Anti-Misclick Horizontal Drag Guard (>10px locks as browse scroll, NEVER switches track) ----
+// Smoothly glide camera to new in-grid 2x2 hero whenever track changes (ZERO wall remount!)
+watch(
+  () => player.currentIndex,
+  () => {
+    if (!props.active || !layout.value) return;
+    recenterOnHero(true);
+  },
+);
 
-let wallStartX = 0;
-let wallStartY = 0;
-let wallDragged = false;
-let lastWallDragAt = 0;
+// ---- Native 2D Touch & Mouse Drag with Anti-Misclick Threshold (>10px) ----
 
-function onWallPointerDown(e: PointerEvent) {
-  wallStartX = e.clientX;
-  wallStartY = e.clientY;
-  wallDragged = false;
+let isPanning = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragStartCamX = 0;
+let dragStartCamY = 0;
+let lastPtX = 0;
+let lastPtY = 0;
+let lastPtTime = 0;
+let didPanMove = false;
+let lastPanReleaseAt = 0;
+
+function beginPan(clientX: number, clientY: number) {
+  stopPanAnim();
+  isPanning = true;
+  didPanMove = false;
+  dragStartX = clientX;
+  dragStartY = clientY;
+  dragStartCamX = camX;
+  dragStartCamY = camY;
+  lastPtX = clientX;
+  lastPtY = clientY;
+  lastPtTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
 }
 
-function onWallPointerMove(e: PointerEvent) {
-  if (wallDragged) return;
-  const dx = e.clientX - wallStartX;
-  const dy = e.clientY - wallStartY;
-  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
-    wallDragged = true;
-    lastWallDragAt = Date.now();
+function movePan(clientX: number, clientY: number) {
+  if (!isPanning || !layout.value) return;
+  const dx = clientX - dragStartX;
+  const dy = clientY - dragStartY;
+  if (!didPanMove && Math.hypot(dx, dy) > 10) {
+    didPanMove = true;
+  }
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const dt = Math.max(4, now - lastPtTime);
+  velX = ((clientX - lastPtX) / dt) * 1000;
+  velY = ((clientY - lastPtY) / dt) * 1000;
+  lastPtX = clientX;
+  lastPtY = clientY;
+  lastPtTime = now;
+
+  // Rubber-band softly past world edges
+  const rawX = dragStartCamX + dx;
+  const rawY = dragStartCamY + dy;
+  const clamped = clampFoliaCamera(layout.value, rawX, rawY, viewportW.value, viewportH.value);
+  camX = clamped.camX + (rawX - clamped.camX) * 0.25;
+  camY = clamped.camY + (rawY - clamped.camY) * 0.25;
+  applyCameraDirect();
+}
+
+function endPan() {
+  if (!isPanning || !layout.value) return;
+  isPanning = false;
+  if (didPanMove) {
+    lastPanReleaseAt = Date.now();
+    // 2D momentum projection with smooth damped settling
+    const projX = camX + Math.max(-360, Math.min(360, velX * 0.22));
+    const projY = camY + Math.max(-240, Math.min(240, velY * 0.22));
+    animateCameraTo(projX, projY, velX * 0.45, velY * 0.45);
+  } else {
+    const clamped = clampFoliaCamera(layout.value, camX, camY, viewportW.value, viewportH.value);
+    if (Math.abs(clamped.camX - camX) > 1 || Math.abs(clamped.camY - camY) > 1) {
+      animateCameraTo(clamped.camX, clamped.camY);
+    }
   }
 }
 
-function onWallPointerUp() {
-  if (wallDragged) {
-    lastWallDragAt = Date.now();
-  }
-}
-
-function onWallTouchStart(e: TouchEvent) {
+function onTouchStart(e: TouchEvent) {
+  if (scrubbing.value || e.touches.length !== 1) return;
+  e.stopPropagation();
   const t0 = e.touches[0];
-  if (!t0) return;
-  wallStartX = t0.clientX;
-  wallStartY = t0.clientY;
-  wallDragged = false;
+  beginPan(t0.clientX, t0.clientY);
 }
 
-function onWallTouchMove(e: TouchEvent) {
-  if (wallDragged) return;
+function onTouchMove(e: TouchEvent) {
+  if (!isPanning || scrubbing.value || !e.touches.length) return;
+  e.stopPropagation();
+  e.preventDefault();
   const t0 = e.touches[0];
-  if (!t0) return;
-  const dx = t0.clientX - wallStartX;
-  const dy = t0.clientY - wallStartY;
-  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
-    wallDragged = true;
-    lastWallDragAt = Date.now();
-  }
+  movePan(t0.clientX, t0.clientY);
 }
 
-function onWallTouchEnd() {
-  if (wallDragged) {
-    lastWallDragAt = Date.now();
-  }
+function onTouchEnd(e: TouchEvent) {
+  if (!isPanning) return;
+  e.stopPropagation();
+  endPan();
+}
+
+function onMouseDown(e: MouseEvent) {
+  if (scrubbing.value || e.button !== 0) return;
+  e.stopPropagation();
+  beginPan(e.clientX, e.clientY);
+  window.addEventListener('mousemove', onWindowMouseMove);
+  window.addEventListener('mouseup', onWindowMouseUp);
+}
+
+function onWindowMouseMove(e: MouseEvent) {
+  movePan(e.clientX, e.clientY);
+}
+
+function onWindowMouseUp() {
+  window.removeEventListener('mousemove', onWindowMouseMove);
+  window.removeEventListener('mouseup', onWindowMouseUp);
+  endPan();
+}
+
+function onWheel(e: WheelEvent) {
+  if (!layout.value) return;
+  const clamped = clampFoliaCamera(
+    layout.value,
+    camX - e.deltaX,
+    camY - e.deltaY,
+    viewportW.value,
+    viewportH.value,
+  );
+  camX = clamped.camX;
+  camY = clamped.camY;
+  syncCullNow();
 }
 
 function onTileClick(queueIndex: number) {
-  if (wallDragged || Date.now() - lastWallDragAt < 220) return;
+  if (didPanMove || Date.now() - lastPanReleaseAt < 220) return;
   if (queueIndex < 0 || queueIndex >= player.queue.length) return;
   echoSystem.haptic('light');
   if (queueIndex === player.currentIndex) {
     void player.togglePlay();
+    recenterOnHero(true);
   } else {
     void player.playQueue(player.queue, queueIndex);
   }
 }
 
-// ---- Dynamic Accent Glow for Hero Card ----
+// ---- Dynamic Accent Glow for Flush 2x2 In-Grid Hero Tile ----
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = String(hex || '').replace(/^#/, '').trim();
@@ -142,11 +351,16 @@ function hexToRgbTuple(hex: string): [number, number, number] {
 
 const accentHex = computed(() => player.palette?.accentDark || '#fa2d48');
 
-const heroCardStyle = computed(() => {
+const heroTileStyle = computed(() => {
+  const lay = layout.value;
+  if (!lay) return {};
   const [r, g, b] = hexToRgbTuple(accentHex.value);
   return {
-    borderColor: `rgba(${r}, ${g}, ${b}, 0.88)`,
-    boxShadow: `0 22px 56px rgba(0, 0, 0, 0.72), 0 0 28px rgba(${r}, ${g}, ${b}, 0.34)`,
+    transform: `translate3d(${lay.hero.x}px, ${lay.hero.y}px, 0)`,
+    width: `${lay.hero.width}px`,
+    height: `${lay.hero.height}px`,
+    borderColor: `rgba(${r}, ${g}, ${b}, 0.90)`,
+    boxShadow: `0 18px 46px rgba(0, 0, 0, 0.72), 0 0 24px rgba(${r}, ${g}, ${b}, 0.36)`,
   };
 });
 
@@ -158,7 +372,7 @@ const accentDotStyle = computed(() => {
   };
 });
 
-// ---- Real-Time 2-Line Synced Lyrics with Smooth Word Sweep ----
+// ---- Real-Time 2-Line Synced Lyrics with KRC Sweep ----
 
 const currentTrackOffsetKey = computed(() => {
   const s = player.currentSong;
@@ -167,28 +381,28 @@ const currentTrackOffsetKey = computed(() => {
 const lyricOffsetMs = computed(() => settings.getLyricOffset(currentTrackOffsetKey.value));
 
 const interpolatedMs = ref(player.currentTimeMs);
-let rafId = 0;
+let lyricRafId = 0;
 
 function stopLyricRaf() {
-  if (rafId) {
-    cancelAnimationFrame(rafId);
-    rafId = 0;
+  if (lyricRafId) {
+    cancelAnimationFrame(lyricRafId);
+    lyricRafId = 0;
   }
 }
 
 function tickLyricRaf() {
   interpolatedMs.value = player.getInterpolatedTimeMs();
   if (props.active && player.isPlaying) {
-    rafId = requestAnimationFrame(tickLyricRaf);
+    lyricRafId = requestAnimationFrame(tickLyricRaf);
   } else {
-    rafId = 0;
+    lyricRafId = 0;
   }
 }
 
 function syncLyricRafState() {
   interpolatedMs.value = player.getInterpolatedTimeMs();
   if (props.active && player.isPlaying) {
-    if (!rafId) rafId = requestAnimationFrame(tickLyricRaf);
+    if (!lyricRafId) lyricRafId = requestAnimationFrame(tickLyricRaf);
   } else {
     stopLyricRaf();
   }
@@ -320,183 +534,215 @@ const playModeIcon = computed(() => {
   return iconRepeat;
 });
 
+let resizeObs: ResizeObserver | null = null;
 onMounted(() => {
-  if (props.active) {
-    void nextTick(() => centerWallScroll(false));
+  measureViewport();
+  recenterOnHero(false);
+  if (typeof ResizeObserver !== 'undefined' && viewportRef.value) {
+    resizeObs = new ResizeObserver(() => measureViewport());
+    resizeObs.observe(viewportRef.value);
   }
 });
 
 onUnmounted(() => {
+  stopPanAnim();
   stopLyricRaf();
+  resizeObs?.disconnect();
+  resizeObs = null;
+  window.removeEventListener('mousemove', onWindowMouseMove);
+  window.removeEventListener('mouseup', onWindowMouseUp);
 });
 </script>
 
 <template>
-  <div v-if="player.currentSong" class="fm-root" data-folia-mosaic-stage>
-    <!-- Full-Bleed 3-Row Dimmed Album Cover Mosaic Wall -->
+  <div
+    v-if="player.currentSong && layout"
+    ref="viewportRef"
+    class="fm-root"
+    data-folia-mosaic-stage
+    @touchstart="onTouchStart"
+    @touchmove="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel="onTouchEnd"
+    @mousedown="onMouseDown"
+    @wheel.passive="onWheel"
+  >
+    <!-- Pure-GPU 2D Free-Pan Album World (120Hz translate3d, 2D Viewport Virtualized) -->
     <div
-      ref="wallScrollRef"
-      class="fm-wall-scroll"
+      ref="canvasRef"
+      class="fm-world"
       data-folia-mosaic-wall
-      @pointerdown="onWallPointerDown"
-      @pointermove="onWallPointerMove"
-      @pointerup="onWallPointerUp"
-      @touchstart.passive="onWallTouchStart"
-      @touchmove.passive="onWallTouchMove"
-      @touchend.passive="onWallTouchEnd"
+      :style="{
+        width: `${layout.worldWidth}px`,
+        height: `${layout.worldHeight}px`,
+      }"
     >
-      <div class="fm-wall-track">
-        <div
-          v-for="col in mosaicColumns"
-          :key="`fm-col-${col.colIndex}`"
-          class="fm-col"
-        >
-          <button
-            v-for="tile in col.tiles"
-            :key="tile.key"
-            type="button"
-            class="fm-tile"
-            :class="{ 'is-current': tile.isCurrent }"
-            :aria-label="tile.song.title"
-            @click="onTileClick(tile.queueIndex)"
-          >
-            <img
-              v-if="tile.song.coverUrl"
-              :src="tile.song.coverUrl"
-              loading="lazy"
-              decoding="async"
-              alt=""
-              class="fm-tile-img"
-            />
-            <div v-else class="fm-tile-fallback">
-              <Icon :icon="iconMusic" class="w-5 h-5 text-white/30" />
-            </div>
-            <div class="fm-tile-scrim" />
-            <span class="fm-tile-badge tabular-nums">{{ tile.badge }}</span>
-            <span class="fm-tile-title">{{ tile.song.title }}</span>
-          </button>
+      <!-- Virtualized 1x1 Neighbor Album Tiles -->
+      <button
+        v-for="cell in visibleCells"
+        :key="cell.key"
+        type="button"
+        class="fm-tile"
+        :class="{ 'is-current': cell.isCurrent }"
+        :style="{
+          transform: `translate3d(${cell.x}px, ${cell.y}px, 0)`,
+          width: `${layout.cellSize}px`,
+          height: `${layout.cellSize}px`,
+        }"
+        :aria-label="cell.song.title"
+        @click.stop="onTileClick(cell.queueIndex)"
+      >
+        <img
+          v-if="cell.song.coverUrl"
+          :src="cell.song.coverUrl"
+          loading="lazy"
+          decoding="async"
+          draggable="false"
+          alt=""
+          class="fm-tile-img"
+        />
+        <div v-else class="fm-tile-fallback">
+          <Icon :icon="iconMusic" class="w-5 h-5 text-white/30" />
         </div>
-      </div>
-    </div>
+        <div class="fm-tile-scrim" />
+        <span class="fm-tile-badge tabular-nums">{{ cell.badge }}</span>
+        <span class="fm-tile-title">{{ cell.song.title }}</span>
+      </button>
 
-    <!-- Soft Cinematic Outer Vignette -->
-    <div class="fm-vignette" />
+      <!-- FLUSH IN-GRID 2x2 HERO TILE (Aligned on exact grid seams — NEVER floats awkwardly over neighbors!) -->
+      <div
+        class="fm-hero-card"
+        :style="heroTileStyle"
+        data-folia-hero-card
+        @click.stop
+      >
+        <img
+          v-if="displayedCoverUrl"
+          :src="displayedCoverUrl"
+          decoding="async"
+          draggable="false"
+          :alt="player.currentSong.title"
+          class="fm-hero-bg"
+        />
+        <div v-else class="fm-hero-bg fm-hero-bg-empty" />
+        <div class="fm-hero-scrim" />
 
-    <!-- Centered Glowing Accent-Bordered Hero Card -->
-    <div
-      class="fm-hero-card"
-      :style="heroCardStyle"
-      data-folia-hero-card
-      @click.stop
-    >
-      <img
-        v-if="displayedCoverUrl"
-        :src="displayedCoverUrl"
-        decoding="async"
-        :alt="player.currentSong.title"
-        class="fm-hero-bg"
-      />
-      <div v-else class="fm-hero-bg fm-hero-bg-empty" />
-      <div class="fm-hero-scrim" />
+        <div class="fm-hero-content">
+          <div class="fm-hero-header">
+            <div class="fm-status-row">
+              <span class="fm-status-dot" :style="accentDotStyle" />
+              <span class="fm-status-text tabular-nums">
+                {{ t('np.mosaicNowPlaying') }} · #{{ layout.hero.badge }}
+              </span>
+            </div>
+            <div class="fm-track-title">{{ player.currentSong.title }}</div>
+            <div class="fm-track-artist">{{ player.currentSong.artist }}</div>
+          </div>
 
-      <div class="fm-hero-content">
-        <!-- Top-Left: Now Playing Status + Track Info -->
-        <div class="fm-hero-header">
-          <div class="fm-status-row">
-            <span class="fm-status-dot" :style="accentDotStyle" />
-            <span class="fm-status-text tabular-nums">
-              {{ t('np.mosaicNowPlaying') }} · #{{ currentBadge }}
+          <div
+            class="fm-lyrics-stage"
+            data-folia-lyrics
+            @click="!didPanMove && player.togglePlay()"
+          >
+            <template v-if="activeLyricLine?.text">
+              <div class="fm-lyric-active" :style="activeLyricSweepStyle">
+                {{ activeLyricLine.text }}
+              </div>
+              <div v-if="secondaryLyricText" class="fm-lyric-next">
+                {{ secondaryLyricText }}
+              </div>
+            </template>
+            <div v-else class="fm-lyric-empty">
+              {{ player.lyricsLoading ? t('common.loading') : t('np.mosaicNoLyrics') }}
+            </div>
+          </div>
+
+          <div class="fm-hero-controls">
+            <div class="fm-transport-group">
+              <button
+                type="button"
+                class="fm-ctl-btn am-tap"
+                :aria-label="player.isPlaying ? 'Pause' : 'Play'"
+                data-folia-play-btn
+                @click.stop="player.togglePlay()"
+              >
+                <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                class="fm-ctl-btn am-tap"
+                aria-label="Previous"
+                data-folia-prev-btn
+                @click.stop="player.previous(true)"
+              >
+                <Icon :icon="iconPlayerTrackPrevFilled" class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                class="fm-ctl-btn am-tap"
+                aria-label="Next"
+                data-folia-next-btn
+                @click.stop="player.next()"
+              >
+                <Icon :icon="iconPlayerTrackNextFilled" class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                class="fm-ctl-btn am-tap"
+                aria-label="Play Mode"
+                data-folia-mode-btn
+                @click.stop="player.cyclePlayMode()"
+              >
+                <Icon :icon="playModeIcon" class="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <span class="fm-time-readout tabular-nums">
+              {{ fmtMmSs(displayElapsedMs) }} / {{ fmtMmSs(player.durationMs) }}
             </span>
           </div>
-          <div class="fm-track-title">{{ player.currentSong.title }}</div>
-          <div class="fm-track-artist">{{ player.currentSong.artist }}</div>
         </div>
 
-        <!-- Center: 2-Line Cinematic Live Synced Lyrics -->
         <div
-          class="fm-lyrics-stage"
-          data-folia-lyrics
-          @click="player.togglePlay()"
+          class="fm-edge-scrub-hit"
+          data-folia-scrubber
+          @touchstart.stop
+          @touchmove.stop
+          @touchend.stop
+          @pointerdown="onScrubDown"
+          @pointermove="onScrubMove"
+          @pointerup="finishScrub($event, true)"
+          @pointercancel="finishScrub($event, false)"
         >
-          <template v-if="activeLyricLine?.text">
-            <div class="fm-lyric-active" :style="activeLyricSweepStyle">
-              {{ activeLyricLine.text }}
-            </div>
-            <div v-if="secondaryLyricText" class="fm-lyric-next">
-              {{ secondaryLyricText }}
-            </div>
-          </template>
-          <div v-else class="fm-lyric-empty">
-            {{ player.lyricsLoading ? t('common.loading') : t('np.mosaicNoLyrics') }}
+          <div class="fm-edge-scrub-track" :class="{ 'is-scrubbing': scrubbing }">
+            <div
+              class="fm-edge-scrub-fill"
+              :style="{
+                width: `${progressRatio * 100}%`,
+                backgroundColor: accentHex,
+              }"
+            />
           </div>
-        </div>
-
-        <!-- Bottom: Minimal 4-Button Transparent Transport + mm:ss Timestamp -->
-        <div class="fm-hero-controls">
-          <div class="fm-transport-group">
-            <button
-              type="button"
-              class="fm-ctl-btn am-tap"
-              :aria-label="player.isPlaying ? 'Pause' : 'Play'"
-              data-folia-play-btn
-              @click="player.togglePlay()"
-            >
-              <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              class="fm-ctl-btn am-tap"
-              aria-label="Previous"
-              data-folia-prev-btn
-              @click="player.previous(true)"
-            >
-              <Icon :icon="iconPlayerTrackPrevFilled" class="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              class="fm-ctl-btn am-tap"
-              aria-label="Next"
-              data-folia-next-btn
-              @click="player.next()"
-            >
-              <Icon :icon="iconPlayerTrackNextFilled" class="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              class="fm-ctl-btn am-tap"
-              aria-label="Play Mode"
-              data-folia-mode-btn
-              @click="player.cyclePlayMode()"
-            >
-              <Icon :icon="playModeIcon" class="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <span class="fm-time-readout tabular-nums">
-            {{ fmtMmSs(displayElapsedMs) }} / {{ fmtMmSs(player.durationMs) }}
-          </span>
-        </div>
-      </div>
-
-      <!-- Flush Bottom-Edge 2.5px Interactive Scrubber -->
-      <div
-        class="fm-edge-scrub-hit"
-        data-folia-scrubber
-        @pointerdown="onScrubDown"
-        @pointermove="onScrubMove"
-        @pointerup="finishScrub($event, true)"
-        @pointercancel="finishScrub($event, false)"
-      >
-        <div class="fm-edge-scrub-track" :class="{ 'is-scrubbing': scrubbing }">
-          <div
-            class="fm-edge-scrub-fill"
-            :style="{
-              width: `${progressRatio * 100}%`,
-              backgroundColor: accentHex,
-            }"
-          />
         </div>
       </div>
     </div>
+
+    <!-- Subtle Soft Outer Vignette -->
+    <div class="fm-vignette" />
+
+    <!-- Subtle Recenter Pill (appears only when user pans far from the in-grid 2x2 hero) -->
+    <Transition name="fm-pill-fade">
+      <button
+        v-if="heroOffscreen"
+        type="button"
+        class="fm-recenter-pill am-tap"
+        data-folia-recenter-btn
+        @touchstart.stop
+        @click.stop="echoSystem.haptic('light'); recenterOnHero(true)"
+      >
+        <Icon :icon="iconCurrentLocation" class="w-3.5 h-3.5 shrink-0" />
+        <span>{{ t('np.mosaicRecenter') }}</span>
+      </button>
+    </Transition>
   </div>
 </template>
 
@@ -508,54 +754,35 @@ onUnmounted(() => {
   background: #07080d;
   overflow: hidden;
   user-select: none;
+  touch-action: none;
+  cursor: grab;
 }
 
-.fm-wall-scroll {
+.fm-root:active {
+  cursor: grabbing;
+}
+
+.fm-world {
   position: absolute;
   top: 0;
-  right: 0;
-  bottom: 0;
   left: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-
-.fm-wall-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.fm-wall-track {
-  display: flex;
-  flex-direction: row;
-  gap: 4px;
-  height: 100%;
-  padding: 0 4px;
-  width: max-content;
-}
-
-.fm-col {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  height: 100%;
-  width: calc((100vh - 8px) / 3);
-  flex-shrink: 0;
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .fm-tile {
-  position: relative;
-  flex: 1 1 0;
-  width: 100%;
-  min-height: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
   border: 0;
   padding: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   overflow: hidden;
   background: #141722;
   text-align: left;
   cursor: pointer;
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .fm-tile.is-current {
@@ -572,12 +799,11 @@ onUnmounted(() => {
   height: 100%;
   object-fit: cover;
   filter: brightness(0.68) saturate(0.88);
-  transition: transform 220ms ease, filter 220ms ease;
+  pointer-events: none;
 }
 
 .fm-tile:active .fm-tile-img {
-  transform: scale(0.96);
-  filter: brightness(0.86);
+  filter: brightness(0.88);
 }
 
 .fm-tile-fallback {
@@ -601,8 +827,8 @@ onUnmounted(() => {
   pointer-events: none;
   background: linear-gradient(
     180deg,
-    rgba(6, 8, 12, 0.36) 0%,
-    rgba(6, 8, 12, 0.08) 40%,
+    rgba(6, 8, 12, 0.34) 0%,
+    rgba(6, 8, 12, 0.08) 42%,
     rgba(6, 8, 12, 0.80) 100%
   );
 }
@@ -610,12 +836,12 @@ onUnmounted(() => {
 .fm-tile-badge {
   position: absolute;
   top: 5px;
-  left: 6px;
+  left: 5px;
   z-index: 2;
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.64);
   padding: 1px 4px;
   border-radius: 3px;
   background: rgba(8, 10, 16, 0.48);
@@ -639,37 +865,20 @@ onUnmounted(() => {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
-.fm-vignette {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 6;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(6, 8, 14, 0.04) 36%,
-    rgba(6, 8, 14, 0.56) 100%
-  );
-}
-
-/* ==================== Centered Glowing Hero Card ==================== */
+/* ==================== Flush In-Grid 2x2 Hero Tile ==================== */
 .fm-hero-card {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 12;
-  transform: translate3d(-50%, -50%, 0);
-  width: min(50vw, 356px);
-  height: min(78vh, 296px);
-  min-width: 248px;
-  min-height: 220px;
-  border-radius: 14px;
+  top: 0;
+  left: 0;
+  z-index: 8;
+  border-radius: 8px;
   border-width: 1.5px;
   border-style: solid;
   overflow: hidden;
   background: #10131c;
+  will-change: transform;
+  backface-visibility: hidden;
+  transition: transform 280ms var(--spring-ease), border-color 280ms ease;
 }
 
 .fm-hero-bg {
@@ -681,7 +890,8 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scale(1.03);
+  transform: scale(1.02);
+  pointer-events: none;
 }
 
 .fm-hero-bg-empty {
@@ -709,7 +919,7 @@ onUnmounted(() => {
   z-index: 2;
   width: 100%;
   height: 100%;
-  padding: 12px 15px 12px;
+  padding: 10px 12px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -733,17 +943,17 @@ onUnmounted(() => {
 }
 
 .fm-status-text {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.05em;
   color: rgba(255, 255, 255, 0.78);
 }
 
 .fm-track-title {
-  margin-top: 3px;
-  font-size: 14.5px;
+  margin-top: 2px;
+  font-size: 13.5px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.24;
   color: #ffffff;
   white-space: nowrap;
   overflow: hidden;
@@ -752,7 +962,7 @@ onUnmounted(() => {
 }
 
 .fm-track-artist {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.70);
   white-space: nowrap;
@@ -766,15 +976,15 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
-  padding: 6px 0;
+  gap: 4px;
+  padding: 4px 0;
   cursor: pointer;
 }
 
 .fm-lyric-active {
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 800;
-  line-height: 1.32;
+  line-height: 1.3;
   letter-spacing: -0.01em;
   color: transparent;
   -webkit-background-clip: text;
@@ -787,10 +997,10 @@ onUnmounted(() => {
 }
 
 .fm-lyric-next {
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 500;
-  line-height: 1.3;
-  color: rgba(255, 255, 255, 0.62);
+  line-height: 1.28;
+  color: rgba(255, 255, 255, 0.64);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -798,7 +1008,7 @@ onUnmounted(() => {
 }
 
 .fm-lyric-empty {
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.58);
 }
@@ -807,22 +1017,22 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   padding-bottom: 2px;
 }
 
 .fm-transport-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .fm-ctl-btn {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 999px;
   border: 0;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.10);
   color: rgba(255, 255, 255, 0.94);
   display: inline-flex;
   align-items: center;
@@ -830,7 +1040,7 @@ onUnmounted(() => {
 }
 
 .fm-time-readout {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.72);
   letter-spacing: 0.02em;
@@ -865,5 +1075,49 @@ onUnmounted(() => {
 .fm-edge-scrub-fill {
   height: 100%;
   border-radius: 0 999px 999px 0;
+}
+
+.fm-vignette {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 12;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(6, 8, 14, 0) 48%,
+    rgba(6, 8, 14, 0.44) 100%
+  );
+}
+
+.fm-recenter-pill {
+  position: absolute;
+  left: max(var(--safe-left), 16px);
+  bottom: max(var(--safe-bottom), 14px);
+  z-index: 20;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.24);
+  background: rgba(14, 18, 30, 0.72);
+  color: rgba(255, 255, 255, 0.94);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44);
+}
+
+.fm-pill-fade-enter-active,
+.fm-pill-fade-leave-active {
+  transition: opacity 200ms ease, transform 220ms var(--spring-ease);
+}
+.fm-pill-fade-enter-from,
+.fm-pill-fade-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
 }
 </style>

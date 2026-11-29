@@ -288,6 +288,9 @@ onMounted(() => {
   }
 });
 
+// Track active landscape sub-mode so opaque Folia Mosaic pauses the hidden FluidCoverBackground (saves GPU!)
+const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow'>(settings.landscapeDefaultMode || 'studio');
+
 // Track extras: Chorus Climax marker (no comment count badge!)
 const climaxRange = ref<SongClimaxRange | null>(null);
 const showLyricOffsetBar = ref(false);
@@ -1148,18 +1151,19 @@ function openAudioEffectSheet() {
       :style="overlayDragStyle"
     >
       <FluidCoverBackground
-        :active="fluidBgActive"
+        :active="fluidBgActive && !(renderedLandscape && activeLandscapeMode === 'mosaic')"
         :colors="player.palette.fluidColors"
       />
 
       <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
       <div class="np-rot-stage" :class="orientationStageClass" data-orientation-stage>
-        <!-- ==================== LANDSCAPE 2-MODE STUDIO (Split Immersion / 3D Cover Flow) ==================== -->
+        <!-- ==================== LANDSCAPE 3-MODE STUDIO (Split Immersion / 2D Folia Mosaic / 3D Cover Flow) ==================== -->
         <LandscapeStudioStage
           v-if="renderedLandscape"
           :active="ui.nowPlayingOpen && renderedLandscape && orientationPhase === 'idle'"
           :displayed-cover-url="displayedCoverUrl"
           :climax-range="climaxRange"
+          @mode-change="(m) => { activeLandscapeMode = m; }"
         />
 
         <!-- ==================== PORTRAIT STAGE (Direct-DOM 3-Slot Ring + Hero Morph) ==================== -->

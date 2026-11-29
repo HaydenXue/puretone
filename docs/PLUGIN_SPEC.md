@@ -1,6 +1,6 @@
 # 弥音 · MELUNE 扩展插件协议与开发规范（`melune-ext/v1`）
 
-> 适用版本：**弥音 · MELUNE `v2.5.0+`**（推荐 `v2.6.0+`）
+> 适用版本：**弥音 · MELUNE `v2.5.0+`**（推荐 `v2.6.1+`）
 > 官方社区示例源：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)
 
 `melune-ext/v1` 是专为 **弥音 · MELUNE** 原创设计的轻量级、零原始 HTML 注入、强制完整性校验的移动端沙箱扩展规范。它确保播放器主程序核心保持 100% 纯净合规，同时让社区开发者能够安全扩展音频解析、歌词处理与交互工具面板。
@@ -53,10 +53,10 @@ my-melune-plugins/
 | `entry` | `string` | 否 | 入口文件名，默认 `"index.js"` |
 | `downloadUrl` | `string` | 是（索引中） | 插件入口代码 HTTPS 下载地址 |
 | `sha256` | `string` | 是 | 入口代码 UTF-8 字节的 64 位小写十六进制 SHA-256 摘要 |
-| `minAppVersion` | `string` | 否 | 最低宿主版本，如 `"2.5.0"` / `"2.5.2"` / `"2.6.0"` |
+| `minAppVersion` | `string` | 否 | 最低宿主版本，如 `"2.5.0"` / `"2.5.2"` / `"2.6.0"` / `"2.6.1"` |
 | `homepage` | `string` | 否 | 源码或文档主页 HTTPS 链接 |
 | `permissions` | `MelunePermission[]` | 是 | 声明所需的最小基础权限集合，禁止申请未使用的权限 |
-| `hostPermissions` | `MelunePermission[]` | 否 | 高版本宿主权限（如 `["player.control"]` / `["kugou.playlist"]`），旧版宿主会安全忽略该字段而不会拒载整份源索引，新版宿主自动并入权限审计与运行校验 |
+| `hostPermissions` | `MelunePermission[]` | 否 | 高版本宿主权限（如 `["player.control"]` / `["kugou.playlist"]` / `["media.local"]`），旧版宿主会安全忽略该字段而不会拒载整份源索引，新版宿主自动并入权限审计与运行校验 |
 
 ### 2.2 `melune-registry.json` 字段定义
 
@@ -77,7 +77,7 @@ my-melune-plugins/
 
 ## 3. 细粒度权限与 KuGou 路由白名单
 
-### 3.1 10 项沙箱权限
+### 3.1 11 项沙箱权限
 
 | 权限名 | 开放能力 |
 | :--- | :--- |
@@ -91,6 +91,7 @@ my-melune-plugins/
 | `ui.panel` | 注册 `ctx.registerPanel(...)` 提供声明式控制面板与实时状态徽章 `getBadge()` |
 | `lifecycle.launch` | 注册 `ctx.onAppLaunch(...)` 与 `ctx.onAuthLogin(...)` 生命周期钩子 |
 | `player.control` | `v2.5.2+` 读取当前播放摘要、监听切歌事件 `ctx.player.onTrackChange(...)`、调用 `ctx.player.pause()`；`v2.6.0+` 新增 `ctx.player.playTracks(tracks, startIndex)` 将匹配曲目直接送入原生播放队列 |
+| `media.local` | `v2.6.1+` 通过系统只读 MediaStore 访问本机音频目录：`ctx.media.checkPermission()`、`requestPermission()`、`scanLocalAudio({ minDurationSec, limit })`；配合 `resolvedUrl: content://...` 直通 Media3 本地播放且永不修改/删除本地文件 |
 
 ### 3.2 `ctx.kugou.callRoute` 允许路由白名单与错误行为
 
@@ -137,11 +138,12 @@ module.exports = defineMelunePlugin({
     ctx.ui.refreshPanel();
     ctx.log('info', '初始化完成'); // 'info' | 'warn' | 'error'，展示在诊断抽屉最近 20 条日志
 
-    // 6. 播控桥接（v2.5.2+ / v2.6.0+，需 player.control）
+    // 6. 播控与本机只读媒体桥接（需 player.control / media.local）
     // ctx.player.getCurrentTrack() / ctx.player.isPlaying()
-    // await ctx.player.pause()
-    // await ctx.player.playTracks(songs, 0)
+    // await ctx.player.pause() / ctx.player.playTracks(songs, 0)
     // ctx.player.onTrackChange((track) => {})
+    // await ctx.media.checkPermission() / ctx.media.requestPermission()
+    // await ctx.media.scanLocalAudio({ minDurationSec: 15, limit: 1500 })
 
     // 7. 能力挂载（按权限启用）
     // ctx.registerPanel({ render, onAction, getBadge })
@@ -158,7 +160,7 @@ module.exports = defineMelunePlugin({
 
 ---
 
-## 5. 11 种声明式 Liquid Glass UI 区块与实时状态徽章
+## 5. 13 种声明式 Liquid Glass UI 区块与实时状态徽章
 
 `render()` 返回 `{ subtitle?: string, sections: Array<{ title?: string, blocks: MelunePanelBlock[] }> }`，每个 `section` 渲染为弥音原生 `rounded-[22px] bg-[var(--bg-card)]` 卡片；可选实现 `getBadge()` 返回 `{ text: string, tone?: 'neutral' | 'success' | 'warning' | 'accent' } | null`，宿主将在「已安装列表」、主页及档案页快捷胶囊实时展示状态徽章。
 
@@ -168,12 +170,14 @@ module.exports = defineMelunePlugin({
 | `kv-grid` | `columns?: 2 \| 3, items: [{ label, value, accent?, muted? }]` | 2/3 列键值概览网格 |
 | `notice` | `tone?: 'info'\|'success'\|'warning'\|'error', title?, text` | 状态提示横幅 |
 | `copy-code` | `label, code, hint?` | 带「复制」药丸按钮的邀请码卡片 |
-| `button-row` | `buttons: [{ id, label, action, payload?, variant?: 'primary'\|'secondary'\|'danger', disabled?, loading? }]` | 1–3 列原生药丸操作按钮 |
+| `button-row` | `buttons: [{ id, label, action, payload?, variant?: 'primary'\|'secondary'\|'danger', disabled?, loading?, allowWhileBusy? }]` | 1–3 列原生药丸操作按钮（`v2.6.1+` 支持 `allowWhileBusy` 在长任务中保持「停止」按钮即时可点） |
 | `toggle` | `id, label, sub?, value: boolean, action` | 原生全局 `.ios-switch` 开关行（`onAction` 收到 `{ id, value }`） |
 | `text-input` | `id, label, placeholder?, value, submitLabel?, action, hint?, clearable?, multiline?, rows?` | 单行胶囊输入框或 `v2.6.0+` 多行圆角文本框 + 提交按钮（`onAction` 收到 `{ id, value }`） |
 | `steps` | `items: [{ label, status: 'idle'\|'running'\|'success'\|'already'\|'failed'\|'skipped', detail? }]` | 分步执行清单 |
 | `calendar` | `title, cells: [{ empty?, key, day?, isToday?, isClaimed?, isFailed?, isFuture? }]` | 月度打卡日历网格 |
 | `badge-list` | `title?, items: [{ label, active?, action?, payload? }]` | 可交互胶囊预设/标签组 |
+| `progress` | `label, current, total, detail?, tone?: 'accent'\|'success'\|'warning'` | `v2.6.1+` 主题色实时进度条与百分比指示（适用于千首大歌单导入与批量识曲） |
+| `track-list` | `title?, emptyText?, items: [{ id, title, artist, album?, coverUrl?, badge?, durationText?, active?, action, payload? }]` | `v2.6.1+` 弥音原生歌曲行列表（含封面/占位音符、音质胶囊、正在播放高亮与点击即播） |
 | `collapsible` | `id, title, summary?, defaultOpen?, blocks: MelunePanelBlock[]` | `v2.5.2+` 默认收起的高级配置折叠抽屉（让普通用户首屏极简清爽） |
 
 ---

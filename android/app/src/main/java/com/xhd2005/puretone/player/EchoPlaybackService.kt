@@ -32,6 +32,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
@@ -298,6 +299,62 @@ private class PerItemHeaderDataSource(
     override fun close() = delegate.close()
 }
 
+/**
+ * Routes local device URIs (`content://`, `file://`) directly through Media3's `DefaultDataSource`
+ * (bypassing `OkHttpDataSource` and `SimpleCache` so local files play at 0ms offline without
+ * duplicating bytes on disk), while remote `http(s)://` streams keep the full cache + per-item
+ * header pipeline untouched.
+ */
+@OptIn(UnstableApi::class)
+private class SchemeRoutingDataSource(
+    private val localFactory: () -> DataSource,
+    private val remoteFactory: () -> DataSource,
+) : DataSource {
+    private val transferListeners = ArrayList<TransferListener>()
+    private var activeDelegate: DataSource? = null
+    private var localSource: DataSource? = null
+    private var remoteSource: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        transferListeners.add(transferListener)
+        localSource?.addTransferListener(transferListener)
+        remoteSource?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val delegate = if (EchoPlaybackService.isLocalAudioUri(dataSpec.uri.toString())) {
+            localSource ?: localFactory().also { src ->
+                transferListeners.forEach { src.addTransferListener(it) }
+                localSource = src
+            }
+        } else {
+            remoteSource ?: remoteFactory().also { src ->
+                transferListeners.forEach { src.addTransferListener(it) }
+                remoteSource = src
+            }
+        }
+        activeDelegate = delegate
+        return delegate.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return activeDelegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = activeDelegate?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        activeDelegate?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        try {
+            activeDelegate?.close()
+        } finally {
+            activeDelegate = null
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 private class ResilientAudioLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(5) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -514,6 +571,14 @@ class EchoPlaybackService : MediaSessionService() {
             .setUpstreamDataSourceFactory(perItemUpstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
+        val localDataSourceFactory = DefaultDataSource.Factory(applicationContext)
+        val routingDataSourceFactory = DataSource.Factory {
+            SchemeRoutingDataSource(
+                localFactory = { localDataSourceFactory.createDataSource() },
+                remoteFactory = { cacheDataSourceFactory.createDataSource() },
+            )
+        }
+
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
 
@@ -532,7 +597,7 @@ class EchoPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSourceFactory, extractorsFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(ResilientAudioLoadErrorPolicy())
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -566,7 +631,9 @@ class EchoPlaybackService : MediaSessionService() {
                     ?: return
 
                 // Guard against truncated stream / truncated cache / sneaky 60s trial hitting EOF early
+                val prevEntryForCheck = queuedTracks.firstOrNull()
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    !isLocalAudioUri(prevEntryForCheck?.url) &&
                     shouldTriggerPrematureEndRecovery(
                         lastPositionMs = lastPlayingPositionMs,
                         knownStreamDurationMs = lastKnownStreamDurationMs,
@@ -643,15 +710,17 @@ class EchoPlaybackService : MediaSessionService() {
                 val buffering = playbackState == Player.STATE_BUFFERING
                 val ended = playbackState == Player.STATE_ENDED
                 if (ended) {
-                    if (shouldTriggerPrematureEndRecovery(
+                    val curEndIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
+                    val activeEndEntry = queuedTracks.getOrNull(curEndIdx) ?: queuedTracks.firstOrNull()
+                    if (!isLocalAudioUri(activeEndEntry?.url) &&
+                        shouldTriggerPrematureEndRecovery(
                             lastPositionMs = lastPlayingPositionMs,
                             knownStreamDurationMs = lastKnownStreamDurationMs,
                             catalogDurationMs = originalCatalogDurationMs,
                             alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
                         )
                     ) {
-                        val curIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
-                        val activeEntry = queuedTracks.getOrNull(curIdx) ?: queuedTracks.firstOrNull()
+                        val activeEntry = activeEndEntry
                         val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
                         val expectedSeq = currentTrackSeq
                         recoveredPrematureEofForSeq = expectedSeq
@@ -689,16 +758,19 @@ class EchoPlaybackService : MediaSessionService() {
                         }
 
                         // Detect 30s/60s VIP trial snippets IMMEDIATELY at header load (before chorus cut-off!)
+                        // Local device files (content:// / file://) are never trial snippets.
                         val expectedSeq = currentTrackSeq
-                        if (isUnexpectedShortStream(
+                        val curReadyIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
+                        val activeReadyEntry = queuedTracks.getOrNull(curReadyIdx) ?: queuedTracks.firstOrNull()
+                        if (!isLocalAudioUri(activeReadyEntry?.url) &&
+                            isUnexpectedShortStream(
                                 actualStreamDurationMs = dur,
                                 catalogDurationMs = originalCatalogDurationMs,
                                 alreadyCheckedOrRecovery = isCurrentLoadRecovery || checkedShortTrialForSeq == expectedSeq,
                             )
                         ) {
                             checkedShortTrialForSeq = expectedSeq
-                            val curIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
-                            val activeEntry = queuedTracks.getOrNull(curIdx) ?: queuedTracks.firstOrNull()
+                            val activeEntry = activeReadyEntry
                             removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
                             cancelFade()
                             cancelRecoveryFallback()
@@ -1836,6 +1908,12 @@ class EchoPlaybackService : MediaSessionService() {
                 "fm" -> "私人电台"
                 else -> "列表循环"
             }
+        }
+
+        fun isLocalAudioUri(uri: String?): Boolean {
+            val clean = uri?.trim().orEmpty()
+            return clean.startsWith("content://", ignoreCase = true) ||
+                clean.startsWith("file://", ignoreCase = true)
         }
 
         /**

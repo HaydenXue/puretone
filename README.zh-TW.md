@@ -102,7 +102,7 @@
 - **歌手與專輯檔案**：提供高清歌手主頁（作品/專輯/粉絲統計、簡介彈窗、關注/取消關注、熱門與最新篩選、合唱多歌手選擇器）與完整專輯詳情頁。
 - **進階播放**：基於 Jetpack Media3 原生 2 曲前瞻佇列，支援佇列置頂/移除、播放模式切換、倍速播放、餘弦淡入淡出切歌（關閉 / `1.5s` / `3s` / `5s`），並在 seek 短暫緩衝期維持播放態穩定，徹底消除封面縮放抽搐與進度條回彈。
 - **零中斷自癒與試聽攔截**：每首曲目獨立綁定 HTTP 請求標頭，徹底隔離預載下一首報錯；全鏈路攔截 30s / 60s 試聽片段與提前 EOF 截斷流，異常時按多級原地精確秒數續播，絕不中途自動切歌。
-- **全域直向鎖定 & 零閃屏三模式橫螢幕沉浸台**：日常使用全域鎖定直螢幕絕不誤旋轉；在播放頁輕點「橫螢幕」觸發原生 `FluidTransitionCurtainView` 動態流光幕布零白屏旋轉，提供 **「雙欄沉浸台」「Folia 封面矩陣畫廊」「3D 封面牆」** 三檔流暢切換（記憶上次模式），其中封面矩陣畫廊採用 3 行暗調密鋪專輯牆防誤觸瀏覽 + 中央發光動態彩邊主卡 2 行即時逐字同步歌詞與貼底細進度條，退出或按返回鍵優雅回歸直向；直螢幕封面切歌採用 Direct-DOM 3-Slot 環形槽位與 120Hz 物理彈簧，零卡頓、零反向回彈。
+- **全域直向鎖定 & 零閃屏三模式橫螢幕沉浸台**：日常使用全域鎖定直螢幕絕不誤旋轉；在播放頁輕點「橫螢幕」觸發原生 `FluidTransitionCurtainView` 動態流光幕布零白屏旋轉，提供 **「雙欄沉浸台」「2D 自由平鋪 Folia 封面矩陣」「Direct-DOM 120Hz 3D 封面牆」** 三檔流暢切換（記憶上次模式）。封面矩陣支援上下左右 2D 慣性拖曳、2D 視口虛擬化（千首歌單恆定掛載 ~24–36 個可見磚塊，零閃爍切歌）、目前播放嚴絲合縫嵌在網格內 `2×2` 發光格位與「回到目前播放」膠囊，並自動暫停底層隱藏流體背景省電降熱；3D 封面牆採用 `touch-action: none` 與 Direct-DOM 120Hz 變換，零卡死、零裁切。直螢幕封面切歌採用 Direct-DOM 3-Slot 環形槽位與 120Hz 物理彈簧。
 - **原生 Kotlin 旗艦桌面懸浮歌詞**：零 WebView `TYPE_APPLICATION_OVERLAY` 懸浮窗直連 `EchoPlaybackService`，支援 **彌音前景自動隱藏、退至桌面自動浮現**、設定頁 5 秒原地預覽、雙行/譯文、3 檔字號、4 檔配色（含動態封面取色）、垂直拖動記憶、Liquid Glass 迷你播控列及 `FLAG_NOT_TOUCHABLE` 觸控穿透鎖定 + 通知欄一鍵解鎖。
 - **原創 `melune-ext/v1` 沙盒擴充生態**：主程式核心保持 100% 純淨合規，堅持 **「UI 100% 彌音原生統一 · 能做成外掛的盡量做成外掛」** 原則；預置官方精選擴充源 [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（冷啟動零請求、按需同步、絕不自動安裝），提供 **一般模式 / 開發者模式** 雙視圖、App Store 級「精選推薦」大卡、4 字極簡短名與即時狀態徽章、**獨立於 App 本體的單外掛/批次熱更新**、主頁快捷膠囊直達及 `melune://ext/install` 深鏈安裝。
 - **私人 FM**：智慧推薦個人化電台，並於播放接近佇列尾端時提前續載，息屏不斷流。
@@ -122,7 +122,7 @@
 
 彌音主程式保持極簡與合規，不內建簽到腳本、自動組隊或第三方音源爬蟲。所有可選進階能力均透過原創的 **`melune-ext/v1`** 沙盒擴充體系承載：
 
-- **預設官方精選源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精選 6 款 4 字短名官方擴充：「每日簽到」「自動組隊」「音源解灰」「歌單匯入」「助眠定時」「歌詞淨化」）。冷啟動零額外請求，僅在開啟 **我的 → 擴充外掛** 時按需拉取，外掛獨立於軟體本身隨時熱更新，**絕不自動安裝**。
+- **預設官方精選源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精選 7 款 4 字短名官方擴充：「每日簽到」「自動組隊」「音源解灰」「歌單匯入」「本機識曲」「助眠定時」「歌詞淨化」；支援千首大歌單斷點續傳匯入與唯讀 MediaStore 本機掃描詞圖補全）。冷啟動零額外請求，僅在開啟 **我的 → 擴充外掛** 時按需拉取，外掛獨立於軟體本身隨時熱更新，**絕不自動安裝**。
 - **一般/開發者雙模式與硬核安全**：一般使用者零技術噪音，一鍵開關即用並可「放到主頁快捷直達」；開啟「開發者模式」可解鎖自訂源、安全模式、20 條沙盒日誌與權限審計。底層強制 UTF-8 SHA-256 校驗、零明文 Token 暴露、`ext.data.<id>:*` 隔離儲存與宣告式原生 Liquid Glass UI（零 `v-html`）。
 - **外掛開發與演進文件**：詳見 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)** 與 **[`docs/ROADMAP.md`](docs/ROADMAP.md)**（含 Pad 適配、本機識曲/下載與無頭多音源路線圖）。
 
@@ -138,7 +138,7 @@
 - **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1（`ExoPlayer` + `MediaSessionService` + `SimpleCache`）
 - **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（`server` 子模組，端側零中轉直連）
-- **Testing**: [Vitest](https://vitest.dev/) 3（146 項前端測試）+ JUnit 4（Android 原生單測）
+- **Testing**: [Vitest](https://vitest.dev/) 3（153 項前端測試）+ JUnit 4（Android 原生單測）
 
 ## 🚀 快速開始
 
