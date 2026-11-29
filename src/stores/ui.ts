@@ -14,7 +14,7 @@ export const useUiStore = defineStore('ui', () => {
   const requestedLandscapeStage = ref<'studio' | 'mosaic' | 'coverflow' | null>(null);
   /** Plugin-unlocked full-screen portrait infinite cover mosaic wall (`melune-folia`). */
   const portraitCoverWallOpen = ref(false);
-  const portraitCoverWallTab = ref<'queue' | 'albums' | 'playlists'>('queue');
+  const portraitCoverWallTab = ref<'playlists' | 'albums' | 'artists' | 'queue'>('albums');
   const audioEffectSheetOpen = ref(false);
   const accountSheetOpen = ref(false);
   const accountSheetTab = ref<'profile' | 'plugins' | 'settings'>('profile');
@@ -124,7 +124,7 @@ export const useUiStore = defineStore('ui', () => {
     setNowPlayingLandscape(true);
   }
 
-  function openPortraitCoverWall(tab: 'queue' | 'albums' | 'playlists' = 'queue') {
+  function openPortraitCoverWall(tab: 'playlists' | 'albums' | 'artists' | 'queue' = 'albums') {
     echoSystem.haptic('light');
     portraitCoverWallTab.value = tab;
     portraitCoverWallOpen.value = true;

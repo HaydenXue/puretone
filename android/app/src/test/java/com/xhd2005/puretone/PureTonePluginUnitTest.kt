@@ -6,6 +6,9 @@ import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
 import com.xhd2005.puretone.player.QueuedTrackEntry
+import com.xhd2005.puretone.player.TrackAcousticProbe
+import com.xhd2005.puretone.player.TrackAcousticProfile
+import com.xhd2005.puretone.player.TrackLoudnessStore
 import com.xhd2005.puretone.player.TrackMetadataPayload
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
@@ -295,7 +298,7 @@ class PureTonePluginUnitTest {
             (1.0 * sin(2.0 * PI * 60.0 * f / sr)).toFloat()
         }
         dsp.setPreset("bass")
-        dsp.setVolumeLeveling(true)
+        dsp.setVolumeLeveling(false)
         val hotOut = dsp.processFloatSamplesForTest(hotSine, sr, 2)
         var maxPeak = 0.0f
         for (s in hotOut) {
@@ -321,18 +324,44 @@ class PureTonePluginUnitTest {
         val boundaryDelta = abs(outB[0] - outA[outA.size - 2])
         assertTrue("Preset switch boundary must be click-free (delta=$boundaryDelta)", boundaryDelta < 0.08f)
 
-        // 4. Volume leveling lifts quiet track RMS meaningfully
+        // 4. Bidirectional ITU-R BS.1770 LUFS leveler: boosts quiet track AND attenuates hot track
         val dspLvl = PureToneDspAudioProcessor()
         dspLvl.setPreset("flat")
+        dspLvl.setTargetLufs(-14.0)
         dspLvl.setVolumeLeveling(true)
-        // Warm up envelope across 4 blocks (~200ms)
-        var leveled = quietSine
-        repeat(4) {
-            leveled = dspLvl.processFloatSamplesForTest(quietSine, sr, 2)
+        var leveledQuiet = quietSine
+        repeat(8) {
+            leveledQuiet = dspLvl.processFloatSamplesForTest(quietSine, sr, 2)
         }
-        val inRms = sqrt(quietSine.map { it * it }.average())
-        val outRms = sqrt(leveled.map { it * it }.average())
-        assertTrue("Volume leveling should boost quiet track RMS ($inRms -> $outRms)", outRms > inRms * 1.15)
+        val inQuietRms = sqrt(quietSine.map { it * it }.average())
+        val outQuietRms = sqrt(leveledQuiet.map { it * it }.average())
+        assertTrue("Bidirectional leveler should boost quiet track RMS ($inQuietRms -> $outQuietRms)", outQuietRms > inQuietRms * 1.25)
+
+        // Hot master (~ -3.7 LUFS stereo 1kHz sine) must be strongly attenuated toward -14 LUFS (NEVER boosted!)
+        val loudMaster = FloatArray(frames * 2) { idx ->
+            val f = idx / 2
+            (0.65 * sin(2.0 * PI * 1000.0 * f / sr)).toFloat()
+        }
+        val dspHot = PureToneDspAudioProcessor()
+        dspHot.setPreset("flat")
+        dspHot.setTargetLufs(-14.0)
+        dspHot.setVolumeLeveling(true)
+        var hotDayOut = loudMaster
+        repeat(6) {
+            hotDayOut = dspHot.processFloatSamplesForTest(loudMaster, sr, 2)
+        }
+        val inHotRms = sqrt(loudMaster.map { it * it }.average())
+        val outDayRms = sqrt(hotDayOut.map { it * it }.average())
+        assertTrue("Hot master must be attenuated below input ($outDayRms < $inHotRms)", outDayRms < inHotRms * 0.55)
+
+        // Night sleep -18 LUFS target attenuates even further than day -14 LUFS
+        dspHot.setTargetLufs(-18.0)
+        var hotNightOut = loudMaster
+        repeat(6) {
+            hotNightOut = dspHot.processFloatSamplesForTest(loudMaster, sr, 2)
+        }
+        val outNightRms = sqrt(hotNightOut.map { it * it }.average())
+        assertTrue("Sleep -18 LUFS must be softer than day -14 LUFS ($outNightRms < $outDayRms)", outNightRms < outDayRms * 0.72)
     }
 
     @Test
@@ -535,5 +564,83 @@ class PureTonePluginUnitTest {
         assertEquals("FLAC", EchoSystemPlugin.inferAudioFormatLabel("song.FLAC", "audio/flac"))
         assertEquals("MP3", EchoSystemPlugin.inferAudioFormatLabel("song.mp3", "audio/mpeg"))
         assertEquals("M4A", EchoSystemPlugin.inferAudioFormatLabel("unknown_ext", "audio/mp4"))
+    }
+
+    @Test
+    fun bs1770LoudnessAndDualDeckCrossfadeHelpers_verifyBidirectionalGainAndBeatSync() {
+        // 1. ITU-R BS.1770 K-weighting & bidirectional gain computation
+        val attenHot = PureToneDspAudioProcessor.computeDesiredGainLinear(measuredLufs = -6.0, targetLufs = -14.0)
+        assertTrue("Hot -6 LUFS track must attenuate around 0.40x ($attenHot)", attenHot in 0.35..0.45)
+
+        val boostQuiet = PureToneDspAudioProcessor.computeDesiredGainLinear(measuredLufs = -24.0, targetLufs = -14.0)
+        assertTrue("Quiet -24 LUFS track must boost toward -14 LUFS ($boostQuiet)", boostQuiet in 3.0..3.56)
+
+        val noiseGuard = PureToneDspAudioProcessor.computeDesiredGainLinear(measuredLufs = -62.0, targetLufs = -14.0)
+        assertEquals("Noise floor <= -58 LUFS must hold unity gain", 1.0, noiseGuard, 0.001)
+
+        // 2. TrackLoudnessStore LRU eviction (cap = 2) & JSON roundtrip
+        val store = TrackLoudnessStore.createInMemoryForTest(maxEntries = 2)
+        store.put(TrackAcousticProfile("k1", -10.5, 120.0, 200L, 195_000L), persistNow = false)
+        store.put(TrackAcousticProfile("k2", -18.2, 92.0, 0L, 0L), persistNow = false)
+        assertEquals(-10.5, store.get("k1")!!.measuredLufs, 0.01) // touches k1 -> k2 becomes LRU
+        store.put(TrackAcousticProfile("k3", -13.0, 128.0, 100L, 180_000L), persistNow = false)
+        assertEquals(2, store.size())
+        assertEquals(null, store.get("k2"))
+        assertEquals(-13.0, store.get("k3")!!.measuredLufs, 0.01)
+
+        val encoded = TrackLoudnessStore.serializeProfiles(listOf(store.get("k1")!!, store.get("k3")!!))
+        val decoded = TrackLoudnessStore.deserializeProfiles(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals(120.0, decoded[0].estimatedBpm, 0.1)
+
+        // 3. Equal-power cos/sin crossfade satisfies out^2 + in^2 == 1.0 across entire blend
+        for (step in 0..10) {
+            val p = step / 10.0f
+            val (outG, inG) = EchoPlaybackService.computeEqualPowerGains(p)
+            val powerSum = outG * outG + inG * inG
+            assertEquals("Equal-power sum at $p must be 1.0", 1.0f, powerSum, 0.002f)
+        }
+
+        // 4. Beat-sync speed ratio strictly bounded [0.94, 1.06] & handles half/double-time or extreme mismatch
+        assertEquals(1.05f, EchoPlaybackService.computeBeatSyncSpeedRatio(120.0, 126.0), 0.005f)
+        assertEquals(0.958f, EchoPlaybackService.computeBeatSyncSpeedRatio(120.0, 115.0), 0.005f)
+        assertEquals(1.0f, EchoPlaybackService.computeBeatSyncSpeedRatio(80.0, 160.0), 0.005f)
+        assertEquals(0.94f, EchoPlaybackService.computeBeatSyncSpeedRatio(80.0, 148.0), 0.005f)
+        assertEquals(1.0f, EchoPlaybackService.computeBeatSyncSpeedRatio(100.0, 133.0), 0.005f)
+
+        // 5. Auto transition plan per mode
+        val rhythmPlan = EchoPlaybackService.computeAutoTransitionPlan(
+            mode = "rhythm",
+            configuredDurationMs = 4500L,
+            beatSync = true,
+            baseSpeed = 1.0f,
+            outgoingDurationMs = 200_000L,
+            outgoingOutroSoftAtMs = 196_000L,
+            incomingIntroSoftEndMs = 800L,
+            outgoingBpm = 120.0,
+            incomingBpm = 125.0,
+        )
+        assertTrue(rhythmPlan.shouldOverlap)
+        assertEquals(4000L, rhythmPlan.fadeDurationMs)
+        assertEquals(800L, rhythmPlan.incomingStartPosMs)
+        assertTrue(rhythmPlan.outgoingTargetSpeed in 1.03f..1.05f)
+
+        val gaplessPlan = EchoPlaybackService.computeAutoTransitionPlan(
+            mode = "gapless",
+            configuredDurationMs = 4500L,
+            beatSync = false,
+            baseSpeed = 1.0f,
+            outgoingDurationMs = 200_000L,
+            outgoingOutroSoftAtMs = 196_000L,
+            incomingIntroSoftEndMs = 800L,
+            outgoingBpm = 120.0,
+            incomingBpm = 125.0,
+        )
+        assertFalse(gaplessPlan.shouldOverlap)
+
+        // 6. TrackAcousticProbe BPM estimator finds ~120 BPM periodic impulse train (every 25 * 20ms = 500ms)
+        val env = DoubleArray(300) { idx -> if (idx % 25 == 0) 0.9 else 0.1 }
+        val bpm = TrackAcousticProbe.estimateBpmFromOnsets(env)
+        assertEquals(120.0, bpm, 2.0)
     }
 }

@@ -1,4 +1,4 @@
-export type PortraitWallTab = 'queue' | 'albums' | 'playlists';
+export type PortraitWallTab = 'playlists' | 'albums' | 'artists' | 'queue';
 
 export interface PortraitWallTileItem {
   id: string;
@@ -6,10 +6,13 @@ export interface PortraitWallTileItem {
   subtitle: string;
   coverUrl: string;
   kind: PortraitWallTab;
+  shape?: 'square' | 'circle';
   queueIndex?: number;
   playlistId?: string;
   albumId?: string;
   albumName?: string;
+  artistId?: string;
+  artistName?: string;
   songIndex?: number;
   active?: boolean;
 }

@@ -131,21 +131,21 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('padding-right: 12px');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.6.4-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.6.4-beta.1');
+    expect(pkg.version).toBe('2.6.4-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.6.4-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 30');
-    expect(gradle).toContain('versionName "2.6.4-beta.1"');
+    expect(gradle).toContain('versionCode 31');
+    expect(gradle).toContain('versionName "2.6.4-beta.2"');
   });
 
-  it('verifies melune-folia v1.2.0 panel feedback, short chip labels & one-tap landscape preview when present', async () => {
+  it('verifies melune-folia v2.0.0 3-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('1.2.0');
+    expect(manifest.version).toBe('2.0.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
     let lyricStyle = 'karaoke';
@@ -154,7 +154,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     const toasts: string[] = [];
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.4-beta.1',
+      getAppVersion: () => '2.6.4-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -185,10 +185,16 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     });
     expect(ok).toBe(true);
 
+    // Tab 1 (lyrics default) -> switch to Tab 3 (landscape) to verify mosaic actions
+    const lyricsView = await pluginRuntime.renderPluginPanel('melune-folia');
+    const topSeg = lyricsView?.sections?.[0]?.blocks?.[0];
+    expect(topSeg?.type).toBe('segmented');
+
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', { id: 'landscape' });
     const view = await pluginRuntime.renderPluginPanel('melune-folia');
     const allBlocks = (view?.sections || []).flatMap((s) => s.blocks);
-    const previewBtn = allBlocks.find((b) => b.type === 'button-row');
-    expect(previewBtn?.type === 'button-row' ? previewBtn.buttons[0].action : '').toBe('previewLandscapeMosaic');
+    const hero = allBlocks.find((b) => b.type === 'hero-banner');
+    expect(hero?.type === 'hero-banner' ? hero.primaryAction?.action : '').toBe('previewLandscapeMosaic');
     const gapChips = allBlocks.find((b) => b.type === 'filter-chips' && b.items[0]?.id === 'gap-0');
     expect(gapChips?.type === 'filter-chips' ? gapChips.items.map((i) => i.label) : []).toEqual([
       '无缝 0px',

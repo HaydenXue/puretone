@@ -135,6 +135,40 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun crossfadeToTrack(call: PluginCall) {
+        val url = call.getString("url")?.trim()
+        if (url.isNullOrEmpty()) {
+            call.reject("Missing url")
+            return
+        }
+        val headers = parseHeaders(call.getObject("headers"))
+        val metadata = parseMetadata(call.getObject("metadata"))
+        val autoPlay = call.getBoolean("autoPlay", true) ?: true
+        val trackSeq = call.getInt("trackSeq") ?: 0
+        val cacheKey = call.getString("cacheKey")?.takeIf { it.isNotBlank() }
+        val queueIndex = call.getInt("queueIndex") ?: -1
+        val fadeDurationMs = (
+            call.getInt("fadeDurationMs")?.toLong()
+                ?: EchoPlaybackService.DEFAULT_MANUAL_CROSSFADE_MS
+            ).coerceIn(200L, 4000L)
+
+        startForegroundPlaybackServiceSafe()
+        ensureServiceBound { svc ->
+            svc.crossfadeToTrack(
+                url = url,
+                headers = headers,
+                metadata = metadata,
+                autoPlay = autoPlay,
+                trackSeq = trackSeq,
+                cacheKey = cacheKey,
+                queueIndex = queueIndex,
+                fadeDurationMs = fadeDurationMs,
+            )
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun syncUpcomingTracks(call: PluginCall) {
         val rawArr = call.getArray("tracks")
         val entries = mutableListOf<QueuedTrackEntry>()
@@ -309,11 +343,69 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun setTransitionConfig(call: PluginCall) {
+        val mode = call.getString("mode") ?: "rhythm"
+        val durationMs = call.getInt("durationMs") ?: 4500
+        val beatSync = call.getBoolean("beatSync", false) ?: false
+        val fadeInEnabled = call.getBoolean("fadeInEnabled", true) ?: true
+        val fadeInMs = call.getInt("fadeInMs") ?: 1000
+        ensureServiceBound { svc ->
+            svc.setTransitionConfig(mode, durationMs, beatSync, fadeInEnabled, fadeInMs)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun setTransitionFadeMs(call: PluginCall) {
         val fadeMs = call.getInt("fadeMs") ?: 1500
         ensureServiceBound { svc ->
             svc.setTransitionFadeMs(fadeMs)
             call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun setLoudnessConfig(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        val targetLufs = call.getDouble("targetLufs") ?: -14.0
+        ensureServiceBound { svc ->
+            svc.setLoudnessConfig(enabled, targetLufs)
+            val snap = svc.getLoudnessSnapshot()
+            call.resolve(
+                JSObject()
+                    .put("measuredLufs", snap.measuredLufs)
+                    .put("targetLufs", snap.targetLufs)
+                    .put("appliedGainDb", snap.appliedGainDb)
+                    .put("integratedLufs", snap.integratedLufs)
+                    .put("levelingEnabled", snap.levelingEnabled),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun getLoudnessStats(call: PluginCall) {
+        val svc = EchoPlaybackService.activeService
+        if (svc == null) {
+            call.resolve(
+                JSObject()
+                    .put("measuredLufs", -14.0)
+                    .put("targetLufs", -14.0)
+                    .put("appliedGainDb", 0.0)
+                    .put("integratedLufs", -70.0)
+                    .put("levelingEnabled", false),
+            )
+            return
+        }
+        mainHandler.post {
+            val snap = svc.getLoudnessSnapshot()
+            call.resolve(
+                JSObject()
+                    .put("measuredLufs", snap.measuredLufs)
+                    .put("targetLufs", snap.targetLufs)
+                    .put("appliedGainDb", snap.appliedGainDb)
+                    .put("integratedLufs", snap.integratedLufs)
+                    .put("levelingEnabled", snap.levelingEnabled),
+            )
         }
     }
 
@@ -478,6 +570,24 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 .put("errorCode", errorCode)
                 .put("message", message)
                 .put("trackSeq", trackSeq),
+        )
+    }
+
+    override fun onLoudnessStats(
+        measuredLufs: Double,
+        targetLufs: Double,
+        appliedGainDb: Double,
+        integratedLufs: Double,
+        levelingEnabled: Boolean,
+    ) {
+        notifyListeners(
+            "loudnessStats",
+            JSObject()
+                .put("measuredLufs", measuredLufs)
+                .put("targetLufs", targetLufs)
+                .put("appliedGainDb", appliedGainDb)
+                .put("integratedLufs", integratedLufs)
+                .put("levelingEnabled", levelingEnabled),
         )
     }
 }

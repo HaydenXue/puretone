@@ -11,11 +11,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlin.math.tanh
 
 /**
@@ -25,15 +28,24 @@ import kotlin.math.tanh
  * Replaces OEM Android [android.media.audiofx.Equalizer] / [android.media.audiofx.BassBoost] /
  * [android.media.audiofx.LoudnessEnhancer] to achieve:
  * 1. Mathematically zero-pop preset & loudness switching (35ms dual-bank cosine crossfade).
- * 2. Full studio loudness with automatic perceived-loudness compensation & optional RMS leveler,
- *    bypassing OEM AudioFlinger 16-bit effects mixer attenuation (-3 to -6 dB).
+ * 2. True ITU-R BS.1770-4 K-weighted loudness measurement with bidirectional AGC
+ *    (-15.9 dB attenuation .. +11.0 dB boost), 22ms fast attack / 2.0s smooth release,
+ *    per-track initial gain pre-seeding, and real-time telemetry reporting.
  * 3. Transparent -0.3 dBFS soft-knee tanh limiter so peaks never digitally clip or crackle.
  * 4. True Bit-Perfect passthrough when preset == "flat" and volumeLeveling == false.
  */
 @OptIn(UnstableApi::class)
 class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
-    private class BiquadCoeffs(
+    data class LoudnessSnapshot(
+        val measuredLufs: Double,
+        val targetLufs: Double,
+        val appliedGainDb: Double,
+        val levelingEnabled: Boolean,
+        val integratedLufs: Double,
+    )
+
+    internal class BiquadCoeffs(
         var b0: Double = 1.0,
         var b1: Double = 0.0,
         var b2: Double = 0.0,
@@ -85,15 +97,37 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var desiredLeveling: Boolean = false
 
+    @Volatile
+    private var desiredTargetLufs: Double = DEFAULT_TARGET_LUFS
+
+    @Volatile
+    private var desiredInitialGainDb: Double = 0.0
+
+    @Volatile
+    private var lastMeasuredLufs: Double = DEFAULT_TARGET_LUFS
+
+    @Volatile
+    private var lastAppliedGainDb: Double = 0.0
+
+    @Volatile
+    private var lastIntegratedLufs: Double = -70.0
+
     private val configVersion = AtomicInteger(0)
+    private val trackResetVersion = AtomicInteger(0)
     private var appliedVersion = -1
+    private var appliedTrackResetVersion = -1
 
     private var currentPreset: String = "flat"
+    private var currentTargetLufs: Double = DEFAULT_TARGET_LUFS
     private var activeBankIndex: Int = 0
     private val bankCoeffs: Array<Array<BiquadCoeffs>> = Array(2) {
         Array(BAND_FREQS_HZ.size) { BiquadCoeffs() }
     }
     private var channelBanks: Array<Array<BiquadChannelBank>> = emptyArray()
+
+    // ITU-R BS.1770-4 K-weighting analysis side-chain (never alters audio path directly)
+    private val kWeightCoeffs: Array<BiquadCoeffs> = Array(2) { BiquadCoeffs() }
+    private var kWeightBanks: Array<BiquadChannelBank> = emptyArray()
 
     // Dual-bank crossfade state (35ms cosine equal-power ramp for mathematically click-free switch)
     private var crossfadeTotalFrames: Int = 1543
@@ -109,12 +143,22 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var targetLevelerWet: Double = 0.0
     private var levelerWetStep: Double = 0.001
 
-    // Adaptive RMS loudness envelope state (stereo-linked so L/R image never shifts)
-    private var rmsEnvelopeSq: Double = 0.04
+    // BS.1770 K-weighted momentary power envelope + asymmetric bidirectional AGC
+    private var kPowerEnvelope: Double = lufsToKMeanSqSum(DEFAULT_TARGET_LUFS)
     private var smoothedLevelerGain: Double = 1.0
-    private var rmsAttackAlpha: Double = 0.001
-    private var rmsReleaseAlpha: Double = 0.0001
-    private var gainSmoothAlpha: Double = 0.0005
+    private var kAttackAlpha: Double = 0.001
+    private var kMomentaryReleaseAlpha: Double = 0.0001
+    private var gainDownAttackAlpha: Double = 0.001
+    private var gainUpReleaseAlpha: Double = 0.00001
+    private var gainFastInitialAlpha: Double = 0.0002
+    private var framesSinceTrackReset: Long = 0L
+    private var initialLockFrames: Long = 21600L
+
+    // Gated integrated loudness accumulator for cross-session TrackLoudnessStore memory
+    private var integratedKPowerSum: Double = 0.0
+    private var integratedFrameCount: Long = 0L
+    private var telemetryEmitCounter: Int = 0
+    private var telemetryIntervalFrames: Int = 4800
 
     fun setPreset(preset: String) {
         val clean = sanitizePreset(preset)
@@ -131,9 +175,61 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         }
     }
 
+    fun setTargetLufs(targetLufs: Double) {
+        val clean = sanitizeTargetLufs(targetLufs)
+        if (abs(desiredTargetLufs - clean) > 1e-4) {
+            desiredTargetLufs = clean
+            if (lastMeasuredLufs > NOISE_FLOOR_LUFS) {
+                lastAppliedGainDb = (clean - lastMeasuredLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+            }
+            configVersion.incrementAndGet()
+        }
+    }
+
+    /**
+     * Pre-seeds initial gain for an incoming track whose LUFS is already known from
+     * [TrackLoudnessStore] or [TrackAcousticProbe], eliminating frame-0 volume jumps.
+     */
+    fun setTrackInitialGainDb(gainDb: Double) {
+        desiredInitialGainDb = if (gainDb.isFinite()) gainDb.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB) else 0.0
+        trackResetVersion.incrementAndGet()
+        configVersion.incrementAndGet()
+    }
+
+    /**
+     * Convenience helper that derives frame-0 initial gain from a pre-measured track LUFS.
+     */
+    fun seedKnownTrackLoudness(measuredLufs: Double?) {
+        if (measuredLufs == null || !measuredLufs.isFinite() || measuredLufs <= NOISE_FLOOR_LUFS || measuredLufs > 0.0) {
+            setTrackInitialGainDb(0.0)
+            return
+        }
+        val gainDb = (desiredTargetLufs - measuredLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+        lastMeasuredLufs = measuredLufs
+        lastIntegratedLufs = measuredLufs
+        lastAppliedGainDb = gainDb
+        setTrackInitialGainDb(gainDb)
+    }
+
     fun getPreset(): String = desiredPreset
 
     fun isVolumeLevelingEnabled(): Boolean = desiredLeveling
+
+    fun getTargetLufs(): Double = desiredTargetLufs
+
+    fun getLoudnessSnapshot(): LoudnessSnapshot {
+        val enabled = desiredLeveling
+        val target = desiredTargetLufs
+        val measured = lastMeasuredLufs
+        val applied = if (enabled) lastAppliedGainDb else 0.0
+        return LoudnessSnapshot(
+            measuredLufs = measured,
+            targetLufs = target,
+            appliedGainDb = applied,
+            levelingEnabled = enabled,
+            integratedLufs = lastIntegratedLufs,
+        )
+    }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         val encoding = inputAudioFormat.encoding
@@ -146,15 +242,25 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         channelBanks = Array(2) {
             Array(channels) { BiquadChannelBank(BAND_FREQS_HZ.size) }
         }
+        val kPair = computeKWeightingCoeffs(sampleRate.toDouble())
+        kWeightCoeffs[0].copyFrom(kPair.first)
+        kWeightCoeffs[1].copyFrom(kPair.second)
+        kWeightBanks = Array(channels) { BiquadChannelBank(2) }
+
         crossfadeTotalFrames = (sampleRate * CROSSFADE_SECONDS).roundToInt().coerceAtLeast(128)
         levelerWetStep = 1.0 / crossfadeTotalFrames.toDouble()
-        rmsAttackAlpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRate * 0.045))
-        rmsReleaseAlpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRate * 0.380))
-        gainSmoothAlpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRate * 0.080))
+        kAttackAlpha = 1.0 - exp(-1.0 / (sampleRate * LEVELER_ATTACK_SECONDS))
+        kMomentaryReleaseAlpha = 1.0 - exp(-1.0 / (sampleRate * LEVELER_WINDOW_RELEASE_SECONDS))
+        gainDownAttackAlpha = 1.0 - exp(-1.0 / (sampleRate * LEVELER_ATTACK_SECONDS))
+        gainUpReleaseAlpha = 1.0 - exp(-1.0 / (sampleRate * LEVELER_RELEASE_SECONDS))
+        gainFastInitialAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.140))
+        initialLockFrames = (sampleRate * 0.45).roundToInt().toLong()
+        telemetryIntervalFrames = (sampleRate * 0.10).roundToInt().coerceAtLeast(512)
 
         // Initialize active bank directly to current desired settings (no stale state after format change)
         val preset = desiredPreset
         val leveling = desiredLeveling
+        currentTargetLufs = desiredTargetLufs
         currentPreset = preset
         activeBankIndex = 0
         computePresetCoeffs(preset, sampleRate.toDouble(), bankCoeffs[0])
@@ -165,38 +271,68 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         startMakeupLinear = targetMakeupLinear
         targetLevelerWet = if (leveling) 1.0 else 0.0
         currentLevelerWet = targetLevelerWet
-        rmsEnvelopeSq = 0.04
-        smoothedLevelerGain = 1.0
+        resetLoudnessState(resetTrackAccumulators = true)
         appliedVersion = configVersion.get()
+        appliedTrackResetVersion = trackResetVersion.get()
 
         return inputAudioFormat
+    }
+
+    private fun resetLoudnessState(resetTrackAccumulators: Boolean) {
+        val initDb = desiredInitialGainDb
+        val seedGain = if (initDb.isFinite()) {
+            dbToLinear(initDb).coerceIn(LEVELER_MIN_GAIN, LEVELER_MAX_GAIN)
+        } else {
+            1.0
+        }
+        smoothedLevelerGain = seedGain
+        val impliedLufs = (currentTargetLufs - linearToDb(seedGain)).coerceIn(-60.0, 0.0)
+        kPowerEnvelope = lufsToKMeanSqSum(impliedLufs)
+        framesSinceTrackReset = 0L
+        telemetryEmitCounter = 0
+        lastMeasuredLufs = impliedLufs
+        lastAppliedGainDb = linearToDb(seedGain)
+        if (resetTrackAccumulators) {
+            integratedKPowerSum = 0.0
+            integratedFrameCount = 0L
+            lastIntegratedLufs = if (abs(initDb) > 1e-4) impliedLufs else -70.0
+        }
     }
 
     override fun onFlush() {
         for (bank in channelBanks) {
             for (ch in bank) ch.reset()
         }
+        for (ch in kWeightBanks) ch.reset()
         crossfadeRemainingFrames = 0
         currentMakeupLinear = targetMakeupLinear
         currentLevelerWet = targetLevelerWet
-        rmsEnvelopeSq = 0.04
-        smoothedLevelerGain = 1.0
+        resetLoudnessState(resetTrackAccumulators = false)
     }
 
     override fun onReset() {
         channelBanks = emptyArray()
+        kWeightBanks = emptyArray()
         crossfadeRemainingFrames = 0
         appliedVersion = -1
+        appliedTrackResetVersion = -1
     }
 
     private fun syncPendingConfig(sampleRateHz: Double) {
+        val tVer = trackResetVersion.get()
         val ver = configVersion.get()
-        if (ver == appliedVersion) return
+        if (ver == appliedVersion && tVer == appliedTrackResetVersion) return
         appliedVersion = ver
 
+        currentTargetLufs = desiredTargetLufs
         val nextPreset = desiredPreset
         val nextLeveling = desiredLeveling
         targetLevelerWet = if (nextLeveling) 1.0 else 0.0
+
+        if (tVer != appliedTrackResetVersion) {
+            appliedTrackResetVersion = tVer
+            resetLoudnessState(resetTrackAccumulators = true)
+        }
 
         if (nextPreset != currentPreset) {
             val incomingBank = 1 - activeBankIndex
@@ -310,7 +446,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         }
 
         // Stage 1: 5-band 64-bit Double biquad EQ (with dual-bank crossfade when switching)
-        var energySum = 0.0
         if (hasBanks) {
             val activeCoeffs = bankCoeffs[activeIdx]
             val incomingCoeffs = bankCoeffs[incomingIdx]
@@ -328,35 +463,61 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
                 } else {
                     x
                 }
-                val compensated = eqOut * currentMakeupLinear
-                samples[c] = compensated
-                energySum += compensated * compensated
+                samples[c] = eqOut * currentMakeupLinear
             }
         } else {
             for (c in 0 until channels) {
-                val compensated = samples[c] * currentMakeupLinear
-                samples[c] = compensated
-                energySum += compensated * compensated
+                samples[c] *= currentMakeupLinear
             }
         }
 
-        // Stage 2: Stereo-linked adaptive RMS loudness enhancement (when enabled or ramping)
+        // Stage 2: ITU-R BS.1770-4 K-weighted side-chain measurement + bidirectional AGC
         var dynamicGain = 1.0
         if (currentLevelerWet > 1e-6) {
-            val meanSq = energySum / channels.toDouble()
-            val envAlpha = if (meanSq > rmsEnvelopeSq) rmsAttackAlpha else rmsReleaseAlpha
-            rmsEnvelopeSq += envAlpha * (meanSq - rmsEnvelopeSq)
-            val rms = sqrt(rmsEnvelopeSq.coerceAtLeast(1e-7))
-
-            // Target modern full loudness (~ -13.5 dBFS RMS = 0.211) with gentle presence floor (+1.6 dB)
-            // and bounded boost (+4.2 dB max) so quiet verses rise naturally without pumping noise floors.
-            val desiredGain = if (rms < 0.008) {
-                1.20 // Silence / noise-floor guard: do not amplify pure background hiss
-            } else {
-                (LEVELER_TARGET_RMS / rms).coerceIn(LEVELER_MIN_BOOST_LINEAR, LEVELER_MAX_BOOST_LINEAR)
+            val hasKBanks = kWeightBanks.size >= channels
+            var kMeanSqSum = 0.0
+            for (c in 0 until channels) {
+                val postEqSample = samples[c]
+                val kSample = if (hasKBanks) {
+                    kWeightBanks[c].processSample(postEqSample, kWeightCoeffs)
+                } else {
+                    postEqSample
+                }
+                // Front L/R channel weight = 1.0 in ITU-R BS.1770-4
+                kMeanSqSum += kSample * kSample
             }
-            smoothedLevelerGain += gainSmoothAlpha * (desiredGain - smoothedLevelerGain)
+
+            framesSinceTrackReset++
+            val envAlpha = if (kMeanSqSum > kPowerEnvelope) kAttackAlpha else kMomentaryReleaseAlpha
+            kPowerEnvelope += envAlpha * (kMeanSqSum - kPowerEnvelope)
+
+            val instantaneousLufs = meanSqToLufs(kMeanSqSum)
+            if (instantaneousLufs > INTEGRATED_GATE_LUFS) {
+                integratedKPowerSum += kMeanSqSum
+                integratedFrameCount++
+            }
+
+            val momentaryLufs = meanSqToLufs(kPowerEnvelope)
+            val desiredGain = computeDesiredGainLinear(momentaryLufs, currentTargetLufs)
+            val gainAlpha = if (desiredGain < smoothedLevelerGain) {
+                gainDownAttackAlpha
+            } else if (framesSinceTrackReset <= initialLockFrames && abs(desiredInitialGainDb) < 0.01) {
+                gainFastInitialAlpha
+            } else {
+                gainUpReleaseAlpha
+            }
+            smoothedLevelerGain += gainAlpha * (desiredGain - smoothedLevelerGain)
             dynamicGain = 1.0 + (smoothedLevelerGain - 1.0) * currentLevelerWet
+
+            telemetryEmitCounter++
+            if (telemetryEmitCounter >= telemetryIntervalFrames) {
+                telemetryEmitCounter = 0
+                lastMeasuredLufs = momentaryLufs
+                lastAppliedGainDb = linearToDb(dynamicGain)
+                if (integratedFrameCount > 0L) {
+                    lastIntegratedLufs = meanSqToLufs(integratedKPowerSum / integratedFrameCount.toDouble())
+                }
+            }
         }
 
         // Stage 3: Apply dynamic gain + transparent -0.3 dBFS soft-knee tanh limiter (zero hard clipping)
@@ -393,9 +554,87 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         private const val CROSSFADE_SECONDS = 0.035 // 35ms click-free dual-bank ramp
         private const val SOFT_LIMIT_KNEE = 0.85    // ~ -1.4 dBFS: completely transparent 1:1 below knee
         private const val SOFT_LIMIT_CEILING = 0.966 // ~ -0.3 dBFS: strict inter-sample peak safety
-        private const val LEVELER_TARGET_RMS = 0.215
-        private const val LEVELER_MIN_BOOST_LINEAR = 1.20 // ~ +1.6 dB crisp loudness presence on loud masters
-        private const val LEVELER_MAX_BOOST_LINEAR = 1.62 // ~ +4.2 dB warm boost on quiet masters
+
+        const val DEFAULT_TARGET_LUFS = -14.0
+        const val MIN_TARGET_LUFS = -24.0
+        const val MAX_TARGET_LUFS = -8.0
+        const val LEVELER_MIN_GAIN = 0.16            // ~ -15.9 dB attenuation for hot masters (-6 LUFS -> -21.9)
+        const val LEVELER_MAX_GAIN = 3.55            // ~ +11.0 dB boost for quiet acoustic/classical tracks
+        const val MIN_GAIN_DB = -15.9
+        const val MAX_GAIN_DB = 11.0
+        const val NOISE_FLOOR_LUFS = -58.0
+        private const val INTEGRATED_GATE_LUFS = -65.0
+        private const val LEVELER_ATTACK_SECONDS = 0.022         // 22ms fast downward protection against blasts
+        private const val LEVELER_WINDOW_RELEASE_SECONDS = 0.350 // BS.1770 momentary measurement decay
+        private const val LEVELER_RELEASE_SECONDS = 2.000        // 2.0s natural upward release without pumping
+
+        fun sanitizeTargetLufs(raw: Double): Double {
+            if (!raw.isFinite()) return DEFAULT_TARGET_LUFS
+            return raw.coerceIn(MIN_TARGET_LUFS, MAX_TARGET_LUFS)
+        }
+
+        fun meanSqToLufs(kMeanSqSum: Double): Double {
+            if (!kMeanSqSum.isFinite() || kMeanSqSum <= 1e-10) return -70.0
+            return (-0.691 + 10.0 * log10(kMeanSqSum)).coerceIn(-70.0, 0.0)
+        }
+
+        fun lufsToKMeanSqSum(lufs: Double): Double {
+            val clean = lufs.coerceIn(-70.0, 0.0)
+            return 10.0.pow((clean + 0.691) / 10.0)
+        }
+
+        fun linearToDb(linear: Double): Double {
+            if (!linear.isFinite() || linear <= 1e-6) return -120.0
+            return 20.0 * log10(linear)
+        }
+
+        fun computeDesiredGainLinear(measuredLufs: Double, targetLufs: Double): Double {
+            if (!measuredLufs.isFinite() || measuredLufs <= NOISE_FLOOR_LUFS) {
+                return 1.0
+            }
+            val cleanTarget = sanitizeTargetLufs(targetLufs)
+            val gainDb = (cleanTarget - measuredLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+            return dbToLinear(gainDb).coerceIn(LEVELER_MIN_GAIN, LEVELER_MAX_GAIN)
+        }
+
+        /**
+         * Exact bilinear-transformed ITU-R BS.1770-4 two-stage K-weighting analysis filters:
+         * Stage 1: High-shelf (+4.0 dB @ 1681.97 Hz) modelling acoustic head diffraction.
+         * Stage 2: Revised Low-frequency B-weighting (RLB) high-pass (@ 38.135 Hz).
+         */
+        internal fun computeKWeightingCoeffs(sampleRateHz: Double): Pair<BiquadCoeffs, BiquadCoeffs> {
+            val fs = sampleRateHz.coerceIn(8000.0, 192000.0)
+
+            // Stage 1: +3.99984385 dB High Shelf
+            val db = 3.999843853973347
+            val f0 = 1681.974450955533
+            val q = 0.7071752369554196
+            val k1 = tan(PI * f0 / fs)
+            val vh = 10.0.pow(db / 20.0)
+            val vb = vh.pow(0.4996667741545416)
+            val a01 = 1.0 + k1 / q + k1 * k1
+            val stage1 = BiquadCoeffs(
+                b0 = (vh + vb * k1 / q + k1 * k1) / a01,
+                b1 = 2.0 * (k1 * k1 - vh) / a01,
+                b2 = (vh - vb * k1 / q + k1 * k1) / a01,
+                a1 = 2.0 * (k1 * k1 - 1.0) / a01,
+                a2 = (1.0 - k1 / q + k1 * k1) / a01,
+            )
+
+            // Stage 2: RLB High-pass
+            val f0Hp = 38.13547087602444
+            val qHp = 0.5003270373238773
+            val k2 = tan(PI * f0Hp / fs)
+            val a02 = 1.0 + k2 / qHp + k2 * k2
+            val stage2 = BiquadCoeffs(
+                b0 = 1.0 / a02,
+                b1 = -2.0 / a02,
+                b2 = 1.0 / a02,
+                a1 = 2.0 * (k2 * k2 - 1.0) / a02,
+                a2 = (1.0 - k2 / qHp + k2 * k2) / a02,
+            )
+            return stage1 to stage2
+        }
 
         // 5-band studio centers: LowShelf, Low-Mid Peak, Mid Peak, Presence Peak, HighShelf
         val BAND_FREQS_HZ = doubleArrayOf(60.0, 230.0, 1000.0, 3600.0, 11000.0)

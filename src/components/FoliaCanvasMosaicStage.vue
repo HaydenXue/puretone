@@ -401,13 +401,23 @@ function drawPlayModeBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number
 }
 
 function renderCanvasFrame() {
+  const el = stageRef.value;
   const canvas = canvasRef.value;
-  if (!canvas || viewportW <= 0 || viewportH <= 0) return;
+  if (!el || !canvas) return;
+
+  const cw = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+  const ch = el.clientHeight || Math.round(el.getBoundingClientRect().height);
+  if (cw > 40 && ch > 40 && (cw !== viewportW || ch !== viewportH)) {
+    viewportW = cw;
+    viewportH = ch;
+    rebuildLayout(!pannedAway.value);
+  }
+  if (viewportW <= 0 || viewportH <= 0) return;
 
   const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
   const pixelW = Math.round(viewportW * dpr);
   const pixelH = Math.round(viewportH * dpr);
-  if (lastRenderedCanvasW !== pixelW || lastRenderedCanvasH !== pixelH || lastRenderedDpr !== dpr) {
+  if (canvas.width !== pixelW || canvas.height !== pixelH || lastRenderedDpr !== dpr) {
     canvas.width = pixelW;
     canvas.height = pixelH;
     lastRenderedCanvasW = pixelW;

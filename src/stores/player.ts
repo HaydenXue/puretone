@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, UnblockCandidate } from '@/types/music';
-import { echoPlayer, type UpcomingNativeTrack } from '@/native/echoPlayer';
+import { echoPlayer, type LoudnessStatsEvent, type UpcomingNativeTrack } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import { cleanSongTitleAndArtist, kugouApi } from '@/services/kugou/kugouEngine';
 import { clearCachedResolvedStream, buildAudioCacheKey, resolvePlayableStream } from '@/services/playback/urlResolver';
@@ -54,10 +54,20 @@ export const usePlayerStore = defineStore('player', () => {
   const favoriteListId = ref<string>('');
   const favoriteGlobalId = ref<string>('');
 
-  // Sleep timer state
+  // Sleep timer & bedtime comfort state
   const sleepTimerMode = ref<SleepTimerMode>('off');
   const sleepRemainingSec = ref<number>(0);
+  const sleepGuardActive = ref(false);
   let sleepInterval: ReturnType<typeof setInterval> | null = null;
+
+  // Real-time ITU-R BS.1770 loudness telemetry streamed from PureToneDspAudioProcessor
+  const loudnessTelemetry = ref<LoudnessStatsEvent>({
+    measuredLufs: -14,
+    targetLufs: -14,
+    appliedGainDb: 0,
+    integratedLufs: -70,
+    levelingEnabled: false,
+  });
 
   // High-frequency monotonic sub-millisecond interpolation anchor for 120Hz KRC karaoke
   const lastSampleTimeMs = ref(0);
@@ -225,17 +235,49 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  function clearSleepTimer() {
+  function clearSleepTimer(restoreAudio = true) {
     if (sleepInterval) {
       clearInterval(sleepInterval);
       sleepInterval = null;
     }
     sleepTimerMode.value = 'off';
     sleepRemainingSec.value = 0;
+    if (sleepGuardActive.value) {
+      sleepGuardActive.value = false;
+      if (restoreAudio) {
+        settingsStore.pushLoudnessConfigToNative();
+        settingsStore.pushTransitionConfigToNative();
+      }
+    }
+  }
+
+  function applySleepComfortIfNeeded() {
+    if (!settingsStore.sleepComfortEnabled) return;
+    sleepGuardActive.value = true;
+    const nightTargetLufs = Math.min(settingsStore.volumeTargetLufs, -18);
+    if (typeof echoPlayer.setLoudnessConfig === 'function') {
+      void echoPlayer.setLoudnessConfig({
+        enabled: true,
+        targetLufs: nightTargetLufs,
+      }).then((stats) => {
+        loudnessTelemetry.value = stats;
+      });
+    } else {
+      void echoPlayer.setVolumeLeveling?.(true);
+    }
+    if (typeof echoPlayer.setTransitionConfig === 'function') {
+      void echoPlayer.setTransitionConfig({
+        mode: settingsStore.transitionMode,
+        durationMs: settingsStore.transitionDurationMs,
+        beatSync: settingsStore.transitionBeatSync,
+        fadeInEnabled: true,
+        fadeInMs: Math.max(settingsStore.playbackFadeInMs, 1000),
+      });
+    }
   }
 
   function setSleepTimer(mode: SleepTimerMode) {
-    clearSleepTimer();
+    clearSleepTimer(mode === 'off');
     sleepTimerMode.value = mode;
     echoSystem.haptic('selection');
     const ui = useUiStore();
@@ -243,20 +285,29 @@ export const usePlayerStore = defineStore('player', () => {
       ui.showToast('已关闭睡眠定时');
       return;
     }
+    applySleepComfortIfNeeded();
     if (mode === 'track') {
-      ui.showToast('已设定：播完当前曲目后柔和停止');
+      ui.showToast(
+        settingsStore.sleepComfortEnabled
+          ? '已设定：本曲后停止 · 夜间 -18 LUFS 护耳已开启'
+          : '已设定：播完当前曲目后柔和停止',
+      );
       return;
     }
     const mins = Number(mode);
     sleepRemainingSec.value = mins * 60;
-    ui.showToast(`睡眠定时已开启：${mins} 分钟后柔和淡出暂停`);
+    ui.showToast(
+      settingsStore.sleepComfortEnabled
+        ? `睡眠定时 ${mins} 分钟 · 已开启 -18 LUFS 柔和防炸耳`
+        : `睡眠定时已开启：${mins} 分钟后柔和淡出暂停`,
+    );
     sleepInterval = setInterval(() => {
       if (sleepRemainingSec.value <= 1) {
-        clearSleepTimer();
         if (isPlaying.value) {
           void echoPlayer.fadeOutAndPause(3000);
           isPlaying.value = false;
         }
+        clearSleepTimer(true);
         useUiStore().showToast('睡眠定时已到，晚安');
         return;
       }
@@ -557,6 +608,12 @@ export const usePlayerStore = defineStore('player', () => {
       else if (ev.command === 'cyclePlayMode') cyclePlayMode();
     });
 
+    if (typeof echoPlayer.onLoudnessStats === 'function') {
+      await echoPlayer.onLoudnessStats((ev) => {
+        loudnessTelemetry.value = ev;
+      });
+    }
+
     await echoPlayer.onTrackAutoAdvanced((ev) => {
       // ExoPlayer seamlessly advanced natively (screen-off or Bluetooth headset skip)
       trackSeq = Math.max(trackSeq, ev.trackSeq);
@@ -667,6 +724,7 @@ export const usePlayerStore = defineStore('player', () => {
       forceUnblock?: boolean;
       overrideQuality?: AudioQuality;
       isRecovery?: boolean;
+      manualCrossfade?: boolean;
     },
   ): Promise<boolean> {
     const song = currentSong.value;
@@ -741,23 +799,49 @@ export const usePlayerStore = defineStore('player', () => {
       sourceTag.value = tag;
 
       await echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
-      await echoPlayer.load({
-        url: playUrl,
-        headers,
-        metadata: {
-          title: song.title,
-          artist: song.artist,
-          album: song.album,
-          coverUrl: song.coverUrl,
-          durationMs: (song.duration || 0) * 1000,
-        },
-        autoPlay,
-        trackSeq: seq,
-        cacheKey,
-        queueIndex: currentIndex.value,
-        startPositionMs: resumePosMs,
-        isRecovery,
-      });
+      const useCrossfade =
+        Boolean(resumeOptions?.manualCrossfade) &&
+        autoPlay &&
+        isPlaying.value &&
+        !isRecovery &&
+        resumePosMs === 0 &&
+        settingsStore.transitionMode !== 'off' &&
+        typeof echoPlayer.crossfadeToTrack === 'function';
+      if (useCrossfade) {
+        await echoPlayer.crossfadeToTrack({
+          url: playUrl,
+          headers,
+          metadata: {
+            title: song.title,
+            artist: song.artist,
+            album: song.album,
+            coverUrl: song.coverUrl,
+            durationMs: (song.duration || 0) * 1000,
+          },
+          autoPlay,
+          trackSeq: seq,
+          cacheKey,
+          queueIndex: currentIndex.value,
+        });
+      } else {
+        await echoPlayer.load({
+          url: playUrl,
+          headers,
+          metadata: {
+            title: song.title,
+            artist: song.artist,
+            album: song.album,
+            coverUrl: song.coverUrl,
+            durationMs: (song.duration || 0) * 1000,
+          },
+          autoPlay,
+          trackSeq: seq,
+          cacheKey,
+          queueIndex: currentIndex.value,
+          startPositionMs: resumePosMs,
+          isRecovery,
+        });
+      }
       if (seq === trackSeq) {
         if (playbackSpeed.value !== 1) {
           void echoPlayer.setSpeed(playbackSpeed.value);
@@ -801,7 +885,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
     }
     if (playMode.value === 'fm') playMode.value = 'sequence';
-    await loadAndPlayCurrent(true);
+    await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
   async function playQueue(songs: Song[], startIndex = 0, mode?: PlayMode) {
@@ -811,7 +895,7 @@ export const usePlayerStore = defineStore('player', () => {
     currentIndex.value = Math.max(0, Math.min(startIndex, songs.length - 1));
     if (mode) playMode.value = mode;
     else if (playMode.value === 'fm') playMode.value = 'sequence';
-    await loadAndPlayCurrent(true);
+    await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
   async function playPersonalFm() {
@@ -878,24 +962,24 @@ export const usePlayerStore = defineStore('player', () => {
       const nextIdx = pickUpcomingIndex();
       currentIndex.value = nextIdx >= 0 ? nextIdx : 0;
       shuffleNextIndexCache = -1;
-      await loadAndPlayCurrent(true);
+      await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
       return;
     }
 
     if (currentIndex.value + 1 < queue.value.length) {
       currentIndex.value += 1;
-      await loadAndPlayCurrent(true);
+      await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
     } else if (playMode.value === 'fm') {
       const more = await kugouApi.getPersonalFm().catch(() => []);
       if (more.length > 0) {
         const nextIdx = queue.value.length;
         queue.value.push(...more);
         currentIndex.value = nextIdx;
-        await loadAndPlayCurrent(true);
+        await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
       }
     } else {
       currentIndex.value = 0;
-      await loadAndPlayCurrent(true);
+      await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
     }
   }
 
@@ -903,7 +987,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!queue.value.length) return;
     echoSystem.haptic('light');
     currentIndex.value = (currentIndex.value - 1 + queue.value.length) % queue.value.length;
-    await loadAndPlayCurrent(true);
+    await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
   async function seek(positionMs: number) {
@@ -1152,6 +1236,8 @@ export const usePlayerStore = defineStore('player', () => {
     sleepTimerMode,
     sleepRemainingSec,
     sleepTimerBadge,
+    sleepGuardActive,
+    loudnessTelemetry,
     hydrate,
     playSong,
     playQueue,

@@ -1116,6 +1116,11 @@ const playModeLabel = computed(() => {
   return t('np.mode.sequence');
 });
 
+function handlePortraitCyclePlayMode() {
+  player.cyclePlayMode();
+  ui.showToast(t('np.modeSwitched', { mode: playModeLabel.value }));
+}
+
 function handleClearQueue() {
   player.clearQueue();
   ui.nowPlayingOpen = false;
@@ -1402,6 +1407,20 @@ function openAudioEffectSheet() {
                 </button>
               </div>
               <div class="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-portrait-playmode-btn
+                  class="np-circle-btn np-glass-chip am-tap"
+                  :class="player.playMode !== 'sequence' ? 'am-accent-text' : 'text-white/90'"
+                  :aria-label="playModeLabel"
+                  @click.stop="handlePortraitCyclePlayMode"
+                >
+                  <Icon
+                    :icon="playModeIcon"
+                    class="w-[19px] h-[19px] transition-transform duration-200"
+                    :class="player.playMode !== 'sequence' ? 'scale-105' : ''"
+                  />
+                </button>
                 <button
                   type="button"
                   class="np-circle-btn np-glass-chip am-tap"

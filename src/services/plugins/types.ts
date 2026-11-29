@@ -173,6 +173,9 @@ export interface MeluneLandscapeStageOptions {
   autoRecenter?: boolean;
   contrast?: 'soft' | 'high';
   highlightGlow?: boolean;
+  portraitGap?: number;
+  portraitShowCaptions?: boolean;
+  portraitDefaultTab?: 'playlists' | 'albums' | 'artists' | 'queue';
 }
 
 export interface MeluneLandscapeStagePreset {
@@ -185,6 +188,7 @@ export interface MeluneLandscapeStagePreset {
 }
 
 export interface MeluneLyricStyleOptions {
+  variant?: 'classic' | 'poster' | 'editorial';
   fontScale?: number;
   highlightGlow?: boolean;
   contrast?: 'soft' | 'high';
@@ -508,7 +512,7 @@ export interface MelunePluginContext {
     getLandscapeStage?: () => string;
     setLandscapeStage?: (stageId: string) => void;
     previewLandscapeStage?: (stageId: string) => void;
-    openPortraitCoverWall?: (tab?: 'queue' | 'albums' | 'playlists') => void;
+    openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
   };
   readonly player: {

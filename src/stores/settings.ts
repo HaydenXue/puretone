@@ -1,9 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import type { AudioQuality } from '@/types/music';
-import type { EqPresetId } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
-import { echoPlayer } from '@/native/echoPlayer';
+import { echoPlayer, type EqPresetId, type TransitionModeId } from '@/native/echoPlayer';
 import { applyLocaleToDocument, resolveEffectiveLocale } from '@/i18n';
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
@@ -12,6 +11,7 @@ export type AppLocale = 'system' | 'zh-CN' | 'zh-TW' | 'en';
 export type LyricFontSize = 'standard' | 'large' | 'xlarge';
 export type LyricRenderMode = 'karaoke' | 'line' | 'folia';
 export type TrackTransitionFadeMs = 0 | 1500 | 3000 | 5000;
+export type { TransitionModeId };
 export type UpdateMirrorMode = 'auto' | 'direct';
 export type UpdateChannel = 'stable' | 'beta';
 export type DesktopLyricsColorPreset = 'dynamic' | 'white' | 'gold' | 'cyan';
@@ -27,7 +27,14 @@ export interface PersistedSettings {
   quality: AudioQuality;
   eqPreset: EqPresetId;
   transitionFadeMs: TrackTransitionFadeMs;
+  transitionMode: TransitionModeId;
+  transitionDurationMs: number;
+  transitionBeatSync: boolean;
+  playbackFadeInEnabled: boolean;
+  playbackFadeInMs: number;
   volumeLeveling: boolean;
+  volumeTargetLufs: number;
+  sleepComfortEnabled: boolean;
   lyricOffsets: Record<string, number>;
   showTranslation: boolean;
   showCoverLyricsPreview: boolean;
@@ -56,7 +63,14 @@ const DEFAULTS: PersistedSettings = {
   quality: 'flac',
   eqPreset: 'flat',
   transitionFadeMs: 1500,
+  transitionMode: 'rhythm',
+  transitionDurationMs: 4500,
+  transitionBeatSync: false,
+  playbackFadeInEnabled: true,
+  playbackFadeInMs: 1000,
   volumeLeveling: false,
+  volumeTargetLufs: -14,
+  sleepComfortEnabled: true,
   lyricOffsets: {},
   showTranslation: true,
   showCoverLyricsPreview: true,
@@ -83,6 +97,32 @@ function sanitizeFadeMs(raw: unknown): TrackTransitionFadeMs {
   const n = Number(raw);
   if (n === 0 || n === 1500 || n === 3000 || n === 5000) return n;
   return DEFAULTS.transitionFadeMs;
+}
+
+export function sanitizeTransitionMode(raw: unknown): TransitionModeId {
+  if (raw === 'rhythm' || raw === 'natural' || raw === 'fade' || raw === 'gapless' || raw === 'off') {
+    return raw;
+  }
+  return DEFAULTS.transitionMode;
+}
+
+export function sanitizeTransitionDurationMs(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULTS.transitionDurationMs;
+  if (n <= 0) return 0;
+  return Math.max(1500, Math.min(10000, n));
+}
+
+export function sanitizeFadeInMs(raw: unknown): number {
+  const n = Math.round(Number(raw) / 100) * 100;
+  if (!Number.isFinite(n)) return DEFAULTS.playbackFadeInMs;
+  return Math.max(200, Math.min(3000, n));
+}
+
+export function sanitizeTargetLufs(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULTS.volumeTargetLufs;
+  return Math.max(-24, Math.min(-8, n));
 }
 
 function sanitizeMirrorMode(raw: unknown): UpdateMirrorMode {
@@ -128,7 +168,14 @@ export const useSettingsStore = defineStore('settings', () => {
   const quality = ref<AudioQuality>(DEFAULTS.quality);
   const eqPreset = ref<EqPresetId>(DEFAULTS.eqPreset);
   const transitionFadeMs = ref<TrackTransitionFadeMs>(DEFAULTS.transitionFadeMs);
+  const transitionMode = ref<TransitionModeId>(DEFAULTS.transitionMode);
+  const transitionDurationMs = ref<number>(DEFAULTS.transitionDurationMs);
+  const transitionBeatSync = ref<boolean>(DEFAULTS.transitionBeatSync);
+  const playbackFadeInEnabled = ref<boolean>(DEFAULTS.playbackFadeInEnabled);
+  const playbackFadeInMs = ref<number>(DEFAULTS.playbackFadeInMs);
   const volumeLeveling = ref<boolean>(DEFAULTS.volumeLeveling);
+  const volumeTargetLufs = ref<number>(DEFAULTS.volumeTargetLufs);
+  const sleepComfortEnabled = ref<boolean>(DEFAULTS.sleepComfortEnabled);
   const lyricOffsets = ref<Record<string, number>>({});
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
@@ -176,14 +223,47 @@ export const useSettingsStore = defineStore('settings', () => {
     },
     { immediate: true },
   );
+  function pushTransitionConfigToNative() {
+    if (typeof echoPlayer.setTransitionConfig === 'function') {
+      void echoPlayer.setTransitionConfig({
+        mode: transitionMode.value,
+        durationMs: transitionDurationMs.value,
+        beatSync: transitionBeatSync.value,
+        fadeInEnabled: playbackFadeInEnabled.value,
+        fadeInMs: sanitizeFadeInMs(playbackFadeInMs.value),
+      });
+    } else {
+      void echoPlayer.setTransitionFadeMs?.(transitionDurationMs.value);
+    }
+  }
+
+  function pushLoudnessConfigToNative() {
+    if (typeof echoPlayer.setLoudnessConfig === 'function') {
+      void echoPlayer.setLoudnessConfig({
+        enabled: volumeLeveling.value,
+        targetLufs: sanitizeTargetLufs(volumeTargetLufs.value),
+      });
+    } else {
+      void echoPlayer.setVolumeLeveling?.(volumeLeveling.value);
+    }
+  }
+
   watch(eqPreset, (preset) => {
     void echoPlayer.setEqPreset(preset);
   });
   watch(transitionFadeMs, (ms) => {
+    if (ms === 0 && transitionMode.value !== 'off') {
+      transitionMode.value = 'off';
+    } else if (ms > 0) {
+      transitionDurationMs.value = ms;
+    }
     void echoPlayer.setTransitionFadeMs(ms);
   });
-  watch(volumeLeveling, (enabled) => {
-    void echoPlayer.setVolumeLeveling(enabled);
+  watch([transitionMode, transitionDurationMs, transitionBeatSync, playbackFadeInEnabled, playbackFadeInMs], () => {
+    pushTransitionConfigToNative();
+  });
+  watch([volumeLeveling, volumeTargetLufs], () => {
+    pushLoudnessConfigToNative();
   });
   watch(showLockScreenLyrics, (enabled) => {
     if (!enabled) void echoPlayer.setLiveLyric('');
@@ -239,7 +319,22 @@ export const useSettingsStore = defineStore('settings', () => {
     quality.value = sanitizeQuality(saved.quality);
     eqPreset.value = saved.eqPreset ?? DEFAULTS.eqPreset;
     transitionFadeMs.value = sanitizeFadeMs(saved.transitionFadeMs);
+    if (saved.transitionMode !== undefined) {
+      transitionMode.value = sanitizeTransitionMode(saved.transitionMode);
+      transitionDurationMs.value = sanitizeTransitionDurationMs(saved.transitionDurationMs);
+    } else if (saved.transitionFadeMs !== undefined) {
+      transitionMode.value = transitionFadeMs.value === 0 ? 'off' : 'rhythm';
+      transitionDurationMs.value = transitionFadeMs.value === 0 ? 0 : Math.max(2500, transitionFadeMs.value);
+    } else {
+      transitionMode.value = DEFAULTS.transitionMode;
+      transitionDurationMs.value = DEFAULTS.transitionDurationMs;
+    }
+    transitionBeatSync.value = saved.transitionBeatSync ?? DEFAULTS.transitionBeatSync;
+    playbackFadeInEnabled.value = saved.playbackFadeInEnabled ?? DEFAULTS.playbackFadeInEnabled;
+    playbackFadeInMs.value = sanitizeFadeInMs(saved.playbackFadeInMs);
     volumeLeveling.value = saved.volumeLeveling ?? DEFAULTS.volumeLeveling;
+    volumeTargetLufs.value = sanitizeTargetLufs(saved.volumeTargetLufs);
+    sleepComfortEnabled.value = saved.sleepComfortEnabled ?? DEFAULTS.sleepComfortEnabled;
     lyricOffsets.value =
       saved.lyricOffsets && typeof saved.lyricOffsets === 'object' ? { ...saved.lyricOffsets } : {};
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
@@ -260,8 +355,8 @@ export const useSettingsStore = defineStore('settings', () => {
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoPlayer.setEqPreset(eqPreset.value);
-    void echoPlayer.setTransitionFadeMs(transitionFadeMs.value);
-    void echoPlayer.setVolumeLeveling(volumeLeveling.value);
+    pushTransitionConfigToNative();
+    pushLoudnessConfigToNative();
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
     void echoSystem.setDesktopLyricsConfig?.({
@@ -287,7 +382,14 @@ export const useSettingsStore = defineStore('settings', () => {
       quality,
       eqPreset,
       transitionFadeMs,
+      transitionMode,
+      transitionDurationMs,
+      transitionBeatSync,
+      playbackFadeInEnabled,
+      playbackFadeInMs,
       volumeLeveling,
+      volumeTargetLufs,
+      sleepComfortEnabled,
       lyricOffsets,
       showTranslation,
       showCoverLyricsPreview,
@@ -329,7 +431,14 @@ export const useSettingsStore = defineStore('settings', () => {
       quality: quality.value,
       eqPreset: eqPreset.value,
       transitionFadeMs: transitionFadeMs.value,
+      transitionMode: transitionMode.value,
+      transitionDurationMs: sanitizeTransitionDurationMs(transitionDurationMs.value),
+      transitionBeatSync: transitionBeatSync.value,
+      playbackFadeInEnabled: playbackFadeInEnabled.value,
+      playbackFadeInMs: sanitizeFadeInMs(playbackFadeInMs.value),
       volumeLeveling: volumeLeveling.value,
+      volumeTargetLufs: sanitizeTargetLufs(volumeTargetLufs.value),
+      sleepComfortEnabled: sleepComfortEnabled.value,
       lyricOffsets: { ...lyricOffsets.value },
       showTranslation: showTranslation.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
@@ -357,7 +466,20 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
     if (saved.eqPreset) eqPreset.value = saved.eqPreset;
     if (saved.transitionFadeMs !== undefined) transitionFadeMs.value = sanitizeFadeMs(saved.transitionFadeMs);
+    if (saved.transitionMode !== undefined) {
+      transitionMode.value = sanitizeTransitionMode(saved.transitionMode);
+    } else if (saved.transitionFadeMs !== undefined) {
+      transitionMode.value = transitionFadeMs.value === 0 ? 'off' : 'rhythm';
+    }
+    if (saved.transitionDurationMs !== undefined) {
+      transitionDurationMs.value = sanitizeTransitionDurationMs(saved.transitionDurationMs);
+    }
+    if (typeof saved.transitionBeatSync === 'boolean') transitionBeatSync.value = saved.transitionBeatSync;
+    if (typeof saved.playbackFadeInEnabled === 'boolean') playbackFadeInEnabled.value = saved.playbackFadeInEnabled;
+    if (saved.playbackFadeInMs !== undefined) playbackFadeInMs.value = sanitizeFadeInMs(saved.playbackFadeInMs);
     if (typeof saved.volumeLeveling === 'boolean') volumeLeveling.value = saved.volumeLeveling;
+    if (saved.volumeTargetLufs !== undefined) volumeTargetLufs.value = sanitizeTargetLufs(saved.volumeTargetLufs);
+    if (typeof saved.sleepComfortEnabled === 'boolean') sleepComfortEnabled.value = saved.sleepComfortEnabled;
     if (saved.lyricOffsets && typeof saved.lyricOffsets === 'object') {
       lyricOffsets.value = { ...saved.lyricOffsets };
     }
@@ -386,8 +508,8 @@ export const useSettingsStore = defineStore('settings', () => {
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoPlayer.setEqPreset(eqPreset.value);
-    void echoPlayer.setTransitionFadeMs(transitionFadeMs.value);
-    void echoPlayer.setVolumeLeveling(volumeLeveling.value);
+    pushTransitionConfigToNative();
+    pushLoudnessConfigToNative();
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
     void echoSystem.setDesktopLyricsConfig?.({
@@ -408,7 +530,16 @@ export const useSettingsStore = defineStore('settings', () => {
     quality,
     eqPreset,
     transitionFadeMs,
+    transitionMode,
+    transitionDurationMs,
+    transitionBeatSync,
+    playbackFadeInEnabled,
+    playbackFadeInMs,
     volumeLeveling,
+    volumeTargetLufs,
+    sleepComfortEnabled,
+    pushTransitionConfigToNative,
+    pushLoudnessConfigToNative,
     lyricOffsets,
     showTranslation,
     showCoverLyricsPreview,

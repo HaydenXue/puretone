@@ -19,8 +19,6 @@ import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconFileImport from '@iconify/icons-tabler/file-import';
 import iconLanguage from '@iconify/icons-tabler/language';
 import iconMessageQuote from '@iconify/icons-tabler/blockquote';
-import iconWaveSine from '@iconify/icons-tabler/wave-sine';
-import iconVolume from '@iconify/icons-tabler/volume';
 import iconInfoCircle from '@iconify/icons-tabler/info-circle';
 import iconFolder from '@iconify/icons-tabler/folder';
 import iconAppWindow from '@iconify/icons-tabler/app-window';
@@ -39,7 +37,6 @@ import {
   type LyricFontSize,
   type LyricRenderMode,
   type LandscapeStageMode,
-  type TrackTransitionFadeMs,
   type UpdateChannel,
   type UpdateMirrorMode,
 } from '@/stores/settings';
@@ -63,6 +60,7 @@ import PureToneMark from './PureToneMark.vue';
 import ListeningStatsChart from './ListeningStatsChart.vue';
 import PluginHubTab from './PluginHubTab.vue';
 import SegmentedControl from './SegmentedControl.vue';
+import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 
 type ProfileSectionTab = 'profile' | 'plugins' | 'settings';
 
@@ -287,13 +285,6 @@ const lyricSizeOptions = computed<Array<{ id: LyricFontSize; label: string }>>((
   { id: 'standard', label: t('settings.lyricSize.standard') },
   { id: 'large', label: t('settings.lyricSize.large') },
   { id: 'xlarge', label: t('settings.lyricSize.xlarge') },
-]);
-
-const transitionOptions = computed<Array<{ id: TrackTransitionFadeMs; label: string }>>(() => [
-  { id: 0, label: t('settings.transitionOff') },
-  { id: 1500, label: t('settings.transition15') },
-  { id: 3000, label: t('settings.transition30') },
-  { id: 5000, label: t('settings.transition50') },
 ]);
 
 const activeAcc = computed(() => accounts.activeAccount);
@@ -841,29 +832,8 @@ async function openAuthorProfile() {
                     <SegmentedControl v-model="settings.quality" :options="qualityOptions" />
                   </div>
 
-                  <!-- Smooth Track Transition Fade -->
-                  <div class="px-4 py-3 space-y-2">
-                    <div class="flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-1.5 text-[14.5px] font-medium text-[var(--text-primary)] min-w-0">
-                        <Icon :icon="iconWaveSine" class="w-4 h-4 am-accent-text shrink-0" />
-                        <span class="truncate">{{ t('settings.transitionTitle') }}</span>
-                      </div>
-                      <span class="text-[11px] text-[var(--text-secondary)] shrink-0 truncate">{{ t('settings.transitionSub') }}</span>
-                    </div>
-                    <SegmentedControl v-model="settings.transitionFadeMs" :options="transitionOptions" tabular-nums />
-                  </div>
-
-                  <!-- Volume Leveling -->
-                  <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <Icon :icon="iconVolume" class="w-4 h-4 am-accent-text shrink-0" />
-                      <div class="min-w-0">
-                        <div class="text-[14.5px] text-[var(--text-primary)] leading-snug">{{ t('settings.volumeLeveling') }}</div>
-                        <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('settings.volumeLevelingSub') }}</div>
-                      </div>
-                    </div>
-                    <input v-model="settings.volumeLeveling" type="checkbox" class="ios-switch" />
-                  </label>
+                  <!-- EchoMusic Transition, Beat Sync, Fade-In, LUFS Leveling & Sleep Guard -->
+                  <AudioEngineSettingsPanel />
 
                   <!-- Subtractive Zero-Clip EQ -->
                   <div class="px-4 py-3 space-y-2">

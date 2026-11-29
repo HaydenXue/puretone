@@ -2,19 +2,17 @@
 import { computed, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
-import iconVolume from '@iconify/icons-tabler/volume';
-import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconX from '@iconify/icons-tabler/x';
 import type { AudioQuality } from '@/types/music';
 import type { EqPresetId } from '@/native/echoPlayer';
-import type { TrackTransitionFadeMs } from '@/stores/settings';
 import { useSettingsStore } from '@/stores/settings';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import SegmentedControl from './SegmentedControl.vue';
+import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 
 const settings = useSettingsStore();
 const player = usePlayerStore();
@@ -34,13 +32,6 @@ const eqOptions = computed<Array<{ id: EqPresetId; label: string }>>(() => [
   { id: 'bass', label: t('settings.eq.bass') },
   { id: 'night', label: t('settings.eq.night') },
   { id: 'live', label: t('settings.eq.live') },
-]);
-
-const transitionOptions = computed<Array<{ id: TrackTransitionFadeMs; label: string }>>(() => [
-  { id: 0, label: t('settings.transitionOff') },
-  { id: 1500, label: t('settings.transition15') },
-  { id: 3000, label: t('settings.transition30') },
-  { id: 5000, label: t('settings.transition50') },
 ]);
 
 function close() {
@@ -68,7 +59,7 @@ watch(
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel w-full rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+18px)] shadow-2xl space-y-3.5"
+          class="lg-sheet-panel w-full max-h-[86vh] overflow-y-auto rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+18px)] shadow-2xl space-y-3.5"
           :style="dragSheet.sheetStyle.value"
         >
           <!-- GPU-Draggable Handle & Title -->
@@ -132,33 +123,8 @@ watch(
               <SegmentedControl v-model="settings.eqPreset" :options="eqOptions" />
             </div>
 
-            <!-- 3. Volume Leveling / Loudness Enhancement -->
-            <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-              <div class="flex items-center gap-2 min-w-0">
-                <Icon :icon="iconVolume" class="w-4 h-4 am-accent-text shrink-0" />
-                <div class="min-w-0">
-                  <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">
-                    {{ t('settings.volumeLeveling') }}
-                  </div>
-                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
-                    {{ t('settings.volumeLevelingSub') }}
-                  </div>
-                </div>
-              </div>
-              <input v-model="settings.volumeLeveling" type="checkbox" class="ios-switch" />
-            </label>
-
-            <!-- 4. Track Transition Fade -->
-            <div class="px-4 py-3 space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
-                  <Icon :icon="iconWaveSine" class="w-4 h-4 am-accent-text shrink-0" />
-                  <span>{{ t('settings.transitionTitle') }}</span>
-                </div>
-                <span class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('settings.transitionSub') }}</span>
-              </div>
-              <SegmentedControl v-model="settings.transitionFadeMs" :options="transitionOptions" tabular-nums />
-            </div>
+            <!-- 3. EchoMusic Transition, Beat Sync, Fade-In, LUFS Leveling & Sleep Guard -->
+            <AudioEngineSettingsPanel compact />
           </div>
         </div>
       </div>

@@ -43,7 +43,7 @@ function createMemoryStorage(): Storage {
   };
 }
 
-describe('v2.6.4-beta.1 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Portrait Cover Wall', () => {
+describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Portrait Cover Wall', () => {
   beforeEach(async () => {
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -146,8 +146,9 @@ describe('v2.6.4-beta.1 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
       nowMs: 2500,
       alphas: new Float32Array([0.32, 1]),
       renderMode: 'folia',
+      styleOptions: { variant: 'editorial', showBackgroundPill: true },
     });
-    // Default soft Folia now renders editorial backdrop capsule + left vertical indicator pill
+    // Editorial Folia variant renders backdrop capsule + left vertical indicator pill
     expect(fillCalls.some((c) => c.includes('0.10'))).toBe(true);
     expect(fillCalls.some((c) => c.includes('0.72'))).toBe(true);
 
@@ -210,14 +211,14 @@ describe('v2.6.4-beta.1 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
       const openedTabs: string[] = [];
 
       pluginRuntime.setHostBridge({
-        getAppVersion: () => '2.6.4-beta.1',
+        getAppVersion: () => '2.6.4-beta.2',
         getActiveAccount: () => null,
         listAccounts: () => [],
         getAuthForUser: () => null,
         refreshAccount: async () => {},
         showToast: () => {},
         openPortraitCoverWall: (tab) => {
-          openedTabs.push(tab || 'queue');
+          openedTabs.push(tab || 'albums');
           return true;
         },
       });
@@ -233,7 +234,7 @@ describe('v2.6.4-beta.1 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
       });
 
       await pluginRuntime.dispatchPluginAction('melune-folia', 'openPortraitCoverWall', {});
-      expect(openedTabs).toEqual(['queue']);
+      expect(openedTabs).toEqual(['albums']);
     }
   });
 });

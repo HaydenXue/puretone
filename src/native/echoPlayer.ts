@@ -70,6 +70,23 @@ export interface UpcomingNativeTrack {
 }
 
 export type EqPresetId = 'flat' | 'vocal' | 'bass' | 'night' | 'live';
+export type TransitionModeId = 'rhythm' | 'natural' | 'fade' | 'gapless' | 'off';
+
+export interface TransitionConfigPayload {
+  mode: TransitionModeId;
+  durationMs: number;
+  beatSync: boolean;
+  fadeInEnabled: boolean;
+  fadeInMs: number;
+}
+
+export interface LoudnessStatsEvent {
+  measuredLufs: number;
+  targetLufs: number;
+  appliedGainDb: number;
+  integratedLufs: number;
+  levelingEnabled: boolean;
+}
 
 export interface AudioCacheStats {
   usedBytes: number;
@@ -88,6 +105,16 @@ export interface EchoPlayerPluginInterface {
     queueIndex?: number;
     startPositionMs?: number;
     isRecovery?: boolean;
+  }): Promise<void>;
+  crossfadeToTrack(options: {
+    url: string;
+    headers?: Record<string, string>;
+    metadata: PlayerTrackMetadata;
+    autoPlay?: boolean;
+    trackSeq: number;
+    cacheKey?: string;
+    queueIndex?: number;
+    fadeDurationMs?: number;
   }): Promise<void>;
   syncUpcomingTracks(options: { tracks: UpcomingNativeTrack[] }): Promise<void>;
   prepareNext(options: {
@@ -112,7 +139,10 @@ export interface EchoPlayerPluginInterface {
   setLockScreenLyrics(options: { current: string; next: string; translation?: string }): Promise<void>;
   setCustomLockScreenEnabled(options: { enabled: boolean }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
+  setTransitionConfig(options: TransitionConfigPayload): Promise<void>;
   setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
+  setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent>;
+  getLoudnessStats(): Promise<LoudnessStatsEvent>;
   setVolumeLeveling(options: { enabled: boolean }): Promise<void>;
   updateMetadata(options: PlayerTrackMetadata): Promise<void>;
   getAudioCacheStats(): Promise<AudioCacheStats>;
@@ -132,6 +162,10 @@ export interface EchoPlayerPluginInterface {
   addListener(
     eventName: 'playbackRecovery',
     listener: (ev: PlaybackRecoveryEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'loudnessStats',
+    listener: (ev: LoudnessStatsEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -399,8 +433,51 @@ export const echoPlayer = {
   async setEqPreset(preset: EqPresetId) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});
   },
+  async crossfadeToTrack(options: Parameters<EchoPlayerPluginInterface['crossfadeToTrack']>[0]) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.crossfadeToTrack(options);
+    return getWebFallback().load(options);
+  },
+  async setTransitionConfig(options: TransitionConfigPayload) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionConfig(options).catch(() => {});
+  },
   async setTransitionFadeMs(fadeMs: number) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionFadeMs({ fadeMs }).catch(() => {});
+  },
+  async setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setLoudnessConfig(options).catch(() => ({
+        measuredLufs: options.targetLufs,
+        targetLufs: options.targetLufs,
+        appliedGainDb: 0,
+        integratedLufs: -70,
+        levelingEnabled: options.enabled,
+      }));
+    }
+    return {
+      measuredLufs: options.targetLufs,
+      targetLufs: options.targetLufs,
+      appliedGainDb: 0,
+      integratedLufs: -70,
+      levelingEnabled: options.enabled,
+    };
+  },
+  async getLoudnessStats(): Promise<LoudnessStatsEvent> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getLoudnessStats().catch(() => ({
+        measuredLufs: -14,
+        targetLufs: -14,
+        appliedGainDb: 0,
+        integratedLufs: -70,
+        levelingEnabled: false,
+      }));
+    }
+    return {
+      measuredLufs: -14,
+      targetLufs: -14,
+      appliedGainDb: 0,
+      integratedLufs: -70,
+      levelingEnabled: false,
+    };
   },
   async setVolumeLeveling(enabled: boolean) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolumeLeveling({ enabled }).catch(() => {});
@@ -490,6 +567,13 @@ export const echoPlayer = {
   async onPlaybackRecovery(cb: (ev: PlaybackRecoveryEvent) => void): Promise<() => void> {
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('playbackRecovery', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onLoudnessStats(cb: (ev: LoudnessStatsEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('loudnessStats', cb);
       return () => void h.remove();
     }
     return () => {};

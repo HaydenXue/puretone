@@ -365,7 +365,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
               竖版封面视界
             </div>
             <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
-              2D 拖拽浏览队列 · 专辑 · 歌单圆角封绘墙
+              2D 拖拽逛歌单 · 专辑详情 · 歌手主页
             </div>
           </div>
           <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />

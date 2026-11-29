@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconX from '@iconify/icons-tabler/x';
@@ -9,6 +9,8 @@ import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconPlaylist from '@iconify/icons-tabler/playlist';
 import iconDisc from '@iconify/icons-tabler/disc';
+import { kugouApi } from '@/services/kugou/kugouEngine';
+import { extractArtistRefsFromSong, navigateToArtistRef } from '@/services/playback/artistNavigation';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
@@ -45,11 +47,15 @@ const activeMosaicPreset = computed(() =>
   plugins.registeredLandscapeStages.find((s) => s.id === 'mosaic' || s.engine === 'folia-canvas-mosaic') || null,
 );
 const stageGapPx = computed(() => {
-  const g = activeMosaicPreset.value?.options?.gap;
+  const opt = activeMosaicPreset.value?.options;
+  const g = typeof opt?.portraitGap === 'number' ? opt.portraitGap : opt?.gap;
   if (g === 0) return 2;
-  if (g === 6) return 12;
+  if (g === 6 || g === 12) return 12;
   return 8;
 });
+
+const artistAvatarMap = ref<Record<string, string>>({});
+const resolvingClick = ref(false);
 
 const wallItems = computed<PortraitWallTileItem[]>(() => {
   const tab = activeTab.value;
@@ -66,6 +72,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
         subtitle: song.artist,
         coverUrl: song.coverUrl || '',
         kind: 'queue',
+        shape: 'square',
         queueIndex: idx,
         active: idx === player.currentIndex,
       });
@@ -81,6 +88,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
           subtitle: s.artist,
           coverUrl: s.coverUrl || '',
           kind: 'queue',
+          shape: 'square',
           active: player.currentSong?.hash === s.hash,
         });
       }
@@ -90,7 +98,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
 
   if (tab === 'albums') {
     const albumMap = new Map<string, PortraitWallTileItem>();
-    const registerTrack = (song: {
+    const registerAlbumTrack = (song: {
       id: string;
       hash: string;
       title: string;
@@ -98,12 +106,13 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
       album?: string;
       albumId?: string;
       coverUrl?: string;
-    }, qIdx?: number) => {
+    }) => {
       const albumTitle = String(song.album || '').trim() || song.title;
-      const key = (song.albumId || `${albumTitle}::${song.artist}`).toLowerCase();
+      const key = (song.albumId ? `id:${song.albumId}` : `name:${albumTitle}::${song.artist}`).toLowerCase();
       if (albumMap.has(key)) {
         const existing = albumMap.get(key)!;
         if (!existing.coverUrl && song.coverUrl) existing.coverUrl = song.coverUrl;
+        if (!existing.albumId && song.albumId) existing.albumId = song.albumId;
         return;
       }
       albumMap.set(key, {
@@ -112,20 +121,16 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
         subtitle: song.artist,
         coverUrl: song.coverUrl || '',
         kind: 'albums',
+        shape: 'square',
         albumId: song.albumId,
         albumName: albumTitle,
-        songIndex: qIdx,
-        active:
-          Boolean(player.currentSong) &&
-          (player.currentSong?.albumId
-            ? player.currentSong.albumId === song.albumId
-            : (player.currentSong?.album || player.currentSong?.title) === albumTitle),
+        artistName: song.artist,
       });
     };
-    player.queue.forEach((s, idx) => registerTrack(s, idx));
-    player.recentPlays.forEach((s) => registerTrack(s));
+    player.queue.forEach((s) => registerAlbumTrack(s));
+    player.recentPlays.forEach((s) => registerAlbumTrack(s));
     for (const st of stats.topSongs) {
-      registerTrack({
+      registerAlbumTrack({
         id: st.key,
         hash: st.key,
         title: st.title,
@@ -137,12 +142,50 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
     return Array.from(albumMap.values());
   }
 
+  if (tab === 'artists') {
+    const artistMap = new Map<string, PortraitWallTileItem>();
+    const registerSongArtists = (song: { artist: string; artists?: Array<{ id: string; name: string }>; coverUrl?: string }) => {
+      const refs = extractArtistRefsFromSong(song);
+      for (const ref of refs) {
+        const cleanName = ref.name.trim();
+        if (!cleanName || cleanName === '未知歌手') continue;
+        const key = (ref.id ? `id:${ref.id}` : cleanName.toLowerCase());
+        const avatarOverride = artistAvatarMap.value[cleanName.toLowerCase()];
+        if (artistMap.has(key)) {
+          const existing = artistMap.get(key)!;
+          if (!existing.coverUrl && (avatarOverride || song.coverUrl)) {
+            existing.coverUrl = avatarOverride || song.coverUrl || '';
+          }
+          if (!existing.artistId && ref.id) existing.artistId = ref.id;
+          continue;
+        }
+        artistMap.set(key, {
+          id: `art-${key}`,
+          title: cleanName,
+          subtitle: '歌手主页',
+          coverUrl: avatarOverride || song.coverUrl || '',
+          kind: 'artists',
+          shape: 'circle',
+          artistId: ref.id || undefined,
+          artistName: cleanName,
+        });
+      }
+    };
+    player.queue.forEach((s) => registerSongArtists(s));
+    player.recentPlays.forEach((s) => registerSongArtists(s));
+    for (const st of stats.topSongs) {
+      registerSongArtists({ artist: st.artist, coverUrl: st.coverUrl });
+    }
+    return Array.from(artistMap.values());
+  }
+
   return playlistsStore.playlists.map((pl) => ({
     id: `pl-${pl.id}`,
     title: pl.name,
     subtitle: `${pl.trackCount || 0} 首`,
     coverUrl: pl.coverUrl || '',
     kind: 'playlists',
+    shape: 'square',
     playlistId: pl.id,
   }));
 });
@@ -208,10 +251,10 @@ function getCoverImg(url: string): HTMLImageElement | null {
 const FALLBACK_COLORS = ['#1d243b', '#33203d', '#1c3430', '#3a2229', '#252a45', '#342c20'];
 
 // ---- Single-Canvas 120Hz 2D Pan & Momentum Physics ----
-let viewW = 390;
-let viewH = 844;
+let viewW = 0;
+let viewH = 0;
 let panX = 12;
-let panY = 92;
+let panY = 98;
 let velX = 0;
 let velY = 0;
 let isDragging = false;
@@ -227,9 +270,6 @@ let lastMoveAt = 0;
 let rafId = 0;
 let lastRafTs = 0;
 let dirty = true;
-let lastCanvasW = 0;
-let lastCanvasH = 0;
-let lastDpr = 1;
 let lastVisibleCells: PortraitWallVisibleCell[] = [];
 let lastCellSize = 112;
 
@@ -265,18 +305,25 @@ function drawCoverFit(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: n
 }
 
 function renderWall(nowMs: number) {
+  const el = stageRef.value;
   const canvas = canvasRef.value;
-  if (!canvas || viewW <= 0 || viewH <= 0) return;
+  if (!el || !canvas) return;
+
+  // Always read real untransformed clientWidth/clientHeight directly so 300x150 stretching NEVER occurs!
+  const cw = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+  const ch = el.clientHeight || Math.round(el.getBoundingClientRect().height);
+  if (cw > 20 && ch > 20) {
+    viewW = cw;
+    viewH = ch;
+  }
+  if (viewW <= 0 || viewH <= 0) return;
 
   const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
   const pxW = Math.round(viewW * dpr);
   const pxH = Math.round(viewH * dpr);
-  if (lastCanvasW !== pxW || lastCanvasH !== pxH || lastDpr !== dpr) {
+  if (canvas.width !== pxW || canvas.height !== pxH) {
     canvas.width = pxW;
     canvas.height = pxH;
-    lastCanvasW = pxW;
-    lastCanvasH = pxH;
-    lastDpr = dpr;
   }
 
   const ctx = canvas.getContext('2d');
@@ -296,20 +343,39 @@ function renderWall(nowMs: number) {
     ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('暂无封面内容，播放或收藏歌曲后即可呈现视界墙', viewW * 0.5, viewH * 0.5);
+    const emptyText =
+      activeTab.value === 'playlists'
+        ? '暂无歌单，登录后即自动呈现您的云端歌单封面'
+        : activeTab.value === 'artists'
+          ? '暂无歌手记录，先听几首歌吧'
+          : '暂无封面内容，播放或收藏歌曲后即可呈现视界墙';
+    ctx.fillText(emptyText, viewW * 0.5, viewH * 0.5);
     return;
   }
 
   const cells = computeVisiblePortraitWallCells(items, spec, panX, panY, viewW, viewH);
   lastVisibleCells = cells;
-  const showCaptions = Boolean(activeMosaicPreset.value?.options?.showTileCaptions) || activeTab.value === 'playlists';
+  const opt = activeMosaicPreset.value?.options;
+  const showCaptions =
+    activeTab.value === 'playlists' ||
+    activeTab.value === 'artists' ||
+    Boolean(opt?.portraitShowCaptions ?? opt?.showTileCaptions);
 
   for (let i = 0; i < cells.length; i += 1) {
     const cell = cells[i];
     const s = spec.cellSize;
+    const isCircle = cell.item.shape === 'circle';
+    const tileRadius = isCircle ? s * 0.5 : spec.radius;
+
     ctx.save();
-    traceRoundBox(ctx, cell.x, cell.y, s, s, spec.radius);
-    ctx.clip();
+    if (isCircle) {
+      ctx.beginPath();
+      ctx.arc(cell.x + s * 0.5, cell.y + s * 0.5, s * 0.5, 0, Math.PI * 2);
+      ctx.clip();
+    } else {
+      traceRoundBox(ctx, cell.x, cell.y, s, s, tileRadius);
+      ctx.clip();
+    }
 
     ctx.fillStyle = FALLBACK_COLORS[(cell.itemIndex + cell.col) % FALLBACK_COLORS.length];
     ctx.fillRect(cell.x, cell.y, s, s);
@@ -325,10 +391,10 @@ function renderWall(nowMs: number) {
       ctx.fillText('♪', cell.x + s * 0.5, cell.y + s * 0.5);
     }
 
-    if (showCaptions) {
+    if (showCaptions && !isCircle) {
       const grad = ctx.createLinearGradient(0, cell.y + s * 0.55, 0, cell.y + s);
       grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      grad.addColorStop(1, 'rgba(5, 6, 12, 0.82)');
+      grad.addColorStop(1, 'rgba(5, 6, 12, 0.84)');
       ctx.fillStyle = grad;
       ctx.fillRect(cell.x, cell.y + s * 0.55, s, s * 0.45);
       ctx.fillStyle = '#ffffff';
@@ -337,7 +403,7 @@ function renderWall(nowMs: number) {
       ctx.textBaseline = 'bottom';
       const maxChars = Math.max(4, Math.floor((s - 12) / 10.5));
       const label = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
-      ctx.fillText(label, cell.x + 6, cell.y + s - 6);
+      ctx.fillText(label, cell.x + 7, cell.y + s - 6);
     }
 
     if (cell.item.active) {
@@ -356,18 +422,47 @@ function renderWall(nowMs: number) {
     }
     ctx.restore();
 
+    if (isCircle && showCaptions) {
+      // Render centered pill caption below circle bottom rim inside clip safety
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 12, 20, 0.78)';
+      const pillW = Math.min(s - 6, Math.max(44, cell.item.title.length * 10 + 14));
+      const px = cell.x + (s - pillW) * 0.5;
+      const py = cell.y + s - 19;
+      traceRoundBox(ctx, px, py, pillW, 17, 8.5);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const maxChars = Math.max(3, Math.floor((pillW - 8) / 10));
+      const nameStr = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
+      ctx.fillText(nameStr, cell.x + s * 0.5, py + 9);
+      ctx.restore();
+    }
+
     if (cell.item.active) {
       ctx.save();
       ctx.strokeStyle = player.palette.accentLight || '#ff5d7d';
       ctx.lineWidth = 2.2;
-      traceRoundBox(ctx, cell.x + 1, cell.y + 1, s - 2, s - 2, spec.radius);
+      if (isCircle) {
+        ctx.beginPath();
+        ctx.arc(cell.x + s * 0.5, cell.y + s * 0.5, s * 0.5 - 1, 0, Math.PI * 2);
+      } else {
+        traceRoundBox(ctx, cell.x + 1, cell.y + 1, s - 2, s - 2, tileRadius);
+      }
       ctx.stroke();
       ctx.restore();
     } else if (spec.gap > 0) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-      ctx.lineWidth = 0.75;
-      traceRoundBox(ctx, cell.x + 0.5, cell.y + 0.5, s - 1, s - 1, spec.radius);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 0.8;
+      if (isCircle) {
+        ctx.beginPath();
+        ctx.arc(cell.x + s * 0.5, cell.y + s * 0.5, s * 0.5 - 0.5, 0, Math.PI * 2);
+      } else {
+        traceRoundBox(ctx, cell.x + 0.5, cell.y + 0.5, s - 1, s - 1, tileRadius);
+      }
       ctx.stroke();
       ctx.restore();
     }
@@ -411,7 +506,7 @@ function stepFrame(now: number) {
     velY = 0;
   }
 
-  if (player.isPlaying) {
+  if (player.isPlaying && activeTab.value === 'queue') {
     dirty = true;
     needMore = true;
   }
@@ -431,7 +526,7 @@ function recenterWall() {
   velX = 0;
   velY = 0;
   panX = 12;
-  panY = 92;
+  panY = 98;
   markDirty();
 }
 
@@ -474,6 +569,57 @@ function onPointerMove(e: PointerEvent) {
   markDirty();
 }
 
+async function openAlbumDetailItem(item: PortraitWallTileItem) {
+  if (resolvingClick.value) return;
+  resolvingClick.value = true;
+  echoSystem.haptic('light');
+  try {
+    let targetId = String(item.albumId || '').trim();
+    if (!targetId) {
+      ui.showToast('正在加载专辑详情...', 1200);
+      const q = [item.albumName || item.title, item.artistName || item.subtitle].filter(Boolean).join(' ');
+      const found = await kugouApi.searchAlbums(q, 1, 6).catch(() => []);
+      const exact =
+        found.find((a) => a.name.toLowerCase() === (item.albumName || item.title).toLowerCase()) || found[0];
+      if (exact?.id) targetId = exact.id;
+    }
+    if (!targetId) {
+      ui.showToast('暂未找到对应在线专辑详情');
+      return;
+    }
+    ui.portraitCoverWallOpen = false;
+    await router.push({
+      path: `/album/${encodeURIComponent(targetId)}`,
+      query: {
+        name: item.albumName || item.title,
+        ...(item.coverUrl ? { cover: item.coverUrl } : {}),
+        ...(item.artistName ? { artist: item.artistName } : {}),
+      },
+    });
+  } finally {
+    resolvingClick.value = false;
+  }
+}
+
+async function openArtistDetailItem(item: PortraitWallTileItem) {
+  if (resolvingClick.value) return;
+  resolvingClick.value = true;
+  echoSystem.haptic('light');
+  try {
+    const ok = await navigateToArtistRef(
+      { id: item.artistId || '', name: item.artistName || item.title },
+      router,
+      ui,
+      { resolving: '正在前往歌手主页...', notFound: '暂未匹配到该歌手主页' },
+    );
+    if (ok) {
+      ui.portraitCoverWallOpen = false;
+    }
+  } finally {
+    resolvingClick.value = false;
+  }
+}
+
 function onPointerUp(e: PointerEvent) {
   if (e.pointerId !== activePointerId) return;
   isDragging = false;
@@ -504,16 +650,12 @@ function onPointerUp(e: PointerEvent) {
     return;
   }
   if (item.kind === 'albums') {
-    echoSystem.haptic('light');
-    if (item.albumId) {
-      ui.portraitCoverWallOpen = false;
-      void router.push(`/album/${encodeURIComponent(item.albumId)}`);
-      return;
-    }
-    if (typeof item.songIndex === 'number' && item.songIndex >= 0 && item.songIndex < player.queue.length) {
-      void player.playQueue(player.queue, item.songIndex);
-      return;
-    }
+    void openAlbumDetailItem(item);
+    return;
+  }
+  if (item.kind === 'artists') {
+    void openArtistDetailItem(item);
+    return;
   }
   if (typeof item.queueIndex === 'number' && item.queueIndex >= 0 && item.queueIndex < player.queue.length) {
     echoSystem.haptic('medium');
@@ -534,10 +676,11 @@ function onPointerUp(e: PointerEvent) {
 function measureWall() {
   const el = stageRef.value;
   if (!el) return;
-  const rect = el.getBoundingClientRect();
-  if (rect.width > 40 && rect.height > 40) {
-    viewW = Math.round(rect.width);
-    viewH = Math.round(rect.height);
+  const cw = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+  const ch = el.clientHeight || Math.round(el.getBoundingClientRect().height);
+  if (cw > 20 && ch > 20) {
+    viewW = cw;
+    viewH = ch;
     markDirty();
   }
 }
@@ -571,6 +714,22 @@ function openLandscapeFromWall() {
   ui.openNowPlayingLandscape('mosaic');
 }
 
+// Watch stageRef dynamically because it sits inside v-if!
+watch(
+  stageRef,
+  (el, _prev, onCleanup) => {
+    if (!el) return;
+    measureWall();
+    void nextTick(() => measureWall());
+    if (typeof ResizeObserver !== 'undefined') {
+      const obs = new ResizeObserver(() => measureWall());
+      obs.observe(el);
+      onCleanup(() => obs.disconnect());
+    }
+  },
+  { flush: 'post' },
+);
+
 watch(
   () => [ui.portraitCoverWallOpen, activeTab.value, wallItems.value.length, player.currentIndex, stageGapPx.value],
   ([open]) => {
@@ -578,9 +737,11 @@ watch(
       if (playlistsStore.playlists.length === 0) {
         void playlistsStore.fetchPlaylists(false);
       }
-      measureWall();
-      pumpCoverQueue();
-      markDirty();
+      void nextTick(() => {
+        measureWall();
+        pumpCoverQueue();
+        markDirty();
+      });
     } else {
       stopRaf();
     }
@@ -588,19 +749,8 @@ watch(
   { immediate: true },
 );
 
-let resizeObs: ResizeObserver | null = null;
-onMounted(() => {
-  measureWall();
-  if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
-    resizeObs = new ResizeObserver(() => measureWall());
-    resizeObs.observe(stageRef.value);
-  }
-});
-
 onUnmounted(() => {
   stopRaf();
-  resizeObs?.disconnect();
-  resizeObs = null;
 });
 </script>
 
@@ -626,15 +776,24 @@ onUnmounted(() => {
       <div class="pw-top-vignette" />
       <div class="pw-bottom-vignette" />
 
-      <!-- Floating Translucent Header + Segmented Filter Capsule (Screenshot-Matched Layout) -->
+      <!-- Floating Translucent Header + Segmented 歌单 ｜ 专辑 ｜ 歌手 Filter Capsule -->
       <header class="pw-header">
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center justify-between gap-2">
           <div class="pw-brand-pill px-3.5 py-1.5 rounded-full inline-flex items-center gap-2">
-            <span class="text-[17px] font-bold tracking-tight text-white">封面视界</span>
+            <span class="text-[16px] font-bold tracking-tight text-white">封面视界</span>
             <span class="text-[11px] font-semibold text-white/65 tabular-nums">{{ wallItems.length }}</span>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="pw-queue-toggle am-tap"
+              :class="{ 'is-active': activeTab === 'queue' }"
+              data-portrait-wall-queue-btn
+              @click="switchTab(activeTab === 'queue' ? 'albums' : 'queue')"
+            >
+              在播队列
+            </button>
             <button
               type="button"
               class="pw-circle-btn am-tap"
@@ -660,10 +819,10 @@ onUnmounted(() => {
             <button
               type="button"
               class="pw-seg-btn am-tap"
-              :class="{ 'is-active': activeTab === 'queue' }"
-              @click="switchTab('queue')"
+              :class="{ 'is-active': activeTab === 'playlists' }"
+              @click="switchTab('playlists')"
             >
-              队列
+              歌单
             </button>
             <button
               type="button"
@@ -676,16 +835,16 @@ onUnmounted(() => {
             <button
               type="button"
               class="pw-seg-btn am-tap"
-              :class="{ 'is-active': activeTab === 'playlists' }"
-              @click="switchTab('playlists')"
+              :class="{ 'is-active': activeTab === 'artists' }"
+              @click="switchTab('artists')"
             >
-              歌单
+              歌手
             </button>
           </div>
         </div>
       </header>
 
-      <!-- Floating Bottom Frosted Mini-Player Bar (Screenshot-Matched Dock) -->
+      <!-- Floating Bottom Frosted Mini-Player Bar -->
       <footer class="pw-footer">
         <button
           type="button"
@@ -776,9 +935,9 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   right: 0;
-  height: 144px;
+  height: 148px;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(7, 8, 13, 0.84) 0%, rgba(7, 8, 13, 0.42) 56%, rgba(7, 8, 13, 0) 100%);
+  background: linear-gradient(180deg, rgba(7, 8, 13, 0.86) 0%, rgba(7, 8, 13, 0.44) 56%, rgba(7, 8, 13, 0) 100%);
 }
 
 .pw-bottom-vignette {
@@ -801,14 +960,29 @@ onUnmounted(() => {
 }
 
 .pw-brand-pill,
+.pw-queue-toggle,
 .pw-circle-btn,
 .pw-seg-pill,
 .pw-dock-circle,
 .pw-mini-pill {
   pointer-events: auto;
-  background: rgba(16, 18, 28, 0.76);
+  background: rgba(16, 18, 28, 0.78);
   border: 0.5px solid rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+.pw-queue-toggle {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pw-queue-toggle.is-active {
+  background: rgba(255, 255, 255, 0.92);
+  color: #101218;
 }
 
 .pw-circle-btn {
@@ -832,7 +1006,7 @@ onUnmounted(() => {
   border: 0;
   border-radius: 999px;
   height: 30px;
-  padding: 0 18px;
+  padding: 0 19px;
   background: transparent;
   color: rgba(255, 255, 255, 0.72);
   font-size: 13px;

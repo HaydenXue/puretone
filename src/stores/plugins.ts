@@ -229,10 +229,12 @@ export const usePluginsStore = defineStore('plugins', () => {
         ui.openNowPlayingLandscape(targetStage);
         return true;
       },
-      openPortraitCoverWall: (tab?: 'queue' | 'albums' | 'playlists') => {
+      openPortraitCoverWall: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => {
         detailPluginId.value = '';
         ui.accountSheetOpen = false;
-        ui.openPortraitCoverWall(tab === 'albums' || tab === 'playlists' ? tab : 'queue');
+        const safeTab =
+          tab === 'playlists' || tab === 'albums' || tab === 'artists' || tab === 'queue' ? tab : 'albums';
+        ui.openPortraitCoverWall(safeTab);
         return true;
       },
       openPlaylist: (playlistId: string) => {

@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -85,6 +86,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class TrackMetadataPayload(
     val title: String,
@@ -135,6 +137,13 @@ interface PlayerBridgeListener {
         errorCode: String,
         message: String,
         trackSeq: Int,
+    )
+    fun onLoudnessStats(
+        measuredLufs: Double,
+        targetLufs: Double,
+        appliedGainDb: Double,
+        integratedLufs: Double,
+        levelingEnabled: Boolean,
     )
 }
 
@@ -386,16 +395,42 @@ class EchoPlaybackService : MediaSessionService() {
         .followSslRedirects(true)
         .build()
 
+    private inner class PlaybackDeck(
+        val deckIndex: Int,
+        val slotName: String,
+        val dsp: PureToneDspAudioProcessor,
+        val player: ExoPlayer,
+        val sessionForwardingPlayer: ForwardingPlayer,
+    ) {
+        var currentEntry: QueuedTrackEntry? = null
+        var trackKey: String = ""
+        var profile: TrackAcousticProfile? = null
+    }
+
     // Thread-safe per-track HTTP header registry (keyed by "ck:<cacheKey>" and "uri:<url>") so
     // pre-buffering Track B (e.g. Bilibili Referer) NEVER collides with playing Track A (e.g. KuGou).
     private val itemHeadersByKey = ConcurrentHashMap<String, Map<String, String>>()
-    private lateinit var exoPlayer: ExoPlayer
+    private lateinit var decks: Array<PlaybackDeck>
+    private var activeDeckIndex: Int = 0
+    private var fadingOutDeckIndex: Int = -1
+    private val activeDeck: PlaybackDeck get() = decks[activeDeckIndex]
+    private val standbyDeck: PlaybackDeck get() = decks[1 - activeDeckIndex]
+    private val exoPlayer: ExoPlayer get() = activeDeck.player
+    private val dspAudioProcessor: PureToneDspAudioProcessor get() = activeDeck.dsp
+    private fun isPlayerReady(): Boolean = ::decks.isInitialized
+
     private var mediaSession: MediaSession? = null
-    private val dspAudioProcessor = PureToneDspAudioProcessor()
     private var transitionWakeLock: PowerManager.WakeLock? = null
 
+    // Service-level single AudioFocus coordinator so Deck B never steals focus from Deck A mid-crossfade.
+    private var audioManager: AudioManager? = null
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+    private var pausedByTransientFocusLoss: Boolean = false
+    private var focusDuckFactor: Float = 1.0f
+
     private fun effectiveIsPlaying(): Boolean {
-        if (!::exoPlayer.isInitialized) return false
+        if (!isPlayerReady()) return false
         return computeEffectiveIsPlaying(
             isPlaying = exoPlayer.isPlaying,
             playWhenReady = exoPlayer.playWhenReady,
@@ -406,7 +441,7 @@ class EchoPlaybackService : MediaSessionService() {
 
     private fun isCurrentlyActive(): Boolean {
         return try {
-            ::exoPlayer.isInitialized && (exoPlayer.playWhenReady || exoPlayer.isPlaying)
+            isPlayerReady() && (exoPlayer.playWhenReady || exoPlayer.isPlaying)
         } catch (_: Exception) {
             false
         }
@@ -425,8 +460,21 @@ class EchoPlaybackService : MediaSessionService() {
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
+    private var activeDeckRawVol: Float = 1.0f
+    private var fadingDeckRawVol: Float = 0.0f
+    private var currentBaseSpeed: Float = 1.0f
+
+    // EchoMusic Dual-Deck Transition & BS.1770 LUFS Settings
+    private var transitionMode: String = "rhythm"
+    private var transitionDurationMs: Long = 4500L
+    private var transitionBeatSync: Boolean = false
+    private var playbackFadeInEnabled: Boolean = true
+    private var playbackFadeInMs: Long = 1000L
     private var transitionFadeMs: Long = 1500L
-    private var autoFadeActiveForSeq: Int = -1
+    private var volumeLevelingEnabled: Boolean = false
+    private var volumeTargetLufs: Double = PureToneDspAudioProcessor.DEFAULT_TARGET_LUFS
+    private var eqPresetName: String = "flat"
+
     private var fadeRunnable: Runnable? = null
     private var retryRunnable: Runnable? = null
     private var recoveryFallbackRunnable: Runnable? = null
@@ -440,11 +488,127 @@ class EchoPlaybackService : MediaSessionService() {
     private var originalCatalogDurationMs: Long = 0L
     private var isExplicitLoading: Boolean = false
 
-    // Mirrors ExoPlayer's native playlist items (index 0..N-1) so screen-off transitions
-    // update lock screen metadata, HD cover, and audio stream 100% natively without WebView JS.
+    private val loudnessStore by lazy { TrackLoudnessStore.getInstance(applicationContext) }
+    private var lastLoudnessBroadcastAt: Long = 0L
+    private var lastLoudnessSaveAt: Long = 0L
+
+    // Mirrors ExoPlayer's active queue head & lookahead items so both gapless & dual-deck crossfade stay in sync.
     private val queuedTracks = mutableListOf<QueuedTrackEntry>()
     // Recent played track history stack for 0ms lock-screen / Bluetooth / widget previous-track switching.
     private val previousTracksHistory = ArrayDeque<QueuedTrackEntry>()
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    hasAudioFocus = false
+                    pausedByTransientFocusLoss = false
+                    focusDuckFactor = 1.0f
+                    pauseAllDecksForInterrupt(notifyJs = true)
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    val wasActive = isPlayerReady() && exoPlayer.playWhenReady
+                    pausedByTransientFocusLoss = wasActive
+                    if (wasActive) {
+                        pauseAllDecksForInterrupt(notifyJs = true)
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    focusDuckFactor = 0.25f
+                    applyDeckVolumesWithFocus()
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    hasAudioFocus = true
+                    focusDuckFactor = 1.0f
+                    if (pausedByTransientFocusLoss && isPlayerReady()) {
+                        pausedByTransientFocusLoss = false
+                        exoPlayer.play()
+                        applyDeckVolumesWithFocus()
+                        bridgeListener?.onStateChange(true, false, false, currentTrackSeq)
+                        syncWidgetState()
+                    } else {
+                        applyDeckVolumesWithFocus()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestServiceAudioFocus(): Boolean {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+            ?: return true
+        if (hasAudioFocus) return true
+        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val req = activeFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                .build().also { activeFocusRequest = it }
+            am.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(audioFocusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        }
+        hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return hasAudioFocus
+    }
+
+    private fun abandonServiceAudioFocus() {
+        val am = audioManager ?: return
+        hasAudioFocus = false
+        pausedByTransientFocusLoss = false
+        focusDuckFactor = 1.0f
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusChangeListener)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun applyDeckVolumesWithFocus() {
+        if (!isPlayerReady()) return
+        val duck = focusDuckFactor.coerceIn(0f, 1f)
+        activeDeck.player.volume = (activeDeckRawVol * duck).coerceIn(0f, 1f)
+        val fIdx = fadingOutDeckIndex
+        if (fIdx in decks.indices && fIdx != activeDeckIndex) {
+            decks[fIdx].player.volume = (fadingDeckRawVol * duck).coerceIn(0f, 1f)
+        }
+    }
+
+    private fun setActiveDeckRawVolume(vol: Float) {
+        activeDeckRawVol = vol.coerceIn(0f, 1f)
+        if (isPlayerReady()) {
+            activeDeck.player.volume = (activeDeckRawVol * focusDuckFactor).coerceIn(0f, 1f)
+        }
+    }
+
+    private fun setFadingDeckRawVolume(deckIdx: Int, vol: Float) {
+        fadingDeckRawVol = vol.coerceIn(0f, 1f)
+        if (isPlayerReady() && deckIdx in decks.indices) {
+            decks[deckIdx].player.volume = (fadingDeckRawVol * focusDuckFactor).coerceIn(0f, 1f)
+        }
+    }
+
+    private fun pauseAllDecksForInterrupt(notifyJs: Boolean) {
+        if (!isPlayerReady()) return
+        cancelFade()
+        cleanupFadingOutDeck()
+        exoPlayer.pause()
+        setActiveDeckRawVolume(targetVolume)
+        if (notifyJs) {
+            bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
+        }
+        syncWidgetState()
+    }
 
     private val screenLockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -462,13 +626,10 @@ class EchoPlaybackService : MediaSessionService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 mainHandler.post {
-                    cancelFade()
-                    if (::exoPlayer.isInitialized && exoPlayer.isPlaying) {
-                        exoPlayer.pause()
-                        exoPlayer.volume = targetVolume
-                        bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
+                    if (isPlayerReady() && (exoPlayer.isPlaying || fadingOutDeckIndex >= 0)) {
+                        pausedByTransientFocusLoss = false
+                        pauseAllDecksForInterrupt(notifyJs = true)
                         bridgeListener?.onMediaCommand("pause", null)
-                        syncWidgetState()
                     }
                 }
             }
@@ -477,7 +638,7 @@ class EchoPlaybackService : MediaSessionService() {
 
     private val timeTicker = object : Runnable {
         override fun run() {
-            if (::exoPlayer.isInitialized && exoPlayer.isPlaying) {
+            if (isPlayerReady() && exoPlayer.isPlaying) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val exoDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                 val dur = exoDur.takeIf { it > 0L } ?: (currentMetadata?.durationMs ?: 0L)
@@ -485,25 +646,50 @@ class EchoPlaybackService : MediaSessionService() {
                 if (exoDur > 0L) {
                     lastKnownStreamDurationMs = exoDur
                 }
-                // Smooth single-engine track transition fade-out near track tail when next track is queued
-                val fadeWin = transitionFadeMs
-                if (fadeWin > 0L &&
-                    fadeRunnable == null &&
-                    exoPlayer.repeatMode != Player.REPEAT_MODE_ONE &&
-                    exoPlayer.hasNextMediaItem() &&
-                    dur > fadeWin + 4000L
-                ) {
-                    val remaining = dur - pos
-                    if (remaining in 40L..fadeWin) {
-                        val factor = computeTrackFadeFactor(remaining, fadeWin)
-                        exoPlayer.volume = (targetVolume * factor).coerceIn(0f, 1f)
-                        autoFadeActiveForSeq = currentTrackSeq
-                    } else if (autoFadeActiveForSeq == currentTrackSeq && remaining > fadeWin + 400L) {
-                        // User scrubbed back before fade window — restore volume smoothly
-                        autoFadeActiveForSeq = -1
-                        exoPlayer.volume = targetVolume
+
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastLoudnessBroadcastAt >= 320L) {
+                    lastLoudnessBroadcastAt = nowMs
+                    emitLoudnessTelemetry(activeDeck.dsp)
+                    val snap = activeDeck.dsp.getLoudnessSnapshot()
+                    if (pos >= 5_000L && nowMs - lastLoudnessSaveAt >= 8_000L && snap.integratedLufs > -60.0) {
+                        lastLoudnessSaveAt = nowMs
+                        loudnessStore.updateMeasuredLufs(activeDeck.trackKey, snap.integratedLufs)
                     }
                 }
+
+                // Dual-Deck Ping-Pong auto transition check (rhythm / natural / fade)
+                if (isDualDeckOverlapMode() &&
+                    fadeRunnable == null &&
+                    fadingOutDeckIndex < 0 &&
+                    exoPlayer.repeatMode != Player.REPEAT_MODE_ONE &&
+                    queuedTracks.size >= 2 &&
+                    standbyDeck.currentEntry != null &&
+                    dur > 12_000L
+                ) {
+                    val standbyState = standbyDeck.player.playbackState
+                    val standbyReady = standbyState == Player.STATE_READY ||
+                        (standbyState == Player.STATE_BUFFERING && dur - pos <= 1800L)
+                    if (standbyReady) {
+                        val incomingEntry = queuedTracks[1]
+                        val plan = computeAutoTransitionPlan(
+                            mode = transitionMode,
+                            configuredDurationMs = transitionDurationMs,
+                            beatSync = transitionBeatSync,
+                            baseSpeed = currentBaseSpeed,
+                            outgoingDurationMs = dur,
+                            outgoingOutroSoftAtMs = activeDeck.profile?.outroSoftAtMs ?: 0L,
+                            incomingIntroSoftEndMs = standbyDeck.profile?.introSoftEndMs ?: 0L,
+                            outgoingBpm = activeDeck.profile?.estimatedBpm ?: 0.0,
+                            incomingBpm = standbyDeck.profile?.estimatedBpm ?: 0.0,
+                        )
+                        val remaining = dur - pos
+                        if (plan.shouldOverlap && remaining in 80L..plan.cueLeadMs) {
+                            triggerAutoDualDeckCrossfade(incomingEntry, plan)
+                        }
+                    }
+                }
+
                 bridgeListener?.onTimeUpdate(pos, dur, true, currentTrackSeq)
                 if (lockScreenListeners.isNotEmpty()) {
                     notifyLockScreenListeners()
@@ -600,343 +786,12 @@ class EchoPlaybackService : MediaSessionService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(ResilientAudioLoadErrorPolicy())
 
-        val renderersFactory = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(dspAudioProcessor))
-                    .build()
-            }
-        }
-
-        exoPlayer = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
-
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (isExplicitLoading || mediaItem == null) return
-                val idx = exoPlayer.currentMediaItemIndex
-                val matched = queuedTracks.firstOrNull { it.mediaId == mediaItem.mediaId }
-                    ?: queuedTracks.getOrNull(idx)
-                    ?: return
-
-                // Guard against truncated stream / truncated cache / sneaky 60s trial hitting EOF early
-                val prevEntryForCheck = queuedTracks.firstOrNull()
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                    !isLocalAudioUri(prevEntryForCheck?.url) &&
-                    shouldTriggerPrematureEndRecovery(
-                        lastPositionMs = lastPlayingPositionMs,
-                        knownStreamDurationMs = lastKnownStreamDurationMs,
-                        catalogDurationMs = originalCatalogDurationMs,
-                        alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
-                    )
-                ) {
-                    val prevEntry = queuedTracks.firstOrNull()
-                    val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
-                    val expectedSeq = currentTrackSeq
-                    recoveredPrematureEofForSeq = expectedSeq
-                    removeAudioCacheKey(applicationContext, prevEntry?.cacheKey)
-                    cancelFade()
-                    cancelRetry()
-                    cancelRecoveryFallback()
-                    exoPlayer.pause()
-                    acquireBriefTransitionWakeLock()
-                    bridgeListener?.onPlaybackRecoveryNeeded(
-                        reason = "premature_eof",
-                        positionMs = resumePos,
-                        errorCode = "PREMATURE_EOF",
-                        message = "音频流提前中断，正在原地续播",
-                        trackSeq = expectedSeq,
-                    )
-                    // Deep-sleep safety net: NEVER auto-skip mid-song! Try 1 native reload on Track A (index 0)
-                    // after purging bad cache; if still unrecoverable, pause cleanly on current track.
-                    val fallback = Runnable {
-                        if (expectedSeq != currentTrackSeq || !::exoPlayer.isInitialized) return@Runnable
-                        if (!retriedCurrentError && exoPlayer.mediaItemCount > 0) {
-                            retriedCurrentError = true
-                            isExplicitLoading = true
-                            try {
-                                exoPlayer.seekTo(0, resumePos)
-                                exoPlayer.prepare()
-                                exoPlayer.play()
-                            } catch (_: Exception) {
-                            } finally {
-                                isExplicitLoading = false
-                            }
-                            return@Runnable
-                        }
-                        exoPlayer.pause()
-                        bridgeListener?.onError("PREMATURE_EOF", "音频流提前中断，已暂停在当前进度", expectedSeq)
-                        syncWidgetState()
-                    }
-                    recoveryFallbackRunnable = fallback
-                    mainHandler.postDelayed(fallback, RECOVERY_FALLBACK_TIMEOUT_MS)
-                    return
-                }
-
-                commitNativeTransition(matched, idx)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                val buffering = exoPlayer.playbackState == Player.STATE_BUFFERING
-                bridgeListener?.onStateChange(effectiveIsPlaying(), buffering, false, currentTrackSeq)
-                syncWidgetState()
-            }
-
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                val state = exoPlayer.playbackState
-                val buffering = state == Player.STATE_BUFFERING
-                val effectivePlaying = computeEffectiveIsPlaying(
-                    isPlaying = exoPlayer.isPlaying,
-                    playWhenReady = playWhenReady,
-                    playbackState = state,
-                    playbackSuppressionReason = exoPlayer.playbackSuppressionReason,
-                )
-                bridgeListener?.onStateChange(effectivePlaying, buffering, false, currentTrackSeq)
-                syncWidgetState()
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                val buffering = playbackState == Player.STATE_BUFFERING
-                val ended = playbackState == Player.STATE_ENDED
-                if (ended) {
-                    val curEndIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
-                    val activeEndEntry = queuedTracks.getOrNull(curEndIdx) ?: queuedTracks.firstOrNull()
-                    if (!isLocalAudioUri(activeEndEntry?.url) &&
-                        shouldTriggerPrematureEndRecovery(
-                            lastPositionMs = lastPlayingPositionMs,
-                            knownStreamDurationMs = lastKnownStreamDurationMs,
-                            catalogDurationMs = originalCatalogDurationMs,
-                            alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
-                        )
-                    ) {
-                        val activeEntry = activeEndEntry
-                        val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
-                        val expectedSeq = currentTrackSeq
-                        recoveredPrematureEofForSeq = expectedSeq
-                        removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
-                        cancelRecoveryFallback()
-                        acquireBriefTransitionWakeLock()
-                        bridgeListener?.onPlaybackRecoveryNeeded(
-                            reason = "premature_eof",
-                            positionMs = resumePos,
-                            errorCode = "PREMATURE_EOF",
-                            message = "音频流提前中断，正在原地续播",
-                            trackSeq = expectedSeq,
-                        )
-                        val fallback = Runnable {
-                            if (expectedSeq != currentTrackSeq || !::exoPlayer.isInitialized) return@Runnable
-                            bridgeListener?.onError("PREMATURE_EOF", "音频流提前中断，已暂停在当前进度", expectedSeq)
-                            syncWidgetState()
-                        }
-                        recoveryFallbackRunnable = fallback
-                        mainHandler.postDelayed(fallback, RECOVERY_FALLBACK_TIMEOUT_MS)
-                        return
-                    }
-                    acquireBriefTransitionWakeLock()
-                    bridgeListener?.onStateChange(false, false, true, currentTrackSeq)
-                    syncWidgetState()
-                } else {
-                    bridgeListener?.onStateChange(effectiveIsPlaying(), buffering, false, currentTrackSeq)
-                    if (playbackState == Player.STATE_READY) {
-                        retriedCurrentError = false
-                        val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-                        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                        lastPlayingPositionMs = pos
-                        if (dur > 0L) {
-                            lastKnownStreamDurationMs = dur
-                        }
-
-                        // Detect 30s/60s VIP trial snippets IMMEDIATELY at header load (before chorus cut-off!)
-                        // Local device files (content:// / file://) are never trial snippets.
-                        val expectedSeq = currentTrackSeq
-                        val curReadyIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
-                        val activeReadyEntry = queuedTracks.getOrNull(curReadyIdx) ?: queuedTracks.firstOrNull()
-                        if (!isLocalAudioUri(activeReadyEntry?.url) &&
-                            isUnexpectedShortStream(
-                                actualStreamDurationMs = dur,
-                                catalogDurationMs = originalCatalogDurationMs,
-                                alreadyCheckedOrRecovery = isCurrentLoadRecovery || checkedShortTrialForSeq == expectedSeq,
-                            )
-                        ) {
-                            checkedShortTrialForSeq = expectedSeq
-                            val activeEntry = activeReadyEntry
-                            removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
-                            cancelFade()
-                            cancelRecoveryFallback()
-                            exoPlayer.pause()
-                            bridgeListener?.onPlaybackRecoveryNeeded(
-                                reason = "short_trial_stream",
-                                positionMs = pos,
-                                errorCode = "TRIAL_SNIPPET",
-                                message = "检测到试听片段，自动切换完整音源",
-                                trackSeq = expectedSeq,
-                            )
-                            return
-                        }
-
-                        // Ensure lock-screen seekbar duration stays exact once ExoPlayer resolves stream duration
-                        val meta = currentMetadata
-                        if (dur > 0L && meta != null && abs(dur - meta.durationMs) > 2000L) {
-                            currentMetadata = meta.copy(durationMs = dur)
-                            applyMetadataToActiveItem(currentMetadata!!, currentArtworkBytes)
-                        }
-                        bridgeListener?.onTimeUpdate(
-                            pos,
-                            dur,
-                            effectiveIsPlaying(),
-                            currentTrackSeq,
-                        )
-                    }
-                    syncWidgetState()
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                val curIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
-                val activeEntry = queuedTracks.getOrNull(curIdx) ?: queuedTracks.firstOrNull()
-                val savedPosMs = exoPlayer.currentPosition.takeIf { it > 0L } ?: lastPlayingPositionMs.coerceAtLeast(0L)
-                val hasUpcoming = exoPlayer.mediaItemCount > curIdx + 1
-                val failingSpec = extractFailingDataSpec(error)
-                val expectedSeq = currentTrackSeq
-
-                // STAGE 1: Isolate pre-buffering errors from upcoming tracks so a bad Track B
-                // NEVER aborts or skips Track A at ~4/5 progress!
-                if (isUpcomingPreloadError(
-                        failingUri = failingSpec?.uri?.toString(),
-                        failingKey = failingSpec?.key,
-                        activeUri = activeEntry?.url,
-                        activeKey = activeEntry?.cacheKey,
-                        hasUpcomingItems = hasUpcoming,
-                        alreadyIsolated = isolatedUpcomingForSeq == expectedSeq,
-                        savedPositionMs = savedPosMs,
-                        knownStreamDurationMs = lastKnownStreamDurationMs,
-                    )
-                ) {
-                    isolatedUpcomingForSeq = expectedSeq
-                    cancelRetry()
-                    cancelRecoveryFallback()
-                    isExplicitLoading = true
-                    try {
-                        if (exoPlayer.mediaItemCount > curIdx + 1) {
-                            exoPlayer.removeMediaItems(curIdx + 1, exoPlayer.mediaItemCount)
-                        }
-                        while (queuedTracks.size > curIdx + 1) {
-                            queuedTracks.removeAt(queuedTracks.lastIndex)
-                        }
-                        rebuildItemHeaderRegistry()
-                        exoPlayer.seekTo(curIdx, savedPosMs)
-                        exoPlayer.prepare()
-                        exoPlayer.play()
-                    } catch (_: Exception) {
-                    } finally {
-                        isExplicitLoading = false
-                    }
-                    bridgeListener?.onPlaybackRecoveryNeeded(
-                        reason = "upcoming_dropped",
-                        positionMs = savedPosMs,
-                        errorCode = error.errorCodeName,
-                        message = error.message ?: "下一首预加载异常，已隔离保护当前曲目",
-                        trackSeq = expectedSeq,
-                    )
-                    return
-                }
-
-                // STAGE 2: Current track itself hit a stream/CDN/cache failure.
-                // Evict only this track's cache entry and request JS to re-resolve a fresh URL
-                // and resume seamlessly at savedPosMs — NEVER auto-skipping mid-song!
-                removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
-                cancelRetry()
-                cancelRecoveryFallback()
-                acquireBriefTransitionWakeLock()
-                val errMsg = error.message ?: "音频流加载中断"
-                bridgeListener?.onPlaybackRecoveryNeeded(
-                    reason = "stream_error",
-                    positionMs = savedPosMs,
-                    errorCode = error.errorCodeName,
-                    message = errMsg,
-                    trackSeq = expectedSeq,
-                )
-
-                // Screen-off Doze fallback: try 1 native reload at savedPosMs; NEVER seekToNextMediaItem()!
-                val fallback = Runnable {
-                    if (expectedSeq != currentTrackSeq || !::exoPlayer.isInitialized) return@Runnable
-                    if (!retriedCurrentError) {
-                        retriedCurrentError = true
-                        isExplicitLoading = true
-                        try {
-                            exoPlayer.seekTo(curIdx, savedPosMs)
-                            exoPlayer.prepare()
-                            exoPlayer.play()
-                        } catch (_: Exception) {
-                        } finally {
-                            isExplicitLoading = false
-                        }
-                        return@Runnable
-                    }
-                    bridgeListener?.onError(error.errorCodeName, errMsg, expectedSeq)
-                    syncWidgetState()
-                }
-                recoveryFallbackRunnable = fallback
-                mainHandler.postDelayed(fallback, RECOVERY_FALLBACK_TIMEOUT_MS)
-            }
-        })
-
-        val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
-                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                    .add(Player.COMMAND_SEEK_TO_NEXT)
-                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .build()
-            }
-
-            override fun isCommandAvailable(command: Int): Boolean {
-                return when (command) {
-                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    -> true
-                    else -> super.isCommandAvailable(command)
-                }
-            }
-
-            override fun seekToNext() {
-                if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && exoPlayer.hasNextMediaItem()) {
-                    exoPlayer.seekToNextMediaItem()
-                    exoPlayer.play()
-                } else {
-                    acquireBriefTransitionWakeLock()
-                    bridgeListener?.onMediaCommand("next", null)
-                }
-            }
-
-            override fun seekToNextMediaItem() {
-                seekToNext()
-            }
-
-            override fun seekToPrevious() {
-                handleSkipPreviousNative()
-            }
-
-            override fun seekToPreviousMediaItem() {
-                handleSkipPreviousNative()
-            }
-        }
+        decks = arrayOf(
+            buildPlaybackDeck(0, "deckA", mediaSourceFactory, loadControl, audioAttributes),
+            buildPlaybackDeck(1, "deckB", mediaSourceFactory, loadControl, audioAttributes),
+        )
+        activeDeckIndex = 0
+        fadingOutDeckIndex = -1
 
         val sessionActivityIntent = PendingIntent.getActivity(
             this,
@@ -948,7 +803,7 @@ class EchoPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val session = MediaSession.Builder(this, forwardingPlayer)
+        val session = MediaSession.Builder(this, activeDeck.sessionForwardingPlayer)
             .setId("puretone_media_session")
             .setCallback(sessionCallback)
             .setSessionActivity(sessionActivityIntent)
@@ -974,12 +829,390 @@ class EchoPlaybackService : MediaSessionService() {
         DesktopLyricsOverlayManager.attach(applicationContext)
     }
 
+    private fun buildPlaybackDeck(
+        deckIdx: Int,
+        slotName: String,
+        mediaSourceFactory: DefaultMediaSourceFactory,
+        loadControl: DefaultLoadControl,
+        audioAttributes: AudioAttributes,
+    ): PlaybackDeck {
+        val dsp = PureToneDspAudioProcessor().apply {
+            setPreset(eqPresetName)
+            setVolumeLeveling(volumeLevelingEnabled)
+            setTargetLufs(volumeTargetLufs)
+        }
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(dsp))
+                    .build()
+            }
+        }
+        // Service manages AudioFocus centrally so Deck B never steals focus from Deck A during crossfades
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, false)
+            .setHandleAudioBecomingNoisy(false)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (deckIdx != activeDeckIndex || isExplicitLoading || mediaItem == null) return
+                val idx = player.currentMediaItemIndex
+                val matched = queuedTracks.firstOrNull { it.mediaId == mediaItem.mediaId }
+                    ?: queuedTracks.getOrNull(idx)
+                    ?: return
+
+                // Guard against truncated stream / truncated cache / sneaky 60s trial hitting EOF early
+                val prevEntryForCheck = queuedTracks.firstOrNull()
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    !isLocalAudioUri(prevEntryForCheck?.url) &&
+                    shouldTriggerPrematureEndRecovery(
+                        lastPositionMs = lastPlayingPositionMs,
+                        knownStreamDurationMs = lastKnownStreamDurationMs,
+                        catalogDurationMs = originalCatalogDurationMs,
+                        alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
+                    )
+                ) {
+                    val prevEntry = queuedTracks.firstOrNull()
+                    val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
+                    val expectedSeq = currentTrackSeq
+                    recoveredPrematureEofForSeq = expectedSeq
+                    removeAudioCacheKey(applicationContext, prevEntry?.cacheKey)
+                    cancelFade()
+                    cancelRetry()
+                    cancelRecoveryFallback()
+                    player.pause()
+                    acquireBriefTransitionWakeLock()
+                    bridgeListener?.onPlaybackRecoveryNeeded(
+                        reason = "premature_eof",
+                        positionMs = resumePos,
+                        errorCode = "PREMATURE_EOF",
+                        message = "音频流提前中断，正在原地续播",
+                        trackSeq = expectedSeq,
+                    )
+                    // Deep-sleep safety net: NEVER auto-skip mid-song! Try 1 native reload on Track A (index 0)
+                    val fallback = Runnable {
+                        if (expectedSeq != currentTrackSeq || !isPlayerReady() || deckIdx != activeDeckIndex) return@Runnable
+                        if (!retriedCurrentError && player.mediaItemCount > 0) {
+                            retriedCurrentError = true
+                            isExplicitLoading = true
+                            try {
+                                player.seekTo(0, resumePos)
+                                player.prepare()
+                                player.play()
+                            } catch (_: Exception) {
+                            } finally {
+                                isExplicitLoading = false
+                            }
+                            return@Runnable
+                        }
+                        player.pause()
+                        bridgeListener?.onError("PREMATURE_EOF", "音频流提前中断，已暂停在当前进度", expectedSeq)
+                        syncWidgetState()
+                    }
+                    recoveryFallbackRunnable = fallback
+                    mainHandler.postDelayed(fallback, RECOVERY_FALLBACK_TIMEOUT_MS)
+                    return
+                }
+
+                commitNativeTransition(matched, idx)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (deckIdx != activeDeckIndex) return
+                val buffering = player.playbackState == Player.STATE_BUFFERING
+                bridgeListener?.onStateChange(effectiveIsPlaying(), buffering, false, currentTrackSeq)
+                syncWidgetState()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (deckIdx != activeDeckIndex) return
+                val state = player.playbackState
+                val buffering = state == Player.STATE_BUFFERING
+                val effectivePlaying = computeEffectiveIsPlaying(
+                    isPlaying = player.isPlaying,
+                    playWhenReady = playWhenReady,
+                    playbackState = state,
+                    playbackSuppressionReason = player.playbackSuppressionReason,
+                )
+                bridgeListener?.onStateChange(effectivePlaying, buffering, false, currentTrackSeq)
+                syncWidgetState()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (deckIdx != activeDeckIndex) {
+                    if (playbackState == Player.STATE_READY && deckIdx != fadingOutDeckIndex) {
+                        val deckObj = decks[deckIdx]
+                        val sEntry = deckObj.currentEntry
+                        if (sEntry != null && deckObj.profile == null) {
+                            scheduleAcousticProbe(sEntry, deckObj)
+                        }
+                    }
+                    return
+                }
+                val buffering = playbackState == Player.STATE_BUFFERING
+                val ended = playbackState == Player.STATE_ENDED
+                if (ended) {
+                    val curEndIdx = player.currentMediaItemIndex.coerceAtLeast(0)
+                    val activeEndEntry = queuedTracks.getOrNull(curEndIdx) ?: queuedTracks.firstOrNull()
+                    if (!isLocalAudioUri(activeEndEntry?.url) &&
+                        shouldTriggerPrematureEndRecovery(
+                            lastPositionMs = lastPlayingPositionMs,
+                            knownStreamDurationMs = lastKnownStreamDurationMs,
+                            catalogDurationMs = originalCatalogDurationMs,
+                            alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
+                        )
+                    ) {
+                        val activeEntry = activeEndEntry
+                        val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
+                        val expectedSeq = currentTrackSeq
+                        recoveredPrematureEofForSeq = expectedSeq
+                        removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
+                        cancelRecoveryFallback()
+                        acquireBriefTransitionWakeLock()
+                        bridgeListener?.onPlaybackRecoveryNeeded(
+                            reason = "premature_eof",
+                            positionMs = resumePos,
+                            errorCode = "PREMATURE_EOF",
+                            message = "音频流提前中断，正在原地续播",
+                            trackSeq = expectedSeq,
+                        )
+                        val fallback = Runnable {
+                            if (expectedSeq != currentTrackSeq || !isPlayerReady() || deckIdx != activeDeckIndex) return@Runnable
+                            bridgeListener?.onError("PREMATURE_EOF", "音频流提前中断，已暂停在当前进度", expectedSeq)
+                            syncWidgetState()
+                        }
+                        recoveryFallbackRunnable = fallback
+                        mainHandler.postDelayed(fallback, RECOVERY_FALLBACK_TIMEOUT_MS)
+                        return
+                    }
+                    acquireBriefTransitionWakeLock()
+                    bridgeListener?.onStateChange(false, false, true, currentTrackSeq)
+                    syncWidgetState()
+                } else {
+                    bridgeListener?.onStateChange(effectiveIsPlaying(), buffering, false, currentTrackSeq)
+                    if (playbackState == Player.STATE_READY) {
+                        retriedCurrentError = false
+                        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                        val pos = player.currentPosition.coerceAtLeast(0L)
+                        lastPlayingPositionMs = pos
+                        if (dur > 0L) {
+                            lastKnownStreamDurationMs = dur
+                        }
+
+                        // Kick off background probe for cached/local active track if not stored yet
+                        val deckObj = decks[deckIdx]
+                        if (deckObj.profile == null) {
+                            val activeEntry = deckObj.currentEntry ?: queuedTracks.firstOrNull()
+                            if (activeEntry != null) {
+                                scheduleAcousticProbe(activeEntry, deckObj)
+                            }
+                        }
+
+                        // Detect 30s/60s VIP trial snippets IMMEDIATELY at header load
+                        val expectedSeq = currentTrackSeq
+                        val curReadyIdx = player.currentMediaItemIndex.coerceAtLeast(0)
+                        val activeReadyEntry = queuedTracks.getOrNull(curReadyIdx) ?: queuedTracks.firstOrNull()
+                        if (!isLocalAudioUri(activeReadyEntry?.url) &&
+                            isUnexpectedShortStream(
+                                actualStreamDurationMs = dur,
+                                catalogDurationMs = originalCatalogDurationMs,
+                                alreadyCheckedOrRecovery = isCurrentLoadRecovery || checkedShortTrialForSeq == expectedSeq,
+                            )
+                        ) {
+                            checkedShortTrialForSeq = expectedSeq
+                            val activeEntry = activeReadyEntry
+                            removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
+                            cancelFade()
+                            cancelRecoveryFallback()
+                            player.pause()
+                            bridgeListener?.onPlaybackRecoveryNeeded(
+                                reason = "short_trial_stream",
+                                positionMs = pos,
+                                errorCode = "TRIAL_SNIPPET",
+                                message = "检测到试听片段，自动切换完整音源",
+                                trackSeq = expectedSeq,
+                            )
+                            return
+                        }
+
+                        val meta = currentMetadata
+                        if (dur > 0L && meta != null && abs(dur - meta.durationMs) > 2000L) {
+                            currentMetadata = meta.copy(durationMs = dur)
+                            applyMetadataToActiveItem(currentMetadata!!, currentArtworkBytes)
+                        }
+                        bridgeListener?.onTimeUpdate(pos, dur, effectiveIsPlaying(), currentTrackSeq)
+                    }
+                    syncWidgetState()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (deckIdx != activeDeckIndex) {
+                    // Isolated standby/fading deck error NEVER touches the active playing track!
+                    try {
+                        player.stop()
+                        player.clearMediaItems()
+                    } catch (_: Exception) {
+                    }
+                    if (deckIdx == fadingOutDeckIndex) {
+                        fadingOutDeckIndex = -1
+                    } else {
+                        decks[deckIdx].currentEntry = null
+                        decks[deckIdx].profile = null
+                    }
+                    return
+                }
+                val curIdx = player.currentMediaItemIndex.coerceAtLeast(0)
+                val activeEntry = queuedTracks.getOrNull(curIdx) ?: queuedTracks.firstOrNull()
+                val savedPosMs = player.currentPosition.takeIf { it > 0L } ?: lastPlayingPositionMs.coerceAtLeast(0L)
+                val hasUpcoming = player.mediaItemCount > curIdx + 1
+                val failingSpec = extractFailingDataSpec(error)
+                val expectedSeq = currentTrackSeq
+
+                // STAGE 1: Isolate pre-buffering errors from upcoming tracks so a bad Track B
+                // NEVER aborts or skips Track A at ~4/5 progress!
+                if (isUpcomingPreloadError(
+                        failingUri = failingSpec?.uri?.toString(),
+                        failingKey = failingSpec?.key,
+                        activeUri = activeEntry?.url,
+                        activeKey = activeEntry?.cacheKey,
+                        hasUpcomingItems = hasUpcoming,
+                        alreadyIsolated = isolatedUpcomingForSeq == expectedSeq,
+                        savedPositionMs = savedPosMs,
+                        knownStreamDurationMs = lastKnownStreamDurationMs,
+                    )
+                ) {
+                    isolatedUpcomingForSeq = expectedSeq
+                    cancelRetry()
+                    cancelRecoveryFallback()
+                    isExplicitLoading = true
+                    try {
+                        if (player.mediaItemCount > curIdx + 1) {
+                            player.removeMediaItems(curIdx + 1, player.mediaItemCount)
+                        }
+                        while (queuedTracks.size > curIdx + 1) {
+                            queuedTracks.removeAt(queuedTracks.lastIndex)
+                        }
+                        rebuildItemHeaderRegistry()
+                        player.seekTo(curIdx, savedPosMs)
+                        player.prepare()
+                        player.play()
+                    } catch (_: Exception) {
+                    } finally {
+                        isExplicitLoading = false
+                    }
+                    bridgeListener?.onPlaybackRecoveryNeeded(
+                        reason = "upcoming_dropped",
+                        positionMs = savedPosMs,
+                        errorCode = error.errorCodeName,
+                        message = error.message ?: "下一首预加载异常，已隔离保护当前曲目",
+                        trackSeq = expectedSeq,
+                    )
+                    return
+                }
+
+                // STAGE 2: Current track itself hit a stream/CDN/cache failure.
+                removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
+                cancelRetry()
+                cancelRecoveryFallback()
+                acquireBriefTransitionWakeLock()
+                val errMsg = error.message ?: "音频流加载中断"
+                bridgeListener?.onPlaybackRecoveryNeeded(
+                    reason = "stream_error",
+                    positionMs = savedPosMs,
+                    errorCode = error.errorCodeName,
+                    message = errMsg,
+                    trackSeq = expectedSeq,
+                )
+
+                val fallback = Runnable {
+                    if (expectedSeq != currentTrackSeq || !isPlayerReady() || deckIdx != activeDeckIndex) return@Runnable
+                    if (!retriedCurrentError) {
+                        retriedCurrentError = true
+                        isExplicitLoading = true
+                        try {
+                            player.seekTo(curIdx, savedPosMs)
+                            player.prepare()
+                            player.play()
+                        } catch (_: Exception) {
+                        } finally {
+                            isExplicitLoading = false
+                        }
+                        return@Runnable
+                    }
+                    bridgeListener?.onError(error.errorCodeName, errMsg, expectedSeq)
+                    syncWidgetState()
+                }
+                recoveryFallbackRunnable = fallback
+                mainHandler.postDelayed(fallback, RECOVERY_FALLBACK_TIMEOUT_MS)
+            }
+        })
+
+        val forwardingPlayer = object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun seekToNext() {
+                handleSkipNextNative()
+            }
+
+            override fun seekToNextMediaItem() {
+                handleSkipNextNative()
+            }
+
+            override fun seekToPrevious() {
+                handleSkipPreviousNative()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                handleSkipPreviousNative()
+            }
+        }
+
+        return PlaybackDeck(
+            deckIndex = deckIdx,
+            slotName = slotName,
+            dsp = dsp,
+            player = player,
+            sessionForwardingPlayer = forwardingPlayer,
+        )
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!::exoPlayer.isInitialized || !exoPlayer.playWhenReady) {
+        if (!isPlayerReady() || !exoPlayer.playWhenReady) {
             stopSelf()
         }
     }
@@ -988,6 +1221,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelFade()
         cancelRetry()
         cancelRecoveryFallback()
+        abandonServiceAudioFocus()
         releaseTransitionWakeLock()
         mainHandler.removeCallbacks(timeTicker)
         try {
@@ -1003,8 +1237,13 @@ class EchoPlaybackService : MediaSessionService() {
         if (activeService === this) activeService = null
         mediaSession?.release()
         mediaSession = null
-        if (::exoPlayer.isInitialized) {
-            exoPlayer.release()
+        if (::decks.isInitialized) {
+            for (deck in decks) {
+                try {
+                    deck.player.release()
+                } catch (_: Exception) {
+                }
+            }
         }
         itemHeadersByKey.clear()
         super.onDestroy()
@@ -1153,14 +1392,248 @@ class EchoPlaybackService : MediaSessionService() {
         return null
     }
 
+    private fun isDualDeckOverlapMode(): Boolean {
+        return transitionMode == "rhythm" || transitionMode == "natural" || transitionMode == "fade"
+    }
+
+    private fun emitLoudnessTelemetry(dsp: PureToneDspAudioProcessor = activeDeck.dsp) {
+        val snap = dsp.getLoudnessSnapshot()
+        bridgeListener?.onLoudnessStats(
+            measuredLufs = snap.measuredLufs,
+            targetLufs = snap.targetLufs,
+            appliedGainDb = snap.appliedGainDb,
+            integratedLufs = snap.integratedLufs,
+            levelingEnabled = snap.levelingEnabled,
+        )
+    }
+
+    private fun cleanupFadingOutDeck() {
+        val fIdx = fadingOutDeckIndex
+        fadingOutDeckIndex = -1
+        fadingDeckRawVol = 0f
+        if (!isPlayerReady() || fIdx !in decks.indices || fIdx == activeDeckIndex) return
+        val fDeck = decks[fIdx]
+        try {
+            fDeck.player.playbackParameters = PlaybackParameters(currentBaseSpeed)
+            fDeck.player.pause()
+            fDeck.player.stop()
+            fDeck.player.clearMediaItems()
+            fDeck.player.volume = 0f
+        } catch (_: Exception) {
+        }
+        fDeck.currentEntry = null
+        fDeck.trackKey = ""
+        fDeck.profile = null
+    }
+
+    private fun scheduleAcousticProbe(entry: QueuedTrackEntry, targetDeck: PlaybackDeck) {
+        val key = TrackLoudnessStore.buildTrackKey(
+            cacheKey = entry.cacheKey,
+            mediaId = entry.mediaId,
+            uri = entry.url,
+            title = entry.metadata.title,
+            artist = entry.metadata.artist,
+        )
+        targetDeck.trackKey = key
+        if (key.isEmpty()) return
+
+        val stored = loudnessStore.get(key)
+        if (stored != null) {
+            targetDeck.profile = stored
+            if (targetDeck !== activeDeck || !targetDeck.player.isPlaying) {
+                targetDeck.dsp.seedKnownTrackLoudness(stored.measuredLufs)
+            }
+            return
+        }
+
+        val cache = if (!isLocalAudioUri(entry.url) && !entry.cacheKey.isNullOrBlank()) {
+            try {
+                getOrCreateAudioCache(applicationContext)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        if (!isLocalAudioUri(entry.url) && cache == null) return
+
+        serviceScope.launch {
+            val probed = TrackAcousticProbe.probeTrack(
+                context = applicationContext,
+                trackKey = key,
+                url = entry.url,
+                cacheKey = entry.cacheKey,
+                cache = cache,
+            ) ?: return@launch
+            loudnessStore.put(probed)
+            mainHandler.post {
+                if (!isPlayerReady()) return@post
+                if (targetDeck.trackKey == key) {
+                    targetDeck.profile = probed
+                    if (targetDeck !== activeDeck) {
+                        targetDeck.dsp.seedKnownTrackLoudness(probed.measuredLufs)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistActiveIntegratedLoudnessIfReady() {
+        if (!isPlayerReady()) return
+        val deck = activeDeck
+        if (deck.trackKey.isEmpty()) return
+        val snap = deck.dsp.getLoudnessSnapshot()
+        if (lastPlayingPositionMs >= 5_000L && snap.integratedLufs > -60.0) {
+            loudnessStore.updateMeasuredLufs(deck.trackKey, snap.integratedLufs)
+        }
+    }
+
+    private fun runDualDeckCrossfade(
+        outgoingDeckIdx: Int,
+        outgoingStartVol: Float,
+        durationMs: Long,
+        outgoingTargetSpeed: Float,
+        onDone: (() -> Unit)? = null,
+    ) {
+        cancelFade()
+        if (!isPlayerReady()) {
+            fadingOutDeckIndex = -1
+            onDone?.invoke()
+            return
+        }
+        fadingOutDeckIndex = outgoingDeckIdx
+        val safeDur = durationMs.coerceIn(120L, 12_000L)
+        val startAt = System.currentTimeMillis()
+        val outgoingDeck = decks[outgoingDeckIdx]
+        val incomingTargetVol = targetVolume.coerceIn(0f, 1f)
+        setFadingDeckRawVolume(outgoingDeckIdx, outgoingStartVol)
+        setActiveDeckRawVolume(0f)
+
+        val step = object : Runnable {
+            override fun run() {
+                if (!isPlayerReady()) {
+                    fadeRunnable = null
+                    return
+                }
+                val elapsed = (System.currentTimeMillis() - startAt).toFloat()
+                val progress = (elapsed / safeDur).coerceIn(0f, 1f)
+                val (outCurve, inCurve) = computeEqualPowerGains(progress)
+                setFadingDeckRawVolume(outgoingDeckIdx, outgoingStartVol * outCurve)
+                setActiveDeckRawVolume(incomingTargetVol * inCurve)
+
+                if (abs(outgoingTargetSpeed - currentBaseSpeed) > 0.005f) {
+                    val blendedSpeed = currentBaseSpeed + (outgoingTargetSpeed - currentBaseSpeed) * progress
+                    try {
+                        outgoingDeck.player.playbackParameters = PlaybackParameters(blendedSpeed.coerceIn(0.5f, 2.0f))
+                    } catch (_: Exception) {
+                    }
+                }
+
+                if (progress < 1f) {
+                    mainHandler.postDelayed(this, 16L)
+                } else {
+                    fadeRunnable = null
+                    cleanupFadingOutDeck()
+                    setActiveDeckRawVolume(incomingTargetVol)
+                    onDone?.invoke()
+                }
+            }
+        }
+        fadeRunnable = step
+        mainHandler.post(step)
+    }
+
+    private fun triggerAutoDualDeckCrossfade(
+        incomingEntry: QueuedTrackEntry,
+        plan: AutoTransitionPlan,
+    ) {
+        if (!isPlayerReady() || queuedTracks.size < 2) return
+        val outgoingIdx = activeDeckIndex
+        val incomingIdx = 1 - outgoingIdx
+        val outgoingDeck = decks[outgoingIdx]
+        val incomingDeck = decks[incomingIdx]
+
+        cancelRetry()
+        cancelRecoveryFallback()
+        cleanupFadingOutDeck()
+        persistActiveIntegratedLoudnessIfReady()
+
+        queuedTracks.firstOrNull()?.let { prevEntry ->
+            pushPreviousTrackHistory(previousTracksHistory, prevEntry)
+        }
+        if (queuedTracks.isNotEmpty()) {
+            queuedTracks.removeAt(0)
+        }
+        rebuildItemHeaderRegistry()
+
+        retriedCurrentError = false
+        isolatedUpcomingForSeq = -1
+        recoveredPrematureEofForSeq = -1
+        checkedShortTrialForSeq = -1
+        isCurrentLoadRecovery = false
+        lastPlayingPositionMs = plan.incomingStartPosMs
+        lastKnownStreamDurationMs = 0L
+        originalCatalogDurationMs = incomingEntry.metadata.durationMs.coerceAtLeast(0L)
+        currentTrackSeq += 1
+        val newSeq = currentTrackSeq
+        currentMetadata = incomingEntry.metadata
+        currentArtworkBytes = null
+        currentArtworkBitmap = null
+        currentLiveLyric = ""
+        lockScreenLyricCurrent = ""
+        lockScreenLyricNext = ""
+        lockScreenLyricTranslation = ""
+        lastLiveLyricUpdatedAt = 0L
+        currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+
+        val outVol = activeDeckRawVol.coerceIn(0f, 1f)
+        activeDeckIndex = incomingIdx
+        incomingDeck.dsp.setPreset(eqPresetName)
+        incomingDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
+        incomingDeck.dsp.setTargetLufs(volumeTargetLufs)
+        incomingDeck.profile?.measuredLufs?.let { lufs ->
+            incomingDeck.dsp.seedKnownTrackLoudness(lufs)
+        }
+
+        incomingDeck.player.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        incomingDeck.player.playbackParameters = PlaybackParameters(currentBaseSpeed)
+        if (plan.incomingStartPosMs > 0L) {
+            incomingDeck.player.seekTo(plan.incomingStartPosMs)
+        }
+        incomingDeck.player.volume = 0f
+        requestServiceAudioFocus()
+        incomingDeck.player.play()
+        mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
+
+        runDualDeckCrossfade(
+            outgoingDeckIdx = outgoingIdx,
+            outgoingStartVol = outVol,
+            durationMs = plan.fadeDurationMs,
+            outgoingTargetSpeed = plan.outgoingTargetSpeed,
+        ) {
+            if (isPlayerReady()) {
+                applyUpcomingQueuePlan()
+            }
+        }
+
+        acquireBriefTransitionWakeLock()
+        forceRefreshNotification()
+        syncWidgetState()
+        emitLoudnessTelemetry(incomingDeck.dsp)
+        if (!incomingEntry.metadata.coverUrl.isNullOrBlank()) {
+            fetchAndApplyArtwork(incomingEntry.metadata.coverUrl, newSeq, incomingEntry.metadata)
+        }
+        bridgeListener?.onNativeTrackAdvanced(incomingEntry.queueIndex, newSeq)
+    }
+
     private fun commitNativeTransition(matched: QueuedTrackEntry, idx: Int) {
+        persistActiveIntegratedLoudnessIfReady()
         if (idx > 0 && queuedTracks.isNotEmpty()) {
             pushPreviousTrackHistory(previousTracksHistory, queuedTracks[0])
         }
         retriedCurrentError = false
         cancelRetry()
         cancelRecoveryFallback()
-        autoFadeActiveForSeq = -1
         isolatedUpcomingForSeq = -1
         recoveredPrematureEofForSeq = -1
         checkedShortTrialForSeq = -1
@@ -1180,7 +1653,6 @@ class EchoPlaybackService : MediaSessionService() {
         lastLiveLyricUpdatedAt = 0L
         currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
 
-        // Trim already-played entries before current item so playlist stays lean
         if (idx > 0 && idx < queuedTracks.size) {
             val trimmed = queuedTracks.subList(idx, queuedTracks.size).toList()
             queuedTracks.clear()
@@ -1192,20 +1664,18 @@ class EchoPlaybackService : MediaSessionService() {
                 }
             }
         }
+        activeDeck.currentEntry = matched
+        activeDeck.profile = null
+        scheduleAcousticProbe(matched, activeDeck)
         rebuildItemHeaderRegistry()
 
-        // Gentle fade-in for the newly entered track when smooth transition is active
-        if (transitionFadeMs > 0L && exoPlayer.playWhenReady) {
-            val fadeInDur = min(transitionFadeMs, 1600L).coerceAtLeast(240L)
-            animateVolume((targetVolume * 0.10f).coerceIn(0f, targetVolume), targetVolume, fadeInDur)
-        } else {
-            cancelFade()
-            exoPlayer.volume = targetVolume
-        }
+        cancelFade()
+        setActiveDeckRawVolume(targetVolume)
 
         acquireBriefTransitionWakeLock()
         forceRefreshNotification()
         syncWidgetState()
+        emitLoudnessTelemetry(activeDeck.dsp)
         if (!matched.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(matched.metadata.coverUrl, newSeq, matched.metadata)
         }
@@ -1214,21 +1684,21 @@ class EchoPlaybackService : MediaSessionService() {
 
     private fun animateVolume(from: Float, to: Float, durationMs: Long, onDone: (() -> Unit)? = null) {
         cancelFade()
-        if (!::exoPlayer.isInitialized) {
+        if (!isPlayerReady()) {
             onDone?.invoke()
             return
         }
         val safeDur = durationMs.coerceAtLeast(16L)
         val startAt = System.currentTimeMillis()
-        exoPlayer.volume = from.coerceIn(0f, 1f)
+        setActiveDeckRawVolume(from)
 
         val step = object : Runnable {
             override fun run() {
-                if (!::exoPlayer.isInitialized) return
+                if (!isPlayerReady()) return
                 val elapsed = (System.currentTimeMillis() - startAt).toFloat()
                 val progress = (elapsed / safeDur).coerceIn(0f, 1f)
                 val eased = progress * (2f - progress)
-                exoPlayer.volume = (from + (to - from) * eased).coerceIn(0f, 1f)
+                setActiveDeckRawVolume(from + (to - from) * eased)
                 if (progress < 1f) {
                     mainHandler.postDelayed(this, 16L)
                 } else {
@@ -1253,9 +1723,13 @@ class EchoPlaybackService : MediaSessionService() {
         isRecovery: Boolean = false,
     ) {
         mainHandler.post {
+            if (!isPlayerReady()) return@post
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
+            cleanupFadingOutDeck()
+            persistActiveIntegratedLoudnessIfReady()
+
             retriedCurrentError = false
             isolatedUpcomingForSeq = -1
             recoveredPrematureEofForSeq = -1
@@ -1281,6 +1755,7 @@ class EchoPlaybackService : MediaSessionService() {
                 if (!isRecovery) {
                     lockScreenLyricCurrent = ""
                     lockScreenLyricNext = ""
+                    lockScreenLyricTranslation = ""
                 }
                 lastLiveLyricUpdatedAt = 0L
                 currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
@@ -1298,23 +1773,48 @@ class EchoPlaybackService : MediaSessionService() {
                 queuedTracks.add(entry)
                 rebuildItemHeaderRegistry()
 
+                standbyDeck.currentEntry = null
+                standbyDeck.profile = null
+                try {
+                    standbyDeck.player.stop()
+                    standbyDeck.player.clearMediaItems()
+                } catch (_: Exception) {
+                }
+
+                activeDeck.currentEntry = entry
+                activeDeck.profile = null
+                val trackKey = TrackLoudnessStore.buildTrackKey(
+                    cacheKey, mediaId, url, metadata.title, metadata.artist,
+                )
+                activeDeck.trackKey = trackKey
+                val cachedProfile = loudnessStore.get(trackKey)
+                activeDeck.profile = cachedProfile
+                activeDeck.dsp.setPreset(eqPresetName)
+                activeDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
+                activeDeck.dsp.setTargetLufs(volumeTargetLufs)
+                activeDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
+
                 val item = buildMediaItem(mediaId, url, metadata, null, cacheKey)
-                autoFadeActiveForSeq = -1
-                exoPlayer.volume = if (autoPlay) 0f else targetVolume
+                setActiveDeckRawVolume(if (autoPlay) 0f else targetVolume)
+                exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
+                exoPlayer.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                 if (safeStartMs > 0L) {
                     exoPlayer.setMediaItem(item, safeStartMs)
                 } else {
                     exoPlayer.setMediaItem(item)
                 }
+                if (autoPlay) {
+                    requestServiceAudioFocus()
+                }
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = autoPlay
                 if (autoPlay) {
                     val fadeInDur = if (safeStartMs > 0L) {
-                        220L
-                    } else if (transitionFadeMs > 0L) {
-                        min(transitionFadeMs, 1200L).coerceAtLeast(220L)
-                    } else {
                         180L
+                    } else if (playbackFadeInEnabled) {
+                        playbackFadeInMs.coerceIn(200L, 3000L)
+                    } else {
+                        45L
                     }
                     animateVolume(0f, targetVolume, fadeInDur)
                 }
@@ -1324,6 +1824,7 @@ class EchoPlaybackService : MediaSessionService() {
 
             forceRefreshNotification()
             syncWidgetState()
+            emitLoudnessTelemetry(activeDeck.dsp)
 
             if (!metadata.coverUrl.isNullOrBlank()) {
                 fetchAndApplyArtwork(metadata.coverUrl, trackSeq, metadata)
@@ -1331,28 +1832,207 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
-    fun syncUpcomingTracks(entries: List<QueuedTrackEntry>) {
+    /**
+     * Manual track switch that overlaps the currently playing deck smoothly (~650ms equal-power
+     * cos/sin crossfade) instead of cutting abruptly to silence. Falls back cleanly to single-deck
+     * [loadTrack] when paused/stopped, recovering mid-track, or when transition mode is "off".
+     */
+    fun crossfadeToTrack(
+        url: String,
+        headers: Map<String, String>,
+        metadata: TrackMetadataPayload,
+        autoPlay: Boolean,
+        trackSeq: Int,
+        cacheKey: String? = null,
+        queueIndex: Int = -1,
+        fadeDurationMs: Long = DEFAULT_MANUAL_CROSSFADE_MS,
+    ) {
         mainHandler.post {
-            if (!::exoPlayer.isInitialized || exoPlayer.mediaItemCount == 0) return@post
-            val curIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
-            // Keep active track at curIdx intact; replace only future lookahead items
+            if (!isPlayerReady() || !autoPlay || transitionMode == "off" ||
+                !activeDeck.player.isPlaying || activeDeck.player.currentMediaItem == null
+            ) {
+                loadTrack(
+                    url = url,
+                    headers = headers,
+                    metadata = metadata,
+                    autoPlay = autoPlay,
+                    trackSeq = trackSeq,
+                    cacheKey = cacheKey,
+                    queueIndex = queueIndex,
+                    startPositionMs = 0L,
+                    isRecovery = false,
+                )
+                return@post
+            }
+
+            cancelFade()
+            cancelRetry()
+            cancelRecoveryFallback()
+            cleanupFadingOutDeck()
+            persistActiveIntegratedLoudnessIfReady()
+
+            val outgoingIdx = activeDeckIndex
+            val incomingIdx = 1 - outgoingIdx
+            val outgoingDeck = decks[outgoingIdx]
+            val incomingDeck = decks[incomingIdx]
+            val outStartVol = activeDeckRawVol.coerceIn(0f, 1f)
+
+            retriedCurrentError = false
+            isolatedUpcomingForSeq = -1
+            recoveredPrematureEofForSeq = -1
+            checkedShortTrialForSeq = -1
+            isCurrentLoadRecovery = false
+            lastPlayingPositionMs = 0L
+            lastKnownStreamDurationMs = 0L
+            originalCatalogDurationMs = metadata.durationMs.coerceAtLeast(0L)
+
+            isExplicitLoading = true
+            try {
+                queuedTracks.firstOrNull()?.let { prevActive ->
+                    if (prevActive.queueIndex != queueIndex || prevActive.url != url) {
+                        pushPreviousTrackHistory(previousTracksHistory, prevActive)
+                    }
+                }
+                currentTrackSeq = trackSeq
+                currentMetadata = metadata
+                currentArtworkBytes = null
+                currentArtworkBitmap = null
+                currentLiveLyric = ""
+                lockScreenLyricCurrent = ""
+                lockScreenLyricNext = ""
+                lockScreenLyricTranslation = ""
+                lastLiveLyricUpdatedAt = 0L
+                currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+
+                val mediaId = makeUniqueMediaId(trackSeq, queueIndex, metadata)
+                val entry = QueuedTrackEntry(
+                    mediaId = mediaId,
+                    queueIndex = queueIndex,
+                    url = url,
+                    headers = headers,
+                    metadata = metadata,
+                    cacheKey = cacheKey,
+                )
+                queuedTracks.clear()
+                queuedTracks.add(entry)
+                rebuildItemHeaderRegistry()
+
+                activeDeckIndex = incomingIdx
+                incomingDeck.currentEntry = entry
+                val trackKey = TrackLoudnessStore.buildTrackKey(
+                    cacheKey, mediaId, url, metadata.title, metadata.artist,
+                )
+                incomingDeck.trackKey = trackKey
+                val cachedProfile = loudnessStore.get(trackKey)
+                incomingDeck.profile = cachedProfile
+                incomingDeck.dsp.setPreset(eqPresetName)
+                incomingDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
+                incomingDeck.dsp.setTargetLufs(volumeTargetLufs)
+                incomingDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
+
+                val item = buildMediaItem(mediaId, url, metadata, null, cacheKey)
+                incomingDeck.player.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                incomingDeck.player.playbackParameters = PlaybackParameters(currentBaseSpeed)
+                incomingDeck.player.volume = 0f
+                incomingDeck.player.setMediaItem(item)
+                requestServiceAudioFocus()
+                incomingDeck.player.prepare()
+                incomingDeck.player.playWhenReady = true
+                mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
+
+                val effectiveFadeDur = when (transitionMode) {
+                    "gapless" -> 340L
+                    else -> fadeDurationMs.coerceIn(320L, 1800L)
+                }
+                runDualDeckCrossfade(
+                    outgoingDeckIdx = outgoingIdx,
+                    outgoingStartVol = outStartVol,
+                    durationMs = effectiveFadeDur,
+                    outgoingTargetSpeed = currentBaseSpeed,
+                )
+            } finally {
+                isExplicitLoading = false
+            }
+
+            forceRefreshNotification()
+            syncWidgetState()
+            emitLoudnessTelemetry(incomingDeck.dsp)
+            if (!metadata.coverUrl.isNullOrBlank()) {
+                fetchAndApplyArtwork(metadata.coverUrl, trackSeq, metadata)
+            }
+        }
+    }
+
+    private fun applyUpcomingQueuePlan() {
+        if (!isPlayerReady() || queuedTracks.isEmpty()) return
+        val upcoming = queuedTracks.drop(1)
+        val curIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
+        val useDualDeck = isDualDeckOverlapMode() &&
+            exoPlayer.repeatMode != Player.REPEAT_MODE_ONE &&
+            upcoming.isNotEmpty()
+
+        if (useDualDeck) {
             if (exoPlayer.mediaItemCount > curIdx + 1) {
                 exoPlayer.removeMediaItems(curIdx + 1, exoPlayer.mediaItemCount)
             }
-            while (queuedTracks.size > curIdx + 1) {
-                queuedTracks.removeAt(queuedTracks.lastIndex)
+            val nextEntry = upcoming.first()
+            if (fadingOutDeckIndex != standbyDeck.deckIndex) {
+                val alreadyLoaded = standbyDeck.currentEntry?.url == nextEntry.url &&
+                    standbyDeck.currentEntry?.queueIndex == nextEntry.queueIndex
+                if (!alreadyLoaded) {
+                    standbyDeck.currentEntry = nextEntry
+                    standbyDeck.profile = null
+                    val nextKey = TrackLoudnessStore.buildTrackKey(
+                        nextEntry.cacheKey, nextEntry.mediaId, nextEntry.url,
+                        nextEntry.metadata.title, nextEntry.metadata.artist,
+                    )
+                    standbyDeck.trackKey = nextKey
+                    val cachedNext = loudnessStore.get(nextKey)
+                    standbyDeck.profile = cachedNext
+                    standbyDeck.dsp.setPreset(eqPresetName)
+                    standbyDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
+                    standbyDeck.dsp.setTargetLufs(volumeTargetLufs)
+                    standbyDeck.dsp.seedKnownTrackLoudness(cachedNext?.measuredLufs)
+                    val nextItem = buildMediaItem(nextEntry.mediaId, nextEntry.url, nextEntry.metadata, null, nextEntry.cacheKey)
+                    standbyDeck.player.playWhenReady = false
+                    standbyDeck.player.repeatMode = Player.REPEAT_MODE_OFF
+                    standbyDeck.player.playbackParameters = PlaybackParameters(currentBaseSpeed)
+                    standbyDeck.player.volume = 0f
+                    standbyDeck.player.setMediaItem(nextItem)
+                    standbyDeck.player.prepare()
+                }
             }
+        } else {
+            if (fadingOutDeckIndex != standbyDeck.deckIndex) {
+                standbyDeck.currentEntry = null
+                standbyDeck.profile = null
+                try {
+                    standbyDeck.player.stop()
+                    standbyDeck.player.clearMediaItems()
+                } catch (_: Exception) {
+                }
+            }
+            if (exoPlayer.mediaItemCount > curIdx + 1) {
+                exoPlayer.removeMediaItems(curIdx + 1, exoPlayer.mediaItemCount)
+            }
+            if (upcoming.isNotEmpty()) {
+                val items = upcoming.map { e ->
+                    buildMediaItem(e.mediaId, e.url, e.metadata, null, e.cacheKey)
+                }
+                exoPlayer.addMediaItems(items)
+            }
+        }
+    }
 
-            if (entries.isEmpty()) {
-                rebuildItemHeaderRegistry()
-                return@post
-            }
-            val mediaItems = entries.map { e ->
-                queuedTracks.add(e)
-                buildMediaItem(e.mediaId, e.url, e.metadata, null, e.cacheKey)
-            }
+    fun syncUpcomingTracks(entries: List<QueuedTrackEntry>) {
+        mainHandler.post {
+            if (!isPlayerReady() || exoPlayer.mediaItemCount == 0) return@post
+            val head = queuedTracks.firstOrNull()
+            queuedTracks.clear()
+            if (head != null) queuedTracks.add(head)
+            queuedTracks.addAll(entries)
             rebuildItemHeaderRegistry()
-            exoPlayer.addMediaItems(mediaItems)
+            applyUpcomingQueuePlan()
         }
     }
 
@@ -1379,37 +2059,49 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     fun play() = mainHandler.post {
-        if (!::exoPlayer.isInitialized) return@post
+        if (!isPlayerReady()) return@post
+        requestServiceAudioFocus()
         exoPlayer.play()
-        animateVolume(0f, targetVolume, 200L)
+        val fadeInDur = if (playbackFadeInEnabled) {
+            min(playbackFadeInMs, 1000L).coerceAtLeast(180L)
+        } else {
+            45L
+        }
+        animateVolume(0f, targetVolume, fadeInDur)
         forceRefreshNotification()
         syncWidgetState()
     }
 
     fun pause() = mainHandler.post {
-        if (!::exoPlayer.isInitialized) return@post
+        if (!isPlayerReady()) return@post
+        pausedByTransientFocusLoss = false
+        cleanupFadingOutDeck()
         if (!exoPlayer.isPlaying) {
             exoPlayer.pause()
-            exoPlayer.volume = targetVolume
+            setActiveDeckRawVolume(targetVolume)
+            abandonServiceAudioFocus()
             forceRefreshNotification()
             syncWidgetState()
             return@post
         }
-        val startVol = exoPlayer.volume.coerceIn(0f, 1f)
-        animateVolume(startVol, 0f, 200L) {
+        val startVol = activeDeckRawVol.coerceIn(0f, 1f)
+        animateVolume(startVol, 0f, 180L) {
             exoPlayer.pause()
-            exoPlayer.volume = targetVolume
+            setActiveDeckRawVolume(targetVolume)
+            abandonServiceAudioFocus()
             forceRefreshNotification()
             syncWidgetState()
         }
     }
 
     fun fadeOutAndPause(durationMs: Long) = mainHandler.post {
-        if (!::exoPlayer.isInitialized) return@post
-        val startVol = exoPlayer.volume.coerceIn(0f, 1f)
-        animateVolume(startVol, 0f, durationMs.coerceIn(200L, 10000L)) {
+        if (!isPlayerReady()) return@post
+        cleanupFadingOutDeck()
+        val startVol = activeDeckRawVol.coerceIn(0f, 1f)
+        animateVolume(startVol, 0f, durationMs.coerceIn(200L, 10_000L)) {
             exoPlayer.pause()
-            exoPlayer.volume = targetVolume
+            setActiveDeckRawVolume(targetVolume)
+            abandonServiceAudioFocus()
             bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
             forceRefreshNotification()
             syncWidgetState()
@@ -1420,19 +2112,29 @@ class EchoPlaybackService : MediaSessionService() {
         cancelFade()
         cancelRetry()
         cancelRecoveryFallback()
+        cleanupFadingOutDeck()
+        abandonServiceAudioFocus()
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
         originalCatalogDurationMs = 0L
         queuedTracks.clear()
         itemHeadersByKey.clear()
-        exoPlayer.stop()
-        exoPlayer.clearMediaItems()
-        exoPlayer.volume = targetVolume
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.currentEntry = null
+                deck.profile = null
+                deck.player.stop()
+                deck.player.clearMediaItems()
+                deck.player.volume = targetVolume
+            }
+            activeDeckRawVol = targetVolume
+        }
         syncWidgetState()
     }
 
     fun seekTo(positionMs: Long) = mainHandler.post {
+        if (!isPlayerReady()) return@post
         val safePos = positionMs.coerceAtLeast(0L)
         lastPlayingPositionMs = safePos
         exoPlayer.seekTo(safePos)
@@ -1445,15 +2147,21 @@ class EchoPlaybackService : MediaSessionService() {
     fun setVolume(volume: Float) = mainHandler.post {
         targetVolume = volume.coerceIn(0f, 1f)
         cancelFade()
-        exoPlayer.volume = targetVolume
+        setActiveDeckRawVolume(targetVolume)
     }
 
     fun setSpeed(speed: Float) = mainHandler.post {
-        exoPlayer.playbackParameters = PlaybackParameters(speed.coerceIn(0.5f, 2.0f))
+        currentBaseSpeed = speed.coerceIn(0.5f, 2.0f)
+        if (isPlayerReady()) {
+            exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
+        }
     }
 
     fun setRepeatOne(enabled: Boolean) = mainHandler.post {
-        exoPlayer.repeatMode = if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        if (isPlayerReady()) {
+            exoPlayer.repeatMode = if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            applyUpcomingQueuePlan()
+        }
     }
 
     fun setFavoriteState(favorite: Boolean) = mainHandler.post {
@@ -1467,6 +2175,10 @@ class EchoPlaybackService : MediaSessionService() {
     fun setPlayModeState(mode: String) = mainHandler.post {
         if (currentPlayMode != mode) {
             currentPlayMode = mode
+            if (isPlayerReady()) {
+                exoPlayer.repeatMode = if (mode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                applyUpcomingQueuePlan()
+            }
             refreshCustomNotificationButtons()
             notifyLockScreenListeners()
         }
@@ -1483,16 +2195,65 @@ class EchoPlaybackService : MediaSessionService() {
         notifyLockScreenListeners()
     }
 
+    fun setTransitionConfig(
+        mode: String,
+        durationMs: Int,
+        beatSync: Boolean,
+        fadeInEnabled: Boolean,
+        fadeInMs: Int,
+    ) = mainHandler.post {
+        transitionMode = sanitizeTransitionMode(mode)
+        transitionDurationMs = durationMs.toLong().coerceIn(0L, 10_000L)
+        transitionFadeMs = transitionDurationMs
+        transitionBeatSync = beatSync
+        playbackFadeInEnabled = fadeInEnabled
+        playbackFadeInMs = fadeInMs.toLong().coerceIn(200L, 3000L)
+        if (isPlayerReady() && queuedTracks.size > 1) {
+            applyUpcomingQueuePlan()
+        }
+    }
+
     fun setTransitionFadeMs(fadeMs: Int) = mainHandler.post {
-        transitionFadeMs = fadeMs.toLong().coerceIn(0L, 6000L)
-        if (transitionFadeMs == 0L && autoFadeActiveForSeq == currentTrackSeq && ::exoPlayer.isInitialized) {
-            autoFadeActiveForSeq = -1
-            exoPlayer.volume = targetVolume
+        transitionFadeMs = fadeMs.toLong().coerceIn(0L, 10_000L)
+        transitionDurationMs = transitionFadeMs
+        if (transitionFadeMs == 0L) {
+            transitionMode = "off"
+        } else if (transitionMode == "off") {
+            transitionMode = "fade"
+        }
+        if (isPlayerReady() && queuedTracks.size > 1) {
+            applyUpcomingQueuePlan()
+        }
+    }
+
+    fun setLoudnessConfig(enabled: Boolean, targetLufs: Double) = mainHandler.post {
+        volumeLevelingEnabled = enabled
+        volumeTargetLufs = PureToneDspAudioProcessor.sanitizeTargetLufs(targetLufs)
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.setVolumeLeveling(volumeLevelingEnabled)
+                deck.dsp.setTargetLufs(volumeTargetLufs)
+            }
+            emitLoudnessTelemetry(activeDeck.dsp)
         }
     }
 
     fun setVolumeLeveling(enabled: Boolean) = mainHandler.post {
-        dspAudioProcessor.setVolumeLeveling(enabled)
+        setLoudnessConfig(enabled, volumeTargetLufs)
+    }
+
+    fun getLoudnessSnapshot(): PureToneDspAudioProcessor.LoudnessSnapshot {
+        return if (isPlayerReady()) {
+            activeDeck.dsp.getLoudnessSnapshot()
+        } else {
+            PureToneDspAudioProcessor.LoudnessSnapshot(
+                measuredLufs = volumeTargetLufs,
+                targetLufs = volumeTargetLufs,
+                appliedGainDb = 0.0,
+                levelingEnabled = volumeLevelingEnabled,
+                integratedLufs = -70.0,
+            )
+        }
     }
 
     /**
@@ -1500,13 +2261,17 @@ class EchoPlaybackService : MediaSessionService() {
      * cosine crossfade in 64-bit Double precision — mathematically zero pops or volume drops.
      */
     fun setEqPreset(preset: String) = mainHandler.post {
-        dspAudioProcessor.setPreset(preset)
+        eqPresetName = preset
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.setPreset(preset)
+            }
+        }
     }
 
     fun setLiveLyric(lyricLine: String) = mainHandler.post {
         val clean = lyricLine.trim()
         if (clean == currentLiveLyric) return@post
-        // Throttle live lyric updates when screen is off or too frequent to prevent lock-screen media card freeze
         if (clean.isNotEmpty()) {
             if (!isScreenInteractive()) return@post
             val now = System.currentTimeMillis()
@@ -1530,7 +2295,7 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     private fun applyMetadataToActiveItem(meta: TrackMetadataPayload, artworkBytes: ByteArray?) {
-        if (!::exoPlayer.isInitialized) return
+        if (!isPlayerReady()) return
         val idx = exoPlayer.currentMediaItemIndex
         val currentItem = exoPlayer.currentMediaItem ?: return
         val updated = currentItem.buildUpon()
@@ -1547,7 +2312,7 @@ class EchoPlaybackService : MediaSessionService() {
 
     fun handleWidgetTogglePlay() {
         mainHandler.post {
-            if (!::exoPlayer.isInitialized || exoPlayer.currentMediaItem == null) {
+            if (!isPlayerReady() || exoPlayer.currentMediaItem == null) {
                 bridgeListener?.onMediaCommand("play", null)
                 return@post
             }
@@ -1562,14 +2327,7 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     fun handleWidgetNext() {
-        mainHandler.post {
-            if (::exoPlayer.isInitialized && exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && exoPlayer.hasNextMediaItem()) {
-                exoPlayer.seekToNextMediaItem()
-                exoPlayer.play()
-            } else {
-                bridgeListener?.onMediaCommand("next", null)
-            }
-        }
+        mainHandler.post { handleSkipNextNative() }
     }
 
     fun handleWidgetPrev() {
@@ -1584,8 +2342,9 @@ class EchoPlaybackService : MediaSessionService() {
                 else -> "sequence"
             }
             currentPlayMode = nextMode
-            if (::exoPlayer.isInitialized) {
+            if (isPlayerReady()) {
                 exoPlayer.repeatMode = if (nextMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                applyUpcomingQueuePlan()
             }
             refreshCustomNotificationButtons()
             notifyLockScreenListeners()
@@ -1593,10 +2352,42 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun handleSkipNextNative() {
+        acquireBriefTransitionWakeLock()
+        if (!isPlayerReady()) {
+            bridgeListener?.onMediaCommand("next", null)
+            return
+        }
+        if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && exoPlayer.hasNextMediaItem()) {
+            exoPlayer.seekToNextMediaItem()
+            requestServiceAudioFocus()
+            exoPlayer.play()
+            return
+        }
+        val standbyEntry = standbyDeck.currentEntry
+        if (isDualDeckOverlapMode() &&
+            exoPlayer.repeatMode != Player.REPEAT_MODE_ONE &&
+            standbyEntry != null &&
+            standbyDeck.player.currentMediaItem != null &&
+            queuedTracks.size >= 2
+        ) {
+            val quickPlan = AutoTransitionPlan(
+                shouldOverlap = true,
+                cueLeadMs = DEFAULT_MANUAL_CROSSFADE_MS,
+                fadeDurationMs = DEFAULT_MANUAL_CROSSFADE_MS,
+                incomingStartPosMs = 0L,
+                outgoingTargetSpeed = currentBaseSpeed,
+            )
+            triggerAutoDualDeckCrossfade(standbyEntry, quickPlan)
+            return
+        }
+        bridgeListener?.onMediaCommand("next", null)
+    }
+
     private fun handleSkipPreviousNative() {
         acquireBriefTransitionWakeLock()
         val prevEntry = popPreviousTrackHistory(previousTracksHistory)
-        if (prevEntry != null && ::exoPlayer.isInitialized && prevEntry.url.isNotBlank()) {
+        if (prevEntry != null && isPlayerReady() && prevEntry.url.isNotBlank()) {
             commitNativePreviousTrack(prevEntry)
             return
         }
@@ -1607,6 +2398,9 @@ class EchoPlaybackService : MediaSessionService() {
         cancelFade()
         cancelRetry()
         cancelRecoveryFallback()
+        cleanupFadingOutDeck()
+        persistActiveIntegratedLoudnessIfReady()
+
         retriedCurrentError = false
         isolatedUpcomingForSeq = -1
         recoveredPrematureEofForSeq = -1
@@ -1637,23 +2431,35 @@ class EchoPlaybackService : MediaSessionService() {
         }
         rebuildItemHeaderRegistry()
 
+        activeDeck.currentEntry = restoredEntry
+        val prevKey = TrackLoudnessStore.buildTrackKey(
+            restoredEntry.cacheKey, freshMediaId, restoredEntry.url,
+            restoredEntry.metadata.title, restoredEntry.metadata.artist,
+        )
+        activeDeck.trackKey = prevKey
+        val cachedPrev = loudnessStore.get(prevKey)
+        activeDeck.profile = cachedPrev
+        activeDeck.dsp.seedKnownTrackLoudness(cachedPrev?.measuredLufs)
+
         isExplicitLoading = true
         try {
-            val items = queuedTracks.map { e ->
-                buildMediaItem(e.mediaId, e.url, e.metadata, null, e.cacheKey)
-            }
-            autoFadeActiveForSeq = -1
-            exoPlayer.volume = 0f
-            exoPlayer.setMediaItems(items, 0, 0L)
+            val item = buildMediaItem(restoredEntry.mediaId, restoredEntry.url, restoredEntry.metadata, null, restoredEntry.cacheKey)
+            setActiveDeckRawVolume(0f)
+            exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
+            exoPlayer.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            exoPlayer.setMediaItem(item, 0L)
+            requestServiceAudioFocus()
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
-            animateVolume(0f, targetVolume, 220L)
+            animateVolume(0f, targetVolume, 240L)
         } finally {
             isExplicitLoading = false
         }
 
+        applyUpcomingQueuePlan()
         forceRefreshNotification()
         syncWidgetState()
+        emitLoudnessTelemetry(activeDeck.dsp)
         if (!prev.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(prev.metadata.coverUrl, newSeq, prev.metadata)
         }
@@ -1677,8 +2483,8 @@ class EchoPlaybackService : MediaSessionService() {
 
     fun buildLockScreenSnapshot(): LockScreenStateSnapshot {
         val meta = currentMetadata
-        val pos = if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
-        val dur = if (::exoPlayer.isInitialized) {
+        val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
+        val dur = if (isPlayerReady()) {
             exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: (meta?.durationMs ?: 0L)
         } else {
             meta?.durationMs ?: 0L
@@ -1734,9 +2540,9 @@ class EchoPlaybackService : MediaSessionService() {
 
     fun snapshotState(): Map<String, Any> {
         val isPlaying = effectiveIsPlaying()
-        val isBuffering = if (::exoPlayer.isInitialized) exoPlayer.playbackState == Player.STATE_BUFFERING else false
-        val pos = if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-        val dur = if (::exoPlayer.isInitialized) {
+        val isBuffering = if (isPlayerReady()) exoPlayer.playbackState == Player.STATE_BUFFERING else false
+        val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+        val dur = if (isPlayerReady()) {
             exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: (currentMetadata?.durationMs ?: 0L)
         } else 0L
         return mapOf(
@@ -1745,8 +2551,8 @@ class EchoPlaybackService : MediaSessionService() {
             "currentTimeMs" to pos,
             "durationMs" to dur,
             "volume" to targetVolume.toDouble(),
-            "speed" to (if (::exoPlayer.isInitialized) exoPlayer.playbackParameters.speed.toDouble() else 1.0),
-            "repeatOne" to (if (::exoPlayer.isInitialized) exoPlayer.repeatMode == Player.REPEAT_MODE_ONE else false),
+            "speed" to (if (isPlayerReady()) exoPlayer.playbackParameters.speed.toDouble() else 1.0),
+            "repeatOne" to (if (isPlayerReady()) exoPlayer.repeatMode == Player.REPEAT_MODE_ONE else false),
             "trackSeq" to currentTrackSeq,
         )
     }
@@ -1814,7 +2620,7 @@ class EchoPlaybackService : MediaSessionService() {
                     }
                     val accent = bmp?.let { extractAccentColorFromBitmap(it) } ?: DEFAULT_NOTIFICATION_ACCENT
                     mainHandler.post {
-                        if (trackSeq != currentTrackSeq || !::exoPlayer.isInitialized) return@post
+                        if (trackSeq != currentTrackSeq || !isPlayerReady()) return@post
                         currentArtworkBytes = bytes
                         currentArtworkBitmap = bmp
                         currentAccentColor = accent
@@ -1829,8 +2635,17 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
+    data class AutoTransitionPlan(
+        val shouldOverlap: Boolean,
+        val cueLeadMs: Long,
+        val fadeDurationMs: Long,
+        val incomingStartPosMs: Long,
+        val outgoingTargetSpeed: Float,
+    )
+
     companion object {
         const val MEDIA_CHANNEL_ID = "puretone_media_playback_v2"
+        const val DEFAULT_MANUAL_CROSSFADE_MS = 650L
         val DEFAULT_USER_AGENT = "MELUNE-Android/${BuildConfig.VERSION_NAME} (Linux; Android 16)"
         const val RECOVERY_FALLBACK_TIMEOUT_MS = 4_500L
         const val DEFAULT_AUDIO_CACHE_MAX_MB = 2048
@@ -2095,6 +2910,101 @@ class EchoPlaybackService : MediaSessionService() {
 
         fun isActivelyPlaying(): Boolean {
             return activeService?.isCurrentlyActive() == true
+        }
+
+        fun sanitizeTransitionMode(raw: String?): String {
+            return when (raw?.trim()?.lowercase()) {
+                "rhythm", "natural", "fade", "gapless", "off" -> raw.trim().lowercase()
+                else -> "rhythm"
+            }
+        }
+
+        /**
+         * Constant-power cosine/sine crossfade law: `out^2 + in^2 == 1.0`, eliminating the -3 dB
+         * mid-transition loudness dip present in linear fades.
+         */
+        fun computeEqualPowerGains(progress: Float): Pair<Float, Float> {
+            val p = progress.coerceIn(0f, 1f)
+            val angle = p.toDouble() * (Math.PI * 0.5)
+            return cos(angle).toFloat().coerceIn(0f, 1f) to sin(angle).toFloat().coerceIn(0f, 1f)
+        }
+
+        /**
+         * Computes pitch-safe tempo alignment multiplier in `0.94..1.06` when Beat Sync is enabled
+         * and outgoing/incoming BPMs sit within 12% (accounting for half/double-time equivalents).
+         */
+        fun computeBeatSyncSpeedRatio(outgoingBpm: Double, incomingBpm: Double): Float {
+            if (!outgoingBpm.isFinite() || !incomingBpm.isFinite() || outgoingBpm <= 40.0 || incomingBpm <= 40.0) {
+                return 1.0f
+            }
+            val candidates = doubleArrayOf(
+                incomingBpm / outgoingBpm,
+                (incomingBpm * 0.5) / outgoingBpm,
+                (incomingBpm * 2.0) / outgoingBpm,
+            )
+            var best = 1.0
+            var bestDist = Double.MAX_VALUE
+            for (c in candidates) {
+                val dist = abs(c - 1.0)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    best = c
+                }
+            }
+            if (bestDist > 0.12) return 1.0f
+            return best.toFloat().coerceIn(0.94f, 1.06f)
+        }
+
+        fun computeAutoTransitionPlan(
+            mode: String,
+            configuredDurationMs: Long,
+            beatSync: Boolean,
+            baseSpeed: Float,
+            outgoingDurationMs: Long,
+            outgoingOutroSoftAtMs: Long,
+            incomingIntroSoftEndMs: Long,
+            outgoingBpm: Double,
+            incomingBpm: Double,
+        ): AutoTransitionPlan {
+            val cleanMode = sanitizeTransitionMode(mode)
+            if (cleanMode == "off" || cleanMode == "gapless") {
+                return AutoTransitionPlan(false, 0L, 0L, 0L, baseSpeed)
+            }
+            val safeDur = outgoingDurationMs.coerceAtLeast(0L)
+            if (safeDur < 12_000L) {
+                return AutoTransitionPlan(false, 0L, 0L, 0L, baseSpeed)
+            }
+
+            val capFade = configuredDurationMs.takeIf { it > 0L }?.coerceIn(1500L, 10_000L) ?: 4500L
+            val softTailRemaining = if (outgoingOutroSoftAtMs in 1L until safeDur) {
+                (safeDur - outgoingOutroSoftAtMs).coerceIn(1400L, 10_000L)
+            } else {
+                0L
+            }
+            val introCue = if (cleanMode == "natural" || cleanMode == "rhythm") {
+                incomingIntroSoftEndMs.coerceIn(0L, 3500L)
+            } else {
+                0L
+            }
+
+            val fadeDur = when (cleanMode) {
+                "natural" -> if (softTailRemaining > 0L) min(softTailRemaining, max(capFade, 3500L)) else min(capFade, 4200L)
+                "rhythm" -> if (softTailRemaining in 1800L..6500L) softTailRemaining else capFade.coerceIn(2800L, 6000L)
+                else -> capFade
+            }.coerceAtMost(safeDur / 3L)
+
+            val ratio = if (cleanMode == "rhythm" && beatSync) {
+                computeBeatSyncSpeedRatio(outgoingBpm, incomingBpm)
+            } else {
+                1.0f
+            }
+            return AutoTransitionPlan(
+                shouldOverlap = true,
+                cueLeadMs = fadeDur,
+                fadeDurationMs = fadeDur,
+                incomingStartPosMs = introCue,
+                outgoingTargetSpeed = (baseSpeed * ratio).coerceIn(0.5f, 2.0f),
+            )
         }
 
         /**

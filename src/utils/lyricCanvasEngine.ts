@@ -414,11 +414,287 @@ export interface CanvasRenderParams {
   viewportHeight: number;
   scrollY: number;
   activeIndex: number;
+  prevActiveIndex?: number;
+  lineTransitionElapsedMs?: number;
+  animTimeMs?: number;
+  userScrolling?: boolean;
   nowMs: number;
   alphas: Float32Array;
   renderMode: LyricRenderMode;
   styleOptions?: MeluneLyricStyleOptions;
   edgeMaskGradient?: CanvasGradient | null;
+}
+
+/**
+ * Deterministic staggered alignment selector seeded by line timestamp,
+ * inspired by EchoMusic folia-style `classic.js` kinetic poster composition.
+ */
+export function resolveFoliaKineticComposition(startMs: number): {
+  align: 'left' | 'center' | 'right';
+  verticalBias: number;
+  staggerStepPx: number;
+} {
+  const bucket = Math.abs(Math.floor(startMs / 173)) % 5;
+  if (bucket === 0) return { align: 'left', verticalBias: -0.05, staggerStepPx: 14 };
+  if (bucket === 1) return { align: 'center', verticalBias: 0, staggerStepPx: 0 };
+  if (bucket === 2) return { align: 'right', verticalBias: 0.04, staggerStepPx: -12 };
+  if (bucket === 3) return { align: 'center', verticalBias: -0.04, staggerStepPx: 10 };
+  return { align: 'left', verticalBias: 0.03, staggerStepPx: 0 };
+}
+
+function drawFoliaKineticLine(
+  ctx: CanvasRenderingContext2D,
+  line: CanvasLyricLineLayout,
+  viewportWidth: number,
+  viewportHeight: number,
+  nowMs: number,
+  animTimeMs: number,
+  variant: 'classic' | 'poster',
+  contrast: 'soft' | 'high',
+  highlightGlow: boolean,
+  lineAlpha: number,
+  lineScale: number,
+  yShiftPx: number,
+  fontSizePx: number,
+  transFontPx: number,
+) {
+  if (lineAlpha <= 0.015) return;
+  const fullText = line.mainRows.map((r) => r.text).join('').trim();
+  if (!fullText) return;
+
+  const isClassic = variant === 'classic';
+  const comp = isClassic
+    ? resolveFoliaKineticComposition(line.startMs)
+    : { align: 'center' as const, verticalBias: -0.03, staggerStepPx: 0 };
+
+  const breatheY = isClassic ? Math.sin(animTimeMs * 0.0017) * 5.5 : Math.sin(animTimeMs * 0.0012) * 2.5;
+  const padX = Math.round(Math.max(20, viewportWidth * 0.075));
+  const maxStageW = Math.max(120, viewportWidth - padX * 2);
+
+  // Measure and wrap tokens at oversized hero Folia display font
+  const fontStr = `800 ${fontSizePx}px ${SYSTEM_FONT_FAMILY}`;
+  const lineH = Math.round(fontSizePx * 1.24);
+  ctx.font = fontStr;
+
+  const allTokens: CanvasLyricToken[] = [];
+  for (const r of line.mainRows) {
+    for (const tok of r.tokens) {
+      allTokens.push(tok);
+    }
+  }
+
+  // Group tokens into wrapped rows for hero font size
+  const rows: Array<{ tokens: Array<CanvasLyricToken & { w: number }>; totalW: number }> = [];
+  let curRow: Array<CanvasLyricToken & { w: number }> = [];
+  let curW = 0;
+
+  for (let i = 0; i < allTokens.length; i += 1) {
+    const tok = allTokens[i];
+    const w = typeof ctx.measureText === 'function' ? ctx.measureText(tok.text).width : tok.width * (fontSizePx / 24);
+    if (curW + w > maxStageW && curRow.length > 0 && tok.text.trim()) {
+      rows.push({ tokens: curRow, totalW: curW });
+      curRow = [];
+      curW = 0;
+    }
+    if (curRow.length === 0 && !tok.text.trim()) continue;
+    curRow.push({ ...tok, w });
+    curW += w;
+  }
+  if (curRow.length > 0) {
+    rows.push({ tokens: curRow, totalW: curW });
+  }
+  if (!rows.length) return;
+
+  const transText = line.transRows.map((r) => r.text).join('').trim();
+  const transGap = transText ? 14 : 0;
+  const totalBlockH = rows.length * lineH + transGap + (transText ? transFontPx * 1.35 : 0);
+  const anchorY = viewportHeight * (0.45 + comp.verticalBias) - totalBlockH * 0.5 + breatheY + yShiftPx;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, lineAlpha));
+  const pivotX = comp.align === 'left' ? padX + maxStageW * 0.25 : comp.align === 'right' ? viewportWidth - padX - maxStageW * 0.25 : viewportWidth * 0.5;
+  const pivotY = anchorY + totalBlockH * 0.5;
+  if (Math.abs(lineScale - 1) > 0.002) {
+    ctx.translate(pivotX, pivotY);
+    ctx.scale(lineScale, lineScale);
+    ctx.translate(-pivotX, -pivotY);
+  }
+
+  // Subtle ambient halo pulse behind focused Folia phrase
+  if (highlightGlow && lineAlpha > 0.3 && typeof ctx.createRadialGradient === 'function') {
+    const glowR = Math.max(maxStageW * 0.6, totalBlockH * 1.15);
+    const radial = ctx.createRadialGradient(pivotX, pivotY, 6, pivotX, pivotY, glowR);
+    radial.addColorStop(0, contrast === 'high' ? 'rgba(255, 255, 255, 0.13)' : 'rgba(255, 255, 255, 0.08)');
+    radial.addColorStop(0.6, 'rgba(255, 255, 255, 0.02)');
+    radial.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = radial;
+    ctx.fillRect(0, pivotY - glowR, viewportWidth, glowR * 2);
+  }
+
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.font = fontStr;
+
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r];
+    const rowY = anchorY + r * lineH;
+    const baseStartX =
+      comp.align === 'center'
+        ? Math.max(padX, (viewportWidth - row.totalW) * 0.5)
+        : comp.align === 'right'
+          ? Math.max(padX, viewportWidth - padX - row.totalW)
+          : padX;
+    const staggerShift = comp.align !== 'center' ? r * comp.staggerStepPx : 0;
+    let cursorX = Math.max(padX, Math.min(viewportWidth - padX - row.totalW, baseStartX + staggerShift));
+
+    for (let t = 0; t < row.tokens.length; t += 1) {
+      const tok = row.tokens[t];
+      const tokW = tok.w;
+      const dur = Math.max(1, tok.durationMs);
+      const isLit = !line.hasWords || nowMs >= tok.startMs + dur;
+      const isSinging = line.hasWords && nowMs >= tok.startMs && nowMs < tok.startMs + dur;
+      const prog = isSinging ? Math.max(0, Math.min(1, (nowMs - tok.startMs) / dur)) : isLit ? 1 : 0;
+
+      // Kinetic word overshoot bloom while actively being sung
+      const wordScale = isSinging ? 1 + 0.075 * Math.sin(prog * Math.PI) : 1;
+      const cxWord = cursorX + tokW * 0.5;
+      const cyWord = rowY + lineH * 0.48;
+
+      if (!line.hasWords || isLit || isSinging) {
+        ctx.save();
+        if (wordScale > 1.002) {
+          ctx.translate(cxWord, cyWord);
+          ctx.scale(wordScale, wordScale);
+          ctx.translate(-cxWord, -cyWord);
+        }
+        if (highlightGlow) {
+          ctx.shadowBlur = isSinging ? 22 : contrast === 'high' ? 16 : 11;
+          ctx.shadowColor = isSinging ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.36)';
+        }
+        if (isSinging && tokW > 4) {
+          // Soft unsung under-layer + clipped radiant fill
+          ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.34)';
+          ctx.fillText(tok.text, cursorX, rowY);
+          ctx.beginPath();
+          ctx.rect(cursorX - 2, rowY - 6, tokW * prog + 3, lineH + 12);
+          ctx.clip();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(tok.text, cursorX, rowY);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.32)';
+        ctx.fillText(tok.text, cursorX, rowY);
+      }
+      cursorX += tokW;
+    }
+  }
+
+  if (transText) {
+    ctx.font = `500 ${transFontPx}px ${SYSTEM_FONT_FAMILY}`;
+    ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.66)';
+    const transY = anchorY + rows.length * lineH + transGap;
+    const tw = ctx.measureText(transText).width;
+    const tx =
+      comp.align === 'center'
+        ? Math.max(padX, (viewportWidth - tw) * 0.5)
+        : comp.align === 'right'
+          ? Math.max(padX, viewportWidth - padX - tw)
+          : padX;
+    ctx.fillText(transText, tx, transY, maxStageW);
+  }
+
+  ctx.restore();
+}
+
+function renderFoliaStageMode(params: CanvasRenderParams): void {
+  const {
+    ctx,
+    doc,
+    viewportWidth,
+    viewportHeight,
+    activeIndex,
+    prevActiveIndex = -1,
+    lineTransitionElapsedMs = 999,
+    animTimeMs = params.nowMs,
+    nowMs,
+    styleOptions,
+  } = params;
+  const variant = styleOptions?.variant === 'poster' ? 'poster' : 'classic';
+  const contrast = styleOptions?.contrast === 'high' ? 'high' : 'soft';
+  const highlightGlow = styleOptions?.highlightGlow !== false;
+  const scaleOpt = styleOptions?.fontScale || 1;
+  const minDim = Math.min(viewportWidth, viewportHeight);
+  const heroFontPx = Math.round(
+    Math.max(23, Math.min(44, minDim * (variant === 'poster' ? 0.092 : 0.088))) * Math.max(0.88, Math.min(1.3, scaleOpt)),
+  );
+  const transFontPx = Math.round(Math.max(13, heroFontPx * 0.42));
+
+  const safeIdx = activeIndex >= 0 && activeIndex < doc.lines.length ? activeIndex : 0;
+  const activeLine = doc.lines[safeIdx];
+  const transDur = 420;
+  const tNorm = Math.max(0, Math.min(1, lineTransitionElapsedMs / transDur));
+  // Ease out cubic
+  const easeIn = 1 - Math.pow(1 - tNorm, 3);
+
+  // Exiting previous Folia sentence (soft scale-up & blur-feel opacity dissolve matching folia-style base.css)
+  if (prevActiveIndex >= 0 && prevActiveIndex !== safeIdx && prevActiveIndex < doc.lines.length && tNorm < 1) {
+    const prevLine = doc.lines[prevActiveIndex];
+    drawFoliaKineticLine(
+      ctx,
+      prevLine,
+      viewportWidth,
+      viewportHeight,
+      nowMs,
+      animTimeMs,
+      variant,
+      contrast,
+      highlightGlow,
+      1 - tNorm,
+      1 + 0.07 * tNorm,
+      -18 * tNorm,
+      heroFontPx,
+      transFontPx,
+    );
+  }
+
+  // Incoming / active Folia kinetic sentence
+  if (activeLine) {
+    const enterAlpha = prevActiveIndex >= 0 && tNorm < 1 ? easeIn : 1;
+    const enterScale = prevActiveIndex >= 0 && tNorm < 1 ? 0.92 + 0.08 * easeIn : 1;
+    const enterY = prevActiveIndex >= 0 && tNorm < 1 ? 14 * (1 - easeIn) : 0;
+    drawFoliaKineticLine(
+      ctx,
+      activeLine,
+      viewportWidth,
+      viewportHeight,
+      nowMs,
+      animTimeMs,
+      variant,
+      contrast,
+      highlightGlow,
+      enterAlpha,
+      enterScale,
+      enterY,
+      heroFontPx,
+      transFontPx,
+    );
+  }
+
+  // Subtle upcoming line ghost whisper at bottom of stage
+  const nextLine = safeIdx + 1 < doc.lines.length ? doc.lines[safeIdx + 1] : null;
+  if (nextLine && nextLine.mainRows.length > 0 && viewportHeight >= 220) {
+    const nextText = nextLine.mainRows.map((r) => r.text).join('').trim();
+    if (nextText) {
+      ctx.save();
+      ctx.font = `600 ${Math.round(Math.max(12, minDim * 0.036))}px ${SYSTEM_FONT_FAMILY}`;
+      ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.34)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(nextText, viewportWidth * 0.5, viewportHeight - Math.max(16, viewportHeight * 0.06), viewportWidth - 48);
+      ctx.restore();
+    }
+  }
 }
 
 function traceCanvasRoundBox(
@@ -453,6 +729,12 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
   const { ctx, doc, viewportWidth, viewportHeight, scrollY, activeIndex, nowMs, alphas, renderMode, styleOptions } = params;
   ctx.clearRect(0, 0, viewportWidth, viewportHeight);
   if (!doc.lines.length) return;
+
+  // Dispatch Folia Kinetic Stage (`classic` | `poster`) when not actively browsing full list
+  if (renderMode === 'folia' && !params.userScrolling && styleOptions?.variant !== 'editorial') {
+    renderFoliaStageMode(params);
+    return;
+  }
 
   const { metrics } = doc;
   const isFolia = renderMode === 'folia';

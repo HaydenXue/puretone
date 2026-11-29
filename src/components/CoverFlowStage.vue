@@ -430,13 +430,23 @@ function drawCoverFlowCard(
 }
 
 function renderCanvas(nowMs: number) {
+  const el = stageRef.value;
   const canvas = canvasRef.value;
-  if (!canvas || stageW <= 0 || stageH <= 0) return;
+  if (!el || !canvas) return;
+
+  const cw = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+  const ch = el.clientHeight || Math.round(el.getBoundingClientRect().height);
+  if (cw > 80 && ch > 40 && (cw !== stageW || ch !== stageH)) {
+    stageW = cw;
+    stageH = ch;
+    cardSize = Math.round(Math.max(118, Math.min(206, (stageH - 24) * 0.72, stageW * 0.27)));
+  }
+  if (stageW <= 0 || stageH <= 0) return;
 
   const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
   const pxW = Math.round(stageW * dpr);
   const pxH = Math.round(stageH * dpr);
-  if (lastCanvasW !== pxW || lastCanvasH !== pxH || lastDpr !== dpr) {
+  if (canvas.width !== pxW || canvas.height !== pxH || lastDpr !== dpr) {
     canvas.width = pxW;
     canvas.height = pxH;
     lastCanvasW = pxW;

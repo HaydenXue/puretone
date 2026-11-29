@@ -74,6 +74,8 @@ let docLayout: CanvasLyricDocumentLayout | null = null;
 let lineAlphas = new Float32Array(0);
 
 let activeIndex = -1;
+let prevActiveIndex = -1;
+let lastLineChangedAt = 0;
 let displayTimeMs = -1;
 let userScrolling = false;
 let isTouching = false;
@@ -225,6 +227,7 @@ function syncCanvasResolution(forceSnap = false) {
 
 function drawNow() {
   if (!ctx2d || !docLayout || viewportW < 20 || viewportH < 20) return;
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
   ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
   renderLyricCanvas({
     ctx: ctx2d,
@@ -233,6 +236,10 @@ function drawNow() {
     viewportHeight: viewportH,
     scrollY,
     activeIndex,
+    prevActiveIndex,
+    lineTransitionElapsedMs: lastLineChangedAt > 0 ? Math.max(0, nowPerf - lastLineChangedAt) : 999,
+    animTimeMs: nowPerf,
+    userScrolling,
     nowMs: Math.max(0, displayTimeMs),
     alphas: lineAlphas,
     renderMode: effectiveRenderMode.value,
@@ -269,6 +276,8 @@ function syncClock(forceSnap = false): boolean {
   displayTimeMs = forceSnap ? rawMs : advanceMonotonicLyricTime(displayTimeMs, rawMs, player.isPlaying);
   const nextIdx = findActiveLyricIndex(player.lyrics.lines, displayTimeMs, 90);
   if (nextIdx !== activeIndex) {
+    prevActiveIndex = activeIndex;
+    lastLineChangedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     activeIndex = nextIdx;
     alphasConverging = true;
     scrollToActive(!forceSnap);
@@ -325,6 +334,16 @@ function stepPhysics(dtSec: number) {
   }
 }
 
+function isFoliaKineticActive(): boolean {
+  return effectiveRenderMode.value === 'folia' && !userScrolling && effectiveStyleOptions.value?.variant !== 'editorial';
+}
+
+function isFoliaTransitioning(): boolean {
+  if (!isFoliaKineticActive() || lastLineChangedAt <= 0) return false;
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return nowPerf - lastLineChangedAt < 460;
+}
+
 function needsRaf(): boolean {
   if (!props.active || !player.lyrics.lines.length) return false;
   const activeLineHasWords =
@@ -334,6 +353,8 @@ function needsRaf(): boolean {
     player.isPlaying && (mode === 'karaoke' || mode === 'folia') && activeLineHasWords;
   return (
     needsLiveKaraoke ||
+    (player.isPlaying && isFoliaKineticActive()) ||
+    isFoliaTransitioning() ||
     player.isPlaying ||
     springActive ||
     Math.abs(inertiaVelocity) > 12 ||
@@ -366,7 +387,15 @@ function tick(now: number) {
   const activeHasWords = activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
   const curMode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && (curMode === 'karaoke' || curMode === 'folia') && activeHasWords;
-  if (needsLiveKaraoke || lineChanged || wasMoving || springActive || alphasConverging) {
+  if (
+    needsLiveKaraoke ||
+    (player.isPlaying && isFoliaKineticActive()) ||
+    isFoliaTransitioning() ||
+    lineChanged ||
+    wasMoving ||
+    springActive ||
+    alphasConverging
+  ) {
     drawNow();
   }
 
@@ -508,6 +537,26 @@ function handlePointTap(clientY: number) {
   }
   const rect = canvas.getBoundingClientRect();
   const localY = clientY - rect.top;
+
+  // In Folia single-sentence kinetic stage mode, tapping bottom preview jumps cleanly to next line; center taps toggle HUD
+  if (isFoliaKineticActive()) {
+    const nextLine = activeIndex >= 0 ? player.lyrics.lines[activeIndex + 1] : null;
+    if (localY >= rect.height - 62 && nextLine) {
+      echoSystem.haptic('selection');
+      prevActiveIndex = activeIndex;
+      lastLineChangedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      activeIndex += 1;
+      displayTimeMs = nextLine.startMs;
+      void player.seek(Math.max(0, nextLine.startMs - lyricOffsetMs.value));
+      emit('lineSeek');
+      drawNow();
+      ensureRafRunning();
+    } else {
+      emit('tapBlank');
+    }
+    return;
+  }
+
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
   if (!hit) {
     emit('tapBlank');
@@ -599,6 +648,7 @@ watch(
     settings.lyricFontSize,
     settings.showTranslation,
     effectiveRenderMode.value,
+    effectiveStyleOptions.value?.variant,
     effectiveStyleOptions.value?.fontScale,
     effectiveStyleOptions.value?.contrast,
     effectiveStyleOptions.value?.highlightGlow,

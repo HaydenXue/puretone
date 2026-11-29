@@ -295,11 +295,13 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
     expect(tabBlock).not.toContain('scale3d(');
 
     const audioSheet = readRel('src/components/AudioEffectSheet.vue');
+    const audioEnginePanel = readRel('src/components/AudioEngineSettingsPanel.vue');
     expect(audioSheet).toContain('name="lg-modal"');
     expect(audioSheet).toContain('lg-sheet-slide');
     expect(audioSheet).toContain('useDraggableSheet');
-    expect(audioSheet).toContain('ios-switch');
+    expect(audioEnginePanel).toContain('ios-switch');
     expect(audioSheet).toContain('<SegmentedControl');
+    expect(audioSheet).toContain('<AudioEngineSettingsPanel');
     expect(audioSheet).not.toContain('name="lg-sheet"');
     expect(audioSheet).not.toContain('ae-switch');
 
