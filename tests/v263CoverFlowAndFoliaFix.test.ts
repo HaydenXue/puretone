@@ -66,8 +66,8 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
       { queueIndex: 2, geom: right },
     ];
     expect(hitTestCoverFlowCanvasCard(items, 450, 230)?.queueIndex).toBe(1);
-    expect(hitTestCoverFlowCanvasCard(items, Math.round(right.cx + 45), 230)?.queueIndex).toBe(2);
-    expect(hitTestCoverFlowCanvasCard(items, Math.round(left.cx - 45), 230)?.queueIndex).toBe(0);
+    expect(hitTestCoverFlowCanvasCard(items, Math.round(right.cx + 24), 230)?.queueIndex).toBe(2);
+    expect(hitTestCoverFlowCanvasCard(items, Math.round(left.cx - 24), 230)?.queueIndex).toBe(0);
     expect(hitTestCoverFlowCanvasCard(items, 10, 10)).toBeNull();
   });
 
@@ -131,21 +131,21 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('padding-right: 12px');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.6.3');
-    expect(FALLBACK_APP_VERSION).toBe('2.6.3');
+    expect(pkg.version).toBe('2.6.4-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.6.4-beta.1');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 29');
-    expect(gradle).toContain('versionName "2.6.3"');
+    expect(gradle).toContain('versionCode 30');
+    expect(gradle).toContain('versionName "2.6.4-beta.1"');
   });
 
-  it('verifies melune-folia v1.1.0 panel feedback, short chip labels & one-tap landscape preview when present', async () => {
+  it('verifies melune-folia v1.2.0 panel feedback, short chip labels & one-tap landscape preview when present', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('1.1.0');
+    expect(manifest.version).toBe('1.2.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
     let lyricStyle = 'karaoke';
@@ -154,7 +154,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     const toasts: string[] = [];
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.3',
+      getAppVersion: () => '2.6.4-beta.1',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,

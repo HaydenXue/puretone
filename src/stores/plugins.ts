@@ -229,6 +229,12 @@ export const usePluginsStore = defineStore('plugins', () => {
         ui.openNowPlayingLandscape(targetStage);
         return true;
       },
+      openPortraitCoverWall: (tab?: 'queue' | 'albums' | 'playlists') => {
+        detailPluginId.value = '';
+        ui.accountSheetOpen = false;
+        ui.openPortraitCoverWall(tab === 'albums' || tab === 'playlists' ? tab : 'queue');
+        return true;
+      },
       openPlaylist: (playlistId: string) => {
         const cleanId = String(playlistId || '').trim();
         if (!cleanId) return;

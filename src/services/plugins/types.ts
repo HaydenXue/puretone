@@ -508,6 +508,7 @@ export interface MelunePluginContext {
     getLandscapeStage?: () => string;
     setLandscapeStage?: (stageId: string) => void;
     previewLandscapeStage?: (stageId: string) => void;
+    openPortraitCoverWall?: (tab?: 'queue' | 'albums' | 'playlists') => void;
     openPlaylist?: (playlistId: string) => void;
   };
   readonly player: {

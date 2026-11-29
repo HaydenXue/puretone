@@ -34,6 +34,8 @@ export interface CanvasLyricMetrics {
   mainFontSize: number;
   mainLineHeight: number;
   mainFont: string;
+  dimFontSize: number;
+  dimFont: string;
   transFontSize: number;
   transLineHeight: number;
   transFont: string;
@@ -66,7 +68,7 @@ export function resolveCanvasLyricMetrics(options: {
 }): CanvasLyricMetrics {
   const vh = Math.max(240, options.viewportHeight || 640);
   const isFolia = options.renderMode === 'folia';
-  const foliaScale = isFolia ? Math.max(0.92, Math.min(1.24, 1.08 * (options.styleOptions?.fontScale || 1))) : 1;
+  const foliaScale = isFolia ? Math.max(1.06, Math.min(1.36, 1.24 * (options.styleOptions?.fontScale || 1))) : 1;
   let mainFontSize = 25;
   let transFontSize = 14.5;
 
@@ -83,16 +85,17 @@ export function resolveCanvasLyricMetrics(options: {
   }
 
   mainFontSize = Math.round(mainFontSize * foliaScale);
-  const mainLineHeight = Math.round(mainFontSize * (isFolia ? 1.36 : 1.32));
+  const dimFontSize = isFolia ? Math.max(15, Math.round(mainFontSize * 0.76)) : mainFontSize;
+  const mainLineHeight = Math.round(mainFontSize * (isFolia ? 1.32 : 1.32));
   const transLineHeight = Math.round(transFontSize * 1.42);
-  const lineGap = isFolia ? (options.compact ? 24 : 34) : options.compact ? 20 : 28;
-  const padX = isFolia ? (options.compact ? 20 : options.centered ? 34 : 28) : options.compact ? 18 : options.centered ? 32 : 26;
+  const lineGap = isFolia ? (options.compact ? 26 : 38) : options.compact ? 20 : 28;
+  const padX = isFolia ? (options.compact ? 22 : options.centered ? 34 : 32) : options.compact ? 18 : options.centered ? 32 : 26;
   const anchorRatio = isFolia
     ? options.centered
       ? 0.40
       : options.compact
         ? 0.36
-        : 0.34
+        : 0.35
     : options.centered
       ? 0.42
       : options.compact
@@ -103,10 +106,12 @@ export function resolveCanvasLyricMetrics(options: {
     mainFontSize,
     mainLineHeight,
     mainFont: `${isFolia ? 800 : 700} ${mainFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    dimFontSize,
+    dimFont: `${isFolia ? 600 : 700} ${dimFontSize}px ${SYSTEM_FONT_FAMILY}`,
     transFontSize,
     transLineHeight,
     transFont: `500 ${transFontSize}px ${SYSTEM_FONT_FAMILY}`,
-    transGap: isFolia ? 8 : 6,
+    transGap: isFolia ? 9 : 6,
     lineGap,
     padX,
     topPadding: Math.round(vh * anchorRatio),
@@ -333,9 +338,9 @@ export function getTargetLineAlpha(
   if (userScrolling) return 0.72;
   const diff = Math.abs(index - activeIndex);
   if (renderMode === 'folia') {
-    if (diff === 1) return contrast === 'high' ? 0.28 : 0.48;
-    if (diff === 2) return contrast === 'high' ? 0.12 : 0.26;
-    return contrast === 'high' ? 0.06 : 0.14;
+    if (diff === 1) return contrast === 'high' ? 0.22 : 0.32;
+    if (diff === 2) return contrast === 'high' ? 0.09 : 0.14;
+    return contrast === 'high' ? 0.04 : 0.06;
   }
   if (diff === 1) return 0.48;
   if (diff === 2) return 0.28;
@@ -468,30 +473,41 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
     const baseAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false, renderMode, contrast);
     const useKaraoke = (renderMode === 'karaoke' || isFolia) && isActive && line.hasWords;
 
-    if (isFolia && isActive && styleOptions?.showBackgroundPill && line.mainRows.length > 0) {
+    if (isFolia && isActive && styleOptions?.showBackgroundPill !== false && line.mainRows.length > 0) {
       let maxRowW = 0;
       let minRowX = viewportWidth;
       for (const row of line.mainRows) {
         maxRowW = Math.max(maxRowW, row.x + row.width);
         minRowX = Math.min(minRowX, row.x);
       }
-      const boxW = Math.max(64, maxRowW - minRowX + 24);
-      const boxX = Math.max(6, minRowX - 12);
-      const boxY = screenY - 8;
-      const boxH = line.height + 16;
+      for (const row of line.transRows) {
+        maxRowW = Math.max(maxRowW, row.x + row.width);
+        minRowX = Math.min(minRowX, row.x);
+      }
+      const boxX = Math.max(6, minRowX - 18);
+      const boxW = Math.min(viewportWidth - boxX - 8, Math.max(72, maxRowW - minRowX + 34));
+      const boxY = screenY - 10;
+      const boxH = line.height + 20;
       ctx.save();
-      ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.09)';
-      ctx.strokeStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.17)' : 'rgba(255, 255, 255, 0.10)';
+      ctx.strokeStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.15)';
       ctx.lineWidth = 1;
-      traceCanvasRoundBox(ctx, boxX, boxY, boxW, boxH, 14);
+      traceCanvasRoundBox(ctx, boxX, boxY, boxW, boxH, 16);
       ctx.fill();
       if (typeof ctx.stroke === 'function') {
         ctx.stroke();
       }
+      // Signature Folia left vertical editorial accent pill
+      const barH = Math.max(16, boxH - 22);
+      ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.72)';
+      traceCanvasRoundBox(ctx, boxX + 6, boxY + (boxH - barH) * 0.5, 3.5, barH, 2);
+      ctx.fill();
       ctx.restore();
     }
 
-    ctx.font = metrics.mainFont;
+    const useDimFont = isFolia && !isActive && Boolean(metrics.dimFont);
+    ctx.font = useDimFont ? metrics.dimFont : metrics.mainFont;
+    const dimYOffset = useDimFont ? Math.round((metrics.mainFontSize - metrics.dimFontSize) * 0.35) : 0;
 
     if (useKaraoke) {
       // Pass 1: Soft translucent base text for unsung syllables (higher floor in Folia mode for clean readability)
@@ -534,7 +550,7 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
       ctx.fillStyle = `rgba(255, 255, 255, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
-        ctx.fillText(row.text, row.x, screenY + row.y);
+        ctx.fillText(row.text, row.x, screenY + row.y + dimYOffset);
       }
       ctx.restore();
     }

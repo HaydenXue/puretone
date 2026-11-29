@@ -12,6 +12,9 @@ export const useUiStore = defineStore('ui', () => {
   const nowPlayingLandscape = ref(false);
   /** Optional one-shot landscape stage override requested when launching preview from a plugin. */
   const requestedLandscapeStage = ref<'studio' | 'mosaic' | 'coverflow' | null>(null);
+  /** Plugin-unlocked full-screen portrait infinite cover mosaic wall (`melune-folia`). */
+  const portraitCoverWallOpen = ref(false);
+  const portraitCoverWallTab = ref<'queue' | 'albums' | 'playlists'>('queue');
   const audioEffectSheetOpen = ref(false);
   const accountSheetOpen = ref(false);
   const accountSheetTab = ref<'profile' | 'plugins' | 'settings'>('profile');
@@ -114,10 +117,17 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function openNowPlayingLandscape(stageId?: 'studio' | 'mosaic' | 'coverflow') {
+    portraitCoverWallOpen.value = false;
     requestedLandscapeStage.value = stageId ?? null;
     nowPlayingMode.value = 'cover';
     nowPlayingOpen.value = true;
     setNowPlayingLandscape(true);
+  }
+
+  function openPortraitCoverWall(tab: 'queue' | 'albums' | 'playlists' = 'queue') {
+    echoSystem.haptic('light');
+    portraitCoverWallTab.value = tab;
+    portraitCoverWallOpen.value = true;
   }
 
   watch(
@@ -211,6 +221,10 @@ export const useUiStore = defineStore('ui', () => {
       accountSheetOpen.value = false;
       return true;
     }
+    if (portraitCoverWallOpen.value) {
+      portraitCoverWallOpen.value = false;
+      return true;
+    }
     if (nowPlayingLandscape.value) {
       setNowPlayingLandscape(false);
       return true;
@@ -233,6 +247,8 @@ export const useUiStore = defineStore('ui', () => {
     nowPlayingMode,
     nowPlayingLandscape,
     requestedLandscapeStage,
+    portraitCoverWallOpen,
+    portraitCoverWallTab,
     audioEffectSheetOpen,
     accountSheetOpen,
     accountSheetTab,
@@ -260,6 +276,7 @@ export const useUiStore = defineStore('ui', () => {
     openNowPlaying,
     setNowPlayingLandscape,
     openNowPlayingLandscape,
+    openPortraitCoverWall,
     openSongComments,
     openSongActions,
     closeSongActions,

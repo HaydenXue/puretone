@@ -14,6 +14,7 @@ import { useUiStore } from '@/stores/ui';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
 import NowPlayingSheet from '@/components/NowPlayingSheet.vue';
+import FoliaPortraitWallStage from '@/components/FoliaPortraitWallStage.vue';
 import AudioEffectSheet from '@/components/AudioEffectSheet.vue';
 import AccountVipSheet from '@/components/AccountVipSheet.vue';
 import LoginModal from '@/components/LoginModal.vue';
@@ -213,6 +214,7 @@ onMounted(async () => {
 <template>
   <AppShell v-if="complianceReady" />
   <NowPlayingSheet />
+  <FoliaPortraitWallStage />
   <AudioEffectSheet />
   <AccountVipSheet />
   <LoginModal />

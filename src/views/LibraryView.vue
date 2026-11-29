@@ -12,6 +12,7 @@ import iconEdit from '@iconify/icons-tabler/edit';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
 import iconMusic from '@iconify/icons-tabler/music';
+import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import type { PlaylistSummary } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
@@ -45,10 +46,15 @@ const localMusicActive = computed(() => pluginsStore.isPluginActive('melune-loca
 const localMusicBadge = computed(() =>
   localMusicActive.value ? pluginsStore.getBadge('melune-local-music') : null,
 );
+const foliaWallActive = computed(() => pluginsStore.hasLandscapeStagePreset('mosaic'));
 
 function openLocalMusicPlugin() {
   echoSystem.haptic('light');
   pluginsStore.openPluginPanel('melune-local-music');
+}
+
+function openFoliaPortraitWall() {
+  ui.openPortraitCoverWall('albums');
 }
 
 async function playFavoritesQuick() {
@@ -340,6 +346,28 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
           >
             {{ localMusicBadge.text }}
           </span>
+          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+        </button>
+      </section>
+
+      <!-- On-Demand Folia Portrait Cover Wall Shortcut (0px when melune-folia is disabled) -->
+      <section v-if="foliaWallActive" class="px-5 mt-3" data-library-folia-wall-entry>
+        <button
+          type="button"
+          class="w-full rounded-[20px] bg-[var(--bg-card)] px-3.5 py-3 shadow-xs border-0 flex items-center gap-3 text-left am-tap cursor-pointer"
+          @click="openFoliaPortraitWall"
+        >
+          <div class="w-10 h-10 rounded-[13px] bg-gradient-to-br from-[#6366f1] to-[#ec4899] text-white flex items-center justify-center shrink-0 shadow-xs">
+            <Icon :icon="iconLayoutGrid" class="w-5 h-5" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate">
+              竖版封面视界
+            </div>
+            <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
+              2D 拖拽浏览队列 · 专辑 · 歌单圆角封绘墙
+            </div>
+          </div>
           <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
         </button>
       </section>

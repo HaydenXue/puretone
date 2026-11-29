@@ -48,6 +48,7 @@ export interface PluginHostBridge {
   getLandscapeStage?: () => string;
   setLandscapeStage?: (stageId: string) => void;
   previewLandscapeStage?: (stageId: string) => boolean | void;
+  openPortraitCoverWall?: (tab?: 'queue' | 'albums' | 'playlists') => boolean | void;
   openPlaylist?: (playlistId: string) => void;
 }
 
@@ -74,6 +75,7 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   getLandscapeStage: () => 'studio',
   setLandscapeStage: () => {},
   previewLandscapeStage: () => false,
+  openPortraitCoverWall: () => false,
   openPlaylist: () => {},
 };
 
@@ -434,6 +436,11 @@ class MelunePluginRuntime {
         previewLandscapeStage: (stageId: string) => {
           this.assertPermission(id, granted, 'landscape.stage');
           this.host.previewLandscapeStage?.(String(stageId || 'mosaic').trim());
+        },
+        openPortraitCoverWall: (tab?: 'queue' | 'albums' | 'playlists') => {
+          this.assertPermission(id, granted, 'landscape.stage');
+          const safeTab = tab === 'albums' || tab === 'playlists' ? tab : 'queue';
+          this.host.openPortraitCoverWall?.(safeTab);
         },
         openPlaylist: (playlistId: string) => {
           this.assertPermission(id, granted, 'kugou.playlist');

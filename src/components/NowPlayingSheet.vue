@@ -27,6 +27,7 @@ import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
+import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import type { SongClimaxRange } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -50,6 +51,7 @@ import {
 } from '@/utils/orientationTransition';
 import { useDecodedCover } from '@/composables/useDecodedCover';
 import { usePlayerStore } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
@@ -60,6 +62,7 @@ import LandscapeStudioStage from './LandscapeStudioStage.vue';
 
 const router = useRouter();
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
@@ -1123,6 +1126,7 @@ const fluidBgActive = computed(
   () =>
     ui.nowPlayingOpen &&
     !isLandscape.value &&
+    !ui.portraitCoverWallOpen &&
     ui.nowPlayingMode !== 'lyrics' &&
     !ui.audioEffectSheetOpen &&
     !ui.commentsSheetSong &&
@@ -1182,6 +1186,16 @@ function openAudioEffectSheet() {
           @touchmove.passive="onHandleTouchMove"
           @touchend.passive="onHandleTouchEnd"
         >
+          <button
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeStagePreset('mosaic')"
+            type="button"
+            class="np-portrait-wall-trigger np-glass-chip am-tap"
+            aria-label="竖版封面视界"
+            data-open-portrait-wall-btn
+            @click.stop="ui.openPortraitCoverWall('queue')"
+          >
+            <Icon :icon="iconLayoutGrid" class="w-4 h-4 text-white/92" />
+          </button>
           <div class="np-handle" />
           <button
             v-if="ui.nowPlayingMode === 'cover'"
@@ -1718,9 +1732,9 @@ function openAudioEffectSheet() {
   cursor: pointer;
 }
 
-.np-landscape-trigger {
+.np-landscape-trigger,
+.np-portrait-wall-trigger {
   position: absolute;
-  right: 22px;
   top: 50%;
   transform: translateY(-50%);
   width: 34px;
@@ -1730,6 +1744,14 @@ function openAudioEffectSheet() {
   align-items: center;
   justify-content: center;
   color: #ffffff;
+}
+
+.np-portrait-wall-trigger {
+  left: 22px;
+}
+
+.np-landscape-trigger {
+  right: 22px;
 }
 
 .np-handle {

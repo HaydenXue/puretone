@@ -169,6 +169,8 @@ function rebuildLayout(snapToActive = false) {
 
   if (lineAlphas.length !== lines.length) {
     lineAlphas = new Float32Array(lines.length);
+  }
+  if (lineAlphas.length > 0 && (snapToActive || !player.isPlaying)) {
     stepLineAlphas(
       lineAlphas,
       activeIndex,
@@ -609,7 +611,10 @@ watch(
     displayTimeMs = -1;
     void nextTick(() => {
       rebuildLayout(true);
-      if (props.active) snapToActiveNow();
+      if (props.active) {
+        snapToActiveNow();
+        drawNow();
+      }
     });
   },
 );

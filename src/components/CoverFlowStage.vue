@@ -13,6 +13,7 @@ import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import {
   computeCoverFlowCanvasCard,
   hitTestCoverFlowCanvasCard,
+  projectCoverFlowCardPoint,
   stepCriticallyDampedSpring,
   type CoverFlowCanvasCardGeometry,
 } from '@/utils/heroMorph';
@@ -184,124 +185,220 @@ function getAspectCropRect(img: HTMLImageElement, targetRatio: number) {
   return { sx: 0, sy: (ih - sh) * 0.5, sw: iw, sh };
 }
 
-function drawPerspectiveTiltedCard(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement | null,
-  fallbackColor: string,
-  g: CoverFlowCanvasCardGeometry,
-) {
-  const slices = 14;
-  const xStart = g.cx - g.drawW / 2;
-  const sliceDestW = g.drawW / slices;
-  const crop = img ? getAspectCropRect(img, 1) : null;
+// ---- Pre-baked Offscreen Mirror Reflection Strip (Zero Main-Canvas Composite Bugs) ----
+const reflectionCache = new Map<string, HTMLCanvasElement>();
 
-  ctx.save();
-  ctx.globalAlpha = g.alpha;
+function getReflectionCanvas(url: string, img: HTMLImageElement): HTMLCanvasElement | null {
+  const clean = String(url || '').trim();
+  if (!clean || typeof document === 'undefined') return null;
+  const cached = reflectionCache.get(clean);
+  if (cached) return cached;
 
-  // Soft floor reflection shadow ellipse
-  ctx.fillStyle = `rgba(0, 0, 0, ${(0.28 * g.alpha).toFixed(3)})`;
-  ctx.beginPath();
-  const maxH = Math.max(g.leftH, g.rightH);
-  ctx.ellipse(g.cx, g.cy + maxH * 0.5 + 8, g.drawW * 0.44, 5.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const rw = 128;
+  const rh = 44;
+  const off = document.createElement('canvas');
+  off.width = rw;
+  off.height = rh;
+  const octx = off.getContext('2d');
+  if (!octx) return null;
 
-  for (let s = 0; s < slices; s += 1) {
-    const t0 = s / slices;
-    const t1 = (s + 1) / slices;
-    const hMid = g.leftH + (g.rightH - g.leftH) * ((t0 + t1) * 0.5);
-    const dx = xStart + s * sliceDestW;
-    const dy = g.cy - hMid / 2;
-    const dw = sliceDestW + 0.75; // +0.75px seam overlap prevents sub-pixel hairlines
+  const crop = getAspectCropRect(img, 1);
+  // Sample bottom 35% of the cover and mirror vertically downward
+  const srcH = crop.sh * 0.35;
+  const srcY = crop.sy + crop.sh - srcH;
 
-    if (img && crop) {
-      const sx = crop.sx + crop.sw * t0;
-      const sw = Math.max(1, crop.sw / slices);
-      ctx.drawImage(img, sx, crop.sy, sw, crop.sh, dx, dy, dw, hMid);
-    } else {
-      ctx.fillStyle = fallbackColor;
-      ctx.fillRect(dx, dy, dw, hMid);
-    }
+  octx.save();
+  octx.translate(0, rh);
+  octx.scale(1, -1);
+  octx.drawImage(img, crop.sx, srcY, crop.sw, srcH, 0, 0, rw, rh);
+  octx.restore();
+
+  octx.save();
+  octx.globalCompositeOperation = 'destination-in';
+  const fade = octx.createLinearGradient(0, 0, 0, rh);
+  fade.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
+  fade.addColorStop(0.52, 'rgba(255, 255, 255, 0.12)');
+  fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  octx.fillStyle = fade;
+  octx.fillRect(0, 0, rw, rh);
+  octx.restore();
+
+  reflectionCache.set(clean, off);
+  if (reflectionCache.size > 80) {
+    const firstKey = reflectionCache.keys().next().value;
+    if (firstKey) reflectionCache.delete(firstKey);
   }
-
-  // Smooth trapezoid depth shading + subtle crisp glass outline
-  const leftTop = g.cy - g.leftH / 2;
-  const leftBot = g.cy + g.leftH / 2;
-  const rightTop = g.cy - g.rightH / 2;
-  const rightBot = g.cy + g.rightH / 2;
-  const xEnd = xStart + g.drawW;
-
-  ctx.beginPath();
-  ctx.moveTo(xStart, leftTop);
-  ctx.lineTo(xEnd, rightTop);
-  ctx.lineTo(xEnd, rightBot);
-  ctx.lineTo(xStart, leftBot);
-  ctx.closePath();
-
-  if (g.shadeAlpha > 0.01) {
-    const shadeGrad = ctx.createLinearGradient(xStart, 0, xEnd, 0);
-    if (g.offset < 0) {
-      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.15).toFixed(3)})`);
-      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.3).toFixed(3)})`);
-    } else {
-      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.3).toFixed(3)})`);
-      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.15).toFixed(3)})`);
-    }
-    ctx.fillStyle = shadeGrad;
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-  ctx.restore();
+  return off;
 }
 
-function drawCenterFocusedCard(
+/**
+ * Traces a true perspective-projected rounded rectangle across local card coordinates `(u, v) in [-1, 1]`.
+ * Guarantees smooth 16px+ proportional rounded corners on BOTH the center hero AND steeply tilted side cards.
+ */
+function traceProjectedRoundedQuad(
   ctx: CanvasRenderingContext2D,
+  g: CoverFlowCanvasCardGeometry,
+  uMin: number,
+  uMax: number,
+  vMin: number,
+  vMax: number,
+  cornerUV: number,
+) {
+  const tlA = projectCoverFlowCardPoint(g, uMin, vMin + cornerUV);
+  const tlC = projectCoverFlowCardPoint(g, uMin, vMin);
+  const tlB = projectCoverFlowCardPoint(g, uMin + cornerUV, vMin);
+
+  const trA = projectCoverFlowCardPoint(g, uMax - cornerUV, vMin);
+  const trC = projectCoverFlowCardPoint(g, uMax, vMin);
+  const trB = projectCoverFlowCardPoint(g, uMax, vMin + cornerUV);
+
+  const brA = projectCoverFlowCardPoint(g, uMax, vMax - cornerUV);
+  const brC = projectCoverFlowCardPoint(g, uMax, vMax);
+  const brB = projectCoverFlowCardPoint(g, uMax - cornerUV, vMax);
+
+  const blA = projectCoverFlowCardPoint(g, uMin + cornerUV, vMax);
+  const blC = projectCoverFlowCardPoint(g, uMin, vMax);
+  const blB = projectCoverFlowCardPoint(g, uMin, vMax - cornerUV);
+
+  ctx.beginPath();
+  ctx.moveTo(tlA.x, tlA.y);
+  ctx.quadraticCurveTo(tlC.x, tlC.y, tlB.x, tlB.y);
+  ctx.lineTo(trA.x, trA.y);
+  ctx.quadraticCurveTo(trC.x, trC.y, trB.x, trB.y);
+  ctx.lineTo(brA.x, brA.y);
+  ctx.quadraticCurveTo(brC.x, brC.y, brB.x, brB.y);
+  ctx.lineTo(blA.x, blA.y);
+  ctx.quadraticCurveTo(blC.x, blC.y, blB.x, blB.y);
+  ctx.closePath();
+}
+
+function drawCoverFlowCard(
+  ctx: CanvasRenderingContext2D,
+  coverUrl: string,
   img: HTMLImageElement | null,
   fallbackColor: string,
   g: CoverFlowCanvasCardGeometry,
   isPlayingThis: boolean,
   eqPhaseMs: number,
 ) {
-  const w = g.drawW;
-  const h = (g.leftH + g.rightH) * 0.5;
-  const x = g.cx - w / 2;
-  const y = g.cy - h / 2;
-  const radius = Math.round(Math.max(12, Math.min(18, w * 0.1)));
+  const cornerUV = 0.21; // Smooth ~17px iOS-style rounded corners scaled continuously in 3D space
+  const absOff = Math.abs(g.offset);
+  const slices = absOff < 0.01 ? 1 : 20;
+  const crop = img ? getAspectCropRect(img, 1) : null;
 
+  // 1. Classic soft mirror reflection + warm ambient floor glow (eliminates flat dark ovals!)
+  if (absOff <= 2.35) {
+    const reflectAlpha = g.alpha * Math.max(0.18, 1 - absOff * 0.32);
+    const botLeft = projectCoverFlowCardPoint(g, -1, 1);
+    const botRight = projectCoverFlowCardPoint(g, 1, 1);
+    const floorY = (botLeft.y + botRight.y) * 0.5 + 4;
+
+    ctx.save();
+    ctx.globalAlpha = reflectAlpha * 0.65;
+    const halo = ctx.createRadialGradient(g.cx, floorY + 6, 4, g.cx, floorY + 6, Math.max(18, g.drawW * 0.68));
+    halo.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    halo.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+    halo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.ellipse(g.cx, floorY + 8, Math.max(16, g.drawW * 0.68), 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const refCanvas = img ? getReflectionCanvas(coverUrl, img) : null;
+    if (refCanvas) {
+      ctx.save();
+      ctx.globalAlpha = reflectAlpha * 0.85;
+      traceProjectedRoundedQuad(ctx, g, -1, 1, 1.07, 1.46, cornerUV * 0.72);
+      ctx.clip();
+
+      for (let s = 0; s < slices; s += 1) {
+        const frac0 = s / slices;
+        const frac1 = (s + 1) / slices;
+        const u0 = -1 + frac0 * 2;
+        const u1 = -1 + frac1 * 2;
+        const uMid = (u0 + u1) * 0.5;
+        const p0 = projectCoverFlowCardPoint(g, u0, 1.07);
+        const p1 = projectCoverFlowCardPoint(g, u1, 1.07);
+        const topMid = projectCoverFlowCardPoint(g, uMid, 1.07);
+        const botMid = projectCoverFlowCardPoint(g, uMid, 1.46);
+        const dx = Math.min(p0.x, p1.x);
+        const dw = Math.max(1, Math.abs(p1.x - p0.x)) + 0.85;
+        const dh = Math.max(2, botMid.y - topMid.y);
+        const sx = frac0 * refCanvas.width;
+        const sw = Math.max(1, (frac1 - frac0) * refCanvas.width);
+        ctx.drawImage(refCanvas, sx, 0, sw, refCanvas.height, dx, topMid.y, dw, dh);
+      }
+      ctx.restore();
+    }
+  }
+
+  // 2. Main card body clipped inside true perspective-projected rounded quad
   ctx.save();
   ctx.globalAlpha = g.alpha;
-
-  // Ambient floor contact shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-  ctx.beginPath();
-  ctx.ellipse(g.cx, y + h + 10, w * 0.44, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  traceRoundedRect(ctx, x, y, w, h, radius);
+  traceProjectedRoundedQuad(ctx, g, -1, 1, -1, 1, cornerUV);
   ctx.clip();
 
+  const outerTL = projectCoverFlowCardPoint(g, -1, -1);
+  const outerBR = projectCoverFlowCardPoint(g, 1, 1);
   ctx.fillStyle = fallbackColor;
-  ctx.fillRect(x, y, w, h);
+  ctx.fillRect(g.leftX - 2, Math.min(outerTL.y, outerBR.y) - 2, g.drawW + 4, Math.max(g.leftH, g.rightH) + 4);
 
-  if (img) {
-    const crop = getAspectCropRect(img, w / Math.max(1, h));
-    ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, x, y, w, h);
+  if (img && crop) {
+    if (slices === 1) {
+      const topY = outerTL.y;
+      ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, g.leftX, topY, g.drawW, g.leftH);
+    } else {
+      for (let s = 0; s < slices; s += 1) {
+        const frac0 = s / slices;
+        const frac1 = (s + 1) / slices;
+        const u0 = -1 + frac0 * 2;
+        const u1 = -1 + frac1 * 2;
+        const uMid = (u0 + u1) * 0.5;
+        const p0 = projectCoverFlowCardPoint(g, u0, -1);
+        const p1 = projectCoverFlowCardPoint(g, u1, -1);
+        const topMid = projectCoverFlowCardPoint(g, uMid, -1);
+        const botMid = projectCoverFlowCardPoint(g, uMid, 1);
+        const dx = Math.min(p0.x, p1.x);
+        const dw = Math.max(1, Math.abs(p1.x - p0.x)) + 0.85;
+        const dh = Math.max(2, botMid.y - topMid.y);
+        const sx = crop.sx + crop.sw * frac0;
+        const sw = Math.max(1, crop.sw * (frac1 - frac0));
+        ctx.drawImage(img, sx, crop.sy, sw, crop.sh, dx, topMid.y, dw, dh);
+      }
+    }
   } else {
-    // Centered subtle music glyph fallback
     ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-    ctx.font = '700 28px sans-serif';
+    ctx.font = `700 ${Math.round(Math.max(18, 28 * g.scale))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('♪', g.cx, g.cy);
   }
 
-  if (isPlayingThis) {
+  // Smooth directional perspective lighting & depth vignette
+  if (g.shadeAlpha > 0.015) {
+    const shadeGrad = ctx.createLinearGradient(g.leftX, 0, g.rightX, 0);
+    if (g.offset < 0) {
+      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.12).toFixed(3)})`);
+      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.16).toFixed(3)})`);
+    } else {
+      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.16).toFixed(3)})`);
+      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.12).toFixed(3)})`);
+    }
+    ctx.fillStyle = shadeGrad;
+    ctx.fillRect(g.leftX - 2, outerTL.y - g.halfS * 0.4, g.drawW + 4, Math.max(g.leftH, g.rightH) + g.halfS * 0.8);
+  }
+
+  // Playing EQ pill smoothly fading with focus near center (zero threshold snap!)
+  if (isPlayingThis && absOff < 0.35) {
+    const eqFade = Math.max(0, 1 - absOff / 0.35);
+    ctx.save();
+    ctx.globalAlpha = g.alpha * eqFade;
+    const brAnchor = projectCoverFlowCardPoint(g, 0.88, 0.88);
     const pillW = 26;
     const pillH = 18;
-    const px = x + w - pillW - 9;
-    const py = y + h - pillH - 9;
+    const px = brAnchor.x - pillW;
+    const py = brAnchor.y - pillH;
     traceRoundedRect(ctx, px, py, pillW, pillH, 9);
     ctx.fillStyle = 'rgba(10, 12, 20, 0.68)';
     ctx.fill();
@@ -316,16 +413,18 @@ function drawCenterFocusedCard(
         : 4.5 + (b === 1 ? 2.5 : 0);
       ctx.fillRect(px + 6 + b * 5.2, py + pillH - 4.5 - barH, 2.4, barH);
     }
+    ctx.restore();
   }
 
   ctx.restore();
 
-  // Sharp glass border around focused card
+  // 3. Delicate frosted glass perimeter rim (peaks gently at center, blends softly into depth)
+  const rimAlpha = absOff < 0.25 ? 0.42 : Math.max(0.14, 0.26 - absOff * 0.04);
   ctx.save();
   ctx.globalAlpha = g.alpha;
-  traceRoundedRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, radius);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.44)';
-  ctx.lineWidth = 1.1;
+  traceProjectedRoundedQuad(ctx, g, -1, 1, -1, 1, cornerUV);
+  ctx.strokeStyle = `rgba(255, 255, 255, ${rimAlpha.toFixed(3)})`;
+  ctx.lineWidth = absOff < 0.25 ? 1.1 : 0.8;
   ctx.stroke();
   ctx.restore();
 }
@@ -361,7 +460,7 @@ function renderCanvas(nowMs: number) {
   const start = Math.max(0, center - 4);
   const end = Math.min(total - 1, center + 4);
   const cx = stageW * 0.5;
-  const cy = stageH * 0.5;
+  const cy = stageH * 0.44;
 
   const items: Array<{ index: number; geom: CoverFlowCanvasCardGeometry; coverUrl: string; isPlayingThis: boolean }> = [];
   for (let i = start; i <= end; i += 1) {
@@ -385,11 +484,7 @@ function renderCanvas(nowMs: number) {
     if (it.geom.alpha <= 0.01) continue;
     const img = getCoverImage(it.coverUrl);
     const fb = CARD_FALLBACK_COLORS[it.index % CARD_FALLBACK_COLORS.length];
-    if (Math.abs(it.geom.offset) < 0.04) {
-      drawCenterFocusedCard(ctx, img, fb, it.geom, it.isPlayingThis, nowMs);
-    } else {
-      drawPerspectiveTiltedCard(ctx, img, fb, it.geom);
-    }
+    drawCoverFlowCard(ctx, it.coverUrl, img, fb, it.geom, it.isPlayingThis, nowMs);
   }
 }
 
@@ -402,7 +497,7 @@ function measureStage() {
   if (w < 120 || h < 80) return;
   stageW = w;
   stageH = h;
-  cardSize = Math.round(Math.max(100, Math.min(182, (h - 22) * 0.78, w * 0.25)));
+  cardSize = Math.round(Math.max(118, Math.min(206, (h - 24) * 0.72, w * 0.27)));
   markDirty();
 }
 

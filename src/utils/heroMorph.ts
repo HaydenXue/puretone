@@ -311,9 +311,16 @@ export interface CoverFlowCanvasCardGeometry {
   offset: number;
   cx: number;
   cy: number;
+  leftX: number;
+  rightX: number;
   drawW: number;
   leftH: number;
   rightH: number;
+  halfS: number;
+  tx: number;
+  tz: number;
+  angleRad: number;
+  focal: number;
   scale: number;
   alpha: number;
   zOrder: number;
@@ -321,9 +328,36 @@ export interface CoverFlowCanvasCardGeometry {
 }
 
 /**
- * Pure 2D-canvas perspective trapezoid projection for CoverFlow:
- * - Zero DOM 3D layers, zero positive-Z clipping, zero Android WebView GPU SaveLayer drops.
+ * Projects a normalized local card coordinate `(u, v)` in `[-1, 1] x [-1, 1]`
+ * onto 2D stage pixels using genuine pinhole 3D camera perspective.
+ * Guarantees smooth C0/C1 continuity from `offset = 0` to `±62deg` with ZERO hard mode snaps.
+ */
+export function projectCoverFlowCardPoint(
+  geom: Pick<CoverFlowCanvasCardGeometry, 'cx' | 'cy' | 'halfS' | 'tx' | 'tz' | 'angleRad' | 'focal' | 'offset'>,
+  u: number,
+  v: number,
+): { x: number; y: number } {
+  const stageCenterX = geom.cx - geom.tx;
+  const sign = geom.offset === 0 ? 0 : geom.offset > 0 ? 1 : -1;
+  const cosA = Math.cos(geom.angleRad);
+  const sinA = Math.sin(geom.angleRad);
+  const localX = u * geom.halfS;
+  const worldX = geom.tx + localX * cosA;
+  const worldY = v * geom.halfS;
+  // For right cards (sign > 0), left edge (u = -1) comes toward viewer (+z) while right edge recedes (-z)
+  const worldZ = geom.tz - sign * localX * sinA;
+  const proj = geom.focal / Math.max(240, geom.focal - worldZ);
+  return {
+    x: stageCenterX + worldX * proj,
+    y: geom.cy + worldY * proj,
+  };
+}
+
+/**
+ * True pinhole 3D CoverFlow projection on a single 2D canvas:
+ * - Zero DOM preserve-3d layers, zero positive-Z clipping, zero Android WebView GPU SaveLayer drops.
  * - `zOrder` strictly peaks at offset 0 (1000), guaranteeing the focused center card ALWAYS draws last on top.
+ * - Uses continuous pinhole perspective & rounded corner UV math with generous breathing space and depth falloff.
  */
 export function computeCoverFlowCanvasCard(
   offset: number,
@@ -331,53 +365,73 @@ export function computeCoverFlowCanvasCard(
   stageCenterX: number,
   stageCenterY: number,
 ): CoverFlowCanvasCardGeometry {
-  const safeSize = Math.max(96, Number(cardSizePx) || 160);
+  const safeSize = Math.max(100, Number(cardSizePx) || 168);
   const absOff = Math.abs(offset);
   const sign = offset === 0 ? 0 : offset > 0 ? 1 : -1;
+  const focal = 920;
 
   let tx: number;
+  let tz: number;
   let scale: number;
   let angleDeg: number;
 
   if (absOff <= 1) {
-    tx = offset * safeSize * 0.72;
-    scale = 1 - absOff * 0.18;
-    angleDeg = absOff * 46;
+    tx = offset * safeSize * 0.86;
+    tz = -absOff * 42;
+    scale = 1 - absOff * 0.16;
+    angleDeg = absOff * 50;
   } else {
     const extra = absOff - 1;
-    tx = sign * (safeSize * 0.72 + extra * safeSize * 0.34);
-    scale = Math.max(0.60, 0.82 - extra * 0.055);
-    angleDeg = Math.min(58, 46 + extra * 3.2);
+    tx = sign * (safeSize * 0.86 + extra * safeSize * 0.44);
+    tz = -42 - extra * 34;
+    scale = Math.max(0.56, 0.84 - extra * 0.068);
+    angleDeg = Math.min(62, 50 + extra * 3.8);
   }
 
   const angleRad = (angleDeg * Math.PI) / 180;
-  const foreshorten = absOff < 0.02 ? 1 : Math.max(0.46, Math.cos(angleRad));
-  const baseH = safeSize * scale;
-  const drawW = safeSize * scale * foreshorten;
-  const taper = Math.min(0.24, (angleDeg / 58) * 0.22);
+  const halfS = (safeSize * scale) * 0.5;
+  const centerProj = focal / Math.max(240, focal - tz);
 
-  // Near edge (facing center) stays tall while outer edge tapers back into depth
-  let leftH = baseH;
-  let rightH = baseH;
-  if (sign < 0) {
-    leftH = baseH * (1 - taper);
-    rightH = baseH * (1 + taper * 0.25);
-  } else if (sign > 0) {
-    leftH = baseH * (1 + taper * 0.25);
-    rightH = baseH * (1 - taper);
-  }
+  const partialGeom = {
+    offset,
+    cx: stageCenterX + tx * centerProj,
+    cy: stageCenterY,
+    halfS,
+    tx,
+    tz,
+    angleRad,
+    focal,
+  };
 
-  const alpha = absOff <= 2.65 ? 1 : Math.max(0, 1 - (absOff - 2.65) * 0.65);
-  const shadeAlpha = Math.min(0.42, (angleDeg / 58) * 0.34);
+  const tl = projectCoverFlowCardPoint(partialGeom, -1, -1);
+  const bl = projectCoverFlowCardPoint(partialGeom, -1, 1);
+  const tr = projectCoverFlowCardPoint(partialGeom, 1, -1);
+  const br = projectCoverFlowCardPoint(partialGeom, 1, 1);
+
+  const leftX = Math.min(tl.x, bl.x);
+  const rightX = Math.max(tr.x, br.x);
+  const drawW = Math.max(1, rightX - leftX);
+  const leftH = Math.max(1, bl.y - tl.y);
+  const rightH = Math.max(1, br.y - tr.y);
+
+  const alpha = absOff <= 1.2 ? 1 : Math.max(0, 1 - (absOff - 1.2) * 0.34);
+  const shadeAlpha = Math.min(0.46, (angleDeg / 62) * 0.36);
   const zOrder = 1000 - Math.round(absOff * 100);
 
   return {
     offset,
-    cx: stageCenterX + tx,
+    cx: (leftX + rightX) * 0.5,
     cy: stageCenterY,
+    leftX,
+    rightX,
     drawW,
     leftH,
     rightH,
+    halfS,
+    tx,
+    tz,
+    angleRad,
+    focal,
     scale,
     alpha,
     zOrder,
