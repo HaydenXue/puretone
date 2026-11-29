@@ -155,12 +155,11 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     expect(pluginRuntime.getRegisteredLandscapeStages()).toHaveLength(0);
   });
 
-  it('supports authorized stage/lyric preset plugins and renders Folia Canvas editorial lyrics standalone', async () => {
+  it('supports authorized landscape stage preset plugins and clean karaoke/line Canvas lyrics', async () => {
     const inlineCode = `
       module.exports = defineMelunePlugin({
         setup(ctx) {
           ctx.registerLandscapeStage({ id: 'mosaic', label: '封面矩阵', engine: 'folia-canvas-mosaic', opaque: true, options: { gap: 2 } });
-          ctx.registerLyricStyle({ id: 'folia', label: 'Folia 排版', engine: 'folia-editorial', options: { highlightGlow: true, contrast: 'high' } });
         },
       });
     `;
@@ -173,36 +172,33 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
         author: 'Test',
         description: 'Inline fixture',
         sha256: computeUtf8Sha256Hex(inlineCode),
-        permissions: ['landscape.stage', 'lyric.style'],
+        permissions: ['landscape.stage'],
       }),
       code: inlineCode,
       sourceUrl: 'https://example.com/inline-folia.js',
       enabled: true,
       installedAt: Date.now(),
       updatedAt: Date.now(),
-      grantedPermissions: ['landscape.stage', 'lyric.style'],
+      grantedPermissions: ['landscape.stage'],
     });
     expect(ok).toBe(true);
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(true);
-    expect(pluginRuntime.hasLyricStylePreset('folia')).toBe(true);
 
-    const foliaMetrics = resolveCanvasLyricMetrics({
+    const karaokeMetrics = resolveCanvasLyricMetrics({
       fontSize: 'standard',
       viewportHeight: 800,
-      renderMode: 'folia',
-      styleOptions: { fontScale: 1, contrast: 'high' },
+      renderMode: 'karaoke',
     });
-    expect(foliaMetrics.mainFont).toContain('800 ');
-    expect(foliaMetrics.lineGap).toBeGreaterThan(28);
+    expect(karaokeMetrics.mainFont).toContain('700 ');
 
     const doc = layoutLyricLines(
-      [{ startMs: 1000, endMs: 4000, text: 'Folia Editorial Lyrics Test' }],
+      [{ startMs: 1000, endMs: 4000, text: 'Clean Canvas Lyrics Test' }],
       {
         viewportWidth: 360,
         viewportHeight: 720,
         fontSize: 'standard',
         showTranslation: false,
-        renderMode: 'folia',
+        renderMode: 'karaoke',
       },
       (text) => text.length * 14,
     );
@@ -211,22 +207,12 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
       textBaseline: 'top',
       textAlign: 'left',
       fillStyle: '',
-      shadowBlur: 0,
-      shadowColor: '',
-      strokeStyle: '',
-      lineWidth: 1,
       clearRect: vi.fn(),
       fillRect: vi.fn(),
       fillText: vi.fn(),
       save: vi.fn(),
       restore: vi.fn(),
       beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      quadraticCurveTo: vi.fn(),
-      closePath: vi.fn(),
-      fill: vi.fn(),
-      stroke: vi.fn(),
       rect: vi.fn(),
       clip: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
@@ -240,36 +226,29 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
       activeIndex: 0,
       nowMs: 1500,
       alphas: new Float32Array([1]),
-      renderMode: 'folia',
-      styleOptions: { highlightGlow: true, showBackgroundPill: true, contrast: 'high' },
+      renderMode: 'karaoke',
     });
     expect(mockCtx.fillText).toHaveBeenCalled();
 
     await pluginRuntime.unloadPlugin('test-folia-inline');
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(false);
-    expect(pluginRuntime.hasLyricStylePreset('folia')).toBe(false);
   });
 
-  it('loads real melune-folia plugin bundle when sibling repo is present and configures options live', async () => {
+  it('loads real melune-folia v2.1.0 plugin bundle when sibling repo is present and switches dual tabs cleanly', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(pluginDir)) return;
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
-    let curLyric = 'karaoke';
     let curStage = 'studio';
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.2',
+      getAppVersion: () => '2.6.4-beta.4',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: () => {},
-      getLyricStyle: () => curLyric,
-      setLyricStyle: (id) => {
-        curLyric = id;
-      },
       getLandscapeStage: () => curStage,
       setLandscapeStage: (id) => {
         curStage = id;
@@ -287,17 +266,18 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     });
     expect(ok).toBe(true);
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(true);
-    expect(pluginRuntime.hasLyricStylePreset('folia')).toBe(true);
+    expect(pluginRuntime.hasLyricStylePreset('folia')).toBe(false);
 
-    // Toggle Folia lyric & 0px gap inside plugin panel
-    await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleFoliaLyric');
-    expect(curLyric).toBe('folia');
+    // Switch to landscape tab using exact PluginPanelRenderer payload shape ({ id: blk.id, value: opt.id })
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', {
+      id: 'folia-ui-tab',
+      value: 'landscape',
+    });
     await pluginRuntime.dispatchPluginAction('melune-folia', 'setGap', { gap: 0 });
     expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.gap).toBe(0);
 
     await pluginRuntime.unloadPlugin('melune-folia');
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(false);
-    expect(pluginRuntime.hasLyricStylePreset('folia')).toBe(false);
   });
 
   it('loads real melune-local-music v2.0.0 with 3-tab library categorization & manual single-track matching', async () => {
@@ -529,10 +509,10 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     await pluginRuntime.dispatchPluginAction('melune-playlist-import', 'openCreatedPlaylist');
     expect(openedPlaylists).toEqual(['list_888']);
 
-    // Check trilingual i18n keys for Folia lyrics
-    expect(zhCN['settings.lyricModeFolia'].length).toBeGreaterThan(0);
-    expect(zhTW['settings.lyricModeFolia'].length).toBeGreaterThan(0);
-    expect(enUS['settings.lyricModeFolia'].length).toBeGreaterThan(0);
+    // Check trilingual i18n keys for clean lyric modes
+    expect(zhCN['settings.lyricModeKaraoke'].length).toBeGreaterThan(0);
+    expect(zhTW['settings.lyricModeKaraoke'].length).toBeGreaterThan(0);
+    expect(enUS['settings.lyricModeKaraoke'].length).toBeGreaterThan(0);
 
     searchSpy.mockRestore();
   });

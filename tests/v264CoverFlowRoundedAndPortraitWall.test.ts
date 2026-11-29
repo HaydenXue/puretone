@@ -81,34 +81,27 @@ describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
     expect(cfVue).not.toContain(':global(.dark)');
   });
 
-  it('gives Folia lyrics strong display size contrast, editorial pill card & paused redraw sync', () => {
-    const foliaMetrics = resolveCanvasLyricMetrics({
-      fontSize: 'standard',
-      viewportHeight: 820,
-      renderMode: 'folia',
-    });
+  it('renders clean active/adjacent lyric contrast & paused redraw sync', () => {
     const karaokeMetrics = resolveCanvasLyricMetrics({
       fontSize: 'standard',
       viewportHeight: 820,
       renderMode: 'karaoke',
     });
-    expect(foliaMetrics.mainFontSize).toBeGreaterThan(karaokeMetrics.mainFontSize * 1.18);
-    expect(foliaMetrics.dimFontSize).toBeLessThan(foliaMetrics.mainFontSize * 0.8);
-    expect(getTargetLineAlpha(2, 1, false, 'folia', 'soft')).toBeLessThan(
-      getTargetLineAlpha(2, 1, false, 'karaoke', 'soft'),
-    );
+    expect(karaokeMetrics.mainFontSize).toBeGreaterThan(22);
+    expect(getTargetLineAlpha(0, 0, false)).toBe(1);
+    expect(getTargetLineAlpha(2, 0, false)).toBeLessThan(getTargetLineAlpha(1, 0, false));
 
     const doc = layoutLyricLines(
       [
         { startMs: 0, endMs: 2000, text: 'First Unfocused Line' },
-        { startMs: 2000, endMs: 5000, text: 'Focused Editorial Folia Line' },
+        { startMs: 2000, endMs: 5000, text: 'Focused Active Line' },
       ],
       {
         viewportWidth: 360,
         viewportHeight: 720,
         fontSize: 'standard',
         showTranslation: false,
-        renderMode: 'folia',
+        renderMode: 'line',
       },
       (t) => t.length * 14,
     );
@@ -118,22 +111,12 @@ describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
       textBaseline: 'top',
       textAlign: 'left',
       fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 1,
-      shadowBlur: 0,
-      shadowColor: '',
       clearRect: vi.fn(),
       fillRect: vi.fn(),
-      fillText: vi.fn(),
+      fillText: vi.fn(() => fillCalls.push(String(mockCtx.fillStyle))),
       save: vi.fn(),
       restore: vi.fn(),
       beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      quadraticCurveTo: vi.fn(),
-      closePath: vi.fn(),
-      fill: vi.fn(() => fillCalls.push(String(mockCtx.fillStyle))),
-      stroke: vi.fn(),
       rect: vi.fn(),
       clip: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
@@ -146,13 +129,10 @@ describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
       scrollY: 0,
       activeIndex: 1,
       nowMs: 2500,
-      alphas: new Float32Array([0.32, 1]),
-      renderMode: 'folia',
-      styleOptions: { variant: 'editorial', showBackgroundPill: true },
+      alphas: new Float32Array([0.48, 1]),
+      renderMode: 'line',
     });
-    // Editorial Folia variant renders backdrop capsule + left vertical indicator pill
-    expect(fillCalls.some((c) => c.includes('0.10'))).toBe(true);
-    expect(fillCalls.some((c) => c.includes('0.72'))).toBe(true);
+    expect(fillCalls.some((c) => c.includes('1.000'))).toBe(true);
 
     const krcVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/KrcLyricsView.vue'), 'utf8');
     expect(krcVue).toContain('snapToActive || !player.isPlaying');

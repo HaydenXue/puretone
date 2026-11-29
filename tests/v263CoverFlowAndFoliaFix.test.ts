@@ -107,12 +107,8 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(enUS['settings.landscapeDefaultMode']).toBe('Default Landscape Stage');
   });
 
-  it('strengthens Folia high-contrast & glow reactivity and adds switch busy locks', () => {
+  it('verifies mosaic reactivity, switch busy locks & wrapped chip rail', () => {
     const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
-
-    expect(getTargetLineAlpha(2, 1, false, 'folia', 'high')).toBeLessThan(
-      getTargetLineAlpha(2, 1, false, 'folia', 'soft'),
-    );
 
     const mosaicVue = read('src/components/FoliaCanvasMosaicStage.vue');
     expect(mosaicVue).toContain("props.stageOptions?.contrast === 'high'");
@@ -120,50 +116,39 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(mosaicVue).toContain('props.stageOptions?.autoRecenter');
     expect(mosaicVue).toContain('layout.gap >= 6 ? 8 : 4');
 
-    const krcVue = read('src/components/KrcLyricsView.vue');
-    expect(krcVue).toContain('effectiveStyleOptions.value?.fontScale');
-    expect(krcVue).toContain('effectiveStyleOptions.value?.contrast');
-    expect(krcVue).toContain('effectiveStyleOptions.value?.highlightGlow');
-    expect(krcVue).toContain('effectiveStyleOptions.value?.showBackgroundPill');
-
     const rendererVue = read('src/components/PluginPanelRenderer.vue');
     expect(rendererVue).toContain(':disabled="Boolean(actingKey)"');
-    expect(rendererVue).toContain('padding-right: 12px');
+    expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.6.4-beta.3');
-    expect(FALLBACK_APP_VERSION).toBe('2.6.4-beta.3');
+    expect(pkg.version).toBe('2.6.4-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.6.4-beta.4');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 32');
-    expect(gradle).toContain('versionName "2.6.4-beta.3"');
+    expect(gradle).toContain('versionCode 33');
+    expect(gradle).toContain('versionName "2.6.4-beta.4"');
   });
 
-  it('verifies melune-folia v2.0.0 3-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
+  it('verifies melune-folia v2.1.0 2-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.0.0');
+    expect(manifest.version).toBe('2.1.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
-    let lyricStyle = 'karaoke';
     let landscapeStage = 'studio';
     const previewedStages: string[] = [];
     const toasts: string[] = [];
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.4-beta.2',
+      getAppVersion: () => '2.6.4-beta.4',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: (msg) => toasts.push(msg),
-      getLyricStyle: () => lyricStyle,
-      setLyricStyle: (id) => {
-        lyricStyle = id;
-      },
       getLandscapeStage: () => landscapeStage,
       setLandscapeStage: (id) => {
         landscapeStage = id;
@@ -185,12 +170,16 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     });
     expect(ok).toBe(true);
 
-    // Tab 1 (lyrics default) -> switch to Tab 3 (landscape) to verify mosaic actions
-    const lyricsView = await pluginRuntime.renderPluginPanel('melune-folia');
-    const topSeg = lyricsView?.sections?.[0]?.blocks?.[0];
+    // Tab 1 (portrait default) -> switch to Tab 2 (landscape) using { id: 'folia-ui-tab', value: 'landscape' }
+    const portraitView = await pluginRuntime.renderPluginPanel('melune-folia');
+    const topSeg = portraitView?.sections?.[0]?.blocks?.[0];
     expect(topSeg?.type).toBe('segmented');
+    expect(topSeg?.type === 'segmented' ? topSeg.value : '').toBe('portrait');
 
-    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', { id: 'landscape' });
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', {
+      id: 'folia-ui-tab',
+      value: 'landscape',
+    });
     const view = await pluginRuntime.renderPluginPanel('melune-folia');
     const allBlocks = (view?.sections || []).flatMap((s) => s.blocks);
     const hero = allBlocks.find((b) => b.type === 'hero-banner');
@@ -204,14 +193,10 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
 
     await pluginRuntime.dispatchPluginAction('melune-folia', 'setGap', { gap: 6 });
     expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.gap).toBe(6);
-    await pluginRuntime.dispatchPluginAction('melune-folia', 'setContrast', { contrast: 'high' });
-    expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.contrast).toBe('high');
-    expect(pluginRuntime.getRegisteredLyricStyles()[0]?.options?.showBackgroundPill).toBe(true);
-    await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleHighlightGlow', {});
-    expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.highlightGlow).toBe(false);
-    expect(pluginRuntime.getRegisteredLyricStyles()[0]?.options?.highlightGlow).toBe(false);
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleRimGlow', {});
+    expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.rimGlow).toBe(false);
     await pluginRuntime.dispatchPluginAction('melune-folia', 'previewLandscapeMosaic', {});
     expect(previewedStages).toEqual(['mosaic']);
-    expect(toasts.length).toBeGreaterThanOrEqual(3);
+    expect(toasts.length).toBeGreaterThanOrEqual(2);
   });
 });

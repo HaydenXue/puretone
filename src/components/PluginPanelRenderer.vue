@@ -306,7 +306,7 @@ onUnmounted(() => {
               <div v-if="blk.title" class="text-[11.5px] font-semibold text-[var(--text-secondary)] px-0.5">
                 {{ blk.title }}
               </div>
-              <div class="pr-chip-rail no-scrollbar">
+              <div class="pr-chip-rail">
                 <button
                   v-for="chip in blk.items"
                   :key="chip.id"
@@ -1093,16 +1093,15 @@ onUnmounted(() => {
 
 .pr-chip-rail {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  overflow-x: auto;
-  padding-right: 12px;
   padding-bottom: 2px;
 }
 
 .pr-filter-chip {
   flex-shrink: 0;
   margin-right: 6px;
+  margin-bottom: 6px;
   padding: 6px 12px;
   border-radius: 999px;
   border: 0;

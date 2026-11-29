@@ -208,8 +208,10 @@ export const usePluginsStore = defineStore('plugins', () => {
       scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
       getLyricStyle: () => settingsStore.lyricRenderMode,
       setLyricStyle: (styleId: string) => {
-        if (styleId === 'karaoke' || styleId === 'line' || styleId === 'folia') {
+        if (styleId === 'karaoke' || styleId === 'line') {
           settingsStore.lyricRenderMode = styleId;
+        } else {
+          settingsStore.lyricRenderMode = 'karaoke';
         }
       },
       getLandscapeStage: () => settingsStore.landscapeDefaultMode,

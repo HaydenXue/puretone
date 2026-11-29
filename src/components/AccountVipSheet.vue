@@ -143,29 +143,15 @@ const accentOptions = computed<Array<{ id: AccentThemeMode; label: string }>>(()
   { id: 'apple-red', label: t('settings.ac.red') },
 ]);
 
-const lyricRenderModeOptions = computed<Array<{ id: LyricRenderMode; label: string }>>(() => {
-  const base: Array<{ id: LyricRenderMode; label: string }> = [
-    { id: 'karaoke', label: t('settings.lyricModeKaraoke') },
-    { id: 'line', label: t('settings.lyricModeLine') },
-  ];
-  for (const style of plugins.registeredLyricStyles) {
-    if (style.id === 'folia' && !base.some((o) => o.id === 'folia')) {
-      base.push({ id: 'folia', label: style.label || 'Folia 排版' });
-    }
-  }
-  return base;
-});
+const lyricRenderModeOptions = computed<Array<{ id: LyricRenderMode; label: string }>>(() => [
+  { id: 'karaoke', label: t('settings.lyricModeKaraoke') },
+  { id: 'line', label: t('settings.lyricModeLine') },
+]);
 
 const effectiveLyricRenderMode = computed<LyricRenderMode>({
-  get: () => {
-    const allowed = lyricRenderModeOptions.value;
-    if (allowed.some((item) => item.id === settings.lyricRenderMode)) {
-      return settings.lyricRenderMode;
-    }
-    return 'karaoke';
-  },
+  get: () => (settings.lyricRenderMode === 'line' ? 'line' : 'karaoke'),
   set: (val) => {
-    settings.lyricRenderMode = val;
+    settings.lyricRenderMode = val === 'line' ? 'line' : 'karaoke';
   },
 });
 

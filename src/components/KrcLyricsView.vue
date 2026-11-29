@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePlayerStore } from '@/stores/player';
-import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore, type LyricRenderMode } from '@/stores/settings';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -34,22 +33,12 @@ const emit = defineEmits<{
 }>();
 
 const player = usePlayerStore();
-const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const { t } = useI18n();
 
-const activePluginStyle = computed(() =>
-  plugins.registeredLyricStyles.find((item) => item.id === settings.lyricRenderMode) || null,
+const effectiveRenderMode = computed<LyricRenderMode>(() =>
+  settings.lyricRenderMode === 'line' ? 'line' : 'karaoke',
 );
-
-const effectiveRenderMode = computed<LyricRenderMode>(() => {
-  if (settings.lyricRenderMode === 'folia' && !activePluginStyle.value) {
-    return 'karaoke';
-  }
-  return settings.lyricRenderMode;
-});
-
-const effectiveStyleOptions = computed(() => activePluginStyle.value?.options);
 
 const currentTrackOffsetKey = computed(() => {
   const s = player.currentSong;
@@ -74,8 +63,6 @@ let docLayout: CanvasLyricDocumentLayout | null = null;
 let lineAlphas = new Float32Array(0);
 
 let activeIndex = -1;
-let prevActiveIndex = -1;
-let lastLineChangedAt = 0;
 let displayTimeMs = -1;
 let userScrolling = false;
 let isTouching = false;
@@ -164,7 +151,6 @@ function rebuildLayout(snapToActive = false) {
       compact: props.compact,
       centered: props.centered,
       renderMode: effectiveRenderMode.value,
-      styleOptions: effectiveStyleOptions.value,
     },
     measureTextWidth,
   );
@@ -179,8 +165,6 @@ function rebuildLayout(snapToActive = false) {
       userScrolling,
       0.016,
       true,
-      effectiveRenderMode.value,
-      effectiveStyleOptions.value?.contrast === 'high' ? 'high' : 'soft',
     );
   }
 
@@ -227,7 +211,6 @@ function syncCanvasResolution(forceSnap = false) {
 
 function drawNow() {
   if (!ctx2d || !docLayout || viewportW < 20 || viewportH < 20) return;
-  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
   ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
   renderLyricCanvas({
     ctx: ctx2d,
@@ -236,14 +219,10 @@ function drawNow() {
     viewportHeight: viewportH,
     scrollY,
     activeIndex,
-    prevActiveIndex,
-    lineTransitionElapsedMs: lastLineChangedAt > 0 ? Math.max(0, nowPerf - lastLineChangedAt) : 999,
-    animTimeMs: nowPerf,
     userScrolling,
     nowMs: Math.max(0, displayTimeMs),
     alphas: lineAlphas,
     renderMode: effectiveRenderMode.value,
-    styleOptions: effectiveStyleOptions.value,
     edgeMaskGradient,
   });
 }
@@ -276,8 +255,6 @@ function syncClock(forceSnap = false): boolean {
   displayTimeMs = forceSnap ? rawMs : advanceMonotonicLyricTime(displayTimeMs, rawMs, player.isPlaying);
   const nextIdx = findActiveLyricIndex(player.lyrics.lines, displayTimeMs, 90);
   if (nextIdx !== activeIndex) {
-    prevActiveIndex = activeIndex;
-    lastLineChangedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     activeIndex = nextIdx;
     alphasConverging = true;
     scrollToActive(!forceSnap);
@@ -326,22 +303,10 @@ function stepPhysics(dtSec: number) {
       userScrolling,
       dt,
       false,
-      effectiveRenderMode.value,
-      effectiveStyleOptions.value?.contrast === 'high' ? 'high' : 'soft',
     );
   } else {
     alphasConverging = false;
   }
-}
-
-function isFoliaKineticActive(): boolean {
-  return effectiveRenderMode.value === 'folia' && !userScrolling && effectiveStyleOptions.value?.variant !== 'editorial';
-}
-
-function isFoliaTransitioning(): boolean {
-  if (!isFoliaKineticActive() || lastLineChangedAt <= 0) return false;
-  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return nowPerf - lastLineChangedAt < 460;
 }
 
 function needsRaf(): boolean {
@@ -349,12 +314,9 @@ function needsRaf(): boolean {
   const activeLineHasWords =
     activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
   const mode = effectiveRenderMode.value;
-  const needsLiveKaraoke =
-    player.isPlaying && (mode === 'karaoke' || mode === 'folia') && activeLineHasWords;
+  const needsLiveKaraoke = player.isPlaying && mode === 'karaoke' && activeLineHasWords;
   return (
     needsLiveKaraoke ||
-    (player.isPlaying && isFoliaKineticActive()) ||
-    isFoliaTransitioning() ||
     player.isPlaying ||
     springActive ||
     Math.abs(inertiaVelocity) > 12 ||
@@ -386,11 +348,9 @@ function tick(now: number) {
   stepPhysics(dtSec);
   const activeHasWords = activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
   const curMode = effectiveRenderMode.value;
-  const needsLiveKaraoke = player.isPlaying && (curMode === 'karaoke' || curMode === 'folia') && activeHasWords;
+  const needsLiveKaraoke = player.isPlaying && curMode === 'karaoke' && activeHasWords;
   if (
     needsLiveKaraoke ||
-    (player.isPlaying && isFoliaKineticActive()) ||
-    isFoliaTransitioning() ||
     lineChanged ||
     wasMoving ||
     springActive ||
@@ -538,25 +498,6 @@ function handlePointTap(clientY: number) {
   const rect = canvas.getBoundingClientRect();
   const localY = clientY - rect.top;
 
-  // In Folia single-sentence kinetic stage mode, tapping bottom preview jumps cleanly to next line; center taps toggle HUD
-  if (isFoliaKineticActive()) {
-    const nextLine = activeIndex >= 0 ? player.lyrics.lines[activeIndex + 1] : null;
-    if (localY >= rect.height - 62 && nextLine) {
-      echoSystem.haptic('selection');
-      prevActiveIndex = activeIndex;
-      lastLineChangedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      activeIndex += 1;
-      displayTimeMs = nextLine.startMs;
-      void player.seek(Math.max(0, nextLine.startMs - lyricOffsetMs.value));
-      emit('lineSeek');
-      drawNow();
-      ensureRafRunning();
-    } else {
-      emit('tapBlank');
-    }
-    return;
-  }
-
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
   if (!hit) {
     emit('tapBlank');
@@ -648,11 +589,6 @@ watch(
     settings.lyricFontSize,
     settings.showTranslation,
     effectiveRenderMode.value,
-    effectiveStyleOptions.value?.variant,
-    effectiveStyleOptions.value?.fontScale,
-    effectiveStyleOptions.value?.contrast,
-    effectiveStyleOptions.value?.highlightGlow,
-    effectiveStyleOptions.value?.showBackgroundPill,
     props.compact,
     props.centered,
   ],

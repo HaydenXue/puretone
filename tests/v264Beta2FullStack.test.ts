@@ -15,7 +15,6 @@ import { computeUtf8Sha256Hex, validatePluginManifest } from '@/services/plugins
 import {
   layoutLyricLines,
   renderLyricCanvas,
-  resolveFoliaKineticComposition,
 } from '@/utils/lyricCanvasEngine';
 import { zhCN, zhTW, enUS } from '@/i18n/messages';
 
@@ -81,7 +80,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(wall).toContain('ctx.arc(cell.x + s * 0.5');
   });
 
-  it('renders distinct Kinetic Folia classic & poster single-sentence stages synchronized across portrait/landscape', () => {
+  it('renders clean karaoke lyrics synchronized across portrait/landscape viewports', () => {
     const doc = layoutLyricLines(
       [
         {
@@ -109,17 +108,10 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
         viewportHeight: 680,
         fontSize: 'standard',
         showTranslation: true,
-        renderMode: 'folia',
+        renderMode: 'karaoke',
       },
       (txt: string) => txt.length * 14,
     );
-
-    const classicCompA = resolveFoliaKineticComposition(doc.lines[0].startMs);
-    const classicCompB = resolveFoliaKineticComposition(doc.lines[1].startMs);
-    const classicCompC = resolveFoliaKineticComposition(173);
-    expect(['left', 'center', 'right']).toContain(classicCompA.align);
-    expect(['left', 'center', 'right']).toContain(classicCompB.align);
-    expect(classicCompC.align).toBe('center');
 
     const drawnTexts: string[] = [];
     const mockCtx = {
@@ -127,21 +119,12 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
       textBaseline: 'top',
       textAlign: 'left',
       fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 1,
-      shadowBlur: 0,
-      shadowColor: '',
-      globalAlpha: 1,
       clearRect: vi.fn(),
       fillRect: vi.fn(),
       fillText: vi.fn((text: string) => drawnTexts.push(text)),
       measureText: vi.fn((text: string) => ({ width: text.length * 14 })),
-      createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
       save: vi.fn(),
       restore: vi.fn(),
-      translate: vi.fn(),
-      rotate: vi.fn(),
-      scale: vi.fn(),
       beginPath: vi.fn(),
       rect: vi.fn(),
       clip: vi.fn(),
@@ -154,40 +137,31 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
       viewportHeight: 680,
       scrollY: 0,
       activeIndex: 0,
-      prevActiveIndex: -1,
-      lineTransitionElapsedMs: 999,
       nowMs: 2000,
-      animTimeMs: 2000,
-      alphas: new Float32Array([1, 0.3]),
-      renderMode: 'folia',
-      styleOptions: { variant: 'classic', fontScale: 1.0, highlightGlow: true, contrast: 'soft' },
+      alphas: new Float32Array([1, 0.48]),
+      renderMode: 'karaoke',
     });
 
     expect(drawnTexts.some((s) => s.includes('Moonlight'))).toBe(true);
     expect(drawnTexts.some((s) => s.includes('Second line preview'))).toBe(true);
   });
 
-  it('loads melune-folia v2.0.0 with 3 clean tabs (lyrics | portrait | landscape) and switches lyric variants live', async () => {
+  it('loads melune-folia v2.1.0 with 2 cover-wall tabs (portrait | landscape) and switches cleanly via payload.value', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.0.0');
+    expect(manifest.version).toBe('2.1.0');
 
-    let activeLyricStyle = 'karaoke';
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.4-beta.2',
+      getAppVersion: () => '2.6.4-beta.4',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: () => {},
-      getLyricStyle: () => activeLyricStyle,
-      setLyricStyle: (id) => {
-        activeLyricStyle = id;
-      },
     });
 
     await pluginRuntime.loadPlugin({
@@ -200,22 +174,30 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
       grantedPermissions: manifest.permissions,
     });
 
-    const lyricsView = await pluginRuntime.renderPluginPanel('melune-folia');
-    const seg = lyricsView?.sections[0]?.blocks[0];
+    const portraitView = await pluginRuntime.renderPluginPanel('melune-folia');
+    const seg = portraitView?.sections[0]?.blocks[0];
     expect(seg?.type === 'segmented' ? seg.options.map((o) => o.label) : []).toEqual([
-      'Folia 歌词',
       '竖版视界',
       '横版矩阵',
     ]);
-
-    await pluginRuntime.dispatchPluginAction('melune-folia', 'setLyricVariant', { variant: 'poster' });
-    expect(activeLyricStyle).toBe('folia');
-    expect(pluginRuntime.getRegisteredLyricStyles()[0]?.options?.variant).toBe('poster');
-
-    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', { id: 'portrait' });
-    const portraitView = await pluginRuntime.renderPluginPanel('melune-folia');
     const portraitHero = portraitView?.sections[1]?.blocks[0];
     expect(portraitHero?.type === 'hero-banner' ? portraitHero.primaryAction?.action : '').toBe('openPortraitCoverWall');
+
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', {
+      id: 'folia-ui-tab',
+      value: 'landscape',
+    });
+    const landscapeView = await pluginRuntime.renderPluginPanel('melune-folia');
+    const landscapeHero = landscapeView?.sections[1]?.blocks[0];
+    expect(landscapeHero?.type === 'hero-banner' ? landscapeHero.primaryAction?.action : '').toBe('previewLandscapeMosaic');
+
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'switchUiTab', {
+      id: 'folia-ui-tab',
+      value: 'portrait',
+    });
+    const backToPortrait = await pluginRuntime.renderPluginPanel('melune-folia');
+    const backSeg = backToPortrait?.sections[0]?.blocks[0];
+    expect(backSeg?.type === 'segmented' ? backSeg.value : '').toBe('portrait');
   });
 
   it('migrates legacy transitionFadeMs, validates audio settings sanitizers & sleep comfort guard, and adds portrait playMode button', async () => {
