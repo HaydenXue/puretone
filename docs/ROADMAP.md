@@ -43,7 +43,16 @@
 
 ---
 
-### Milestone 3 — `v2.6.2`（下一期专攻 · iPadOS 旗舰 Pad / 折叠屏适配）
+### Milestone 3 — `v2.6.2`（已发布 · Folia 插件化单画布重构 · Folia 歌词 · 双插件旗舰升级）
+
+- **Folia 完全插件化解耦与单 `<canvas>` 120Hz 零黑洞重写**：将 Folia 从主程序彻底剥离为官方扩展 **[`melune-folia`](https://github.com/xhd2005/melune-plugins/tree/main/plugins/melune-folia)（「封面视界」）**，开放 `landscape.stage` 与 `lyric.style` 声明式沙箱权限；宿主新建单层 `<canvas>` 舞台引擎并移除阻塞性 `out-in` 过渡，彻底解决 Android WebView 实机黑洞、缺块、屏幕闪烁及右上角按钮切不动问题。
+- **Folia 高对比排版歌词预设**：支持由插件解锁「Folia 排版」视觉预设，兼容竖屏/沉浸台/封面矩阵共用并支持卸载自动回退。
+- **声明式 Liquid Glass UI 组件矩阵升级**：新增 `segmented`、`hero-banner`、`filter-chips`、`search-bar`、`media-grid`、`stepper` 及带勾选/行尾直达动作的 `track-list`。
+- **「本地识曲 `v2.0.0`」与「歌单导入 `v2.0.0`」全面重塑**：前者升级「曲库（歌曲 / 歌手头像墙 / 专辑封面墙 / 目录）｜识曲（自动 + 单曲手动搜歌纠错）｜设置」三段式体验；后者打造三步极简导入向导与导入前千首曲目核对替换工作台，支持一键跳转新歌单。
+
+---
+
+### Milestone 4 — `v2.6.3`（下一期专攻 · iPadOS 旗舰 Pad / 折叠屏适配）
 
 - **`sw600dp` 智能方向与多窗口分流**：手机端保持默认竖屏锁定 + 按需横屏沉浸台；平板 / 折叠屏展开态自动启用 `SCREEN_ORIENTATION_FULL_USER` 全向自由旋转并完整支持 Android 分屏 / 自由窗口（`resizeableActivity="true"`）。
 - **iPadOS 液态玻璃侧边导航栏**：大屏下自动由底部胶囊切换为左置悬浮液态玻璃侧边栏（含自建歌单快捷直达与当前账号卡），主内容区启用自适应多列网格（4–6 列）。

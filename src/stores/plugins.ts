@@ -5,6 +5,7 @@ import { compareSemver, FALLBACK_APP_VERSION } from '@/services/update/updateSer
 import { useAccountsStore } from './accounts';
 import { usePlayerStore } from './player';
 import { usePlaylistsStore } from './playlists';
+import { useSettingsStore } from './settings';
 import { useUiStore } from './ui';
 import {
   buildMelunePluginShareLink,
@@ -88,6 +89,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     const accounts = useAccountsStore();
     const player = usePlayerStore();
     const playlistsStore = usePlaylistsStore();
+    const settingsStore = useSettingsStore();
     const ui = useUiStore();
 
     const toPluginPlaylist = (p: {
@@ -204,6 +206,27 @@ export const usePluginsStore = defineStore('plugins', () => {
       checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
       requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
       scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
+      getLyricStyle: () => settingsStore.lyricRenderMode,
+      setLyricStyle: (styleId: string) => {
+        if (styleId === 'karaoke' || styleId === 'line' || styleId === 'folia') {
+          settingsStore.lyricRenderMode = styleId;
+        }
+      },
+      getLandscapeStage: () => settingsStore.landscapeDefaultMode,
+      setLandscapeStage: (stageId: string) => {
+        if (stageId === 'studio' || stageId === 'mosaic' || stageId === 'coverflow') {
+          settingsStore.landscapeDefaultMode = stageId;
+        }
+      },
+      openPlaylist: (playlistId: string) => {
+        const cleanId = String(playlistId || '').trim();
+        if (!cleanId) return;
+        detailPluginId.value = '';
+        ui.accountSheetOpen = false;
+        if (typeof window !== 'undefined') {
+          window.location.hash = `#/playlist/${encodeURIComponent(cleanId)}`;
+        }
+      },
     });
   }
 
@@ -227,6 +250,26 @@ export const usePluginsStore = defineStore('plugins', () => {
     void runtimeTick.value;
     return pluginRuntime.hasAudioResolvers();
   });
+
+  const registeredLandscapeStages = computed(() => {
+    void runtimeTick.value;
+    return pluginRuntime.getRegisteredLandscapeStages();
+  });
+
+  const registeredLyricStyles = computed(() => {
+    void runtimeTick.value;
+    return pluginRuntime.getRegisteredLyricStyles();
+  });
+
+  function hasLandscapeStagePreset(id?: string): boolean {
+    void runtimeTick.value;
+    return pluginRuntime.hasLandscapeStagePreset(id);
+  }
+
+  function hasLyricStylePreset(id?: string): boolean {
+    void runtimeTick.value;
+    return pluginRuntime.hasLyricStylePreset(id);
+  }
 
   const hasDefaultRegistry = computed(() => registries.value.some((r) => isDefaultRegistryEntry(r)));
 
@@ -817,6 +860,10 @@ export const usePluginsStore = defineStore('plugins', () => {
     hasDefaultRegistry,
     enabledCount,
     hasAudioResolverPlugin,
+    registeredLandscapeStages,
+    registeredLyricStyles,
+    hasLandscapeStagePreset,
+    hasLyricStylePreset,
     availableUpdatesCount,
     hydrate,
     persistAll,

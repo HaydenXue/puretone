@@ -10,7 +10,7 @@ export type AppearanceMode = 'system' | 'light' | 'dark';
 export type AccentThemeMode = 'dynamic' | 'apple-red';
 export type AppLocale = 'system' | 'zh-CN' | 'zh-TW' | 'en';
 export type LyricFontSize = 'standard' | 'large' | 'xlarge';
-export type LyricRenderMode = 'karaoke' | 'line';
+export type LyricRenderMode = 'karaoke' | 'line' | 'folia';
 export type TrackTransitionFadeMs = 0 | 1500 | 3000 | 5000;
 export type UpdateMirrorMode = 'auto' | 'direct';
 export type UpdateChannel = 'stable' | 'beta';
@@ -109,7 +109,8 @@ function sanitizeLandscapeMode(raw: unknown): LandscapeStageMode {
 }
 
 function sanitizeLyricRenderMode(raw: unknown): LyricRenderMode {
-  return raw === 'line' ? 'line' : 'karaoke';
+  if (raw === 'line' || raw === 'folia') return raw;
+  return 'karaoke';
 }
 
 export function sanitizeAudioCacheLimitMb(raw: unknown): AudioCacheLimitMb {

@@ -144,10 +144,31 @@ const accentOptions = computed<Array<{ id: AccentThemeMode; label: string }>>(()
   { id: 'apple-red', label: t('settings.ac.red') },
 ]);
 
-const lyricRenderModeOptions = computed<Array<{ id: LyricRenderMode; label: string }>>(() => [
-  { id: 'karaoke', label: t('settings.lyricModeKaraoke') },
-  { id: 'line', label: t('settings.lyricModeLine') },
-]);
+const lyricRenderModeOptions = computed<Array<{ id: LyricRenderMode; label: string }>>(() => {
+  const base: Array<{ id: LyricRenderMode; label: string }> = [
+    { id: 'karaoke', label: t('settings.lyricModeKaraoke') },
+    { id: 'line', label: t('settings.lyricModeLine') },
+  ];
+  for (const style of plugins.registeredLyricStyles) {
+    if (style.id === 'folia' && !base.some((o) => o.id === 'folia')) {
+      base.push({ id: 'folia', label: style.label || 'Folia 排版' });
+    }
+  }
+  return base;
+});
+
+const effectiveLyricRenderMode = computed<LyricRenderMode>({
+  get: () => {
+    const allowed = lyricRenderModeOptions.value;
+    if (allowed.some((item) => item.id === settings.lyricRenderMode)) {
+      return settings.lyricRenderMode;
+    }
+    return 'karaoke';
+  },
+  set: (val) => {
+    settings.lyricRenderMode = val;
+  },
+});
 
 const dragSheet = useDraggableSheet({
   detents: [0.60, 0.92],
@@ -857,7 +878,7 @@ async function openAuthorProfile() {
                       <Icon :icon="iconSparkles" class="w-4 h-4 am-accent-text shrink-0" />
                       <span class="truncate">{{ t('settings.lyricRenderMode') }}</span>
                     </div>
-                    <SegmentedControl v-model="settings.lyricRenderMode" :options="lyricRenderModeOptions" />
+                    <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
                   </div>
 
                   <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">

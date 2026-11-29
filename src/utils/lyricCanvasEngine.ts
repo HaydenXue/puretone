@@ -1,4 +1,5 @@
 import type { LyricLine } from '@/types/music';
+import type { MeluneLyricStyleOptions } from '@/services/plugins/types';
 import type { LyricFontSize, LyricRenderMode } from '@/stores/settings';
 
 export interface CanvasLyricToken {
@@ -60,8 +61,12 @@ export function resolveCanvasLyricMetrics(options: {
   compact?: boolean;
   centered?: boolean;
   viewportHeight: number;
+  renderMode?: LyricRenderMode;
+  styleOptions?: MeluneLyricStyleOptions;
 }): CanvasLyricMetrics {
   const vh = Math.max(240, options.viewportHeight || 640);
+  const isFolia = options.renderMode === 'folia';
+  const foliaScale = isFolia ? Math.max(0.92, Math.min(1.24, 1.08 * (options.styleOptions?.fontScale || 1))) : 1;
   let mainFontSize = 25;
   let transFontSize = 14.5;
 
@@ -77,20 +82,31 @@ export function resolveCanvasLyricMetrics(options: {
     transFontSize = options.fontSize === 'xlarge' ? 17 : options.fontSize === 'large' ? 15.5 : 14;
   }
 
-  const mainLineHeight = Math.round(mainFontSize * 1.32);
+  mainFontSize = Math.round(mainFontSize * foliaScale);
+  const mainLineHeight = Math.round(mainFontSize * (isFolia ? 1.36 : 1.32));
   const transLineHeight = Math.round(transFontSize * 1.42);
-  const lineGap = options.compact ? 20 : 28;
-  const padX = options.compact ? 18 : options.centered ? 32 : 26;
-  const anchorRatio = options.centered ? 0.42 : options.compact ? 0.38 : 0.32;
+  const lineGap = isFolia ? (options.compact ? 24 : 34) : options.compact ? 20 : 28;
+  const padX = isFolia ? (options.compact ? 20 : options.centered ? 34 : 28) : options.compact ? 18 : options.centered ? 32 : 26;
+  const anchorRatio = isFolia
+    ? options.centered
+      ? 0.40
+      : options.compact
+        ? 0.36
+        : 0.34
+    : options.centered
+      ? 0.42
+      : options.compact
+        ? 0.38
+        : 0.32;
 
   return {
     mainFontSize,
     mainLineHeight,
-    mainFont: `700 ${mainFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    mainFont: `${isFolia ? 800 : 700} ${mainFontSize}px ${SYSTEM_FONT_FAMILY}`,
     transFontSize,
     transLineHeight,
     transFont: `500 ${transFontSize}px ${SYSTEM_FONT_FAMILY}`,
-    transGap: 6,
+    transGap: isFolia ? 8 : 6,
     lineGap,
     padX,
     topPadding: Math.round(vh * anchorRatio),
@@ -210,6 +226,8 @@ export function layoutLyricLines(
     showTranslation: boolean;
     compact?: boolean;
     centered?: boolean;
+    renderMode?: LyricRenderMode;
+    styleOptions?: MeluneLyricStyleOptions;
   },
   measure: TextWidthMeasurer,
 ): CanvasLyricDocumentLayout {
@@ -304,10 +322,21 @@ export function computeRowKaraokeSweepWidth(row: CanvasWrappedRow, nowMs: number
   return Math.max(0, Math.min(row.width, litEnd - row.x));
 }
 
-export function getTargetLineAlpha(index: number, activeIndex: number, userScrolling: boolean): number {
+export function getTargetLineAlpha(
+  index: number,
+  activeIndex: number,
+  userScrolling: boolean,
+  renderMode: LyricRenderMode = 'karaoke',
+  contrast: 'soft' | 'high' = 'soft',
+): number {
   if (index === activeIndex) return 1;
   if (userScrolling) return 0.72;
   const diff = Math.abs(index - activeIndex);
+  if (renderMode === 'folia') {
+    if (diff === 1) return contrast === 'high' ? 0.34 : 0.44;
+    if (diff === 2) return contrast === 'high' ? 0.16 : 0.22;
+    return contrast === 'high' ? 0.08 : 0.12;
+  }
   if (diff === 1) return 0.48;
   if (diff === 2) return 0.28;
   return 0.16;
@@ -323,11 +352,13 @@ export function stepLineAlphas(
   userScrolling: boolean,
   dtSec: number,
   snap = false,
+  renderMode: LyricRenderMode = 'karaoke',
+  contrast: 'soft' | 'high' = 'soft',
 ): boolean {
   const blend = snap ? 1 : 1 - Math.exp(-10.5 * Math.max(0.001, Math.min(0.05, dtSec)));
   let moving = false;
   for (let i = 0; i < alphas.length; i += 1) {
-    const target = getTargetLineAlpha(i, activeIndex, userScrolling);
+    const target = getTargetLineAlpha(i, activeIndex, userScrolling, renderMode, contrast);
     const cur = alphas[i];
     const diff = target - cur;
     if (snap || Math.abs(diff) < 0.004) {
@@ -381,21 +412,46 @@ export interface CanvasRenderParams {
   nowMs: number;
   alphas: Float32Array;
   renderMode: LyricRenderMode;
+  styleOptions?: MeluneLyricStyleOptions;
   edgeMaskGradient?: CanvasGradient | null;
+}
+
+function traceCanvasRoundBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
 }
 
 /**
  * Single-pass hardware 2D Canvas lyric renderer:
  * - Zero DOM mutations per frame, zero CSS scale glyph re-rasterization, zero Skia layer thrash.
- * - True left-to-right horizontal clip sweep for KRC word-by-word karaoke.
+ * - True left-to-right horizontal clip sweep for KRC word-by-word karaoke & Folia editorial focus preset.
  * - Built-in soft vertical fade edges via single destination-in pass.
  */
 export function renderLyricCanvas(params: CanvasRenderParams): void {
-  const { ctx, doc, viewportWidth, viewportHeight, scrollY, activeIndex, nowMs, alphas, renderMode } = params;
+  const { ctx, doc, viewportWidth, viewportHeight, scrollY, activeIndex, nowMs, alphas, renderMode, styleOptions } = params;
   ctx.clearRect(0, 0, viewportWidth, viewportHeight);
   if (!doc.lines.length) return;
 
   const { metrics } = doc;
+  const isFolia = renderMode === 'folia';
+  const contrast = styleOptions?.contrast === 'high' ? 'high' : 'soft';
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
 
@@ -409,14 +465,32 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
 
     const screenY = line.y - scrollY;
     const isActive = i === activeIndex;
-    const baseAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false);
-    const useKaraoke = renderMode === 'karaoke' && isActive && line.hasWords;
+    const baseAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false, renderMode, contrast);
+    const useKaraoke = (renderMode === 'karaoke' || isFolia) && isActive && line.hasWords;
+
+    if (isFolia && isActive && styleOptions?.showBackgroundPill && line.mainRows.length > 0) {
+      let maxRowW = 0;
+      let minRowX = viewportWidth;
+      for (const row of line.mainRows) {
+        maxRowW = Math.max(maxRowW, row.x + row.width);
+        minRowX = Math.min(minRowX, row.x);
+      }
+      const boxW = Math.max(64, maxRowW - minRowX + 24);
+      const boxX = Math.max(6, minRowX - 12);
+      const boxY = screenY - 8;
+      const boxH = line.height + 16;
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      traceCanvasRoundBox(ctx, boxX, boxY, boxW, boxH, 14);
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.font = metrics.mainFont;
 
     if (useKaraoke) {
-      // Pass 1: Soft translucent base text for unsung syllables
-      const unsungAlpha = Math.max(0.28, baseAlpha * 0.36);
+      // Pass 1: Soft translucent base text for unsung syllables (higher floor in Folia mode for clean readability)
+      const unsungAlpha = isFolia ? Math.max(0.38, baseAlpha * 0.48) : Math.max(0.28, baseAlpha * 0.36);
       ctx.fillStyle = `rgba(255, 255, 255, ${unsungAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
@@ -424,6 +498,11 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
       }
 
       // Pass 2: Pure crisp #ffffff left-to-right clipped sweep per wrapped row
+      ctx.save();
+      if (isFolia && styleOptions?.highlightGlow !== false) {
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.28)';
+      }
       ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, baseAlpha).toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
@@ -440,12 +519,19 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
           ctx.restore();
         }
       }
+      ctx.restore();
     } else {
+      ctx.save();
+      if (isFolia && isActive && styleOptions?.highlightGlow !== false) {
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.28)';
+      }
       ctx.fillStyle = `rgba(255, 255, 255, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         ctx.fillText(row.text, row.x, screenY + row.y);
       }
+      ctx.restore();
     }
 
     if (line.transRows.length > 0) {

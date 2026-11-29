@@ -32,6 +32,8 @@ export interface PluginRuntimeDiagnostics {
   hasPanel: boolean;
   hasAudioResolver: boolean;
   hasLyricFilter: boolean;
+  hasLandscapeStage: boolean;
+  hasLyricStyle: boolean;
   hasLaunchHook: boolean;
   lastError: string;
   logs: PluginLogEntry[];
@@ -45,6 +47,8 @@ export type MelunePermission =
   | 'kugou.playlist'
   | 'audio.resolver'
   | 'lyric.filter'
+  | 'lyric.style'
+  | 'landscape.stage'
   | 'ui.panel'
   | 'lifecycle.launch'
   | 'player.control'
@@ -58,6 +62,8 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'kugou.playlist',
   'audio.resolver',
   'lyric.filter',
+  'lyric.style',
+  'landscape.stage',
   'ui.panel',
   'lifecycle.launch',
   'player.control',
@@ -160,9 +166,120 @@ export interface MeluneAudioResolverProvider {
 
 export type MeluneLyricFilter = (lyrics: ParsedLyrics, song: Song) => ParsedLyrics | Promise<ParsedLyrics>;
 
+export interface MeluneLandscapeStageOptions {
+  gap?: number;
+  showTileCaptions?: boolean;
+  rimGlow?: boolean;
+  autoRecenter?: boolean;
+  contrast?: 'soft' | 'high';
+}
+
+export interface MeluneLandscapeStagePreset {
+  id: string;
+  label: string;
+  shortLabel?: string;
+  engine: 'folia-canvas-mosaic';
+  opaque?: boolean;
+  options?: MeluneLandscapeStageOptions;
+}
+
+export interface MeluneLyricStyleOptions {
+  fontScale?: number;
+  highlightGlow?: boolean;
+  contrast?: 'soft' | 'high';
+  showBackgroundPill?: boolean;
+}
+
+export interface MeluneLyricStylePreset {
+  id: string;
+  label: string;
+  shortLabel?: string;
+  engine: 'folia-editorial';
+  options?: MeluneLyricStyleOptions;
+}
+
 // ---- Declarative Liquid Glass UI Schema (Zero untrusted raw HTML!) ----
 
 export type MelunePanelBlock =
+  | {
+      type: 'segmented';
+      id: string;
+      value: string;
+      action: string;
+      size?: 'sm' | 'md';
+      options: Array<{ id: string; label: string; badge?: string }>;
+    }
+  | {
+      type: 'hero-banner';
+      title: string;
+      subtitle?: string;
+      badge?: string;
+      tone?: 'accent' | 'indigo' | 'emerald' | 'rose';
+      stats?: Array<{ label: string; value: string }>;
+      primaryAction?: {
+        label: string;
+        action: string;
+        payload?: Record<string, unknown>;
+        disabled?: boolean;
+        loading?: boolean;
+        allowWhileBusy?: boolean;
+      };
+      secondaryAction?: {
+        label: string;
+        action: string;
+        payload?: Record<string, unknown>;
+        disabled?: boolean;
+        loading?: boolean;
+        allowWhileBusy?: boolean;
+      };
+    }
+  | {
+      type: 'filter-chips';
+      title?: string;
+      items: Array<{
+        id: string;
+        label: string;
+        count?: number | string;
+        active?: boolean;
+        action: string;
+        payload?: Record<string, unknown>;
+        allowWhileBusy?: boolean;
+      }>;
+    }
+  | {
+      type: 'search-bar';
+      id: string;
+      placeholder?: string;
+      value: string;
+      action: string;
+      submitLabel?: string;
+      clearAction?: string;
+    }
+  | {
+      type: 'media-grid';
+      title?: string;
+      columns?: 2 | 3;
+      circle?: boolean;
+      emptyText?: string;
+      items: Array<{
+        id: string;
+        title: string;
+        subtitle?: string;
+        badge?: string;
+        coverUrl?: string;
+        placeholderColor?: string;
+        action: string;
+        payload?: Record<string, unknown>;
+      }>;
+    }
+  | {
+      type: 'stepper';
+      activeIndex: number;
+      steps: Array<{
+        label: string;
+        status?: 'idle' | 'active' | 'done' | 'error';
+      }>;
+    }
   | {
       type: 'hero-stat';
       label: string;
@@ -272,10 +389,18 @@ export type MelunePanelBlock =
         album?: string;
         coverUrl?: string;
         badge?: string;
+        badgeTone?: 'muted' | 'success' | 'warning' | 'accent';
         durationText?: string;
         active?: boolean;
+        checked?: boolean;
         action: string;
         payload?: Record<string, unknown>;
+        secondaryAction?: {
+          label: string;
+          icon?: 'wand' | 'search' | 'refresh' | 'edit' | 'check';
+          action: string;
+          payload?: Record<string, unknown>;
+        };
       }>;
     }
   | {
@@ -377,6 +502,11 @@ export interface MelunePluginContext {
     haptic: (style?: HapticStyle) => void;
     copy: (text: string) => Promise<void>;
     refreshPanel: () => void;
+    getLyricStyle?: () => string;
+    setLyricStyle?: (styleId: string) => void;
+    getLandscapeStage?: () => string;
+    setLandscapeStage?: (stageId: string) => void;
+    openPlaylist?: (playlistId: string) => void;
   };
   readonly player: {
     getCurrentTrack: () => PluginTrackSummary | null;
@@ -393,6 +523,8 @@ export interface MelunePluginContext {
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;
   readonly registerLyricFilter: (filter: MeluneLyricFilter) => void;
+  readonly registerLyricStyle: (preset: MeluneLyricStylePreset) => void;
+  readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;
   readonly registerPanel: (provider: MelunePanelProvider) => void;
   readonly onAppLaunch: (handler: () => Promise<void> | void) => void;
   readonly onAuthLogin: (handler: (userid: string) => Promise<void> | void) => void;

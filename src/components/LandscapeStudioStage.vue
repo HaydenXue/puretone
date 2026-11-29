@@ -28,13 +28,14 @@ import type { SongClimaxRange } from '@/types/music';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import { computeQueueWindow, stepCriticallyDampedSpring } from '@/utils/heroMorph';
 import { usePlayerStore } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import KrcLyricsView from './KrcLyricsView.vue';
 import CoverFlowStage from './CoverFlowStage.vue';
-import FoliaMosaicStage from './FoliaMosaicStage.vue';
+import FoliaCanvasMosaicStage from './FoliaCanvasMosaicStage.vue';
 
 const props = defineProps<{
   active: boolean;
@@ -44,16 +45,48 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'mode-change', mode: 'studio' | 'mosaic' | 'coverflow'): void;
+  (e: 'opaque-change', opaque: boolean): void;
 }>();
 
 const router = useRouter();
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
 type LandscapeMode = 'studio' | 'mosaic' | 'coverflow';
-const mode = ref<LandscapeMode>(settings.landscapeDefaultMode || 'studio');
+
+const registeredStages = computed(() => plugins.registeredLandscapeStages);
+const activePluginMosaicStage = computed(() =>
+  registeredStages.value.find((s) => s.id === 'mosaic' || s.engine === 'folia-canvas-mosaic') || null,
+);
+
+const availableModes = computed<Array<{ id: LandscapeMode; icon: any; label: string; opaque: boolean }>>(() => {
+  const list: Array<{ id: LandscapeMode; icon: any; label: string; opaque: boolean }> = [
+    { id: 'studio', icon: iconLayoutColumns, label: t('np.landscapeStudio'), opaque: false },
+  ];
+  if (activePluginMosaicStage.value) {
+    list.push({
+      id: 'mosaic',
+      icon: iconLayoutGrid,
+      label: activePluginMosaicStage.value.shortLabel || activePluginMosaicStage.value.label || t('np.landscapeMosaic'),
+      opaque: activePluginMosaicStage.value.opaque !== false,
+    });
+  }
+  list.push({ id: 'coverflow', icon: iconCarouselHorizontal, label: t('np.landscapeCoverFlow'), opaque: false });
+  return list;
+});
+
+function clampAvailableMode(candidate: unknown): LandscapeMode {
+  const list = availableModes.value;
+  if (list.some((item) => item.id === candidate)) {
+    return candidate as LandscapeMode;
+  }
+  return 'studio';
+}
+
+const mode = ref<LandscapeMode>(clampAvailableMode(settings.landscapeDefaultMode));
 const artStyle = ref<'cover' | 'vinyl'>('cover');
 const rightPane = ref<'lyrics' | 'queue'>('lyrics');
 const showOffsetBar = ref(false);
@@ -61,9 +94,16 @@ const hudVisible = ref(true);
 const heartBurst = ref(false);
 
 watch(
-  mode,
-  (nextMode) => {
-    emit('mode-change', nextMode);
+  [mode, availableModes],
+  ([nextMode]) => {
+    const safeMode = clampAvailableMode(nextMode);
+    if (safeMode !== mode.value) {
+      mode.value = safeMode;
+      return;
+    }
+    const meta = availableModes.value.find((item) => item.id === safeMode);
+    emit('mode-change', safeMode);
+    emit('opaque-change', Boolean(meta?.opaque));
   },
   { immediate: true },
 );
@@ -71,8 +111,9 @@ watch(
 watch(
   () => settings.landscapeDefaultMode,
   (pref) => {
-    if (pref && pref !== mode.value) {
-      mode.value = pref;
+    const safe = clampAvailableMode(pref);
+    if (safe !== mode.value) {
+      mode.value = safe;
     }
   },
 );
@@ -129,13 +170,10 @@ function toggleHud() {
 }
 
 const nextModeMeta = computed(() => {
-  if (mode.value === 'studio') {
-    return { next: 'mosaic' as LandscapeMode, icon: iconLayoutGrid, label: t('np.landscapeMosaic') };
-  }
-  if (mode.value === 'mosaic') {
-    return { next: 'coverflow' as LandscapeMode, icon: iconCarouselHorizontal, label: t('np.landscapeCoverFlow') };
-  }
-  return { next: 'studio' as LandscapeMode, icon: iconLayoutColumns, label: t('np.landscapeStudio') };
+  const list = availableModes.value;
+  const idx = list.findIndex((item) => item.id === mode.value);
+  const next = list[(idx + 1) % list.length] || list[0];
+  return { next: next.id, icon: next.icon, label: next.label };
 });
 
 function toggleMode() {
@@ -541,9 +579,8 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <!-- ==================== MODE 1 (Split Immersion) <-> MODE 2 (3D Cover Flow) ==================== -->
-    <Transition name="ls-stage-fade" mode="out-in">
-      <div v-if="mode === 'studio'" key="ls-studio" class="ls-split-grid" data-landscape-split>
+    <!-- ==================== NON-BLOCKING STAGE BODY (Instant switch; zero out-in lock!) ==================== -->
+    <div v-if="mode === 'studio'" class="ls-split-grid ls-stage-layer" data-landscape-split>
         <!-- Left Column (42%): Crisp Cover OR Compact Spinning Vinyl + Height-Safe Deck (<= 94px) -->
         <div class="ls-left-col">
           <div
@@ -797,19 +834,24 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- ==================== MODE 2: FOLIA COVER MOSAIC GALLERY ==================== -->
-      <div v-else-if="mode === 'mosaic'" key="ls-mosaic" class="w-full h-full" data-landscape-mosaic @click.stop>
-        <FoliaMosaicStage
+      <!-- ==================== PLUGIN STAGE: FOLIA SINGLE-CANVAS MOSAIC ==================== -->
+      <div
+        v-else-if="mode === 'mosaic' && activePluginMosaicStage"
+        class="w-full h-full ls-stage-layer"
+        data-landscape-mosaic
+        @click.stop
+      >
+        <FoliaCanvasMosaicStage
           :active="active && mode === 'mosaic'"
           :displayed-cover-url="displayedCoverUrl"
+          :stage-options="activePluginMosaicStage.options"
         />
       </div>
 
-      <!-- ==================== MODE 3: 3D COVER FLOW RECORD WALL ==================== -->
-      <div v-else key="ls-coverflow" class="w-full h-full" data-landscape-coverflow @click.stop>
+      <!-- ==================== MODE 2: 3D COVER FLOW RECORD WALL ==================== -->
+      <div v-else class="w-full h-full ls-stage-layer" data-landscape-coverflow @click.stop>
         <CoverFlowStage :active="active && mode === 'coverflow'" />
       </div>
-    </Transition>
   </div>
 </template>
 
@@ -841,12 +883,18 @@ onUnmounted(() => {
   opacity: 0.42;
 }
 
-/* Minimal Top-Right Corner HUD (never spans across the center of the screen!) */
+/* Minimal Top-Right Corner HUD (isolated above all stages so mode switch & exit ALWAYS respond!) */
+.ls-stage-layer {
+  position: relative;
+  z-index: 10;
+}
+
 .ls-corner-hud {
   position: absolute;
   top: max(var(--safe-top), 10px);
   right: max(var(--safe-right), 16px);
-  z-index: 30;
+  z-index: 50;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -863,9 +911,9 @@ onUnmounted(() => {
 .ls-chip-circle {
   height: 30px;
   border-radius: 999px;
-  border: 0.5px solid rgba(255, 255, 255, 0.22);
-  background: rgba(14, 18, 30, 0.50);
-  color: rgba(255, 255, 255, 0.92);
+  border: 0.5px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 12, 22, 0.72);
+  color: rgba(255, 255, 255, 0.96);
   display: inline-flex;
   align-items: center;
   justify-content: center;

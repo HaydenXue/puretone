@@ -7,7 +7,9 @@ import { computeUtf8Sha256Hex } from './registryClient';
 import type {
   InstalledMelunePlugin,
   MeluneAudioResolverProvider,
+  MeluneLandscapeStagePreset,
   MeluneLyricFilter,
+  MeluneLyricStylePreset,
   MelunePanelBadge,
   MelunePanelProvider,
   MelunePanelView,
@@ -41,6 +43,11 @@ export interface PluginHostBridge {
   checkLocalAudioPermission?: () => Promise<boolean>;
   requestLocalAudioPermission?: () => Promise<boolean>;
   scanLocalAudio?: (options?: { minDurationSec?: number; limit?: number }) => Promise<LocalAudioScanResult>;
+  getLyricStyle?: () => string;
+  setLyricStyle?: (styleId: string) => void;
+  getLandscapeStage?: () => string;
+  setLandscapeStage?: (stageId: string) => void;
+  openPlaylist?: (playlistId: string) => void;
 }
 
 const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
@@ -61,6 +68,11 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
   requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
   scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
+  getLyricStyle: () => 'karaoke',
+  setLyricStyle: () => {},
+  getLandscapeStage: () => 'studio',
+  setLandscapeStage: () => {},
+  openPlaylist: () => {},
 };
 
 const ALLOWED_KUGOU_PLUGIN_ROUTES = new Set<string>([
@@ -96,6 +108,8 @@ interface LoadedPluginEntry {
   definition: MelunePluginDefinition;
   audioResolvers: MeluneAudioResolverProvider[];
   lyricFilters: MeluneLyricFilter[];
+  landscapeStages: MeluneLandscapeStagePreset[];
+  lyricStyles: MeluneLyricStylePreset[];
   panelProvider: MelunePanelProvider | null;
   launchHooks: Array<() => Promise<void> | void>;
   authLoginHooks: Array<(userid: string) => Promise<void> | void>;
@@ -218,6 +232,8 @@ class MelunePluginRuntime {
       definition: { setup: () => {} },
       audioResolvers: [],
       lyricFilters: [],
+      landscapeStages: [],
+      lyricStyles: [],
       panelProvider: null,
       launchHooks: [],
       authLoginHooks: [],
@@ -399,6 +415,27 @@ class MelunePluginRuntime {
         refreshPanel: () => {
           this.emitPanelUpdate(id);
         },
+        getLyricStyle: () => {
+          return this.host.getLyricStyle ? this.host.getLyricStyle() : 'karaoke';
+        },
+        setLyricStyle: (styleId: string) => {
+          this.assertPermission(id, granted, 'lyric.style');
+          this.host.setLyricStyle?.(String(styleId || 'karaoke').trim());
+        },
+        getLandscapeStage: () => {
+          return this.host.getLandscapeStage ? this.host.getLandscapeStage() : 'studio';
+        },
+        setLandscapeStage: (stageId: string) => {
+          this.assertPermission(id, granted, 'landscape.stage');
+          this.host.setLandscapeStage?.(String(stageId || 'studio').trim());
+        },
+        openPlaylist: (playlistId: string) => {
+          this.assertPermission(id, granted, 'kugou.playlist');
+          const cleanId = String(playlistId || '').trim();
+          if (cleanId) {
+            this.host.openPlaylist?.(cleanId);
+          }
+        },
       },
       player: {
         getCurrentTrack: () => {
@@ -461,6 +498,28 @@ class MelunePluginRuntime {
       registerLyricFilter: (filter: MeluneLyricFilter) => {
         this.assertPermission(id, granted, 'lyric.filter');
         entry.lyricFilters.push(filter);
+      },
+      registerLyricStyle: (preset: MeluneLyricStylePreset) => {
+        this.assertPermission(id, granted, 'lyric.style');
+        if (!preset?.id || !preset?.label) return;
+        const idx = entry.lyricStyles.findIndex((item) => item.id === preset.id);
+        if (idx >= 0) {
+          entry.lyricStyles[idx] = { ...preset };
+        } else {
+          entry.lyricStyles.push({ ...preset });
+        }
+        this.emitStatusChange();
+      },
+      registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => {
+        this.assertPermission(id, granted, 'landscape.stage');
+        if (!preset?.id || !preset?.label) return;
+        const idx = entry.landscapeStages.findIndex((item) => item.id === preset.id);
+        if (idx >= 0) {
+          entry.landscapeStages[idx] = { ...preset };
+        } else {
+          entry.landscapeStages.push({ ...preset });
+        }
+        this.emitStatusChange();
       },
       registerPanel: (provider: MelunePanelProvider) => {
         this.assertPermission(id, granted, 'ui.panel');
@@ -528,6 +587,8 @@ class MelunePluginRuntime {
       definition: { setup: () => {} },
       audioResolvers: [],
       lyricFilters: [],
+      landscapeStages: [],
+      lyricStyles: [],
       panelProvider: null,
       launchHooks: [],
       authLoginHooks: [],
@@ -577,6 +638,8 @@ class MelunePluginRuntime {
         hasPanel: false,
         hasAudioResolver: false,
         hasLyricFilter: false,
+        hasLandscapeStage: false,
+        hasLyricStyle: false,
         hasLaunchHook: false,
         lastError: '',
         logs,
@@ -588,6 +651,8 @@ class MelunePluginRuntime {
       hasPanel: Boolean(entry.panelProvider),
       hasAudioResolver: entry.audioResolvers.length > 0,
       hasLyricFilter: entry.lyricFilters.length > 0,
+      hasLandscapeStage: entry.landscapeStages.length > 0,
+      hasLyricStyle: entry.lyricStyles.length > 0,
       hasLaunchHook: entry.launchHooks.length > 0 || entry.authLoginHooks.length > 0,
       lastError: entry.lastError,
       logs,
@@ -741,6 +806,44 @@ class MelunePluginRuntime {
       }
     }
     return current;
+  }
+
+  // ---- Declarative Landscape Stage & Lyric Style Extensions ----
+
+  getRegisteredLandscapeStages(): Array<MeluneLandscapeStagePreset & { pluginId: string }> {
+    if (this.safeMode) return [];
+    const list: Array<MeluneLandscapeStagePreset & { pluginId: string }> = [];
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError) continue;
+      for (const stage of entry.landscapeStages) {
+        list.push({ ...stage, pluginId: entry.id });
+      }
+    }
+    return list;
+  }
+
+  getRegisteredLyricStyles(): Array<MeluneLyricStylePreset & { pluginId: string }> {
+    if (this.safeMode) return [];
+    const list: Array<MeluneLyricStylePreset & { pluginId: string }> = [];
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError) continue;
+      for (const style of entry.lyricStyles) {
+        list.push({ ...style, pluginId: entry.id });
+      }
+    }
+    return list;
+  }
+
+  hasLandscapeStagePreset(id?: string): boolean {
+    const stages = this.getRegisteredLandscapeStages();
+    if (!id) return stages.length > 0;
+    return stages.some((s) => s.id === id);
+  }
+
+  hasLyricStylePreset(id?: string): boolean {
+    const styles = this.getRegisteredLyricStyles();
+    if (!id) return styles.length > 0;
+    return styles.some((s) => s.id === id);
   }
 
   // ---- Declarative UI Panel Host Hooks ----

@@ -103,14 +103,16 @@ describe('v2.6.1 2D Folia Mosaic Overhaul, Direct-DOM CoverFlow & GPU Pause', ()
     expect(Math.abs(side.rotateY)).toBeLessThanOrEqual(52);
   });
 
-  it('verifies zero-flicker 2D canvas, touch-action: none, fluid background pause, and CSS compatibility', () => {
+  it('verifies zero-flicker 2D single-canvas, touch-action: none, fluid background pause, and CSS compatibility', () => {
     const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
 
-    const foliaVue = read('src/components/FoliaMosaicStage.vue');
+    const foliaVue = read('src/components/FoliaCanvasMosaicStage.vue');
     expect(foliaVue).toContain('computeFolia2DLayout');
     expect(foliaVue).toContain('computeVisibleFoliaCells');
     expect(foliaVue).toContain('touch-action: none');
     expect(foliaVue).toContain('data-folia-recenter-btn');
+    expect(foliaVue).not.toContain('will-change');
+    expect(foliaVue).not.toContain('background-clip: text');
     expect(foliaVue).not.toContain(':global(.dark)');
     expect(foliaVue).not.toContain('color-mix(');
     expect(foliaVue).not.toContain('v-html');
@@ -123,10 +125,11 @@ describe('v2.6.1 2D Folia Mosaic Overhaul, Direct-DOM CoverFlow & GPU Pause', ()
 
     const studioVue = read('src/components/LandscapeStudioStage.vue');
     expect(studioVue).toContain("emit('mode-change'");
+    expect(studioVue).toContain("emit('opaque-change'");
 
     const npVue = read('src/components/NowPlayingSheet.vue');
-    expect(npVue).toContain('activeLandscapeMode');
-    expect(npVue).toContain("activeLandscapeMode === 'mosaic'");
+    expect(npVue).toContain('activeLandscapeOpaque');
+    expect(npVue).toContain('!(renderedLandscape && activeLandscapeOpaque)');
   });
 });
 

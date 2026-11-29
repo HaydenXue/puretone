@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePlayerStore } from '@/stores/player';
-import { useSettingsStore } from '@/stores/settings';
+import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore, type LyricRenderMode } from '@/stores/settings';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { advanceMonotonicLyricTime, findActiveLyricIndex } from '@/utils/lyricClock';
@@ -33,8 +34,22 @@ const emit = defineEmits<{
 }>();
 
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const { t } = useI18n();
+
+const activePluginStyle = computed(() =>
+  plugins.registeredLyricStyles.find((item) => item.id === settings.lyricRenderMode) || null,
+);
+
+const effectiveRenderMode = computed<LyricRenderMode>(() => {
+  if (settings.lyricRenderMode === 'folia' && !activePluginStyle.value) {
+    return 'karaoke';
+  }
+  return settings.lyricRenderMode;
+});
+
+const effectiveStyleOptions = computed(() => activePluginStyle.value?.options);
 
 const currentTrackOffsetKey = computed(() => {
   const s = player.currentSong;
@@ -146,13 +161,23 @@ function rebuildLayout(snapToActive = false) {
       showTranslation: settings.showTranslation,
       compact: props.compact,
       centered: props.centered,
+      renderMode: effectiveRenderMode.value,
+      styleOptions: effectiveStyleOptions.value,
     },
     measureTextWidth,
   );
 
   if (lineAlphas.length !== lines.length) {
     lineAlphas = new Float32Array(lines.length);
-    stepLineAlphas(lineAlphas, activeIndex, userScrolling, 0.016, true);
+    stepLineAlphas(
+      lineAlphas,
+      activeIndex,
+      userScrolling,
+      0.016,
+      true,
+      effectiveRenderMode.value,
+      effectiveStyleOptions.value?.contrast === 'high' ? 'high' : 'soft',
+    );
   }
 
   if (snapToActive && !userScrolling) {
@@ -208,7 +233,8 @@ function drawNow() {
     activeIndex,
     nowMs: Math.max(0, displayTimeMs),
     alphas: lineAlphas,
-    renderMode: settings.lyricRenderMode,
+    renderMode: effectiveRenderMode.value,
+    styleOptions: effectiveStyleOptions.value,
     edgeMaskGradient,
   });
 }
@@ -283,7 +309,15 @@ function stepPhysics(dtSec: number) {
   }
 
   if (lineAlphas.length) {
-    alphasConverging = stepLineAlphas(lineAlphas, activeIndex, userScrolling, dt, false);
+    alphasConverging = stepLineAlphas(
+      lineAlphas,
+      activeIndex,
+      userScrolling,
+      dt,
+      false,
+      effectiveRenderMode.value,
+      effectiveStyleOptions.value?.contrast === 'high' ? 'high' : 'soft',
+    );
   } else {
     alphasConverging = false;
   }
@@ -293,8 +327,9 @@ function needsRaf(): boolean {
   if (!props.active || !player.lyrics.lines.length) return false;
   const activeLineHasWords =
     activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
+  const mode = effectiveRenderMode.value;
   const needsLiveKaraoke =
-    player.isPlaying && settings.lyricRenderMode === 'karaoke' && activeLineHasWords;
+    player.isPlaying && (mode === 'karaoke' || mode === 'folia') && activeLineHasWords;
   return (
     needsLiveKaraoke ||
     player.isPlaying ||
@@ -327,7 +362,8 @@ function tick(now: number) {
   const wasMoving = springActive || Math.abs(inertiaVelocity) > 12 || alphasConverging;
   stepPhysics(dtSec);
   const activeHasWords = activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
-  const needsLiveKaraoke = player.isPlaying && settings.lyricRenderMode === 'karaoke' && activeHasWords;
+  const curMode = effectiveRenderMode.value;
+  const needsLiveKaraoke = player.isPlaying && (curMode === 'karaoke' || curMode === 'folia') && activeHasWords;
   if (needsLiveKaraoke || lineChanged || wasMoving || springActive || alphasConverging) {
     drawNow();
   }
@@ -560,7 +596,8 @@ watch(
     player.lyrics.lines,
     settings.lyricFontSize,
     settings.showTranslation,
-    settings.lyricRenderMode,
+    effectiveRenderMode.value,
+    effectiveStyleOptions.value,
     props.compact,
     props.centered,
   ],

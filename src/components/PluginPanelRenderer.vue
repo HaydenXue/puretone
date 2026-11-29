@@ -8,8 +8,12 @@ import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
+import iconSearch from '@iconify/icons-tabler/search';
+import iconX from '@iconify/icons-tabler/x';
+import iconWand from '@iconify/icons-tabler/wand';
+import iconEdit from '@iconify/icons-tabler/edit';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
-import type { MelunePanelBlock, MelunePanelView } from '@/services/plugins/types';
+import type { MelunePanelBlock, MelunePanelSection, MelunePanelView } from '@/services/plugins/types';
 import { echoSystem } from '@/native/echoSystem';
 import { useUiStore } from '@/stores/ui';
 
@@ -27,7 +31,7 @@ const collapsibleOpen = reactive<Record<string, boolean>>({});
 
 function syncBlocksState(blocks: MelunePanelBlock[]) {
   for (const blk of blocks) {
-    if (blk.type === 'text-input') {
+    if (blk.type === 'text-input' || blk.type === 'search-bar') {
       const incoming = blk.value || '';
       if (!(blk.id in inputDrafts) || lastServerInputValues[blk.id] !== incoming) {
         inputDrafts[blk.id] = incoming;
@@ -41,6 +45,42 @@ function syncBlocksState(blocks: MelunePanelBlock[]) {
         syncBlocksState(blk.blocks);
       }
     }
+  }
+}
+
+function isChromeFreeSection(sec: MelunePanelSection): boolean {
+  if (sec.title || sec.blocks.length !== 1) return false;
+  const t = sec.blocks[0]?.type;
+  return t === 'segmented' || t === 'stepper' || t === 'hero-banner';
+}
+
+function resolveSecondaryIcon(name?: string) {
+  if (name === 'wand') return iconWand;
+  if (name === 'search') return iconSearch;
+  if (name === 'refresh') return iconRefresh;
+  if (name === 'check') return iconCheck;
+  return iconEdit;
+}
+
+function resolveHeroBannerClass(tone?: string): string {
+  if (tone === 'indigo') return 'pr-banner pr-banner-indigo';
+  if (tone === 'emerald') return 'pr-banner pr-banner-emerald';
+  if (tone === 'rose') return 'pr-banner pr-banner-rose';
+  return 'pr-banner pr-banner-accent';
+}
+
+function resolveTrackBadgeClass(tone?: string): string {
+  if (tone === 'success') return 'bg-[#34c759]/14 text-[#239941]';
+  if (tone === 'warning') return 'bg-[#ff9500]/14 text-[#c97200]';
+  if (tone === 'accent') return 'bg-[var(--accent)]/14 am-accent-text';
+  return 'bg-[var(--bg-card)] text-[var(--text-secondary)]';
+}
+
+async function clearSearchBar(id: string, clearAction?: string, fallbackAction?: string) {
+  inputDrafts[id] = '';
+  const act = clearAction || fallbackAction;
+  if (act) {
+    await runAction(act, { id, value: '' }, `search-clear:${id}`);
   }
 }
 
@@ -165,10 +205,246 @@ onUnmounted(() => {
           {{ sec.title }}
         </div>
 
-        <div class="rounded-[22px] bg-[var(--bg-card)] p-4 shadow-xs space-y-3.5">
+        <div
+          :class="
+            isChromeFreeSection(sec)
+              ? 'space-y-3'
+              : 'rounded-[22px] bg-[var(--bg-card)] p-4 shadow-xs space-y-3.5'
+          "
+        >
           <template v-for="(blk, bi) in sec.blocks" :key="`${si}-${bi}`">
+            <!-- Segmented Pill Switcher -->
+            <div
+              v-if="blk.type === 'segmented'"
+              class="pr-segmented"
+              data-plugin-segmented
+            >
+              <button
+                v-for="opt in blk.options"
+                :key="opt.id"
+                type="button"
+                class="pr-seg-item am-tap"
+                :class="{ 'is-active': blk.value === opt.id }"
+                :disabled="Boolean(actingKey)"
+                @click="blk.value !== opt.id && runAction(blk.action, { id: blk.id, value: opt.id }, `seg:${blk.id}:${opt.id}`)"
+              >
+                <span class="truncate">{{ opt.label }}</span>
+                <span v-if="opt.badge" class="pr-seg-badge tabular-nums">{{ opt.badge }}</span>
+              </button>
+            </div>
+
+            <!-- Stylized Liquid Glass Hero Banner -->
+            <div
+              v-else-if="blk.type === 'hero-banner'"
+              class="rounded-[22px] p-4 shadow-xs space-y-3.5"
+              :class="resolveHeroBannerClass(blk.tone)"
+              data-plugin-hero-banner
+            >
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] leading-snug">
+                    {{ blk.title }}
+                  </div>
+                  <div v-if="blk.subtitle" class="text-[12px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    {{ blk.subtitle }}
+                  </div>
+                </div>
+                <span
+                  v-if="blk.badge"
+                  class="px-2.5 py-1 rounded-full bg-[var(--bg-card)]/85 text-[11px] font-bold am-accent-text shrink-0 shadow-2xs"
+                >
+                  {{ blk.badge }}
+                </span>
+              </div>
+
+              <div
+                v-if="blk.stats?.length"
+                class="grid gap-2"
+                :class="blk.stats.length >= 3 ? 'grid-cols-3' : blk.stats.length === 2 ? 'grid-cols-2' : 'grid-cols-1'"
+              >
+                <div
+                  v-for="(st, sti) in blk.stats"
+                  :key="sti"
+                  class="rounded-2xl bg-[var(--bg-card)]/70 px-3 py-2 min-w-0"
+                >
+                  <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ st.label }}</div>
+                  <div class="text-[14px] font-bold text-[var(--text-primary)] truncate tabular-nums mt-0.5">
+                    {{ st.value }}
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="blk.primaryAction || blk.secondaryAction" class="flex items-center gap-2 pt-0.5">
+                <button
+                  v-if="blk.primaryAction"
+                  type="button"
+                  class="flex-1 min-w-0 h-10 px-4 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
+                  :disabled="blk.primaryAction.disabled || (Boolean(actingKey) && !blk.primaryAction.allowWhileBusy)"
+                  @click="runAction(blk.primaryAction.action, blk.primaryAction.payload, 'hero-primary', Boolean(blk.primaryAction.allowWhileBusy))"
+                >
+                  <Icon
+                    v-if="blk.primaryAction.loading || actingKey === 'hero-primary'"
+                    :icon="iconRefresh"
+                    class="w-3.5 h-3.5 animate-spin shrink-0"
+                  />
+                  <span class="truncate">{{ blk.primaryAction.label }}</span>
+                </button>
+                <button
+                  v-if="blk.secondaryAction"
+                  type="button"
+                  class="h-10 px-4 rounded-full bg-[var(--bg-card)]/85 text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shrink-0 am-tap"
+                  :disabled="blk.secondaryAction.disabled || (Boolean(actingKey) && !blk.secondaryAction.allowWhileBusy)"
+                  @click="runAction(blk.secondaryAction.action, blk.secondaryAction.payload, 'hero-secondary', Boolean(blk.secondaryAction.allowWhileBusy))"
+                >
+                  <span class="truncate">{{ blk.secondaryAction.label }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Horizontal Scrollable Filter Chips -->
+            <div v-else-if="blk.type === 'filter-chips'" class="space-y-1.5" data-plugin-filter-chips>
+              <div v-if="blk.title" class="text-[11.5px] font-semibold text-[var(--text-secondary)] px-0.5">
+                {{ blk.title }}
+              </div>
+              <div class="pr-chip-rail no-scrollbar">
+                <button
+                  v-for="chip in blk.items"
+                  :key="chip.id"
+                  type="button"
+                  class="pr-filter-chip am-tap"
+                  :class="chip.active ? 'am-accent-bg text-white' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                  :disabled="Boolean(actingKey) && !chip.allowWhileBusy"
+                  @click="runAction(chip.action, chip.payload, `chip:${chip.id}`, Boolean(chip.allowWhileBusy))"
+                >
+                  <span>{{ chip.label }}</span>
+                  <span v-if="chip.count !== undefined && chip.count !== ''" class="opacity-80 tabular-nums ml-1">
+                    {{ chip.count }}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Sleek Native Search Bar -->
+            <div v-else-if="blk.type === 'search-bar'" class="flex items-center gap-2" data-plugin-search-bar>
+              <div class="flex-1 min-w-0 h-10 rounded-full bg-[var(--bg-subtle)] px-3 flex items-center gap-2">
+                <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+                <input
+                  v-model="inputDrafts[blk.id]"
+                  type="text"
+                  :placeholder="blk.placeholder || '搜索…'"
+                  class="flex-1 min-w-0 h-full bg-transparent border-0 outline-none text-[13px] text-[var(--text-primary)]"
+                  @keydown.enter="submitTextInput(blk.id, blk.action)"
+                />
+                <button
+                  v-if="inputDrafts[blk.id]"
+                  type="button"
+                  class="w-5.5 h-5.5 rounded-full bg-[var(--text-tertiary)]/20 border-0 flex items-center justify-center text-[var(--text-secondary)] shrink-0 am-tap"
+                  aria-label="Clear"
+                  @click="clearSearchBar(blk.id, blk.clearAction, blk.action)"
+                >
+                  <Icon :icon="iconX" class="w-3 h-3" />
+                </button>
+              </div>
+              <button
+                v-if="blk.submitLabel"
+                type="button"
+                class="h-10 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                :disabled="Boolean(actingKey)"
+                @click="submitTextInput(blk.id, blk.action)"
+              >
+                {{ blk.submitLabel }}
+              </button>
+            </div>
+
+            <!-- Artwork Media Grid (Albums / Artists / Folders) -->
+            <div v-else-if="blk.type === 'media-grid'" class="space-y-2.5" data-plugin-media-grid>
+              <div v-if="blk.title" class="text-[12px] font-semibold text-[var(--text-secondary)]">
+                {{ blk.title }}
+              </div>
+              <div
+                v-if="!blk.items.length"
+                class="rounded-2xl bg-[var(--bg-subtle)]/45 px-3.5 py-5 text-center text-[12.5px] text-[var(--text-secondary)]"
+              >
+                {{ blk.emptyText || '暂无分类项目' }}
+              </div>
+              <div
+                v-else
+                class="grid gap-3"
+                :class="blk.columns === 3 ? 'grid-cols-3' : 'grid-cols-2'"
+              >
+                <button
+                  v-for="(item, mi) in blk.items"
+                  :key="item.id || mi"
+                  type="button"
+                  class="text-left bg-transparent border-0 p-0 min-w-0 am-tap cursor-pointer"
+                  @click="runAction(item.action, item.payload, `media:${item.id || mi}`)"
+                >
+                  <div
+                    class="pr-square-box overflow-hidden bg-[var(--bg-subtle)] shadow-2xs"
+                    :class="blk.circle ? 'rounded-full' : 'rounded-2xl'"
+                  >
+                    <div class="pr-square-inner flex items-center justify-center">
+                      <img
+                        v-if="item.coverUrl"
+                        :src="item.coverUrl"
+                        :alt="item.title"
+                        loading="lazy"
+                        class="w-full h-full object-cover"
+                      />
+                      <div
+                        v-else
+                        class="w-full h-full flex items-center justify-center text-white/90 font-bold text-[20px]"
+                        :style="{ background: item.placeholderColor || 'linear-gradient(135deg, #3456be, #6366f1)' }"
+                      >
+                        {{ (item.title || 'M').slice(0, 1).toUpperCase() }}
+                      </div>
+                      <span
+                        v-if="item.badge && !blk.circle"
+                        class="pr-media-badge"
+                      >
+                        {{ item.badge }}
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    class="mt-1.5 text-[12.5px] font-semibold text-[var(--text-primary)] truncate"
+                    :class="blk.circle ? 'text-center' : ''"
+                  >
+                    {{ item.title }}
+                  </div>
+                  <div
+                    v-if="item.subtitle"
+                    class="text-[11px] text-[var(--text-secondary)] truncate"
+                    :class="blk.circle ? 'text-center' : ''"
+                  >
+                    {{ item.subtitle }}
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- Horizontal 3-Step Visual Wizard Stepper -->
+            <div v-else-if="blk.type === 'stepper'" class="pr-stepper" data-plugin-stepper>
+              <div
+                v-for="(st, sti) in blk.steps"
+                :key="sti"
+                class="pr-step-node"
+                :class="{
+                  'is-active': st.status === 'active' || sti === blk.activeIndex,
+                  'is-done': st.status === 'done',
+                  'is-error': st.status === 'error',
+                }"
+              >
+                <span class="pr-step-dot tabular-nums">
+                  <Icon v-if="st.status === 'done'" :icon="iconCheck" class="w-3 h-3" />
+                  <span v-else>{{ sti + 1 }}</span>
+                </span>
+                <span class="pr-step-label truncate">{{ st.label }}</span>
+              </div>
+            </div>
+
             <!-- Hero Stat -->
-            <div v-if="blk.type === 'hero-stat'" class="flex items-start justify-between gap-3">
+            <div v-else-if="blk.type === 'hero-stat'" class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ blk.label }}</div>
                 <div class="flex items-baseline gap-1.5 mt-1">
@@ -420,7 +696,7 @@ onUnmounted(() => {
                 <div
                   v-for="cell in blk.cells"
                   :key="cell.key"
-                  class="aspect-square flex items-center justify-center rounded-full text-[12px] font-medium tabular-nums"
+                  class="h-8 flex items-center justify-center rounded-full text-[12px] font-medium tabular-nums"
                   :class="
                     cell.empty
                       ? ''
@@ -504,45 +780,61 @@ onUnmounted(() => {
                 v-else
                 class="rounded-2xl bg-[var(--bg-subtle)]/40 divide-y divide-[var(--hairline)] overflow-hidden"
               >
-                <button
+                <div
                   v-for="(item, ti) in blk.items"
                   :key="item.id || ti"
-                  type="button"
-                  class="w-full px-3 py-2.5 flex items-center gap-3 bg-transparent border-0 text-left am-tap cursor-pointer"
+                  class="px-3 py-2 flex items-center gap-2.5"
                   :class="item.active ? 'bg-[var(--bg-subtle)]/80' : ''"
-                  @click="runAction(item.action, item.payload, `track:${item.id || ti}`)"
                 >
-                  <div class="w-10.5 h-10.5 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center relative">
-                    <img
-                      v-if="item.coverUrl"
-                      :src="item.coverUrl"
-                      :alt="item.title"
-                      loading="lazy"
-                      class="w-full h-full object-cover"
-                    />
-                    <Icon v-else :icon="iconMusic" class="w-5 h-5 text-[var(--text-tertiary)]" />
+                  <button
+                    type="button"
+                    class="flex-1 min-w-0 flex items-center gap-2.5 bg-transparent border-0 p-0 text-left am-tap cursor-pointer"
+                    @click="runAction(item.action, item.payload, `track:${item.id || ti}`)"
+                  >
                     <span
-                      v-if="item.active"
-                      class="absolute inset-0 bg-black/38 flex items-center justify-center text-white"
+                      v-if="typeof item.checked === 'boolean'"
+                      class="w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors"
+                      :class="
+                        item.checked
+                          ? 'am-accent-bg text-white'
+                          : 'bg-[var(--bg-card)] ring-1 ring-[var(--text-tertiary)]/35 text-transparent'
+                      "
                     >
-                      <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
+                      <Icon :icon="iconCheck" class="w-3 h-3" />
                     </span>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div
-                      class="text-[13.5px] font-semibold truncate leading-snug"
-                      :class="item.active ? 'am-accent-text' : 'text-[var(--text-primary)]'"
-                    >
-                      {{ item.title }}
+                    <div class="w-10.5 h-10.5 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center relative">
+                      <img
+                        v-if="item.coverUrl"
+                        :src="item.coverUrl"
+                        :alt="item.title"
+                        loading="lazy"
+                        class="w-full h-full object-cover"
+                      />
+                      <Icon v-else :icon="iconMusic" class="w-5 h-5 text-[var(--text-tertiary)]" />
+                      <span
+                        v-if="item.active"
+                        class="absolute inset-0 bg-black/38 flex items-center justify-center text-white"
+                      >
+                        <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
+                      </span>
                     </div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                      {{ item.artist }}{{ item.album ? ` · ${item.album}` : '' }}
+                    <div class="min-w-0 flex-1">
+                      <div
+                        class="text-[13.5px] font-semibold truncate leading-snug"
+                        :class="item.active ? 'am-accent-text' : 'text-[var(--text-primary)]'"
+                      >
+                        {{ item.title }}
+                      </div>
+                      <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                        {{ item.artist }}{{ item.album ? ` · ${item.album}` : '' }}
+                      </div>
                     </div>
-                  </div>
+                  </button>
                   <div class="flex items-center gap-1.5 shrink-0">
                     <span
                       v-if="item.badge"
-                      class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                      class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                      :class="resolveTrackBadgeClass(item.badgeTone)"
                     >
                       {{ item.badge }}
                     </span>
@@ -552,8 +844,22 @@ onUnmounted(() => {
                     >
                       {{ item.durationText }}
                     </span>
+                    <button
+                      v-if="item.secondaryAction"
+                      type="button"
+                      class="h-7 px-2.5 rounded-full bg-[var(--bg-card)] text-[var(--text-primary)] text-[11px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                      :disabled="Boolean(actingKey)"
+                      @click.stop="runAction(item.secondaryAction.action, item.secondaryAction.payload, `track-sub:${item.id || ti}`)"
+                    >
+                      <Icon
+                        v-if="item.secondaryAction.icon"
+                        :icon="resolveSecondaryIcon(item.secondaryAction.icon)"
+                        class="w-3 h-3"
+                      />
+                      <span>{{ item.secondaryAction.label }}</span>
+                    </button>
                   </div>
-                </button>
+                </div>
               </div>
             </div>
 
@@ -693,6 +999,24 @@ onUnmounted(() => {
                   >
                     {{ sub.text }}
                   </div>
+
+                  <label
+                    v-else-if="sub.type === 'toggle'"
+                    class="flex items-center justify-between gap-3 py-1 cursor-pointer"
+                  >
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ sub.label }}</div>
+                      <div v-if="sub.sub" class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                        {{ sub.sub }}
+                      </div>
+                    </div>
+                    <input
+                      :checked="sub.value"
+                      type="checkbox"
+                      class="ios-switch shrink-0"
+                      @change="runAction(sub.action, { id: sub.id, value: !sub.value }, `toggle:${sub.id}`)"
+                    />
+                  </label>
                 </template>
               </div>
             </div>
@@ -702,3 +1026,165 @@ onUnmounted(() => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.pr-segmented {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+}
+
+.pr-seg-item {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pr-seg-item.is-active {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.pr-seg-badge {
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(128, 128, 148, 0.16);
+}
+
+.pr-banner {
+  border: 1px solid rgba(128, 128, 148, 0.14);
+}
+
+.pr-banner-accent {
+  background: linear-gradient(135deg, rgba(250, 36, 60, 0.14), rgba(255, 107, 74, 0.06));
+}
+
+.pr-banner-indigo {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(236, 72, 153, 0.08));
+}
+
+.pr-banner-emerald {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(52, 199, 89, 0.06));
+}
+
+.pr-banner-rose {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.16), rgba(251, 146, 60, 0.08));
+}
+
+.pr-chip-rail {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.pr-filter-chip {
+  flex-shrink: 0;
+  margin-right: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pr-square-box {
+  position: relative;
+  width: 100%;
+  padding-bottom: 100%;
+}
+
+.pr-square-inner {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.pr-media-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(10, 12, 20, 0.72);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.pr-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: var(--bg-card);
+}
+
+.pr-step-node {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.pr-step-node.is-active {
+  color: var(--accent);
+}
+
+.pr-step-node.is-done {
+  color: #239941;
+}
+
+.pr-step-node.is-error {
+  color: #d93025;
+}
+
+.pr-step-dot {
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.pr-step-node.is-active .pr-step-dot {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.pr-step-node.is-done .pr-step-dot {
+  background: rgba(52, 199, 89, 0.16);
+  color: #239941;
+}
+</style>

@@ -75,7 +75,8 @@ export function computeFolia2DLayout(
   if (len === 0) return null;
 
   const cellSize = Math.max(84, Math.min(168, Math.round(cellSizePx) || 112));
-  const gap = Math.max(2, Math.min(8, Math.round(gapPx) || 4));
+  const rawGap = Number.isFinite(gapPx) ? Math.round(gapPx) : 4;
+  const gap = Math.max(0, Math.min(8, rawGap));
   const stride = cellSize + gap;
   const safeCur = currentIndex >= 0 && currentIndex < len ? currentIndex : 0;
 
@@ -329,4 +330,32 @@ export function computeActiveLineSweepRatio(line: LyricLine | null | undefined, 
   if (timeMs <= start) return 0;
   if (timeMs >= end) return 1;
   return Math.max(0, Math.min(1, (timeMs - start) / (end - start)));
+}
+
+export function hitTestFoliaCanvasPoint(
+  layout: Folia2DLayout | null,
+  camX: number,
+  camY: number,
+  viewportX: number,
+  viewportY: number,
+): { kind: 'hero' } | { kind: 'tile'; cell: Folia2DCell } | null {
+  if (!layout) return null;
+  const worldX = viewportX - camX;
+  const worldY = viewportY - camY;
+  const h = layout.hero;
+  if (worldX >= h.x && worldX <= h.x + h.width && worldY >= h.y && worldY <= h.y + h.height) {
+    return { kind: 'hero' };
+  }
+  const size = layout.cellSize;
+  for (const cell of layout.cells) {
+    if (worldX >= cell.x && worldX <= cell.x + size && worldY >= cell.y && worldY <= cell.y + size) {
+      return { kind: 'tile', cell };
+    }
+  }
+  return null;
+}
+
+export function resolveFoliaTileSize(viewportW: number, viewportH: number): number {
+  const minDim = Math.max(240, Math.min(viewportW || 800, viewportH || 390));
+  return Math.max(92, Math.min(138, Math.round((minDim - 44) / 2.25)));
 }

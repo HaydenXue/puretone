@@ -288,8 +288,9 @@ onMounted(() => {
   }
 });
 
-// Track active landscape sub-mode so opaque Folia Mosaic pauses the hidden FluidCoverBackground (saves GPU!)
-const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow'>(settings.landscapeDefaultMode || 'studio');
+// Track active landscape sub-mode / opacity so opaque plugin stages pause hidden FluidCoverBackground (saves GPU!)
+const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow'>('studio');
+const activeLandscapeOpaque = ref(false);
 
 // Track extras: Chorus Climax marker (no comment count badge!)
 const climaxRange = ref<SongClimaxRange | null>(null);
@@ -1151,19 +1152,25 @@ function openAudioEffectSheet() {
       :style="overlayDragStyle"
     >
       <FluidCoverBackground
-        :active="fluidBgActive && !(renderedLandscape && activeLandscapeMode === 'mosaic')"
+        :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
       />
 
       <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
-      <div class="np-rot-stage" :class="orientationStageClass" data-orientation-stage>
-        <!-- ==================== LANDSCAPE 3-MODE STUDIO (Split Immersion / 2D Folia Mosaic / 3D Cover Flow) ==================== -->
+      <div
+        class="np-rot-stage"
+        :class="orientationStageClass"
+        :data-landscape-mode="renderedLandscape ? activeLandscapeMode : undefined"
+        data-orientation-stage
+      >
+        <!-- ==================== LANDSCAPE STUDIO + EXTENSIBLE PLUGIN STAGES ==================== -->
         <LandscapeStudioStage
           v-if="renderedLandscape"
           :active="ui.nowPlayingOpen && renderedLandscape && orientationPhase === 'idle'"
           :displayed-cover-url="displayedCoverUrl"
           :climax-range="climaxRange"
           @mode-change="(m) => { activeLandscapeMode = m; }"
+          @opaque-change="(oq) => { activeLandscapeOpaque = oq; }"
         />
 
         <!-- ==================== PORTRAIT STAGE (Direct-DOM 3-Slot Ring + Hero Morph) ==================== -->

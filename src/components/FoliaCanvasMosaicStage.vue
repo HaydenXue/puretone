@@ -1,0 +1,964 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import iconFocus2 from '@iconify/icons-tabler/focus-2';
+import type { MeluneLandscapeStageOptions } from '@/services/plugins/types';
+import { usePlayerStore } from '@/stores/player';
+import { useSettingsStore } from '@/stores/settings';
+import { useI18n } from '@/i18n';
+import { echoSystem } from '@/native/echoSystem';
+import {
+  clampFoliaCamera,
+  computeActiveLineSweepRatio,
+  computeCenteredHeroCamera,
+  computeFolia2DLayout,
+  computeVisibleFoliaCells,
+  hitTestFoliaCanvasPoint,
+  resolveFoliaTileSize,
+  type Folia2DLayout,
+} from '@/utils/foliaMosaic';
+
+const props = defineProps<{
+  active: boolean;
+  displayedCoverUrl: string;
+  stageOptions?: MeluneLandscapeStageOptions;
+}>();
+
+const player = usePlayerStore();
+const settings = useSettingsStore();
+const { t } = useI18n();
+
+const stageRef = ref<HTMLElement | null>(null);
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const pannedAway = ref(false);
+
+const SYSTEM_FONT =
+  '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", sans-serif';
+
+const TILE_FALLBACK_RGB: readonly string[] = [
+  '#1b2436',
+  '#271e38',
+  '#1a2e2c',
+  '#332028',
+  '#23273b',
+  '#2c261f',
+];
+
+interface CoverEntry {
+  img: HTMLImageElement;
+  status: 'loading' | 'ready' | 'error';
+  lastUsed: number;
+}
+
+interface HitControlRect {
+  id: 'play' | 'prev' | 'next' | 'mode' | 'scrub';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const MAX_CACHE_ENTRIES = 120;
+const MAX_CONCURRENT_LOADS = 6;
+const coverCache = new Map<string, CoverEntry>();
+const pendingUrls: string[] = [];
+let inFlightLoads = 0;
+
+let heroBlurKey = '';
+let heroBlurCanvas: HTMLCanvasElement | null = null;
+let lastRenderedCanvasW = 0;
+let lastRenderedCanvasH = 0;
+let lastRenderedDpr = 1;
+
+let viewportW = 800;
+let viewportH = 390;
+let camX = 0;
+let camY = 0;
+let velX = 0;
+let velY = 0;
+let targetCamX: number | null = null;
+let targetCamY: number | null = null;
+let isDragging = false;
+let didDragMove = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragOriginCamX = 0;
+let dragOriginCamY = 0;
+let lastMoveX = 0;
+let lastMoveY = 0;
+let lastMoveTs = 0;
+let activePointerId = -1;
+
+let rafId = 0;
+let lastFrameTs = 0;
+let dirty = true;
+let hitControls: HitControlRect[] = [];
+let cachedLayout: Folia2DLayout | null = null;
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+) {
+  const r = Math.max(0, Math.min(radius, Math.min(w, h) / 2));
+  ctx.beginPath();
+  if (r <= 0.25) {
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function buildBlurredHeroTexture(url: string, img: HTMLImageElement) {
+  if (!url || !img.complete || img.naturalWidth <= 0 || typeof document === 'undefined') return;
+  try {
+    const s1 = document.createElement('canvas');
+    s1.width = 36;
+    s1.height = 36;
+    const c1 = s1.getContext('2d');
+    if (!c1) return;
+    c1.drawImage(img, 0, 0, 36, 36);
+
+    const s2 = document.createElement('canvas');
+    s2.width = 72;
+    s2.height = 72;
+    const c2 = s2.getContext('2d');
+    if (!c2) return;
+    c2.imageSmoothingEnabled = true;
+    c2.drawImage(s1, 0, 0, 72, 72);
+
+    c1.clearRect(0, 0, 36, 36);
+    c1.imageSmoothingEnabled = true;
+    c1.drawImage(s2, 0, 0, 36, 36);
+
+    c2.clearRect(0, 0, 72, 72);
+    c2.drawImage(s1, 0, 0, 72, 72);
+
+    heroBlurKey = url;
+    heroBlurCanvas = s2;
+  } catch {
+    heroBlurCanvas = null;
+  }
+}
+
+function pumpCoverQueue() {
+  if (!props.active) return;
+  while (inFlightLoads < MAX_CONCURRENT_LOADS && pendingUrls.length > 0) {
+    const url = pendingUrls.shift();
+    if (!url) continue;
+    const entry = coverCache.get(url);
+    if (!entry || entry.status !== 'loading') continue;
+    inFlightLoads += 1;
+    entry.img.onload = () => {
+      inFlightLoads = Math.max(0, inFlightLoads - 1);
+      entry.status = 'ready';
+      if (url === (props.displayedCoverUrl || cachedLayout?.hero.song.coverUrl || '')) {
+        buildBlurredHeroTexture(url, entry.img);
+      }
+      markDirty();
+      pumpCoverQueue();
+    };
+    entry.img.onerror = () => {
+      inFlightLoads = Math.max(0, inFlightLoads - 1);
+      entry.status = 'error';
+      pumpCoverQueue();
+    };
+    entry.img.src = url;
+  }
+}
+
+function evictCoverCacheIfNeeded() {
+  if (coverCache.size <= MAX_CACHE_ENTRIES) return;
+  const sorted = Array.from(coverCache.entries()).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+  const removeCount = sorted.length - MAX_CACHE_ENTRIES;
+  for (let i = 0; i < removeCount; i += 1) {
+    const key = sorted[i][0];
+    if (key === heroBlurKey) continue;
+    coverCache.delete(key);
+  }
+}
+
+function requestCoverImage(url: string): HTMLImageElement | null {
+  const clean = String(url || '').trim();
+  if (!clean) return null;
+  const now = performance.now();
+  const existing = coverCache.get(clean);
+  if (existing) {
+    existing.lastUsed = now;
+    if (existing.status === 'ready') return existing.img;
+    return null;
+  }
+
+  const img = new Image();
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  coverCache.set(clean, { img, status: 'loading', lastUsed: now });
+  evictCoverCacheIfNeeded();
+  pendingUrls.push(clean);
+  pumpCoverQueue();
+  return null;
+}
+
+function drawCoverBitmap(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const targetRatio = dw / dh;
+  const imgRatio = iw / ih;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (imgRatio > targetRatio) {
+    sw = ih * targetRatio;
+    sx = (iw - sw) * 0.5;
+  } else {
+    sh = iw / targetRatio;
+    sy = (ih - sh) * 0.5;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxW: number, maxLines: number): string[] {
+  const clean = String(text || '').trim();
+  if (!clean || maxW <= 16) return [];
+  const lines: string[] = [];
+  let remaining = clean;
+  while (remaining.length > 0 && lines.length < maxLines) {
+    if (ctx.measureText(remaining).width <= maxW) {
+      lines.push(remaining);
+      remaining = '';
+      break;
+    }
+    let lo = 1;
+    let hi = remaining.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(remaining.slice(0, mid)).width <= maxW) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    let split = Math.max(1, lo);
+    const spaceIdx = remaining.lastIndexOf(' ', split);
+    if (spaceIdx > Math.floor(split * 0.45)) {
+      split = spaceIdx;
+    }
+    const isLast = lines.length === maxLines - 1;
+    let chunk = remaining.slice(0, split).trim();
+    if (isLast && remaining.slice(split).trim().length > 0) {
+      while (chunk.length > 1 && ctx.measureText(`${chunk}…`).width > maxW) {
+        chunk = chunk.slice(0, -1);
+      }
+      chunk = `${chunk}…`;
+      lines.push(chunk);
+      remaining = '';
+    } else {
+      lines.push(chunk);
+      remaining = remaining.slice(split).trim();
+    }
+  }
+  return lines;
+}
+
+function formatClock(ms: number): string {
+  const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function computeInterpolatedNowMs(): number {
+  const est = Math.max(0, player.getInterpolatedTimeMs());
+  return player.durationMs > 0 ? Math.min(player.durationMs, est) : est;
+}
+
+function rebuildLayout(centerHero: boolean) {
+  const tileSize = resolveFoliaTileSize(viewportW, viewportH);
+  const gap = props.stageOptions?.gap ?? 2;
+  const next = computeFolia2DLayout(player.queue, player.currentIndex, tileSize, gap);
+  cachedLayout = next;
+  if (!next) return;
+  if (centerHero) {
+    const centered = computeCenteredHeroCamera(next, viewportW, viewportH);
+    camX = centered.camX;
+    camY = centered.camY;
+    targetCamX = null;
+    targetCamY = null;
+    velX = 0;
+    velY = 0;
+    pannedAway.value = false;
+  } else {
+    const clamped = clampFoliaCamera(next, camX, camY, viewportW, viewportH, 16);
+    camX = clamped.camX;
+    camY = clamped.camY;
+    updatePannedState();
+  }
+  markDirty();
+}
+
+function updatePannedState() {
+  if (!cachedLayout) {
+    pannedAway.value = false;
+    return;
+  }
+  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH);
+  const dist = Math.hypot(camX - centered.camX, camY - centered.camY);
+  const away = dist > 72;
+  if (pannedAway.value !== away) {
+    pannedAway.value = away;
+  }
+}
+
+function recenterCamera(smooth = true) {
+  if (!cachedLayout) return;
+  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH);
+  velX = 0;
+  velY = 0;
+  if (smooth) {
+    targetCamX = centered.camX;
+    targetCamY = centered.camY;
+    ensureRaf();
+  } else {
+    camX = centered.camX;
+    camY = centered.camY;
+    targetCamX = null;
+    targetCamY = null;
+    pannedAway.value = false;
+    markDirty();
+  }
+}
+
+function drawPlayIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, playing: boolean) {
+  ctx.fillStyle = '#ffffff';
+  if (playing) {
+    ctx.fillRect(cx - 4.5, cy - 5.5, 3, 11);
+    ctx.fillRect(cx + 1.5, cy - 5.5, 3, 11);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, cy - 6);
+    ctx.lineTo(cx + 6, cy);
+    ctx.lineTo(cx - 4, cy + 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawPrevNextIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, isNext: boolean) {
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  const dir = isNext ? 1 : -1;
+  ctx.beginPath();
+  ctx.moveTo(cx - 5 * dir, cy - 4.5);
+  ctx.lineTo(cx + 3 * dir, cy);
+  ctx.lineTo(cx - 5 * dir, cy + 4.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(cx + (dir > 0 ? 3.5 : -5.5), cy - 4.5, 2, 9);
+}
+
+function drawPlayModeBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  if (player.playMode === 'shuffle') {
+    ctx.moveTo(cx - 5, cy - 3);
+    ctx.lineTo(cx + 5, cy + 3);
+    ctx.moveTo(cx - 5, cy + 3);
+    ctx.lineTo(cx + 5, cy - 3);
+  } else if (player.playMode === 'repeat-one') {
+    ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 7px ${SYSTEM_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('1', cx, cy + 0.5);
+    return;
+  } else {
+    ctx.arc(cx, cy, 4.5, 0.25, Math.PI * 1.85);
+  }
+  ctx.stroke();
+}
+
+function renderCanvasFrame() {
+  const canvas = canvasRef.value;
+  if (!canvas || viewportW <= 0 || viewportH <= 0) return;
+
+  const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+  const pixelW = Math.round(viewportW * dpr);
+  const pixelH = Math.round(viewportH * dpr);
+  if (lastRenderedCanvasW !== pixelW || lastRenderedCanvasH !== pixelH || lastRenderedDpr !== dpr) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+    lastRenderedCanvasW = pixelW;
+    lastRenderedCanvasH = pixelH;
+    lastRenderedDpr = dpr;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#08090f';
+  ctx.fillRect(0, 0, viewportW, viewportH);
+
+  const layout = cachedLayout;
+  if (!layout) return;
+
+  const tileRadius = layout.gap === 0 ? 0 : 4;
+  const showCaptions = Boolean(props.stageOptions?.showTileCaptions);
+  const rimGlow = props.stageOptions?.rimGlow !== false;
+  const visibleCells = computeVisibleFoliaCells(layout, camX, camY, viewportW, viewportH, 1);
+
+  // 1. Render background 1x1 album mosaic tiles cleanly on a single canvas
+  for (let i = 0; i < visibleCells.length; i += 1) {
+    const cell = visibleCells[i];
+    const sx = cell.x + camX;
+    const sy = cell.y + camY;
+    const size = layout.cellSize;
+
+    ctx.save();
+    traceRoundedRect(ctx, sx, sy, size, size, tileRadius);
+    ctx.clip();
+
+    ctx.fillStyle = TILE_FALLBACK_RGB[(cell.queueIndex + cell.col) % TILE_FALLBACK_RGB.length];
+    ctx.fillRect(sx, sy, size, size);
+
+    const coverUrl = cell.song.coverUrl || '';
+    const img = requestCoverImage(coverUrl);
+    if (img) {
+      drawCoverBitmap(ctx, img, sx, sy, size, size);
+    }
+
+    if (showCaptions) {
+      const grad = ctx.createLinearGradient(0, sy + size * 0.58, 0, sy + size);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      grad.addColorStop(1, 'rgba(6, 7, 12, 0.78)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx, sy + size * 0.56, size, size * 0.44);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'left';
+      ctx.font = `600 10px ${SYSTEM_FONT}`;
+      const caption = wrapCanvasText(ctx, cell.song.title, size - 12, 1)[0] || '';
+      if (caption) ctx.fillText(caption, sx + 6, sy + size - 6);
+    }
+
+    // Subtle crisp tile hairline so adjacent dark covers never bleed ambiguously
+    if (layout.gap > 0) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      traceRoundedRect(ctx, sx + 0.5, sy + 0.5, size - 1, size - 1, tileRadius);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 2. Render center 2x2 Now-Playing Hero Card (zero SaveLayer black-hole bug!)
+  const h = layout.hero;
+  const hx = h.x + camX;
+  const hy = h.y + camY;
+  const hw = h.width;
+  const hh = h.height;
+  hitControls = [];
+
+  if (hx + hw >= -24 && hx <= viewportW + 24 && hy + hh >= -24 && hy <= viewportH + 24) {
+    const heroRadius = layout.gap === 0 ? 6 : 10;
+    const heroCoverUrl = props.displayedCoverUrl || h.song.coverUrl || '';
+    const heroImg = requestCoverImage(heroCoverUrl);
+    if (heroImg && heroBlurKey !== heroCoverUrl) {
+      buildBlurredHeroTexture(heroCoverUrl, heroImg);
+    }
+
+    ctx.save();
+    traceRoundedRect(ctx, hx, hy, hw, hh, heroRadius);
+    ctx.clip();
+
+    ctx.fillStyle = '#121521';
+    ctx.fillRect(hx, hy, hw, hh);
+    if (heroBlurCanvas && heroBlurKey === heroCoverUrl) {
+      ctx.drawImage(heroBlurCanvas, hx, hy, hw, hh);
+    } else if (heroImg) {
+      drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
+    }
+
+    // Balanced readability scrim over blurred cover art
+    const scrim = ctx.createLinearGradient(0, hy, 0, hy + hh);
+    scrim.addColorStop(0, 'rgba(8, 10, 18, 0.58)');
+    scrim.addColorStop(0.5, 'rgba(8, 10, 18, 0.44)');
+    scrim.addColorStop(1, 'rgba(6, 8, 14, 0.78)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(hx, hy, hw, hh);
+
+    const pad = Math.round(Math.max(12, hw * 0.065));
+    const innerW = hw - pad * 2;
+
+    // Top metadata (track title + artist)
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `700 ${Math.round(Math.max(12, hw * 0.056))}px ${SYSTEM_FONT}`;
+    ctx.fillStyle = '#ffffff';
+    const titleLines = wrapCanvasText(ctx, h.song.title, innerW, 1);
+    if (titleLines[0]) {
+      ctx.fillText(titleLines[0], hx + pad, hy + pad);
+    }
+
+    ctx.font = `500 ${Math.round(Math.max(10.5, hw * 0.044))}px ${SYSTEM_FONT}`;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+    const artistLines = wrapCanvasText(ctx, h.song.artist || '', innerW, 1);
+    if (artistLines[0]) {
+      ctx.fillText(artistLines[0], hx + pad, hy + pad + Math.round(hw * 0.075));
+    }
+
+    // Center Folia Lyrics Block
+    const nowMs = computeInterpolatedNowMs();
+    const lines = player.lyrics.lines;
+    let activeIdx = -1;
+    if (lines.length > 0) {
+      for (let i = 0; i < lines.length; i += 1) {
+        if (lines[i].startMs <= nowMs + 140) activeIdx = i;
+        else break;
+      }
+      if (activeIdx < 0) activeIdx = 0;
+    }
+
+    const activeLine = activeIdx >= 0 ? lines[activeIdx] : null;
+    const nextLine = activeIdx >= 0 && activeIdx + 1 < lines.length ? lines[activeIdx + 1] : null;
+
+    const lyricTop = hy + Math.round(hh * 0.34);
+    const lyricFontPx = Math.round(Math.max(16, Math.min(24, hw * 0.088)));
+    const lyricLineH = Math.round(lyricFontPx * 1.28);
+    ctx.font = `800 ${lyricFontPx}px ${SYSTEM_FONT}`;
+
+    if (activeLine && activeLine.text) {
+      const wrappedActive = wrapCanvasText(ctx, activeLine.text, innerW, 2);
+      const sweepRatio = computeActiveLineSweepRatio(activeLine, nowMs);
+      const totalChars = wrappedActive.reduce((acc, s) => acc + Math.max(1, s.length), 0);
+      let passedChars = 0;
+
+      for (let r = 0; r < wrappedActive.length; r += 1) {
+        const rowText = wrappedActive[r];
+        const ry = lyricTop + r * lyricLineH;
+        const rowW = ctx.measureText(rowText).width;
+        const rowLen = Math.max(1, rowText.length);
+        const startRatio = passedChars / totalChars;
+        const endRatio = (passedChars + rowLen) / totalChars;
+        passedChars += rowLen;
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.fillText(rowText, hx + pad, ry);
+
+        if (sweepRatio > startRatio) {
+          const rowFrac = sweepRatio >= endRatio ? 1 : (sweepRatio - startRatio) / Math.max(0.001, endRatio - startRatio);
+          const sweepW = rowW * Math.max(0, Math.min(1, rowFrac));
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(hx + pad - 2, ry - 4, sweepW + 3, lyricLineH + 6);
+          ctx.clip();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(rowText, hx + pad, ry);
+          ctx.restore();
+        }
+      }
+
+      const subStartY = lyricTop + wrappedActive.length * lyricLineH + 8;
+      if (settings.showTranslation && activeLine.translation) {
+        ctx.font = `500 ${Math.round(Math.max(11.5, lyricFontPx * 0.62))}px ${SYSTEM_FONT}`;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        const transLine = wrapCanvasText(ctx, activeLine.translation, innerW, 1)[0];
+        if (transLine) ctx.fillText(transLine, hx + pad, subStartY);
+      } else if (nextLine?.text) {
+        ctx.font = `600 ${Math.round(Math.max(12, lyricFontPx * 0.66))}px ${SYSTEM_FONT}`;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+        const nextStr = wrapCanvasText(ctx, nextLine.text, innerW, 1)[0];
+        if (nextStr) ctx.fillText(nextStr, hx + pad, subStartY);
+      }
+    } else {
+      ctx.font = `700 ${Math.round(Math.max(15, hw * 0.072))}px ${SYSTEM_FONT}`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      const fallbackText = h.song.album || h.song.artist || t('np.mosaicNoLyrics');
+      const wrapped = wrapCanvasText(ctx, fallbackText, innerW, 2);
+      wrapped.forEach((line, idx) => {
+        ctx.fillText(line, hx + pad, lyricTop + idx * lyricLineH);
+      });
+    }
+
+    // Bottom minimalist transport bar & progress scrubber
+    const footerH = 38;
+    const footerY = hy + hh - footerH - 4;
+    const btnY = footerY + 14;
+    const stepX = 28;
+    const startX = hx + pad + 10;
+
+    drawPlayIcon(ctx, startX, btnY, player.isPlaying);
+    hitControls.push({ id: 'play', x: startX - 14, y: footerY, w: 28, h: 30 });
+
+    drawPrevNextIcon(ctx, startX + stepX, btnY, false);
+    hitControls.push({ id: 'prev', x: startX + stepX - 14, y: footerY, w: 28, h: 30 });
+
+    drawPlayModeBadge(ctx, startX + stepX * 2, btnY);
+    hitControls.push({ id: 'mode', x: startX + stepX * 2 - 14, y: footerY, w: 28, h: 30 });
+
+    drawPrevNextIcon(ctx, startX + stepX * 3, btnY, true);
+    hitControls.push({ id: 'next', x: startX + stepX * 3 - 14, y: footerY, w: 28, h: 30 });
+
+    const clockText = `${formatClock(nowMs)} / ${formatClock(player.durationMs)}`;
+    ctx.font = `600 10px ${SYSTEM_FONT}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fillText(clockText, hx + hw - pad, btnY);
+
+    // Thin interactive scrubber along bottom edge of hero card
+    const barY = hy + hh - 7;
+    const ratio = player.durationMs > 0 ? Math.max(0, Math.min(1, nowMs / player.durationMs)) : 0;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.20)';
+    ctx.fillRect(hx + pad, barY, innerW, 2.5);
+    ctx.fillStyle = rimGlow ? player.palette.accentLight || '#ff5d7d' : '#ffffff';
+    ctx.fillRect(hx + pad, barY, innerW * ratio, 2.5);
+    hitControls.push({ id: 'scrub', x: hx + pad, y: barY - 10, w: innerW, h: 18 });
+
+    ctx.restore();
+
+    // Outer subtle luminous rim around active 2x2 hero tile
+    ctx.save();
+    ctx.strokeStyle = rimGlow ? player.palette.accentLight || 'rgba(255, 96, 130, 0.85)' : 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = 1.6;
+    traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function markDirty() {
+  dirty = true;
+  ensureRaf();
+}
+
+function stopRaf() {
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+}
+
+function ensureRaf() {
+  if (!props.active || rafId) return;
+  lastFrameTs = performance.now();
+  rafId = requestAnimationFrame(stepFrame);
+}
+
+function stepFrame(now: number) {
+  rafId = 0;
+  if (!props.active) return;
+
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTs) / 1000));
+  lastFrameTs = now;
+  let needsMoreFrames = false;
+
+  if (cachedLayout && !isDragging) {
+    if (targetCamX !== null && targetCamY !== null) {
+      const k = 1 - Math.exp(-12 * dt);
+      camX += (targetCamX - camX) * k;
+      camY += (targetCamY - camY) * k;
+      if (Math.hypot(targetCamX - camX, targetCamY - camY) < 0.4) {
+        camX = targetCamX;
+        camY = targetCamY;
+        targetCamX = null;
+        targetCamY = null;
+        updatePannedState();
+      } else {
+        needsMoreFrames = true;
+      }
+      dirty = true;
+    } else if (Math.abs(velX) > 8 || Math.abs(velY) > 8) {
+      const clamped = clampFoliaCamera(cachedLayout, camX + velX * dt, camY + velY * dt, viewportW, viewportH, 16);
+      if (clamped.camX !== camX + velX * dt) velX = 0;
+      if (clamped.camY !== camY + velY * dt) velY = 0;
+      camX = clamped.camX;
+      camY = clamped.camY;
+      const friction = Math.exp(-5.4 * dt);
+      velX *= friction;
+      velY *= friction;
+      updatePannedState();
+      dirty = true;
+      needsMoreFrames = true;
+    } else if (velX !== 0 || velY !== 0) {
+      velX = 0;
+      velY = 0;
+      updatePannedState();
+    }
+  }
+
+  if (player.isPlaying) {
+    dirty = true;
+    needsMoreFrames = true;
+  }
+
+  if (dirty) {
+    renderCanvasFrame();
+    dirty = false;
+  }
+
+  if (needsMoreFrames) {
+    rafId = requestAnimationFrame(stepFrame);
+  }
+}
+
+function getLocalPoint(clientX: number, clientY: number): { x: number; y: number } {
+  const el = stageRef.value;
+  if (!el) return { x: clientX, y: clientY };
+  const rect = el.getBoundingClientRect();
+  return { x: clientX - rect.left, y: clientY - rect.top };
+}
+
+function handlePointerDown(e: PointerEvent) {
+  if (!props.active || (e.button !== 0 && e.pointerType === 'mouse')) return;
+  activePointerId = e.pointerId;
+  isDragging = true;
+  didDragMove = false;
+  targetCamX = null;
+  targetCamY = null;
+  velX = 0;
+  velY = 0;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+  dragOriginCamX = camX;
+  dragOriginCamY = camY;
+  lastMoveX = e.clientX;
+  lastMoveY = e.clientY;
+  lastMoveTs = performance.now();
+  try {
+    canvasRef.value?.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore pointer capture issues on synthetic tests
+  }
+}
+
+function handlePointerMove(e: PointerEvent) {
+  if (!isDragging || e.pointerId !== activePointerId || !cachedLayout) return;
+  const dx = e.clientX - dragStartX;
+  const dy = e.clientY - dragStartY;
+  if (!didDragMove && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+    didDragMove = true;
+  }
+  if (!didDragMove) return;
+
+  const next = clampFoliaCamera(
+    cachedLayout,
+    dragOriginCamX + dx,
+    dragOriginCamY + dy,
+    viewportW,
+    viewportH,
+    16,
+  );
+  camX = next.camX;
+  camY = next.camY;
+  const now = performance.now();
+  const dt = Math.max(4, now - lastMoveTs);
+  velX = ((e.clientX - lastMoveX) / dt) * 1000;
+  velY = ((e.clientY - lastMoveY) / dt) * 1000;
+  lastMoveX = e.clientX;
+  lastMoveY = e.clientY;
+  lastMoveTs = now;
+  updatePannedState();
+  markDirty();
+}
+
+function handlePointerUp(e: PointerEvent) {
+  if (e.pointerId !== activePointerId) return;
+  isDragging = false;
+  activePointerId = -1;
+  try {
+    canvasRef.value?.releasePointerCapture(e.pointerId);
+  } catch {
+    // ignore
+  }
+
+  if (didDragMove) {
+    ensureRaf();
+    return;
+  }
+
+  // Handle tap inside canvas
+  const pt = getLocalPoint(e.clientX, e.clientY);
+  for (const ctrl of hitControls) {
+    if (pt.x >= ctrl.x && pt.x <= ctrl.x + ctrl.w && pt.y >= ctrl.y && pt.y <= ctrl.y + ctrl.h) {
+      echoSystem.haptic('light');
+      if (ctrl.id === 'play') void player.togglePlay();
+      else if (ctrl.id === 'prev') void player.previous();
+      else if (ctrl.id === 'next') void player.next();
+      else if (ctrl.id === 'mode') player.cyclePlayMode();
+      else if (ctrl.id === 'scrub' && player.durationMs > 0) {
+        const ratio = Math.max(0, Math.min(1, (pt.x - ctrl.x) / Math.max(1, ctrl.w)));
+        void player.seek(Math.round(ratio * player.durationMs));
+      }
+      markDirty();
+      return;
+    }
+  }
+
+  const hit = hitTestFoliaCanvasPoint(cachedLayout, camX, camY, pt.x, pt.y);
+  if (hit?.kind === 'tile') {
+    echoSystem.haptic('medium');
+    if (hit.cell.queueIndex === player.currentIndex) {
+      void player.togglePlay();
+    } else {
+      void player.playQueue(player.queue, hit.cell.queueIndex);
+    }
+  }
+}
+
+function handleWheel(e: WheelEvent) {
+  if (!props.active || !cachedLayout) return;
+  targetCamX = null;
+  targetCamY = null;
+  const clamped = clampFoliaCamera(cachedLayout, camX - e.deltaX, camY - e.deltaY, viewportW, viewportH, 16);
+  camX = clamped.camX;
+  camY = clamped.camY;
+  updatePannedState();
+  markDirty();
+}
+
+function syncViewportSize() {
+  const el = stageRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    viewportW = Math.round(rect.width);
+    viewportH = Math.round(rect.height);
+    rebuildLayout(!pannedAway.value);
+  }
+}
+
+watch(
+  () => [props.active, player.queue.length, player.currentIndex, props.stageOptions?.gap, props.stageOptions?.showTileCaptions, props.stageOptions?.rimGlow],
+  ([act], prev) => {
+    const prevIdx = Array.isArray(prev) ? prev[2] : -1;
+    const trackChanged = player.currentIndex !== prevIdx;
+    rebuildLayout(!pannedAway.value || (trackChanged && props.stageOptions?.autoRecenter !== false));
+    if (act) {
+      pumpCoverQueue();
+      ensureRaf();
+    } else {
+      stopRaf();
+    }
+  },
+);
+
+watch(
+  () => [player.isPlaying, player.lyrics.lines.length, props.displayedCoverUrl, settings.showTranslation],
+  () => {
+    markDirty();
+  },
+);
+
+const canShowRecenter = computed(() => pannedAway.value);
+
+let resizeObs: ResizeObserver | null = null;
+onMounted(() => {
+  syncViewportSize();
+  recenterCamera(false);
+  if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
+    resizeObs = new ResizeObserver(() => {
+      syncViewportSize();
+    });
+    resizeObs.observe(stageRef.value);
+  }
+  if (props.active) ensureRaf();
+});
+
+onUnmounted(() => {
+  stopRaf();
+  resizeObs?.disconnect();
+  resizeObs = null;
+});
+</script>
+
+<template>
+  <div
+    ref="stageRef"
+    class="fc-root"
+    data-folia-mosaic-stage
+    @wheel.prevent="handleWheel"
+  >
+    <canvas
+      ref="canvasRef"
+      class="fc-canvas"
+      data-folia-canvas
+      @pointerdown="handlePointerDown"
+      @pointermove="handlePointerMove"
+      @pointerup="handlePointerUp"
+      @pointercancel="handlePointerUp"
+    />
+
+    <button
+      v-if="canShowRecenter"
+      type="button"
+      class="fc-recenter-btn am-tap"
+      data-folia-recenter-btn
+      @click.stop="recenterCamera(true); echoSystem.haptic('light')"
+    >
+      <Icon :icon="iconFocus2" class="w-3.5 h-3.5" />
+      <span>{{ t('np.mosaicRecenter') }}</span>
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.fc-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #08090f;
+  user-select: none;
+}
+
+.fc-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.fc-recenter-btn {
+  position: absolute;
+  left: max(var(--safe-left), 16px);
+  bottom: max(var(--safe-bottom), 14px);
+  z-index: 20;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.24);
+  background: rgba(10, 12, 20, 0.72);
+  color: rgba(255, 255, 255, 0.94);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+</style>

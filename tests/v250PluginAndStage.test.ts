@@ -245,6 +245,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
     const registry = validateRegistryIndex(rawReg);
     expect(registry.plugins.map((p) => p.id).sort()).toEqual([
       'melune-daily-checkin',
+      'melune-folia',
       'melune-local-music',
       'melune-lyric-cleaner',
       'melune-playlist-import',
@@ -254,7 +255,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
     ]);
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.1',
+      getAppVersion: () => '2.6.2',
       getActiveAccount: () => ({ userid: '10086', nickname: 'Hayden', isVip: true, tvipEndTime: '2027-01-01' }),
       listAccounts: () => [{ userid: '10086', nickname: 'Hayden', isVip: true, tvipEndTime: '2027-01-01' }],
       getAuthForUser: () => ({ userid: '10086', token: 'mock_token_never_exposed' }),

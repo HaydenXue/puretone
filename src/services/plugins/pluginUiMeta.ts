@@ -9,6 +9,7 @@ import iconTool from '@iconify/icons-tabler/tool';
 import iconMoon from '@iconify/icons-tabler/moon';
 import iconWand from '@iconify/icons-tabler/wand';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
+import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import type { MelunePermission, MelunePluginManifest } from './types';
 
 export interface PluginVisualIdentity {
@@ -21,6 +22,13 @@ export function resolvePluginVisual(manifest: Pick<MelunePluginManifest, 'icon' 
   const iconKey = String(manifest.icon || '').toLowerCase();
   const cat = manifest.category || 'utility';
 
+  if (iconKey === 'layout-grid' || iconKey === 'mosaic') {
+    return {
+      icon: iconLayoutGrid,
+      gradientClass: 'from-[#6366f1] to-[#ec4899]',
+      categoryLabel: '视觉舞台',
+    };
+  }
   if (iconKey === 'calendar-check') {
     return {
       icon: iconCalendarCheck,
@@ -93,6 +101,8 @@ export const PLUGIN_PERMISSION_META: Record<MelunePermission, { label: string; d
   'kugou.playlist': { label: '云端歌单读写', desc: '允许查询歌单、新建歌单及批量写入曲目（由宿主统一代理同步）' },
   'audio.resolver': { label: '音频源解析扩展', desc: '提供备用候选音源检索与单曲锁定能力' },
   'lyric.filter': { label: '歌词净化过滤', desc: '在展示前对歌词文本执行过滤或排版增强' },
+  'lyric.style': { label: '歌词视觉预设扩展', desc: '向宿主播放器注册声明式歌词排版样式与视觉参数（零原始 HTML 注入）' },
+  'landscape.stage': { label: '横屏舞台扩展', desc: '向横屏播放器注册声明式 120Hz 画布舞台模式（仅限预设，安全隔离）' },
   'ui.panel': { label: '扩展控制面板', desc: '在扩展中心展示声明式控制卡片（禁止原始 HTML 注入）' },
   'lifecycle.launch': { label: '启动与登录事件', desc: '允许按扩展内用户开关响应应用启动或登录完成事件' },
   'player.control': { label: '播放控制与队列', desc: '允许读取播放状态、定时暂停或直接播放扩展导入的曲目队列' },

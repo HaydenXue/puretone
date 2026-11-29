@@ -102,7 +102,7 @@ describe('v2.6.0 Module 1: Beta / Stable Dual Update Channels & SemVer 2.0 Pre-R
     expect(ci).toContain('latest.json');
     expect(ci).toContain('IS_PRERELEASE');
     expect(ci).toContain('prerelease');
-    expect(FALLBACK_APP_VERSION).toBe('2.6.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.6.2');
   });
 });
 
@@ -151,19 +151,19 @@ describe('v2.6.0 Module 3: Folia Landscape Cover Mosaic Gallery', () => {
     expect(computeActiveLineSweepRatio(lrcLine, 4000)).toBeCloseTo(0.5, 2);
   });
 
-  it('verifies FoliaMosaicStage & LandscapeStudioStage 3-mode integration and Chromium 80 safety', () => {
-    const mosaicVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FoliaMosaicStage.vue'), 'utf8');
+  it('verifies FoliaCanvasMosaicStage & plugin-gated LandscapeStudioStage integration and Chromium 80 safety', () => {
+    const mosaicVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FoliaCanvasMosaicStage.vue'), 'utf8');
     expect(mosaicVue).toContain('data-folia-mosaic-stage');
-    expect(mosaicVue).toContain('data-folia-hero-card');
-    expect(mosaicVue).toContain('data-folia-lyrics');
-    expect(mosaicVue).toContain('data-folia-scrubber');
+    expect(mosaicVue).toContain('data-folia-canvas');
+    expect(mosaicVue).toContain('data-folia-recenter-btn');
     expect(mosaicVue).not.toContain('aspect-ratio');
     expect(mosaicVue).not.toContain(':global(.dark)');
     expect(mosaicVue).not.toContain('color-mix(');
+    expect(mosaicVue).not.toContain('background-clip: text');
 
     const lsVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LandscapeStudioStage.vue'), 'utf8');
-    expect(lsVue).toContain('FoliaMosaicStage');
-    expect(lsVue).toContain("mode === 'mosaic'");
+    expect(lsVue).toContain('FoliaCanvasMosaicStage');
+    expect(lsVue).toContain("mode === 'mosaic' && activePluginMosaicStage");
     expect(lsVue).toContain('settings.landscapeDefaultMode');
     expect(lsVue).toContain('data-landscape-mosaic');
   });
