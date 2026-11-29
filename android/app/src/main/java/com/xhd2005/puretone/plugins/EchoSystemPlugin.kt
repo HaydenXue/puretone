@@ -12,19 +12,25 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.graphics.drawable.ColorDrawable
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -43,6 +49,7 @@ import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.lockscreen.MeluneLockScreenActivity
+import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -53,6 +60,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -169,6 +177,11 @@ private object SensitiveKvCipher {
 class EchoSystemPlugin : Plugin() {
 
     private lateinit var dbHelper: PureToneKvDbHelper
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val orientationTransitionSeq = AtomicInteger(0)
+    private var orientationCurtainView: FluidTransitionCurtainView? = null
+    private var curtainAutoDismissRunnable: Runnable? = null
+    private var pendingOrientationResolver: (() -> Unit)? = null
     private val updateExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val updateDownloadInProgress = AtomicBoolean(false)
@@ -217,6 +230,16 @@ class EchoSystemPlugin : Plugin() {
 
     override fun handleOnDestroy() {
         if (instance === this) instance = null
+        orientationTransitionSeq.incrementAndGet()
+        pendingOrientationResolver?.invoke()
+        pendingOrientationResolver = null
+        curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+        curtainAutoDismissRunnable = null
+        orientationCurtainView?.let { v ->
+            v.animate().cancel()
+            (v.parent as? ViewGroup)?.removeView(v)
+        }
+        orientationCurtainView = null
         updateExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         if (::dbHelper.isInitialized) {
@@ -324,33 +347,193 @@ class EchoSystemPlugin : Plugin() {
         call.resolve()
     }
 
+    private fun dismissOrientationCurtainLocked(expectedTransitionId: Int = 0) {
+        val currentSeq = orientationTransitionSeq.get()
+        if (expectedTransitionId != 0 && expectedTransitionId != currentSeq) {
+            return
+        }
+        curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+        curtainAutoDismissRunnable = null
+        val curtain = orientationCurtainView ?: return
+        curtain.animate().cancel()
+        curtain.animate()
+            .alpha(0f)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                if (orientationTransitionSeq.get() == currentSeq) {
+                    (curtain.parent as? ViewGroup)?.removeView(curtain)
+                    if (orientationCurtainView === curtain) {
+                        orientationCurtainView = null
+                    }
+                }
+            }
+            .start()
+    }
+
     @PluginMethod
     fun setScreenOrientation(call: PluginCall) {
         val mode = call.getString("mode") ?: "portrait"
-        activity?.runOnUiThread {
-            val act = activity ?: return@runOnUiThread
-            val window = act.window ?: return@runOnUiThread
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val lp = window.attributes
-                lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
-                window.attributes = lp
+        val targetLandscape = mode == "landscape"
+        val useCurtain = call.getBoolean("useCurtain", true) ?: true
+        val autoDismissMs = (call.getInt("autoDismissMs") ?: 1100).coerceIn(180, 2500).toLong()
+        val rawColors = call.getArray("fluidColors")?.let { arr ->
+            val list = ArrayList<String>(4)
+            for (i in 0 until arr.length()) {
+                val c = arr.optString(i, "")
+                if (c.isNotBlank()) list.add(c)
             }
-            val controller = WindowCompat.getInsetsController(window, window.decorView)
-            if (mode == "landscape") {
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-            ViewCompat.requestApplyInsets(window.decorView)
+            list
         }
-        call.resolve()
+
+        val resolved = AtomicBoolean(false)
+        fun resolveOnce(rotated: Boolean, transitionId: Int) {
+            if (resolved.compareAndSet(false, true)) {
+                call.resolve(
+                    JSObject()
+                        .put("rotated", rotated)
+                        .put("transitionId", transitionId),
+                )
+            }
+        }
+
+        val act = activity
+        if (act == null) {
+            resolveOnce(false, 0)
+            return
+        }
+
+        act.runOnUiThread {
+            val window = act.window
+            if (window == null) {
+                resolveOnce(false, 0)
+                return@runOnUiThread
+            }
+
+            // Lock deep dark window & WebView surface before rotation so no white gap can ever bleed through
+            window.setBackgroundDrawable(ColorDrawable(FluidTransitionCurtainView.BASE_DARK_COLOR))
+            bridge?.webView?.setBackgroundColor(FluidTransitionCurtainView.BASE_DARK_COLOR)
+
+            val applyNativeOrientation = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val lp = window.attributes
+                    lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+                    window.attributes = lp
+                }
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (targetLandscape) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                ViewCompat.requestApplyInsets(window.decorView)
+            }
+
+            val currentIsLandscape =
+                act.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val decor = window.decorView as? ViewGroup
+
+            // Skip unnecessary curtain fade when already in target orientation with no active curtain
+            if (!useCurtain || decor == null || (currentIsLandscape == targetLandscape && orientationCurtainView == null)) {
+                applyNativeOrientation()
+                resolveOnce(currentIsLandscape != targetLandscape, 0)
+                return@runOnUiThread
+            }
+
+            val tid = orientationTransitionSeq.incrementAndGet()
+            pendingOrientationResolver?.invoke()
+            pendingOrientationResolver = { resolveOnce(false, 0) }
+            curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+            curtainAutoDismissRunnable = null
+
+            val curtain = orientationCurtainView ?: FluidTransitionCurtainView(act).also { created ->
+                created.alpha = 0f
+                decor.addView(
+                    created,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+                orientationCurtainView = created
+            }
+            if (curtain.parent !== decor) {
+                (curtain.parent as? ViewGroup)?.removeView(curtain)
+                decor.addView(
+                    curtain,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+            curtain.bringToFront()
+            curtain.setFluidColors(rawColors)
+
+            val scheduleFailSafeDismiss = {
+                val guard = Runnable { dismissOrientationCurtainLocked(tid) }
+                curtainAutoDismissRunnable = guard
+                uiHandler.postDelayed(guard, autoDismissMs)
+            }
+
+            val commitRotationAfterOpaqueFrame = {
+                pendingOrientationResolver = null
+                if (orientationTransitionSeq.get() == tid) {
+                    applyNativeOrientation()
+                    scheduleFailSafeDismiss()
+                    resolveOnce(true, tid)
+                } else {
+                    resolveOnce(false, 0)
+                }
+            }
+
+            curtain.animate().cancel()
+            if (curtain.alpha >= 0.99f) {
+                curtain.alpha = 1f
+                // Ensure the updated opaque fluid curtain is committed on a VSync before OS rotation snapshot
+                curtain.postOnAnimation { commitRotationAfterOpaqueFrame() }
+            } else {
+                curtain.animate()
+                    .alpha(1f)
+                    .setDuration(110L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .withEndAction {
+                        if (orientationTransitionSeq.get() == tid) {
+                            curtain.alpha = 1f
+                            curtain.postOnAnimation { commitRotationAfterOpaqueFrame() }
+                        } else {
+                            resolveOnce(false, 0)
+                        }
+                    }
+                    .start()
+            }
+        }
+    }
+
+    @PluginMethod
+    fun completeOrientationTransition(call: PluginCall) {
+        val transitionId = call.getInt("transitionId") ?: 0
+        val act = activity
+        if (act == null) {
+            call.resolve(JSObject().put("dismissed", false))
+            return
+        }
+        act.runOnUiThread {
+            val currentSeq = orientationTransitionSeq.get()
+            if (transitionId != 0 && transitionId != currentSeq) {
+                call.resolve(JSObject().put("dismissed", false))
+                return@runOnUiThread
+            }
+            dismissOrientationCurtainLocked(transitionId)
+            call.resolve(JSObject().put("dismissed", true))
+        }
     }
 
     @PluginMethod

@@ -8,6 +8,7 @@ import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.TrackMetadataPayload
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
+import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -422,5 +423,26 @@ class PureTonePluginUnitTest {
         assertEquals("单曲循环", EchoPlaybackService.resolvePlayModeLabel("repeat-one"))
         assertEquals("私人电台", EchoPlaybackService.resolvePlayModeLabel("fm"))
         assertEquals("列表循环", EchoPlaybackService.resolvePlayModeLabel("sequence"))
+    }
+
+    @Test
+    fun fluidTransitionCurtainColorParser_handlesHexVariantsAndInvalidFallbacks() {
+        // Default fallback when null or empty
+        val defaults = FluidTransitionCurtainView.parseFluidColors(null)
+        assertEquals(4, defaults.size)
+        assertEquals(FluidTransitionCurtainView.DEFAULT_FLUID_COLORS[0], defaults[0])
+        assertEquals(FluidTransitionCurtainView.DEFAULT_FLUID_COLORS[3], defaults[3])
+
+        // Valid #RRGGBB, #RGB, and malformed entries safely mixed
+        val parsed = FluidTransitionCurtainView.parseFluidColors(
+            listOf("#112233", "#abc", "not-a-color", "#80445566"),
+        )
+        assertEquals(0xFF112233.toInt(), parsed[0])
+        assertEquals(0xFFAABBCC.toInt(), parsed[1])
+        assertEquals(FluidTransitionCurtainView.DEFAULT_FLUID_COLORS[2], parsed[2])
+        assertEquals(0x80445566.toInt(), parsed[3])
+
+        // Alpha helper preserves RGB channels while replacing alpha byte
+        assertEquals(0x7F112233, FluidTransitionCurtainView.withAlpha(0xFF112233.toInt(), 0x7F))
     }
 }

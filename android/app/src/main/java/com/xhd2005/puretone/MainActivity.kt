@@ -1,6 +1,8 @@
 package com.xhd2005.puretone
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -25,6 +27,10 @@ class MainActivity : BridgeActivity() {
 
         // Edge-to-edge layout for iOS 26 Liquid Glass full-bleed bars & punch-hole safe fullscreen landscape
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Lock deep dark window + WebView backdrop so async WebView resize during rotation never exposes white
+        val deepBackdrop = Color.parseColor("#0B1336")
+        window.setBackgroundDrawable(ColorDrawable(deepBackdrop))
+        bridge?.webView?.setBackgroundColor(deepBackdrop)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val lp = window.attributes
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES

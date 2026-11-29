@@ -45,7 +45,13 @@ export interface EchoSystemPluginInterface {
   clearSnapshotCache(): Promise<{ cleared: boolean }>;
   getInsets(): Promise<SafeAreaInsets>;
   setStatusBarStyle(options: { darkIcons: boolean }): Promise<void>;
-  setScreenOrientation(options: { mode: 'portrait' | 'landscape' }): Promise<void>;
+  setScreenOrientation(options: {
+    mode: 'portrait' | 'landscape';
+    fluidColors?: string[];
+    useCurtain?: boolean;
+    autoDismissMs?: number;
+  }): Promise<{ rotated?: boolean; transitionId?: number }>;
+  completeOrientationTransition(options?: { transitionId?: number }): Promise<{ dismissed?: boolean }>;
   checkLockScreenOverlayPermission(): Promise<{ granted: boolean }>;
   openLockScreenPermissionSettings(): Promise<{ opened: boolean }>;
   previewLockScreen(): Promise<{ launched: boolean }>;
@@ -189,9 +195,28 @@ export const echoSystem = {
     }
   },
 
-  async setScreenOrientation(mode: 'portrait' | 'landscape'): Promise<void> {
+  async setScreenOrientation(
+    mode: 'portrait' | 'landscape',
+    options?: { fluidColors?: string[]; useCurtain?: boolean; autoDismissMs?: number },
+  ): Promise<{ rotated: boolean; transitionId: number }> {
     if (Capacitor.isNativePlatform()) {
-      await EchoSystemNative.setScreenOrientation({ mode }).catch(() => {});
+      const res = await EchoSystemNative.setScreenOrientation({
+        mode,
+        fluidColors: options?.fluidColors,
+        useCurtain: options?.useCurtain ?? true,
+        autoDismissMs: options?.autoDismissMs,
+      }).catch(() => ({ rotated: false, transitionId: 0 }));
+      return {
+        rotated: Boolean(res?.rotated),
+        transitionId: Number(res?.transitionId || 0),
+      };
+    }
+    return { rotated: false, transitionId: 0 };
+  },
+
+  async completeOrientationTransition(transitionId = 0): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.completeOrientationTransition({ transitionId }).catch(() => {});
     }
   },
 
@@ -241,7 +266,7 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.5.4', versionCode: 24 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.5.5', versionCode: 25 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

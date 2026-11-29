@@ -134,6 +134,12 @@ body,
   touch-action: manipulation;
 }
 
+/* Lock dark HTML/body surface while full-screen NowPlaying is open so Light Mode never exposes a white edge during rotation */
+html.np-dark-backdrop,
+html.np-dark-backdrop body {
+  background-color: #0d0d10;
+}
+
 :root[data-locale="zh-TW"] body,
 :root[data-locale="zh-TW"] #app {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;

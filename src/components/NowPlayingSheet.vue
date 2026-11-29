@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { Capacitor } from '@capacitor/core';
 import { Icon } from '@iconify/vue';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
@@ -42,6 +43,9 @@ import {
 import {
   computeOrientationStageClass,
   doesViewportMatchOrientation,
+  GPU_SETTLE_DELAY_MS,
+  normalizeFluidCurtainColors,
+  ROTATION_WAIT_CEILING_MS,
   type OrientationTransitionPhase,
 } from '@/utils/orientationTransition';
 import { useDecodedCover } from '@/composables/useDecodedCover';
@@ -63,8 +67,9 @@ const { t } = useI18n();
 // Double-buffered pre-decoded cover URL: zero empty gray flash on track switch!
 const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl || '');
 
-// Two-phase choreographed orientation controller:
-// 110ms stage dissolve -> native Crossfade rotation -> single-shot mount at settled dims -> 260ms spring reveal!
+// Native fluid curtain + bidirectional render-ready orientation handshake:
+// Native DecorView curtain (110ms fade-in + VSync) -> OS Crossfade rotation -> viewport flip ->
+// single-shot mount + 2x rAF + GPU texture settle -> native curtain unveil (220ms). Zero half-screen white flash!
 const renderedLandscape = ref(false);
 const orientationPhase = ref<OrientationTransitionPhase>('idle');
 const orientationStageClass = computed(() => computeOrientationStageClass(orientationPhase.value));
@@ -73,6 +78,7 @@ const isLandscape = computed(() => renderedLandscape.value);
 let orientationSeq = 0;
 let orientationFadeTimer: ReturnType<typeof setTimeout> | null = null;
 let orientationWaitTimer: ReturnType<typeof setTimeout> | null = null;
+let orientationSettleTimer: ReturnType<typeof setTimeout> | null = null;
 let orientationResizeHandler: (() => void) | null = null;
 let orientationRaf = 0;
 
@@ -85,6 +91,10 @@ function clearOrientationTransitionTimers() {
     clearTimeout(orientationWaitTimer);
     orientationWaitTimer = null;
   }
+  if (orientationSettleTimer) {
+    clearTimeout(orientationSettleTimer);
+    orientationSettleTimer = null;
+  }
   if (orientationResizeHandler && typeof window !== 'undefined') {
     window.removeEventListener('resize', orientationResizeHandler);
     window.removeEventListener('orientationchange', orientationResizeHandler);
@@ -96,14 +106,33 @@ function clearOrientationTransitionTimers() {
   }
 }
 
-function runOrientationChoreography(targetLandscape: boolean) {
+function setDocumentDarkBackdrop(active: boolean) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.classList.toggle('np-dark-backdrop', active);
+}
+
+watch(
+  () => ui.nowPlayingOpen,
+  (open) => {
+    setDocumentDarkBackdrop(open);
+  },
+  { immediate: true },
+);
+
+async function runOrientationChoreography(targetLandscape: boolean) {
   const seq = ++orientationSeq;
   clearOrientationTransitionTimers();
+
+  const curtainColors = normalizeFluidCurtainColors(player.palette.fluidColors);
 
   if (!ui.nowPlayingOpen) {
     renderedLandscape.value = false;
     orientationPhase.value = 'idle';
-    void echoSystem.setScreenOrientation('portrait');
+    void echoSystem.setScreenOrientation('portrait', {
+      fluidColors: curtainColors,
+      useCurtain: true,
+      autoDismissMs: 320,
+    });
     return;
   }
 
@@ -111,13 +140,71 @@ function runOrientationChoreography(targetLandscape: boolean) {
     return;
   }
 
-  // Phase 1: Softly fade/scale outgoing stage while FluidCoverBackground stays full-bleed (zero black flash)
+  // Native Android path: synchronous DecorView FluidTransitionCurtainView covers WebView across the entire rotation
+  if (Capacitor.isNativePlatform()) {
+    const res = await echoSystem.setScreenOrientation(targetLandscape ? 'landscape' : 'portrait', {
+      fluidColors: curtainColors,
+      useCurtain: true,
+      autoDismissMs: 1100,
+    });
+    if (seq !== orientationSeq) return;
+
+    const transitionId = res.transitionId;
+    const commitNativeRotatedStage = () => {
+      if (seq !== orientationSeq) return;
+      clearOrientationTransitionTimers();
+      // Mount target stage ONCE behind the 100%-opaque native fluid curtain
+      renderedLandscape.value = targetLandscape;
+      orientationPhase.value = 'idle';
+      void nextTick(() => {
+        if (seq !== orientationSeq) return;
+        orientationRaf = requestAnimationFrame(() => {
+          if (seq !== orientationSeq) return;
+          orientationRaf = requestAnimationFrame(() => {
+            if (seq !== orientationSeq) return;
+            orientationRaf = 0;
+            // Allow Chromium Viz/GPU thread to swap the new full-width texture before native curtain fades out
+            orientationSettleTimer = setTimeout(() => {
+              orientationSettleTimer = null;
+              if (seq !== orientationSeq) return;
+              void echoSystem.completeOrientationTransition(transitionId);
+            }, GPU_SETTLE_DELAY_MS);
+          });
+        });
+      });
+    };
+
+    if (
+      typeof window === 'undefined' ||
+      !res.rotated ||
+      doesViewportMatchOrientation(window.innerWidth, window.innerHeight, targetLandscape)
+    ) {
+      commitNativeRotatedStage();
+      return;
+    }
+
+    const checkNativeSettled = () => {
+      if (seq !== orientationSeq) return;
+      if (doesViewportMatchOrientation(window.innerWidth, window.innerHeight, targetLandscape)) {
+        commitNativeRotatedStage();
+      }
+    };
+
+    orientationResizeHandler = checkNativeSettled;
+    window.addEventListener('resize', checkNativeSettled);
+    window.addEventListener('orientationchange', checkNativeSettled);
+    orientationWaitTimer = setTimeout(() => {
+      if (seq === orientationSeq) commitNativeRotatedStage();
+    }, ROTATION_WAIT_CEILING_MS);
+    return;
+  }
+
+  // Non-native / Web fallback: pure-GPU stage dissolve & spring reveal
   orientationPhase.value = 'fading-out';
 
-  const commitRotatedStage = () => {
+  const commitWebRotatedStage = () => {
     if (seq !== orientationSeq) return;
     clearOrientationTransitionTimers();
-    // Phase 3: Mount incoming stage ONCE at settled final dimensions, then spring reveal
     renderedLandscape.value = targetLandscape;
     orientationPhase.value = 'revealing';
     orientationRaf = requestAnimationFrame(() => {
@@ -132,32 +219,29 @@ function runOrientationChoreography(targetLandscape: boolean) {
   orientationFadeTimer = setTimeout(() => {
     if (seq !== orientationSeq) return;
     orientationFadeTimer = null;
-    // Phase 2: Request native Crossfade rotation + system bar toggle
     orientationPhase.value = 'rotating';
-    void echoSystem.setScreenOrientation(targetLandscape ? 'landscape' : 'portrait');
 
     if (typeof window === 'undefined') {
-      commitRotatedStage();
+      commitWebRotatedStage();
       return;
     }
 
-    const checkSettled = () => {
+    const checkWebSettled = () => {
       if (seq !== orientationSeq) return;
       if (doesViewportMatchOrientation(window.innerWidth, window.innerHeight, targetLandscape)) {
         clearOrientationTransitionTimers();
         orientationRaf = requestAnimationFrame(() => {
-          if (seq === orientationSeq) commitRotatedStage();
+          if (seq === orientationSeq) commitWebRotatedStage();
         });
       }
     };
 
-    orientationResizeHandler = checkSettled;
-    window.addEventListener('resize', checkSettled);
-    window.addEventListener('orientationchange', checkSettled);
+    orientationResizeHandler = checkWebSettled;
+    window.addEventListener('resize', checkWebSettled);
+    window.addEventListener('orientationchange', checkWebSettled);
 
-    // Fallback ceiling so desktop browser / tablets never stall if viewport aspect is unchanged
     orientationWaitTimer = setTimeout(() => {
-      if (seq === orientationSeq) commitRotatedStage();
+      if (seq === orientationSeq) commitWebRotatedStage();
     }, 260);
   }, 110);
 }
@@ -789,6 +873,7 @@ watch(
 );
 
 onUnmounted(() => {
+  setDocumentDarkBackdrop(false);
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleViewportResize);
     window.removeEventListener('orientationchange', handleViewportResize);

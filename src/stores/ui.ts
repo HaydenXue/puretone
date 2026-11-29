@@ -102,9 +102,9 @@ export const useUiStore = defineStore('ui', () => {
     }
     echoSystem.haptic('selection');
     nowPlayingLandscape.value = next;
-    // When NowPlaying is open, NowPlayingSheet choreographs fade-out -> native Crossfade rotation -> single-shot mount.
+    // When NowPlaying is open, NowPlayingSheet choreographs native fluid curtain -> rotation -> GPU settle -> unveil.
     if (!nowPlayingOpen.value) {
-      void echoSystem.setScreenOrientation('portrait');
+      void echoSystem.setScreenOrientation('portrait', { useCurtain: true, autoDismissMs: 320 });
     }
   }
 
@@ -113,7 +113,7 @@ export const useUiStore = defineStore('ui', () => {
     (open) => {
       if (!open && nowPlayingLandscape.value) {
         nowPlayingLandscape.value = false;
-        void echoSystem.setScreenOrientation('portrait');
+        void echoSystem.setScreenOrientation('portrait', { useCurtain: true, autoDismissMs: 320 });
       }
     },
     { flush: 'sync' },
