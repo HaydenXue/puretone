@@ -1,0 +1,14 @@
+{
+  "version": "2.6.0",
+  "tag": "v2.6.0",
+  "channel": "stable",
+  "prerelease": false,
+  "title": "弥音 · MELUNE v2.6.0",
+  "publishedAt": "2026-11-29",
+  "releaseNotes": "弥音 · MELUNE v2.6.0 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.6.0",
+  "apkFileName": "MELUNE-v2.6.0-release.apk",
+  "apkSizeBytes": 7288399,
+  "apkSha256": "5106f97317fd089c1651b78a11a6c364915ec71d9764c5b4d12f0da6ae694b24",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.6.0/MELUNE-v2.6.0-release.apk"
+}
