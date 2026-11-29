@@ -904,6 +904,14 @@ async function openAuthorProfile() {
                     </div>
                     <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch" />
                   </label>
+
+                  <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-haptics-setting>
+                    <div class="min-w-0">
+                      <div class="text-[14.5px] text-[var(--text-primary)] leading-snug">{{ t('settings.hapticsTitle') }}</div>
+                      <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('settings.hapticsSub') }}</div>
+                    </div>
+                    <input v-model="settings.hapticsEnabled" type="checkbox" class="ios-switch" data-haptics-toggle />
+                  </label>
                 </div>
               </section>
 

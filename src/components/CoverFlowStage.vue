@@ -439,7 +439,7 @@ function renderCanvas(nowMs: number) {
   if (cw > 80 && ch > 40 && (cw !== stageW || ch !== stageH)) {
     stageW = cw;
     stageH = ch;
-    cardSize = Math.round(Math.max(118, Math.min(206, (stageH - 24) * 0.72, stageW * 0.27)));
+    cardSize = Math.round(Math.max(126, Math.min(232, (stageH - 28) * 0.76, stageW * 0.285)));
   }
   if (stageW <= 0 || stageH <= 0) return;
 
@@ -467,8 +467,8 @@ function renderCanvas(nowMs: number) {
   }
 
   const center = Math.max(0, Math.min(total - 1, Math.round(scrollPos)));
-  const start = Math.max(0, center - 4);
-  const end = Math.min(total - 1, center + 4);
+  const start = Math.max(0, center - 7);
+  const end = Math.min(total - 1, center + 7);
   const cx = stageW * 0.5;
   const cy = stageH * 0.44;
 
@@ -507,7 +507,7 @@ function measureStage() {
   if (w < 120 || h < 80) return;
   stageW = w;
   stageH = h;
-  cardSize = Math.round(Math.max(118, Math.min(206, (h - 24) * 0.72, w * 0.27)));
+  cardSize = Math.round(Math.max(126, Math.min(232, (h - 28) * 0.76, w * 0.285)));
   markDirty();
 }
 

@@ -15,6 +15,7 @@ import com.xhd2005.puretone.plugins.EchoSystemPlugin
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -573,7 +574,7 @@ class PureTonePluginUnitTest {
         assertTrue("Hot -6 LUFS track must attenuate around 0.40x ($attenHot)", attenHot in 0.35..0.45)
 
         val boostQuiet = PureToneDspAudioProcessor.computeDesiredGainLinear(measuredLufs = -24.0, targetLufs = -14.0)
-        assertTrue("Quiet -24 LUFS track must boost toward -14 LUFS ($boostQuiet)", boostQuiet in 3.0..3.56)
+        assertTrue("Quiet -24 LUFS track must cleanly lift up to +7.5dB cap ($boostQuiet)", boostQuiet in 2.25..2.42)
 
         val noiseGuard = PureToneDspAudioProcessor.computeDesiredGainLinear(measuredLufs = -62.0, targetLufs = -14.0)
         assertEquals("Noise floor <= -58 LUFS must hold unity gain", 1.0, noiseGuard, 0.001)
@@ -642,5 +643,13 @@ class PureTonePluginUnitTest {
         val env = DoubleArray(300) { idx -> if (idx % 25 == 0) 0.9 else 0.1 }
         val bpm = TrackAcousticProbe.estimateBpmFromOnsets(env)
         assertEquals(120.0, bpm, 2.0)
+
+        // 7. Isolated DefaultLoadControl per deck & mode-aware manual crossfade durations
+        val lcA = EchoPlaybackService.createDeckLoadControl()
+        val lcB = EchoPlaybackService.createDeckLoadControl()
+        assertNotSame("Dual decks must never share the same DefaultLoadControl instance", lcA, lcB)
+        assertEquals(260L, EchoPlaybackService.resolveManualCrossfadeDurationMs("gapless"))
+        assertEquals(1300L, EchoPlaybackService.resolveManualCrossfadeDurationMs("fade"))
+        assertEquals(1700L, EchoPlaybackService.resolveManualCrossfadeDurationMs("rhythm"))
     }
 }

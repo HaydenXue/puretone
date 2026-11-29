@@ -1144,8 +1144,6 @@ const fluidBgActive = computed(
     !ui.artistPickerCandidates,
 );
 
-const hasActiveAudioDsp = computed(() => settings.eqPreset !== 'flat' || settings.volumeLeveling);
-
 function openAudioEffectSheet() {
   echoSystem.haptic('light');
   ui.audioEffectSheetOpen = true;
@@ -1646,12 +1644,10 @@ function openAudioEffectSheet() {
             <button
               type="button"
               class="np-tool-btn relative am-tap"
-              :class="{ 'text-white': hasActiveAudioDsp }"
               :aria-label="t('audio.sheetTitle')"
               @click="openAudioEffectSheet"
             >
               <Icon :icon="iconAdjustments" class="w-6 h-6" />
-              <span v-if="hasActiveAudioDsp" class="np-dsp-dot" />
             </button>
 
             <button
@@ -2167,16 +2163,5 @@ function openAudioEffectSheet() {
   background: rgba(255, 255, 255, 0.92);
   color: #111111;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
-}
-
-.np-dsp-dot {
-  position: absolute;
-  top: 5px;
-  right: 8px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #67b0ff;
-  box-shadow: 0 0 8px rgba(103, 176, 255, 0.85);
 }
 </style>

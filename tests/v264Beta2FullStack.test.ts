@@ -240,11 +240,12 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(player.sleepGuardActive).toBe(false);
 
     const audioPanel = readRepo('src/components/AudioEngineSettingsPanel.vue');
-    expect(audioPanel).toContain('data-transition-dropdown-btn');
-    expect(audioPanel).toContain('data-beat-sync-toggle');
-    expect(audioPanel).toContain('data-fadein-ms-slider');
-    expect(audioPanel).toContain('data-lufs-slider');
-    expect(audioPanel).toContain('data-sleep-comfort-toggle');
+    expect(audioPanel).toContain('data-audio-engine-panel');
+    expect(audioPanel).toContain('data-transition-mode-control');
+    expect(audioPanel).toContain('data-leveling-preset-control');
+    expect(audioPanel).toContain('data-fadein-toggle');
+    expect(audioPanel).not.toContain('data-lufs-slider');
+    expect(audioPanel).not.toContain('data-fadein-ms-slider');
     expect(audioPanel).not.toContain('aspect-ratio');
     expect(audioPanel).not.toContain('color-mix(');
 

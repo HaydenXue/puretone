@@ -64,7 +64,9 @@ describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
     expect(nearRight.leftH).toBeGreaterThan(nearRight.rightH);
     expect(Math.abs(nearRight.leftH - center.leftH)).toBeLessThan(12);
 
-    const farOuter = computeCoverFlowCanvasCard(3, 180, 480, 220);
+    const midWing = computeCoverFlowCanvasCard(3, 180, 480, 220);
+    expect(midWing.alpha).toBeGreaterThan(0.5);
+    const farOuter = computeCoverFlowCanvasCard(5, 180, 480, 220);
     expect(farOuter.alpha).toBeLessThan(0.5);
 
     const cfVue = read('src/components/CoverFlowStage.vue');

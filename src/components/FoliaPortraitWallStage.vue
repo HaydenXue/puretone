@@ -9,8 +9,15 @@ import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconPlaylist from '@iconify/icons-tabler/playlist';
 import iconDisc from '@iconify/icons-tabler/disc';
-import { kugouApi } from '@/services/kugou/kugouEngine';
+import { fixCoverUrl, kugouApi } from '@/services/kugou/kugouEngine';
 import { extractArtistRefsFromSong, navigateToArtistRef } from '@/services/playback/artistNavigation';
+import {
+  backfillMissingPlaylistCovers,
+  getPlaylistCacheKey,
+  getResolvedPlaylistCovers,
+  hydratePlaylistCoverCache,
+  isValidCoverUrl,
+} from '@/services/playback/playlistCoverResolver';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
@@ -54,11 +61,33 @@ const stageGapPx = computed(() => {
   return 8;
 });
 
+function resolveCleanCoverUrl(raw?: string): string {
+  const fixed = fixCoverUrl(raw, 400);
+  return isValidCoverUrl(fixed) ? fixed : '';
+}
+
 const artistAvatarMap = ref<Record<string, string>>({});
 const resolvingClick = ref(false);
 
 const wallItems = computed<PortraitWallTileItem[]>(() => {
   const tab = activeTab.value;
+  const fallbackArtistCover = new Map<string, string>();
+  const recordFallbackCover = (artist?: string, coverUrl?: string) => {
+    const cleanArtist = String(artist || '').trim().toLowerCase();
+    const cleanCover = resolveCleanCoverUrl(coverUrl);
+    if (cleanArtist && cleanCover && !fallbackArtistCover.has(cleanArtist)) {
+      fallbackArtistCover.set(cleanArtist, cleanCover);
+    }
+  };
+  player.queue.forEach((s) => recordFallbackCover(s.artist, s.coverUrl));
+  player.recentPlays.forEach((s) => recordFallbackCover(s.artist, s.coverUrl));
+  stats.topSongs.forEach((s) => recordFallbackCover(s.artist, s.coverUrl));
+
+  const pickSongCover = (song: { artist?: string; coverUrl?: string }) =>
+    resolveCleanCoverUrl(song.coverUrl) ||
+    fallbackArtistCover.get(String(song.artist || '').trim().toLowerCase()) ||
+    '';
+
   if (tab === 'queue') {
     const seen = new Set<string>();
     const list: PortraitWallTileItem[] = [];
@@ -70,7 +99,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
         id: `q-${key}`,
         title: song.title,
         subtitle: song.artist,
-        coverUrl: song.coverUrl || '',
+        coverUrl: pickSongCover(song),
         kind: 'queue',
         shape: 'square',
         queueIndex: idx,
@@ -86,7 +115,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
           id: `rec-${key}`,
           title: s.title,
           subtitle: s.artist,
-          coverUrl: s.coverUrl || '',
+          coverUrl: pickSongCover(s),
           kind: 'queue',
           shape: 'square',
           active: player.currentSong?.hash === s.hash,
@@ -109,9 +138,10 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
     }) => {
       const albumTitle = String(song.album || '').trim() || song.title;
       const key = (song.albumId ? `id:${song.albumId}` : `name:${albumTitle}::${song.artist}`).toLowerCase();
+      const normalizedCover = pickSongCover(song);
       if (albumMap.has(key)) {
         const existing = albumMap.get(key)!;
-        if (!existing.coverUrl && song.coverUrl) existing.coverUrl = song.coverUrl;
+        if (!existing.coverUrl && normalizedCover) existing.coverUrl = normalizedCover;
         if (!existing.albumId && song.albumId) existing.albumId = song.albumId;
         return;
       }
@@ -119,7 +149,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
         id: `alb-${key}`,
         title: albumTitle,
         subtitle: song.artist,
-        coverUrl: song.coverUrl || '',
+        coverUrl: normalizedCover,
         kind: 'albums',
         shape: 'square',
         albumId: song.albumId,
@@ -151,10 +181,11 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
         if (!cleanName || cleanName === '未知歌手') continue;
         const key = (ref.id ? `id:${ref.id}` : cleanName.toLowerCase());
         const avatarOverride = artistAvatarMap.value[cleanName.toLowerCase()];
+        const normalizedCover = resolveCleanCoverUrl(avatarOverride || song.coverUrl) || pickSongCover(song);
         if (artistMap.has(key)) {
           const existing = artistMap.get(key)!;
-          if (!existing.coverUrl && (avatarOverride || song.coverUrl)) {
-            existing.coverUrl = avatarOverride || song.coverUrl || '';
+          if (!existing.coverUrl && normalizedCover) {
+            existing.coverUrl = normalizedCover;
           }
           if (!existing.artistId && ref.id) existing.artistId = ref.id;
           continue;
@@ -163,7 +194,7 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
           id: `art-${key}`,
           title: cleanName,
           subtitle: '歌手主页',
-          coverUrl: avatarOverride || song.coverUrl || '',
+          coverUrl: normalizedCover,
           kind: 'artists',
           shape: 'circle',
           artistId: ref.id || undefined,
@@ -179,31 +210,37 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
     return Array.from(artistMap.values());
   }
 
-  return playlistsStore.playlists.map((pl) => ({
-    id: `pl-${pl.id}`,
-    title: pl.name,
-    subtitle: `${pl.trackCount || 0} 首`,
-    coverUrl: pl.coverUrl || '',
-    kind: 'playlists',
-    shape: 'square',
-    playlistId: pl.id,
-  }));
+  return playlistsStore.playlists.map((pl) => {
+    const cacheKey = getPlaylistCacheKey(pl);
+    const resolved = getResolvedPlaylistCovers(cacheKey, fixCoverUrl(pl.coverUrl, 400));
+    const coverUrl = resolveCleanCoverUrl(resolved[0] || pl.coverUrl || '');
+    return {
+      id: `pl-${pl.id}`,
+      title: pl.name,
+      subtitle: `${pl.trackCount || 0} 首`,
+      coverUrl,
+      kind: 'playlists',
+      shape: 'square',
+      playlistId: pl.id,
+    };
+  });
 });
 
-// ---- Bounded Non-CORS LRU Cover Cache ----
+// ---- Bounded Non-CORS LRU Cover Cache (420 tiles + automatic retry on transient CDN drops) ----
 interface CachedCover {
   img: HTMLImageElement;
   status: 'loading' | 'ready' | 'error';
   lastUsed: number;
+  retries: number;
 }
-const MAX_CACHE = 120;
+const MAX_CACHE = 420;
 const coverCache = new Map<string, CachedCover>();
 const loadQueue: string[] = [];
 let inFlightLoads = 0;
 
 function pumpCoverQueue() {
   if (!ui.portraitCoverWallOpen) return;
-  while (inFlightLoads < 6 && loadQueue.length > 0) {
+  while (inFlightLoads < 8 && loadQueue.length > 0) {
     const url = loadQueue.shift();
     if (!url) continue;
     const entry = coverCache.get(url);
@@ -211,13 +248,28 @@ function pumpCoverQueue() {
     inFlightLoads += 1;
     entry.img.onload = () => {
       inFlightLoads = Math.max(0, inFlightLoads - 1);
-      entry.status = 'ready';
+      entry.status = entry.img.naturalWidth > 0 ? 'ready' : 'error';
       markDirty();
       pumpCoverQueue();
     };
     entry.img.onerror = () => {
       inFlightLoads = Math.max(0, inFlightLoads - 1);
-      entry.status = 'error';
+      if (entry.retries < 2) {
+        entry.retries += 1;
+        entry.status = 'loading';
+        const img = new Image();
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        entry.img = img;
+        setTimeout(() => {
+          if (coverCache.get(url) === entry && entry.status === 'loading') {
+            loadQueue.push(url);
+            pumpCoverQueue();
+          }
+        }, 1200 * entry.retries);
+      } else {
+        entry.status = 'error';
+      }
       pumpCoverQueue();
     };
     entry.img.src = url;
@@ -225,18 +277,21 @@ function pumpCoverQueue() {
 }
 
 function getCoverImg(url: string): HTMLImageElement | null {
-  const clean = String(url || '').trim();
+  const clean = resolveCleanCoverUrl(url);
   if (!clean) return null;
   const now = performance.now();
   const cached = coverCache.get(clean);
   if (cached) {
     cached.lastUsed = now;
-    return cached.status === 'ready' ? cached.img : null;
+    if (cached.status === 'ready' && cached.img.complete && cached.img.naturalWidth > 0) {
+      return cached.img;
+    }
+    return null;
   }
   const img = new Image();
   img.decoding = 'async';
   img.referrerPolicy = 'no-referrer';
-  coverCache.set(clean, { img, status: 'loading', lastUsed: now });
+  coverCache.set(clean, { img, status: 'loading', lastUsed: now, retries: 0 });
   if (coverCache.size > MAX_CACHE) {
     const oldest = Array.from(coverCache.entries()).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
     for (let i = 0; i < oldest.length - MAX_CACHE; i += 1) {
@@ -569,6 +624,12 @@ function onPointerMove(e: PointerEvent) {
   markDirty();
 }
 
+function closeWallAndNowPlaying() {
+  ui.portraitCoverWallOpen = false;
+  ui.nowPlayingLandscape = false;
+  ui.nowPlayingOpen = false;
+}
+
 async function openAlbumDetailItem(item: PortraitWallTileItem) {
   if (resolvingClick.value) return;
   resolvingClick.value = true;
@@ -587,7 +648,7 @@ async function openAlbumDetailItem(item: PortraitWallTileItem) {
       ui.showToast('暂未找到对应在线专辑详情');
       return;
     }
-    ui.portraitCoverWallOpen = false;
+    closeWallAndNowPlaying();
     await router.push({
       path: `/album/${encodeURIComponent(targetId)}`,
       query: {
@@ -613,7 +674,7 @@ async function openArtistDetailItem(item: PortraitWallTileItem) {
       { resolving: '正在前往歌手主页...', notFound: '暂未匹配到该歌手主页' },
     );
     if (ok) {
-      ui.portraitCoverWallOpen = false;
+      closeWallAndNowPlaying();
     }
   } finally {
     resolvingClick.value = false;
@@ -645,7 +706,7 @@ function onPointerUp(e: PointerEvent) {
   const item = hit.item;
   if (item.kind === 'playlists' && item.playlistId) {
     echoSystem.haptic('light');
-    ui.portraitCoverWallOpen = false;
+    closeWallAndNowPlaying();
     void router.push(`/playlist/${encodeURIComponent(item.playlistId)}`);
     return;
   }
@@ -731,11 +792,22 @@ watch(
 );
 
 watch(
-  () => [ui.portraitCoverWallOpen, activeTab.value, wallItems.value.length, player.currentIndex, stageGapPx.value],
+  () => [
+    ui.portraitCoverWallOpen,
+    activeTab.value,
+    wallItems.value.map((w) => w.coverUrl).join('|'),
+    player.currentIndex,
+    stageGapPx.value,
+  ],
   ([open]) => {
     if (open) {
+      void hydratePlaylistCoverCache();
       if (playlistsStore.playlists.length === 0) {
-        void playlistsStore.fetchPlaylists(false);
+        void playlistsStore.fetchPlaylists(false).then(() => {
+          void backfillMissingPlaylistCovers(playlistsStore.playlists);
+        });
+      } else {
+        void backfillMissingPlaylistCovers(playlistsStore.playlists);
       }
       void nextTick(() => {
         measureWall();

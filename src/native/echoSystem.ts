@@ -107,6 +107,7 @@ export interface EchoSystemPluginInterface {
   unlockDesktopLyrics(): Promise<{ unlocked: boolean }>;
   previewDesktopLyrics(options?: { durationMs?: number }): Promise<{ shown: boolean; needsOverlayPermission?: boolean }>;
   haptic(options: { style?: HapticStyle }): Promise<void>;
+  setHapticsEnabled(options: { enabled: boolean }): Promise<void>;
   moveToBackground(): Promise<void>;
   exitApp(): Promise<void>;
   getLaunchFlags(): Promise<AppLaunchFlags>;
@@ -166,7 +167,20 @@ function getWebStorage(): Storage | null {
   }
 }
 
+let hapticsEnabledState = true;
+
 export const echoSystem = {
+  getHapticsEnabled(): boolean {
+    return hapticsEnabledState;
+  },
+
+  async setHapticsEnabled(enabled: boolean): Promise<void> {
+    hapticsEnabledState = Boolean(enabled);
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.setHapticsEnabled({ enabled: hapticsEnabledState }).catch(() => {});
+    }
+  },
+
   async kvGetJson<T>(key: string, fallback: T): Promise<T> {
     try {
       let raw: string | null = null;
@@ -357,6 +371,7 @@ export const echoSystem = {
   },
 
   haptic(style: HapticStyle = 'light'): void {
+    if (!hapticsEnabledState) return;
     if (Capacitor.isNativePlatform()) {
       void EchoSystemNative.haptic({ style }).catch(() => {});
     } else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -382,7 +397,7 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.4-beta.2', versionCode: 31 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.4-beta.3', versionCode: 32 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

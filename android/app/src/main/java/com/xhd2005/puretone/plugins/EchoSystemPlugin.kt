@@ -657,7 +657,18 @@ class EchoSystemPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setHapticsEnabled(call: PluginCall) {
+        val enabled = call.getBoolean("enabled") ?: true
+        setHapticsEnabledPref(context.applicationContext, enabled)
+        call.resolve()
+    }
+
+    @PluginMethod
     fun haptic(call: PluginCall) {
+        if (!isHapticsEnabled(context.applicationContext)) {
+            call.resolve()
+            return
+        }
         val style = call.getString("style") ?: "light"
         activity?.runOnUiThread {
             val view = activity.window?.decorView ?: return@runOnUiThread
@@ -1549,6 +1560,34 @@ class EchoSystemPlugin : Plugin() {
         private const val WECHAT_PKG = "com.tencent.mm"
         private const val KUGOU_LITE_PKG = "com.kugou.android.lite"
         private const val KUGOU_MAIN_PKG = "com.kugou.android"
+        private const val SYSTEM_PREFS_NAME = "melune_system_prefs"
+        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+
+        @Volatile
+        private var cachedHapticsEnabled: Boolean? = null
+
+        fun isHapticsEnabled(appContext: Context): Boolean {
+            cachedHapticsEnabled?.let { return it }
+            val loaded = try {
+                appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_HAPTICS_ENABLED, true)
+            } catch (_: Exception) {
+                true
+            }
+            cachedHapticsEnabled = loaded
+            return loaded
+        }
+
+        fun setHapticsEnabledPref(appContext: Context, enabled: Boolean) {
+            cachedHapticsEnabled = enabled
+            try {
+                appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_HAPTICS_ENABLED, enabled)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
         private const val LEGACY_REMINDER_CHANNEL_ID = "puretone_daily_vip_reminder"
         private const val LEGACY_REMINDER_NOTIFICATION_ID = 202611
         private const val LEGACY_REMINDER_ALARM_REQ_CODE = 202613

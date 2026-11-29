@@ -254,7 +254,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         gainDownAttackAlpha = 1.0 - exp(-1.0 / (sampleRate * LEVELER_ATTACK_SECONDS))
         gainUpReleaseAlpha = 1.0 - exp(-1.0 / (sampleRate * LEVELER_RELEASE_SECONDS))
         gainFastInitialAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.140))
-        initialLockFrames = (sampleRate * 0.45).roundToInt().toLong()
+        initialLockFrames = (sampleRate * 4.5).roundToInt().toLong()
         telemetryIntervalFrames = (sampleRate * 0.10).roundToInt().coerceAtLeast(512)
 
         // Initialize active bank directly to current desired settings (no stale state after format change)
@@ -487,11 +487,16 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
                 kMeanSqSum += kSample * kSample
             }
 
-            framesSinceTrackReset++
-            val envAlpha = if (kMeanSqSum > kPowerEnvelope) kAttackAlpha else kMomentaryReleaseAlpha
-            kPowerEnvelope += envAlpha * (kMeanSqSum - kPowerEnvelope)
-
             val instantaneousLufs = meanSqToLufs(kMeanSqSum)
+            if (instantaneousLufs > NOISE_ACTIVITY_GATE_LUFS) {
+                framesSinceTrackReset++
+                val envAlpha = if (kMeanSqSum > kPowerEnvelope) kAttackAlpha else kMomentaryReleaseAlpha
+                kPowerEnvelope += envAlpha * (kMeanSqSum - kPowerEnvelope)
+            } else {
+                // Very gentle decay during near-silence intros/outros so ambient noise is never boosted +11dB
+                kPowerEnvelope += (kMomentaryReleaseAlpha * 0.08) * (kMeanSqSum - kPowerEnvelope)
+            }
+
             if (instantaneousLufs > INTEGRATED_GATE_LUFS) {
                 integratedKPowerSum += kMeanSqSum
                 integratedFrameCount++
@@ -558,15 +563,16 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         const val DEFAULT_TARGET_LUFS = -14.0
         const val MIN_TARGET_LUFS = -24.0
         const val MAX_TARGET_LUFS = -8.0
-        const val LEVELER_MIN_GAIN = 0.16            // ~ -15.9 dB attenuation for hot masters (-6 LUFS -> -21.9)
-        const val LEVELER_MAX_GAIN = 3.55            // ~ +11.0 dB boost for quiet acoustic/classical tracks
-        const val MIN_GAIN_DB = -15.9
-        const val MAX_GAIN_DB = 11.0
+        const val LEVELER_MIN_GAIN = 0.126           // ~ -18.0 dB attenuation for hot masters (-0..6 LUFS -> night comfort)
+        const val LEVELER_MAX_GAIN = 2.37            // ~ +7.5 dB clean lift without cranking quiet intros/noise
+        const val MIN_GAIN_DB = -18.0
+        const val MAX_GAIN_DB = 7.5
         const val NOISE_FLOOR_LUFS = -58.0
+        private const val NOISE_ACTIVITY_GATE_LUFS = -44.0
         private const val INTEGRATED_GATE_LUFS = -65.0
         private const val LEVELER_ATTACK_SECONDS = 0.022         // 22ms fast downward protection against blasts
         private const val LEVELER_WINDOW_RELEASE_SECONDS = 0.350 // BS.1770 momentary measurement decay
-        private const val LEVELER_RELEASE_SECONDS = 2.000        // 2.0s natural upward release without pumping
+        private const val LEVELER_RELEASE_SECONDS = 1.250        // 1.25s smooth upward release without pumping
 
         fun sanitizeTargetLufs(raw: Double): Double {
             if (!raw.isFinite()) return DEFAULT_TARGET_LUFS

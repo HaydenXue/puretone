@@ -45,6 +45,7 @@ export interface PersistedSettings {
   desktopLyricsFontSize: LyricFontSize;
   desktopLyricsColor: DesktopLyricsColorPreset;
   landscapeDefaultMode: LandscapeStageMode;
+  hapticsEnabled: boolean;
   autoCheckUpdate: boolean;
   audioCacheMaxMb: AudioCacheLimitMb;
   updateMirrorMode: UpdateMirrorMode;
@@ -67,7 +68,7 @@ const DEFAULTS: PersistedSettings = {
   transitionDurationMs: 4500,
   transitionBeatSync: false,
   playbackFadeInEnabled: true,
-  playbackFadeInMs: 1000,
+  playbackFadeInMs: 1600,
   volumeLeveling: false,
   volumeTargetLufs: -14,
   sleepComfortEnabled: true,
@@ -81,6 +82,7 @@ const DEFAULTS: PersistedSettings = {
   desktopLyricsFontSize: 'standard',
   desktopLyricsColor: 'dynamic',
   landscapeDefaultMode: 'studio',
+  hapticsEnabled: true,
   autoCheckUpdate: true,
   audioCacheMaxMb: 2048,
   updateMirrorMode: 'auto',
@@ -186,6 +188,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
   const desktopLyricsColor = ref<DesktopLyricsColorPreset>(DEFAULTS.desktopLyricsColor);
   const landscapeDefaultMode = ref<LandscapeStageMode>(DEFAULTS.landscapeDefaultMode);
+  const hapticsEnabled = ref<boolean>(DEFAULTS.hapticsEnabled);
   const autoCheckUpdate = ref<boolean>(DEFAULTS.autoCheckUpdate);
   const audioCacheMaxMb = ref<AudioCacheLimitMb>(DEFAULTS.audioCacheMaxMb);
   const updateMirrorMode = ref<UpdateMirrorMode>(DEFAULTS.updateMirrorMode);
@@ -271,6 +274,13 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(customLockScreen, (enabled) => {
     void echoPlayer.setCustomLockScreenEnabled?.(enabled);
   });
+  watch(
+    hapticsEnabled,
+    (enabled) => {
+      void echoSystem.setHapticsEnabled?.(enabled);
+    },
+    { immediate: true },
+  );
   watch(audioCacheMaxMb, (mb) => {
     void echoPlayer.setAudioCacheMaxMb(sanitizeAudioCacheLimitMb(mb));
   });
@@ -346,6 +356,7 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
     desktopLyricsColor.value = sanitizeDesktopLyricsColor(saved.desktopLyricsColor);
     landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
+    hapticsEnabled.value = typeof saved.hapticsEnabled === 'boolean' ? saved.hapticsEnabled : DEFAULTS.hapticsEnabled;
     autoCheckUpdate.value = saved.autoCheckUpdate ?? DEFAULTS.autoCheckUpdate;
     audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
     updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
@@ -354,6 +365,7 @@ export const useSettingsStore = defineStore('settings', () => {
     hydrated = true;
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
+    void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     void echoPlayer.setEqPreset(eqPreset.value);
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
@@ -400,6 +412,7 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLyricsFontSize,
       desktopLyricsColor,
       landscapeDefaultMode,
+      hapticsEnabled,
       autoCheckUpdate,
       audioCacheMaxMb,
       updateMirrorMode,
@@ -449,6 +462,7 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLyricsFontSize: desktopLyricsFontSize.value,
       desktopLyricsColor: desktopLyricsColor.value,
       landscapeDefaultMode: landscapeDefaultMode.value,
+      hapticsEnabled: hapticsEnabled.value,
       autoCheckUpdate: autoCheckUpdate.value,
       audioCacheMaxMb: sanitizeAudioCacheLimitMb(audioCacheMaxMb.value),
       updateMirrorMode: updateMirrorMode.value,
@@ -498,6 +512,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.landscapeDefaultMode !== undefined) {
       landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     }
+    if (typeof saved.hapticsEnabled === 'boolean') hapticsEnabled.value = saved.hapticsEnabled;
     if (typeof saved.autoCheckUpdate === 'boolean') autoCheckUpdate.value = saved.autoCheckUpdate;
     if (saved.audioCacheMaxMb !== undefined) {
       audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
@@ -507,6 +522,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.customUpdateMirror === 'string') customUpdateMirror.value = saved.customUpdateMirror.trim();
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
+    void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     void echoPlayer.setEqPreset(eqPreset.value);
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
@@ -550,6 +566,7 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopLyricsFontSize,
     desktopLyricsColor,
     landscapeDefaultMode,
+    hapticsEnabled,
     autoCheckUpdate,
     audioCacheMaxMb,
     updateMirrorMode,

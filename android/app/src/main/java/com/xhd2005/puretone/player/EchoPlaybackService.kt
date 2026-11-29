@@ -768,27 +768,16 @@ class EchoPlaybackService : MediaSessionService() {
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                20_000, // minBufferMs: rock-solid mobile buffering
-                30_000, // maxBufferMs: keeps next-track pre-buffering fresher than 50s default
-                1_500,  // bufferForPlaybackMs
-                3_000,  // bufferForPlaybackAfterRebufferMs
-            )
-            .setBackBuffer(5_000, true)
-            .build()
-
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory, extractorsFactory)
-            .setLoadErrorHandlingPolicy(ResilientAudioLoadErrorPolicy())
-
+        // Isolate LoadControl & MediaSourceFactory per deck so Deck A and Deck B never trip
+        // Media3's single-playback-Looper assertion during dual-deck pre-buffer or crossfade.
         decks = arrayOf(
-            buildPlaybackDeck(0, "deckA", mediaSourceFactory, loadControl, audioAttributes),
-            buildPlaybackDeck(1, "deckB", mediaSourceFactory, loadControl, audioAttributes),
+            buildPlaybackDeck(0, "deckA", routingDataSourceFactory, extractorsFactory, audioAttributes),
+            buildPlaybackDeck(1, "deckB", routingDataSourceFactory, extractorsFactory, audioAttributes),
         )
         activeDeckIndex = 0
         fadingOutDeckIndex = -1
@@ -832,8 +821,8 @@ class EchoPlaybackService : MediaSessionService() {
     private fun buildPlaybackDeck(
         deckIdx: Int,
         slotName: String,
-        mediaSourceFactory: DefaultMediaSourceFactory,
-        loadControl: DefaultLoadControl,
+        routingDataSourceFactory: DataSource.Factory,
+        extractorsFactory: DefaultExtractorsFactory,
         audioAttributes: AudioAttributes,
     ): PlaybackDeck {
         val dsp = PureToneDspAudioProcessor().apply {
@@ -841,6 +830,9 @@ class EchoPlaybackService : MediaSessionService() {
             setVolumeLeveling(volumeLevelingEnabled)
             setTargetLufs(volumeTargetLufs)
         }
+        val deckMediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(ResilientAudioLoadErrorPolicy())
+        val deckLoadControl = createDeckLoadControl()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -856,8 +848,8 @@ class EchoPlaybackService : MediaSessionService() {
         }
         // Service manages AudioFocus centrally so Deck B never steals focus from Deck A during crossfades
         val player = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(loadControl)
+            .setMediaSourceFactory(deckMediaSourceFactory)
+            .setLoadControl(deckLoadControl)
             .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -1697,7 +1689,13 @@ class EchoPlaybackService : MediaSessionService() {
                 if (!isPlayerReady()) return
                 val elapsed = (System.currentTimeMillis() - startAt).toFloat()
                 val progress = (elapsed / safeDur).coerceIn(0f, 1f)
-                val eased = progress * (2f - progress)
+                // Quadratic ease-in matches human logarithmic dB hearing during fade-in (-12 dB midpoint),
+                // while ease-out gives a snappy zero-hang tail on pause fade-out.
+                val eased = if (to > from) {
+                    progress * progress
+                } else {
+                    progress * (2f - progress)
+                }
                 setActiveDeckRawVolume(from + (to - from) * eased)
                 if (progress < 1f) {
                     mainHandler.postDelayed(this, 16L)
@@ -1812,9 +1810,9 @@ class EchoPlaybackService : MediaSessionService() {
                     val fadeInDur = if (safeStartMs > 0L) {
                         180L
                     } else if (playbackFadeInEnabled) {
-                        playbackFadeInMs.coerceIn(200L, 3000L)
+                        (if (playbackFadeInMs > 0L) playbackFadeInMs else 1600L).coerceIn(450L, 3000L)
                     } else {
-                        45L
+                        35L
                     }
                     animateVolume(0f, targetVolume, fadeInDur)
                 }
@@ -1940,9 +1938,14 @@ class EchoPlaybackService : MediaSessionService() {
                 incomingDeck.player.playWhenReady = true
                 mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
 
+                val requestedDur = if (fadeDurationMs != DEFAULT_MANUAL_CROSSFADE_MS) {
+                    fadeDurationMs
+                } else {
+                    resolveManualCrossfadeDurationMs(transitionMode)
+                }
                 val effectiveFadeDur = when (transitionMode) {
-                    "gapless" -> 340L
-                    else -> fadeDurationMs.coerceIn(320L, 1800L)
+                    "gapless" -> 260L
+                    else -> requestedDur.coerceIn(260L, 2600L)
                 }
                 runDualDeckCrossfade(
                     outgoingDeckIdx = outgoingIdx,
@@ -2063,9 +2066,9 @@ class EchoPlaybackService : MediaSessionService() {
         requestServiceAudioFocus()
         exoPlayer.play()
         val fadeInDur = if (playbackFadeInEnabled) {
-            min(playbackFadeInMs, 1000L).coerceAtLeast(180L)
+            min(playbackFadeInMs, 650L).coerceAtLeast(240L)
         } else {
-            45L
+            35L
         }
         animateVolume(0f, targetVolume, fadeInDur)
         forceRefreshNotification()
@@ -2371,10 +2374,11 @@ class EchoPlaybackService : MediaSessionService() {
             standbyDeck.player.currentMediaItem != null &&
             queuedTracks.size >= 2
         ) {
+            val manualDur = resolveManualCrossfadeDurationMs(transitionMode)
             val quickPlan = AutoTransitionPlan(
                 shouldOverlap = true,
-                cueLeadMs = DEFAULT_MANUAL_CROSSFADE_MS,
-                fadeDurationMs = DEFAULT_MANUAL_CROSSFADE_MS,
+                cueLeadMs = manualDur,
+                fadeDurationMs = manualDur,
                 incomingStartPosMs = 0L,
                 outgoingTargetSpeed = currentBaseSpeed,
             )
@@ -2646,6 +2650,27 @@ class EchoPlaybackService : MediaSessionService() {
     companion object {
         const val MEDIA_CHANNEL_ID = "puretone_media_playback_v2"
         const val DEFAULT_MANUAL_CROSSFADE_MS = 650L
+
+        fun createDeckLoadControl(): DefaultLoadControl {
+            return DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    20_000, // minBufferMs: rock-solid mobile buffering
+                    30_000, // maxBufferMs: keeps next-track pre-buffering fresher than 50s default
+                    1_500,  // bufferForPlaybackMs
+                    3_000,  // bufferForPlaybackAfterRebufferMs
+                )
+                .setBackBuffer(5_000, true)
+                .build()
+        }
+
+        fun resolveManualCrossfadeDurationMs(mode: String): Long {
+            return when (mode.trim().lowercase()) {
+                "gapless" -> 260L
+                "fade" -> 1300L
+                "rhythm", "natural" -> 1700L
+                else -> DEFAULT_MANUAL_CROSSFADE_MS
+            }
+        }
         val DEFAULT_USER_AGENT = "MELUNE-Android/${BuildConfig.VERSION_NAME} (Linux; Android 16)"
         const val RECOVERY_FALLBACK_TIMEOUT_MS = 4_500L
         const val DEFAULT_AUDIO_CACHE_MAX_MB = 2048

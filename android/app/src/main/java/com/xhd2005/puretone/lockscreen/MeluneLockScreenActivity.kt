@@ -42,6 +42,7 @@ import com.xhd2005.puretone.R
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.LockScreenStateListener
 import com.xhd2005.puretone.player.LockScreenStateSnapshot
+import com.xhd2005.puretone.plugins.EchoSystemPlugin
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -587,6 +588,7 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
     }
 
     private fun performHaptic(constant: Int) {
+        if (!EchoSystemPlugin.isHapticsEnabled(applicationContext)) return
         try {
             @Suppress("DEPRECATION")
             rootContainer.performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
