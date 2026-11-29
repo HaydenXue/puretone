@@ -1,7 +1,9 @@
 # MELUNE · 弥音
 
 <p align="center">
-  <img src="docs/melune-icon.png" width="128" height="128" alt="MELUNE Logo">
+  <a href="https://melune.eu.cc/">
+    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="MELUNE Banner">
+  </a>
 </p>
 
 <p align="center">
@@ -13,6 +15,14 @@
 </p>
 
 <p align="center">
+  🌐 <a href="https://melune.eu.cc/"><strong>Official Website (melune.eu.cc)</strong></a> ·
+  📦 <a href="https://github.com/xhd2005/puretone/releases/latest">Download Latest APK</a> ·
+  🧩 <a href="https://github.com/xhd2005/melune-plugins">Official Plugins Registry</a> ·
+  💬 <a href="https://github.com/xhd2005/puretone/issues">Issues &amp; Feedback</a>
+</p>
+
+<p align="center">
+  <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Release&color=3456be" alt="Latest Release"></a>
   <a href="https://github.com/xhd2005/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
   <img src="https://img.shields.io/badge/Capacitor-7.6-119eff?logo=capacitor" alt="Capacitor">
@@ -24,6 +34,64 @@
 </p>
 
 ---
+
+## 📱 Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/home-light.webp" alt="Liquid Glass Light Home" /><br />
+      <sub><strong>Liquid Glass Light Home</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/home-dark.webp" alt="OLED Dark Home" /><br />
+      <sub><strong>OLED Dark Home</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/np-moonsea.webp" alt="Fluid Cover Now Playing" /><br />
+      <sub><strong>Fluid Cover Now Playing</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/lyrics-krc.webp" alt="120Hz Word-by-Word Lyrics" /><br />
+      <sub><strong>120Hz Word-by-Word Lyrics</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/library.webp" alt="Library & Instant Snapshots" /><br />
+      <sub><strong>Library &amp; Instant Snapshots</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/plugins-hub.webp" alt="Sandboxed Extension Store" /><br />
+      <sub><strong>Sandboxed Extension Store</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/stats-7d.webp" alt="Listening Insights" /><br />
+      <sub><strong>Listening Insights</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/poster-melune.webp" alt="1080p Lyric Poster Studio" /><br />
+      <sub><strong>1080p Lyric Poster Studio</strong></sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/landscape-vinyl.webp" alt="Landscape Vinyl Studio" /><br />
+      <sub><strong>Landscape Vinyl Studio · Zero-Flash Native Fluid Curtain</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/landscape-coverflow.webp" alt="3D Cover Flow" /><br />
+      <sub><strong>Landscape 3D Cover Flow · 120Hz Spring Physics</strong></sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>Explore more themes and interactive previews on the <a href="https://melune.eu.cc/">MELUNE Official Website (melune.eu.cc)</a>.</sub>
+</p>
 
 ## ✨ Core Features
 
@@ -131,6 +199,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/EchoPlayerPlugin.kt` | Capacitor playback bridge (`load` with `startPositionMs`, `syncUpcomingTracks`, `playbackRecovery` events, and per-track/global audio cache controls) |
    | `plugins/EchoHttpPlugin.kt` | Zero-CORS native HTTP client powered by OkHttp 4.12 (preserves multi-cookie headers and binary streams) |
    | `plugins/EchoSystemPlugin.kt` | SQLite KV store, multi-mirror SHA-256 verified APK updater & installer, edge-to-edge safe insets, haptics, and gallery export / native share |
+   | `ui/FluidTransitionCurtainView.kt` | Synchronous native `DecorView` fluid cover curtain that masks async WebView resize for zero-flash portrait/landscape transitions |
    | `lockscreen/MeluneLockScreenActivity.kt` | Native Kotlin editorial full-screen lock screen (zero WebView, fluid backdrop, live clock, dual-line synced lyrics, 5-button deck & swipe unlock) |
    | `widget/PureToneWidgetProvider.kt` | 4×2 dynamic album-colored home screen playback widget with heart synchronization |
 
@@ -151,7 +220,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 ## 🏗️ Build & Release
 
-Automated builds run via GitHub Actions ([android-build.yml](.github/workflows/android-build.yml)). Pushes to `main` and manual `workflow_dispatch` triggers execute typechecking, all 116 frontend unit tests, Android native unit tests, and upload CI APK artifacts. Pushing a `v*` tag additionally signs the Release APK with the permanent keystore, verifies its certificate fingerprint, generates `latest.json`, publishes the GitHub Release, and updates the `updates` branch + jsDelivr CDN cache.
+Automated builds run via GitHub Actions ([android-build.yml](.github/workflows/android-build.yml)). Pushes to `main` and manual `workflow_dispatch` triggers execute typechecking, all 134 frontend unit tests, Android native unit tests, and upload CI APK artifacts. Pushing a `v*` tag additionally signs the Release APK with the permanent keystore, verifies its certificate fingerprint, generates `latest.json`, publishes the GitHub Release, and updates the `updates` branch + jsDelivr CDN cache.
 
 **Manual Release Build:**
 
@@ -173,6 +242,7 @@ MELUNE permanently preserves its package ID (`com.xhd2005.puretone`) and 50-year
 
 ## 💬 Feedback & Author
 
+- **Official Website**: [melune.eu.cc](https://melune.eu.cc/)
 - **Issues & Feature Requests**: [GitHub Issues](https://github.com/xhd2005/puretone/issues)
 - **Releases & Changelogs**: [GitHub Releases](https://github.com/xhd2005/puretone/releases/latest)
 - **Author**: Hayden Xue ([@xhd2005](https://github.com/xhd2005))

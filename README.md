@@ -1,7 +1,9 @@
 # 弥音 · MELUNE
 
 <p align="center">
-  <img src="docs/melune-icon.png" width="128" height="128" alt="弥音 · MELUNE Logo">
+  <a href="https://melune.eu.cc/">
+    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="弥音 · MELUNE Banner">
+  </a>
 </p>
 
 <p align="center">
@@ -13,6 +15,14 @@
 </p>
 
 <p align="center">
+  🌐 <a href="https://melune.eu.cc/"><strong>官方网站（melune.eu.cc）</strong></a> ·
+  📦 <a href="https://github.com/xhd2005/puretone/releases/latest">下载最新版 APK</a> ·
+  🧩 <a href="https://github.com/xhd2005/melune-plugins">官方扩展插件源</a> ·
+  💬 <a href="https://github.com/xhd2005/puretone/issues">反馈与建议</a>
+</p>
+
+<p align="center">
+  <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Release&color=3456be" alt="Latest Release"></a>
   <a href="https://github.com/xhd2005/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
   <img src="https://img.shields.io/badge/Capacitor-7.6-119eff?logo=capacitor" alt="Capacitor">
@@ -24,6 +34,64 @@
 </p>
 
 ---
+
+## 📱 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/home-light.webp" alt="浅色液态玻璃主页" /><br />
+      <sub><strong>浅色液态玻璃主页</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/home-dark.webp" alt="深色 OLED 主页" /><br />
+      <sub><strong>深色 OLED 主页</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/np-moonsea.webp" alt="封面流体播放页" /><br />
+      <sub><strong>封面流体播放页</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/lyrics-krc.webp" alt="120Hz 逐字歌词" /><br />
+      <sub><strong>120Hz 逐字歌词</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/library.webp" alt="资料库与歌单快照" /><br />
+      <sub><strong>资料库与歌单快照</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/plugins-hub.webp" alt="沙箱扩展插件商店" /><br />
+      <sub><strong>沙箱扩展插件商店</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/stats-7d.webp" alt="听歌洞察统计" /><br />
+      <sub><strong>听歌洞察统计</strong></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/poster-melune.webp" alt="1080P 歌词海报工坊" /><br />
+      <sub><strong>1080P 歌词海报工坊</strong></sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/landscape-vinyl.webp" alt="横屏黑胶沉浸台" /><br />
+      <sub><strong>横屏黑胶沉浸台 · 原生零白屏流光翻转</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/landscape-coverflow.webp" alt="横屏 3D 封面墙" /><br />
+      <sub><strong>横屏 3D 封面墙 · 120Hz 阻尼惯性滑动</strong></sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>更多界面主题与功能亮点，欢迎访问 <a href="https://melune.eu.cc/">弥音官方网站（melune.eu.cc）</a> 体验。</sub>
+</p>
 
 ## ✨ 核心特性
 
@@ -131,6 +199,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/EchoPlayerPlugin.kt` | Capacitor 播放控制桥接插件（加载、续播定位、`syncUpcomingTracks`、`playbackRecovery` 事件与单曲/全局缓存管理） |
    | `plugins/EchoHttpPlugin.kt` | 基于 OkHttp 4.12 的零 CORS 原生 HTTP 插件（完整保留多条 `Set-Cookie` 与二进制流） |
    | `plugins/EchoSystemPlugin.kt` | SQLite KV 存储、多路镜像 SHA-256 校验更新下载与安装、安全区、触感反馈与相册存图/系统分享 |
+   | `ui/FluidTransitionCurtainView.kt` | 原生 `DecorView` 专辑动态流光幕布（与 `WindowManager` 旋转同帧重绘，彻底消除横竖屏切换半边白屏） |
    | `lockscreen/MeluneLockScreenActivity.kt` | 原生 Kotlin 全屏流光锁屏（零 WebView、大号时钟、专辑动态渐变、独立双行同步歌词、5 键播控与滑动解锁） |
    | `widget/PureToneWidgetProvider.kt` | 4×2 封面动态取色桌面播控小组件（播放/切歌/红心联动） |
 
@@ -151,7 +220,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 ## 🏗️ 编译发布
 
-项目使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）进行自动化构建。每次推送 `main` 或手动触发 `workflow_dispatch` 时会自动运行类型检查、116 项前端测试、Android 原生单元测试并上传 APK CI 产物；每当推送 `v*` 格式的 Tag 时，还会使用永久发布证书自动签名构建、校验指纹、生成 `latest.json`、创建 GitHub Release 并同步刷新 `updates` 分支与 jsDelivr CDN 缓存。
+项目使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）进行自动化构建。每次推送 `main` 或手动触发 `workflow_dispatch` 时会自动运行类型检查、134 项前端测试、Android 原生单元测试并上传 APK CI 产物；每当推送 `v*` 格式的 Tag 时，还会使用永久发布证书自动签名构建、校验指纹、生成 `latest.json`、创建 GitHub Release 并同步刷新 `updates` 分支与 jsDelivr CDN 缓存。
 
 **手动编译正式包：**
 
@@ -173,6 +242,7 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
 ## 💬 反馈与作者
 
+- **官方网站**：[melune.eu.cc](https://melune.eu.cc/)
 - **问题反馈与建议**：[GitHub Issues](https://github.com/xhd2005/puretone/issues)
 - **正式版下载与日志**：[GitHub Releases](https://github.com/xhd2005/puretone/releases/latest)
 - **作者**：Hayden Xue（[@xhd2005](https://github.com/xhd2005)）
