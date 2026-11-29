@@ -1,14 +1,14 @@
 {
-  "version": "2.6.4-beta.4",
-  "tag": "v2.6.4-beta.4",
-  "channel": "beta",
-  "prerelease": true,
-  "title": "弥音 · MELUNE v2.6.4-beta.4 (Beta)",
+  "version": "2.6.4",
+  "tag": "v2.6.4",
+  "channel": "stable",
+  "prerelease": false,
+  "title": "弥音 · MELUNE v2.6.4",
   "publishedAt": "2026-11-29",
-  "releaseNotes": "弥音 · MELUNE v2.6.4-beta.4 Beta 尝鲜版发布（支持大陆多路加速下载与 SHA-256 完整性校验），欢迎抢先体验并反馈建议。",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.6.4-beta.4",
-  "apkFileName": "MELUNE-v2.6.4-beta.4-release.apk",
-  "apkSizeBytes": 7346656,
-  "apkSha256": "5d70b1315998fffda16c40c6911a0bf4d52decb2dfe57a92821de86139ef16f9",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.6.4-beta.4/MELUNE-v2.6.4-beta.4-release.apk"
+  "releaseNotes": "弥音 · MELUNE v2.6.4 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.6.4",
+  "apkFileName": "MELUNE-v2.6.4-release.apk",
+  "apkSizeBytes": 7346676,
+  "apkSha256": "1e9906fcca884d9c55626ae25ba979c69646ae167ee227fbe40334d538fb8156",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.6.4/MELUNE-v2.6.4-release.apk"
 }
