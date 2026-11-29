@@ -86,12 +86,35 @@ function clampAvailableMode(candidate: unknown): LandscapeMode {
   return 'studio';
 }
 
-const mode = ref<LandscapeMode>(clampAvailableMode(settings.landscapeDefaultMode));
+function resolvePreferredMode(): LandscapeMode {
+  return clampAvailableMode(ui.requestedLandscapeStage || settings.landscapeDefaultMode);
+}
+
+let userOverrodeModeInSession = false;
+const mode = ref<LandscapeMode>(resolvePreferredMode());
 const artStyle = ref<'cover' | 'vinyl'>('cover');
 const rightPane = ref<'lyrics' | 'queue'>('lyrics');
 const showOffsetBar = ref(false);
 const hudVisible = ref(true);
 const heartBurst = ref(false);
+
+function syncRequestedOrDefaultStage() {
+  const req = ui.requestedLandscapeStage;
+  if (req && availableModes.value.some((item) => item.id === req)) {
+    mode.value = req;
+    userOverrodeModeInSession = true;
+    ui.requestedLandscapeStage = null;
+    revealHud(req === 'studio');
+    return;
+  }
+  if (!userOverrodeModeInSession) {
+    const preferred = clampAvailableMode(settings.landscapeDefaultMode);
+    if (preferred !== mode.value) {
+      mode.value = preferred;
+      revealHud(preferred === 'studio');
+    }
+  }
+}
 
 watch(
   [mode, availableModes],
@@ -109,8 +132,17 @@ watch(
 );
 
 watch(
+  [() => ui.requestedLandscapeStage, availableModes],
+  () => {
+    syncRequestedOrDefaultStage();
+  },
+  { immediate: true },
+);
+
+watch(
   () => settings.landscapeDefaultMode,
   (pref) => {
+    userOverrodeModeInSession = false;
     const safe = clampAvailableMode(pref);
     if (safe !== mode.value) {
       mode.value = safe;
@@ -179,8 +211,8 @@ const nextModeMeta = computed(() => {
 function toggleMode() {
   echoSystem.haptic('selection');
   const next = nextModeMeta.value.next;
+  userOverrodeModeInSession = true;
   mode.value = next;
-  settings.landscapeDefaultMode = next;
   showOffsetBar.value = false;
   revealHud(next === 'studio');
 }
@@ -201,8 +233,11 @@ watch(
     if (!isAct) {
       clearHudTimer();
       hudVisible.value = true;
+      userOverrodeModeInSession = false;
+      mode.value = clampAvailableMode(settings.landscapeDefaultMode);
       return;
     }
+    syncRequestedOrDefaultStage();
     if (!playing) revealHud(false);
     else scheduleHudAutoHide();
   },
@@ -876,6 +911,8 @@ onUnmounted(() => {
   letter-spacing: 0.04em;
   color: rgba(255, 255, 255, 0.72);
   pointer-events: none;
+  transform: translateZ(0);
+  will-change: transform;
   transition: opacity 280ms ease;
 }
 
@@ -886,7 +923,8 @@ onUnmounted(() => {
 /* Minimal Top-Right Corner HUD (isolated above all stages so mode switch & exit ALWAYS respond!) */
 .ls-stage-layer {
   position: relative;
-  z-index: 10;
+  z-index: 1;
+  isolation: isolate;
 }
 
 .ls-corner-hud {
@@ -898,6 +936,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transform: translateZ(0);
+  will-change: transform;
   transition: opacity 240ms ease, transform 280ms var(--spring-ease);
 }
 

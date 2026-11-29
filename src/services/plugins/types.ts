@@ -172,6 +172,7 @@ export interface MeluneLandscapeStageOptions {
   rimGlow?: boolean;
   autoRecenter?: boolean;
   contrast?: 'soft' | 'high';
+  highlightGlow?: boolean;
 }
 
 export interface MeluneLandscapeStagePreset {
@@ -506,6 +507,7 @@ export interface MelunePluginContext {
     setLyricStyle?: (styleId: string) => void;
     getLandscapeStage?: () => string;
     setLandscapeStage?: (stageId: string) => void;
+    previewLandscapeStage?: (stageId: string) => void;
     openPlaylist?: (playlistId: string) => void;
   };
   readonly player: {

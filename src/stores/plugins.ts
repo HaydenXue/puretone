@@ -218,6 +218,17 @@ export const usePluginsStore = defineStore('plugins', () => {
           settingsStore.landscapeDefaultMode = stageId;
         }
       },
+      previewLandscapeStage: (stageId: string) => {
+        if (!player.currentSong) {
+          ui.showToast('请先播放一首歌曲再进入横屏体验');
+          return false;
+        }
+        detailPluginId.value = '';
+        ui.accountSheetOpen = false;
+        const targetStage = stageId === 'mosaic' || stageId === 'coverflow' ? stageId : 'studio';
+        ui.openNowPlayingLandscape(targetStage);
+        return true;
+      },
       openPlaylist: (playlistId: string) => {
         const cleanId = String(playlistId || '').trim();
         if (!cleanId) return;

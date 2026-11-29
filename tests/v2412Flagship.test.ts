@@ -225,7 +225,7 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
       expect(zhTW[k].trim().length).toBeGreaterThan(0);
       expect(enUS[k].trim().length).toBeGreaterThan(0);
     }
-    expect(FALLBACK_APP_VERSION).toBe('2.6.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.6.3');
   });
 
   it('validates 3-card cover swipe physics, 3D Cover Flow math & comment badge removal', () => {
@@ -263,7 +263,9 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
     expect(npVue).not.toContain(':global(.dark)');
 
     const cfVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CoverFlowStage.vue'), 'utf8');
-    expect(cfVue).toContain('computeCoverFlowCardTransform');
+    expect(cfVue).toContain('computeCoverFlowCanvasCard');
+    expect(cfVue).toContain('data-coverflow-canvas');
+    expect(cfVue).not.toContain('will-change');
     expect(cfVue).not.toContain(':global(.dark)');
     expect(cfVue).not.toMatch(/\btranslate\s*:/);
   });

@@ -213,6 +213,8 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
       fillStyle: '',
       shadowBlur: 0,
       shadowColor: '',
+      strokeStyle: '',
+      lineWidth: 1,
       clearRect: vi.fn(),
       fillRect: vi.fn(),
       fillText: vi.fn(),
@@ -224,6 +226,7 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
       quadraticCurveTo: vi.fn(),
       closePath: vi.fn(),
       fill: vi.fn(),
+      stroke: vi.fn(),
       rect: vi.fn(),
       clip: vi.fn(),
     } as unknown as CanvasRenderingContext2D;

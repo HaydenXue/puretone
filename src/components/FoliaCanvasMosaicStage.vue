@@ -419,13 +419,15 @@ function renderCanvasFrame() {
   if (!ctx) return;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#08090f';
+  const layout = cachedLayout;
+  const highContrast = props.stageOptions?.contrast === 'high';
+  const highlightGlow = props.stageOptions?.highlightGlow !== false;
+  ctx.fillStyle = layout && layout.gap >= 6 ? '#05060b' : '#08090f';
   ctx.fillRect(0, 0, viewportW, viewportH);
 
-  const layout = cachedLayout;
   if (!layout) return;
 
-  const tileRadius = layout.gap === 0 ? 0 : 4;
+  const tileRadius = layout.gap === 0 ? 0 : layout.gap >= 6 ? 8 : 4;
   const showCaptions = Boolean(props.stageOptions?.showTileCaptions);
   const rimGlow = props.stageOptions?.rimGlow !== false;
   const visibleCells = computeVisibleFoliaCells(layout, camX, camY, viewportW, viewportH, 1);
@@ -503,11 +505,11 @@ function renderCanvasFrame() {
       drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
     }
 
-    // Balanced readability scrim over blurred cover art
+    // Balanced readability scrim over blurred cover art (sharper when high-contrast is enabled)
     const scrim = ctx.createLinearGradient(0, hy, 0, hy + hh);
-    scrim.addColorStop(0, 'rgba(8, 10, 18, 0.58)');
-    scrim.addColorStop(0.5, 'rgba(8, 10, 18, 0.44)');
-    scrim.addColorStop(1, 'rgba(6, 8, 14, 0.78)');
+    scrim.addColorStop(0, highContrast ? 'rgba(6, 7, 14, 0.72)' : 'rgba(8, 10, 18, 0.56)');
+    scrim.addColorStop(0.5, highContrast ? 'rgba(6, 7, 14, 0.60)' : 'rgba(8, 10, 18, 0.42)');
+    scrim.addColorStop(1, highContrast ? 'rgba(4, 5, 10, 0.88)' : 'rgba(6, 8, 14, 0.76)');
     ctx.fillStyle = scrim;
     ctx.fillRect(hx, hy, hw, hh);
 
@@ -557,6 +559,25 @@ function renderCanvasFrame() {
       const totalChars = wrappedActive.reduce((acc, s) => acc + Math.max(1, s.length), 0);
       let passedChars = 0;
 
+      if (highContrast && wrappedActive.length > 0) {
+        let maxRowW = 0;
+        for (let r = 0; r < wrappedActive.length; r += 1) {
+          maxRowW = Math.max(maxRowW, ctx.measureText(wrappedActive[r]).width);
+        }
+        const pillX = Math.max(hx + 6, hx + pad - 10);
+        const pillW = Math.min(hw - 12, maxRowW + 20);
+        const pillY = lyricTop - 6;
+        const pillH = wrappedActive.length * lyricLineH + 10;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = 1;
+        traceRoundedRect(ctx, pillX, pillY, pillW, pillH, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
       for (let r = 0; r < wrappedActive.length; r += 1) {
         const rowText = wrappedActive[r];
         const ry = lyricTop + r * lyricLineH;
@@ -566,7 +587,7 @@ function renderCanvasFrame() {
         const endRatio = (passedChars + rowLen) / totalChars;
         passedChars += rowLen;
 
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.fillStyle = highContrast ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.48)';
         ctx.fillText(rowText, hx + pad, ry);
 
         if (sweepRatio > startRatio) {
@@ -576,6 +597,10 @@ function renderCanvasFrame() {
           ctx.beginPath();
           ctx.rect(hx + pad - 2, ry - 4, sweepW + 3, lyricLineH + 6);
           ctx.clip();
+          if (highlightGlow) {
+            ctx.shadowBlur = 16;
+            ctx.shadowColor = 'rgba(255, 255, 255, 0.56)';
+          }
           ctx.fillStyle = '#ffffff';
           ctx.fillText(rowText, hx + pad, ry);
           ctx.restore();
@@ -585,12 +610,12 @@ function renderCanvasFrame() {
       const subStartY = lyricTop + wrappedActive.length * lyricLineH + 8;
       if (settings.showTranslation && activeLine.translation) {
         ctx.font = `500 ${Math.round(Math.max(11.5, lyricFontPx * 0.62))}px ${SYSTEM_FONT}`;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.fillStyle = highContrast ? 'rgba(255, 255, 255, 0.80)' : 'rgba(255, 255, 255, 0.72)';
         const transLine = wrapCanvasText(ctx, activeLine.translation, innerW, 1)[0];
         if (transLine) ctx.fillText(transLine, hx + pad, subStartY);
       } else if (nextLine?.text) {
         ctx.font = `600 ${Math.round(Math.max(12, lyricFontPx * 0.66))}px ${SYSTEM_FONT}`;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+        ctx.fillStyle = highContrast ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.52)';
         const nextStr = wrapCanvasText(ctx, nextLine.text, innerW, 1)[0];
         if (nextStr) ctx.fillText(nextStr, hx + pad, subStartY);
       }
@@ -643,8 +668,13 @@ function renderCanvasFrame() {
 
     // Outer subtle luminous rim around active 2x2 hero tile
     ctx.save();
-    ctx.strokeStyle = rimGlow ? player.palette.accentLight || 'rgba(255, 96, 130, 0.85)' : 'rgba(255, 255, 255, 0.5)';
-    ctx.lineWidth = 1.6;
+    const accentRim = player.palette.accentLight || 'rgba(255, 96, 130, 0.85)';
+    if (rimGlow) {
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = accentRim;
+    }
+    ctx.strokeStyle = rimGlow ? accentRim : 'rgba(255, 255, 255, 0.36)';
+    ctx.lineWidth = rimGlow ? 1.8 : 1.2;
     traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
     ctx.stroke();
     ctx.restore();
@@ -853,7 +883,7 @@ function syncViewportSize() {
 }
 
 watch(
-  () => [props.active, player.queue.length, player.currentIndex, props.stageOptions?.gap, props.stageOptions?.showTileCaptions, props.stageOptions?.rimGlow],
+  () => [props.active, player.queue.length, player.currentIndex, props.stageOptions?.gap],
   ([act], prev) => {
     const prevIdx = Array.isArray(prev) ? prev[2] : -1;
     const trackChanged = player.currentIndex !== prevIdx;
@@ -868,7 +898,17 @@ watch(
 );
 
 watch(
-  () => [player.isPlaying, player.lyrics.lines.length, props.displayedCoverUrl, settings.showTranslation],
+  () => [
+    player.isPlaying,
+    player.lyrics.lines.length,
+    props.displayedCoverUrl,
+    settings.showTranslation,
+    props.stageOptions?.showTileCaptions,
+    props.stageOptions?.rimGlow,
+    props.stageOptions?.contrast,
+    props.stageOptions?.highlightGlow,
+    props.stageOptions?.autoRecenter,
+  ],
   () => {
     markDirty();
   },

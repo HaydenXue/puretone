@@ -563,7 +563,7 @@ onUnmounted(() => {
             <label
               v-else-if="blk.type === 'toggle'"
               class="flex items-center justify-between gap-3 py-1 cursor-pointer"
-              :class="bi > 0 ? 'pt-3 am-hairline-t' : ''"
+              :class="[bi > 0 ? 'pt-3 am-hairline-t' : '', actingKey ? 'opacity-60 pointer-events-none' : '']"
             >
               <div class="min-w-0 flex-1">
                 <div class="text-[14.5px] font-medium text-[var(--text-primary)] leading-snug">{{ blk.label }}</div>
@@ -573,6 +573,7 @@ onUnmounted(() => {
               </div>
               <input
                 :checked="blk.value"
+                :disabled="Boolean(actingKey)"
                 type="checkbox"
                 class="ios-switch shrink-0"
                 @change="runAction(blk.action, { id: blk.id, value: !blk.value }, `toggle:${blk.id}`)"
@@ -1003,6 +1004,7 @@ onUnmounted(() => {
                   <label
                     v-else-if="sub.type === 'toggle'"
                     class="flex items-center justify-between gap-3 py-1 cursor-pointer"
+                    :class="actingKey ? 'opacity-60 pointer-events-none' : ''"
                   >
                     <div class="min-w-0 flex-1">
                       <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ sub.label }}</div>
@@ -1012,6 +1014,7 @@ onUnmounted(() => {
                     </div>
                     <input
                       :checked="sub.value"
+                      :disabled="Boolean(actingKey)"
                       type="checkbox"
                       class="ios-switch shrink-0"
                       @change="runAction(sub.action, { id: sub.id, value: !sub.value }, `toggle:${sub.id}`)"
@@ -1093,6 +1096,7 @@ onUnmounted(() => {
   flex-wrap: nowrap;
   align-items: center;
   overflow-x: auto;
+  padding-right: 12px;
   padding-bottom: 2px;
 }
 

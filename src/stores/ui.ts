@@ -10,6 +10,8 @@ export const useUiStore = defineStore('ui', () => {
   const nowPlayingMode = ref<'cover' | 'lyrics' | 'queue'>('cover');
   /** Explicit user-triggered true-fullscreen landscape playback mode (defaults OFF -> phone stays locked portrait). */
   const nowPlayingLandscape = ref(false);
+  /** Optional one-shot landscape stage override requested when launching preview from a plugin. */
+  const requestedLandscapeStage = ref<'studio' | 'mosaic' | 'coverflow' | null>(null);
   const audioEffectSheetOpen = ref(false);
   const accountSheetOpen = ref(false);
   const accountSheetTab = ref<'profile' | 'plugins' | 'settings'>('profile');
@@ -96,6 +98,9 @@ export const useUiStore = defineStore('ui', () => {
 
   function setNowPlayingLandscape(enabled: boolean) {
     const next = Boolean(enabled) && nowPlayingOpen.value;
+    if (!next) {
+      requestedLandscapeStage.value = null;
+    }
     if (nowPlayingLandscape.value === next) {
       if (!next && !nowPlayingOpen.value) void echoSystem.setScreenOrientation('portrait');
       return;
@@ -108,11 +113,19 @@ export const useUiStore = defineStore('ui', () => {
     }
   }
 
+  function openNowPlayingLandscape(stageId?: 'studio' | 'mosaic' | 'coverflow') {
+    requestedLandscapeStage.value = stageId ?? null;
+    nowPlayingMode.value = 'cover';
+    nowPlayingOpen.value = true;
+    setNowPlayingLandscape(true);
+  }
+
   watch(
     nowPlayingOpen,
     (open) => {
       if (!open && nowPlayingLandscape.value) {
         nowPlayingLandscape.value = false;
+        requestedLandscapeStage.value = null;
         void echoSystem.setScreenOrientation('portrait', { useCurtain: true, autoDismissMs: 320 });
       }
     },
@@ -219,6 +232,7 @@ export const useUiStore = defineStore('ui', () => {
     nowPlayingOpen,
     nowPlayingMode,
     nowPlayingLandscape,
+    requestedLandscapeStage,
     audioEffectSheetOpen,
     accountSheetOpen,
     accountSheetTab,
@@ -245,6 +259,7 @@ export const useUiStore = defineStore('ui', () => {
     openAccountSheet,
     openNowPlaying,
     setNowPlayingLandscape,
+    openNowPlayingLandscape,
     openSongComments,
     openSongActions,
     closeSongActions,

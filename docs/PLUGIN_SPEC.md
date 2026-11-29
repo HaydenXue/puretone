@@ -1,6 +1,6 @@
 # 弥音 · MELUNE 扩展插件协议与开发规范（`melune-ext/v1`）
 
-> 适用版本：**弥音 · MELUNE `v2.5.0+`**（推荐 `v2.6.2+`）
+> 适用版本：**弥音 · MELUNE `v2.5.0+`**（推荐 `v2.6.3+`）
 > 官方社区示例源：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)
 
 `melune-ext/v1` 是专为 **弥音 · MELUNE** 原创设计的轻量级、零原始 HTML 注入、强制完整性校验的移动端沙箱扩展规范。它确保播放器主程序核心保持 100% 纯净合规，同时让社区开发者能够安全扩展音频解析、歌词处理与交互工具面板。
@@ -89,7 +89,7 @@ my-melune-plugins/
 | `audio.resolver` | 注册 `ctx.registerAudioResolver(...)` 提供备用音源搜索、解析与单曲锁定 |
 | `lyric.filter` | 注册 `ctx.registerLyricFilter(...)` 对歌词行进行过滤或排版增强 |
 | `lyric.style` | `v2.6.2+` 注册声明式歌词视觉排版预设 `ctx.registerLyricStyle(...)`，并提供 `ctx.ui.getLyricStyle()` / `setLyricStyle(id)` |
-| `landscape.stage` | `v2.6.2+` 注册声明式横屏画布舞台预设 `ctx.registerLandscapeStage(...)`，并提供 `ctx.ui.getLandscapeStage()` / `setLandscapeStage(id)` |
+| `landscape.stage` | `v2.6.2+` 注册声明式横屏画布舞台预设 `ctx.registerLandscapeStage(...)`，并提供 `ctx.ui.getLandscapeStage()` / `setLandscapeStage(id)`；`v2.6.3+` 新增 `ctx.ui.previewLandscapeStage(id)` 一键横屏预览 |
 | `ui.panel` | 注册 `ctx.registerPanel(...)` 提供声明式控制面板与实时状态徽章 `getBadge()` |
 | `lifecycle.launch` | 注册 `ctx.onAppLaunch(...)` 与 `ctx.onAuthLogin(...)` 生命周期钩子 |
 | `player.control` | `v2.5.2+` 读取当前播放摘要、监听切歌事件 `ctx.player.onTrackChange(...)`、调用 `ctx.player.pause()`；`v2.6.0+` 新增 `ctx.player.playTracks(tracks, startIndex)` 将匹配曲目直接送入原生播放队列 |

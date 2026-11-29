@@ -333,9 +333,9 @@ export function getTargetLineAlpha(
   if (userScrolling) return 0.72;
   const diff = Math.abs(index - activeIndex);
   if (renderMode === 'folia') {
-    if (diff === 1) return contrast === 'high' ? 0.34 : 0.44;
-    if (diff === 2) return contrast === 'high' ? 0.16 : 0.22;
-    return contrast === 'high' ? 0.08 : 0.12;
+    if (diff === 1) return contrast === 'high' ? 0.28 : 0.48;
+    if (diff === 2) return contrast === 'high' ? 0.12 : 0.26;
+    return contrast === 'high' ? 0.06 : 0.14;
   }
   if (diff === 1) return 0.48;
   if (diff === 2) return 0.28;
@@ -480,9 +480,14 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
       const boxY = screenY - 8;
       const boxH = line.height + 16;
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.09)';
+      ctx.strokeStyle = contrast === 'high' ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
       traceCanvasRoundBox(ctx, boxX, boxY, boxW, boxH, 14);
       ctx.fill();
+      if (typeof ctx.stroke === 'function') {
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -500,8 +505,8 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
       // Pass 2: Pure crisp #ffffff left-to-right clipped sweep per wrapped row
       ctx.save();
       if (isFolia && styleOptions?.highlightGlow !== false) {
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = 'rgba(255, 255, 255, 0.28)';
+        ctx.shadowBlur = contrast === 'high' ? 18 : 14;
+        ctx.shadowColor = contrast === 'high' ? 'rgba(255, 255, 255, 0.52)' : 'rgba(255, 255, 255, 0.38)';
       }
       ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, baseAlpha).toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
@@ -523,8 +528,8 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
     } else {
       ctx.save();
       if (isFolia && isActive && styleOptions?.highlightGlow !== false) {
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = 'rgba(255, 255, 255, 0.28)';
+        ctx.shadowBlur = contrast === 'high' ? 18 : 14;
+        ctx.shadowColor = contrast === 'high' ? 'rgba(255, 255, 255, 0.52)' : 'rgba(255, 255, 255, 0.38)';
       }
       ctx.fillStyle = `rgba(255, 255, 255, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {

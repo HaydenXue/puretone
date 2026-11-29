@@ -52,7 +52,14 @@
 
 ---
 
-### Milestone 4 — `v2.6.3`（下一期专攻 · iPadOS 旗舰 Pad / 折叠屏适配）
+### Milestone 3.1 — `v2.6.3`（已发布 · 单画布 3D CoverFlow 零掉卡重塑 & Folia 视界交互精修）
+
+- **3D 封面墙全单 `<canvas>` 透视重塑**：彻底淘汰 WebView 易触发 Viz/Skia Culling 的 DOM `preserve-3d` + `rotateY` + `will-change` 层，重构 `CoverFlowStage.vue` 为单层 `<canvas>` 14 切片透视梯形渲染引擎，确保切歌与高频切换下中心专辑卡、底栏控制与右上角 HUD 100% 稳定可见。
+- **Folia 视界高对比与实时联动精修**：补齐 `contrast` / `highlightGlow` / `autoRecenter` 在横向矩阵与 `Folia` 排版歌词中的实时响应，解耦「单次手动切换舞台」与「默认横屏舞台」设置，为全部开关增加防抖与 Toast 即时反馈，并新增一键横屏直达体验按钮与设置页显式「默认横屏舞台」选择器。
+
+---
+
+### Milestone 4 — `v2.6.4`（下一期专攻 · iPadOS 旗舰 Pad / 折叠屏适配）
 
 - **`sw600dp` 智能方向与多窗口分流**：手机端保持默认竖屏锁定 + 按需横屏沉浸台；平板 / 折叠屏展开态自动启用 `SCREEN_ORIENTATION_FULL_USER` 全向自由旋转并完整支持 Android 分屏 / 自由窗口（`resizeableActivity="true"`）。
 - **iPadOS 液态玻璃侧边导航栏**：大屏下自动由底部胶囊切换为左置悬浮液态玻璃侧边栏（含自建歌单快捷直达与当前账号卡），主内容区启用自适应多列网格（4–6 列）。

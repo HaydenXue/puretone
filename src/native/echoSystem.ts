@@ -382,7 +382,7 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.2', versionCode: 28 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.3', versionCode: 29 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

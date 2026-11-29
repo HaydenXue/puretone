@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
-import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
@@ -11,7 +10,12 @@ import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconRepeat from '@iconify/icons-tabler/repeat';
 import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
-import { computeCoverFlowCardTransform, stepCriticallyDampedSpring } from '@/utils/heroMorph';
+import {
+  computeCoverFlowCanvasCard,
+  hitTestCoverFlowCanvasCard,
+  stepCriticallyDampedSpring,
+  type CoverFlowCanvasCardGeometry,
+} from '@/utils/heroMorph';
 import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -22,6 +26,19 @@ const props = defineProps<{
 
 const player = usePlayerStore();
 const { t } = useI18n();
+
+const stageRef = ref<HTMLElement | null>(null);
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const centerIndex = ref(Math.max(0, player.currentIndex));
+
+const CARD_FALLBACK_COLORS: readonly string[] = [
+  '#232b42',
+  '#35223e',
+  '#1d3533',
+  '#3d232b',
+  '#272c46',
+  '#352d22',
+];
 
 const playModeIcon = computed(() => {
   if (player.playMode === 'shuffle') return iconArrowsShuffle;
@@ -36,39 +53,6 @@ const playModeLabel = computed(() => {
   return t('np.mode.sequence');
 });
 
-const stageRef = ref<HTMLElement | null>(null);
-const cardSizePx = ref(148);
-// Integer detent ONLY updates Vue when focus crosses an album boundary (0 Vue diff during 120Hz swipe!)
-const centerIndex = ref(Math.max(0, player.currentIndex));
-
-let scrollPos = Math.max(0, player.currentIndex);
-let isDragging = false;
-let rafId = 0;
-let lastRafNow = 0;
-let animTarget: number | null = null;
-let velocity = 0;
-let dragStartX = 0;
-let dragStartScroll = 0;
-let lastDragX = 0;
-let lastDragTime = 0;
-let didDragMove = false;
-let lastReleaseAt = 0;
-let lastHapticIdx = Math.max(0, player.currentIndex);
-
-const cardElMap = new Map<number, HTMLElement>();
-
-function setCardEl(index: number, el: unknown) {
-  if (el instanceof HTMLElement) {
-    cardElMap.set(index, el);
-    const tf = computeCoverFlowCardTransform(index - scrollPos, cardSizePx.value);
-    el.style.transform = tf.transform;
-    el.style.opacity = String(tf.opacity);
-    el.style.zIndex = String(tf.zIndex);
-  } else {
-    cardElMap.delete(index);
-  }
-}
-
 const maxIndex = computed(() => Math.max(0, player.queue.length - 1));
 
 const focusedSong = computed(() => {
@@ -78,38 +62,351 @@ const focusedSong = computed(() => {
 
 const isFocusedCurrent = computed(() => centerIndex.value === player.currentIndex);
 
-// Stable integer-window cards (~9 nodes max); transforms updated 100% via Direct-DOM in rAF!
-const visibleSlots = computed(() => {
-  const total = player.queue.length;
-  if (!total) return [];
-  const center = centerIndex.value;
-  const start = Math.max(0, center - 4);
-  const end = Math.min(total - 1, center + 4);
-  const items = [];
-  for (let i = start; i <= end; i += 1) {
-    const song = player.queue[i];
-    if (!song) continue;
-    items.push({
-      index: i,
-      song,
-      isCenter: i === center,
-      isPlayingThis: i === player.currentIndex,
-    });
-  }
-  return items;
-});
+// ---- Bounded LRU Cover Cache (Non-CORS CDN Safe) ----
+interface CachedCover {
+  img: HTMLImageElement;
+  status: 'loading' | 'ready' | 'error';
+  lastUsed: number;
+}
 
-function applyAllCardTransformsDirect() {
-  const size = cardSizePx.value;
-  for (const [idx, el] of cardElMap.entries()) {
-    const tf = computeCoverFlowCardTransform(idx - scrollPos, size);
-    el.style.transform = tf.transform;
-    el.style.opacity = String(tf.opacity);
-    el.style.zIndex = String(tf.zIndex);
+const MAX_CACHE = 120;
+const MAX_CONCURRENT = 6;
+const coverCache = new Map<string, CachedCover>();
+const loadQueue: string[] = [];
+let inFlightLoads = 0;
+
+function pumpImageQueue() {
+  if (!props.active) return;
+  while (inFlightLoads < MAX_CONCURRENT && loadQueue.length > 0) {
+    const url = loadQueue.shift();
+    if (!url) continue;
+    const entry = coverCache.get(url);
+    if (!entry || entry.status !== 'loading') continue;
+    inFlightLoads += 1;
+    entry.img.onload = () => {
+      inFlightLoads = Math.max(0, inFlightLoads - 1);
+      entry.status = 'ready';
+      markDirty();
+      pumpImageQueue();
+    };
+    entry.img.onerror = () => {
+      inFlightLoads = Math.max(0, inFlightLoads - 1);
+      entry.status = 'error';
+      pumpImageQueue();
+    };
+    entry.img.src = url;
   }
 }
 
-function syncCenterDetentIfNeeded() {
+function getCoverImage(url: string): HTMLImageElement | null {
+  const clean = String(url || '').trim();
+  if (!clean) return null;
+  const now = performance.now();
+  const existing = coverCache.get(clean);
+  if (existing) {
+    existing.lastUsed = now;
+    return existing.status === 'ready' ? existing.img : null;
+  }
+  const img = new Image();
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  coverCache.set(clean, { img, status: 'loading', lastUsed: now });
+  if (coverCache.size > MAX_CACHE) {
+    const oldest = Array.from(coverCache.entries()).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+    const over = oldest.length - MAX_CACHE;
+    for (let i = 0; i < over; i += 1) {
+      coverCache.delete(oldest[i][0]);
+    }
+  }
+  loadQueue.push(clean);
+  pumpImageQueue();
+  return null;
+}
+
+// ---- Single-Canvas State (Zero DOM Layer Culling!) ----
+let stageW = 760;
+let stageH = 260;
+let cardSize = 156;
+let scrollPos = Math.max(0, player.currentIndex);
+let velocity = 0;
+let animTarget: number | null = null;
+let isDragging = false;
+let didDragMove = false;
+let dragStartX = 0;
+let dragStartScroll = 0;
+let lastDragX = 0;
+let lastDragTime = 0;
+let activePointerId = -1;
+let rafId = 0;
+let lastRafNow = 0;
+let dirty = true;
+let lastCanvasW = 0;
+let lastCanvasH = 0;
+let lastDpr = 1;
+let lastHapticIdx = Math.max(0, player.currentIndex);
+let lastHitItems: Array<{ index: number; geom: CoverFlowCanvasCardGeometry }> = [];
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+) {
+  const r = Math.max(0, Math.min(radius, Math.min(w, h) / 2));
+  ctx.beginPath();
+  if (r <= 0.25) {
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function getAspectCropRect(img: HTMLImageElement, targetRatio: number) {
+  const iw = img.naturalWidth || img.width || 1;
+  const ih = img.naturalHeight || img.height || 1;
+  const imgRatio = iw / ih;
+  if (imgRatio > targetRatio) {
+    const sw = ih * targetRatio;
+    return { sx: (iw - sw) * 0.5, sy: 0, sw, sh: ih };
+  }
+  const sh = iw / targetRatio;
+  return { sx: 0, sy: (ih - sh) * 0.5, sw: iw, sh };
+}
+
+function drawPerspectiveTiltedCard(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  fallbackColor: string,
+  g: CoverFlowCanvasCardGeometry,
+) {
+  const slices = 14;
+  const xStart = g.cx - g.drawW / 2;
+  const sliceDestW = g.drawW / slices;
+  const crop = img ? getAspectCropRect(img, 1) : null;
+
+  ctx.save();
+  ctx.globalAlpha = g.alpha;
+
+  // Soft floor reflection shadow ellipse
+  ctx.fillStyle = `rgba(0, 0, 0, ${(0.28 * g.alpha).toFixed(3)})`;
+  ctx.beginPath();
+  const maxH = Math.max(g.leftH, g.rightH);
+  ctx.ellipse(g.cx, g.cy + maxH * 0.5 + 8, g.drawW * 0.44, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let s = 0; s < slices; s += 1) {
+    const t0 = s / slices;
+    const t1 = (s + 1) / slices;
+    const hMid = g.leftH + (g.rightH - g.leftH) * ((t0 + t1) * 0.5);
+    const dx = xStart + s * sliceDestW;
+    const dy = g.cy - hMid / 2;
+    const dw = sliceDestW + 0.75; // +0.75px seam overlap prevents sub-pixel hairlines
+
+    if (img && crop) {
+      const sx = crop.sx + crop.sw * t0;
+      const sw = Math.max(1, crop.sw / slices);
+      ctx.drawImage(img, sx, crop.sy, sw, crop.sh, dx, dy, dw, hMid);
+    } else {
+      ctx.fillStyle = fallbackColor;
+      ctx.fillRect(dx, dy, dw, hMid);
+    }
+  }
+
+  // Smooth trapezoid depth shading + subtle crisp glass outline
+  const leftTop = g.cy - g.leftH / 2;
+  const leftBot = g.cy + g.leftH / 2;
+  const rightTop = g.cy - g.rightH / 2;
+  const rightBot = g.cy + g.rightH / 2;
+  const xEnd = xStart + g.drawW;
+
+  ctx.beginPath();
+  ctx.moveTo(xStart, leftTop);
+  ctx.lineTo(xEnd, rightTop);
+  ctx.lineTo(xEnd, rightBot);
+  ctx.lineTo(xStart, leftBot);
+  ctx.closePath();
+
+  if (g.shadeAlpha > 0.01) {
+    const shadeGrad = ctx.createLinearGradient(xStart, 0, xEnd, 0);
+    if (g.offset < 0) {
+      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.15).toFixed(3)})`);
+      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.3).toFixed(3)})`);
+    } else {
+      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.3).toFixed(3)})`);
+      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.15).toFixed(3)})`);
+    }
+    ctx.fillStyle = shadeGrad;
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCenterFocusedCard(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  fallbackColor: string,
+  g: CoverFlowCanvasCardGeometry,
+  isPlayingThis: boolean,
+  eqPhaseMs: number,
+) {
+  const w = g.drawW;
+  const h = (g.leftH + g.rightH) * 0.5;
+  const x = g.cx - w / 2;
+  const y = g.cy - h / 2;
+  const radius = Math.round(Math.max(12, Math.min(18, w * 0.1)));
+
+  ctx.save();
+  ctx.globalAlpha = g.alpha;
+
+  // Ambient floor contact shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(g.cx, y + h + 10, w * 0.44, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  traceRoundedRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  ctx.fillStyle = fallbackColor;
+  ctx.fillRect(x, y, w, h);
+
+  if (img) {
+    const crop = getAspectCropRect(img, w / Math.max(1, h));
+    ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, x, y, w, h);
+  } else {
+    // Centered subtle music glyph fallback
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.font = '700 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('♪', g.cx, g.cy);
+  }
+
+  if (isPlayingThis) {
+    const pillW = 26;
+    const pillH = 18;
+    const px = x + w - pillW - 9;
+    const py = y + h - pillH - 9;
+    traceRoundedRect(ctx, px, py, pillW, pillH, 9);
+    ctx.fillStyle = 'rgba(10, 12, 20, 0.68)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = 0.75;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    for (let b = 0; b < 3; b += 1) {
+      const barH = player.isPlaying
+        ? 4 + 5.5 * (0.5 + 0.5 * Math.sin(eqPhaseMs * 0.008 + b * 1.4))
+        : 4.5 + (b === 1 ? 2.5 : 0);
+      ctx.fillRect(px + 6 + b * 5.2, py + pillH - 4.5 - barH, 2.4, barH);
+    }
+  }
+
+  ctx.restore();
+
+  // Sharp glass border around focused card
+  ctx.save();
+  ctx.globalAlpha = g.alpha;
+  traceRoundedRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, radius);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.44)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function renderCanvas(nowMs: number) {
+  const canvas = canvasRef.value;
+  if (!canvas || stageW <= 0 || stageH <= 0) return;
+
+  const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+  const pxW = Math.round(stageW * dpr);
+  const pxH = Math.round(stageH * dpr);
+  if (lastCanvasW !== pxW || lastCanvasH !== pxH || lastDpr !== dpr) {
+    canvas.width = pxW;
+    canvas.height = pxH;
+    lastCanvasW = pxW;
+    lastCanvasH = pxH;
+    lastDpr = dpr;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, stageW, stageH);
+
+  const total = player.queue.length;
+  if (!total) {
+    lastHitItems = [];
+    return;
+  }
+
+  const center = Math.max(0, Math.min(total - 1, Math.round(scrollPos)));
+  const start = Math.max(0, center - 4);
+  const end = Math.min(total - 1, center + 4);
+  const cx = stageW * 0.5;
+  const cy = stageH * 0.5;
+
+  const items: Array<{ index: number; geom: CoverFlowCanvasCardGeometry; coverUrl: string; isPlayingThis: boolean }> = [];
+  for (let i = start; i <= end; i += 1) {
+    const song = player.queue[i];
+    if (!song) continue;
+    const geom = computeCoverFlowCanvasCard(i - scrollPos, cardSize, cx, cy);
+    items.push({
+      index: i,
+      geom,
+      coverUrl: song.coverUrl || '',
+      isPlayingThis: i === player.currentIndex,
+    });
+  }
+
+  // Strictly sort back-to-front by zOrder so focused center card is ALWAYS drawn last on top!
+  items.sort((a, b) => a.geom.zOrder - b.geom.zOrder);
+  lastHitItems = items;
+
+  for (let k = 0; k < items.length; k += 1) {
+    const it = items[k];
+    if (it.geom.alpha <= 0.01) continue;
+    const img = getCoverImage(it.coverUrl);
+    const fb = CARD_FALLBACK_COLORS[it.index % CARD_FALLBACK_COLORS.length];
+    if (Math.abs(it.geom.offset) < 0.04) {
+      drawCenterFocusedCard(ctx, img, fb, it.geom, it.isPlayingThis, nowMs);
+    } else {
+      drawPerspectiveTiltedCard(ctx, img, fb, it.geom);
+    }
+  }
+}
+
+function measureStage() {
+  const el = stageRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const w = Math.round(rect.width);
+  const h = Math.round(rect.height);
+  if (w < 120 || h < 80) return;
+  stageW = w;
+  stageH = h;
+  cardSize = Math.round(Math.max(100, Math.min(182, (h - 22) * 0.78, w * 0.25)));
+  markDirty();
+}
+
+function syncCenterDetent() {
   const rounded = Math.max(0, Math.min(maxIndex.value, Math.round(scrollPos)));
   if (rounded !== centerIndex.value) {
     centerIndex.value = rounded;
@@ -117,22 +414,12 @@ function syncCenterDetentIfNeeded() {
       lastHapticIdx = rounded;
       echoSystem.haptic('selection');
     }
-    void nextTick(() => applyAllCardTransformsDirect());
   }
 }
 
-function measureCardSize() {
-  const el = stageRef.value;
-  if (!el) return;
-  const h = el.clientHeight;
-  const w = el.clientWidth;
-  if (h < 80 || w < 160) return;
-  // Mathematically clip-free card sizing with generous top & bottom clearance on 320dp–430dp phones
-  const nextSize = Math.round(Math.max(96, Math.min(182, (h - 20) * 0.78, w * 0.25)));
-  if (nextSize !== cardSizePx.value) {
-    cardSizePx.value = nextSize;
-    void nextTick(() => applyAllCardTransformsDirect());
-  }
+function markDirty() {
+  dirty = true;
+  ensureRaf();
 }
 
 function stopAnim() {
@@ -145,121 +432,134 @@ function stopAnim() {
   velocity = 0;
 }
 
-function stepAnimation(now: number) {
-  const dt = lastRafNow > 0 ? Math.min(0.05, (now - lastRafNow) / 1000) : 1 / 120;
-  lastRafNow = now;
+function ensureRaf() {
+  if (!props.active || rafId) return;
+  lastRafNow = performance.now();
+  rafId = requestAnimationFrame(stepFrame);
+}
 
-  if (animTarget !== null) {
+function stepFrame(now: number) {
+  rafId = 0;
+  if (!props.active) return;
+
+  const dt = lastRafNow > 0 ? Math.min(0.05, Math.max(0.001, (now - lastRafNow) / 1000)) : 1 / 120;
+  lastRafNow = now;
+  let needMore = false;
+
+  if (animTarget !== null && !isDragging) {
     const step = stepCriticallyDampedSpring(scrollPos, animTarget, velocity, dt, 13.5, 0.004, 0.04);
     scrollPos = step.position;
     velocity = step.velocity;
-    syncCenterDetentIfNeeded();
-    applyAllCardTransformsDirect();
-
+    syncCenterDetent();
+    dirty = true;
     if (step.settled) {
       scrollPos = animTarget;
-      syncCenterDetentIfNeeded();
-      applyAllCardTransformsDirect();
-      stopAnim();
-      return;
+      syncCenterDetent();
+      animTarget = null;
+      velocity = 0;
+    } else {
+      needMore = true;
     }
-    rafId = requestAnimationFrame(stepAnimation);
-    return;
   }
 
-  stopAnim();
+  if (player.isPlaying && isFocusedCurrent.value) {
+    dirty = true;
+    needMore = true;
+  }
+
+  if (dirty) {
+    renderCanvas(now);
+    dirty = false;
+  }
+
+  if (needMore) {
+    rafId = requestAnimationFrame(stepFrame);
+  }
 }
 
 function springToIndex(targetIdx: number, initialVelocity = 0) {
   const clamped = Math.max(0, Math.min(maxIndex.value, Math.round(targetIdx)));
   animTarget = clamped;
   velocity = initialVelocity;
-  if (!rafId) {
-    lastRafNow = typeof performance !== 'undefined' ? performance.now() : 0;
-    rafId = requestAnimationFrame(stepAnimation);
+  ensureRaf();
+}
+
+function getLocalPoint(clientX: number, clientY: number) {
+  const el = stageRef.value;
+  if (!el) return { x: clientX, y: clientY };
+  const rect = el.getBoundingClientRect();
+  return { x: clientX - rect.left, y: clientY - rect.top };
+}
+
+function onPointerDown(e: PointerEvent) {
+  if (!props.active || !player.queue.length || (e.button !== 0 && e.pointerType === 'mouse')) return;
+  e.stopPropagation();
+  animTarget = null;
+  velocity = 0;
+  activePointerId = e.pointerId;
+  isDragging = true;
+  didDragMove = false;
+  dragStartX = e.clientX;
+  dragStartScroll = scrollPos;
+  lastDragX = e.clientX;
+  lastDragTime = performance.now();
+  try {
+    canvasRef.value?.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore
   }
 }
 
-// ---- Isolated Native Touch + Mouse Gesture Handlers (touch-action: none -> ZERO WebView hijack / stuck!) ----
-
-function beginDrag(clientX: number) {
-  if (!player.queue.length) return;
-  stopAnim();
-  isDragging = true;
-  didDragMove = false;
-  dragStartX = clientX;
-  dragStartScroll = scrollPos;
-  lastDragX = clientX;
-  lastDragTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
-function moveDrag(clientX: number) {
-  if (!isDragging) return;
-  const dx = clientX - dragStartX;
-  if (Math.abs(dx) > 8) didDragMove = true;
-
-  const stepPx = Math.max(88, cardSizePx.value * 0.76);
+function onPointerMove(e: PointerEvent) {
+  if (!isDragging || e.pointerId !== activePointerId) return;
+  const dx = e.clientX - dragStartX;
+  if (Math.abs(dx) > 7) didDragMove = true;
+  const stepPx = Math.max(88, cardSize * 0.76);
   let nextScroll = dragStartScroll - dx / stepPx;
   if (nextScroll < 0) nextScroll = nextScroll * 0.26;
   else if (nextScroll > maxIndex.value) nextScroll = maxIndex.value + (nextScroll - maxIndex.value) * 0.26;
 
-  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const now = performance.now();
   const dtMs = Math.max(4, now - lastDragTime);
-  const deltaCards = -(clientX - lastDragX) / stepPx;
-  velocity = (deltaCards / dtMs) * 1000;
-  lastDragX = clientX;
+  velocity = (-(e.clientX - lastDragX) / stepPx / dtMs) * 1000;
+  lastDragX = e.clientX;
   lastDragTime = now;
-
   scrollPos = nextScroll;
-  syncCenterDetentIfNeeded();
-  applyAllCardTransformsDirect();
+  syncCenterDetent();
+  markDirty();
 }
 
-function endDrag() {
-  if (!isDragging) return;
+function onPointerUp(e: PointerEvent) {
+  if (e.pointerId !== activePointerId) return;
   isDragging = false;
-  if (didDragMove) {
-    lastReleaseAt = Date.now();
+  activePointerId = -1;
+  try {
+    canvasRef.value?.releasePointerCapture(e.pointerId);
+  } catch {
+    // ignore
   }
-  const projected = scrollPos + Math.max(-5, Math.min(5, velocity * 0.24));
-  springToIndex(projected, Math.max(-16, Math.min(16, velocity * 0.5)));
-}
 
-function onTouchStart(e: TouchEvent) {
-  if (e.touches.length !== 1) return;
-  e.stopPropagation();
-  beginDrag(e.touches[0].clientX);
-}
+  if (didDragMove) {
+    const projected = scrollPos + Math.max(-5, Math.min(5, velocity * 0.24));
+    springToIndex(projected, Math.max(-16, Math.min(16, velocity * 0.5)));
+    return;
+  }
 
-function onTouchMove(e: TouchEvent) {
-  if (!isDragging || !e.touches.length) return;
-  e.stopPropagation();
-  e.preventDefault();
-  moveDrag(e.touches[0].clientX);
-}
+  const pt = getLocalPoint(e.clientX, e.clientY);
+  const hit = hitTestCoverFlowCanvasCard(lastHitItems, pt.x, pt.y);
+  if (!hit) return;
 
-function onTouchEnd(e: TouchEvent) {
-  if (!isDragging) return;
-  e.stopPropagation();
-  endDrag();
-}
-
-function onMouseDown(e: MouseEvent) {
-  if (e.button !== 0) return;
-  e.stopPropagation();
-  beginDrag(e.clientX);
-  window.addEventListener('mousemove', onWindowMouseMove);
-  window.addEventListener('mouseup', onWindowMouseUp);
-}
-
-function onWindowMouseMove(e: MouseEvent) {
-  moveDrag(e.clientX);
-}
-
-function onWindowMouseUp() {
-  window.removeEventListener('mousemove', onWindowMouseMove);
-  window.removeEventListener('mouseup', onWindowMouseUp);
-  endDrag();
+  if (Math.abs(hit.index - scrollPos) > 0.35) {
+    echoSystem.haptic('selection');
+    springToIndex(hit.index);
+    return;
+  }
+  if (hit.index === player.currentIndex) {
+    void player.togglePlay();
+  } else {
+    echoSystem.haptic('medium');
+    void player.playQueue(player.queue, hit.index);
+  }
 }
 
 function onWheel(e: WheelEvent) {
@@ -267,24 +567,6 @@ function onWheel(e: WheelEvent) {
   const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
   if (Math.abs(delta) < 4) return;
   springToIndex(Math.round(scrollPos) + (delta > 0 ? 1 : -1));
-}
-
-function onCardTap(index: number) {
-  if (didDragMove || Date.now() - lastReleaseAt < 200) {
-    didDragMove = false;
-    return;
-  }
-  if (Math.abs(index - scrollPos) > 0.35) {
-    echoSystem.haptic('selection');
-    springToIndex(index);
-    return;
-  }
-  if (index === player.currentIndex) {
-    void player.togglePlay();
-  } else {
-    echoSystem.haptic('medium');
-    void player.playQueue(player.queue, index);
-  }
 }
 
 function playFocusedTrack() {
@@ -302,28 +584,30 @@ watch(
   () => player.currentIndex,
   (nextIdx) => {
     if (nextIdx >= 0 && !isDragging) {
-      springToIndex(nextIdx);
+      if (props.active) {
+        springToIndex(nextIdx);
+      } else {
+        scrollPos = nextIdx;
+        centerIndex.value = nextIdx;
+        lastHapticIdx = nextIdx;
+      }
     }
   },
 );
 
 watch(
-  () => props.active,
-  (isActive) => {
-    if (isActive) {
-      void nextTick(() => {
-        measureCardSize();
-        requestAnimationFrame(() => {
-          measureCardSize();
-          if (player.currentIndex >= 0) {
-            stopAnim();
-            scrollPos = player.currentIndex;
-            centerIndex.value = player.currentIndex;
-            lastHapticIdx = player.currentIndex;
-            applyAllCardTransformsDirect();
-          }
-        });
-      });
+  () => [props.active, player.queue.length, player.isPlaying],
+  ([isAct]) => {
+    if (isAct) {
+      if (player.currentIndex >= 0 && !isDragging) {
+        stopAnim();
+        scrollPos = player.currentIndex;
+        centerIndex.value = player.currentIndex;
+        lastHapticIdx = player.currentIndex;
+      }
+      measureStage();
+      pumpImageQueue();
+      markDirty();
     } else {
       stopAnim();
     }
@@ -333,80 +617,41 @@ watch(
 
 let resizeObs: ResizeObserver | null = null;
 onMounted(() => {
-  measureCardSize();
-  void nextTick(() => applyAllCardTransformsDirect());
+  measureStage();
   if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
-    resizeObs = new ResizeObserver(() => measureCardSize());
+    resizeObs = new ResizeObserver(() => measureStage());
     resizeObs.observe(stageRef.value);
   }
+  if (props.active) markDirty();
 });
 
 onUnmounted(() => {
   stopAnim();
   resizeObs?.disconnect();
   resizeObs = null;
-  window.removeEventListener('mousemove', onWindowMouseMove);
-  window.removeEventListener('mouseup', onWindowMouseUp);
 });
 </script>
 
 <template>
   <div class="cf-root" data-coverflow-stage>
-    <!-- 3D Perspective Album Stage (Direct-DOM 120Hz, touch-action: none, clip-free sizing) -->
+    <!-- Single-Canvas 120Hz 3D Perspective Cover Flow (Zero DOM GPU-layer / positive-Z drop bugs!) -->
     <div
       ref="stageRef"
       class="cf-stage"
-      @touchstart="onTouchStart"
-      @touchmove="onTouchMove"
-      @touchend="onTouchEnd"
-      @touchcancel="onTouchEnd"
-      @mousedown="onMouseDown"
       @wheel.passive="onWheel"
     >
-      <div
-        v-for="slot in visibleSlots"
-        :key="`${slot.song.id}-${slot.index}`"
-        :ref="(el) => setCardEl(slot.index, el)"
-        class="cf-card"
-        :class="{ 'is-center': slot.isCenter, 'is-playing': slot.isPlayingThis }"
-        :style="{
-          width: `${cardSizePx}px`,
-          height: `${cardSizePx}px`,
-          marginLeft: `${(-cardSizePx / 2).toFixed(1)}px`,
-          marginTop: `${(-cardSizePx / 2).toFixed(1)}px`,
-        }"
-        @click.stop="onCardTap(slot.index)"
-      >
-        <div class="cf-card-frame">
-          <img
-            v-if="slot.song.coverUrl"
-            :src="slot.song.coverUrl"
-            decoding="async"
-            draggable="false"
-            :alt="slot.song.title"
-            class="w-full h-full object-cover select-none pointer-events-none"
-          />
-          <div
-            v-else
-            class="w-full h-full flex items-center justify-center bg-white/10 text-white/40"
-          >
-            <Icon :icon="iconMusic" class="w-10 h-10" />
-          </div>
-
-          <div
-            v-if="slot.isPlayingThis"
-            class="cf-playing-pill"
-          >
-            <span class="cf-eq-bars" :class="{ 'is-paused': !player.isPlaying }">
-              <i /><i /><i />
-            </span>
-          </div>
-        </div>
-        <div class="cf-floor-glow" />
-      </div>
+      <canvas
+        ref="canvasRef"
+        class="cf-canvas"
+        data-coverflow-canvas
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+      />
     </div>
 
-    <!-- Compact Centered Track Metadata + Floating Glass Controls -->
+    <!-- Compact Centered Track Metadata + Independent Floating Glass Controls -->
     <div v-if="focusedSong" class="cf-bottom-bar" @touchstart.stop>
       <div class="cf-meta-block">
         <div class="flex items-center justify-center gap-2 min-w-0">
@@ -495,7 +740,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: max(var(--safe-top), 44px) max(var(--safe-right), 18px) max(var(--safe-bottom), 8px) max(var(--safe-left), 18px);
+  padding: max(var(--safe-top), 42px) max(var(--safe-right), 18px) max(var(--safe-bottom), 10px) max(var(--safe-left), 18px);
   overflow: hidden;
   user-select: none;
 }
@@ -505,97 +750,25 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  overflow: hidden;
+}
+
+.cf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
   touch-action: none;
   cursor: grab;
 }
 
-.cf-stage:active {
+.cf-canvas:active {
   cursor: grabbing;
 }
 
-.cf-card {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform-origin: center center;
-  will-change: transform, opacity;
-  backface-visibility: hidden;
-  cursor: pointer;
-}
-
-.cf-card-frame {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 16px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.08);
-  border: 0.75px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.26);
-}
-
-.cf-card.is-center .cf-card-frame {
-  border-color: rgba(255, 255, 255, 0.46);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.16);
-}
-
-.cf-floor-glow {
-  position: absolute;
-  left: 12%;
-  right: 12%;
-  bottom: -6px;
-  height: 8px;
-  border-radius: 999px;
-  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.16) 0%, transparent 72%);
-  pointer-events: none;
-}
-
-.cf-playing-pill {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  padding: 4px 7px;
-  border-radius: 999px;
-  background: rgba(12, 16, 28, 0.64);
-  border: 0.5px solid rgba(255, 255, 255, 0.24);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cf-eq-bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2.5px;
-  height: 10px;
-}
-
-.cf-eq-bars i {
-  display: block;
-  width: 2.5px;
-  border-radius: 999px;
-  background: #ffffff;
-  animation: cf-eq 0.9s ease-in-out infinite alternate;
-}
-
-.cf-eq-bars i:nth-child(1) { height: 5px; animation-delay: 0s; }
-.cf-eq-bars i:nth-child(2) { height: 10px; animation-delay: 0.25s; }
-.cf-eq-bars i:nth-child(3) { height: 7px; animation-delay: 0.45s; }
-
-.cf-eq-bars.is-paused i {
-  animation-play-state: paused;
-  height: 4px;
-}
-
-@keyframes cf-eq {
-  0% { transform: scaleY(0.35); }
-  100% { transform: scaleY(1); }
-}
-
 .cf-bottom-bar {
+  position: relative;
+  z-index: 20;
+  transform: translateZ(0);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

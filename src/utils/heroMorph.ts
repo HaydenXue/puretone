@@ -307,6 +307,103 @@ export function computeCoverFlowCardTransform(
   };
 }
 
+export interface CoverFlowCanvasCardGeometry {
+  offset: number;
+  cx: number;
+  cy: number;
+  drawW: number;
+  leftH: number;
+  rightH: number;
+  scale: number;
+  alpha: number;
+  zOrder: number;
+  shadeAlpha: number;
+}
+
+/**
+ * Pure 2D-canvas perspective trapezoid projection for CoverFlow:
+ * - Zero DOM 3D layers, zero positive-Z clipping, zero Android WebView GPU SaveLayer drops.
+ * - `zOrder` strictly peaks at offset 0 (1000), guaranteeing the focused center card ALWAYS draws last on top.
+ */
+export function computeCoverFlowCanvasCard(
+  offset: number,
+  cardSizePx: number,
+  stageCenterX: number,
+  stageCenterY: number,
+): CoverFlowCanvasCardGeometry {
+  const safeSize = Math.max(96, Number(cardSizePx) || 160);
+  const absOff = Math.abs(offset);
+  const sign = offset === 0 ? 0 : offset > 0 ? 1 : -1;
+
+  let tx: number;
+  let scale: number;
+  let angleDeg: number;
+
+  if (absOff <= 1) {
+    tx = offset * safeSize * 0.72;
+    scale = 1 - absOff * 0.18;
+    angleDeg = absOff * 46;
+  } else {
+    const extra = absOff - 1;
+    tx = sign * (safeSize * 0.72 + extra * safeSize * 0.34);
+    scale = Math.max(0.60, 0.82 - extra * 0.055);
+    angleDeg = Math.min(58, 46 + extra * 3.2);
+  }
+
+  const angleRad = (angleDeg * Math.PI) / 180;
+  const foreshorten = absOff < 0.02 ? 1 : Math.max(0.46, Math.cos(angleRad));
+  const baseH = safeSize * scale;
+  const drawW = safeSize * scale * foreshorten;
+  const taper = Math.min(0.24, (angleDeg / 58) * 0.22);
+
+  // Near edge (facing center) stays tall while outer edge tapers back into depth
+  let leftH = baseH;
+  let rightH = baseH;
+  if (sign < 0) {
+    leftH = baseH * (1 - taper);
+    rightH = baseH * (1 + taper * 0.25);
+  } else if (sign > 0) {
+    leftH = baseH * (1 + taper * 0.25);
+    rightH = baseH * (1 - taper);
+  }
+
+  const alpha = absOff <= 2.65 ? 1 : Math.max(0, 1 - (absOff - 2.65) * 0.65);
+  const shadeAlpha = Math.min(0.42, (angleDeg / 58) * 0.34);
+  const zOrder = 1000 - Math.round(absOff * 100);
+
+  return {
+    offset,
+    cx: stageCenterX + tx,
+    cy: stageCenterY,
+    drawW,
+    leftH,
+    rightH,
+    scale,
+    alpha,
+    zOrder,
+    shadeAlpha,
+  };
+}
+
+export function hitTestCoverFlowCanvasCard<T extends { geom: CoverFlowCanvasCardGeometry }>(
+  items: readonly T[],
+  px: number,
+  py: number,
+): T | null {
+  const ordered = [...items].sort((a, b) => b.geom.zOrder - a.geom.zOrder);
+  for (const item of ordered) {
+    const g = item.geom;
+    if (g.alpha <= 0.05) continue;
+    const maxH = Math.max(g.leftH, g.rightH);
+    const left = g.cx - g.drawW / 2;
+    const top = g.cy - maxH / 2;
+    if (px >= left && px <= left + g.drawW && py >= top && py <= top + maxH) {
+      return item;
+    }
+  }
+  return null;
+}
+
 export type RingSlotId = 0 | 1 | 2;
 export type RingSlotRole = 'prev' | 'center' | 'next';
 

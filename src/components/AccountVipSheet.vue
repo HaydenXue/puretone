@@ -38,6 +38,7 @@ import {
   type DesktopLyricsColorPreset,
   type LyricFontSize,
   type LyricRenderMode,
+  type LandscapeStageMode,
   type TrackTransitionFadeMs,
   type UpdateChannel,
   type UpdateMirrorMode,
@@ -167,6 +168,34 @@ const effectiveLyricRenderMode = computed<LyricRenderMode>({
   },
   set: (val) => {
     settings.lyricRenderMode = val;
+  },
+});
+
+const landscapeDefaultModeOptions = computed<Array<{ id: LandscapeStageMode; label: string }>>(() => {
+  const list: Array<{ id: LandscapeStageMode; label: string }> = [
+    { id: 'studio', label: t('np.landscapeStudio') },
+  ];
+  for (const stage of plugins.registeredLandscapeStages) {
+    if (stage.id === 'mosaic' || stage.engine === 'folia-canvas-mosaic') {
+      if (!list.some((o) => o.id === 'mosaic')) {
+        list.push({ id: 'mosaic', label: stage.shortLabel || stage.label || t('np.landscapeMosaic') });
+      }
+    }
+  }
+  list.push({ id: 'coverflow', label: t('np.landscapeCoverFlow') });
+  return list;
+});
+
+const effectiveLandscapeDefaultMode = computed<LandscapeStageMode>({
+  get: () => {
+    const allowed = landscapeDefaultModeOptions.value;
+    if (allowed.some((item) => item.id === settings.landscapeDefaultMode)) {
+      return settings.landscapeDefaultMode;
+    }
+    return 'studio';
+  },
+  set: (val) => {
+    settings.landscapeDefaultMode = val;
   },
 });
 
@@ -879,6 +908,15 @@ async function openAuthorProfile() {
                       <span class="truncate">{{ t('settings.lyricRenderMode') }}</span>
                     </div>
                     <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
+                  </div>
+
+                  <!-- Default Landscape Stage Mode (dynamically shows Folia Matrix when melune-folia is enabled) -->
+                  <div class="px-4 py-3 space-y-2" data-landscape-default-mode-setting>
+                    <div class="flex items-center gap-1.5 text-[14.5px] font-medium text-[var(--text-primary)]">
+                      <Icon :icon="iconDeviceMobile" class="w-4 h-4 am-accent-text shrink-0" />
+                      <span class="truncate">{{ t('settings.landscapeDefaultMode') }}</span>
+                    </div>
+                    <SegmentedControl v-model="effectiveLandscapeDefaultMode" :options="landscapeDefaultModeOptions" />
                   </div>
 
                   <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
