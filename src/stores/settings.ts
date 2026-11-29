@@ -29,6 +29,7 @@ export interface PersistedSettings {
   showTranslation: boolean;
   showCoverLyricsPreview: boolean;
   showLockScreenLyrics: boolean;
+  customLockScreen: boolean;
   autoCheckUpdate: boolean;
   audioCacheMaxMb: AudioCacheLimitMb;
   updateMirrorMode: UpdateMirrorMode;
@@ -51,6 +52,7 @@ const DEFAULTS: PersistedSettings = {
   showTranslation: true,
   showCoverLyricsPreview: true,
   showLockScreenLyrics: false,
+  customLockScreen: false,
   autoCheckUpdate: true,
   audioCacheMaxMb: 2048,
   updateMirrorMode: 'auto',
@@ -96,6 +98,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
+  const customLockScreen = ref<boolean>(DEFAULTS.customLockScreen);
   const autoCheckUpdate = ref<boolean>(DEFAULTS.autoCheckUpdate);
   const audioCacheMaxMb = ref<AudioCacheLimitMb>(DEFAULTS.audioCacheMaxMb);
   const updateMirrorMode = ref<UpdateMirrorMode>(DEFAULTS.updateMirrorMode);
@@ -143,6 +146,9 @@ export const useSettingsStore = defineStore('settings', () => {
   });
   watch(showLockScreenLyrics, (enabled) => {
     if (!enabled) void echoPlayer.setLiveLyric('');
+  });
+  watch(customLockScreen, (enabled) => {
+    void echoPlayer.setCustomLockScreenEnabled?.(enabled);
   });
   watch(audioCacheMaxMb, (mb) => {
     void echoPlayer.setAudioCacheMaxMb(sanitizeAudioCacheLimitMb(mb));
@@ -198,6 +204,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
+    customLockScreen.value = saved.customLockScreen ?? DEFAULTS.customLockScreen;
     autoCheckUpdate.value = saved.autoCheckUpdate ?? DEFAULTS.autoCheckUpdate;
     audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
     updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
@@ -209,6 +216,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setTransitionFadeMs(transitionFadeMs.value);
     void echoPlayer.setVolumeLeveling(volumeLeveling.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
+    void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
   }
 
   async function persist() {
@@ -231,6 +239,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation,
       showCoverLyricsPreview,
       showLockScreenLyrics,
+      customLockScreen,
       autoCheckUpdate,
       audioCacheMaxMb,
       updateMirrorMode,
@@ -257,6 +266,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation: showTranslation.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
+      customLockScreen: customLockScreen.value,
       autoCheckUpdate: autoCheckUpdate.value,
       audioCacheMaxMb: sanitizeAudioCacheLimitMb(audioCacheMaxMb.value),
       updateMirrorMode: updateMirrorMode.value,
@@ -280,6 +290,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
+    if (typeof saved.customLockScreen === 'boolean') customLockScreen.value = saved.customLockScreen;
     if (typeof saved.autoCheckUpdate === 'boolean') autoCheckUpdate.value = saved.autoCheckUpdate;
     if (saved.audioCacheMaxMb !== undefined) {
       audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
@@ -292,6 +303,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setTransitionFadeMs(transitionFadeMs.value);
     void echoPlayer.setVolumeLeveling(volumeLeveling.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
+    void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
     await echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
 
@@ -309,6 +321,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation,
     showCoverLyricsPreview,
     showLockScreenLyrics,
+    customLockScreen,
     autoCheckUpdate,
     audioCacheMaxMb,
     updateMirrorMode,

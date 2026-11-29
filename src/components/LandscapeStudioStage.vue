@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconDisc from '@iconify/icons-tabler/disc';
@@ -15,8 +15,6 @@ import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-filled';
-import iconMessageCircle from '@iconify/icons-tabler/message-circle';
-import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconPlaylist from '@iconify/icons-tabler/playlist';
 import iconLanguage from '@iconify/icons-tabler/language';
 import iconMusic from '@iconify/icons-tabler/music';
@@ -380,7 +378,20 @@ function resetOffset() {
   ui.showToast(t('np.lyricOffsetReset'));
 }
 
-const hasActiveAudioDsp = computed(() => settings.eqPreset !== 'flat' || settings.volumeLeveling);
+// Subtle StandBy tabletop clock badge (HH:mm, updated every 15s)
+function formatClockNow(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+const clockText = ref(formatClockNow());
+let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+onMounted(() => {
+  clockText.value = formatClockNow();
+  clockTimer = setInterval(() => {
+    clockText.value = formatClockNow();
+  }, 15_000);
+});
 
 const playModeIcon = computed(() => {
   if (player.playMode === 'shuffle') return iconArrowsShuffle;
@@ -418,11 +429,21 @@ onUnmounted(() => {
   clearHudTimer();
   stopArtAnim();
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
+  if (clockTimer) clearInterval(clockTimer);
 });
 </script>
 
 <template>
   <div v-if="player.currentSong" class="ls-root" data-landscape-studio @click="revealHud(true)">
+    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left) -->
+    <div
+      class="ls-clock-badge tabular-nums"
+      :class="{ 'is-quiet': !hudVisible && mode !== 'coverflow' }"
+      data-landscape-clock
+    >
+      {{ clockText }}
+    </div>
+
     <!-- Minimal Auto-Hiding Corner Capsule HUD (ZERO center top-bar occlusion!) -->
     <div
       class="ls-corner-hud"
@@ -484,37 +505,27 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <!-- ==================== MODE 1: TRUE-FULLSCREEN SPLIT IMMERSION (双栏沉浸台) ==================== -->
-    <div v-if="mode === 'studio'" class="ls-split-grid" data-landscape-split>
-      <!-- Left Column (42%): Crisp Cover OR Compact Spinning Vinyl + Height-Safe Deck (<= 94px) -->
-      <div class="ls-left-col">
-        <div
-          class="ls-art-stage"
-          @touchstart.passive="onArtTouchStart"
-          @touchmove.passive="onArtTouchMove"
-          @touchend.passive="onArtTouchEnd"
-          @click.stop
-        >
-          <div ref="artworkHolderRef" class="ls-art-holder">
-            <!-- Sub-style A: Apple Music / StandBy Crisp Rounded Cover -->
-            <div v-if="artStyle === 'cover'" class="ls-cover-card" :class="{ 'is-paused': !player.isPlaying }">
-              <img
-                v-if="displayedCoverUrl"
-                :src="displayedCoverUrl"
-                decoding="async"
-                :alt="player.currentSong.title"
-                class="w-full h-full object-cover"
-              />
-              <div v-else class="w-full h-full flex items-center justify-center bg-white/10 text-white/40">
-                <Icon :icon="iconMusic" class="w-10 h-10" />
-              </div>
-            </div>
-
-            <!-- Sub-style B: Compact Zero-Overflow Spinning Vinyl Disc -->
-            <div v-else class="ls-disc-ring">
-              <div class="ls-disc-spin" :class="{ 'is-paused': !player.isPlaying }">
-                <div class="ls-disc-grooves" />
-                <div class="ls-disc-label">
+    <!-- ==================== MODE 1 (Split Immersion) <-> MODE 2 (3D Cover Flow) ==================== -->
+    <Transition name="ls-stage-fade" mode="out-in">
+      <div v-if="mode === 'studio'" key="ls-studio" class="ls-split-grid" data-landscape-split>
+        <!-- Left Column (42%): Crisp Cover OR Compact Spinning Vinyl + Height-Safe Deck (<= 94px) -->
+        <div class="ls-left-col">
+          <div
+            class="ls-art-stage"
+            @touchstart.passive="onArtTouchStart"
+            @touchmove.passive="onArtTouchMove"
+            @touchend.passive="onArtTouchEnd"
+            @click.stop
+          >
+            <div ref="artworkHolderRef" class="ls-art-holder">
+              <Transition name="ls-art-swap" mode="out-in">
+                <!-- Sub-style A: Apple Music / StandBy Crisp Rounded Cover -->
+                <div
+                  v-if="artStyle === 'cover'"
+                  key="art-cover"
+                  class="ls-cover-card"
+                  :class="{ 'is-paused': !player.isPlaying }"
+                >
                   <img
                     v-if="displayedCoverUrl"
                     :src="displayedCoverUrl"
@@ -523,218 +534,238 @@ onUnmounted(() => {
                     class="w-full h-full object-cover"
                   />
                   <div v-else class="w-full h-full flex items-center justify-center bg-white/10 text-white/40">
-                    <Icon :icon="iconMusic" class="w-8 h-8" />
+                    <Icon :icon="iconMusic" class="w-10 h-10" />
                   </div>
-                  <div class="ls-disc-spindle" />
                 </div>
-              </div>
-              <div class="ls-disc-sheen" />
+
+                <!-- Sub-style B: Compact Zero-Overflow Spinning Vinyl Disc -->
+                <div v-else key="art-vinyl" class="ls-disc-ring">
+                  <div class="ls-disc-spin" :class="{ 'is-paused': !player.isPlaying }">
+                    <div class="ls-disc-grooves" />
+                    <div class="ls-disc-label">
+                      <img
+                        v-if="displayedCoverUrl"
+                        :src="displayedCoverUrl"
+                        decoding="async"
+                        :alt="player.currentSong.title"
+                        class="w-full h-full object-cover"
+                      />
+                      <div v-else class="w-full h-full flex items-center justify-center bg-white/10 text-white/40">
+                        <Icon :icon="iconMusic" class="w-8 h-8" />
+                      </div>
+                      <div class="ls-disc-spindle" />
+                    </div>
+                  </div>
+                  <div class="ls-disc-sheen" />
+                </div>
+              </Transition>
+
+              <Transition name="heart-pop">
+                <div v-if="heartBurst" class="ls-heart-burst">
+                  <Icon :icon="iconHeartFilled" class="w-12 h-12 text-[#ff375f] drop-shadow-2xl" />
+                </div>
+              </Transition>
             </div>
 
-            <Transition name="heart-pop">
-              <div v-if="heartBurst" class="ls-heart-burst">
-                <Icon :icon="iconHeartFilled" class="w-12 h-12 text-[#ff375f] drop-shadow-2xl" />
-              </div>
-            </Transition>
+            <!-- Tiny Corner Toggle: Cover <-> Vinyl -->
+            <button
+              type="button"
+              class="ls-art-style-btn am-tap"
+              :aria-label="artStyle === 'cover' ? t('np.landscapeArtVinyl') : t('np.landscapeArtCover')"
+              @click.stop="toggleArtStyle"
+            >
+              <Icon :icon="artStyle === 'cover' ? iconDisc : iconPhoto" class="w-3.5 h-3.5" />
+            </button>
           </div>
 
-          <!-- Tiny Corner Toggle: Cover <-> Vinyl -->
-          <button
-            type="button"
-            class="ls-art-style-btn am-tap"
-            :aria-label="artStyle === 'cover' ? t('np.landscapeArtVinyl') : t('np.landscapeArtCover')"
-            @click.stop="toggleArtStyle"
-          >
-            <Icon :icon="artStyle === 'cover' ? iconDisc : iconPhoto" class="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <!-- Compact 3-Row Deck (<= 94px total height -> mathematically zero clipping on 340dp phones!) -->
-        <div class="ls-compact-deck" @click.stop>
-          <div class="flex items-center justify-between gap-2 min-w-0">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[14.5px] font-bold text-white truncate leading-tight">
-                  {{ player.currentSong.title }}
-                </span>
+          <!-- Compact 3-Row Deck (<= 94px total height -> mathematically zero clipping on 340dp phones!) -->
+          <div class="ls-compact-deck" @click.stop>
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[14.5px] font-bold text-white truncate leading-tight">
+                    {{ player.currentSong.title }}
+                  </span>
+                  <span
+                    v-if="player.sourceTag"
+                    class="px-1.5 py-0.5 rounded-[5px] bg-white/15 text-white/90 text-[9px] font-semibold shrink-0"
+                  >
+                    {{ player.sourceTag }}
+                  </span>
+                </div>
                 <button
-                  v-if="player.sourceTag"
                   type="button"
-                  class="px-1.5 py-0.5 rounded-[5px] bg-white/15 text-white/90 text-[9px] font-semibold border-0 shrink-0 am-tap"
-                  @click="echoSystem.haptic('light'); ui.audioEffectSheetOpen = true"
+                  class="inline-flex items-center gap-0.5 max-w-full bg-transparent border-0 p-0 text-[11.5px] text-white/65 active:text-white text-left"
+                  @click="openCurrentArtist"
                 >
-                  {{ player.sourceTag }}
+                  <span class="truncate">{{ player.currentSong.artist }}</span>
+                  <Icon :icon="iconChevronRight" class="w-3 h-3 opacity-60 shrink-0" />
                 </button>
               </div>
-              <button
-                type="button"
-                class="inline-flex items-center gap-0.5 max-w-full bg-transparent border-0 p-0 text-[11.5px] text-white/65 active:text-white text-left"
-                @click="openCurrentArtist"
-              >
-                <span class="truncate">{{ player.currentSong.artist }}</span>
-                <Icon :icon="iconChevronRight" class="w-3 h-3 opacity-60 shrink-0" />
-              </button>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                class="ls-mini-btn am-tap"
-                aria-label="Favorite"
-                @click="player.toggleFavorite(player.currentSong)"
-              >
-                <Icon
-                  :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
-                  class="w-4 h-4"
-                  :class="player.isCurrentFavorite ? 'text-[#ff375f]' : 'text-white/90'"
-                />
-              </button>
-              <button
-                type="button"
-                class="ls-mini-btn am-tap"
-                aria-label="More"
-                @click="ui.openSongActions(player.currentSong)"
-              >
-                <Icon :icon="iconDots" class="w-4 h-4 text-white/90" />
-              </button>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <span class="text-[10px] font-medium tabular-nums text-white/58 shrink-0">{{ fmtTime(displayElapsedMs) }}</span>
-            <div
-              class="ls-scrub-hit flex-1"
-              @pointerdown="onScrubDown"
-              @pointermove="onScrubMove"
-              @pointerup="finishScrub($event, true)"
-              @pointercancel="finishScrub($event, false)"
-            >
-              <div class="ls-scrub-track" :class="{ 'is-scrubbing': scrubbing }">
-                <div v-if="climaxBarStyle" class="ls-scrub-climax" :style="climaxBarStyle" />
-                <div class="ls-scrub-fill" :style="{ width: `${progressRatio * 100}%` }" />
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  class="ls-mini-btn am-tap"
+                  aria-label="Favorite"
+                  @click="player.toggleFavorite(player.currentSong)"
+                >
+                  <Icon
+                    :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+                    class="w-4 h-4"
+                    :class="player.isCurrentFavorite ? 'text-[#ff375f]' : 'text-white/90'"
+                  />
+                </button>
+                <button
+                  type="button"
+                  class="ls-mini-btn am-tap"
+                  aria-label="More"
+                  @click="ui.openSongActions(player.currentSong)"
+                >
+                  <Icon :icon="iconDots" class="w-4 h-4 text-white/90" />
+                </button>
               </div>
             </div>
-            <span class="text-[10px] font-medium tabular-nums text-white/58 shrink-0">-{{ fmtTime(displayRemainingMs) }}</span>
-          </div>
 
-          <div class="flex items-center justify-between">
-            <button
-              type="button"
-              class="ls-mini-btn am-tap text-white/70"
-              :aria-label="t('np.comments')"
-              @click="ui.openSongComments(player.currentSong, 'comments')"
-            >
-              <Icon :icon="iconMessageCircle" class="w-4.5 h-4.5" />
-            </button>
-            <button type="button" class="ls-mini-btn am-tap text-white" aria-label="Previous" @click="player.previous()">
-              <Icon :icon="iconPlayerTrackPrevFilled" class="w-5.5 h-5.5" />
-            </button>
-            <button
-              type="button"
-              class="ls-play-btn am-tap"
-              :aria-label="player.isPlaying ? 'Pause' : 'Play'"
-              @click="player.togglePlay()"
-            >
-              <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-5.5 h-5.5" />
-            </button>
-            <button type="button" class="ls-mini-btn am-tap text-white" aria-label="Next" @click="player.next()">
-              <Icon :icon="iconPlayerTrackNextFilled" class="w-5.5 h-5.5" />
-            </button>
-            <button
-              type="button"
-              class="ls-mini-btn relative am-tap"
-              :class="hasActiveAudioDsp ? 'text-white' : 'text-white/70'"
-              :aria-label="t('audio.sheetTitle')"
-              @click="echoSystem.haptic('light'); ui.audioEffectSheetOpen = true"
-            >
-              <Icon :icon="iconAdjustments" class="w-4.5 h-4.5" />
-              <span v-if="hasActiveAudioDsp" class="ls-dsp-dot" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Right Column (58%): Full-Height 120Hz Canvas Lyrics OR Queue -->
-      <div class="ls-right-col">
-        <Transition name="am-expand">
-          <div
-            v-if="rightPane === 'lyrics' && showOffsetBar"
-            class="flex items-center justify-center gap-1.5 pt-10 pb-1 shrink-0"
-            @click.stop
-          >
-            <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(-1000)">-1s</button>
-            <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(-500)">-0.5s</button>
-            <button type="button" class="ls-chip-pill is-on am-tap" @click="resetOffset">{{ lyricOffsetLabel }}</button>
-            <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(500)">+0.5s</button>
-            <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(1000)">+1s</button>
-          </div>
-        </Transition>
-
-        <div v-if="rightPane === 'lyrics'" class="flex-1 min-h-0">
-          <KrcLyricsView
-            :active="active && mode === 'studio' && rightPane === 'lyrics'"
-            :compact="true"
-            @user-scroll="revealHud(true)"
-            @tap-blank="toggleHud"
-          />
-        </div>
-
-        <div v-else class="flex-1 min-h-0 flex flex-col pt-10" @click.stop>
-          <div class="flex items-center justify-between gap-2 pb-2 shrink-0">
-            <div class="text-[13.5px] font-bold text-white">
-              {{ t('np.upNext') }}
-              <span class="text-[11px] font-normal text-white/55 ml-1">{{ player.queue.length }}</span>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] font-medium tabular-nums text-white/58 shrink-0">{{ fmtTime(displayElapsedMs) }}</span>
+              <div
+                class="ls-scrub-hit flex-1"
+                @pointerdown="onScrubDown"
+                @pointermove="onScrubMove"
+                @pointerup="finishScrub($event, true)"
+                @pointercancel="finishScrub($event, false)"
+              >
+                <div class="ls-scrub-track" :class="{ 'is-scrubbing': scrubbing }">
+                  <div v-if="climaxBarStyle" class="ls-scrub-climax" :style="climaxBarStyle" />
+                  <div class="ls-scrub-fill" :style="{ width: `${progressRatio * 100}%` }" />
+                </div>
+              </div>
+              <span class="text-[10px] font-medium tabular-nums text-white/58 shrink-0">-{{ fmtTime(displayRemainingMs) }}</span>
             </div>
-            <div class="flex items-center gap-1.5">
+
+            <div class="flex items-center justify-between">
               <button
                 type="button"
-                class="ls-chip-pill am-tap"
+                class="ls-mini-btn am-tap text-white/75"
+                :aria-label="playModeLabel"
+                data-landscape-playmode-btn
                 @click="player.cyclePlayMode()"
               >
-                <Icon :icon="playModeIcon" class="w-3.5 h-3.5" />
-                <span>{{ playModeLabel }}</span>
+                <Icon :icon="playModeIcon" class="w-4.5 h-4.5" />
+              </button>
+              <button type="button" class="ls-mini-btn am-tap text-white" aria-label="Previous" @click="player.previous(true)">
+                <Icon :icon="iconPlayerTrackPrevFilled" class="w-5.5 h-5.5" />
               </button>
               <button
                 type="button"
-                class="ls-chip-circle !w-7 !h-7 am-tap"
-                :aria-label="t('np.clearQueue')"
-                @click="player.clearQueue(); ui.nowPlayingOpen = false"
+                class="ls-play-btn am-tap"
+                :aria-label="player.isPlaying ? 'Pause' : 'Play'"
+                @click="player.togglePlay()"
               >
-                <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+                <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-5.5 h-5.5" />
               </button>
-            </div>
-          </div>
-          <div class="flex-1 am-scroll space-y-1 pr-1">
-            <div
-              v-for="row in visibleQueueItems"
-              :key="`ls-q-${row.item.id}-${row.index}`"
-              class="flex items-center gap-2.5 p-1.5 rounded-xl transition-colors"
-              :class="row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10'"
-              @click="player.playQueue(player.queue, row.index)"
-            >
-              <div class="w-8 h-8 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
-                <img v-if="row.item.coverUrl" :src="row.item.coverUrl" loading="lazy" decoding="async" class="w-full h-full object-cover" alt="" />
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-[13px] font-medium text-white truncate">{{ row.item.title }}</div>
-                <div class="text-[11px] text-white/55 truncate">{{ row.item.artist }}</div>
-              </div>
+              <button type="button" class="ls-mini-btn am-tap text-white" aria-label="Next" @click="player.next()">
+                <Icon :icon="iconPlayerTrackNextFilled" class="w-5.5 h-5.5" />
+              </button>
               <button
                 type="button"
-                class="w-7 h-7 rounded-full flex items-center justify-center text-white/50 bg-transparent border-0 am-tap shrink-0"
-                @click.stop="player.removeFromQueue(row.index)"
+                class="ls-mini-btn am-tap"
+                :class="rightPane === 'queue' ? 'text-white' : 'text-white/75'"
+                aria-label="Up Next"
+                data-landscape-queue-btn
+                @click="echoSystem.haptic('selection'); rightPane = rightPane === 'queue' ? 'lyrics' : 'queue'; revealHud(rightPane === 'lyrics')"
               >
-                <Icon :icon="iconX" class="w-3.5 h-3.5" />
+                <Icon :icon="iconPlaylist" class="w-4.5 h-4.5" />
               </button>
             </div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <!-- ==================== MODE 2: 3D COVER FLOW RECORD WALL ==================== -->
-    <div v-else class="w-full h-full" data-landscape-coverflow @click.stop>
-      <CoverFlowStage :active="active && mode === 'coverflow'" />
-    </div>
+        <!-- Right Column (58%): Full-Height 120Hz Canvas Lyrics OR Queue -->
+        <div class="ls-right-col">
+          <Transition name="am-expand">
+            <div
+              v-if="rightPane === 'lyrics' && showOffsetBar"
+              class="flex items-center justify-center gap-1.5 pt-10 pb-1 shrink-0"
+              @click.stop
+            >
+              <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(-1000)">-1s</button>
+              <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(-500)">-0.5s</button>
+              <button type="button" class="ls-chip-pill is-on am-tap" @click="resetOffset">{{ lyricOffsetLabel }}</button>
+              <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(500)">+0.5s</button>
+              <button type="button" class="ls-chip-pill am-tap" @click="nudgeOffset(1000)">+1s</button>
+            </div>
+          </Transition>
+
+          <Transition name="ls-pane-fade" mode="out-in">
+            <div v-if="rightPane === 'lyrics'" key="ls-lyrics" class="flex-1 min-h-0">
+              <KrcLyricsView
+                :active="active && mode === 'studio' && rightPane === 'lyrics'"
+                :compact="true"
+                @user-scroll="revealHud(true)"
+                @tap-blank="toggleHud"
+              />
+            </div>
+
+            <div v-else key="ls-queue" class="flex-1 min-h-0 flex flex-col pt-10" @click.stop>
+              <div class="flex items-center justify-between gap-2 pb-2 shrink-0">
+                <div class="text-[13.5px] font-bold text-white">
+                  {{ t('np.upNext') }}
+                  <span class="text-[11px] font-normal text-white/55 ml-1">{{ player.queue.length }}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="ls-chip-pill am-tap"
+                    @click="player.cyclePlayMode()"
+                  >
+                    <Icon :icon="playModeIcon" class="w-3.5 h-3.5" />
+                    <span>{{ playModeLabel }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="ls-chip-circle !w-7 !h-7 am-tap"
+                    :aria-label="t('np.clearQueue')"
+                    @click="player.clearQueue(); ui.nowPlayingOpen = false"
+                  >
+                    <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div class="flex-1 am-scroll space-y-1 pr-1">
+                <div
+                  v-for="row in visibleQueueItems"
+                  :key="`ls-q-${row.item.id}-${row.index}`"
+                  class="flex items-center gap-2.5 p-1.5 rounded-xl transition-colors"
+                  :class="row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10'"
+                  @click="player.playQueue(player.queue, row.index)"
+                >
+                  <div class="w-8 h-8 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
+                    <img v-if="row.item.coverUrl" :src="row.item.coverUrl" loading="lazy" decoding="async" class="w-full h-full object-cover" alt="" />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[13px] font-medium text-white truncate">{{ row.item.title }}</div>
+                    <div class="text-[11px] text-white/55 truncate">{{ row.item.artist }}</div>
+                  </div>
+                  <button
+                    type="button"
+                    class="w-7 h-7 rounded-full flex items-center justify-center text-white/50 bg-transparent border-0 am-tap shrink-0"
+                    @click.stop="player.removeFromQueue(row.index)"
+                  >
+                    <Icon :icon="iconX" class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Transition>
+        </div>
+      </div>
+
+      <!-- ==================== MODE 2: 3D COVER FLOW RECORD WALL ==================== -->
+      <div v-else key="ls-coverflow" class="w-full h-full" data-landscape-coverflow @click.stop>
+        <CoverFlowStage :active="active && mode === 'coverflow'" />
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -746,6 +777,24 @@ onUnmounted(() => {
   height: 100%;
   overflow: hidden;
   user-select: none;
+}
+
+/* Minimal Top-Left StandBy Clock Badge */
+.ls-clock-badge {
+  position: absolute;
+  top: max(var(--safe-top), 12px);
+  left: max(var(--safe-left), 20px);
+  z-index: 28;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.72);
+  pointer-events: none;
+  transition: opacity 280ms ease;
+}
+
+.ls-clock-badge.is-quiet {
+  opacity: 0.42;
 }
 
 /* Minimal Top-Right Corner HUD (never spans across the center of the screen!) */
@@ -1012,16 +1061,6 @@ onUnmounted(() => {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30);
 }
 
-.ls-dsp-dot {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #67b0ff;
-}
-
 .ls-scrub-hit {
   padding: 6px 0;
   cursor: pointer;
@@ -1063,5 +1102,54 @@ onUnmounted(() => {
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+
+/* Smooth Pure-GPU Internal Transitions for Landscape Studio */
+.ls-stage-fade-enter-active,
+.ls-pane-fade-enter-active {
+  transition:
+    opacity 220ms ease,
+    transform 280ms var(--spring-ease);
+}
+.ls-stage-fade-leave-active,
+.ls-pane-fade-leave-active {
+  transition:
+    opacity 140ms ease,
+    transform 160ms ease;
+}
+.ls-stage-fade-enter-from {
+  opacity: 0;
+  transform: scale3d(0.97, 0.97, 1);
+}
+.ls-stage-fade-leave-to {
+  opacity: 0;
+  transform: scale3d(0.98, 0.98, 1);
+}
+.ls-pane-fade-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+}
+.ls-pane-fade-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+
+.ls-art-swap-enter-active {
+  transition:
+    opacity 220ms ease,
+    transform 290ms var(--spring-ease);
+}
+.ls-art-swap-leave-active {
+  transition:
+    opacity 130ms ease,
+    transform 140ms ease;
+}
+.ls-art-swap-enter-from {
+  opacity: 0;
+  transform: scale3d(0.88, 0.88, 1);
+}
+.ls-art-swap-leave-to {
+  opacity: 0;
+  transform: scale3d(0.92, 0.92, 1);
 }
 </style>

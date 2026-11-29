@@ -8,10 +8,11 @@ import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-f
 import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-filled';
 import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
-import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconRepeat from '@iconify/icons-tabler/repeat';
+import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
+import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import { computeCoverFlowCardTransform } from '@/utils/heroMorph';
 import { usePlayerStore } from '@/stores/player';
-import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 
@@ -20,8 +21,20 @@ const props = defineProps<{
 }>();
 
 const player = usePlayerStore();
-const ui = useUiStore();
 const { t } = useI18n();
+
+const playModeIcon = computed(() => {
+  if (player.playMode === 'shuffle') return iconArrowsShuffle;
+  if (player.playMode === 'repeat-one') return iconRepeatOnce;
+  return iconRepeat;
+});
+
+const playModeLabel = computed(() => {
+  if (player.playMode === 'shuffle') return t('np.mode.shuffle');
+  if (player.playMode === 'repeat-one') return t('np.mode.repeatOne');
+  if (player.playMode === 'fm') return t('np.mode.fm');
+  return t('np.mode.sequence');
+});
 
 const stageRef = ref<HTMLElement | null>(null);
 const cardSizePx = ref(178);
@@ -403,10 +416,11 @@ onUnmounted(() => {
         <button
           type="button"
           class="cf-icon-btn am-tap"
-          :aria-label="t('audio.sheetTitle')"
-          @click="echoSystem.haptic('light'); ui.audioEffectSheetOpen = true"
+          :aria-label="playModeLabel"
+          data-coverflow-playmode-btn
+          @click="player.cyclePlayMode()"
         >
-          <Icon :icon="iconAdjustments" class="w-5 h-5 text-white/85" />
+          <Icon :icon="playModeIcon" class="w-5 h-5 text-white/85" />
         </button>
       </div>
     </div>

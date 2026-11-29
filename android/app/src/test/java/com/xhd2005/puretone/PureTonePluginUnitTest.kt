@@ -1,8 +1,11 @@
 package com.xhd2005.puretone
 
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
+import com.xhd2005.puretone.player.QueuedTrackEntry
+import com.xhd2005.puretone.player.TrackMetadataPayload
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
 import org.junit.Assert.assertEquals
@@ -370,5 +373,54 @@ class PureTonePluginUnitTest {
         assertFalse(EchoSystemPlugin.isAllowedMeluneDeepLink("melune://evil/path"))
         assertFalse(EchoSystemPlugin.isAllowedMeluneDeepLink("javascript:alert(1)"))
         assertFalse(EchoSystemPlugin.isAllowedMeluneDeepLink(""))
+    }
+
+    @Test
+    fun previousTrackHistoryAndPlayModeHelpers_preserveOrderCapAndDynamicIcons() {
+        val stack = ArrayDeque<QueuedTrackEntry>()
+        fun makeEntry(idx: Int): QueuedTrackEntry = QueuedTrackEntry(
+            mediaId = "track-$idx",
+            queueIndex = idx,
+            url = "https://cdn.example.com/audio/$idx.flac",
+            headers = emptyMap(),
+            metadata = TrackMetadataPayload(
+                title = "Song $idx",
+                artist = "Artist $idx",
+                album = "Album",
+                coverUrl = null,
+                durationMs = 210_000L,
+            ),
+            cacheKey = "v2:hash:$idx",
+        )
+
+        // Blank URL entry ignored
+        EchoPlaybackService.pushPreviousTrackHistory(stack, makeEntry(0).copy(url = ""))
+        assertTrue(stack.isEmpty())
+
+        // Push 1, 2, duplicate 2 (deduped), 3, 4 with maxSize = 3 -> keeps [2, 3, 4]
+        EchoPlaybackService.pushPreviousTrackHistory(stack, makeEntry(1), maxSize = 3)
+        EchoPlaybackService.pushPreviousTrackHistory(stack, makeEntry(2), maxSize = 3)
+        EchoPlaybackService.pushPreviousTrackHistory(stack, makeEntry(2), maxSize = 3)
+        assertEquals(2, stack.size)
+        EchoPlaybackService.pushPreviousTrackHistory(stack, makeEntry(3), maxSize = 3)
+        EchoPlaybackService.pushPreviousTrackHistory(stack, makeEntry(4), maxSize = 3)
+        assertEquals(3, stack.size)
+
+        // LIFO pop order
+        assertEquals(4, EchoPlaybackService.popPreviousTrackHistory(stack)?.queueIndex)
+        assertEquals(3, EchoPlaybackService.popPreviousTrackHistory(stack)?.queueIndex)
+        assertEquals(2, EchoPlaybackService.popPreviousTrackHistory(stack)?.queueIndex)
+        assertEquals(null, EchoPlaybackService.popPreviousTrackHistory(stack))
+
+        // Dynamic Play Mode icons & labels for 5-button MediaSession notification
+        assertEquals(CommandButton.ICON_SHUFFLE_ON, EchoPlaybackService.resolvePlayModeCommandIcon("shuffle"))
+        assertEquals(CommandButton.ICON_REPEAT_ONE, EchoPlaybackService.resolvePlayModeCommandIcon("repeat-one"))
+        assertEquals(CommandButton.ICON_REPEAT_ALL, EchoPlaybackService.resolvePlayModeCommandIcon("sequence"))
+        assertEquals(CommandButton.ICON_REPEAT_ALL, EchoPlaybackService.resolvePlayModeCommandIcon("fm"))
+
+        assertEquals("随机播放", EchoPlaybackService.resolvePlayModeLabel("shuffle"))
+        assertEquals("单曲循环", EchoPlaybackService.resolvePlayModeLabel("repeat-one"))
+        assertEquals("私人电台", EchoPlaybackService.resolvePlayModeLabel("fm"))
+        assertEquals("列表循环", EchoPlaybackService.resolvePlayModeLabel("sequence"))
     }
 }

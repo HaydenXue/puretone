@@ -24,6 +24,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.WindowManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -41,6 +42,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
+import com.xhd2005.puretone.lockscreen.MeluneLockScreenActivity
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -328,13 +330,20 @@ class EchoSystemPlugin : Plugin() {
         activity?.runOnUiThread {
             val act = activity ?: return@runOnUiThread
             val window = act.window ?: return@runOnUiThread
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val lp = window.attributes
+                lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+                window.attributes = lp
+            }
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             if (mode == "landscape") {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
                 controller.show(WindowInsetsCompat.Type.systemBars())
@@ -342,6 +351,62 @@ class EchoSystemPlugin : Plugin() {
             ViewCompat.requestApplyInsets(window.decorView)
         }
         call.resolve()
+    }
+
+    @PluginMethod
+    fun checkLockScreenOverlayPermission(call: PluginCall) {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
+        call.resolve(JSObject().put("granted", granted))
+    }
+
+    @PluginMethod
+    fun openLockScreenPermissionSettings(call: PluginCall) {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                call.resolve(JSObject().put("opened", true))
+            } catch (_: Exception) {
+                call.resolve(JSObject().put("opened", false))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun previewLockScreen(call: PluginCall) {
+        try {
+            val intent = Intent(context, MeluneLockScreenActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(MeluneLockScreenActivity.EXTRA_PREVIEW, true)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("launched", true))
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("launched", false))
+        }
     }
 
     @PluginMethod

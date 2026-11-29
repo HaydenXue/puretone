@@ -46,6 +46,9 @@ export interface EchoSystemPluginInterface {
   getInsets(): Promise<SafeAreaInsets>;
   setStatusBarStyle(options: { darkIcons: boolean }): Promise<void>;
   setScreenOrientation(options: { mode: 'portrait' | 'landscape' }): Promise<void>;
+  checkLockScreenOverlayPermission(): Promise<{ granted: boolean }>;
+  openLockScreenPermissionSettings(): Promise<{ opened: boolean }>;
+  previewLockScreen(): Promise<{ launched: boolean }>;
   haptic(options: { style?: HapticStyle }): Promise<void>;
   moveToBackground(): Promise<void>;
   exitApp(): Promise<void>;
@@ -192,6 +195,26 @@ export const echoSystem = {
     }
   },
 
+  async checkLockScreenOverlayPermission(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.checkLockScreenOverlayPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return true;
+  },
+
+  async openLockScreenPermissionSettings(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.openLockScreenPermissionSettings().catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
+  async previewLockScreen(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.previewLockScreen().catch(() => ({ launched: false }));
+    return Boolean(res?.launched);
+  },
+
   haptic(style: HapticStyle = 'light'): void {
     if (Capacitor.isNativePlatform()) {
       void EchoSystemNative.haptic({ style }).catch(() => {});
@@ -218,7 +241,7 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.5.3', versionCode: 23 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.5.4', versionCode: 24 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

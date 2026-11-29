@@ -82,6 +82,8 @@ const importJsonText = ref('');
 const importingBackup = ref(false);
 const notifGranted = ref(true);
 const showOemIslandHint = ref(false);
+const lockScreenPermGranted = ref(true);
+const showLockScreenPermHint = ref(false);
 const cacheUsedBytes = ref(0);
 const cacheMaxBytes = ref(2048 * 1024 * 1024);
 const clearingCache = ref(false);
@@ -170,13 +172,15 @@ function switchTab(next: ProfileSectionTab) {
 }
 
 async function refreshDeviceStats() {
-  const [perm, cache, snapStats, ver] = await Promise.all([
+  const [perm, overlayPerm, cache, snapStats, ver] = await Promise.all([
     echoSystem.checkNotificationPermission(),
+    echoSystem.checkLockScreenOverlayPermission(),
     echoPlayer.getAudioCacheStats(),
     echoSystem.getSnapshotCacheStats(),
     getCurrentAppVersion(),
   ]);
   notifGranted.value = perm.granted;
+  lockScreenPermGranted.value = overlayPerm;
   cacheUsedBytes.value = cache.usedBytes;
   cacheMaxBytes.value = cache.maxBytes;
   snapshotUsedBytes.value = snapStats.usedBytes;
@@ -314,6 +318,19 @@ async function handleMediaControlAction() {
 async function handleOpenAppBatterySettings() {
   echoSystem.haptic('light');
   await echoSystem.openAppDetailsSettings();
+}
+
+async function handlePreviewLockScreen() {
+  echoSystem.haptic('light');
+  const launched = await echoSystem.previewLockScreen();
+  if (!launched) {
+    ui.showToast('请在 Android 手机端预览原生弥音专属锁屏');
+  }
+}
+
+async function handleOpenLockScreenPerm() {
+  echoSystem.haptic('light');
+  await echoSystem.openLockScreenPermissionSettings();
 }
 
 async function handleSelectCacheLimit(mb: AudioCacheLimitMb) {
@@ -878,6 +895,66 @@ async function openAuthorProfile() {
                       class="m-0 px-3 py-2 rounded-xl bg-[var(--bg-subtle)]/55 text-[11px] leading-relaxed text-[var(--text-secondary)]"
                     >
                       {{ t('settings.oemIslandHint') }}
+                    </p>
+                  </div>
+
+                  <!-- 1.5 Native Full-Screen Editorial Lock Screen (Opt-In + One-Tap Preview + OEM Guide) -->
+                  <div class="px-4 py-3.5 space-y-2.5" data-custom-lockscreen-card>
+                    <label class="flex items-center justify-between gap-3 cursor-pointer">
+                      <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                        <Icon :icon="iconSparkles" class="w-4 h-4 am-accent-text shrink-0 mt-0.5" />
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-1.5 text-[14.5px] font-medium text-[var(--text-primary)]">
+                            <span class="truncate">{{ t('settings.customLockScreen') }}</span>
+                            <span
+                              v-if="settings.customLockScreen"
+                              class="w-2 h-2 rounded-full shrink-0"
+                              :class="lockScreenPermGranted ? 'bg-[#34c759]' : 'bg-[#ff9500]'"
+                            />
+                          </div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed mt-0.5">
+                            {{ t('settings.customLockScreenSub') }}
+                          </div>
+                        </div>
+                      </div>
+                      <input v-model="settings.customLockScreen" type="checkbox" class="ios-switch" />
+                    </label>
+                    <div class="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 am-tap truncate"
+                        @click="handlePreviewLockScreen"
+                      >
+                        {{ t('settings.btnPreviewLockScreen') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 am-tap truncate"
+                        @click="handleOpenLockScreenPerm"
+                      >
+                        {{ t('settings.btnLockScreenPerm') }}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      class="w-full flex items-center justify-between gap-2 pt-0.5 bg-transparent border-0 text-[11px] font-medium text-[var(--text-tertiary)] text-left"
+                      @click="echoSystem.haptic('selection'); showLockScreenPermHint = !showLockScreenPermHint"
+                    >
+                      <span class="inline-flex items-center gap-1 min-w-0 truncate">
+                        <Icon :icon="iconInfoCircle" class="w-3.5 h-3.5 shrink-0 opacity-75" />
+                        <span class="truncate">{{ t('settings.lockScreenPermToggle') }}</span>
+                      </span>
+                      <Icon
+                        :icon="iconChevronDown"
+                        class="w-3.5 h-3.5 shrink-0 transition-transform opacity-70"
+                        :class="{ 'rotate-180': showLockScreenPermHint }"
+                      />
+                    </button>
+                    <p
+                      v-if="showLockScreenPermHint"
+                      class="m-0 px-3 py-2 rounded-xl bg-[var(--bg-subtle)]/55 text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                    >
+                      {{ t('settings.lockScreenPermHint') }}
                     </p>
                   </div>
 

@@ -109,6 +109,8 @@ export interface EchoPlayerPluginInterface {
   setFavoriteState(options: { favorite: boolean }): Promise<void>;
   setPlayModeState(options: { mode: string }): Promise<void>;
   setLiveLyric(options: { line: string }): Promise<void>;
+  setLockScreenLyrics(options: { current: string; next: string }): Promise<void>;
+  setCustomLockScreenEnabled(options: { enabled: boolean }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
   setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
   setVolumeLeveling(options: { enabled: boolean }): Promise<void>;
@@ -383,6 +385,16 @@ export const echoPlayer = {
   },
   async setLiveLyric(line: string) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setLiveLyric({ line }).catch(() => {});
+  },
+  async setLockScreenLyrics(current: string, next: string) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setLockScreenLyrics({ current, next }).catch(() => {});
+    }
+  },
+  async setCustomLockScreenEnabled(enabled: boolean) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setCustomLockScreenEnabled({ enabled }).catch(() => {});
+    }
   },
   async setEqPreset(preset: EqPresetId) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});

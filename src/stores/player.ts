@@ -70,6 +70,7 @@ export const usePlayerStore = defineStore('player', () => {
   let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   let shuffleNextIndexCache = -1;
   let lastLiveLyricSent = '';
+  let lastLockScreenLyricKey = '';
   let lastStatSampleAt = 0;
   let activeTrackCacheKey = '';
   let activeTrackIsUnblocked = false;
@@ -188,9 +189,15 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function syncLockScreenLyricLine(posMs: number) {
-    if (!settingsStore.showLockScreenLyrics || !isPlaying.value) return;
+    if (!isPlaying.value) return;
     const lines = lyrics.value.lines;
-    if (!lines.length) return;
+    if (!lines.length) {
+      if (lastLockScreenLyricKey !== '') {
+        lastLockScreenLyricKey = '';
+        void echoPlayer.setLockScreenLyrics('', '');
+      }
+      return;
+    }
     let lo = 0;
     let hi = lines.length - 1;
     let ans = -1;
@@ -203,10 +210,16 @@ export const usePlayerStore = defineStore('player', () => {
         hi = mid - 1;
       }
     }
-    const text = ans >= 0 ? lines[ans].text.trim() : '';
-    if (text && text !== lastLiveLyricSent) {
-      lastLiveLyricSent = text;
-      void echoPlayer.setLiveLyric(text);
+    const currentText = ans >= 0 ? lines[ans].text.trim() : lines[0]?.text.trim() || '';
+    const nextText = ans >= 0 ? lines[ans + 1]?.text.trim() || '' : lines[1]?.text.trim() || '';
+    const pairKey = `${currentText}\n${nextText}`;
+    if (pairKey !== lastLockScreenLyricKey) {
+      lastLockScreenLyricKey = pairKey;
+      void echoPlayer.setLockScreenLyrics(currentText, nextText);
+    }
+    if (settingsStore.showLockScreenLyrics && currentText && currentText !== lastLiveLyricSent) {
+      lastLiveLyricSent = currentText;
+      void echoPlayer.setLiveLyric(currentText);
     }
   }
 
@@ -534,7 +547,7 @@ export const usePlayerStore = defineStore('player', () => {
 
     await echoPlayer.onMediaCommand((ev) => {
       if (ev.command === 'next') void next();
-      else if (ev.command === 'previous') void previous();
+      else if (ev.command === 'previous') void previous(true);
       else if (ev.command === 'play') void togglePlay(true);
       else if (ev.command === 'pause') void togglePlay(false);
       else if (ev.command === 'seek' && typeof ev.positionMs === 'number') void seek(ev.positionMs);
@@ -550,6 +563,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
       shuffleNextIndexCache = -1;
       lastLiveLyricSent = '';
+      lastLockScreenLyricKey = '';
       lastStatSampleAt = 0;
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
@@ -671,6 +685,7 @@ export const usePlayerStore = defineStore('player', () => {
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
       lastLiveLyricSent = '';
+      lastLockScreenLyricKey = '';
       currentTimeMs.value = 0;
       lastSampleTimeMs.value = 0;
       lastSampleAt.value = monotonicNow();
@@ -882,13 +897,9 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  async function previous(forcePrevTrack = false) {
+  async function previous(_forcePrevTrack = true) {
     if (!queue.value.length) return;
     echoSystem.haptic('light');
-    if (!forcePrevTrack && currentTimeMs.value > 5000) {
-      await seek(0);
-      return;
-    }
     currentIndex.value = (currentIndex.value - 1 + queue.value.length) % queue.value.length;
     await loadAndPlayCurrent(true);
   }

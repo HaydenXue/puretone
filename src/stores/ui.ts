@@ -97,12 +97,15 @@ export const useUiStore = defineStore('ui', () => {
   function setNowPlayingLandscape(enabled: boolean) {
     const next = Boolean(enabled) && nowPlayingOpen.value;
     if (nowPlayingLandscape.value === next) {
-      if (!next) void echoSystem.setScreenOrientation('portrait');
+      if (!next && !nowPlayingOpen.value) void echoSystem.setScreenOrientation('portrait');
       return;
     }
     echoSystem.haptic('selection');
     nowPlayingLandscape.value = next;
-    void echoSystem.setScreenOrientation(next ? 'landscape' : 'portrait');
+    // When NowPlaying is open, NowPlayingSheet choreographs fade-out -> native Crossfade rotation -> single-shot mount.
+    if (!nowPlayingOpen.value) {
+      void echoSystem.setScreenOrientation('portrait');
+    }
   }
 
   watch(

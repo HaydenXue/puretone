@@ -39,6 +39,11 @@ import {
   type BoxRect,
   type RingSlotId,
 } from '@/utils/heroMorph';
+import {
+  computeOrientationStageClass,
+  doesViewportMatchOrientation,
+  type OrientationTransitionPhase,
+} from '@/utils/orientationTransition';
 import { useDecodedCover } from '@/composables/useDecodedCover';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
@@ -58,20 +63,123 @@ const { t } = useI18n();
 // Double-buffered pre-decoded cover URL: zero empty gray flash on track switch!
 const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl || '');
 
-// Explicit user-controlled true-fullscreen landscape playback (phone stays locked portrait unless toggled!)
-const isLandscape = computed(() => ui.nowPlayingLandscape);
+// Two-phase choreographed orientation controller:
+// 110ms stage dissolve -> native Crossfade rotation -> single-shot mount at settled dims -> 260ms spring reveal!
+const renderedLandscape = ref(false);
+const orientationPhase = ref<OrientationTransitionPhase>('idle');
+const orientationStageClass = computed(() => computeOrientationStageClass(orientationPhase.value));
+const isLandscape = computed(() => renderedLandscape.value);
+
+let orientationSeq = 0;
+let orientationFadeTimer: ReturnType<typeof setTimeout> | null = null;
+let orientationWaitTimer: ReturnType<typeof setTimeout> | null = null;
+let orientationResizeHandler: (() => void) | null = null;
+let orientationRaf = 0;
+
+function clearOrientationTransitionTimers() {
+  if (orientationFadeTimer) {
+    clearTimeout(orientationFadeTimer);
+    orientationFadeTimer = null;
+  }
+  if (orientationWaitTimer) {
+    clearTimeout(orientationWaitTimer);
+    orientationWaitTimer = null;
+  }
+  if (orientationResizeHandler && typeof window !== 'undefined') {
+    window.removeEventListener('resize', orientationResizeHandler);
+    window.removeEventListener('orientationchange', orientationResizeHandler);
+    orientationResizeHandler = null;
+  }
+  if (orientationRaf) {
+    cancelAnimationFrame(orientationRaf);
+    orientationRaf = 0;
+  }
+}
+
+function runOrientationChoreography(targetLandscape: boolean) {
+  const seq = ++orientationSeq;
+  clearOrientationTransitionTimers();
+
+  if (!ui.nowPlayingOpen) {
+    renderedLandscape.value = false;
+    orientationPhase.value = 'idle';
+    void echoSystem.setScreenOrientation('portrait');
+    return;
+  }
+
+  if (renderedLandscape.value === targetLandscape && orientationPhase.value === 'idle') {
+    return;
+  }
+
+  // Phase 1: Softly fade/scale outgoing stage while FluidCoverBackground stays full-bleed (zero black flash)
+  orientationPhase.value = 'fading-out';
+
+  const commitRotatedStage = () => {
+    if (seq !== orientationSeq) return;
+    clearOrientationTransitionTimers();
+    // Phase 3: Mount incoming stage ONCE at settled final dimensions, then spring reveal
+    renderedLandscape.value = targetLandscape;
+    orientationPhase.value = 'revealing';
+    orientationRaf = requestAnimationFrame(() => {
+      if (seq !== orientationSeq) return;
+      orientationRaf = requestAnimationFrame(() => {
+        if (seq !== orientationSeq) return;
+        orientationPhase.value = 'idle';
+      });
+    });
+  };
+
+  orientationFadeTimer = setTimeout(() => {
+    if (seq !== orientationSeq) return;
+    orientationFadeTimer = null;
+    // Phase 2: Request native Crossfade rotation + system bar toggle
+    orientationPhase.value = 'rotating';
+    void echoSystem.setScreenOrientation(targetLandscape ? 'landscape' : 'portrait');
+
+    if (typeof window === 'undefined') {
+      commitRotatedStage();
+      return;
+    }
+
+    const checkSettled = () => {
+      if (seq !== orientationSeq) return;
+      if (doesViewportMatchOrientation(window.innerWidth, window.innerHeight, targetLandscape)) {
+        clearOrientationTransitionTimers();
+        orientationRaf = requestAnimationFrame(() => {
+          if (seq === orientationSeq) commitRotatedStage();
+        });
+      }
+    };
+
+    orientationResizeHandler = checkSettled;
+    window.addEventListener('resize', checkSettled);
+    window.addEventListener('orientationchange', checkSettled);
+
+    // Fallback ceiling so desktop browser / tablets never stall if viewport aspect is unchanged
+    orientationWaitTimer = setTimeout(() => {
+      if (seq === orientationSeq) commitRotatedStage();
+    }, 260);
+  }, 110);
+}
+
+watch(
+  () => ui.nowPlayingLandscape,
+  (target) => {
+    runOrientationChoreography(target);
+  },
+);
 
 function enterLandscapeMode() {
   ui.setNowPlayingLandscape(true);
 }
 
 function handleViewportResize() {
-  if (!isLandscape.value && ui.nowPlayingOpen) {
+  if (!renderedLandscape.value && ui.nowPlayingOpen) {
     measureArtworkSlots();
   }
 }
 
-watch(isLandscape, (next) => {
+watch(renderedLandscape, (next) => {
   if (!next && ui.nowPlayingOpen) {
     artworkReadyForTransition.value = false;
     void nextTick(() => {
@@ -635,6 +743,9 @@ watch(
       if (ui.nowPlayingLandscape) {
         ui.setNowPlayingLandscape(false);
       }
+      clearOrientationTransitionTimers();
+      renderedLandscape.value = false;
+      orientationPhase.value = 'idle';
       detachSlotObserver();
       stopRingSpring();
       clearRingDirectStyles();
@@ -683,6 +794,7 @@ onUnmounted(() => {
     window.removeEventListener('orientationchange', handleViewportResize);
   }
   detachSlotObserver();
+  clearOrientationTransitionTimers();
   stopRingSpring();
   clearLyricsHideTimer();
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
@@ -955,16 +1067,18 @@ function openAudioEffectSheet() {
         :colors="player.palette.fluidColors"
       />
 
-      <!-- ==================== LANDSCAPE 3-MODE STUDIO (Vinyl / Cover Flow / Cinema) ==================== -->
-      <LandscapeStudioStage
-        v-if="isLandscape"
-        :active="ui.nowPlayingOpen && isLandscape"
-        :displayed-cover-url="displayedCoverUrl"
-        :climax-range="climaxRange"
-      />
+      <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
+      <div class="np-rot-stage" :class="orientationStageClass" data-orientation-stage>
+        <!-- ==================== LANDSCAPE 2-MODE STUDIO (Split Immersion / 3D Cover Flow) ==================== -->
+        <LandscapeStudioStage
+          v-if="renderedLandscape"
+          :active="ui.nowPlayingOpen && renderedLandscape && orientationPhase === 'idle'"
+          :displayed-cover-url="displayedCoverUrl"
+          :climax-range="climaxRange"
+        />
 
-      <!-- ==================== PORTRAIT STAGE (Direct-DOM 3-Slot Ring + Hero Morph) ==================== -->
-      <div v-else class="np-content">
+        <!-- ==================== PORTRAIT STAGE (Direct-DOM 3-Slot Ring + Hero Morph) ==================== -->
+        <div v-else class="np-content">
         <div
           class="np-handle-area"
           @click="ui.nowPlayingOpen = false"
@@ -1431,6 +1545,7 @@ function openAudioEffectSheet() {
             </button>
           </div>
         </div>
+        </div>
       </div>
     </div>
   </Transition>
@@ -1454,6 +1569,38 @@ function openAudioEffectSheet() {
 
 .np-overlay.is-dragging {
   transition: none;
+}
+
+.np-rot-stage {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  transform: scale3d(1, 1, 1);
+  transform-origin: center center;
+  transition:
+    opacity 240ms ease-out,
+    transform 290ms var(--spring-ease);
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+}
+
+.np-rot-stage.is-rot-fading-out {
+  opacity: 0;
+  transform: scale3d(0.972, 0.972, 1);
+  transition:
+    opacity 110ms ease-out,
+    transform 120ms ease-out;
+  pointer-events: none;
+}
+
+.np-rot-stage.is-rot-hidden,
+.np-rot-stage.is-rot-revealing {
+  opacity: 0;
+  transform: scale3d(0.962, 0.962, 1);
+  transition: none;
+  pointer-events: none;
 }
 
 .np-content {
