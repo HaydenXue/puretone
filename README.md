@@ -102,10 +102,11 @@
 - **歌手与专辑档案**：提供高清歌手主页（作品/专辑/粉丝统计、简介弹窗、关注/取关、热门与最新筛选、合唱多歌手选择器）与完整专辑详情页。
 - **进阶播放**：基于 Jetpack Media3 原生 2 曲前瞻队列，支持队列置顶/移除、播放模式切换、倍速播放、余弦淡入淡出切歌（关闭 / `1.5s` / `3s` / `5s`），并在 seek 短暂缓冲期保持播放态稳定，彻底消除封面缩放抽搐与进度条回弹。
 - **零中断自愈与试听拦截**：每首曲目独立绑定 HTTP 请求头，彻底隔离预加载下一首报错；全链路拦截 30s / 60s 试听片段与提前 EOF 截断流，异常时按多级原地精确秒数续播，绝不中途自动切歌。
-- **全局竖屏锁定 & 丝滑两段式横屏桌面时钟台**：日常使用全局锁死竖屏绝不误旋转；在播放页轻点「横屏」触发两段式 GPU 编排过渡（流光底幕稳态防黑闪 + 原生 Crossfade 旋转 + 视口翻转后单次挂载 + 横屏自动屏幕常亮），提供「双栏沉浸台」（左上角桌面时钟、封面/黑胶丝滑切换、零杂乱弹窗的播控底栏 + 全高 Canvas 歌词/队列）与「3D 封面墙」两大清爽模式，退出或按返回键优雅回归竖屏；竖屏封面切歌采用 Direct-DOM 3-Slot 环形槽位与 120Hz 物理弹簧，零卡顿、零反向回弹。
-- **原创 `melune-ext/v1` 沙箱扩展生态**：主程序核心保持 100% 纯净合规，不包含内置自动化任务或第三方音源爬虫；预置官方精选扩展源 [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（冷启动零请求、按需同步、绝不自动安装），提供 **普通模式 / 开发者模式** 双视图、App Store 级「精选推荐」大卡、4 字极简短名与实时状态徽章、**独立于 App 本体的单插件/批量热更新**（实时防缓存通道 + SHA-256 校验 + 无损保留数据）、首页快捷胶囊直达及 `melune://ext/install` 深链安装。
+- **全局竖屏锁定 & 零闪屏三模式横屏沉浸台**：日常使用全局锁死竖屏绝不误旋转；在播放页轻点「横屏」触发原生 `FluidTransitionCurtainView` 动态流光幕布零白屏旋转，提供 **「双栏沉浸台」「Folia 封面矩阵画廊」「3D 封面墙」** 三档流畅切换（记忆上次模式），其中封面矩阵画廊采用 3 行暗调密铺专辑墙防误触浏览 + 中央发光动态彩边主卡 2 行实时逐字同步歌词与贴底细进度条，退出或按返回键优雅回归竖屏；竖屏封面切歌采用 Direct-DOM 3-Slot 环形槽位与 120Hz 物理弹簧，零卡顿、零反向回弹。
+- **原生 Kotlin 旗舰桌面悬浮歌词**：零 WebView `TYPE_APPLICATION_OVERLAY` 悬浮窗直连 `EchoPlaybackService`，支持 **弥音前台自动隐藏、退至桌面自动浮现**、设置页 5 秒原地预览、双行/译文、3 档字号、4 档配色（含动态封面取色）、垂直拖动记忆、Liquid Glass 迷你播控条及 `FLAG_NOT_TOUCHABLE` 触摸穿透锁定 + 通知栏一键解锁。
+- **原创 `melune-ext/v1` 沙箱扩展生态**：主程序核心保持 100% 纯净合规，坚持 **「UI 100% 弥音原生统一 · 能做成插件的尽量做成插件」** 原则；预置官方精选扩展源 [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（冷启动零请求、按需同步、绝不自动安装），提供 **普通模式 / 开发者模式** 双视图、App Store 级「精选推荐」大卡、4 字极简短名与实时状态徽章、**独立于 App 本体的单插件/批量热更新**（实时防缓存通道 + SHA-256 校验 + 无损保留数据）、首页快捷胶囊直达及 `melune://ext/install` 深链安装。
 - **私人 FM**：智能推荐个性化电台，并在播放接近队列尾部时提前续载，息屏不断流。
-- **云端歌单与秒开快照**：支持云端歌单新建、编辑、隐私设置、删除、收藏与底部接管式批量加歌/移歌；本地 SQLite 快照通过云端版本号 `totalVer` 校验，未变动时 0 网络请求秒开「我喜欢」与千首大歌单，本机红心/增删原地增量更新。
+- **云端歌单与 0ms 乐观秒开快照**：自建/编辑歌单统一采用 iOS 26 底部液态玻璃抽屉；支持 0ms 乐观建单、加歌/首曲封面即时同步与 25s 防云端缓存滞后覆盖守卫；本地 SQLite 快照通过云端版本号 `totalVer` 校验，未变动时 0 网络请求秒开「我喜欢」与千首大歌单。
 - **本地智能缓存与离线直放**：基于 `DynamicLruCacheEvictor` + Media3 `SimpleCache`，支持 `500 MB / 1 GB / 2 GB（默认）/ 4 GB / 无上限` 五档热调，按「曲目 + 音质 + 音源」分桶隔离（试听片段不落盘），弱网与飞行模式自动本地直放，音频缓存与歌单快照独立透明清理。
 - **歌曲详情与评论**：支持查看多音质规格档案，以及推荐 / 最热 / 最新 / 热词 4 模式评论、楼中楼清洗去重、百余种原生 Emoji 映射、实时点赞与回复。
 - **120Hz 硬件 Canvas 零闪烁逐字歌词与海报工坊**：内置「酷狗 KRC 逐字 + 译文 → 网易云双语 LRC → LRCLIB」三级回退引擎，采用单 `<canvas>` 硬件 2D 直绘引擎彻底杜绝 WebView 逐字与切行闪烁，支持「逐字扫光 / 极简行级」双样式、120Hz 弹簧滚动、3 档字号、单曲记忆词轴微调、副歌高潮标记跳转与 5 模板 1080P 歌词海报工坊。
@@ -114,16 +115,16 @@
 - **多账号与听歌洞察**：支持 Android Keystore AES-256-GCM 硬件加密存储会话、多账号切换以及 iOS 屏幕时间风格的本地听歌统计图表。
 - **持久化与迁移备份**：全量偏好、队列、历史与快照由原生 SQLite 持久化存储；支持导出/恢复纯文本 JSON 备份（严格排除所有登录 Cookie 与 Token）。
 - **全机型兼容**：内置构建期 CSS 兼容降级插件，自动为 Android 11 / Chromium 80+ 旧版 WebView 展开现代语法，老机型与旗舰机同样流畅。
-- **应用内自动更新**：冷启动静默检测新版本（区分「稍后提醒」与「忽略此版本」），内置多路国内加速镜像、jsDelivr CDN、自定义镜像前缀与端侧 APK SHA-256 强制校验。
+- **应用内双渠道自动更新（稳定版 / Beta 尝鲜）**：冷启动静默检测新版本（区分「稍后提醒」与「忽略此版本」），支持自由切换 **稳定版（`latest.json`）** 与 **Beta 尝鲜（`beta.json`）** 双渠道与完整 SemVer 2.0 预发布排序，内置多路国内加速镜像、jsDelivr CDN、自定义镜像前缀与端侧 APK SHA-256 强制校验。
 - **持续集成**：完善的 GitHub Actions 流水线，自动完成类型检查、双端单元测试、永久签名构建、Release 发布与 `updates` 分支清单同步。
 
 ## 🧩 扩展插件生态（`melune-ext/v1`）
 
 弥音主程序保持极简与合规，不内置签到脚本、自动组队或第三方音源爬虫。所有可选进阶能力均通过原创的 **`melune-ext/v1`** 沙箱扩展体系承载：
 
-- **默认官方精选源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精选 5 款 4 字短名官方扩展：**「每日签到」「自动组队」「音源解灰」「助眠定时」「歌词净化」**）。冷启动零额外请求，仅在打开 **我的 → 扩展插件** 时按需拉取，插件独立于软件本身随时热更新，**绝不自动安装**。
+- **默认官方精选源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精选 6 款 4 字短名官方扩展：**「每日签到」「自动组队」「音源解灰」「歌单导入」「助眠定时」「歌词净化」**）。冷启动零额外请求，仅在打开 **我的 → 扩展插件** 时按需拉取，插件独立于软件本身随时热更新，**绝不自动安装**。
 - **普通/开发者双模式与硬核安全**：普通用户零技术噪音，一键开关即用并可「放到首页快捷直达」；开启「开发者模式」可解锁自定义源、安全模式、20 条沙箱日志与权限审计。底层强制 UTF-8 SHA-256 校验、零明文 Token 暴露、`ext.data.<id>:*` 隔离存储与声明式原生 Liquid Glass UI（零 `v-html`）。
-- **插件开发与协议文档**：详见 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)**。
+- **插件开发与演进文档**：详见 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)** 与 **[`docs/ROADMAP.md`](docs/ROADMAP.md)**（含 Pad 适配、本地识曲/下载与无头多音源路线图）。
 
 ## 🛠️ 技术栈
 
@@ -137,7 +138,7 @@
 - **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1（`ExoPlayer` + `MediaSessionService` + `SimpleCache`）
 - **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（`server` 子模块，端侧零中转直连）
-- **Testing**: [Vitest](https://vitest.dev/) 3（134 项前端测试）+ JUnit 4（Android 原生单测）
+- **Testing**: [Vitest](https://vitest.dev/) 3（146 项前端测试）+ JUnit 4（Android 原生单测）
 
 ## 🚀 快速开始
 
@@ -200,6 +201,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/EchoHttpPlugin.kt` | 基于 OkHttp 4.12 的零 CORS 原生 HTTP 插件（完整保留多条 `Set-Cookie` 与二进制流） |
    | `plugins/EchoSystemPlugin.kt` | SQLite KV 存储、多路镜像 SHA-256 校验更新下载与安装、安全区、触感反馈与相册存图/系统分享 |
    | `ui/FluidTransitionCurtainView.kt` | 原生 `DecorView` 专辑动态流光幕布（与 `WindowManager` 旋转同帧重绘，彻底消除横竖屏切换半边白屏） |
+   | `overlay/DesktopLyricsOverlayManager.kt` | 原生 `TYPE_APPLICATION_OVERLAY` 桌面悬浮歌词（前台自动避让、5s 预览、双行/译文、4 档配色、拖动记忆与穿透锁定通知解锁） |
    | `lockscreen/MeluneLockScreenActivity.kt` | 原生 Kotlin 全屏流光锁屏（零 WebView、大号时钟、专辑动态渐变、独立双行同步歌词、5 键播控与滑动解锁） |
    | `widget/PureToneWidgetProvider.kt` | 4×2 封面动态取色桌面播控小组件（播放/切歌/红心联动） |
 
@@ -220,7 +222,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 ## 🏗️ 编译发布
 
-项目使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）进行自动化构建。每次推送 `main` 或手动触发 `workflow_dispatch` 时会自动运行类型检查、134 项前端测试、Android 原生单元测试并上传 APK CI 产物；每当推送 `v*` 格式的 Tag 时，还会使用永久发布证书自动签名构建、校验指纹、生成 `latest.json`、创建 GitHub Release 并同步刷新 `updates` 分支与 jsDelivr CDN 缓存。
+项目使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）进行自动化构建。每次推送 `main` 或手动触发 `workflow_dispatch` 时会自动运行类型检查、146 项前端测试、Android 原生单元测试并上传 APK CI 产物；每当推送 `v*` 格式的 Tag 时，还会自动区分正式版与预发布（`v*-beta*` / `v*-rc*`），使用永久发布证书签名构建、校验指纹、分别维护 `latest.json` 与 `beta.json`、创建 GitHub Release 并同步刷新 `updates` 分支与 jsDelivr CDN 缓存。
 
 **手动编译正式包：**
 

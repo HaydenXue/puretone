@@ -211,9 +211,9 @@ async function handleCreateAndAdd() {
                     :placeholder="t('playlist.namePlaceholder')"
                     class="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-subtle)] text-[14px] text-[var(--text-primary)] border-0 outline-none"
                   />
-                  <div class="flex items-center justify-between gap-2">
-                    <label class="flex items-center gap-2 text-[13px] text-[var(--text-secondary)] cursor-pointer select-none">
-                      <input v-model="newPrivate" type="checkbox" class="accent-[var(--accent)] w-4 h-4" />
+                  <div class="flex items-center justify-between gap-2 pt-0.5">
+                    <label class="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--text-primary)] cursor-pointer select-none">
+                      <input v-model="newPrivate" type="checkbox" class="ios-switch shrink-0" />
                       <span>{{ t('playlist.privateToggle') }}</span>
                     </label>
                     <button

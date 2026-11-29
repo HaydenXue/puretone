@@ -103,6 +103,14 @@
                 android:resource="@xml/puretone_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".overlay.DesktopLyricsUnlockReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.xhd2005.puretone.ACTION_UNLOCK_DESKTOP_LYRICS" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

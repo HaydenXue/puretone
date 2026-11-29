@@ -102,10 +102,11 @@
 - **歌手與專輯檔案**：提供高清歌手主頁（作品/專輯/粉絲統計、簡介彈窗、關注/取消關注、熱門與最新篩選、合唱多歌手選擇器）與完整專輯詳情頁。
 - **進階播放**：基於 Jetpack Media3 原生 2 曲前瞻佇列，支援佇列置頂/移除、播放模式切換、倍速播放、餘弦淡入淡出切歌（關閉 / `1.5s` / `3s` / `5s`），並在 seek 短暫緩衝期維持播放態穩定，徹底消除封面縮放抽搐與進度條回彈。
 - **零中斷自癒與試聽攔截**：每首曲目獨立綁定 HTTP 請求標頭，徹底隔離預載下一首報錯；全鏈路攔截 30s / 60s 試聽片段與提前 EOF 截斷流，異常時按多級原地精確秒數續播，絕不中途自動切歌。
-- **全域直向鎖定 & 絲滑兩段式橫螢幕桌面時鐘台**：日常使用全域鎖定直螢幕絕不誤旋轉；在播放頁輕點「橫螢幕」觸發兩段式 GPU 編排過渡（流光底幕穩態防黑閃 + 原生 Crossfade 旋轉 + 視埠翻轉後單次掛載 + 橫螢幕自動螢幕常亮），提供「雙欄沉浸台」（左上角桌面時鐘、封面/黑膠絲滑切換、零雜亂彈窗的播控底欄 + 全高 Canvas 歌詞/佇列）與「3D 封面牆」兩大清爽模式，退出或按返回鍵優雅回歸直向；直螢幕封面切歌採用 Direct-DOM 3-Slot 環形槽位與 120Hz 物理彈簧，零卡頓、零反向回彈。
-- **原創 `melune-ext/v1` 沙盒擴充生態**：主程式核心保持 100% 純淨合規，不包含內建自動化任務或第三方音源爬蟲；預置官方精選擴充源 [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（冷啟動零請求、按需同步、絕不自動安裝），提供 **一般模式 / 開發者模式** 雙視圖、App Store 級「精選推薦」大卡、4 字極簡短名與即時狀態徽章、**獨立於 App 本體的單外掛/批次熱更新**、主頁快捷膠囊直達及 `melune://ext/install` 深鏈安裝。
+- **全域直向鎖定 & 零閃屏三模式橫螢幕沉浸台**：日常使用全域鎖定直螢幕絕不誤旋轉；在播放頁輕點「橫螢幕」觸發原生 `FluidTransitionCurtainView` 動態流光幕布零白屏旋轉，提供 **「雙欄沉浸台」「Folia 封面矩陣畫廊」「3D 封面牆」** 三檔流暢切換（記憶上次模式），其中封面矩陣畫廊採用 3 行暗調密鋪專輯牆防誤觸瀏覽 + 中央發光動態彩邊主卡 2 行即時逐字同步歌詞與貼底細進度條，退出或按返回鍵優雅回歸直向；直螢幕封面切歌採用 Direct-DOM 3-Slot 環形槽位與 120Hz 物理彈簧，零卡頓、零反向回彈。
+- **原生 Kotlin 旗艦桌面懸浮歌詞**：零 WebView `TYPE_APPLICATION_OVERLAY` 懸浮窗直連 `EchoPlaybackService`，支援 **彌音前景自動隱藏、退至桌面自動浮現**、設定頁 5 秒原地預覽、雙行/譯文、3 檔字號、4 檔配色（含動態封面取色）、垂直拖動記憶、Liquid Glass 迷你播控列及 `FLAG_NOT_TOUCHABLE` 觸控穿透鎖定 + 通知欄一鍵解鎖。
+- **原創 `melune-ext/v1` 沙盒擴充生態**：主程式核心保持 100% 純淨合規，堅持 **「UI 100% 彌音原生統一 · 能做成外掛的盡量做成外掛」** 原則；預置官方精選擴充源 [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（冷啟動零請求、按需同步、絕不自動安裝），提供 **一般模式 / 開發者模式** 雙視圖、App Store 級「精選推薦」大卡、4 字極簡短名與即時狀態徽章、**獨立於 App 本體的單外掛/批次熱更新**、主頁快捷膠囊直達及 `melune://ext/install` 深鏈安裝。
 - **私人 FM**：智慧推薦個人化電台，並於播放接近佇列尾端時提前續載，息屏不斷流。
-- **雲端歌單與秒開快照**：支援雲端歌單新建、編輯、隱私設定、刪除、收藏與底部接管式批次加歌/移歌；本機 SQLite 快照透過雲端版本號 `totalVer` 校驗，未變動時 0 網路請求秒開「我喜歡的音樂」與千首大歌單，本機紅心/增刪原地增量更新。
+- **雲端歌單與 0ms 樂觀秒開快照**：自建/編輯歌單統一採用 iOS 26 底部液態玻璃抽屜；支援 0ms 樂觀建單、加歌/首曲封面即時同步與 25s 防雲端快取滯後覆蓋守衛；本機 SQLite 快照透過雲端版本號 `totalVer` 校驗，未變動時 0 網路請求秒開「我喜歡的音樂」與千首大歌單。
 - **本機智慧快取與離線直放**：基於 `DynamicLruCacheEvictor` + Media3 `SimpleCache`，支援 `500 MB / 1 GB / 2 GB（預設）/ 4 GB / 無上限` 五檔熱調，按「曲目 + 音質 + 音源」分桶隔離（試聽片段不落盤），弱網與飛航模式自動本機直放，音訊快取與歌單快照獨立透明清理。
 - **歌曲詳情與評論**：支援檢視多音質規格檔案，以及推薦 / 最熱 / 最新 / 熱詞 4 模式評論、樓中樓清洗去重、百餘種原生 Emoji 映射、即時按讚與回覆。
 - **120Hz 硬體 Canvas 零閃爍逐字歌詞與海報工坊**：內建「酷狗 KRC 逐字 + 譯文 → 網易雲雙語 LRC → LRCLIB」三級回退引擎，採用單 `<canvas>` 硬體 2D 直繪引擎徹底杜絕 WebView 逐字與切行閃爍，支援「逐字掃光 / 極簡行級」雙樣式、120Hz 彈簧捲動、3 檔字號、單曲記憶詞軸微調、副歌高潮標記跳轉與 5 模板 1080P 歌詞海報工坊。
@@ -114,16 +115,16 @@
 - **多帳號與聽歌洞察**：支援 Android Keystore AES-256-GCM 硬體加密儲存工作階段、多帳號切換以及 iOS 螢幕使用時間風格的本機聽歌統計圖表。
 - **持久化與遷移備份**：全量偏好、佇列、歷史與快照由原生 SQLite 持久化儲存；支援匯出/還原純文字 JSON 備份（嚴格排除所有登入 Cookie 與 Token）。
 - **全機型相容**：內建建置期 CSS 相容降級外掛，自動為 Android 11 / Chromium 80+ 舊版 WebView 展開現代語法，老機型與旗艦機同樣流暢。
-- **應用內自動更新**：冷啟動靜默偵測新版本（區分「稍後提醒」與「忽略此版本」），內建多路加速鏡像、jsDelivr CDN、自訂鏡像前綴與端側 APK SHA-256 強制校驗。
+- **應用內雙頻道自動更新（穩定版 / Beta 搶先版）**：冷啟動靜默偵測新版本（區分「稍後提醒」與「忽略此版本」），支援自由切換 **穩定版（`latest.json`）** 與 **Beta 搶先版（`beta.json`）** 雙頻道與完整 SemVer 2.0 預發布排序，內建多路加速鏡像、jsDelivr CDN、自訂鏡像前綴與端側 APK SHA-256 強制校驗。
 - **持續整合**：完善的 GitHub Actions 流水線，自動完成型別檢查、雙端單元測試、永久簽章建置、Release 發布與 `updates` 分支清單同步。
 
 ## 🧩 擴充外掛生態（`melune-ext/v1`）
 
 彌音主程式保持極簡與合規，不內建簽到腳本、自動組隊或第三方音源爬蟲。所有可選進階能力均透過原創的 **`melune-ext/v1`** 沙盒擴充體系承載：
 
-- **預設官方精選源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精選 5 款 4 字短名官方擴充：「每日簽到」「自動組隊」「音源解灰」「助眠定時」「歌詞淨化」）。冷啟動零額外請求，僅在開啟 **我的 → 擴充外掛** 時按需拉取，外掛獨立於軟體本身隨時熱更新，**絕不自動安裝**。
+- **預設官方精選源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精選 6 款 4 字短名官方擴充：「每日簽到」「自動組隊」「音源解灰」「歌單匯入」「助眠定時」「歌詞淨化」）。冷啟動零額外請求，僅在開啟 **我的 → 擴充外掛** 時按需拉取，外掛獨立於軟體本身隨時熱更新，**絕不自動安裝**。
 - **一般/開發者雙模式與硬核安全**：一般使用者零技術噪音，一鍵開關即用並可「放到主頁快捷直達」；開啟「開發者模式」可解鎖自訂源、安全模式、20 條沙盒日誌與權限審計。底層強制 UTF-8 SHA-256 校驗、零明文 Token 暴露、`ext.data.<id>:*` 隔離儲存與宣告式原生 Liquid Glass UI（零 `v-html`）。
-- **外掛開發與協定文件**：詳見 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)**。
+- **外掛開發與演進文件**：詳見 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)** 與 **[`docs/ROADMAP.md`](docs/ROADMAP.md)**（含 Pad 適配、本機識曲/下載與無頭多音源路線圖）。
 
 ## 🛠️ 技術棧
 
@@ -137,7 +138,7 @@
 - **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1（`ExoPlayer` + `MediaSessionService` + `SimpleCache`）
 - **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（`server` 子模組，端側零中轉直連）
-- **Testing**: [Vitest](https://vitest.dev/) 3（134 項前端測試）+ JUnit 4（Android 原生單測）
+- **Testing**: [Vitest](https://vitest.dev/) 3（146 項前端測試）+ JUnit 4（Android 原生單測）
 
 ## 🚀 快速開始
 
@@ -200,6 +201,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/EchoHttpPlugin.kt` | 基於 OkHttp 4.12 的零 CORS 原生 HTTP 外掛（完整保留多條 `Set-Cookie` 與二進位串流） |
    | `plugins/EchoSystemPlugin.kt` | SQLite KV 儲存、多路鏡像 SHA-256 校驗更新下載與安裝、安全區、觸感回饋與相簿存圖/系統分享 |
    | `ui/FluidTransitionCurtainView.kt` | 原生 `DecorView` 專輯動態流光幕布（與 `WindowManager` 旋轉同幀重繪，徹底消除橫直螢幕切換半邊白屏） |
+   | `overlay/DesktopLyricsOverlayManager.kt` | 原生 `TYPE_APPLICATION_OVERLAY` 桌面懸浮歌詞（前景自動避讓、5s 預覽、雙行/譯文、4 檔配色、拖動記憶與穿透鎖定通知解鎖） |
    | `lockscreen/MeluneLockScreenActivity.kt` | 原生 Kotlin 全螢幕流光鎖屏（零 WebView、大號時鐘、專輯動態漸層、獨立雙行同步歌詞、5 鍵播控與滑動解鎖） |
    | `widget/PureToneWidgetProvider.kt` | 4×2 封面動態取色桌面播控小工具（播放/切歌/紅心聯動） |
 
@@ -220,7 +222,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 ## 🏗️ 編譯發布
 
-專案使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）進行自動化建置。每次推送 `main` 或手動觸發 `workflow_dispatch` 時會自動執行型別檢查、134 項前端測試、Android 原生單元測試並上傳 APK CI 產物；每當推送 `v*` 格式的 Tag 時，還會使用永久發布憑證自動簽章建置、校驗指紋、產生 `latest.json`、建立 GitHub Release 並同步更新 `updates` 分支與 jsDelivr CDN 快取。
+專案使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）進行自動化建置。每次推送 `main` 或手動觸發 `workflow_dispatch` 時會自動執行型別檢查、146 項前端測試、Android 原生單元測試並上傳 APK CI 產物；每當推送 `v*` 格式的 Tag 時，還會自動區分正式版與預發布（`v*-beta*` / `v*-rc*`），使用永久發布憑證簽章建置、校驗指紋、分別維護 `latest.json` 與 `beta.json`、建立 GitHub Release 並同步更新 `updates` 分支與 jsDelivr CDN 快取。
 
 **手動編譯正式包：**
 

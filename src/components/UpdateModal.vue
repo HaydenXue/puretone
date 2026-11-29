@@ -148,10 +148,17 @@ async function handleSkip() {
           <div class="flex items-center gap-3 min-w-0">
             <PureToneMark :size="44" />
             <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-[19px] font-bold tracking-tight text-[var(--text-primary)]">{{ t('update.found') }}</span>
                 <span class="px-2 py-0.5 rounded-full am-accent-bg text-white text-[11px] font-bold">
                   v{{ info.latestVersion }}
+                </span>
+                <span
+                  v-if="info.isPrerelease"
+                  class="px-2 py-0.5 rounded-full bg-[#ff9500]/18 text-[#d97706] text-[10px] font-extrabold tracking-wide uppercase"
+                  data-update-beta-badge
+                >
+                  BETA
                 </span>
               </div>
               <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 tabular-nums truncate">

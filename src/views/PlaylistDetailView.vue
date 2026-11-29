@@ -192,7 +192,27 @@ const currentSongMatchKey = computed(() => {
 });
 
 const fallbackCovers = computed(() => extractDistinctCoversFromSongs(songs.value, 4));
-const displayTotal = computed(() => Math.max(songs.value.length, totalCount.value, expectedCount.value));
+const displayTotal = computed(() => {
+  const storeCount = storePlaylist.value?.trackCount;
+  if (typeof storeCount === 'number') {
+    return Math.max(songs.value.length, storeCount);
+  }
+  return Math.max(songs.value.length, totalCount.value, expectedCount.value);
+});
+
+watch(
+  () => playlistsStore.playlistMutationSeq,
+  async () => {
+    const snap = await readPlaylistSnapshot(cacheKey.value).catch(() => null);
+    if (snap && snap.songs.length !== songs.value.length) {
+      songs.value = snap.songs;
+      totalCount.value = Math.max(snap.totalCount, storePlaylist.value?.trackCount ?? snap.songs.length);
+      recordPlaylistCoversFromSongs(cacheKey.value, snap.songs);
+    } else if (typeof storePlaylist.value?.trackCount === 'number') {
+      totalCount.value = Math.max(songs.value.length, storePlaylist.value.trackCount);
+    }
+  },
+);
 
 function removeSongsLocally(removed: Song[]) {
   if (!removed.length) return;
@@ -915,60 +935,63 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <!-- Edit Playlist Info Modal -->
-    <Transition name="lg-dialog">
+    <!-- Edit Playlist Info Liquid Glass Bottom Sheet -->
+    <Transition name="lg-modal">
       <div
         v-if="editModalOpen"
-        class="fixed inset-0 z-[95] flex items-center justify-center p-5 lg-scrim"
+        class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
+        data-playlist-edit-sheet
         @click="!editSaving && (editModalOpen = false)"
       >
-        <div
-          class="w-full max-w-[360px] rounded-[26px] lg-sheet-panel lg-dialog-card p-5 space-y-4 shadow-2xl"
-          @click.stop
-        >
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-[17px] font-bold text-[var(--text-primary)] m-0">{{ t('playlist.editTitle') }}</h3>
-            <button
-              type="button"
-              class="w-7.5 h-7.5 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
-              @click="!editSaving && (editModalOpen = false)"
-            >
-              <Icon :icon="iconX" class="w-4 h-4" />
-            </button>
-          </div>
-          <form class="space-y-3" @submit.prevent="savePlaylistEdits">
-            <input
-              v-model="editName"
-              type="text"
-              maxlength="40"
-              :placeholder="t('playlist.namePlaceholder')"
-              class="w-full h-11 px-3.5 rounded-2xl bg-[var(--bg-subtle)] text-[14.5px] text-[var(--text-primary)] border-0 outline-none"
-            />
-            <textarea
-              v-model="editIntro"
-              rows="3"
-              maxlength="200"
-              :placeholder="t('playlist.introPlaceholder')"
-              class="w-full p-3.5 rounded-2xl bg-[var(--bg-subtle)] text-[13.5px] text-[var(--text-primary)] border-0 outline-none resize-none"
-            />
-            <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <div class="lg-sheet-slide" @click.stop>
+          <div class="lg-sheet-panel rounded-t-[28px] px-5 pt-3 pb-[calc(max(var(--safe-bottom),var(--ime-height))+20px)] space-y-4">
+            <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55 mx-auto" />
+
+            <div class="flex items-center justify-between gap-2 pb-1 am-hairline-b">
+              <h3 class="text-[18px] font-bold tracking-tight text-[var(--text-primary)] m-0">{{ t('playlist.editTitle') }}</h3>
               <button
                 type="button"
-                class="h-10.5 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14px] font-semibold border-0 am-tap"
-                :disabled="editSaving"
-                @click="editModalOpen = false"
+                class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap shrink-0"
+                :aria-label="t('common.close')"
+                @click="!editSaving && (editModalOpen = false)"
               >
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="submit"
-                class="h-10.5 rounded-2xl am-accent-bg text-white text-[14px] font-semibold border-0 am-tap disabled:opacity-45"
-                :disabled="editSaving || !editName.trim()"
-              >
-                {{ editSaving ? t('common.loading') : t('playlist.saveConfirm') }}
+                <Icon :icon="iconX" class="w-4 h-4" />
               </button>
             </div>
-          </form>
+            <form class="space-y-3.5" @submit.prevent="savePlaylistEdits">
+              <input
+                v-model="editName"
+                type="text"
+                maxlength="40"
+                :placeholder="t('playlist.namePlaceholder')"
+                class="w-full h-11.5 px-4 rounded-2xl bg-[var(--bg-subtle)] text-[15px] text-[var(--text-primary)] border-0 outline-none"
+              />
+              <textarea
+                v-model="editIntro"
+                rows="3"
+                maxlength="200"
+                :placeholder="t('playlist.introPlaceholder')"
+                class="w-full p-3.5 rounded-2xl bg-[var(--bg-subtle)] text-[13.5px] text-[var(--text-primary)] border-0 outline-none resize-none"
+              />
+              <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  class="h-11 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14.5px] font-semibold border-0 am-tap"
+                  :disabled="editSaving"
+                  @click="editModalOpen = false"
+                >
+                  {{ t('common.cancel') }}
+                </button>
+                <button
+                  type="submit"
+                  class="h-11 rounded-full am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap disabled:opacity-45 shadow-xs"
+                  :disabled="editSaving || !editName.trim()"
+                >
+                  {{ editSaving ? t('common.loading') : t('playlist.saveConfirm') }}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
     </Transition>

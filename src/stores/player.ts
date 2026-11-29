@@ -194,7 +194,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!lines.length) {
       if (lastLockScreenLyricKey !== '') {
         lastLockScreenLyricKey = '';
-        void echoPlayer.setLockScreenLyrics('', '');
+        void echoPlayer.setLockScreenLyrics('', '', '');
       }
       return;
     }
@@ -210,12 +210,14 @@ export const usePlayerStore = defineStore('player', () => {
         hi = mid - 1;
       }
     }
-    const currentText = ans >= 0 ? lines[ans].text.trim() : lines[0]?.text.trim() || '';
+    const activeLine = ans >= 0 ? lines[ans] : lines[0];
+    const currentText = activeLine?.text.trim() || '';
     const nextText = ans >= 0 ? lines[ans + 1]?.text.trim() || '' : lines[1]?.text.trim() || '';
-    const pairKey = `${currentText}\n${nextText}`;
+    const translationText = settingsStore.showTranslation ? activeLine?.translation?.trim() || '' : '';
+    const pairKey = `${currentText}\n${nextText}\n${translationText}`;
     if (pairKey !== lastLockScreenLyricKey) {
       lastLockScreenLyricKey = pairKey;
-      void echoPlayer.setLockScreenLyrics(currentText, nextText);
+      void echoPlayer.setLockScreenLyrics(currentText, nextText, translationText);
     }
     if (settingsStore.showLockScreenLyrics && currentText && currentText !== lastLiveLyricSent) {
       lastLiveLyricSent = currentText;

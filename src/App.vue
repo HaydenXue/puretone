@@ -103,6 +103,7 @@ function startOnlineServicesOnce() {
         currentVersion: resolvedAppVersion,
         mirrorMode: settings.updateMirrorMode,
         customMirror: settings.customUpdateMirror,
+        channel: settings.updateChannel,
       });
       if (update?.hasUpdate) {
         ui.availableUpdateVersion = update.latestVersion;

@@ -36,6 +36,25 @@ export interface SnapshotCacheStats {
   playlistCount: number;
 }
 
+export interface DesktopLyricsConfigPayload {
+  enabled?: boolean;
+  locked?: boolean;
+  dualLine?: boolean;
+  fontSize?: 'standard' | 'large' | 'xlarge';
+  colorPreset?: 'dynamic' | 'white' | 'gold' | 'cyan';
+}
+
+export interface DesktopLyricsConfigResult {
+  enabled: boolean;
+  locked: boolean;
+  dualLine: boolean;
+  fontSize: 'standard' | 'large' | 'xlarge';
+  colorPreset: 'dynamic' | 'white' | 'gold' | 'cyan';
+  posY?: number;
+  hasPermission?: boolean;
+  needsOverlayPermission?: boolean;
+}
+
 export interface EchoSystemPluginInterface {
   kvGet(options: { key: string }): Promise<{ value: string | null }>;
   kvSet(options: { key: string; value: string }): Promise<void>;
@@ -55,6 +74,10 @@ export interface EchoSystemPluginInterface {
   checkLockScreenOverlayPermission(): Promise<{ granted: boolean }>;
   openLockScreenPermissionSettings(): Promise<{ opened: boolean }>;
   previewLockScreen(): Promise<{ launched: boolean }>;
+  getDesktopLyricsConfig(): Promise<DesktopLyricsConfigResult>;
+  setDesktopLyricsConfig(options: DesktopLyricsConfigPayload): Promise<DesktopLyricsConfigResult>;
+  unlockDesktopLyrics(): Promise<{ unlocked: boolean }>;
+  previewDesktopLyrics(options?: { durationMs?: number }): Promise<{ shown: boolean; needsOverlayPermission?: boolean }>;
   haptic(options: { style?: HapticStyle }): Promise<void>;
   moveToBackground(): Promise<void>;
   exitApp(): Promise<void>;
@@ -240,6 +263,68 @@ export const echoSystem = {
     return Boolean(res?.launched);
   },
 
+  async getDesktopLyricsConfig(): Promise<DesktopLyricsConfigResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getDesktopLyricsConfig().catch(() => ({
+        enabled: false,
+        locked: false,
+        dualLine: true,
+        fontSize: 'standard',
+        colorPreset: 'dynamic',
+        hasPermission: false,
+      }));
+    }
+    return {
+      enabled: false,
+      locked: false,
+      dualLine: true,
+      fontSize: 'standard',
+      colorPreset: 'dynamic',
+      hasPermission: true,
+    };
+  },
+
+  async setDesktopLyricsConfig(options: DesktopLyricsConfigPayload): Promise<DesktopLyricsConfigResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.setDesktopLyricsConfig(options).catch(() => ({
+        enabled: Boolean(options.enabled),
+        locked: Boolean(options.locked),
+        dualLine: options.dualLine ?? true,
+        fontSize: options.fontSize ?? 'standard',
+        colorPreset: options.colorPreset ?? 'dynamic',
+        needsOverlayPermission: false,
+      }));
+    }
+    return {
+      enabled: Boolean(options.enabled),
+      locked: Boolean(options.locked),
+      dualLine: options.dualLine ?? true,
+      fontSize: options.fontSize ?? 'standard',
+      colorPreset: options.colorPreset ?? 'dynamic',
+      needsOverlayPermission: false,
+    };
+  },
+
+  async unlockDesktopLyrics(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return true;
+    const res = await EchoSystemNative.unlockDesktopLyrics().catch(() => ({ unlocked: false }));
+    return Boolean(res?.unlocked);
+  },
+
+  async previewDesktopLyrics(durationMs = 5000): Promise<{ shown: boolean; needsOverlayPermission: boolean }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { shown: false, needsOverlayPermission: false };
+    }
+    const res = await EchoSystemNative.previewDesktopLyrics({ durationMs }).catch(() => ({
+      shown: false,
+      needsOverlayPermission: false,
+    }));
+    return {
+      shown: Boolean(res?.shown),
+      needsOverlayPermission: Boolean(res?.needsOverlayPermission),
+    };
+  },
+
   haptic(style: HapticStyle = 'light'): void {
     if (Capacitor.isNativePlatform()) {
       void EchoSystemNative.haptic({ style }).catch(() => {});
@@ -266,7 +351,7 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.5.5', versionCode: 25 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.0', versionCode: 26 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

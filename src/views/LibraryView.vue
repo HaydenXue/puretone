@@ -423,84 +423,86 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
       </template>
     </div>
 
-    <!-- Create / Edit Playlist Modal -->
-    <Transition name="lg-dialog">
+    <!-- Create / Edit Playlist Liquid Glass Bottom Sheet -->
+    <Transition name="lg-modal">
       <div
         v-if="editorOpen"
-        class="fixed inset-0 z-[95] flex items-center justify-center p-5 lg-scrim"
+        class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
+        data-playlist-editor-sheet
         @click="!editorSubmitting && (editorOpen = false)"
       >
-        <div
-          class="w-full max-w-[360px] rounded-[26px] lg-sheet-panel lg-dialog-card p-5 space-y-4 shadow-2xl"
-          @click.stop
-        >
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-[17px] font-bold text-[var(--text-primary)] m-0">
-              {{ editorMode === 'create' ? t('playlist.newBtn') : t('playlist.editTitle') }}
-            </h3>
-            <button
-              type="button"
-              class="w-7.5 h-7.5 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
-              :aria-label="t('common.close')"
-              @click="!editorSubmitting && (editorOpen = false)"
-            >
-              <Icon :icon="iconX" class="w-4 h-4" />
-            </button>
-          </div>
+        <div class="lg-sheet-slide" @click.stop>
+          <div class="lg-sheet-panel rounded-t-[28px] px-5 pt-3 pb-[calc(max(var(--safe-bottom),var(--ime-height))+20px)] space-y-4">
+            <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55 mx-auto" />
 
-          <form class="space-y-3" @submit.prevent="submitEditor">
-            <input
-              v-model="editorName"
-              type="text"
-              maxlength="40"
-              :placeholder="t('playlist.namePlaceholder')"
-              class="w-full h-11 px-3.5 rounded-2xl bg-[var(--bg-subtle)] text-[14.5px] text-[var(--text-primary)] border-0 outline-none"
-            />
-
-            <textarea
-              v-if="editorMode === 'edit'"
-              v-model="editorIntro"
-              rows="3"
-              maxlength="200"
-              :placeholder="t('playlist.introPlaceholder')"
-              class="w-full p-3.5 rounded-2xl bg-[var(--bg-subtle)] text-[13.5px] text-[var(--text-primary)] border-0 outline-none resize-none"
-            />
-
-            <label
-              v-if="editorMode === 'create'"
-              class="flex items-center justify-between rounded-2xl bg-[var(--bg-card)] px-3.5 py-2.5 cursor-pointer select-none"
-            >
-              <div>
-                <div class="text-[14px] font-semibold text-[var(--text-primary)]">{{ t('playlist.privateToggle') }}</div>
-                <div class="text-[11.5px] text-[var(--text-secondary)]">{{ t('playlist.privateSub') }}</div>
-              </div>
-              <input v-model="editorPrivate" type="checkbox" class="ios-switch" />
-            </label>
-
-            <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <div class="flex items-center justify-between gap-2 pb-1 am-hairline-b">
+              <h3 class="text-[18px] font-bold tracking-tight text-[var(--text-primary)] m-0">
+                {{ editorMode === 'create' ? t('playlist.newBtn') : t('playlist.editTitle') }}
+              </h3>
               <button
                 type="button"
-                class="h-10.5 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14px] font-semibold border-0 am-tap"
-                :disabled="editorSubmitting"
-                @click="editorOpen = false"
+                class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap shrink-0"
+                :aria-label="t('common.close')"
+                @click="!editorSubmitting && (editorOpen = false)"
               >
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="submit"
-                class="h-10.5 rounded-2xl am-accent-bg text-white text-[14px] font-semibold border-0 am-tap disabled:opacity-45"
-                :disabled="editorSubmitting || !editorName.trim()"
-              >
-                {{
-                  editorSubmitting
-                    ? t('common.loading')
-                    : editorMode === 'create'
-                      ? t('playlist.createConfirm')
-                      : t('playlist.saveConfirm')
-                }}
+                <Icon :icon="iconX" class="w-4 h-4" />
               </button>
             </div>
-          </form>
+
+            <form class="space-y-3.5" @submit.prevent="submitEditor">
+              <input
+                v-model="editorName"
+                type="text"
+                maxlength="40"
+                :placeholder="t('playlist.namePlaceholder')"
+                class="w-full h-11.5 px-4 rounded-2xl bg-[var(--bg-subtle)] text-[15px] text-[var(--text-primary)] border-0 outline-none"
+              />
+
+              <textarea
+                v-if="editorMode === 'edit'"
+                v-model="editorIntro"
+                rows="3"
+                maxlength="200"
+                :placeholder="t('playlist.introPlaceholder')"
+                class="w-full p-3.5 rounded-2xl bg-[var(--bg-subtle)] text-[13.5px] text-[var(--text-primary)] border-0 outline-none resize-none"
+              />
+
+              <label
+                v-if="editorMode === 'create'"
+                class="flex items-center justify-between gap-3 rounded-[20px] bg-[var(--bg-card)] px-4 py-3 cursor-pointer select-none shadow-xs"
+              >
+                <div class="min-w-0">
+                  <div class="text-[14.5px] font-semibold text-[var(--text-primary)]">{{ t('playlist.privateToggle') }}</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('playlist.privateSub') }}</div>
+                </div>
+                <input v-model="editorPrivate" type="checkbox" class="ios-switch shrink-0" />
+              </label>
+
+              <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  class="h-11 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14.5px] font-semibold border-0 am-tap"
+                  :disabled="editorSubmitting"
+                  @click="editorOpen = false"
+                >
+                  {{ t('common.cancel') }}
+                </button>
+                <button
+                  type="submit"
+                  class="h-11 rounded-full am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap disabled:opacity-45 shadow-xs"
+                  :disabled="editorSubmitting || !editorName.trim()"
+                >
+                  {{
+                    editorSubmitting
+                      ? t('common.loading')
+                      : editorMode === 'create'
+                        ? t('playlist.createConfirm')
+                        : t('playlist.saveConfirm')
+                  }}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
     </Transition>

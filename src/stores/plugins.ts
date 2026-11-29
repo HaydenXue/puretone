@@ -4,6 +4,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { compareSemver, FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { useAccountsStore } from './accounts';
 import { usePlayerStore } from './player';
+import { usePlaylistsStore } from './playlists';
 import { useUiStore } from './ui';
 import {
   buildMelunePluginShareLink,
@@ -86,7 +87,28 @@ export const usePluginsStore = defineStore('plugins', () => {
   function bindHostBridge() {
     const accounts = useAccountsStore();
     const player = usePlayerStore();
+    const playlistsStore = usePlaylistsStore();
     const ui = useUiStore();
+
+    const toPluginPlaylist = (p: {
+      id: string;
+      listId?: string;
+      globalCollectionId: string;
+      name: string;
+      trackCount: number;
+      isFavorite?: boolean;
+      isOwner?: boolean;
+      isPrivate?: boolean;
+    }) => ({
+      id: p.id,
+      listId: p.listId,
+      globalCollectionId: p.globalCollectionId,
+      name: p.name,
+      trackCount: p.trackCount,
+      isFavorite: p.isFavorite,
+      isOwner: p.isOwner,
+      isPrivate: p.isPrivate,
+    });
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => appVersionCache,
@@ -142,6 +164,42 @@ export const usePluginsStore = defineStore('plugins', () => {
       isPlaying: () => Boolean(player.isPlaying),
       pausePlayback: async () => {
         await player.togglePlay(false);
+      },
+      playTracks: async (tracks, startIndex = 0) => {
+        if (!tracks.length) return;
+        await player.playQueue(tracks, startIndex);
+      },
+      listUserPlaylists: async () => {
+        const list = await playlistsStore.fetchPlaylists(false);
+        return list.map(toPluginPlaylist);
+      },
+      createUserPlaylist: async (name: string, isPrivate = false) => {
+        if (!accounts.isLoggedIn) {
+          throw new Error('请先登录酷狗账号后再新建云端歌单');
+        }
+        const created = await playlistsStore.createPlaylist({ name, isPrivate });
+        return created ? toPluginPlaylist(created) : null;
+      },
+      addTracksToUserPlaylist: async (listId: string, tracks) => {
+        if (!accounts.isLoggedIn) {
+          throw new Error('请先登录酷狗账号后再写入云端歌单');
+        }
+        const target =
+          playlistsStore.findById(listId) ||
+          ({
+            id: listId,
+            listId,
+            globalCollectionId: '',
+            name: '',
+            coverUrl: '',
+            trackCount: 0,
+            isOwner: true,
+          });
+        return playlistsStore.addSongsToPlaylist(target, tracks);
+      },
+      refreshUserPlaylists: async () => {
+        const list = await playlistsStore.fetchPlaylists(true);
+        return list.map(toPluginPlaylist);
       },
     });
   }

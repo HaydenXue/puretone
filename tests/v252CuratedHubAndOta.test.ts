@@ -218,9 +218,9 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
     if (!fs.existsSync(registryPath)) return;
 
     const registry = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-    expect(registry.plugins).toHaveLength(5);
+    expect(registry.plugins).toHaveLength(6);
 
-    // All 5 curated plugins must have short <= 4 Chinese-char names (zero truncation on mobile!)
+    // All curated plugins must have short <= 4 Chinese-char names (zero truncation on mobile!)
     for (const p of registry.plugins) {
       expect(p.name.length).toBeLessThanOrEqual(4);
       expect(Boolean(p.tagline && p.tagline.length > 0)).toBe(true);

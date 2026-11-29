@@ -6,6 +6,7 @@ import { echoSystem } from '@/native/echoSystem';
 import {
   backfillMissingPlaylistCovers,
   getPlaylistCacheKey,
+  recordPlaylistCoversFromSongs,
 } from '@/services/playback/playlistCoverResolver';
 import {
   deletePlaylistSnapshot,
@@ -17,11 +18,173 @@ import { useAccountsStore } from './accounts';
 import { usePlayerStore } from './player';
 
 const PLAYLISTS_LIST_PREFIX = 'playlists.list.v1:';
+const PENDING_GUARD_TTL_MS = 25_000;
+const CLOUD_RECONCILE_DELAY_MS = 1800;
+
+export interface PendingCreatedGuard {
+  playlist: PlaylistSummary;
+  expiresAt: number;
+}
+
+export interface PendingCountGuard {
+  minCount?: number;
+  maxCount?: number;
+  fallbackCoverUrl?: string;
+  expiresAt: number;
+}
+
+export interface PendingDeletedGuard {
+  id: string;
+  listId?: string;
+  globalCollectionId?: string;
+  expiresAt: number;
+}
+
+export interface PendingPlaylistGuards {
+  created: PendingCreatedGuard[];
+  counts: Record<string, PendingCountGuard>;
+  deleted: PendingDeletedGuard[];
+}
+
+function collectPlaylistMatchKeys(
+  pl: Pick<PlaylistSummary, 'id' | 'listId' | 'globalCollectionId'>,
+): string[] {
+  const keys: string[] = [];
+  const push = (val?: string) => {
+    const clean = String(val || '').trim();
+    if (clean && !keys.includes(clean)) keys.push(clean);
+  };
+  push(pl.listId);
+  push(pl.id);
+  push(pl.globalCollectionId);
+  return keys;
+}
+
+function matchesDeletedGuard(pl: PlaylistSummary, g: PendingDeletedGuard): boolean {
+  if (g.listId && pl.listId && pl.listId === g.listId) return true;
+  if (g.id && (pl.id === g.id || pl.listId === g.id)) return true;
+  if (g.globalCollectionId && pl.globalCollectionId && pl.globalCollectionId === g.globalCollectionId) return true;
+  return false;
+}
+
+function matchesCreatedPlaylist(cloudItem: PlaylistSummary, optimistic: PlaylistSummary): boolean {
+  if (optimistic.listId && cloudItem.listId && cloudItem.listId === optimistic.listId) return true;
+  if (
+    optimistic.globalCollectionId &&
+    cloudItem.globalCollectionId &&
+    cloudItem.globalCollectionId === optimistic.globalCollectionId
+  ) {
+    return true;
+  }
+  if (optimistic.id && !optimistic.id.startsWith('local-') && cloudItem.id === optimistic.id) return true;
+  if (
+    !cloudItem.isFavorite &&
+    cloudItem.isOwner !== false &&
+    cloudItem.name.trim() === optimistic.name.trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function applyCountGuardsToItem(
+  item: PlaylistSummary,
+  counts: Record<string, PendingCountGuard>,
+  now: number,
+  extraKeys: string[] = [],
+): PlaylistSummary {
+  const keys = [...collectPlaylistMatchKeys(item)];
+  for (const k of extraKeys) {
+    if (k && !keys.includes(k)) keys.push(k);
+  }
+  let nextCount = item.trackCount;
+  let nextCover = item.coverUrl;
+
+  for (const key of keys) {
+    const guard = counts[key];
+    if (!guard || guard.expiresAt <= now) continue;
+    if (typeof guard.minCount === 'number' && nextCount < guard.minCount) {
+      nextCount = guard.minCount;
+    }
+    if (typeof guard.maxCount === 'number' && nextCount > guard.maxCount) {
+      nextCount = guard.maxCount;
+    }
+    if (!nextCover && guard.fallbackCoverUrl) {
+      nextCover = guard.fallbackCoverUrl;
+    }
+  }
+
+  if (nextCount === item.trackCount && nextCover === item.coverUrl) {
+    return item;
+  }
+  return {
+    ...item,
+    trackCount: nextCount,
+    coverUrl: nextCover,
+  };
+}
+
+/**
+ * Pure merge helper protecting newly created playlists, optimistic track counts,
+ * first-track cover backfills, and deleted playlists against KuGou `/user/playlist`
+ * 1–3s CDN replication lag.
+ */
+export function mergeCloudPlaylistsWithPendingGuards(
+  cloudList: readonly PlaylistSummary[],
+  guards: PendingPlaylistGuards,
+  now = Date.now(),
+): PlaylistSummary[] {
+  const activeDeleted = guards.deleted.filter((g) => g.expiresAt > now);
+  const activeCreated = guards.created.filter((g) => g.expiresAt > now);
+
+  // 1. Exclude recently deleted playlists so stale cloud responses never resurrect them
+  const merged: PlaylistSummary[] = [];
+  for (const raw of cloudList) {
+    if (activeDeleted.some((g) => matchesDeletedGuard(raw, g))) {
+      continue;
+    }
+    merged.push(applyCountGuardsToItem({ ...raw }, guards.counts, now));
+  }
+
+  // 2. Preserve recently created playlists until KuGou cloud catches up
+  const missingCreated: PlaylistSummary[] = [];
+  for (const entry of activeCreated) {
+    const optimistic = entry.playlist;
+    const optKeys = collectPlaylistMatchKeys(optimistic);
+    const existingIdx = merged.findIndex((item) => matchesCreatedPlaylist(item, optimistic));
+    if (existingIdx >= 0) {
+      const updated = applyCountGuardsToItem(merged[existingIdx], guards.counts, now, optKeys);
+      merged[existingIdx] = {
+        ...updated,
+        coverUrl: updated.coverUrl || optimistic.coverUrl,
+        trackCount: Math.max(updated.trackCount, optimistic.trackCount),
+      };
+    } else {
+      missingCreated.push(applyCountGuardsToItem({ ...optimistic }, guards.counts, now));
+    }
+  }
+
+  if (missingCreated.length > 0) {
+    const favIdx = merged.findIndex((p) => p.isFavorite);
+    const insertAt = favIdx >= 0 ? favIdx + 1 : 0;
+    merged.splice(insertAt, 0, ...missingCreated);
+  }
+
+  return merged;
+}
 
 export const usePlaylistsStore = defineStore('playlists', () => {
   const playlists = ref<PlaylistSummary[]>([]);
   const loading = ref(false);
   const loadedUserId = ref('');
+  const playlistMutationSeq = ref(0);
+
+  const guards: PendingPlaylistGuards = {
+    created: [],
+    counts: {},
+    deleted: [],
+  };
+  const reconcileTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   const accounts = useAccountsStore();
   const player = usePlayerStore();
@@ -41,7 +204,58 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     return out;
   });
 
+  function clearReconcileTimers() {
+    for (const timer of reconcileTimers.values()) {
+      clearTimeout(timer);
+    }
+    reconcileTimers.clear();
+  }
+
+  function pruneExpiredGuards(now = Date.now()) {
+    guards.created = guards.created.filter((g) => g.expiresAt > now);
+    guards.deleted = guards.deleted.filter((g) => g.expiresAt > now);
+    for (const key of Object.keys(guards.counts)) {
+      if (guards.counts[key].expiresAt <= now) {
+        delete guards.counts[key];
+      }
+    }
+  }
+
+  function persistPlaylistsNow(uid?: string) {
+    const activeUid = uid || loadedUserId.value || accounts.activeAccount?.userid || '';
+    if (!activeUid) return;
+    void echoSystem.kvSetJson(`${PLAYLISTS_LIST_PREFIX}${activeUid}`, playlists.value);
+  }
+
+  function scheduleCloudReconcile(
+    key: string,
+    opts?: { cacheKey?: string; targetListId?: string; playlistId?: string },
+    delayMs = CLOUD_RECONCILE_DELAY_MS,
+  ) {
+    const existing = reconcileTimers.get(key);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      reconcileTimers.delete(key);
+      void fetchPlaylists(true).then((freshList) => {
+        if (!opts?.cacheKey) return;
+        const fresh = freshList.find(
+          (p) =>
+            (opts.targetListId && p.listId === opts.targetListId) ||
+            (opts.playlistId && p.id === opts.playlistId),
+        );
+        if (fresh?.totalVer) {
+          void stampPlaylistSnapshotVersion(opts.cacheKey, fresh.totalVer, fresh.trackCount);
+        }
+      });
+    }, delayMs);
+    reconcileTimers.set(key, timer);
+  }
+
   function reset() {
+    clearReconcileTimers();
+    guards.created = [];
+    guards.counts = {};
+    guards.deleted = [];
     playlists.value = [];
     loadedUserId.value = '';
   }
@@ -73,11 +287,18 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       return [];
     }
 
+    if (loadedUserId.value && loadedUserId.value !== uid) {
+      clearReconcileTimers();
+      guards.created = [];
+      guards.counts = {};
+      guards.deleted = [];
+    }
+
     // 1. Instant 0ms SQLite cache hydration on cold start / account switch (zero skeleton wait!)
     if (loadedUserId.value !== uid || playlists.value.length === 0) {
       const cached = await echoSystem.kvGetJson<PlaylistSummary[]>(`${PLAYLISTS_LIST_PREFIX}${uid}`, []);
       if (Array.isArray(cached) && cached.length > 0) {
-        playlists.value = cached;
+        playlists.value = mergeCloudPlaylistsWithPendingGuards(cached, guards);
         loadedUserId.value = uid;
       }
     }
@@ -91,10 +312,13 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     try {
       const list = await kugouApi.getUserPlaylists();
       if (list.length > 0 || !hadLocal) {
-        playlists.value = list;
+        const now = Date.now();
+        pruneExpiredGuards(now);
+        const merged = mergeCloudPlaylistsWithPendingGuards(list, guards, now);
+        playlists.value = merged;
         loadedUserId.value = uid;
-        void echoSystem.kvSetJson(`${PLAYLISTS_LIST_PREFIX}${uid}`, list);
-        void backfillMissingPlaylistCovers(list);
+        void echoSystem.kvSetJson(`${PLAYLISTS_LIST_PREFIX}${uid}`, merged);
+        void backfillMissingPlaylistCovers(merged);
       }
       return playlists.value;
     } catch {
@@ -112,12 +336,48 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     if (!res.ok) {
       throw new Error(res.message || '创建歌单失败');
     }
+
+    const now = Date.now();
+    const uid = accounts.activeAccount?.userid || '';
+    const optimisticId = res.listId || res.globalCollectionId || `local-${now}`;
+    const optimistic: PlaylistSummary = {
+      id: optimisticId,
+      listId: res.listId || undefined,
+      globalCollectionId: res.globalCollectionId || '',
+      name: cleanName,
+      coverUrl: '',
+      trackCount: 0,
+      creator: accounts.activeAccount?.nickname || '',
+      description: '',
+      isFavorite: false,
+      isOwner: true,
+      isPrivate: Boolean(options.isPrivate),
+    };
+
+    // 0ms optimistic insertion + 25s anti-wipe guard so stale KuGou /user/playlist never erases it
+    guards.created = [
+      { playlist: optimistic, expiresAt: now + PENDING_GUARD_TTL_MS },
+      ...guards.created.filter((g) => g.expiresAt > now && !matchesCreatedPlaylist(optimistic, g.playlist)),
+    ];
+    playlists.value = mergeCloudPlaylistsWithPendingGuards(playlists.value, guards, now);
+    if (uid) loadedUserId.value = uid;
+    playlistMutationSeq.value += 1;
+    persistPlaylistsNow(uid);
+
+    if (res.listId) {
+      // We already have a valid cloud listId -> return in 0ms and reconcile cloud metadata smoothly
+      scheduleCloudReconcile(`create:${res.listId}`);
+      return (
+        playlists.value.find((p) => p.listId === res.listId || p.id === optimisticId) || optimistic
+      );
+    }
+
+    // Rare fallback when /playlist/add omitted listId: fetch once to resolve real listId while guard preserves item
     const list = await fetchPlaylists(true);
-    const created =
-      (res.listId ? list.find((p) => p.listId === res.listId || p.id === res.listId) : null) ||
-      list.find((p) => !p.isFavorite && p.isOwner !== false && p.name === cleanName) ||
-      null;
-    return created;
+    scheduleCloudReconcile(`create:${optimisticId}`);
+    return (
+      list.find((p) => !p.isFavorite && p.isOwner !== false && p.name === cleanName) || optimistic
+    );
   }
 
   async function updatePlaylist(options: {
@@ -142,7 +402,15 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       target.name = cleanName;
       if (options.intro !== undefined) target.description = options.intro;
     }
-    void fetchPlaylists(true);
+    for (const g of guards.created) {
+      if (g.playlist.listId === options.listId || g.playlist.id === options.listId) {
+        g.playlist.name = cleanName;
+        if (options.intro !== undefined) g.playlist.description = options.intro;
+      }
+    }
+    playlistMutationSeq.value += 1;
+    persistPlaylistsNow();
+    scheduleCloudReconcile(`update:${options.listId}`);
     return true;
   }
 
@@ -153,15 +421,31 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     if (!res.ok) {
       throw new Error(res.message || '删除歌单失败');
     }
+    const now = Date.now();
+    const deleteGuard: PendingDeletedGuard = {
+      id: pl.id,
+      listId: pl.listId || targetListId,
+      globalCollectionId: pl.globalCollectionId || undefined,
+      expiresAt: now + PENDING_GUARD_TTL_MS,
+    };
+    guards.deleted.push(deleteGuard);
+    guards.created = guards.created.filter((g) => !matchesDeletedGuard(g.playlist, deleteGuard));
+    for (const key of collectPlaylistMatchKeys(pl)) {
+      delete guards.counts[key];
+    }
+
     const cacheKey = getPlaylistCacheKey({
       id: pl.id,
       listId: pl.listId,
       globalCollectionId: pl.globalCollectionId,
     });
     playlists.value = playlists.value.filter(
-      (item) => item.listId !== targetListId && item.id !== pl.id,
+      (item) => !matchesDeletedGuard(item, deleteGuard),
     );
+    playlistMutationSeq.value += 1;
+    persistPlaylistsNow();
     void deletePlaylistSnapshot(cacheKey);
+    scheduleCloudReconcile(`delete:${targetListId}`);
     return true;
   }
 
@@ -175,6 +459,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     if (!res.ok) {
       throw new Error(res.message || '收藏歌单失败');
     }
+    playlistMutationSeq.value += 1;
     await fetchPlaylists(true);
     return true;
   }
@@ -190,11 +475,50 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       await kugouApi.addTracksToPlaylist(targetListId, chunk);
     }
 
-    const found = playlists.value.find((p) => p.listId === targetListId || p.id === playlist.id);
+    const now = Date.now();
+    const firstCover = validSongs.find((s) => Boolean(s.coverUrl))?.coverUrl || '';
+    const found = playlists.value.find(
+      (p) =>
+        p.listId === targetListId ||
+        p.id === playlist.id ||
+        (playlist.globalCollectionId && p.globalCollectionId === playlist.globalCollectionId),
+    );
+    const baseCount = found ? found.trackCount : playlist.trackCount || 0;
+    const nextCount = baseCount + validSongs.length;
+
     if (found) {
-      found.trackCount += validSongs.length;
+      found.trackCount = nextCount;
+      if (!found.coverUrl && firstCover) {
+        found.coverUrl = firstCover;
+      }
     }
-    const cacheKey = getPlaylistCacheKey(playlist);
+    // Keep any matching pendingCreated entry aligned too
+    for (const g of guards.created) {
+      if (g.playlist.listId === targetListId || g.playlist.id === playlist.id) {
+        g.playlist.trackCount = Math.max(g.playlist.trackCount, nextCount);
+        if (!g.playlist.coverUrl && firstCover) {
+          g.playlist.coverUrl = firstCover;
+        }
+      }
+    }
+
+    // 25s minimum-count & cover guard so delayed KuGou cloud cache NEVER rolls trackCount back to 0!
+    const guardKeys = collectPlaylistMatchKeys(found || playlist);
+    if (!guardKeys.includes(targetListId)) guardKeys.push(targetListId);
+    for (const key of guardKeys) {
+      const prev = guards.counts[key];
+      const prevMin = prev && prev.expiresAt > now ? prev.minCount ?? 0 : 0;
+      guards.counts[key] = {
+        minCount: Math.max(prevMin, nextCount),
+        fallbackCoverUrl: firstCover || found?.coverUrl || prev?.fallbackCoverUrl || '',
+        expiresAt: now + PENDING_GUARD_TTL_MS,
+      };
+    }
+
+    const cacheKey = getPlaylistCacheKey(found || playlist);
+    if (firstCover) {
+      recordPlaylistCoversFromSongs(cacheKey, validSongs);
+    }
     await prependSongsToPlaylistSnapshot(cacheKey, validSongs);
     if (playlist.isFavorite) {
       const nextFav = new Set(player.favoriteHashes);
@@ -203,12 +527,15 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       }
       player.favoriteHashes = nextFav;
     }
-    // Lightweight metadata refresh stamps the new cloud totalVer so next open stays 0-sync!
-    void fetchPlaylists(true).then((freshList) => {
-      const fresh = freshList.find((p) => p.listId === targetListId || p.id === playlist.id);
-      if (fresh?.totalVer) {
-        void stampPlaylistSnapshotVersion(cacheKey, fresh.totalVer, fresh.trackCount);
-      }
+
+    playlistMutationSeq.value += 1;
+    persistPlaylistsNow();
+
+    // Delayed cloud reconcile (1800ms) avoids KuGou's immediate stale CDN response
+    scheduleCloudReconcile(`tracks:${targetListId}`, {
+      cacheKey,
+      targetListId,
+      playlistId: playlist.id,
     });
     return validSongs.length;
   }
@@ -226,10 +553,32 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       await kugouApi.removeTracksFromPlaylist(targetListId, chunk);
     }
 
-    const found = playlists.value.find((p) => p.listId === targetListId || p.id === playlist.id);
+    const now = Date.now();
+    const found = playlists.value.find(
+      (p) =>
+        p.listId === targetListId ||
+        p.id === playlist.id ||
+        (playlist.globalCollectionId && p.globalCollectionId === playlist.globalCollectionId),
+    );
+    const nextCount = Math.max(0, (found?.trackCount ?? 0) - fileIds.length);
     if (found) {
-      found.trackCount = Math.max(0, found.trackCount - fileIds.length);
+      found.trackCount = nextCount;
     }
+
+    const guardKeys = collectPlaylistMatchKeys({
+      id: found?.id || playlist.id,
+      listId: found?.listId || playlist.listId,
+      globalCollectionId: found?.globalCollectionId || playlist.globalCollectionId || '',
+    });
+    if (!guardKeys.includes(targetListId)) guardKeys.push(targetListId);
+    for (const key of guardKeys) {
+      guards.counts[key] = {
+        maxCount: nextCount,
+        fallbackCoverUrl: found?.coverUrl || '',
+        expiresAt: now + PENDING_GUARD_TTL_MS,
+      };
+    }
+
     const cacheKey = getPlaylistCacheKey({
       id: playlist.id,
       listId: playlist.listId,
@@ -243,11 +592,14 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       }
       player.favoriteHashes = nextFav;
     }
-    void fetchPlaylists(true).then((freshList) => {
-      const fresh = freshList.find((p) => p.listId === targetListId || p.id === playlist.id);
-      if (fresh?.totalVer) {
-        void stampPlaylistSnapshotVersion(cacheKey, fresh.totalVer, fresh.trackCount);
-      }
+
+    playlistMutationSeq.value += 1;
+    persistPlaylistsNow();
+
+    scheduleCloudReconcile(`tracks:${targetListId}`, {
+      cacheKey,
+      targetListId,
+      playlistId: playlist.id,
     });
     return fileIds.length;
   }
@@ -255,6 +607,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   return {
     playlists,
     loading,
+    playlistMutationSeq,
     favoritePlaylist,
     createdPlaylists,
     collectedPlaylists,

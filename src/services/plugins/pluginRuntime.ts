@@ -17,6 +17,7 @@ import type {
   PluginAccountSummary,
   PluginLogEntry,
   PluginLogLevel,
+  PluginPlaylistSummary,
   PluginResolvedAudio,
   PluginRuntimeDiagnostics,
   PluginTrackSummary,
@@ -32,6 +33,11 @@ export interface PluginHostBridge {
   getCurrentTrack?: () => PluginTrackSummary | null;
   isPlaying?: () => boolean;
   pausePlayback?: () => Promise<void>;
+  playTracks?: (tracks: Song[], startIndex?: number) => Promise<void>;
+  listUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
+  createUserPlaylist?: (name: string, isPrivate?: boolean) => Promise<PluginPlaylistSummary | null>;
+  addTracksToUserPlaylist?: (listId: string, tracks: Song[]) => Promise<number>;
+  refreshUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
 }
 
 const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
@@ -44,6 +50,11 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   getCurrentTrack: () => null,
   isPlaying: () => false,
   pausePlayback: async () => {},
+  playTracks: async () => {},
+  listUserPlaylists: async () => [],
+  createUserPlaylist: async () => null,
+  addTracksToUserPlaylist: async () => 0,
+  refreshUserPlaylists: async () => [],
 };
 
 const ALLOWED_KUGOU_PLUGIN_ROUTES = new Set<string>([
@@ -348,6 +359,26 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'kugou.auth');
           await this.host.refreshAccount(userid);
         },
+        listUserPlaylists: async () => {
+          this.assertPermission(id, granted, 'kugou.playlist');
+          return this.host.listUserPlaylists ? this.host.listUserPlaylists() : [];
+        },
+        createPlaylist: async (name: string, isPrivate = false) => {
+          this.assertPermission(id, granted, 'kugou.playlist');
+          const cleanName = String(name || '').trim();
+          if (!cleanName) throw new Error('歌单名称不能为空');
+          return this.host.createUserPlaylist ? this.host.createUserPlaylist(cleanName, Boolean(isPrivate)) : null;
+        },
+        addTracksToPlaylist: async (listId: string, tracks: Song[]) => {
+          this.assertPermission(id, granted, 'kugou.playlist');
+          const cleanListId = String(listId || '').trim();
+          if (!cleanListId || !Array.isArray(tracks) || !tracks.length) return 0;
+          return this.host.addTracksToUserPlaylist ? this.host.addTracksToUserPlaylist(cleanListId, tracks) : 0;
+        },
+        refreshPlaylists: async () => {
+          this.assertPermission(id, granted, 'kugou.playlist');
+          return this.host.refreshUserPlaylists ? this.host.refreshUserPlaylists() : [];
+        },
       },
       ui: {
         toast: (msg: string, durationMs?: number) => {
@@ -376,6 +407,14 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'player.control');
           if (this.host.pausePlayback) {
             await this.host.pausePlayback();
+          }
+        },
+        playTracks: async (tracks: Song[], startIndex = 0) => {
+          this.assertPermission(id, granted, 'player.control');
+          if (!Array.isArray(tracks) || !tracks.length) return;
+          if (this.host.playTracks) {
+            const safeIdx = Math.max(0, Math.min(tracks.length - 1, Math.floor(startIndex) || 0));
+            await this.host.playTracks(tracks, safeIdx);
           }
         },
         onTrackChange: (handler: (track: PluginTrackSummary | null) => void) => {

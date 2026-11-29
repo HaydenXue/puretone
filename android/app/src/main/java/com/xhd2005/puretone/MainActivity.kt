@@ -10,6 +10,7 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import com.getcapacitor.BridgeActivity
+import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoPlayerPlugin
@@ -52,6 +53,7 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         requestHighRefreshRate()
+        DesktopLyricsOverlayManager.setAppInForeground(applicationContext, true)
     }
 
     /**
@@ -86,6 +88,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onPause() {
         super.onPause()
+        DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
         // Keep lightweight WebView JS timers alive while music is actively playing in background
         // (e.g. screen-off pocket playback during cycling) so upcoming tracks keep pre-resolving.
         if (EchoPlaybackService.isActivelyPlaying()) {

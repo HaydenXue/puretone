@@ -283,10 +283,38 @@ onUnmounted(() => {
               />
             </label>
 
-            <!-- Text Input + Submit -->
+            <!-- Text Input + Submit (Single-Line or Multiline Textarea) -->
             <div v-else-if="blk.type === 'text-input'" class="space-y-2">
               <div class="text-[13px] font-semibold text-[var(--text-primary)]">{{ blk.label }}</div>
-              <div class="flex items-center gap-2">
+              <template v-if="blk.multiline">
+                <textarea
+                  v-model="inputDrafts[blk.id]"
+                  :rows="blk.rows || 4"
+                  :placeholder="blk.placeholder || ''"
+                  data-plugin-multiline-input
+                  class="w-full rounded-2xl bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] border-0 outline-none resize-none leading-relaxed"
+                />
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    v-if="blk.clearable && inputDrafts[blk.id]"
+                    type="button"
+                    class="h-9 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                    :disabled="Boolean(actingKey)"
+                    @click="inputDrafts[blk.id] = ''"
+                  >
+                    清空
+                  </button>
+                  <button
+                    type="button"
+                    class="h-9 px-4.5 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 shrink-0 am-tap"
+                    :disabled="Boolean(actingKey)"
+                    @click="submitTextInput(blk.id, blk.action)"
+                  >
+                    {{ blk.submitLabel || '提交' }}
+                  </button>
+                </div>
+              </template>
+              <div v-else class="flex items-center gap-2">
                 <input
                   v-model="inputDrafts[blk.id]"
                   type="text"
@@ -437,7 +465,35 @@ onUnmounted(() => {
                 <template v-for="(sub, ci) in blk.blocks" :key="`${blk.id}-${ci}`">
                   <div v-if="sub.type === 'text-input'" class="space-y-2">
                     <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">{{ sub.label }}</div>
-                    <div class="flex items-center gap-2">
+                    <template v-if="sub.multiline">
+                      <textarea
+                        v-model="inputDrafts[sub.id]"
+                        :rows="sub.rows || 4"
+                        :placeholder="sub.placeholder || ''"
+                        data-plugin-multiline-input
+                        class="w-full rounded-2xl bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] border-0 outline-none resize-none leading-relaxed"
+                      />
+                      <div class="flex items-center justify-end gap-2">
+                        <button
+                          v-if="sub.clearable && inputDrafts[sub.id]"
+                          type="button"
+                          class="h-8.5 px-3 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+                          :disabled="Boolean(actingKey)"
+                          @click="inputDrafts[sub.id] = ''"
+                        >
+                          清空
+                        </button>
+                        <button
+                          type="button"
+                          class="h-8.5 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                          :disabled="Boolean(actingKey)"
+                          @click="submitTextInput(sub.id, sub.action)"
+                        >
+                          {{ sub.submitLabel || '提交' }}
+                        </button>
+                      </div>
+                    </template>
+                    <div v-else class="flex items-center gap-2">
                       <input
                         v-model="inputDrafts[sub.id]"
                         type="text"

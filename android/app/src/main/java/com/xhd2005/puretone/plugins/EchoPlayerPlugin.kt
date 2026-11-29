@@ -287,7 +287,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     fun setLockScreenLyrics(call: PluginCall) {
         val current = call.getString("current") ?: ""
         val next = call.getString("next") ?: ""
-        EchoPlaybackService.activeService?.setLockScreenLyrics(current, next)
+        val translation = call.getString("translation") ?: ""
+        EchoPlaybackService.activeService?.setLockScreenLyrics(current, next, translation)
         call.resolve()
     }
 

@@ -1,6 +1,6 @@
 # 弥音 · MELUNE 扩展插件协议与开发规范（`melune-ext/v1`）
 
-> 适用版本：**弥音 · MELUNE `v2.5.0+`**（推荐 `v2.5.2+`）
+> 适用版本：**弥音 · MELUNE `v2.5.0+`**（推荐 `v2.6.0+`）
 > 官方社区示例源：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)
 
 `melune-ext/v1` 是专为 **弥音 · MELUNE** 原创设计的轻量级、零原始 HTML 注入、强制完整性校验的移动端沙箱扩展规范。它确保播放器主程序核心保持 100% 纯净合规，同时让社区开发者能够安全扩展音频解析、歌词处理与交互工具面板。
@@ -48,15 +48,15 @@ my-melune-plugins/
 | `author` | `string` | 是 | 作者署名与开源致谢 |
 | `license` | `string` | 否 | 开源协议（推荐 `"MIT"` / `"GPL-3.0"`） |
 | `category` | `"account" \| "audio" \| "lyrics" \| "utility"` | 否 | 商店分类筛选标签，默认 `"utility"` |
-| `icon` | `string` | 否 | 统一图标键名：`calendar-check` / `users-group` / `wave-sine` / `music` / `sparkles` / `moon` / `wand` / `tool` / `puzzle` |
+| `icon` | `string` | 否 | 统一图标键名：`calendar-check` / `users-group` / `playlist-add` / `wave-sine` / `music` / `sparkles` / `moon` / `wand` / `tool` / `puzzle` |
 | `description` | `string` | 是 | 简洁功能描述（1–2 句） |
 | `entry` | `string` | 否 | 入口文件名，默认 `"index.js"` |
 | `downloadUrl` | `string` | 是（索引中） | 插件入口代码 HTTPS 下载地址 |
 | `sha256` | `string` | 是 | 入口代码 UTF-8 字节的 64 位小写十六进制 SHA-256 摘要 |
-| `minAppVersion` | `string` | 否 | 最低宿主版本，如 `"2.5.0"` / `"2.5.2"` |
+| `minAppVersion` | `string` | 否 | 最低宿主版本，如 `"2.5.0"` / `"2.5.2"` / `"2.6.0"` |
 | `homepage` | `string` | 否 | 源码或文档主页 HTTPS 链接 |
 | `permissions` | `MelunePermission[]` | 是 | 声明所需的最小基础权限集合，禁止申请未使用的权限 |
-| `hostPermissions` | `MelunePermission[]` | 否 | `v2.5.2+` 新增高版本宿主权限（如 `["player.control"]`），旧版宿主会安全忽略该字段而不会拒载整份源索引，`v2.5.2+` 自动并入权限审计与运行校验 |
+| `hostPermissions` | `MelunePermission[]` | 否 | 高版本宿主权限（如 `["player.control"]` / `["kugou.playlist"]`），旧版宿主会安全忽略该字段而不会拒载整份源索引，新版宿主自动并入权限审计与运行校验 |
 
 ### 2.2 `melune-registry.json` 字段定义
 
@@ -77,7 +77,7 @@ my-melune-plugins/
 
 ## 3. 细粒度权限与 KuGou 路由白名单
 
-### 3.1 9 项沙箱权限
+### 3.1 10 项沙箱权限
 
 | 权限名 | 开放能力 |
 | :--- | :--- |
@@ -85,11 +85,12 @@ my-melune-plugins/
 | `network` | 调用 `ctx.http.*` 发起标准 `http://` / `https://` 请求 |
 | `kugou.api` | 调用白名单内 `ctx.kugou.callRoute` / `searchSongs` / `getSongUrl` |
 | `kugou.auth` | 读取账号脱敏摘要（不含 Token），并允许在 `callRoute` 指定 `options.userid` 由宿主代签 |
+| `kugou.playlist` | `v2.6.0+` 通过宿主代理读写云端歌单：`listUserPlaylists()`、`createPlaylist(name, isPrivate)`、`addTracksToPlaylist(listId, tracks)`（自动 30 首分批 + 0ms 乐观同步守卫）、`refreshPlaylists()` |
 | `audio.resolver` | 注册 `ctx.registerAudioResolver(...)` 提供备用音源搜索、解析与单曲锁定 |
 | `lyric.filter` | 注册 `ctx.registerLyricFilter(...)` 对歌词行进行过滤或排版增强 |
 | `ui.panel` | 注册 `ctx.registerPanel(...)` 提供声明式控制面板与实时状态徽章 `getBadge()` |
 | `lifecycle.launch` | 注册 `ctx.onAppLaunch(...)` 与 `ctx.onAuthLogin(...)` 生命周期钩子 |
-| `player.control` | `v2.5.2+` 读取当前播放摘要、监听切歌事件 `ctx.player.onTrackChange(...)` 并在定时器到期时调用 `ctx.player.pause()` |
+| `player.control` | `v2.5.2+` 读取当前播放摘要、监听切歌事件 `ctx.player.onTrackChange(...)`、调用 `ctx.player.pause()`；`v2.6.0+` 新增 `ctx.player.playTracks(tracks, startIndex)` 将匹配曲目直接送入原生播放队列 |
 
 ### 3.2 `ctx.kugou.callRoute` 允许路由白名单与错误行为
 
@@ -124,9 +125,10 @@ module.exports = defineMelunePlugin({
     // await ctx.http.postJson(url, body, headers, timeoutMs)
     // await ctx.http.request(opts)
 
-    // 4. KuGou 代理接口（需 kugou.api / kugou.auth）
+    // 4. KuGou 代理接口（需 kugou.api / kugou.auth / kugou.playlist）
     // ctx.kugou.getActiveAccount() / listAccounts() / refreshAccount(userid)
     // await ctx.kugou.callRoute('/team/period/info', {}, { userid })
+    // await ctx.kugou.listUserPlaylists() / createPlaylist(name, false) / addTracksToPlaylist(listId, songs)
 
     // 5. UI 反馈与诊断日志（无需额外权限）
     ctx.ui.toast('操作完成');
@@ -135,10 +137,11 @@ module.exports = defineMelunePlugin({
     ctx.ui.refreshPanel();
     ctx.log('info', '初始化完成'); // 'info' | 'warn' | 'error'，展示在诊断抽屉最近 20 条日志
 
-    // 6. 播控桥接（v2.5.2+，需 player.control）
+    // 6. 播控桥接（v2.5.2+ / v2.6.0+，需 player.control）
     // ctx.player.getCurrentTrack() / ctx.player.isPlaying()
     // await ctx.player.pause()
-    // const off = ctx.player.onTrackChange((track) => {})
+    // await ctx.player.playTracks(songs, 0)
+    // ctx.player.onTrackChange((track) => {})
 
     // 7. 能力挂载（按权限启用）
     // ctx.registerPanel({ render, onAction, getBadge })
@@ -167,7 +170,7 @@ module.exports = defineMelunePlugin({
 | `copy-code` | `label, code, hint?` | 带「复制」药丸按钮的邀请码卡片 |
 | `button-row` | `buttons: [{ id, label, action, payload?, variant?: 'primary'\|'secondary'\|'danger', disabled?, loading? }]` | 1–3 列原生药丸操作按钮 |
 | `toggle` | `id, label, sub?, value: boolean, action` | 原生全局 `.ios-switch` 开关行（`onAction` 收到 `{ id, value }`） |
-| `text-input` | `id, label, placeholder?, value, submitLabel?, action, hint?` | 胶囊输入框 + 提交按钮（`onAction` 收到 `{ id, value }`） |
+| `text-input` | `id, label, placeholder?, value, submitLabel?, action, hint?, clearable?, multiline?, rows?` | 单行胶囊输入框或 `v2.6.0+` 多行圆角文本框 + 提交按钮（`onAction` 收到 `{ id, value }`） |
 | `steps` | `items: [{ label, status: 'idle'\|'running'\|'success'\|'already'\|'failed'\|'skipped', detail? }]` | 分步执行清单 |
 | `calendar` | `title, cells: [{ empty?, key, day?, isToday?, isClaimed?, isFailed?, isFuture? }]` | 月度打卡日历网格 |
 | `badge-list` | `title?, items: [{ label, active?, action?, payload? }]` | 可交互胶囊预设/标签组 |

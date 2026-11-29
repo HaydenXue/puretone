@@ -33,6 +33,7 @@ export type MelunePermission =
   | 'network'
   | 'kugou.api'
   | 'kugou.auth'
+  | 'kugou.playlist'
   | 'audio.resolver'
   | 'lyric.filter'
   | 'ui.panel'
@@ -44,6 +45,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'network',
   'kugou.api',
   'kugou.auth',
+  'kugou.playlist',
   'audio.resolver',
   'lyric.filter',
   'ui.panel',
@@ -205,6 +207,8 @@ export type MelunePanelBlock =
       action: string;
       hint?: string;
       clearable?: boolean;
+      multiline?: boolean;
+      rows?: number;
     }
   | {
       type: 'steps';
@@ -267,6 +271,17 @@ export interface MelunePanelProvider {
   onAction: (action: string, payload?: Record<string, unknown>) => Promise<void> | void;
 }
 
+export interface PluginPlaylistSummary {
+  id: string;
+  listId?: string;
+  globalCollectionId: string;
+  name: string;
+  trackCount: number;
+  isFavorite?: boolean;
+  isOwner?: boolean;
+  isPrivate?: boolean;
+}
+
 export interface PluginTrackSummary {
   id: string;
   hash: string;
@@ -315,6 +330,10 @@ export interface MelunePluginContext {
     getActiveAccount: () => PluginAccountSummary | null;
     listAccounts: () => PluginAccountSummary[];
     refreshAccount: (userid?: string) => Promise<void>;
+    listUserPlaylists: () => Promise<PluginPlaylistSummary[]>;
+    createPlaylist: (name: string, isPrivate?: boolean) => Promise<PluginPlaylistSummary | null>;
+    addTracksToPlaylist: (listId: string, tracks: Song[]) => Promise<number>;
+    refreshPlaylists: () => Promise<PluginPlaylistSummary[]>;
   };
   readonly ui: {
     toast: (msg: string, durationMs?: number) => void;
@@ -326,6 +345,7 @@ export interface MelunePluginContext {
     getCurrentTrack: () => PluginTrackSummary | null;
     isPlaying: () => boolean;
     pause: () => Promise<void>;
+    playTracks: (tracks: Song[], startIndex?: number) => Promise<void>;
     onTrackChange: (handler: (track: PluginTrackSummary | null) => void) => void;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;

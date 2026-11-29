@@ -6,6 +6,7 @@ import iconDisc from '@iconify/icons-tabler/disc';
 import iconPhoto from '@iconify/icons-tabler/photo';
 import iconCarouselHorizontal from '@iconify/icons-tabler/carousel-horizontal';
 import iconLayoutColumns from '@iconify/icons-tabler/layout-columns';
+import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconArrowsMinimize from '@iconify/icons-tabler/arrows-minimize';
 import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
@@ -33,6 +34,7 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import KrcLyricsView from './KrcLyricsView.vue';
 import CoverFlowStage from './CoverFlowStage.vue';
+import FoliaMosaicStage from './FoliaMosaicStage.vue';
 
 const props = defineProps<{
   active: boolean;
@@ -46,13 +48,22 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-type LandscapeMode = 'studio' | 'coverflow';
-const mode = ref<LandscapeMode>('studio');
+type LandscapeMode = 'studio' | 'mosaic' | 'coverflow';
+const mode = ref<LandscapeMode>(settings.landscapeDefaultMode || 'studio');
 const artStyle = ref<'cover' | 'vinyl'>('cover');
 const rightPane = ref<'lyrics' | 'queue'>('lyrics');
 const showOffsetBar = ref(false);
 const hudVisible = ref(true);
 const heartBurst = ref(false);
+
+watch(
+  () => settings.landscapeDefaultMode,
+  (pref) => {
+    if (pref && pref !== mode.value) {
+      mode.value = pref;
+    }
+  },
+);
 
 let hudHideTimer: ReturnType<typeof setTimeout> | null = null;
 let heartBurstTimer: ReturnType<typeof setTimeout> | null = null;
@@ -68,7 +79,7 @@ function scheduleHudAutoHide() {
   clearHudTimer();
   if (
     !props.active ||
-    mode.value === 'coverflow' ||
+    mode.value !== 'studio' ||
     !player.isPlaying ||
     scrubbing.value ||
     showOffsetBar.value ||
@@ -79,7 +90,7 @@ function scheduleHudAutoHide() {
   hudHideTimer = setTimeout(() => {
     if (
       props.active &&
-      mode.value !== 'coverflow' &&
+      mode.value === 'studio' &&
       player.isPlaying &&
       !scrubbing.value &&
       rightPane.value !== 'queue'
@@ -96,7 +107,7 @@ function revealHud(autoHide = true) {
 }
 
 function toggleHud() {
-  if (mode.value === 'coverflow') return;
+  if (mode.value !== 'studio') return;
   if (hudVisible.value) {
     clearHudTimer();
     hudVisible.value = false;
@@ -105,11 +116,23 @@ function toggleHud() {
   }
 }
 
+const nextModeMeta = computed(() => {
+  if (mode.value === 'studio') {
+    return { next: 'mosaic' as LandscapeMode, icon: iconLayoutGrid, label: t('np.landscapeMosaic') };
+  }
+  if (mode.value === 'mosaic') {
+    return { next: 'coverflow' as LandscapeMode, icon: iconCarouselHorizontal, label: t('np.landscapeCoverFlow') };
+  }
+  return { next: 'studio' as LandscapeMode, icon: iconLayoutColumns, label: t('np.landscapeStudio') };
+});
+
 function toggleMode() {
   echoSystem.haptic('selection');
-  mode.value = mode.value === 'studio' ? 'coverflow' : 'studio';
+  const next = nextModeMeta.value.next;
+  mode.value = next;
+  settings.landscapeDefaultMode = next;
   showOffsetBar.value = false;
-  revealHud(mode.value === 'studio');
+  revealHud(next === 'studio');
 }
 
 function toggleArtStyle() {
@@ -435,10 +458,11 @@ onUnmounted(() => {
 
 <template>
   <div v-if="player.currentSong" class="ls-root" data-landscape-studio @click="revealHud(true)">
-    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left) -->
+    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left, hidden in full-bleed Folia Mosaic) -->
     <div
+      v-if="mode !== 'mosaic'"
       class="ls-clock-badge tabular-nums"
-      :class="{ 'is-quiet': !hudVisible && mode !== 'coverflow' }"
+      :class="{ 'is-quiet': !hudVisible && mode === 'studio' }"
       data-landscape-clock
     >
       {{ clockText }}
@@ -447,7 +471,7 @@ onUnmounted(() => {
     <!-- Minimal Auto-Hiding Corner Capsule HUD (ZERO center top-bar occlusion!) -->
     <div
       class="ls-corner-hud"
-      :class="{ 'is-hidden': !hudVisible && mode !== 'coverflow' }"
+      :class="{ 'is-hidden': !hudVisible && mode === 'studio' }"
       @click.stop
     >
       <template v-if="mode === 'studio'">
@@ -489,8 +513,8 @@ onUnmounted(() => {
         data-landscape-mode-switch
         @click="toggleMode"
       >
-        <Icon :icon="mode === 'studio' ? iconCarouselHorizontal : iconLayoutColumns" class="w-3.5 h-3.5 shrink-0" />
-        <span>{{ mode === 'studio' ? t('np.landscapeCoverFlow') : t('np.landscapeStudio') }}</span>
+        <Icon :icon="nextModeMeta.icon" class="w-3.5 h-3.5 shrink-0" />
+        <span>{{ nextModeMeta.label }}</span>
       </button>
 
       <button
@@ -761,7 +785,15 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- ==================== MODE 2: 3D COVER FLOW RECORD WALL ==================== -->
+      <!-- ==================== MODE 2: FOLIA COVER MOSAIC GALLERY ==================== -->
+      <div v-else-if="mode === 'mosaic'" key="ls-mosaic" class="w-full h-full" data-landscape-mosaic @click.stop>
+        <FoliaMosaicStage
+          :active="active && mode === 'mosaic'"
+          :displayed-cover-url="displayedCoverUrl"
+        />
+      </div>
+
+      <!-- ==================== MODE 3: 3D COVER FLOW RECORD WALL ==================== -->
       <div v-else key="ls-coverflow" class="w-full h-full" data-landscape-coverflow @click.stop>
         <CoverFlowStage :active="active && mode === 'coverflow'" />
       </div>

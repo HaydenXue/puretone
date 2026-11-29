@@ -112,7 +112,8 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Generate China-Friendly Update Manifest (latest.json)
+      - name: Generate China-Friendly Update Manifest (latest.json / beta.json)
+        id: gen_manifest
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           export TAG="${{ github.ref_name }}"
@@ -122,47 +123,81 @@ jobs:
           export APK_SIZE=$(stat -c%s "$APK_PATH")
           export APK_SHA=$(sha256sum "$APK_PATH" | awk '{print $1}')
           export PUB_DATE=$(date -u +%Y-%m-%d)
+          if [[ "$TAG" == *-* ]]; then
+            export IS_PRERELEASE="true"
+            export CHANNEL="beta"
+          else
+            export IS_PRERELEASE="false"
+            export CHANNEL="stable"
+          fi
+          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           mkdir -p dist-updates
           node -e '
             const fs = require("fs");
+            const isPre = process.env.IS_PRERELEASE === "true";
             const payload = {
               version: process.env.VER,
               tag: process.env.TAG,
-              title: `弥音 · MELUNE ${process.env.TAG}`,
+              channel: process.env.CHANNEL,
+              prerelease: isPre,
+              title: isPre ? `弥音 · MELUNE ${process.env.TAG} (Beta)` : `弥音 · MELUNE ${process.env.TAG}`,
               publishedAt: process.env.PUB_DATE,
-              releaseNotes: `弥音 · MELUNE ${process.env.TAG} 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。`,
+              releaseNotes: isPre
+                ? `弥音 · MELUNE ${process.env.TAG} Beta 尝鲜版发布（支持大陆多路加速下载与 SHA-256 完整性校验），欢迎抢先体验并反馈建议。`
+                : `弥音 · MELUNE ${process.env.TAG} 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。`,
               htmlUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/tag/${process.env.TAG}`,
               apkFileName: process.env.APK_NAME,
               apkSizeBytes: Number(process.env.APK_SIZE),
               apkSha256: process.env.APK_SHA,
               githubDownloadUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/${process.env.APK_NAME}`
             };
-            fs.writeFileSync("dist-updates/latest.json", JSON.stringify(payload, null, 2) + "\n");
+            const json = JSON.stringify(payload, null, 2) + "\n";
+            fs.writeFileSync("dist-updates/beta.json", json);
+            if (!isPre) {
+              fs.writeFileSync("dist-updates/latest.json", json);
+            }
           '
-          echo "=== Generated latest.json ==="
-          cat dist-updates/latest.json
+          echo "=== Generated update manifest (channel=${CHANNEL}, prerelease=${IS_PRERELEASE}) ==="
+          cat dist-updates/beta.json
 
-      - name: Create GitHub Release on Tag (Permanent Signed Release APK + latest.json)
+      - name: Create GitHub Release on Tag (Permanent Signed Release APK + Manifest)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: ${{ steps.gen_manifest.outputs.prerelease == 'true' }}
           files: |
             android/app/build/outputs/apk/release/MELUNE-*-release.apk
-            dist-updates/latest.json
+            dist-updates/*.json
 
       - name: Publish updates branch & Purge jsDelivr CDN
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG="${{ github.ref_name }}"
+          CHANNEL="${{ steps.gen_manifest.outputs.channel }}"
           TMP_DIR=$(mktemp -d)
-          cp dist-updates/latest.json "$TMP_DIR/latest.json"
+          REMOTE_URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          if git clone --depth 1 --branch updates "$REMOTE_URL" "$TMP_DIR" 2>/dev/null; then
+            echo "Cloned existing updates branch cleanly."
+          else
+            mkdir -p "$TMP_DIR"
+            git -C "$TMP_DIR" init -b updates
+            git -C "$TMP_DIR" remote add origin "$REMOTE_URL"
+          fi
+          cp dist-updates/beta.json "$TMP_DIR/beta.json"
+          if [ -f dist-updates/latest.json ]; then
+            cp dist-updates/latest.json "$TMP_DIR/latest.json"
+          fi
           cd "$TMP_DIR"
-          git init -b updates
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add latest.json
-          git commit -m "chore(updates): publish manifest for ${TAG}"
-          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git push --force origin updates:updates
-          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/latest.json" || true
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(updates): publish ${CHANNEL} manifest for ${TAG}"
+          fi
+          git push origin HEAD:updates
+          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/beta.json" || true
+          if [ -f latest.json ]; then
+            curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/latest.json" || true
+          fi

@@ -68,6 +68,7 @@ import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.R
 import com.xhd2005.puretone.lockscreen.MeluneLockScreenActivity
+import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.widget.PureToneWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,7 @@ data class LockScreenStateSnapshot(
     val accentColor: Int,
     val lyricCurrent: String,
     val lyricNext: String,
+    val lyricTranslation: String = "",
 )
 
 interface LockScreenStateListener {
@@ -362,6 +364,7 @@ class EchoPlaybackService : MediaSessionService() {
     private var lastLiveLyricUpdatedAt: Long = 0L
     private var lockScreenLyricCurrent: String = ""
     private var lockScreenLyricNext: String = ""
+    private var lockScreenLyricTranslation: String = ""
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
@@ -896,6 +899,7 @@ class EchoPlaybackService : MediaSessionService() {
         )
 
         mainHandler.postDelayed(timeTicker, 250L)
+        DesktopLyricsOverlayManager.attach(applicationContext)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -923,6 +927,7 @@ class EchoPlaybackService : MediaSessionService() {
         } catch (_: Exception) {
         }
         serviceScope.cancel()
+        DesktopLyricsOverlayManager.detach()
         if (activeService === this) activeService = null
         mediaSession?.release()
         mediaSession = null
@@ -1099,6 +1104,7 @@ class EchoPlaybackService : MediaSessionService() {
         currentLiveLyric = ""
         lockScreenLyricCurrent = ""
         lockScreenLyricNext = ""
+        lockScreenLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
         currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
 
@@ -1394,12 +1400,14 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
-    fun setLockScreenLyrics(current: String, next: String) = mainHandler.post {
+    fun setLockScreenLyrics(current: String, next: String, translation: String = "") = mainHandler.post {
         val c = current.trim()
         val n = next.trim()
-        if (c == lockScreenLyricCurrent && n == lockScreenLyricNext) return@post
+        val tr = translation.trim()
+        if (c == lockScreenLyricCurrent && n == lockScreenLyricNext && tr == lockScreenLyricTranslation) return@post
         lockScreenLyricCurrent = c
         lockScreenLyricNext = n
+        lockScreenLyricTranslation = tr
         notifyLockScreenListeners()
     }
 
@@ -1543,6 +1551,7 @@ class EchoPlaybackService : MediaSessionService() {
         currentLiveLyric = ""
         lockScreenLyricCurrent = ""
         lockScreenLyricNext = ""
+        lockScreenLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
         currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
 
@@ -1615,6 +1624,7 @@ class EchoPlaybackService : MediaSessionService() {
             accentColor = currentAccentColor,
             lyricCurrent = lockScreenLyricCurrent,
             lyricNext = lockScreenLyricNext,
+            lyricTranslation = lockScreenLyricTranslation,
         )
     }
 

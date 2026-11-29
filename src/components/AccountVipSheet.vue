@@ -23,6 +23,9 @@ import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconVolume from '@iconify/icons-tabler/volume';
 import iconInfoCircle from '@iconify/icons-tabler/info-circle';
 import iconFolder from '@iconify/icons-tabler/folder';
+import iconAppWindow from '@iconify/icons-tabler/app-window';
+import iconEye from '@iconify/icons-tabler/eye';
+import iconLockOpen from '@iconify/icons-tabler/lock-open';
 import type { AudioQuality } from '@/types/music';
 import type { EqPresetId } from '@/native/echoPlayer';
 import { useAccountsStore } from '@/stores/accounts';
@@ -32,9 +35,11 @@ import {
   type AppearanceMode,
   type AppLocale,
   type AudioCacheLimitMb,
+  type DesktopLyricsColorPreset,
   type LyricFontSize,
   type LyricRenderMode,
   type TrackTransitionFadeMs,
+  type UpdateChannel,
   type UpdateMirrorMode,
 } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
@@ -299,8 +304,43 @@ const mirrorOptions = computed<Array<{ id: UpdateMirrorMode; label: string }>>((
   { id: 'direct', label: t('update.channelDirect') },
 ]);
 
+const releaseChannelOptions = computed<Array<{ id: UpdateChannel; label: string }>>(() => [
+  { id: 'stable', label: t('update.releaseStable') },
+  { id: 'beta', label: t('update.releaseBeta') },
+]);
+
+const desktopLyricsColorOptions = computed<Array<{ id: DesktopLyricsColorPreset; label: string }>>(() => [
+  { id: 'dynamic', label: t('settings.desktopLyricsColorDynamic') },
+  { id: 'white', label: t('settings.desktopLyricsColorWhite') },
+  { id: 'gold', label: t('settings.desktopLyricsColorGold') },
+  { id: 'cyan', label: t('settings.desktopLyricsColorCyan') },
+]);
+
 const showUpdateRoutePanel = ref(false);
 const showPhilosophy = ref(false);
+
+async function handlePreviewDesktopLyrics() {
+  echoSystem.haptic('light');
+  const granted = await echoSystem.checkLockScreenOverlayPermission();
+  lockScreenPermGranted.value = granted;
+  if (!granted) {
+    ui.showToast(t('settings.desktopLyricsNeedPerm'), 3200);
+    await echoSystem.openLockScreenPermissionSettings();
+    return;
+  }
+  const ok = await echoSystem.previewDesktopLyrics(5000);
+  if (ok) {
+    ui.showToast(t('settings.desktopLyricsPreviewToast'));
+  } else {
+    ui.showToast(t('settings.desktopLyricsPreviewNativeOnly'));
+  }
+}
+
+async function handleUnlockDesktopLyrics() {
+  echoSystem.haptic('light');
+  await echoSystem.unlockDesktopLyrics();
+  ui.showToast(t('settings.desktopLyricsUnlocked'));
+}
 
 async function handleMediaControlAction() {
   echoSystem.haptic('light');
@@ -407,6 +447,7 @@ async function handleCheckUpdate() {
       currentVersion: appVersion.value,
       mirrorMode: settings.updateMirrorMode,
       customMirror: settings.customUpdateMirror,
+      channel: settings.updateChannel,
     });
     if (res && res.hasUpdate) {
       ui.availableUpdateVersion = res.latestVersion;
@@ -898,7 +939,79 @@ async function openAuthorProfile() {
                     </p>
                   </div>
 
-                  <!-- 1.5 Native Full-Screen Editorial Lock Screen (Opt-In + One-Tap Preview + OEM Guide) -->
+                  <!-- 1.4 Native Flagship Desktop Floating Lyrics (Collapsed to 1 Row when OFF, Expands when ON) -->
+                  <div class="px-4 py-3.5 space-y-3" data-desktop-lyrics-card>
+                    <label class="flex items-center justify-between gap-3 cursor-pointer">
+                      <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                        <Icon :icon="iconAppWindow" class="w-4 h-4 am-accent-text shrink-0 mt-0.5" />
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-1.5 text-[14.5px] font-medium text-[var(--text-primary)]">
+                            <span class="truncate">{{ t('settings.desktopLyrics') }}</span>
+                            <span
+                              v-if="settings.desktopLyricsEnabled"
+                              class="w-2 h-2 rounded-full shrink-0"
+                              :class="lockScreenPermGranted ? 'bg-[#34c759]' : 'bg-[#ff9500]'"
+                            />
+                          </div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed mt-0.5">
+                            {{ t('settings.desktopLyricsSub') }}
+                          </div>
+                        </div>
+                      </div>
+                      <input v-model="settings.desktopLyricsEnabled" type="checkbox" class="ios-switch shrink-0" />
+                    </label>
+
+                    <div v-if="settings.desktopLyricsEnabled" class="space-y-3 pt-1" data-desktop-lyrics-controls>
+                      <div class="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                          @click="handlePreviewDesktopLyrics"
+                        >
+                          <Icon :icon="iconEye" class="w-3.5 h-3.5 shrink-0" />
+                          <span class="truncate">{{ t('settings.btnPreviewDesktopLyrics') }}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                          @click="lockScreenPermGranted ? handleUnlockDesktopLyrics() : handleOpenLockScreenPerm()"
+                        >
+                          <Icon :icon="iconLockOpen" class="w-3.5 h-3.5 shrink-0" />
+                          <span class="truncate">
+                            {{ lockScreenPermGranted ? t('settings.btnUnlockDesktopLyrics') : t('settings.btnOverlayPerm') }}
+                          </span>
+                        </button>
+                      </div>
+
+                      <label class="flex items-center justify-between gap-3 cursor-pointer">
+                        <div class="min-w-0">
+                          <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">
+                            {{ t('settings.desktopLyricsDualLine') }}
+                          </div>
+                          <div class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                            {{ t('settings.desktopLyricsDualLineSub') }}
+                          </div>
+                        </div>
+                        <input v-model="settings.desktopLyricsDualLine" type="checkbox" class="ios-switch shrink-0" />
+                      </label>
+
+                      <div class="space-y-1.5">
+                        <div class="text-[12px] font-medium text-[var(--text-secondary)]">
+                          {{ t('settings.desktopLyricsSize') }}
+                        </div>
+                        <SegmentedControl v-model="settings.desktopLyricsFontSize" :options="lyricSizeOptions" />
+                      </div>
+
+                      <div class="space-y-1.5">
+                        <div class="text-[12px] font-medium text-[var(--text-secondary)]">
+                          {{ t('settings.desktopLyricsColor') }}
+                        </div>
+                        <SegmentedControl v-model="settings.desktopLyricsColor" :options="desktopLyricsColorOptions" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 1.5 Native Full-Screen Editorial Lock Screen (Collapsed to 1 Row when OFF, Expands when ON) -->
                   <div class="px-4 py-3.5 space-y-2.5" data-custom-lockscreen-card>
                     <label class="flex items-center justify-between gap-3 cursor-pointer">
                       <div class="flex items-start gap-2.5 min-w-0 flex-1">
@@ -917,45 +1030,48 @@ async function openAuthorProfile() {
                           </div>
                         </div>
                       </div>
-                      <input v-model="settings.customLockScreen" type="checkbox" class="ios-switch" />
+                      <input v-model="settings.customLockScreen" type="checkbox" class="ios-switch shrink-0" />
                     </label>
-                    <div class="grid grid-cols-2 gap-2">
+
+                    <div v-if="settings.customLockScreen" class="space-y-2.5 pt-1" data-custom-lockscreen-controls>
+                      <div class="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 am-tap truncate"
+                          @click="handlePreviewLockScreen"
+                        >
+                          {{ t('settings.btnPreviewLockScreen') }}
+                        </button>
+                        <button
+                          type="button"
+                          class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 am-tap truncate"
+                          @click="handleOpenLockScreenPerm"
+                        >
+                          {{ t('settings.btnLockScreenPerm') }}
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 am-tap truncate"
-                        @click="handlePreviewLockScreen"
+                        class="w-full flex items-center justify-between gap-2 pt-0.5 bg-transparent border-0 text-[11px] font-medium text-[var(--text-tertiary)] text-left"
+                        @click="echoSystem.haptic('selection'); showLockScreenPermHint = !showLockScreenPermHint"
                       >
-                        {{ t('settings.btnPreviewLockScreen') }}
+                        <span class="inline-flex items-center gap-1 min-w-0 truncate">
+                          <Icon :icon="iconInfoCircle" class="w-3.5 h-3.5 shrink-0 opacity-75" />
+                          <span class="truncate">{{ t('settings.lockScreenPermToggle') }}</span>
+                        </span>
+                        <Icon
+                          :icon="iconChevronDown"
+                          class="w-3.5 h-3.5 shrink-0 transition-transform opacity-70"
+                          :class="{ 'rotate-180': showLockScreenPermHint }"
+                        />
                       </button>
-                      <button
-                        type="button"
-                        class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 am-tap truncate"
-                        @click="handleOpenLockScreenPerm"
+                      <p
+                        v-if="showLockScreenPermHint"
+                        class="m-0 px-3 py-2 rounded-xl bg-[var(--bg-subtle)]/55 text-[11px] leading-relaxed text-[var(--text-secondary)]"
                       >
-                        {{ t('settings.btnLockScreenPerm') }}
-                      </button>
+                        {{ t('settings.lockScreenPermHint') }}
+                      </p>
                     </div>
-                    <button
-                      type="button"
-                      class="w-full flex items-center justify-between gap-2 pt-0.5 bg-transparent border-0 text-[11px] font-medium text-[var(--text-tertiary)] text-left"
-                      @click="echoSystem.haptic('selection'); showLockScreenPermHint = !showLockScreenPermHint"
-                    >
-                      <span class="inline-flex items-center gap-1 min-w-0 truncate">
-                        <Icon :icon="iconInfoCircle" class="w-3.5 h-3.5 shrink-0 opacity-75" />
-                        <span class="truncate">{{ t('settings.lockScreenPermToggle') }}</span>
-                      </span>
-                      <Icon
-                        :icon="iconChevronDown"
-                        class="w-3.5 h-3.5 shrink-0 transition-transform opacity-70"
-                        :class="{ 'rotate-180': showLockScreenPermHint }"
-                      />
-                    </button>
-                    <p
-                      v-if="showLockScreenPermHint"
-                      class="m-0 px-3 py-2 rounded-xl bg-[var(--bg-subtle)]/55 text-[11px] leading-relaxed text-[var(--text-secondary)]"
-                    >
-                      {{ t('settings.lockScreenPermHint') }}
-                    </p>
                   </div>
 
                   <!-- 2. Configurable Local Smart Audio Cache (Default 2 GB + 5-Step Selector + Offline Ready) -->
@@ -1134,8 +1250,8 @@ async function openAuthorProfile() {
                     <input v-model="settings.autoCheckUpdate" type="checkbox" class="ios-switch" />
                   </label>
 
-                  <!-- 3. Collapsible Update Acceleration Route (HTTPS + SHA-256 Verified) -->
-                  <div>
+                  <!-- 3. Collapsible Update Channel (Stable / Beta) & Acceleration Route -->
+                  <div data-update-channel-fold>
                     <button
                       type="button"
                       class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
@@ -1143,7 +1259,13 @@ async function openAuthorProfile() {
                     >
                       <span class="text-[14.5px] text-[var(--text-primary)] truncate">{{ t('update.channel') }}</span>
                       <div class="flex items-center gap-1 text-[12px] text-[var(--text-secondary)] shrink-0">
-                        <span>{{ settings.updateMirrorMode === 'direct' ? t('update.channelDirect') : t('update.channelAuto') }}</span>
+                        <span>
+                          {{
+                            settings.updateChannel === 'beta'
+                              ? t('update.releaseBetaShort')
+                              : t('update.releaseStable')
+                          }} · {{ settings.updateMirrorMode === 'direct' ? t('update.channelDirect') : t('update.channelAuto') }}
+                        </span>
                         <Icon
                           :icon="iconChevronDown"
                           class="w-3.5 h-3.5 transition-transform opacity-70"
@@ -1153,7 +1275,21 @@ async function openAuthorProfile() {
                     </button>
 
                     <div v-if="showUpdateRoutePanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
-                      <SegmentedControl v-model="settings.updateMirrorMode" :options="mirrorOptions" />
+                      <div class="space-y-1.5">
+                        <div class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                          {{ t('update.releaseChannelLabel') }}
+                        </div>
+                        <SegmentedControl v-model="settings.updateChannel" :options="releaseChannelOptions" />
+                        <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0">
+                          {{ settings.updateChannel === 'beta' ? t('update.releaseBetaHint') : t('update.releaseStableHint') }}
+                        </p>
+                      </div>
+                      <div class="space-y-1.5 pt-1">
+                        <div class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                          {{ t('update.routeLabel') }}
+                        </div>
+                        <SegmentedControl v-model="settings.updateMirrorMode" :options="mirrorOptions" />
+                      </div>
                       <input
                         v-model.trim="settings.customUpdateMirror"
                         type="url"

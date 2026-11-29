@@ -13,6 +13,9 @@ export type LyricFontSize = 'standard' | 'large' | 'xlarge';
 export type LyricRenderMode = 'karaoke' | 'line';
 export type TrackTransitionFadeMs = 0 | 1500 | 3000 | 5000;
 export type UpdateMirrorMode = 'auto' | 'direct';
+export type UpdateChannel = 'stable' | 'beta';
+export type DesktopLyricsColorPreset = 'dynamic' | 'white' | 'gold' | 'cyan';
+export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 
 export interface PersistedSettings {
@@ -30,9 +33,15 @@ export interface PersistedSettings {
   showCoverLyricsPreview: boolean;
   showLockScreenLyrics: boolean;
   customLockScreen: boolean;
+  desktopLyricsEnabled: boolean;
+  desktopLyricsDualLine: boolean;
+  desktopLyricsFontSize: LyricFontSize;
+  desktopLyricsColor: DesktopLyricsColorPreset;
+  landscapeDefaultMode: LandscapeStageMode;
   autoCheckUpdate: boolean;
   audioCacheMaxMb: AudioCacheLimitMb;
   updateMirrorMode: UpdateMirrorMode;
+  updateChannel: UpdateChannel;
   customUpdateMirror: string;
 }
 
@@ -53,9 +62,15 @@ const DEFAULTS: PersistedSettings = {
   showCoverLyricsPreview: true,
   showLockScreenLyrics: false,
   customLockScreen: false,
+  desktopLyricsEnabled: false,
+  desktopLyricsDualLine: true,
+  desktopLyricsFontSize: 'standard',
+  desktopLyricsColor: 'dynamic',
+  landscapeDefaultMode: 'studio',
   autoCheckUpdate: true,
   audioCacheMaxMb: 2048,
   updateMirrorMode: 'auto',
+  updateChannel: 'stable',
   customUpdateMirror: '',
 };
 
@@ -72,6 +87,25 @@ function sanitizeFadeMs(raw: unknown): TrackTransitionFadeMs {
 
 function sanitizeMirrorMode(raw: unknown): UpdateMirrorMode {
   return raw === 'direct' ? 'direct' : 'auto';
+}
+
+function sanitizeUpdateChannel(raw: unknown): UpdateChannel {
+  return raw === 'beta' ? 'beta' : 'stable';
+}
+
+function sanitizeDesktopLyricsColor(raw: unknown): DesktopLyricsColorPreset {
+  if (raw === 'white' || raw === 'gold' || raw === 'cyan' || raw === 'dynamic') return raw;
+  return DEFAULTS.desktopLyricsColor;
+}
+
+function sanitizeLyricFontSize(raw: unknown): LyricFontSize {
+  if (raw === 'large' || raw === 'xlarge' || raw === 'standard') return raw;
+  return DEFAULTS.lyricFontSize;
+}
+
+function sanitizeLandscapeMode(raw: unknown): LandscapeStageMode {
+  if (raw === 'mosaic' || raw === 'coverflow' || raw === 'studio') return raw;
+  return DEFAULTS.landscapeDefaultMode;
 }
 
 function sanitizeLyricRenderMode(raw: unknown): LyricRenderMode {
@@ -99,9 +133,15 @@ export const useSettingsStore = defineStore('settings', () => {
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
   const customLockScreen = ref<boolean>(DEFAULTS.customLockScreen);
+  const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
+  const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
+  const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
+  const desktopLyricsColor = ref<DesktopLyricsColorPreset>(DEFAULTS.desktopLyricsColor);
+  const landscapeDefaultMode = ref<LandscapeStageMode>(DEFAULTS.landscapeDefaultMode);
   const autoCheckUpdate = ref<boolean>(DEFAULTS.autoCheckUpdate);
   const audioCacheMaxMb = ref<AudioCacheLimitMb>(DEFAULTS.audioCacheMaxMb);
   const updateMirrorMode = ref<UpdateMirrorMode>(DEFAULTS.updateMirrorMode);
+  const updateChannel = ref<UpdateChannel>(DEFAULTS.updateChannel);
   const customUpdateMirror = ref<string>(DEFAULTS.customUpdateMirror);
 
   const systemPrefersDark = ref<boolean>(
@@ -205,9 +245,15 @@ export const useSettingsStore = defineStore('settings', () => {
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
     customLockScreen.value = saved.customLockScreen ?? DEFAULTS.customLockScreen;
+    desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
+    desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
+    desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
+    desktopLyricsColor.value = sanitizeDesktopLyricsColor(saved.desktopLyricsColor);
+    landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     autoCheckUpdate.value = saved.autoCheckUpdate ?? DEFAULTS.autoCheckUpdate;
     audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
     updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
+    updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
     customUpdateMirror.value = typeof saved.customUpdateMirror === 'string' ? saved.customUpdateMirror.trim() : '';
     hydrated = true;
     applyThemeClass();
@@ -217,6 +263,12 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setVolumeLeveling(volumeLeveling.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
+    void echoSystem.setDesktopLyricsConfig?.({
+      enabled: desktopLyricsEnabled.value,
+      dualLine: desktopLyricsDualLine.value,
+      fontSize: desktopLyricsFontSize.value,
+      colorPreset: desktopLyricsColor.value,
+    });
   }
 
   async function persist() {
@@ -240,9 +292,15 @@ export const useSettingsStore = defineStore('settings', () => {
       showCoverLyricsPreview,
       showLockScreenLyrics,
       customLockScreen,
+      desktopLyricsEnabled,
+      desktopLyricsDualLine,
+      desktopLyricsFontSize,
+      desktopLyricsColor,
+      landscapeDefaultMode,
       autoCheckUpdate,
       audioCacheMaxMb,
       updateMirrorMode,
+      updateChannel,
       customUpdateMirror,
     ],
     () => {
@@ -250,6 +308,15 @@ export const useSettingsStore = defineStore('settings', () => {
     },
     { deep: true },
   );
+
+  watch([desktopLyricsDualLine, desktopLyricsFontSize, desktopLyricsColor], () => {
+    if (!hydrated) return;
+    void echoSystem.setDesktopLyricsConfig?.({
+      dualLine: desktopLyricsDualLine.value,
+      fontSize: desktopLyricsFontSize.value,
+      colorPreset: desktopLyricsColor.value,
+    });
+  });
 
   function exportSnapshot(): PersistedSettings {
     return {
@@ -267,9 +334,15 @@ export const useSettingsStore = defineStore('settings', () => {
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
       customLockScreen: customLockScreen.value,
+      desktopLyricsEnabled: desktopLyricsEnabled.value,
+      desktopLyricsDualLine: desktopLyricsDualLine.value,
+      desktopLyricsFontSize: desktopLyricsFontSize.value,
+      desktopLyricsColor: desktopLyricsColor.value,
+      landscapeDefaultMode: landscapeDefaultMode.value,
       autoCheckUpdate: autoCheckUpdate.value,
       audioCacheMaxMb: sanitizeAudioCacheLimitMb(audioCacheMaxMb.value),
       updateMirrorMode: updateMirrorMode.value,
+      updateChannel: updateChannel.value,
       customUpdateMirror: customUpdateMirror.value.trim(),
     };
   }
@@ -291,11 +364,23 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
     if (typeof saved.customLockScreen === 'boolean') customLockScreen.value = saved.customLockScreen;
+    if (typeof saved.desktopLyricsEnabled === 'boolean') desktopLyricsEnabled.value = saved.desktopLyricsEnabled;
+    if (typeof saved.desktopLyricsDualLine === 'boolean') desktopLyricsDualLine.value = saved.desktopLyricsDualLine;
+    if (saved.desktopLyricsFontSize !== undefined) {
+      desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
+    }
+    if (saved.desktopLyricsColor !== undefined) {
+      desktopLyricsColor.value = sanitizeDesktopLyricsColor(saved.desktopLyricsColor);
+    }
+    if (saved.landscapeDefaultMode !== undefined) {
+      landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
+    }
     if (typeof saved.autoCheckUpdate === 'boolean') autoCheckUpdate.value = saved.autoCheckUpdate;
     if (saved.audioCacheMaxMb !== undefined) {
       audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
     }
     if (saved.updateMirrorMode !== undefined) updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
+    if (saved.updateChannel !== undefined) updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
     if (typeof saved.customUpdateMirror === 'string') customUpdateMirror.value = saved.customUpdateMirror.trim();
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
@@ -304,6 +389,12 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setVolumeLeveling(volumeLeveling.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
+    void echoSystem.setDesktopLyricsConfig?.({
+      enabled: desktopLyricsEnabled.value,
+      dualLine: desktopLyricsDualLine.value,
+      fontSize: desktopLyricsFontSize.value,
+      colorPreset: desktopLyricsColor.value,
+    });
     await echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
 
@@ -322,9 +413,15 @@ export const useSettingsStore = defineStore('settings', () => {
     showCoverLyricsPreview,
     showLockScreenLyrics,
     customLockScreen,
+    desktopLyricsEnabled,
+    desktopLyricsDualLine,
+    desktopLyricsFontSize,
+    desktopLyricsColor,
+    landscapeDefaultMode,
     autoCheckUpdate,
     audioCacheMaxMb,
     updateMirrorMode,
+    updateChannel,
     customUpdateMirror,
     isDark,
     applyThemeClass,

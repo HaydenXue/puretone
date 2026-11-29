@@ -1,18 +1,21 @@
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem, type UpdateDownloadCandidate } from '@/native/echoSystem';
-import type { UpdateMirrorMode } from '@/stores/settings';
+import type { UpdateChannel, UpdateMirrorMode } from '@/stores/settings';
+export type { UpdateChannel };
 
 export const APP_REPO = 'xhd2005/puretone';
 export const APP_REPO_URL = `https://github.com/${APP_REPO}`;
 export const APP_RELEASES_URL = `${APP_REPO_URL}/releases`;
 export const APP_AUTHOR = 'xhd2005';
-export const FALLBACK_APP_VERSION = '2.5.5';
+export const FALLBACK_APP_VERSION = '2.6.0';
 
 const LAST_CHECK_KEY = 'update.lastCheckAt.v1';
 const SKIPPED_VERSION_KEY = 'update.skippedVersion.v1';
 
-const UPDATES_RAW_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/latest.json`;
+const UPDATES_RAW_STABLE_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/latest.json`;
+const UPDATES_RAW_BETA_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/beta.json`;
 const GITHUB_RELEASES_LATEST_API = `https://api.github.com/repos/${APP_REPO}/releases/latest`;
+const GITHUB_RELEASES_LIST_API = `https://api.github.com/repos/${APP_REPO}/releases?per_page=10`;
 
 export interface MirrorNode {
   id: string;
@@ -27,16 +30,24 @@ export const BUILTIN_CHINA_MIRRORS: readonly MirrorNode[] = [
   { id: 'ghproxynet', label: '国内加速 · ghproxy', prefix: 'https://ghproxy.net/' },
 ] as const;
 
-const JSDELIVR_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
+const JSDELIVR_STABLE_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
   { label: 'CDN · fastly', url: `https://fastly.jsdelivr.net/gh/${APP_REPO}@updates/latest.json` },
   { label: 'CDN · jsDelivr', url: `https://cdn.jsdelivr.net/gh/${APP_REPO}@updates/latest.json` },
   { label: 'CDN · gcore', url: `https://gcore.jsdelivr.net/gh/${APP_REPO}@updates/latest.json` },
+] as const;
+
+const JSDELIVR_BETA_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
+  { label: 'CDN · fastly (Beta)', url: `https://fastly.jsdelivr.net/gh/${APP_REPO}@updates/beta.json` },
+  { label: 'CDN · jsDelivr (Beta)', url: `https://cdn.jsdelivr.net/gh/${APP_REPO}@updates/beta.json` },
+  { label: 'CDN · gcore (Beta)', url: `https://gcore.jsdelivr.net/gh/${APP_REPO}@updates/beta.json` },
 ] as const;
 
 export interface ReleaseUpdateInfo {
   latestVersion: string;
   currentVersion: string;
   hasUpdate: boolean;
+  channel: UpdateChannel;
+  isPrerelease: boolean;
   title: string;
   releaseNotes: string;
   publishedAt: string;
@@ -52,6 +63,8 @@ export interface ReleaseUpdateInfo {
 export interface LatestManifestPayload {
   version: string;
   tag?: string;
+  channel?: UpdateChannel;
+  prerelease?: boolean;
   title?: string;
   releaseNotes?: string;
   publishedAt?: string;
@@ -76,16 +89,37 @@ export function wrapWithMirrorPrefix(prefix: string, targetUrl: string): string 
   return `${cleanPrefix}${targetUrl}`;
 }
 
+export function isPrereleaseVersion(version: string): boolean {
+  const clean = String(version || '').trim().replace(/^v/i, '');
+  return /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+/.test(clean);
+}
+
 export function normalizeSemver(version: string): [number, number, number] {
   const clean = String(version || '')
     .trim()
     .replace(/^v/i, '')
-    .split('-')[0];
+    .split(/[-+]/)[0];
   const parts = clean.split('.').map((p) => Number.parseInt(p, 10) || 0);
   return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
 }
 
+function extractPrereleaseParts(version: string): string[] {
+  const clean = String(version || '')
+    .trim()
+    .replace(/^v/i, '')
+    .split('+')[0];
+  const dashIdx = clean.indexOf('-');
+  if (dashIdx < 0) return [];
+  return clean
+    .slice(dashIdx + 1)
+    .split('.')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 /**
+ * Full SemVer 2.0 comparison including pre-release ordering:
+ * `2.6.0 > 2.6.0-rc.1 > 2.6.0-beta.2 > 2.6.0-beta.1 > 2.5.5`.
  * Returns > 0 if `a > b`, 0 if equal, < 0 if `a < b`.
  */
 export function compareSemver(a: string, b: string): number {
@@ -93,6 +127,30 @@ export function compareSemver(a: string, b: string): number {
   const pb = normalizeSemver(b);
   for (let i = 0; i < 3; i += 1) {
     if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  const preA = extractPrereleaseParts(a);
+  const preB = extractPrereleaseParts(b);
+  if (preA.length === 0 && preB.length === 0) return 0;
+  if (preA.length === 0) return 1;
+  if (preB.length === 0) return -1;
+  const maxLen = Math.max(preA.length, preB.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const ia = preA[i];
+    const ib = preB[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    const numA = /^\d+$/.test(ia) ? Number.parseInt(ia, 10) : null;
+    const numB = /^\d+$/.test(ib) ? Number.parseInt(ib, 10) : null;
+    if (numA !== null && numB !== null) {
+      if (numA !== numB) return numA - numB;
+    } else if (numA !== null) {
+      return -1;
+    } else if (numB !== null) {
+      return 1;
+    } else {
+      const cmp = ia.localeCompare(ib);
+      if (cmp !== 0) return cmp;
+    }
   }
   return 0;
 }
@@ -122,30 +180,40 @@ export function pickReleaseApkAsset(
 export function buildManifestCandidateUrls(
   mode: UpdateMirrorMode = 'auto',
   customMirror = '',
-): Array<{ url: string; label: string; kind: 'manifest' | 'github-api' }> {
-  const out: Array<{ url: string; label: string; kind: 'manifest' | 'github-api' }> = [];
+  channel: UpdateChannel = 'stable',
+): Array<{ url: string; label: string; kind: 'manifest' | 'github-api' | 'github-releases-list' }> {
+  const out: Array<{ url: string; label: string; kind: 'manifest' | 'github-api' | 'github-releases-list' }> = [];
   const seen = new Set<string>();
-  const push = (url: string, label: string, kind: 'manifest' | 'github-api') => {
+  const push = (url: string, label: string, kind: 'manifest' | 'github-api' | 'github-releases-list') => {
     if (!url || seen.has(url)) return;
     seen.add(url);
     out.push({ url, label, kind });
   };
 
+  const isBeta = channel === 'beta';
+  const rawManifestUrl = isBeta ? UPDATES_RAW_BETA_MANIFEST_URL : UPDATES_RAW_STABLE_MANIFEST_URL;
+  const cdnNodes = isBeta ? JSDELIVR_BETA_MANIFEST_NODES : JSDELIVR_STABLE_MANIFEST_NODES;
   const customPrefix = normalizeMirrorPrefix(customMirror);
+
   if (customPrefix) {
-    push(wrapWithMirrorPrefix(customPrefix, UPDATES_RAW_MANIFEST_URL), '自定义加速节点', 'manifest');
+    push(wrapWithMirrorPrefix(customPrefix, rawManifestUrl), isBeta ? '自定义加速节点 (Beta)' : '自定义加速节点', 'manifest');
   }
 
   if (mode !== 'direct') {
     for (const m of BUILTIN_CHINA_MIRRORS) {
-      push(wrapWithMirrorPrefix(m.prefix, UPDATES_RAW_MANIFEST_URL), m.label, 'manifest');
+      push(wrapWithMirrorPrefix(m.prefix, rawManifestUrl), isBeta ? `${m.label} (Beta)` : m.label, 'manifest');
     }
-    for (const cdn of JSDELIVR_MANIFEST_NODES) {
+    for (const cdn of cdnNodes) {
       push(cdn.url, cdn.label, 'manifest');
     }
   }
 
-  push(UPDATES_RAW_MANIFEST_URL, 'GitHub Raw 直连', 'manifest');
+  push(rawManifestUrl, isBeta ? 'GitHub Raw 直连 (Beta)' : 'GitHub Raw 直连', 'manifest');
+  if (isBeta) {
+    push(GITHUB_RELEASES_LIST_API, 'GitHub Releases 直连 (Beta)', 'github-releases-list');
+    // Graceful fallback to stable latest.json when beta.json has not yet been seeded
+    push(UPDATES_RAW_STABLE_MANIFEST_URL, 'GitHub Raw 直连 (稳定兜底)', 'manifest');
+  }
   push(GITHUB_RELEASES_LATEST_API, 'GitHub API 直连', 'github-api');
   return out;
 }
@@ -198,6 +266,8 @@ export function parseLatestManifestJson(rawBody: string): LatestManifestPayload 
     return {
       version,
       tag: String(data.tag || `v${version}`).trim(),
+      channel: data.channel === 'beta' ? 'beta' : 'stable',
+      prerelease: typeof data.prerelease === 'boolean' ? data.prerelease : isPrereleaseVersion(version),
       title: String(data.title || `MELUNE v${version}`).trim(),
       releaseNotes: String(data.releaseNotes ?? data.notes ?? '').trim(),
       publishedAt: String(data.publishedAt || '').slice(0, 10),
@@ -248,13 +318,15 @@ export async function checkForAppUpdate(
     currentVersion?: string;
     mirrorMode?: UpdateMirrorMode;
     customMirror?: string;
+    channel?: UpdateChannel;
   } = {},
 ): Promise<ReleaseUpdateInfo | null> {
   const currentVersion = options.currentVersion || (await getCurrentAppVersion());
   const mirrorMode = options.mirrorMode || 'auto';
   const customMirror = options.customMirror || '';
+  const channel: UpdateChannel = options.channel === 'beta' ? 'beta' : 'stable';
 
-  const endpoints = buildManifestCandidateUrls(mirrorMode, customMirror);
+  const endpoints = buildManifestCandidateUrls(mirrorMode, customMirror, channel);
   let resolvedInfo: ReleaseUpdateInfo | null = null;
   let lastStatus = 0;
 
@@ -264,7 +336,7 @@ export async function checkForAppUpdate(
         method: 'GET',
         url: ep.url,
         headers: {
-          Accept: ep.kind === 'github-api' ? 'application/vnd.github+json' : 'application/json',
+          Accept: ep.kind === 'manifest' ? 'application/json' : 'application/vnd.github+json',
           'User-Agent': `MELUNE-Android/${currentVersion}`,
           'Cache-Control': 'no-cache',
         },
@@ -287,10 +359,13 @@ export async function checkForAppUpdate(
           apkSha256: manifest.apkSha256,
           requireSha256ForMirrors: true,
         });
+        const isPre = Boolean(manifest.prerelease || isPrereleaseVersion(latestVersion));
         resolvedInfo = {
           latestVersion,
           currentVersion,
           hasUpdate,
+          channel,
+          isPrerelease: isPre,
           title: manifest.title || `MELUNE v${latestVersion}`,
           releaseNotes: manifest.releaseNotes || '包含常规体验优化与问题修复。',
           publishedAt: manifest.publishedAt || '',
@@ -304,7 +379,16 @@ export async function checkForAppUpdate(
         };
         break;
       } else {
-        const data = JSON.parse(res.body);
+        const parsed = JSON.parse(res.body);
+        const data =
+          ep.kind === 'github-releases-list' && Array.isArray(parsed)
+            ? parsed
+                .filter((item: any) => item && !item.draft && String(item.tag_name || '').trim())
+                .sort((a: any, b: any) =>
+                  compareSemver(String(b.tag_name || ''), String(a.tag_name || '')),
+                )[0]
+            : parsed;
+        if (!data || typeof data !== 'object') continue;
         const tagName = String(data?.tag_name || data?.name || currentVersion).trim();
         const latestVersion = tagName.replace(/^v/i, '');
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
@@ -314,10 +398,13 @@ export async function checkForAppUpdate(
           apkSha256: apk?.sha256,
           requireSha256ForMirrors: true,
         });
+        const isPre = Boolean(data?.prerelease || isPrereleaseVersion(latestVersion));
         resolvedInfo = {
           latestVersion,
           currentVersion,
           hasUpdate,
+          channel,
+          isPrerelease: isPre,
           title: String(data?.name || `MELUNE v${latestVersion}`),
           releaseNotes: String(data?.body || '包含常规体验优化与问题修复。').trim(),
           publishedAt: String(data?.published_at || '').slice(0, 10),

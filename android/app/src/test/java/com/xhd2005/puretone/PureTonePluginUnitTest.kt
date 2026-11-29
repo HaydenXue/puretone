@@ -2,6 +2,7 @@ package com.xhd2005.puretone
 
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
+import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
 import com.xhd2005.puretone.player.QueuedTrackEntry
@@ -444,5 +445,56 @@ class PureTonePluginUnitTest {
 
         // Alpha helper preserves RGB channels while replacing alpha byte
         assertEquals(0x7F112233, FluidTransitionCurtainView.withAlpha(0xFF112233.toInt(), 0x7F))
+    }
+
+    @Test
+    fun desktopLyricsOverlayHelpers_enforceForegroundAutoHidePreviewAndBounds() {
+        assertEquals("standard", DesktopLyricsOverlayManager.sanitizeFontSize("unknown"))
+        assertEquals("large", DesktopLyricsOverlayManager.sanitizeFontSize("LARGE"))
+        assertEquals("xlarge", DesktopLyricsOverlayManager.sanitizeFontSize("xlarge"))
+        assertEquals(25f, DesktopLyricsOverlayManager.fontSizeSp("xlarge"), 0.01f)
+
+        assertEquals("dynamic", DesktopLyricsOverlayManager.sanitizeColorPreset("invalid"))
+        assertEquals("gold", DesktopLyricsOverlayManager.sanitizeColorPreset("Gold"))
+        assertEquals(0xFFFFDC7A.toInt(), DesktopLyricsOverlayManager.resolvePrimaryColor("gold", 0xFF112233.toInt()))
+        assertEquals(0xFFFFFFFF.toInt(), DesktopLyricsOverlayManager.resolvePrimaryColor("white", 0xFF112233.toInt()))
+
+        // Dynamic dark accent gets brightened above 135 per channel for outdoor readability
+        val lifted = DesktopLyricsOverlayManager.resolvePrimaryColor("dynamic", 0xFF102030.toInt())
+        val r = (lifted ushr 16) and 0xFF
+        val g = (lifted ushr 8) and 0xFF
+        val b = lifted and 0xFF
+        assertTrue("Lifted dynamic color must stay luminous ($r,$g,$b)", r >= 135 && g >= 135 && b >= 145)
+
+        // Y-axis clamp keeps floating lyrics inside safe visible area
+        assertEquals(48, DesktopLyricsOverlayManager.clampOverlayY(-200, 2400))
+        assertEquals(2180, DesktopLyricsOverlayManager.clampOverlayY(5000, 2400))
+        assertEquals(420, DesktopLyricsOverlayManager.clampOverlayY(420, 2400))
+
+        // Foreground auto-hide prevents double lyrics overlap inside MELUNE; 5s preview overrides temporarily
+        assertFalse(
+            "Must hide when disabled",
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(false, true, false, true, false),
+        )
+        assertFalse(
+            "Must hide without overlay permission",
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(true, false, false, true, true),
+        )
+        assertFalse(
+            "Must auto-hide in MELUNE foreground outside preview",
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(true, true, true, true, false),
+        )
+        assertTrue(
+            "Must show in MELUNE foreground during 5s Settings preview",
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(true, true, true, false, true),
+        )
+        assertTrue(
+            "Must appear on desktop/other apps while playing",
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(true, true, false, true, false),
+        )
+        assertFalse(
+            "Must hide in background when paused",
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(true, true, false, false, false),
+        )
     }
 }

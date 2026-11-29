@@ -49,6 +49,7 @@ import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.lockscreen.MeluneLockScreenActivity
+import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -590,6 +591,66 @@ class EchoSystemPlugin : Plugin() {
         } catch (_: Exception) {
             call.resolve(JSObject().put("launched", false))
         }
+    }
+
+    @PluginMethod
+    fun getDesktopLyricsConfig(call: PluginCall) {
+        val cfg = DesktopLyricsOverlayManager.readConfig(context.applicationContext)
+        call.resolve(
+            JSObject()
+                .put("enabled", cfg.enabled)
+                .put("locked", cfg.locked)
+                .put("dualLine", cfg.dualLine)
+                .put("fontSize", cfg.fontSize)
+                .put("colorPreset", cfg.colorPreset)
+                .put("posY", cfg.posY)
+                .put("hasPermission", DesktopLyricsOverlayManager.hasOverlayPermission(context.applicationContext)),
+        )
+    }
+
+    @PluginMethod
+    fun setDesktopLyricsConfig(call: PluginCall) {
+        val enabled = if (call.data.has("enabled")) call.getBoolean("enabled") else null
+        val locked = if (call.data.has("locked")) call.getBoolean("locked") else null
+        val dualLine = if (call.data.has("dualLine")) call.getBoolean("dualLine") else null
+        val fontSize = if (call.data.has("fontSize")) call.getString("fontSize") else null
+        val colorPreset = if (call.data.has("colorPreset")) call.getString("colorPreset") else null
+
+        val (cfg, needsPermission) = DesktopLyricsOverlayManager.updateConfig(
+            context = context.applicationContext,
+            enabled = enabled,
+            locked = locked,
+            dualLine = dualLine,
+            fontSize = fontSize,
+            colorPreset = colorPreset,
+        )
+        call.resolve(
+            JSObject()
+                .put("enabled", cfg.enabled)
+                .put("locked", cfg.locked)
+                .put("dualLine", cfg.dualLine)
+                .put("fontSize", cfg.fontSize)
+                .put("colorPreset", cfg.colorPreset)
+                .put("posY", cfg.posY)
+                .put("needsOverlayPermission", needsPermission),
+        )
+    }
+
+    @PluginMethod
+    fun unlockDesktopLyrics(call: PluginCall) {
+        DesktopLyricsOverlayManager.setLocked(context.applicationContext, false)
+        call.resolve(JSObject().put("unlocked", true))
+    }
+
+    @PluginMethod
+    fun previewDesktopLyrics(call: PluginCall) {
+        val durationMs = (call.getInt("durationMs") ?: 5000).coerceIn(2000, 12000).toLong()
+        val shown = DesktopLyricsOverlayManager.previewForDuration(context.applicationContext, durationMs)
+        call.resolve(
+            JSObject()
+                .put("shown", shown)
+                .put("needsOverlayPermission", !shown && !DesktopLyricsOverlayManager.hasOverlayPermission(context.applicationContext)),
+        )
     }
 
     @PluginMethod
