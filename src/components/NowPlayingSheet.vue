@@ -28,6 +28,7 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
 import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
+import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import type { SongClimaxRange } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -378,6 +379,189 @@ watch(
     }
   },
 );
+
+// ---- Full-Row Long-Press Drag Reordering for Up Next Queue ----
+const queueScrollRef = ref<HTMLElement | null>(null);
+const draggingQueueIndex = ref(-1);
+const dragOverQueueIndex = ref(-1);
+const dragRowTranslateY = ref(0);
+
+let queueDragPointerId = -1;
+let queueHoldTimer: ReturnType<typeof setTimeout> | null = null;
+let queueDragStartX = 0;
+let queueDragStartY = 0;
+let queueDragStartScrollTop = 0;
+let queueDragCurrentClientY = 0;
+let queueRowPitch = 64;
+let queueSuppressClickUntil = 0;
+let queueAutoScrollRaf = 0;
+
+function stopQueueAutoScroll() {
+  if (queueAutoScrollRaf) {
+    cancelAnimationFrame(queueAutoScrollRaf);
+    queueAutoScrollRaf = 0;
+  }
+}
+
+function updateQueueDragTarget(clientY: number) {
+  queueDragCurrentClientY = clientY;
+  const scrollEl = queueScrollRef.value;
+  const scrollDelta = scrollEl ? scrollEl.scrollTop - queueDragStartScrollTop : 0;
+  const dy = (clientY - queueDragStartY) + scrollDelta;
+  dragRowTranslateY.value = dy;
+
+  const fromIdx = draggingQueueIndex.value;
+  if (fromIdx < 0) return;
+  const win = queueWindow.value;
+  const minIdx = win.start;
+  const maxIdx = Math.max(minIdx, win.end - 1);
+  const offsetSlots = Math.round(dy / Math.max(44, queueRowPitch));
+  const nextTarget = Math.max(minIdx, Math.min(maxIdx, fromIdx + offsetSlots));
+  if (nextTarget !== dragOverQueueIndex.value) {
+    dragOverQueueIndex.value = nextTarget;
+    echoSystem.haptic('selection');
+  }
+}
+
+function stepQueueAutoScroll() {
+  queueAutoScrollRaf = 0;
+  if (draggingQueueIndex.value < 0) return;
+  const scroller = queueScrollRef.value;
+  if (!scroller) return;
+  const rect = scroller.getBoundingClientRect();
+  const edgeZone = 54;
+  let speed = 0;
+  if (queueDragCurrentClientY < rect.top + edgeZone) {
+    const ratio = (rect.top + edgeZone - queueDragCurrentClientY) / edgeZone;
+    speed = -Math.max(2, Math.min(10, ratio * 10));
+  } else if (queueDragCurrentClientY > rect.bottom - edgeZone) {
+    const ratio = (queueDragCurrentClientY - (rect.bottom - edgeZone)) / edgeZone;
+    speed = Math.max(2, Math.min(10, ratio * 10));
+  }
+  if (speed !== 0) {
+    scroller.scrollTop += speed;
+    updateQueueDragTarget(queueDragCurrentClientY);
+    queueAutoScrollRaf = requestAnimationFrame(stepQueueAutoScroll);
+  }
+}
+
+function detachQueueWindowListeners() {
+  if (typeof window === 'undefined') return;
+  window.removeEventListener('pointermove', onQueueWindowPointerMove);
+  window.removeEventListener('pointerup', onQueueWindowPointerUp);
+  window.removeEventListener('pointercancel', onQueueWindowPointerUp);
+}
+
+function cancelQueueDrag() {
+  if (queueHoldTimer) {
+    clearTimeout(queueHoldTimer);
+    queueHoldTimer = null;
+  }
+  stopQueueAutoScroll();
+  detachQueueWindowListeners();
+  const scroller = queueScrollRef.value;
+  if (scroller) {
+    scroller.style.overflowY = '';
+    scroller.style.touchAction = '';
+  }
+  draggingQueueIndex.value = -1;
+  dragOverQueueIndex.value = -1;
+  dragRowTranslateY.value = 0;
+  queueDragPointerId = -1;
+}
+
+function onQueueWindowPointerMove(e: PointerEvent) {
+  if (e.pointerId !== queueDragPointerId) return;
+  const dx = e.clientX - queueDragStartX;
+  const dy = e.clientY - queueDragStartY;
+  if (draggingQueueIndex.value < 0) {
+    if (Math.hypot(dx, dy) > 8) {
+      cancelQueueDrag();
+    }
+    return;
+  }
+  e.preventDefault();
+  updateQueueDragTarget(e.clientY);
+  if (!queueAutoScrollRaf) {
+    queueAutoScrollRaf = requestAnimationFrame(stepQueueAutoScroll);
+  }
+}
+
+function onQueueWindowPointerUp(e: PointerEvent) {
+  if (e.pointerId !== queueDragPointerId) return;
+  const fromIdx = draggingQueueIndex.value;
+  const toIdx = dragOverQueueIndex.value;
+  cancelQueueDrag();
+  if (fromIdx >= 0) {
+    queueSuppressClickUntil = performance.now() + 280;
+    if (toIdx >= 0 && toIdx !== fromIdx) {
+      player.reorderQueueItem(fromIdx, toIdx);
+      echoSystem.haptic('light');
+    }
+  }
+}
+
+function onQueueRowPointerDown(e: PointerEvent, rowIndex: number) {
+  if (e.button !== 0 && e.pointerType === 'mouse') return;
+  if ((e.target as HTMLElement | null)?.closest('button')) return;
+  cancelQueueDrag();
+  queueDragPointerId = e.pointerId;
+  queueDragStartX = e.clientX;
+  queueDragStartY = e.clientY;
+  queueDragCurrentClientY = e.clientY;
+  const rowEl = (e.currentTarget as HTMLElement | null);
+  const measured = rowEl ? rowEl.getBoundingClientRect().height + 4 : 64;
+  queueRowPitch = Math.max(48, Math.round(measured));
+  queueDragStartScrollTop = queueScrollRef.value?.scrollTop ?? 0;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', onQueueWindowPointerMove, { passive: false });
+    window.addEventListener('pointerup', onQueueWindowPointerUp);
+    window.addEventListener('pointercancel', onQueueWindowPointerUp);
+  }
+
+  queueHoldTimer = setTimeout(() => {
+    queueHoldTimer = null;
+    draggingQueueIndex.value = rowIndex;
+    dragOverQueueIndex.value = rowIndex;
+    dragRowTranslateY.value = 0;
+    const scroller = queueScrollRef.value;
+    if (scroller) {
+      scroller.style.overflowY = 'hidden';
+      scroller.style.touchAction = 'none';
+    }
+    echoSystem.haptic('medium');
+  }, 300);
+}
+
+function handleQueueRowClick(rowIndex: number) {
+  if (performance.now() < queueSuppressClickUntil || draggingQueueIndex.value >= 0) return;
+  void player.playQueue(player.queue, rowIndex);
+}
+
+function getQueueRowStyle(rowIndex: number): Record<string, string> {
+  const from = draggingQueueIndex.value;
+  const to = dragOverQueueIndex.value;
+  if (from < 0) return {};
+  if (rowIndex === from) {
+    return {
+      transform: `translate3d(0, ${dragRowTranslateY.value.toFixed(1)}px, 0) scale(1.02)`,
+      transition: 'none',
+      zIndex: '30',
+      position: 'relative',
+    };
+  }
+  let shiftY = 0;
+  if (from < to && rowIndex > from && rowIndex <= to) {
+    shiftY = -queueRowPitch;
+  } else if (from > to && rowIndex >= to && rowIndex < from) {
+    shiftY = queueRowPitch;
+  }
+  return {
+    transform: shiftY !== 0 ? `translate3d(0, ${shiftY}px, 0)` : 'translate3d(0, 0, 0)',
+    transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+  };
+}
 
 // ==================== DIRECT-DOM 3-SLOT RING CAROUSEL & HERO MORPH ====================
 // Three permanent DOM card slots (0, 1, 2) rotate in-place on swipe commit:
@@ -889,6 +1073,7 @@ onUnmounted(() => {
   clearOrientationTransitionTimers();
   stopRingSpring();
   clearLyricsHideTimer();
+  cancelQueueDrag();
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
 });
 
@@ -1488,7 +1673,7 @@ function openAudioEffectSheet() {
               </div>
             </div>
 
-            <div class="flex-1 am-scroll -mx-2 px-2 space-y-1">
+            <div ref="queueScrollRef" class="flex-1 am-scroll -mx-2 px-2 space-y-1">
               <button
                 v-if="queueWindow.hasPrev"
                 type="button"
@@ -1500,10 +1685,15 @@ function openAudioEffectSheet() {
 
               <div
                 v-for="row in visibleQueueItems"
-                :key="`${row.item.id}-${row.index}`"
-                class="np-queue-row flex items-center gap-2.5 p-2 rounded-xl transition-colors"
-                :class="row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10'"
-                @click="player.playQueue(player.queue, row.index)"
+                :key="`${row.item.id || row.item.hash}-${row.index}`"
+                class="np-queue-row flex items-center p-2 rounded-xl select-none"
+                :class="[
+                  row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10',
+                  row.index === draggingQueueIndex ? 'is-dragging bg-white/24 shadow-lg' : '',
+                ]"
+                :style="getQueueRowStyle(row.index)"
+                @pointerdown="onQueueRowPointerDown($event, row.index)"
+                @click="handleQueueRowClick(row.index)"
               >
                 <div class="w-11 h-11 rounded-[9px] overflow-hidden shrink-0 bg-white/10">
                   <img
@@ -1511,11 +1701,11 @@ function openAudioEffectSheet() {
                     :src="row.item.coverUrl"
                     loading="lazy"
                     decoding="async"
-                    class="w-full h-full object-cover"
+                    class="w-full h-full object-cover pointer-events-none"
                     alt=""
                   />
                 </div>
-                <div class="min-w-0 flex-1">
+                <div class="min-w-0 flex-1 ml-2.5 mr-1">
                   <div
                     class="text-[15px] font-medium truncate"
                     :class="row.index === player.currentIndex ? 'text-white' : 'text-white/90'"
@@ -1541,6 +1731,10 @@ function openAudioEffectSheet() {
                 >
                   <Icon :icon="iconX" class="w-4 h-4" />
                 </button>
+                <Icon
+                  :icon="iconGripVertical"
+                  class="w-4 h-4 text-white/30 ml-0.5 shrink-0 pointer-events-none"
+                />
               </div>
 
               <button
@@ -2163,5 +2357,10 @@ function openAudioEffectSheet() {
   background: rgba(255, 255, 255, 0.92);
   color: #111111;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.np-queue-row.is-dragging {
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
+  outline: 1px solid rgba(255, 255, 255, 0.28);
 }
 </style>

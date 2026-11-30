@@ -27,6 +27,35 @@ interface PersistedQueue {
   playMode: PlayMode;
 }
 
+export function reorderQueueWithCurrentIndex<T>(
+  items: readonly T[],
+  currentIdx: number,
+  fromIndex: number,
+  toIndex: number,
+): { queue: T[]; currentIndex: number } {
+  const nextQueue = [...items];
+  if (
+    fromIndex < 0 ||
+    fromIndex >= nextQueue.length ||
+    toIndex < 0 ||
+    toIndex >= nextQueue.length ||
+    fromIndex === toIndex
+  ) {
+    return { queue: nextQueue, currentIndex: currentIdx };
+  }
+  const [moved] = nextQueue.splice(fromIndex, 1);
+  nextQueue.splice(toIndex, 0, moved);
+  let nextCurrent = currentIdx;
+  if (currentIdx === fromIndex) {
+    nextCurrent = toIndex;
+  } else if (fromIndex < currentIdx && toIndex >= currentIdx) {
+    nextCurrent = currentIdx - 1;
+  } else if (fromIndex > currentIdx && toIndex <= currentIdx) {
+    nextCurrent = currentIdx + 1;
+  }
+  return { queue: nextQueue, currentIndex: nextCurrent };
+}
+
 export const usePlayerStore = defineStore('player', () => {
   const queue = ref<Song[]>([]);
   const currentIndex = ref<number>(-1);
@@ -412,13 +441,14 @@ export const usePlayerStore = defineStore('player', () => {
         }
       }
 
-      const upcomingIndices = pickUpcomingIndices(2);
+      const upcomingIndices = pickUpcomingIndices(5);
       if (!upcomingIndices.length) {
         await echoPlayer.clearNext();
         return;
       }
 
       const resolvedTracks: UpcomingNativeTrack[] = [];
+      let pushedInitialCount = 0;
       for (const qIdx of upcomingIndices) {
         if (expectedSeq !== trackSeq) return;
         const nextSong = queue.value[qIdx];
@@ -444,8 +474,9 @@ export const usePlayerStore = defineStore('player', () => {
             },
             cacheKey: nextCacheKey,
           });
-          // Push incrementally as soon as the immediate next track is ready!
+          // Push incrementally on first track so quick skips work immediately, then batch push remaining lookahead
           if (resolvedTracks.length === 1) {
+            pushedInitialCount = 1;
             await echoPlayer.syncUpcomingTracks([...resolvedTracks]);
           }
         } catch {
@@ -453,7 +484,7 @@ export const usePlayerStore = defineStore('player', () => {
         }
       }
 
-      if (expectedSeq === trackSeq && resolvedTracks.length > 1) {
+      if (expectedSeq === trackSeq && resolvedTracks.length > pushedInitialCount) {
         await echoPlayer.syncUpcomingTracks(resolvedTracks);
       }
     }, delayMs);
@@ -536,7 +567,7 @@ export const usePlayerStore = defineStore('player', () => {
       if (ev.reason === 'upcoming_dropped') {
         // Upcoming lookahead item failed pre-buffering; native already protected & resumed Track A.
         // Quietly clear stale prefetched URLs and refresh valid upcoming tracks in the background.
-        for (const qIdx of pickUpcomingIndices(2)) {
+        for (const qIdx of pickUpcomingIndices(5)) {
           const upSong = queue.value[qIdx];
           if (upSong) clearCachedResolvedStream(upSong);
         }
@@ -651,9 +682,17 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
 
-      // Immediately top up the next 2 upcoming tracks in ExoPlayer
+      // Immediately top up the next 5 upcoming tracks in ExoPlayer
       scheduleNextTrackPrefetch(trackSeq, 600);
     });
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && isPlaying.value && currentSong.value) {
+          scheduleNextTrackPrefetch(trackSeq, 160);
+        }
+      });
+    }
   }
 
   async function hydrate() {
@@ -1047,9 +1086,33 @@ export const usePlayerStore = defineStore('player', () => {
       currentIndex.value -= 1;
     }
     queue.value.splice(currentIndex.value + 1, 0, item);
+    shuffleNextIndexCache = -1;
     void persistQueue();
     if (trackSeq > 0) scheduleNextTrackPrefetch(trackSeq, 300);
     useUiStore().showToast(`已置顶「${item.title}」为下一首`);
+  }
+
+  function reorderQueueItem(fromIndex: number, toIndex: number) {
+    if (
+      fromIndex < 0 ||
+      fromIndex >= queue.value.length ||
+      toIndex < 0 ||
+      toIndex >= queue.value.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const { queue: reordered, currentIndex: nextCurrent } = reorderQueueWithCurrentIndex(
+      queue.value,
+      currentIndex.value,
+      fromIndex,
+      toIndex,
+    );
+    queue.value = reordered;
+    currentIndex.value = nextCurrent;
+    shuffleNextIndexCache = -1;
+    void persistQueue();
+    if (trackSeq > 0) scheduleNextTrackPrefetch(trackSeq, 180);
   }
 
   function clearQueue() {
@@ -1250,6 +1313,7 @@ export const usePlayerStore = defineStore('player', () => {
     cyclePlayMode,
     addToQueueNext,
     moveQueueItemNext,
+    reorderQueueItem,
     clearQueue,
     removeFromQueue,
     applyUnblockCandidate,

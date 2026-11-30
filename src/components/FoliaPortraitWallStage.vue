@@ -26,6 +26,7 @@ import { useUiStore } from '@/stores/ui';
 import { echoSystem } from '@/native/echoSystem';
 import {
   computeVisiblePortraitWallCells,
+  computeVisibleWatchHoneycombCells,
   hitTestPortraitWallCell,
   resolvePortraitWallGridSpec,
   type PortraitWallTab,
@@ -408,7 +409,10 @@ function renderWall(nowMs: number) {
     return;
   }
 
-  const cells = computeVisiblePortraitWallCells(items, spec, panX, panY, viewW, viewH);
+  const cells =
+    activeTab.value === 'artists'
+      ? computeVisibleWatchHoneycombCells(items, spec, panX, panY, viewW, viewH)
+      : computeVisiblePortraitWallCells(items, spec, panX, panY, viewW, viewH);
   lastVisibleCells = cells;
   const opt = activeMosaicPreset.value?.options;
   const showCaptions =
@@ -416,56 +420,81 @@ function renderWall(nowMs: number) {
     activeTab.value === 'artists' ||
     Boolean(opt?.portraitShowCaptions ?? opt?.showTileCaptions);
 
+  const tabElapsed = Math.max(0, nowMs - tabAnimStartMs);
+  const tabAnimating = tabAnimStartMs > 0 && tabElapsed < TAB_TRANSITION_MS;
+  const vcx = viewW * 0.5;
+  const vcy = viewH * 0.5;
+  const maxDiag = Math.max(180, Math.hypot(vcx, vcy));
+
   for (let i = 0; i < cells.length; i += 1) {
     const cell = cells[i];
-    const s = spec.cellSize;
+    const baseSize = cell.drawSize ?? spec.cellSize;
+    let s = baseSize;
+    let drawX = cell.x;
+    let drawY = cell.y;
+    let tileAlpha = 1;
+
+    if (tabAnimating) {
+      const cx = cell.x + baseSize * 0.5;
+      const cy = cell.y + baseSize * 0.5;
+      const delay = Math.min(0.28, (Math.hypot(cx - vcx, cy - vcy) / maxDiag) * 0.28);
+      const rawT = Math.max(0, Math.min(1, (tabElapsed / TAB_TRANSITION_MS - delay) / (1 - delay)));
+      const easeOutBack = 1 + 2.1 * Math.pow(rawT - 1, 3) + 1.1 * Math.pow(rawT - 1, 2);
+      const animScale = Math.max(0.76, 0.82 + 0.18 * easeOutBack);
+      s = baseSize * animScale;
+      drawX = cx - s * 0.5;
+      drawY = cy - s * 0.5;
+      tileAlpha = Math.min(1, rawT * 1.25);
+    }
+
     const isCircle = cell.item.shape === 'circle';
-    const tileRadius = isCircle ? s * 0.5 : spec.radius;
+    const tileRadius = isCircle ? s * 0.5 : (spec.radius * s) / Math.max(1, spec.cellSize);
 
     ctx.save();
+    ctx.globalAlpha = tileAlpha;
     if (isCircle) {
       ctx.beginPath();
-      ctx.arc(cell.x + s * 0.5, cell.y + s * 0.5, s * 0.5, 0, Math.PI * 2);
+      ctx.arc(drawX + s * 0.5, drawY + s * 0.5, s * 0.5, 0, Math.PI * 2);
       ctx.clip();
     } else {
-      traceRoundBox(ctx, cell.x, cell.y, s, s, tileRadius);
+      traceRoundBox(ctx, drawX, drawY, s, s, tileRadius);
       ctx.clip();
     }
 
     ctx.fillStyle = FALLBACK_COLORS[(cell.itemIndex + cell.col) % FALLBACK_COLORS.length];
-    ctx.fillRect(cell.x, cell.y, s, s);
+    ctx.fillRect(drawX, drawY, s, s);
 
     const img = getCoverImg(cell.item.coverUrl);
     if (img) {
-      drawCoverFit(ctx, img, cell.x, cell.y, s);
+      drawCoverFit(ctx, img, drawX, drawY, s);
     } else {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-      ctx.font = '700 22px sans-serif';
+      ctx.font = `700 ${Math.round(Math.max(15, 22 * (s / Math.max(1, spec.cellSize))))}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('♪', cell.x + s * 0.5, cell.y + s * 0.5);
+      ctx.fillText('♪', drawX + s * 0.5, drawY + s * 0.5);
     }
 
     if (showCaptions && !isCircle) {
-      const grad = ctx.createLinearGradient(0, cell.y + s * 0.55, 0, cell.y + s);
+      const grad = ctx.createLinearGradient(0, drawY + s * 0.55, 0, drawY + s);
       grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
       grad.addColorStop(1, 'rgba(5, 6, 12, 0.84)');
       ctx.fillStyle = grad;
-      ctx.fillRect(cell.x, cell.y + s * 0.55, s, s * 0.45);
+      ctx.fillRect(drawX, drawY + s * 0.55, s, s * 0.45);
       ctx.fillStyle = '#ffffff';
       ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
       const maxChars = Math.max(4, Math.floor((s - 12) / 10.5));
       const label = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
-      ctx.fillText(label, cell.x + 7, cell.y + s - 6);
+      ctx.fillText(label, drawX + 7, drawY + s - 6);
     }
 
     if (cell.item.active) {
       const badgeW = 22;
       const badgeH = 16;
-      const bx = cell.x + s - badgeW - 6;
-      const by = cell.y + 6;
+      const bx = drawX + s - badgeW - 6;
+      const by = drawY + 6;
       traceRoundBox(ctx, bx, by, badgeW, badgeH, 8);
       ctx.fillStyle = 'rgba(8, 10, 18, 0.72)';
       ctx.fill();
@@ -477,13 +506,14 @@ function renderWall(nowMs: number) {
     }
     ctx.restore();
 
-    if (isCircle && showCaptions) {
-      // Render centered pill caption below circle bottom rim inside clip safety
+    if (isCircle && showCaptions && s >= spec.cellSize * 0.66) {
+      const capAlpha = Math.min(1, Math.max(0, (s / spec.cellSize - 0.66) / 0.22));
       ctx.save();
-      ctx.fillStyle = 'rgba(10, 12, 20, 0.78)';
+      ctx.globalAlpha = tileAlpha * capAlpha;
+      ctx.fillStyle = 'rgba(10, 12, 20, 0.82)';
       const pillW = Math.min(s - 6, Math.max(44, cell.item.title.length * 10 + 14));
-      const px = cell.x + (s - pillW) * 0.5;
-      const py = cell.y + s - 19;
+      const px = drawX + (s - pillW) * 0.5;
+      const py = drawY + s - 19;
       traceRoundBox(ctx, px, py, pillW, 17, 8.5);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
@@ -492,31 +522,33 @@ function renderWall(nowMs: number) {
       ctx.textBaseline = 'middle';
       const maxChars = Math.max(3, Math.floor((pillW - 8) / 10));
       const nameStr = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
-      ctx.fillText(nameStr, cell.x + s * 0.5, py + 9);
+      ctx.fillText(nameStr, drawX + s * 0.5, py + 9);
       ctx.restore();
     }
 
     if (cell.item.active) {
       ctx.save();
+      ctx.globalAlpha = tileAlpha;
       ctx.strokeStyle = player.palette.accentLight || '#ff5d7d';
       ctx.lineWidth = 2.2;
       if (isCircle) {
         ctx.beginPath();
-        ctx.arc(cell.x + s * 0.5, cell.y + s * 0.5, s * 0.5 - 1, 0, Math.PI * 2);
+        ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 1), 0, Math.PI * 2);
       } else {
-        traceRoundBox(ctx, cell.x + 1, cell.y + 1, s - 2, s - 2, tileRadius);
+        traceRoundBox(ctx, drawX + 1, drawY + 1, s - 2, s - 2, tileRadius);
       }
       ctx.stroke();
       ctx.restore();
-    } else if (spec.gap > 0) {
+    } else if (spec.gap > 0 || isCircle) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 0.8;
+      ctx.globalAlpha = tileAlpha;
+      ctx.strokeStyle = isCircle ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 0.85;
       if (isCircle) {
         ctx.beginPath();
-        ctx.arc(cell.x + s * 0.5, cell.y + s * 0.5, s * 0.5 - 0.5, 0, Math.PI * 2);
+        ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 0.5), 0, Math.PI * 2);
       } else {
-        traceRoundBox(ctx, cell.x + 0.5, cell.y + 0.5, s - 1, s - 1, tileRadius);
+        traceRoundBox(ctx, drawX + 0.5, drawY + 0.5, s - 1, s - 1, tileRadius);
       }
       ctx.stroke();
       ctx.restore();
@@ -564,6 +596,16 @@ function stepFrame(now: number) {
   if (player.isPlaying && activeTab.value === 'queue') {
     dirty = true;
     needMore = true;
+  }
+
+  if (tabAnimStartMs > 0) {
+    if (now - tabAnimStartMs < TAB_TRANSITION_MS) {
+      dirty = true;
+      needMore = true;
+    } else {
+      tabAnimStartMs = 0;
+      dirty = true;
+    }
   }
 
   if (dirty) {
@@ -746,8 +788,32 @@ function measureWall() {
   }
 }
 
+const TAB_TRANSITION_MS = 290;
+let tabAnimStartMs = 0;
+const tabPanMemory: Record<PortraitWallTab, { x: number; y: number }> = {
+  playlists: { x: 12, y: 98 },
+  albums: { x: 12, y: 98 },
+  artists: { x: 12, y: 98 },
+  queue: { x: 12, y: 98 },
+};
+
+const segTabIndex = computed(() => {
+  if (activeTab.value === 'playlists') return 0;
+  if (activeTab.value === 'albums') return 1;
+  if (activeTab.value === 'artists') return 2;
+  return -1;
+});
+
 function switchTab(tab: PortraitWallTab) {
+  if (tab === activeTab.value) return;
   echoSystem.haptic('selection');
+  tabPanMemory[activeTab.value] = { x: panX, y: panY };
+  velX = 0;
+  velY = 0;
+  const targetPan = tabPanMemory[tab] || { x: 12, y: 98 };
+  panX = targetPan.x;
+  panY = targetPan.y;
+  tabAnimStartMs = performance.now();
   activeTab.value = tab;
   if (tab === 'playlists' && !playlistsStore.playlists.length) {
     void playlistsStore.fetchPlaylists(false);
@@ -888,6 +954,13 @@ onUnmounted(() => {
 
         <div class="mt-2.5 flex justify-center">
           <div class="pw-seg-pill" data-portrait-wall-tabs>
+            <div
+              class="pw-seg-indicator"
+              :style="{
+                opacity: segTabIndex >= 0 ? 1 : 0,
+                transform: `translate3d(${Math.max(0, segTabIndex) * 100}%, 0, 0) scale(${segTabIndex >= 0 ? 1 : 0.9})`,
+              }"
+            />
             <button
               type="button"
               class="pw-seg-btn am-tap"
@@ -1067,27 +1140,45 @@ onUnmounted(() => {
 }
 
 .pw-seg-pill {
-  display: inline-flex;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(68px, 1fr));
   align-items: center;
   padding: 3px;
   border-radius: 999px;
-  gap: 2px;
+}
+
+.pw-seg-indicator {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+  pointer-events: none;
 }
 
 .pw-seg-btn {
+  position: relative;
+  z-index: 1;
   border: 0;
   border-radius: 999px;
   height: 30px;
-  padding: 0 19px;
+  padding: 0 18px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.74);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: color 220ms ease;
 }
 
 .pw-seg-btn.is-active {
-  background: rgba(255, 255, 255, 0.92);
   color: #101218;
 }
 

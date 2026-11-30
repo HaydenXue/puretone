@@ -144,13 +144,13 @@ async function handleSkip() {
         class="lg-sheet-panel rounded-t-[28px] sm:rounded-[28px] sm:max-w-md w-full px-5 pt-4 pb-[calc(var(--safe-bottom)+20px)] max-h-[84vh] flex flex-col"
         @click.stop
       >
-        <div class="flex items-start justify-between gap-3 pb-3.5 am-hairline-b shrink-0">
-          <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-start justify-between pb-3.5 am-hairline-b shrink-0">
+          <div class="flex items-center min-w-0 mr-3">
             <PureToneMark :size="44" />
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[19px] font-bold tracking-tight text-[var(--text-primary)]">{{ t('update.found') }}</span>
-                <span class="px-2 py-0.5 rounded-full am-accent-bg text-white text-[11px] font-bold">
+            <div class="min-w-0 ml-3">
+              <div class="flex items-center flex-wrap">
+                <span class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] mr-1.5">{{ t('update.found') }}</span>
+                <span class="px-2 py-0.5 rounded-full am-accent-bg text-white text-[11px] font-bold mr-1.5">
                   v{{ info.latestVersion }}
                 </span>
                 <span
@@ -168,9 +168,9 @@ async function handleSkip() {
               </div>
               <div
                 v-if="info.checkedVia"
-                class="mt-1 inline-flex items-center gap-1 text-[10.5px] font-semibold am-accent-text"
+                class="mt-1 inline-flex items-center text-[10.5px] font-semibold am-accent-text"
               >
-                <Icon :icon="iconShieldCheck" class="w-3 h-3 shrink-0" />
+                <Icon :icon="iconShieldCheck" class="w-3 h-3 shrink-0 mr-1" />
                 <span class="truncate">{{ t('update.checkedVia', { node: info.checkedVia }) }}</span>
               </div>
             </div>
@@ -188,8 +188,8 @@ async function handleSkip() {
 
         <!-- Release Notes Changelog -->
         <div class="flex-1 am-scroll py-3.5 space-y-2">
-          <div class="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text" />
+          <div class="flex items-center text-[12px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text mr-1.5" />
             <span>{{ t('update.changelog') }}</span>
           </div>
 
@@ -198,8 +198,8 @@ async function handleSkip() {
               <div v-if="item.type === 'heading'" class="text-[14px] font-bold text-[var(--text-primary)] pt-1">
                 {{ item.text }}
               </div>
-              <div v-else-if="item.type === 'bullet'" class="flex items-start gap-2 text-[var(--text-primary)]">
-                <span class="w-1.5 h-1.5 rounded-full am-accent-bg mt-2 shrink-0" />
+              <div v-else-if="item.type === 'bullet'" class="flex items-start text-[var(--text-primary)]">
+                <span class="w-1.5 h-1.5 rounded-full am-accent-bg mt-2 mr-2 shrink-0" />
                 <span class="flex-1">{{ item.text }}</span>
               </div>
               <p v-else class="text-[var(--text-secondary)] m-0">{{ item.text }}</p>
@@ -232,21 +232,21 @@ async function handleSkip() {
         <div class="pt-3 am-hairline-t space-y-2 shrink-0">
           <button
             type="button"
-            class="w-full h-12 rounded-[15px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-2 am-tap"
+            class="w-full h-12 rounded-[15px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center am-tap"
             :disabled="downloading"
             @click="handleDownloadInstall"
           >
-            <Icon :icon="iconDownload" class="w-4.5 h-4.5" />
+            <Icon :icon="iconDownload" class="w-4.5 h-4.5 mr-2" />
             <span>{{ downloading ? t('update.downloading', { pct: progressPct }) : t('update.downloadNow') }}</span>
           </button>
 
           <div class="grid grid-cols-2 gap-2">
             <button
               type="button"
-              class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
+              class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center am-tap"
               @click="handleOpenBrowser"
             >
-              <Icon :icon="iconExternalLink" class="w-4 h-4 shrink-0" />
+              <Icon :icon="iconExternalLink" class="w-4 h-4 shrink-0 mr-1.5" />
               <span class="truncate">{{ t('update.browserDownload') }}</span>
             </button>
             <button

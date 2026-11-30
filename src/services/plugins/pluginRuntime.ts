@@ -1,6 +1,6 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
-import { echoSystem, type HapticStyle, type LocalAudioScanResult } from '@/native/echoSystem';
+import { echoSystem, type HapticStyle, type LocalAudioScanOptions, type LocalAudioScanResult } from '@/native/echoSystem';
 import { callKugouRoute, kugouApi } from '@/services/kugou/kugouEngine';
 import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { computeUtf8Sha256Hex } from './registryClient';
@@ -42,7 +42,7 @@ export interface PluginHostBridge {
   refreshUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
   checkLocalAudioPermission?: () => Promise<boolean>;
   requestLocalAudioPermission?: () => Promise<boolean>;
-  scanLocalAudio?: (options?: { minDurationSec?: number; limit?: number }) => Promise<LocalAudioScanResult>;
+  scanLocalAudio?: (options?: LocalAudioScanOptions) => Promise<LocalAudioScanResult>;
   getLyricStyle?: () => string;
   setLyricStyle?: (styleId: string) => void;
   getLandscapeStage?: () => string;
@@ -494,7 +494,7 @@ class MelunePluginRuntime {
             ? Boolean(await this.host.requestLocalAudioPermission())
             : echoSystem.requestLocalAudioPermission();
         },
-        scanLocalAudio: async (options?: { minDurationSec?: number; limit?: number }) => {
+        scanLocalAudio: async (options?: LocalAudioScanOptions) => {
           this.assertPermission(id, granted, 'media.local');
           return this.host.scanLocalAudio
             ? this.host.scanLocalAudio(options)

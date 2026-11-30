@@ -111,16 +111,17 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
     expect(app).not.toContain('top-[calc(var(--safe-top)+14px)]');
   });
 
-  it('expands landscape 3D CoverFlow wings horizontally across wide viewports', () => {
+  it('expands landscape 3D CoverFlow deck cleanly across wide viewports with layered overlap', () => {
     const cf = readRepo('src/components/CoverFlowStage.vue');
-    expect(cf).toContain('center - 7');
-    expect(cf).toContain('center + 7');
-    expect(cf).toContain('Math.min(232');
+    expect(cf).toContain('center - 6');
+    expect(cf).toContain('center + 6');
+    expect(cf).toContain('Math.min(268');
 
-    const wing5Right = computeCoverFlowCanvasCard(5, 200, 500, 200);
-    const wing5Left = computeCoverFlowCanvasCard(-5, 200, 500, 200);
-    expect(wing5Right.alpha).toBeGreaterThan(0.35);
-    expect(wing5Right.cx - wing5Left.cx).toBeGreaterThan(800);
+    const wing4Right = computeCoverFlowCanvasCard(4, 200, 500, 200);
+    const wing4Left = computeCoverFlowCanvasCard(-4, 200, 500, 200);
+    expect(wing4Right.alpha).toBeGreaterThan(0.35);
+    expect(wing4Right.cx - wing4Left.cx).toBeGreaterThan(480);
+    expect(wing4Right.rightX - wing4Left.leftX).toBeGreaterThan(560);
   });
 
   it('persists global hapticsEnabled toggle and silences web/native haptics when disabled', async () => {

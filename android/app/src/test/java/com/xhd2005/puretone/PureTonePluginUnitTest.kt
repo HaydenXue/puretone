@@ -651,5 +651,50 @@ class PureTonePluginUnitTest {
         assertEquals(260L, EchoPlaybackService.resolveManualCrossfadeDurationMs("gapless"))
         assertEquals(1300L, EchoPlaybackService.resolveManualCrossfadeDurationMs("fade"))
         assertEquals(1700L, EchoPlaybackService.resolveManualCrossfadeDurationMs("rhythm"))
+
+        // 8. Local audio folder extraction, recording exclusion & smart/custom whitelist filter
+        assertEquals(
+            "MIUI/sound_recorder/call_rec",
+            EchoSystemPlugin.extractRelativeAudioFolderPath("/storage/emulated/0/MIUI/sound_recorder/call_rec/a.mp3", false),
+        )
+        assertEquals(
+            "Music/HiRes",
+            EchoSystemPlugin.extractRelativeAudioFolderPath("Music/HiRes/", true),
+        )
+        assertTrue(EchoSystemPlugin.isRecordingOrSystemAudioPath("Recordings", "memo.m4a"))
+        assertTrue(EchoSystemPlugin.isRecordingOrSystemAudioPath("MIUI/sound_recorder", "2026.mp3"))
+        assertFalse(EchoSystemPlugin.isRecordingOrSystemAudioPath("Music/HiRes", "01.flac"))
+        assertTrue(EchoSystemPlugin.isRecommendedMusicFolder("Netease/CloudMusic"))
+
+        assertFalse(
+            EchoSystemPlugin.isFolderSelectedByFilter(
+                relFolderPath = "Recordings",
+                displayFolder = "Recordings",
+                looksLikeRecording = true,
+                includeFolders = emptyList(),
+                excludeFolders = emptyList(),
+                excludeRecordings = true,
+            ),
+        )
+        assertTrue(
+            EchoSystemPlugin.isFolderSelectedByFilter(
+                relFolderPath = "Music/HiRes",
+                displayFolder = "Music/HiRes",
+                looksLikeRecording = false,
+                includeFolders = listOf("Music"),
+                excludeFolders = emptyList(),
+                excludeRecordings = true,
+            ),
+        )
+        assertFalse(
+            EchoSystemPlugin.isFolderSelectedByFilter(
+                relFolderPath = "Download",
+                displayFolder = "Download",
+                looksLikeRecording = false,
+                includeFolders = listOf("Music"),
+                excludeFolders = emptyList(),
+                excludeRecordings = true,
+            ),
+        )
     }
 }

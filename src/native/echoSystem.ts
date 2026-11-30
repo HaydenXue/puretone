@@ -66,6 +66,7 @@ export interface LocalAudioTrackInfo {
   sizeBytes: number;
   fileName: string;
   folder: string;
+  relativePath?: string;
   mimeType: string;
   format: string;
   dateAdded: number;
@@ -73,7 +74,18 @@ export interface LocalAudioTrackInfo {
 
 export interface LocalAudioFolderInfo {
   name: string;
+  path?: string;
   count: number;
+  isRecordingLike?: boolean;
+  isRecommendedMusic?: boolean;
+}
+
+export interface LocalAudioScanOptions {
+  minDurationSec?: number;
+  limit?: number;
+  includeFolders?: string[];
+  excludeFolders?: string[];
+  excludeRecordings?: boolean;
 }
 
 export interface LocalAudioScanResult {
@@ -115,7 +127,9 @@ export interface EchoSystemPluginInterface {
   requestNotificationPermission(): Promise<{ granted: boolean }>;
   checkLocalAudioPermission(): Promise<{ granted: boolean; apiLevel?: number }>;
   requestLocalAudioPermission(): Promise<{ granted: boolean }>;
-  scanLocalAudio(options?: { minDurationSec?: number; limit?: number }): Promise<LocalAudioScanResult>;
+  scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult>;
+  isIgnoringBatteryOptimizations(): Promise<{ ignored: boolean }>;
+  openBatteryOptimizationSettings(): Promise<{ opened: boolean }>;
   openAppNotificationSettings(): Promise<{ opened: boolean }>;
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
@@ -435,7 +449,7 @@ export const echoSystem = {
     return false;
   },
 
-  async scanLocalAudio(options?: { minDurationSec?: number; limit?: number }): Promise<LocalAudioScanResult> {
+  async scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult> {
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.scanLocalAudio(options || {}).catch(() => ({
         granted: false,
@@ -451,6 +465,18 @@ export const echoSystem = {
       };
     }
     return { granted: false, tracks: [], total: 0, folders: [] };
+  },
+
+  async isIgnoringBatteryOptimizations(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return true;
+    const res = await EchoSystemNative.isIgnoringBatteryOptimizations().catch(() => ({ ignored: false }));
+    return Boolean(res?.ignored);
+  },
+
+  async openBatteryOptimizationSettings(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.openBatteryOptimizationSettings().catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
   },
 
   async openAppNotificationSettings(): Promise<boolean> {

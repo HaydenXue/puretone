@@ -1,5 +1,6 @@
 package com.xhd2005.puretone.lockscreen
 
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,7 +14,9 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
@@ -27,6 +30,7 @@ import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -47,9 +51,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Pure-native hardware-accelerated full-screen editorial lock screen for MELUNE (弥音).
@@ -64,10 +70,13 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
     private lateinit var contentColumn: LinearLayout
     private lateinit var clockView: TextView
     private lateinit var dateView: TextView
+    private lateinit var playingDotView: View
+    private lateinit var coverAuraView: View
     private lateinit var coverFrame: FrameLayout
     private lateinit var coverImage: ImageView
     private lateinit var titleView: TextView
     private lateinit var artistView: TextView
+    private lateinit var lyricCard: LinearLayout
     private lateinit var lyricCurrentView: TextView
     private lateinit var lyricNextView: TextView
     private lateinit var seekBar: SeekBar
@@ -134,11 +143,13 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
     override fun onStart() {
         super.onStart()
         EchoPlaybackService.addLockScreenListener(this)
+        backdropView.setBreathingActive(true)
         bindInitialState()
         updateClockAndDate()
     }
 
     override fun onStop() {
+        backdropView.setBreathingActive(false)
         EchoPlaybackService.removeLockScreenListener(this)
         super.onStop()
     }
@@ -264,52 +275,92 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
             contentColumn.addView(previewRow)
         }
 
-        // Editorial Clock + Date Header
+        // Editorial Clock + Date Pill Header (iOS 18 Liquid Lock Aesthetic)
         clockView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 62f)
-            typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
-            letterSpacing = -0.02f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 60f)
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            letterSpacing = -0.03f
             fontFeatureSettings = "tnum"
             includeFontPadding = false
             gravity = Gravity.CENTER
-            setShadowLayer(16f, 0f, 4f, Color.argb(72, 0, 0, 0))
+            setShadowLayer(20f, 0f, 6f, Color.argb(85, 0, 0, 0))
         }
         contentColumn.addView(clockView)
 
-        dateView = TextView(this).apply {
-            setTextColor(Color.argb(200, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            gravity = Gravity.CENTER
+        val datePillRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
                 topMargin = dp(4f)
             }
+            setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999f).toFloat()
+                setColor(Color.argb(30, 255, 255, 255))
+                setStroke(dp(0.6f).coerceAtLeast(1), Color.argb(40, 255, 255, 255))
+            }
         }
-        contentColumn.addView(dateView)
+        playingDotView = View(this).apply {
+            val dotSize = dp(6f)
+            layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply {
+                marginEnd = dp(6f)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(92, 232, 162))
+            }
+        }
+        dateView = TextView(this).apply {
+            setTextColor(Color.argb(226, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+        }
+        datePillRow.addView(playingDotView)
+        datePillRow.addView(dateView)
+        contentColumn.addView(datePillRow)
 
-        // Flexible Centerpiece: Album Artwork + Track Meta + Dual-Line Synced Lyrics
+        // Flexible Centerpiece: Hero Album Artwork + Ambient Aura + Frosted Glass Lyric Card
         val centerSpacerTop = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(1, 0, 0.7f)
+            layoutParams = LinearLayout.LayoutParams(1, 0, 0.75f)
         }
         contentColumn.addView(centerSpacerTop)
 
-        val screenH = resources.displayMetrics.heightPixels
-        val coverSizePx = min(dp(228f), (screenH * 0.27f).roundToInt().coerceAtLeast(dp(168f)))
+        val metrics = resources.displayMetrics
+        val coverSizePx = min(
+            dp(264f),
+            min((metrics.heightPixels * 0.30f).roundToInt(), (metrics.widthPixels * 0.70f).roundToInt()),
+        ).coerceAtLeast(dp(178f))
+        val auraSizePx = coverSizePx + dp(40f)
+        val coverHolder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(auraSizePx, auraSizePx)
+            clipChildren = false
+        }
+        coverAuraView = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(auraSizePx, auraSizePx, Gravity.CENTER)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(66, 90, 145, 255))
+            }
+            alpha = 0.55f
+        }
+        coverHolder.addView(coverAuraView)
+
         coverFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(coverSizePx, coverSizePx)
-            elevation = dp(18f).toFloat()
+            layoutParams = FrameLayout.LayoutParams(coverSizePx, coverSizePx, Gravity.CENTER)
+            elevation = dp(24f).toFloat()
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(22f).toFloat())
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(26f).toFloat())
                 }
             }
             clipToOutline = true
             background = GradientDrawable().apply {
-                cornerRadius = dp(22f).toFloat()
+                cornerRadius = dp(26f).toFloat()
                 setColor(Color.argb(38, 255, 255, 255))
             }
         }
@@ -321,27 +372,41 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setImageResource(R.mipmap.ic_launcher_melune)
         }
+        val coverInnerRim = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            background = GradientDrawable().apply {
+                cornerRadius = dp(26f).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(1f).coerceAtLeast(1), Color.argb(56, 255, 255, 255))
+            }
+        }
         coverFrame.addView(coverImage)
-        contentColumn.addView(coverFrame)
+        coverFrame.addView(coverInnerRim)
+        coverHolder.addView(coverFrame)
+        contentColumn.addView(coverHolder)
 
         titleView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(12f, 0f, 3f, Color.argb(64, 0, 0, 0))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(20f)
+                topMargin = dp(8f)
             }
         }
         contentColumn.addView(titleView)
 
         artistView = TextView(this).apply {
-            setTextColor(Color.argb(182, 255, 255, 255))
+            setTextColor(Color.argb(194, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             gravity = Gravity.CENTER
@@ -356,32 +421,40 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
         }
         contentColumn.addView(artistView)
 
-        // Independent Dual-Line Synced Lyrics Container
-        val lyricBox = LinearLayout(this).apply {
+        // Independent Frosted Glass Lyric Capsule Card
+        lyricCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(18f)
+                topMargin = dp(16f)
             }
-            minimumHeight = dp(58f)
+            setPadding(dp(16f), dp(11f), dp(16f), dp(11f))
+            minimumHeight = dp(64f)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(40, 255, 255, 255), Color.argb(20, 255, 255, 255)),
+            ).apply {
+                cornerRadius = dp(20f).toFloat()
+                setStroke(dp(0.75f).coerceAtLeast(1), Color.argb(48, 255, 255, 255))
+            }
         }
 
         lyricCurrentView = TextView(this).apply {
-            setTextColor(Color.argb(245, 255, 255, 255))
+            setTextColor(Color.argb(248, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(dp(2f).toFloat(), 1.1f)
+            setLineSpacing(dp(2f).toFloat(), 1.12f)
         }
-        lyricBox.addView(lyricCurrentView)
+        lyricCard.addView(lyricCurrentView)
 
         lyricNextView = TextView(this).apply {
-            setTextColor(Color.argb(135, 255, 255, 255))
+            setTextColor(Color.argb(158, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             gravity = Gravity.CENTER
@@ -391,29 +464,50 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(5f)
+                topMargin = dp(4f)
             }
         }
-        lyricBox.addView(lyricNextView)
-        contentColumn.addView(lyricBox)
+        lyricCard.addView(lyricNextView)
+        contentColumn.addView(lyricCard)
 
         val centerSpacerBottom = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(1, 0, 0.9f)
         }
         contentColumn.addView(centerSpacerBottom)
 
-        // Interactive Scrubber + Timestamps
+        // Custom Refined Pill Scrubber + Timestamps
+        val trackBg = GradientDrawable().apply {
+            cornerRadius = dp(99f).toFloat()
+            setColor(Color.argb(58, 255, 255, 255))
+        }
+        val trackProg = ClipDrawable(
+            GradientDrawable().apply {
+                cornerRadius = dp(99f).toFloat()
+                setColor(Color.WHITE)
+            },
+            Gravity.START,
+            ClipDrawable.HORIZONTAL,
+        )
+        val trackLayers = LayerDrawable(arrayOf(trackBg, trackProg)).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
+        val pillThumb = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setSize(dp(12f), dp(12f))
+            setColor(Color.WHITE)
+        }
+
         seekBar = SeekBar(this).apply {
             max = 1000
             progress = 0
             splitTrack = false
+            progressDrawable = trackLayers
+            thumb = pillThumb
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(26f),
             )
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(72, 255, 255, 255))
-            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser && lastDurationMs > 0L) {
@@ -425,11 +519,13 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
 
                 override fun onStartTrackingTouch(sb: SeekBar?) {
                     isScrubbing = true
+                    sb?.animate()?.scaleY(1.22f)?.setDuration(120L)?.start()
                     performHaptic(HapticFeedbackConstants.CLOCK_TICK)
                 }
 
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     isScrubbing = false
+                    sb?.animate()?.scaleY(1.0f)?.setDuration(140L)?.start()
                     val dur = lastDurationMs
                     val prog = sb?.progress ?: 0
                     if (dur > 0L) {
@@ -470,35 +566,43 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
         timeRow.addView(remainingView)
         contentColumn.addView(timeRow)
 
-        // 5-Button Liquid Glass Transport Deck
+        // 5-Button Unified Liquid Glass Transport Dock
         val transportRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                bottomMargin = dp(22f)
+                bottomMargin = dp(18f)
+            }
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(40, 255, 255, 255), Color.argb(22, 255, 255, 255)),
+            ).apply {
+                cornerRadius = dp(34f).toFloat()
+                setStroke(dp(0.75f).coerceAtLeast(1), Color.argb(54, 255, 255, 255))
             }
         }
 
-        btnPlayMode = makeGlassIconButton(dp(44f), dp(21f), R.drawable.ic_ls_repeat_all, false) {
+        btnPlayMode = makeGlassIconButton(dp(42f), dp(20f), R.drawable.ic_ls_repeat_all, false) {
             performHaptic(HapticFeedbackConstants.CLOCK_TICK)
             EchoPlaybackService.activeService?.handleLockScreenCyclePlayMode()
         }
-        btnPrev = makeGlassIconButton(dp(50f), dp(26f), R.drawable.ic_widget_prev, false) {
+        btnPrev = makeGlassIconButton(dp(46f), dp(24f), R.drawable.ic_widget_prev, false) {
             performHaptic(HapticFeedbackConstants.KEYBOARD_TAP)
             EchoPlaybackService.activeService?.handleWidgetPrev()
         }
-        btnPlayPause = makeGlassIconButton(dp(64f), dp(30f), R.drawable.ic_widget_play, true) {
+        btnPlayPause = makeGlassIconButton(dp(58f), dp(28f), R.drawable.ic_widget_play, true) {
             performHaptic(HapticFeedbackConstants.KEYBOARD_TAP)
             EchoPlaybackService.activeService?.handleWidgetTogglePlay()
         }
-        btnNext = makeGlassIconButton(dp(50f), dp(26f), R.drawable.ic_widget_next, false) {
+        btnNext = makeGlassIconButton(dp(46f), dp(24f), R.drawable.ic_widget_next, false) {
             performHaptic(HapticFeedbackConstants.KEYBOARD_TAP)
             EchoPlaybackService.activeService?.handleWidgetNext()
         }
-        btnHeart = makeGlassIconButton(dp(44f), dp(22f), R.drawable.ic_widget_heart, false) {
+        btnHeart = makeGlassIconButton(dp(42f), dp(20f), R.drawable.ic_widget_heart, false) {
             performHaptic(HapticFeedbackConstants.CLOCK_TICK)
             EchoPlaybackService.activeService?.handleWidgetToggleFav()
         }
@@ -618,8 +722,17 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
 
     private fun applySnapshot(s: LockScreenStateSnapshot) {
         titleView.text = s.title.ifBlank { getString(R.string.app_name) }
-        artistView.text = s.artist.ifBlank { "MELUNE" }
+        val cleanArtist = s.artist.ifBlank { "MELUNE" }
+        val cleanAlbum = s.album.trim()
+        artistView.text = if (cleanAlbum.isNotEmpty() && !cleanAlbum.equals(cleanArtist, ignoreCase = true)) {
+            "$cleanArtist · $cleanAlbum"
+        } else {
+            cleanArtist
+        }
         backdropView.setAccentColor(s.accentColor)
+        (coverAuraView.background as? GradientDrawable)?.setColor(
+            Color.argb(82, Color.red(s.accentColor), Color.green(s.accentColor), Color.blue(s.accentColor)),
+        )
 
         if (s.artwork !== lastArtworkRef) {
             lastArtworkRef = s.artwork
@@ -635,12 +748,19 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
             btnPlayPause.setImageResource(
                 if (s.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
             )
-            val targetScale = if (s.isPlaying) 1.0f else 0.90f
+            playingDotView.alpha = if (s.isPlaying) 1f else 0.35f
+            val targetScale = if (s.isPlaying) 1.0f else 0.92f
             coverFrame.animate()
                 .scaleX(targetScale)
                 .scaleY(targetScale)
-                .setDuration(300L)
+                .setDuration(340L)
                 .setInterpolator(DecelerateInterpolator())
+                .start()
+            coverAuraView.animate()
+                .alpha(if (s.isPlaying) 0.72f else 0.25f)
+                .scaleX(if (s.isPlaying) 1.04f else 0.90f)
+                .scaleY(if (s.isPlaying) 1.04f else 0.90f)
+                .setDuration(380L)
                 .start()
         }
 
@@ -661,16 +781,35 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
             btnHeart.setColorFilter(Color.WHITE)
         }
 
-        // Independent Dual-Line Synced Lyrics
+        // Frosted Glass Lyric Card: smooth translation + alpha line advance + translation priority
         val curLyric = s.lyricCurrent.trim()
-        if (curLyric != lastLyricCurrent) {
-            lastLyricCurrent = curLyric
-            lyricCurrentView.animate().cancel()
-            lyricCurrentView.alpha = 0.55f
-            lyricCurrentView.text = curLyric
-            lyricCurrentView.animate().alpha(1f).setDuration(220L).start()
+        val secondaryLyric = s.lyricTranslation.trim().ifEmpty { s.lyricNext.trim() }
+        if (curLyric.isEmpty() && secondaryLyric.isEmpty()) {
+            lyricCurrentView.text = "沉浸聆听 · 余音绵延"
+            lyricCurrentView.setTextColor(Color.argb(175, 255, 255, 255))
+            lyricNextView.visibility = View.GONE
+        } else {
+            lyricCurrentView.setTextColor(Color.argb(248, 255, 255, 255))
+            if (curLyric != lastLyricCurrent) {
+                lastLyricCurrent = curLyric
+                lyricCurrentView.animate().cancel()
+                lyricCurrentView.alpha = 0.45f
+                lyricCurrentView.translationY = dp(6f).toFloat()
+                lyricCurrentView.text = curLyric.ifEmpty { "♪" }
+                lyricCurrentView.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(240L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+            if (secondaryLyric.isNotEmpty()) {
+                lyricNextView.visibility = View.VISIBLE
+                lyricNextView.text = secondaryLyric
+            } else {
+                lyricNextView.visibility = View.GONE
+            }
         }
-        lyricNextView.text = s.lyricNext.trim()
 
         // Progress Scrubber
         lastDurationMs = s.durationMs.coerceAtLeast(0L)
@@ -827,15 +966,34 @@ class MeluneLockScreenActivity : AppCompatActivity(), LockScreenStateListener {
 }
 
 /**
- * Hardware-accelerated atmospheric fluid backdrop derived from the album's dominant accent color.
+ * Hardware-accelerated atmospheric breathing fluid backdrop derived from the album's dominant accent color.
  */
 private class FluidLockBackdropView(context: Context) : View(context) {
     private var accentColor: Int = 0xFF1A2D70.toInt()
     private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val orbPaintA = Paint(Paint.ANTI_ALIAS_FLAG)
     private val orbPaintB = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val orbPaintC = Paint(Paint.ANTI_ALIAS_FLAG)
     private val veilPaint = Paint().apply {
-        color = Color.argb(92, 5, 8, 18)
+        color = Color.argb(96, 5, 7, 16)
+    }
+    private var breathPhase: Float = 0f
+    private val breathAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
+        duration = 14_000L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener { anim ->
+            breathPhase = anim.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    fun setBreathingActive(active: Boolean) {
+        if (active) {
+            if (!breathAnimator.isStarted) breathAnimator.start()
+        } else {
+            if (breathAnimator.isRunning) breathAnimator.cancel()
+        }
     }
 
     fun setAccentColor(color: Int) {
@@ -843,6 +1001,11 @@ private class FluidLockBackdropView(context: Context) : View(context) {
         accentColor = color
         rebuildShaders(width, height)
         invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        breathAnimator.cancel()
+        super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -857,57 +1020,72 @@ private class FluidLockBackdropView(context: Context) : View(context) {
         val b = Color.blue(accentColor)
 
         val topColor = Color.rgb(
-            (r * 0.62f + 14f).roundToInt().coerceIn(14, 150),
-            (g * 0.62f + 16f).roundToInt().coerceIn(16, 150),
-            (b * 0.68f + 26f).roundToInt().coerceIn(22, 175),
+            (r * 0.66f + 16f).roundToInt().coerceIn(14, 155),
+            (g * 0.66f + 18f).roundToInt().coerceIn(16, 155),
+            (b * 0.72f + 28f).roundToInt().coerceIn(22, 180),
         )
         val midColor = Color.rgb(
-            (r * 0.34f + 10f).roundToInt().coerceIn(10, 96),
-            (g * 0.34f + 12f).roundToInt().coerceIn(12, 96),
-            (b * 0.40f + 18f).roundToInt().coerceIn(16, 118),
+            (r * 0.36f + 10f).roundToInt().coerceIn(10, 98),
+            (g * 0.36f + 12f).roundToInt().coerceIn(12, 98),
+            (b * 0.42f + 18f).roundToInt().coerceIn(16, 122),
         )
         val botColor = Color.rgb(
-            (r * 0.14f + 6f).roundToInt().coerceIn(6, 36),
-            (g * 0.14f + 8f).roundToInt().coerceIn(8, 38),
-            (b * 0.20f + 14f).roundToInt().coerceIn(12, 52),
+            (r * 0.14f + 5f).roundToInt().coerceIn(6, 36),
+            (g * 0.14f + 7f).roundToInt().coerceIn(8, 38),
+            (b * 0.20f + 12f).roundToInt().coerceIn(12, 52),
         )
 
         basePaint.shader = LinearGradient(
             0f,
             0f,
-            w * 0.35f,
+            w * 0.40f,
             h.toFloat(),
             intArrayOf(topColor, midColor, botColor),
-            floatArrayOf(0f, 0.52f, 1f),
+            floatArrayOf(0f, 0.50f, 1f),
             Shader.TileMode.CLAMP,
         )
 
         val glowA = Color.argb(
-            135,
-            (r * 1.15f + 24f).roundToInt().coerceIn(40, 235),
-            (g * 1.15f + 24f).roundToInt().coerceIn(40, 235),
-            (b * 1.15f + 32f).roundToInt().coerceIn(56, 250),
+            148,
+            (r * 1.18f + 28f).roundToInt().coerceIn(42, 240),
+            (g * 1.12f + 24f).roundToInt().coerceIn(40, 232),
+            (b * 1.22f + 36f).roundToInt().coerceIn(58, 252),
         )
         orbPaintA.shader = RadialGradient(
             w * 0.22f,
             h * 0.28f,
-            max(w, h) * 0.55f,
+            max(w, h) * 0.56f,
             intArrayOf(glowA, Color.TRANSPARENT),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
         )
 
         val glowB = Color.argb(
-            105,
-            (b * 0.9f + 28f).roundToInt().coerceIn(32, 210),
-            (g * 0.85f + 20f).roundToInt().coerceIn(28, 195),
-            (r * 0.95f + 36f).roundToInt().coerceIn(42, 230),
+            118,
+            (b * 0.88f + 32f).roundToInt().coerceIn(32, 215),
+            (g * 0.85f + 22f).roundToInt().coerceIn(28, 198),
+            (r * 0.96f + 38f).roundToInt().coerceIn(44, 234),
         )
         orbPaintB.shader = RadialGradient(
-            w * 0.82f,
-            h * 0.66f,
+            w * 0.80f,
+            h * 0.64f,
             max(w, h) * 0.52f,
             intArrayOf(glowB, Color.TRANSPARENT),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+
+        val glowC = Color.argb(
+            92,
+            (r * 0.95f + 36f).roundToInt().coerceIn(40, 225),
+            (b * 0.92f + 28f).roundToInt().coerceIn(36, 215),
+            (g * 0.95f + 30f).roundToInt().coerceIn(40, 225),
+        )
+        orbPaintC.shader = RadialGradient(
+            w * 0.50f,
+            h * 0.44f,
+            max(w, h) * 0.46f,
+            intArrayOf(glowC, Color.TRANSPARENT),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
         )
@@ -917,8 +1095,22 @@ private class FluidLockBackdropView(context: Context) : View(context) {
         val wf = width.toFloat()
         val hf = height.toFloat()
         canvas.drawRect(0f, 0f, wf, hf, basePaint)
-        canvas.drawRect(0f, 0f, wf, hf, orbPaintA)
-        canvas.drawRect(0f, 0f, wf, hf, orbPaintB)
+
+        val dxA = cos(breathPhase.toDouble()).toFloat() * wf * 0.06f
+        val dyA = sin(breathPhase.toDouble()).toFloat() * hf * 0.04f
+        canvas.save()
+        canvas.translate(dxA, dyA)
+        canvas.drawRect(-wf * 0.1f, -hf * 0.1f, wf * 1.1f, hf * 1.1f, orbPaintA)
+        canvas.restore()
+
+        val dxB = sin((breathPhase * 1.15f + 1.4f).toDouble()).toFloat() * wf * 0.07f
+        val dyB = cos((breathPhase * 0.9f).toDouble()).toFloat() * hf * 0.05f
+        canvas.save()
+        canvas.translate(dxB, dyB)
+        canvas.drawRect(-wf * 0.1f, -hf * 0.1f, wf * 1.1f, hf * 1.1f, orbPaintB)
+        canvas.restore()
+
+        canvas.drawRect(0f, 0f, wf, hf, orbPaintC)
         canvas.drawRect(0f, 0f, wf, hf, veilPaint)
     }
 }

@@ -133,9 +133,14 @@ jobs:
           echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           mkdir -p dist-updates
+          export RELEASE_NOTES=$(node scripts/extractReleaseNotes.mjs "$TAG")
           node -e '
             const fs = require("fs");
             const isPre = process.env.IS_PRERELEASE === "true";
+            const fallbackNote = isPre
+              ? `弥音 · MELUNE ${process.env.TAG} Beta 尝鲜版发布（支持大陆多路加速下载与 SHA-256 完整性校验），欢迎抢先体验并反馈建议。`
+              : `弥音 · MELUNE ${process.env.TAG} 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。`;
+            const extractedNotes = (process.env.RELEASE_NOTES || "").trim() || fallbackNote;
             const payload = {
               version: process.env.VER,
               tag: process.env.TAG,
@@ -143,9 +148,7 @@ jobs:
               prerelease: isPre,
               title: isPre ? `弥音 · MELUNE ${process.env.TAG} (Beta)` : `弥音 · MELUNE ${process.env.TAG}`,
               publishedAt: process.env.PUB_DATE,
-              releaseNotes: isPre
-                ? `弥音 · MELUNE ${process.env.TAG} Beta 尝鲜版发布（支持大陆多路加速下载与 SHA-256 完整性校验），欢迎抢先体验并反馈建议。`
-                : `弥音 · MELUNE ${process.env.TAG} 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。`,
+              releaseNotes: extractedNotes,
               htmlUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/tag/${process.env.TAG}`,
               apkFileName: process.env.APK_NAME,
               apkSizeBytes: Number(process.env.APK_SIZE),
@@ -157,6 +160,7 @@ jobs:
             if (!isPre) {
               fs.writeFileSync("dist-updates/latest.json", json);
             }
+            fs.writeFileSync("dist-updates/release-notes.md", extractedNotes + "\n");
           '
           echo "=== Generated update manifest (channel=${CHANNEL}, prerelease=${IS_PRERELEASE}) ==="
           cat dist-updates/beta.json
@@ -165,7 +169,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: dist-updates/release-notes.md
           prerelease: ${{ steps.gen_manifest.outputs.prerelease == 'true' }}
           files: |
             android/app/build/outputs/apk/release/MELUNE-*-release.apk

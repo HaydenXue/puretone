@@ -77,7 +77,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(wall).toContain('/album/');
     expect(wall).toContain('kugouApi.searchAlbums');
     expect(wall).toContain('navigateToArtistRef');
-    expect(wall).toContain('ctx.arc(cell.x + s * 0.5');
+    expect(wall).toContain('ctx.arc(drawX + s * 0.5');
   });
 
   it('renders clean karaoke lyrics synchronized across portrait/landscape viewports', () => {

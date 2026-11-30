@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
@@ -829,10 +830,13 @@ class EchoSystemPlugin : Plugin() {
         }
         val minDurationSec = (call.getInt("minDurationSec") ?: 15).coerceIn(0, 600)
         val limit = (call.getInt("limit") ?: 1500).coerceIn(1, 5000)
+        val excludeRecordings = call.getBoolean("excludeRecordings") ?: true
+        val includeFolders = extractStringList(call.getArray("includeFolders"))
+        val excludeFolders = extractStringList(call.getArray("excludeFolders"))
 
         ioExecutor.execute {
             val tracks = JSArray()
-            val folderCounts = LinkedHashMap<String, Int>()
+            val folderStats = LinkedHashMap<String, Triple<String, Int, Boolean>>()
             try {
                 val useRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                 @Suppress("DEPRECATION")
@@ -841,7 +845,7 @@ class EchoSystemPlugin : Plugin() {
                 } else {
                     MediaStore.Audio.Media.DATA
                 }
-                val projection = arrayOf(
+                val cols = mutableListOf(
                     MediaStore.Audio.Media._ID,
                     MediaStore.Audio.Media.TITLE,
                     MediaStore.Audio.Media.ARTIST,
@@ -853,6 +857,15 @@ class EchoSystemPlugin : Plugin() {
                     MediaStore.Audio.Media.DATE_ADDED,
                     pathCol,
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    cols.add(MediaStore.Audio.Media.IS_ALARM)
+                    cols.add(MediaStore.Audio.Media.IS_NOTIFICATION)
+                    cols.add(MediaStore.Audio.Media.IS_RINGTONE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    cols.add(MediaStore.Audio.Media.IS_RECORDING)
+                }
+                val projection = cols.toTypedArray()
                 val selection = if (minDurationSec > 0) {
                     "${MediaStore.Audio.Media.DURATION} >= ?"
                 } else {
@@ -882,9 +895,13 @@ class EchoSystemPlugin : Plugin() {
                     val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
                     val addedIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
                     val pathIdx = cursor.getColumnIndex(pathCol)
+                    val alarmIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_ALARM) else -1
+                    val notifIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION) else -1
+                    val ringIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE) else -1
+                    val recIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
 
                     var count = 0
-                    while (cursor.moveToNext() && count < limit) {
+                    while (cursor.moveToNext()) {
                         val id = cursor.getLong(idIdx)
                         val durationMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
                         val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
@@ -895,11 +912,40 @@ class EchoSystemPlugin : Plugin() {
                             continue
                         }
 
+                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                        val relPath = extractRelativeAudioFolderPath(rawPath, useRelativePath)
+                        val folder = normalizeLocalAudioFolder(relPath)
+                        val systemFlaggedRecording = (alarmIdx >= 0 && cursor.getInt(alarmIdx) == 1) ||
+                            (notifIdx >= 0 && cursor.getInt(notifIdx) == 1) ||
+                            (ringIdx >= 0 && cursor.getInt(ringIdx) == 1) ||
+                            (recIdx >= 0 && cursor.getInt(recIdx) == 1)
+                        val looksRecording = systemFlaggedRecording ||
+                            isRecordingOrSystemAudioPath(relPath, displayName)
+
+                        val prevStat = folderStats[relPath]
+                        folderStats[relPath] = Triple(
+                            folder,
+                            (prevStat?.second ?: 0) + 1,
+                            (prevStat?.third ?: false) || looksRecording,
+                        )
+
+                        if (count >= limit) continue
+                        if (!isFolderSelectedByFilter(
+                                relFolderPath = relPath,
+                                displayFolder = folder,
+                                looksLikeRecording = looksRecording,
+                                includeFolders = includeFolders,
+                                excludeFolders = excludeFolders,
+                                excludeRecordings = excludeRecordings,
+                            )
+                        ) {
+                            continue
+                        }
+
                         val rawTitle = if (titleIdx >= 0) cursor.getString(titleIdx)?.trim().orEmpty() else ""
                         val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
                         val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx)?.trim().orEmpty() else ""
                         val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
-                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
 
                         val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
                         val unknownArtist = rawArtist.isEmpty() ||
@@ -913,11 +959,9 @@ class EchoSystemPlugin : Plugin() {
                         val title = if (titleLooksRawFilename && inferredTitle.isNotEmpty()) inferredTitle else rawTitle.ifEmpty { inferredTitle.ifEmpty { "本地音频" } }
                         val artist = if (unknownArtist) inferredArtist.ifEmpty { "未知歌手" } else rawArtist
                         val album = if (rawAlbum.isEmpty() || rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
-                        val folder = normalizeLocalAudioFolder(rawPath)
                         val format = inferAudioFormatLabel(displayName, mimeType)
                         val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
 
-                        folderCounts[folder] = (folderCounts[folder] ?: 0) + 1
                         tracks.put(
                             JSObject()
                                 .put("id", "local_$id")
@@ -930,6 +974,7 @@ class EchoSystemPlugin : Plugin() {
                                 .put("sizeBytes", sizeBytes)
                                 .put("fileName", displayName)
                                 .put("folder", folder)
+                                .put("relativePath", relPath)
                                 .put("mimeType", mimeType)
                                 .put("format", format)
                                 .put("dateAdded", dateAdded),
@@ -942,10 +987,18 @@ class EchoSystemPlugin : Plugin() {
             }
 
             val foldersArr = JSArray()
-            folderCounts.entries
-                .sortedByDescending { it.value }
-                .forEach { (name, cnt) ->
-                    foldersArr.put(JSObject().put("name", name).put("count", cnt))
+            folderStats.entries
+                .sortedByDescending { it.value.second }
+                .forEach { (relPath, info) ->
+                    val (displayName, cnt, recFlag) = info
+                    foldersArr.put(
+                        JSObject()
+                            .put("name", displayName)
+                            .put("path", relPath)
+                            .put("count", cnt)
+                            .put("isRecordingLike", recFlag)
+                            .put("isRecommendedMusic", !recFlag && isRecommendedMusicFolder(relPath)),
+                    )
                 }
 
             call.resolve(
@@ -955,6 +1008,39 @@ class EchoSystemPlugin : Plugin() {
                     .put("total", tracks.length())
                     .put("folders", foldersArr),
             )
+        }
+    }
+
+    @PluginMethod
+    fun isIgnoringBatteryOptimizations(call: PluginCall) {
+        val ignored = try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        } catch (_: Exception) {
+            false
+        }
+        call.resolve(JSObject().put("ignored", ignored))
+    }
+
+    @PluginMethod
+    fun openBatteryOptimizationSettings(call: PluginCall) {
+        try {
+            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                call.resolve(JSObject().put("opened", true))
+            } catch (_: Exception) {
+                call.resolve(JSObject().put("opened", false))
+            }
         }
     }
 
@@ -1698,6 +1784,114 @@ class EchoSystemPlugin : Plugin() {
          * Pure JVM filter deciding whether a MediaStore audio row is a legitimate music track
          * (filters out short voice alerts, call recordings, WeChat voice clips, and <4KB stubs).
          */
+        private fun extractStringList(arr: JSArray?): List<String> {
+            if (arr == null || arr.length() == 0) return emptyList()
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (item.isNotEmpty()) out.add(item)
+            }
+            return out
+        }
+
+        private val RECORDING_PATH_KEYWORDS = listOf(
+            "recordings", "soundrecorder", "sound_recorder", "recorder",
+            "callrecord", "call_record", "callrec", "voicerecorder", "voice_recorder",
+            "voicenotes", "voice_notes", "sounds", "ringtones", "notifications", "alarms",
+            "micromsg", "tencent/mobileqq", "wechat", "wxwork", "dingtalk",
+        )
+
+        private val RECOMMENDED_MUSIC_KEYWORDS = listOf(
+            "music", "download", "netease", "cloudmusic", "qqmusic", "kugou",
+            "kuwomusic", "kuwo", "hires", "flac", "lossless", "audio", "songs",
+        )
+
+        fun extractRelativeAudioFolderPath(rawPath: String?, isRelativeColumn: Boolean = true): String {
+            var p = rawPath?.replace('\\', '/')?.trim().orEmpty()
+            if (p.isEmpty()) return "根目录"
+            if (!isRelativeColumn && p.contains('/')) {
+                p = p.substringBeforeLast('/', "")
+            }
+            p = p.trimStart('/')
+            val prefixes = listOf(
+                "storage/emulated/0/", "storage/emulated/0",
+                "storage/self/primary/", "storage/self/primary",
+                "mnt/sdcard/", "mnt/sdcard", "sdcard/", "sdcard",
+            )
+            for (prefix in prefixes) {
+                if (p.equals(prefix.trimEnd('/'), ignoreCase = true)) {
+                    p = ""
+                    break
+                }
+                if (p.startsWith(prefix, ignoreCase = true)) {
+                    p = p.substring(prefix.length)
+                    break
+                }
+            }
+            val cleaned = p.split('/').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
+            return cleaned.ifEmpty { "根目录" }
+        }
+
+        fun isRecordingOrSystemAudioPath(relFolderPath: String?, displayName: String?): Boolean {
+            val pathLower = relFolderPath?.replace('\\', '/')?.trim()?.lowercase().orEmpty()
+            val nameLower = displayName?.trim()?.lowercase().orEmpty()
+            if (nameLower.startsWith("call@") ||
+                nameLower.startsWith("rec_") ||
+                nameLower.startsWith("record_") ||
+                nameLower.startsWith("recording_") ||
+                nameLower.startsWith("通话录音") ||
+                nameLower.startsWith("录音")
+            ) {
+                return true
+            }
+            if (pathLower.isEmpty() || pathLower == "根目录") return false
+            val segments = pathLower.split('/').filter { it.isNotEmpty() }
+            return segments.any { seg -> RECORDING_PATH_KEYWORDS.any { kw -> !kw.contains('/') && seg == kw || (seg.contains(kw) && kw.length >= 6) } } ||
+                RECORDING_PATH_KEYWORDS.any { kw -> kw.contains('/') && pathLower.contains(kw) } ||
+                pathLower.contains("录音")
+        }
+
+        fun isRecommendedMusicFolder(relFolderPath: String?): Boolean {
+            val lower = relFolderPath?.trim()?.lowercase().orEmpty()
+            if (lower.isEmpty() || lower == "根目录") return false
+            val segments = lower.split('/').filter { it.isNotEmpty() }
+            return segments.any { seg -> RECOMMENDED_MUSIC_KEYWORDS.any { kw -> seg.contains(kw) } }
+        }
+
+        fun isFolderSelectedByFilter(
+            relFolderPath: String,
+            displayFolder: String,
+            looksLikeRecording: Boolean,
+            includeFolders: List<String>,
+            excludeFolders: List<String>,
+            excludeRecordings: Boolean,
+        ): Boolean {
+            val normPath = relFolderPath.replace('\\', '/').trim().trim('/').lowercase()
+            val normDisp = displayFolder.replace('\\', '/').trim().trim('/').lowercase()
+
+            fun matchesFolderList(rules: List<String>): Boolean {
+                for (rawRule in rules) {
+                    val rule = rawRule.replace('\\', '/').trim().trim('/').lowercase()
+                    if (rule.isEmpty()) continue
+                    if (normPath == rule ||
+                        normPath.startsWith("$rule/") ||
+                        normDisp == rule ||
+                        normDisp.startsWith("$rule/")
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+
+            if (excludeFolders.isNotEmpty() && matchesFolderList(excludeFolders)) return false
+            if (includeFolders.isNotEmpty()) {
+                return matchesFolderList(includeFolders)
+            }
+            if (excludeRecordings && looksLikeRecording) return false
+            return true
+        }
+
         fun isEligibleLocalAudio(
             durationMs: Long,
             sizeBytes: Long,

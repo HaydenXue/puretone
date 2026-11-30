@@ -85,6 +85,7 @@ const showBackupPanel = ref(false);
 const importJsonText = ref('');
 const importingBackup = ref(false);
 const notifGranted = ref(true);
+const batteryUnrestricted = ref(true);
 const showOemIslandHint = ref(false);
 const lockScreenPermGranted = ref(true);
 const showLockScreenPermHint = ref(false);
@@ -211,15 +212,17 @@ function switchTab(next: ProfileSectionTab) {
 }
 
 async function refreshDeviceStats() {
-  const [perm, overlayPerm, cache, snapStats, ver] = await Promise.all([
+  const [perm, overlayPerm, batteryOk, cache, snapStats, ver] = await Promise.all([
     echoSystem.checkNotificationPermission(),
     echoSystem.checkLockScreenOverlayPermission(),
+    echoSystem.isIgnoringBatteryOptimizations(),
     echoPlayer.getAudioCacheStats(),
     echoSystem.getSnapshotCacheStats(),
     getCurrentAppVersion(),
   ]);
   notifGranted.value = perm.granted;
   lockScreenPermGranted.value = overlayPerm;
+  batteryUnrestricted.value = batteryOk;
   cacheUsedBytes.value = cache.usedBytes;
   cacheMaxBytes.value = cache.maxBytes;
   snapshotUsedBytes.value = snapStats.usedBytes;
@@ -384,7 +387,10 @@ async function handleMediaControlAction() {
 
 async function handleOpenAppBatterySettings() {
   echoSystem.haptic('light');
-  await echoSystem.openAppDetailsSettings();
+  const opened = await echoSystem.openBatteryOptimizationSettings();
+  if (!opened) {
+    await echoSystem.openAppDetailsSettings();
+  }
 }
 
 async function handlePreviewLockScreen() {
@@ -933,10 +939,15 @@ async function openAuthorProfile() {
                       <button
                         v-if="notifGranted"
                         type="button"
-                        class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[12px] font-semibold border-0 am-tap truncate"
+                        class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold border-0 inline-flex items-center justify-center am-tap truncate"
+                        :class="batteryUnrestricted ? 'text-[#239941]' : 'text-[#c97200]'"
                         @click="handleOpenAppBatterySettings"
                       >
-                        {{ t('settings.btnKeepAlive') }}
+                        <span
+                          class="w-1.5 h-1.5 rounded-full mr-1.5 shrink-0"
+                          :class="batteryUnrestricted ? 'bg-[#34c759]' : 'bg-[#ff9500]'"
+                        />
+                        <span class="truncate">{{ batteryUnrestricted ? `${t('settings.btnKeepAlive')} · 已放行` : `${t('settings.btnKeepAlive')} · 待放行` }}</span>
                       </button>
                     </div>
                     <button

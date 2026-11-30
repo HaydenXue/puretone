@@ -102,7 +102,8 @@ describe('v2.6.0 Module 1: Beta / Stable Dual Update Channels & SemVer 2.0 Pre-R
     expect(ci).toContain('latest.json');
     expect(ci).toContain('IS_PRERELEASE');
     expect(ci).toContain('prerelease');
-    expect(FALLBACK_APP_VERSION).toBe('2.6.4');
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+    expect(FALLBACK_APP_VERSION).toBe(pkg.version);
   });
 });
 

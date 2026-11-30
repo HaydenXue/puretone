@@ -14,11 +14,13 @@ import android.graphics.Color
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -421,6 +423,19 @@ class EchoPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var transitionWakeLock: PowerManager.WakeLock? = null
+    private var playbackWakeLock: PowerManager.WakeLock? = null
+    private var playbackWifiLock: WifiManager.WifiLock? = null
+
+    private data class CachedArtwork(
+        val bytes: ByteArray,
+        val bitmap: Bitmap?,
+        val accentColor: Int,
+    )
+
+    // 16-entry RAM cache so upcoming tracks already have decoded artwork bytes at track-switch time
+    private val artworkMemoryCache = LruCache<String, CachedArtwork>(16)
+    private val artworkInFlight = ConcurrentHashMap.newKeySet<String>()
+    private var lastTrackChangedAt: Long = 0L
 
     // Service-level single AudioFocus coordinator so Deck B never steals focus from Deck A mid-crossfade.
     private var audioManager: AudioManager? = null
@@ -603,6 +618,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelFade()
         cleanupFadingOutDeck()
         exoPlayer.pause()
+        releaseContinuousPlaybackLocks()
         setActiveDeckRawVolume(targetVolume)
         if (notifyJs) {
             bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
@@ -988,6 +1004,12 @@ class EchoPlaybackService : MediaSessionService() {
                         return
                     }
                     acquireBriefTransitionWakeLock()
+                    // Background Doze safety: if dual-deck mode or EOF hits with queued tracks still buffered natively,
+                    // advance immediately instead of waiting on a suspended WebView JS timer!
+                    if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = false)) {
+                        return
+                    }
+                    releaseContinuousPlaybackLocks()
                     bridgeListener?.onStateChange(false, false, true, currentTrackSeq)
                     syncWidgetState()
                 } else {
@@ -1092,8 +1114,11 @@ class EchoPlaybackService : MediaSessionService() {
                         if (player.mediaItemCount > curIdx + 1) {
                             player.removeMediaItems(curIdx + 1, player.mediaItemCount)
                         }
-                        while (queuedTracks.size > curIdx + 1) {
-                            queuedTracks.removeAt(queuedTracks.lastIndex)
+                        if (curIdx + 1 < player.mediaItemCount) {
+                            player.removeMediaItem(curIdx + 1)
+                        }
+                        if (curIdx + 1 < queuedTracks.size) {
+                            queuedTracks.removeAt(curIdx + 1)
                         }
                         rebuildItemHeaderRegistry()
                         player.seekTo(curIdx, savedPosMs)
@@ -1142,6 +1167,10 @@ class EchoPlaybackService : MediaSessionService() {
                         }
                         return@Runnable
                     }
+                    if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = false)) {
+                        return@Runnable
+                    }
+                    releaseContinuousPlaybackLocks()
                     bridgeListener?.onError(error.errorCodeName, errMsg, expectedSeq)
                     syncWidgetState()
                 }
@@ -1214,6 +1243,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelRetry()
         cancelRecoveryFallback()
         abandonServiceAudioFocus()
+        releaseContinuousPlaybackLocks()
         releaseTransitionWakeLock()
         mainHandler.removeCallbacks(timeTicker)
         try {
@@ -1225,6 +1255,8 @@ class EchoPlaybackService : MediaSessionService() {
         } catch (_: Exception) {
         }
         serviceScope.cancel()
+        artworkMemoryCache.evictAll()
+        artworkInFlight.clear()
         DesktopLyricsOverlayManager.detach()
         if (activeService === this) activeService = null
         mediaSession?.release()
@@ -1239,6 +1271,55 @@ class EchoPlaybackService : MediaSessionService() {
         }
         itemHeadersByKey.clear()
         super.onDestroy()
+    }
+
+    private fun acquireContinuousPlaybackLocks() {
+        try {
+            if (playbackWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                playbackWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PureTone:BackgroundAudio")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (playbackWakeLock?.isHeld == false) {
+                // Bounded safety lease refreshed whenever playback advances/resumes; released immediately on pause/stop.
+                playbackWakeLock?.acquire(4 * 60 * 60 * 1000L)
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            if (playbackWifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                playbackWifiLock = wm?.createWifiLock(mode, "PureTone:AudioStreamWifi")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (playbackWifiLock?.isHeld == false) {
+                playbackWifiLock?.acquire()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseContinuousPlaybackLocks() {
+        try {
+            if (playbackWakeLock?.isHeld == true) {
+                playbackWakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            if (playbackWifiLock?.isHeld == true) {
+                playbackWifiLock?.release()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun acquireBriefTransitionWakeLock() {
@@ -1568,15 +1649,14 @@ class EchoPlaybackService : MediaSessionService() {
         originalCatalogDurationMs = incomingEntry.metadata.durationMs.coerceAtLeast(0L)
         currentTrackSeq += 1
         val newSeq = currentTrackSeq
+        lastTrackChangedAt = System.currentTimeMillis()
         currentMetadata = incomingEntry.metadata
-        currentArtworkBytes = null
-        currentArtworkBitmap = null
         currentLiveLyric = ""
         lockScreenLyricCurrent = ""
         lockScreenLyricNext = ""
         lockScreenLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
-        currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+        val cachedBytes = seedArtworkFromMemoryCache(incomingEntry.metadata.coverUrl)
 
         val outVol = activeDeckRawVol.coerceIn(0f, 1f)
         activeDeckIndex = incomingIdx
@@ -1592,8 +1672,23 @@ class EchoPlaybackService : MediaSessionService() {
         if (plan.incomingStartPosMs > 0L) {
             incomingDeck.player.seekTo(plan.incomingStartPosMs)
         }
+        if (cachedBytes != null) {
+            val activeItem = incomingDeck.player.currentMediaItem
+            if (activeItem != null) {
+                isExplicitLoading = true
+                try {
+                    incomingDeck.player.replaceMediaItem(
+                        incomingDeck.player.currentMediaItemIndex.coerceAtLeast(0),
+                        activeItem.buildUpon().setMediaMetadata(buildMediaMetadata(incomingEntry.metadata, cachedBytes)).build(),
+                    )
+                } finally {
+                    isExplicitLoading = false
+                }
+            }
+        }
         incomingDeck.player.volume = 0f
         requestServiceAudioFocus()
+        acquireContinuousPlaybackLocks()
         incomingDeck.player.play()
         mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
 
@@ -1612,7 +1707,7 @@ class EchoPlaybackService : MediaSessionService() {
         forceRefreshNotification()
         syncWidgetState()
         emitLoudnessTelemetry(incomingDeck.dsp)
-        if (!incomingEntry.metadata.coverUrl.isNullOrBlank()) {
+        if (cachedBytes == null && !incomingEntry.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(incomingEntry.metadata.coverUrl, newSeq, incomingEntry.metadata)
         }
         bridgeListener?.onNativeTrackAdvanced(incomingEntry.queueIndex, newSeq)
@@ -1635,15 +1730,14 @@ class EchoPlaybackService : MediaSessionService() {
         originalCatalogDurationMs = matched.metadata.durationMs.coerceAtLeast(0L)
         currentTrackSeq += 1
         val newSeq = currentTrackSeq
+        lastTrackChangedAt = System.currentTimeMillis()
         currentMetadata = matched.metadata
-        currentArtworkBytes = null
-        currentArtworkBitmap = null
         currentLiveLyric = ""
         lockScreenLyricCurrent = ""
         lockScreenLyricNext = ""
         lockScreenLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
-        currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+        val cachedBytes = seedArtworkFromMemoryCache(matched.metadata.coverUrl)
 
         if (idx > 0 && idx < queuedTracks.size) {
             val trimmed = queuedTracks.subList(idx, queuedTracks.size).toList()
@@ -1660,15 +1754,30 @@ class EchoPlaybackService : MediaSessionService() {
         activeDeck.profile = null
         scheduleAcousticProbe(matched, activeDeck)
         rebuildItemHeaderRegistry()
+        if (cachedBytes != null) {
+            val curItem = exoPlayer.currentMediaItem
+            if (curItem != null) {
+                isExplicitLoading = true
+                try {
+                    exoPlayer.replaceMediaItem(
+                        exoPlayer.currentMediaItemIndex.coerceAtLeast(0),
+                        curItem.buildUpon().setMediaMetadata(buildMediaMetadata(matched.metadata, cachedBytes)).build(),
+                    )
+                } finally {
+                    isExplicitLoading = false
+                }
+            }
+        }
 
         cancelFade()
         setActiveDeckRawVolume(targetVolume)
 
         acquireBriefTransitionWakeLock()
+        acquireContinuousPlaybackLocks()
         forceRefreshNotification()
         syncWidgetState()
         emitLoudnessTelemetry(activeDeck.dsp)
-        if (!matched.metadata.coverUrl.isNullOrBlank()) {
+        if (cachedBytes == null && !matched.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(matched.metadata.coverUrl, newSeq, matched.metadata)
         }
         bridgeListener?.onNativeTrackAdvanced(matched.queueIndex, newSeq)
@@ -1746,9 +1855,8 @@ class EchoPlaybackService : MediaSessionService() {
                     }
                 }
                 currentTrackSeq = trackSeq
+                lastTrackChangedAt = System.currentTimeMillis()
                 currentMetadata = metadata
-                currentArtworkBytes = null
-                currentArtworkBitmap = null
                 currentLiveLyric = ""
                 if (!isRecovery) {
                     lockScreenLyricCurrent = ""
@@ -1756,7 +1864,7 @@ class EchoPlaybackService : MediaSessionService() {
                     lockScreenLyricTranslation = ""
                 }
                 lastLiveLyricUpdatedAt = 0L
-                currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+                val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
                 val mediaId = makeUniqueMediaId(trackSeq, queueIndex, metadata)
                 val entry = QueuedTrackEntry(
@@ -1792,7 +1900,7 @@ class EchoPlaybackService : MediaSessionService() {
                 activeDeck.dsp.setTargetLufs(volumeTargetLufs)
                 activeDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
-                val item = buildMediaItem(mediaId, url, metadata, null, cacheKey)
+                val item = buildMediaItem(mediaId, url, metadata, cachedBytes, cacheKey)
                 setActiveDeckRawVolume(if (autoPlay) 0f else targetVolume)
                 exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
                 exoPlayer.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -1803,6 +1911,7 @@ class EchoPlaybackService : MediaSessionService() {
                 }
                 if (autoPlay) {
                     requestServiceAudioFocus()
+                    acquireContinuousPlaybackLocks()
                 }
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = autoPlay
@@ -1824,7 +1933,7 @@ class EchoPlaybackService : MediaSessionService() {
             syncWidgetState()
             emitLoudnessTelemetry(activeDeck.dsp)
 
-            if (!metadata.coverUrl.isNullOrBlank()) {
+            if (currentArtworkBytes == null && !metadata.coverUrl.isNullOrBlank()) {
                 fetchAndApplyArtwork(metadata.coverUrl, trackSeq, metadata)
             }
         }
@@ -1892,15 +2001,14 @@ class EchoPlaybackService : MediaSessionService() {
                     }
                 }
                 currentTrackSeq = trackSeq
+                lastTrackChangedAt = System.currentTimeMillis()
                 currentMetadata = metadata
-                currentArtworkBytes = null
-                currentArtworkBitmap = null
                 currentLiveLyric = ""
                 lockScreenLyricCurrent = ""
                 lockScreenLyricNext = ""
                 lockScreenLyricTranslation = ""
                 lastLiveLyricUpdatedAt = 0L
-                currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+                val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
                 val mediaId = makeUniqueMediaId(trackSeq, queueIndex, metadata)
                 val entry = QueuedTrackEntry(
@@ -1928,12 +2036,13 @@ class EchoPlaybackService : MediaSessionService() {
                 incomingDeck.dsp.setTargetLufs(volumeTargetLufs)
                 incomingDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
-                val item = buildMediaItem(mediaId, url, metadata, null, cacheKey)
+                val item = buildMediaItem(mediaId, url, metadata, cachedBytes, cacheKey)
                 incomingDeck.player.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                 incomingDeck.player.playbackParameters = PlaybackParameters(currentBaseSpeed)
                 incomingDeck.player.volume = 0f
                 incomingDeck.player.setMediaItem(item)
                 requestServiceAudioFocus()
+                acquireContinuousPlaybackLocks()
                 incomingDeck.player.prepare()
                 incomingDeck.player.playWhenReady = true
                 mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
@@ -1960,7 +2069,7 @@ class EchoPlaybackService : MediaSessionService() {
             forceRefreshNotification()
             syncWidgetState()
             emitLoudnessTelemetry(incomingDeck.dsp)
-            if (!metadata.coverUrl.isNullOrBlank()) {
+            if (currentArtworkBytes == null && !metadata.coverUrl.isNullOrBlank()) {
                 fetchAndApplyArtwork(metadata.coverUrl, trackSeq, metadata)
             }
         }
@@ -2035,6 +2144,7 @@ class EchoPlaybackService : MediaSessionService() {
             if (head != null) queuedTracks.add(head)
             queuedTracks.addAll(entries)
             rebuildItemHeaderRegistry()
+            prewarmUpcomingArtworks(entries)
             applyUpcomingQueuePlan()
         }
     }
@@ -2064,6 +2174,7 @@ class EchoPlaybackService : MediaSessionService() {
     fun play() = mainHandler.post {
         if (!isPlayerReady()) return@post
         requestServiceAudioFocus()
+        acquireContinuousPlaybackLocks()
         exoPlayer.play()
         val fadeInDur = if (playbackFadeInEnabled) {
             min(playbackFadeInMs, 650L).coerceAtLeast(240L)
@@ -2079,6 +2190,7 @@ class EchoPlaybackService : MediaSessionService() {
         if (!isPlayerReady()) return@post
         pausedByTransientFocusLoss = false
         cleanupFadingOutDeck()
+        releaseContinuousPlaybackLocks()
         if (!exoPlayer.isPlaying) {
             exoPlayer.pause()
             setActiveDeckRawVolume(targetVolume)
@@ -2088,7 +2200,8 @@ class EchoPlaybackService : MediaSessionService() {
             return@post
         }
         val startVol = activeDeckRawVol.coerceIn(0f, 1f)
-        animateVolume(startVol, 0f, 180L) {
+        // Brief 65ms pop-free ramp keeps notification Pause->Play response crisp without audio clicks
+        animateVolume(startVol, 0f, 65L) {
             exoPlayer.pause()
             setActiveDeckRawVolume(targetVolume)
             abandonServiceAudioFocus()
@@ -2100,6 +2213,7 @@ class EchoPlaybackService : MediaSessionService() {
     fun fadeOutAndPause(durationMs: Long) = mainHandler.post {
         if (!isPlayerReady()) return@post
         cleanupFadingOutDeck()
+        releaseContinuousPlaybackLocks()
         val startVol = activeDeckRawVol.coerceIn(0f, 1f)
         animateVolume(startVol, 0f, durationMs.coerceIn(200L, 10_000L)) {
             exoPlayer.pause()
@@ -2117,6 +2231,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelRecoveryFallback()
         cleanupFadingOutDeck()
         abandonServiceAudioFocus()
+        releaseContinuousPlaybackLocks()
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
@@ -2275,10 +2390,12 @@ class EchoPlaybackService : MediaSessionService() {
     fun setLiveLyric(lyricLine: String) = mainHandler.post {
         val clean = lyricLine.trim()
         if (clean == currentLiveLyric) return@post
+        val now = System.currentTimeMillis()
         if (clean.isNotEmpty()) {
             if (!isScreenInteractive()) return@post
-            val now = System.currentTimeMillis()
-            if (now - lastLiveLyricUpdatedAt < 2500L) return@post
+            // Avoid SystemUI notification rate-limiting right after a track transition or rapid line swaps
+            if (now - lastTrackChangedAt < 1800L) return@post
+            if (now - lastLiveLyricUpdatedAt < 3000L) return@post
             lastLiveLyricUpdatedAt = now
         }
         currentLiveLyric = clean
@@ -2364,15 +2481,33 @@ class EchoPlaybackService : MediaSessionService() {
         if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && exoPlayer.hasNextMediaItem()) {
             exoPlayer.seekToNextMediaItem()
             requestServiceAudioFocus()
+            acquireContinuousPlaybackLocks()
             exoPlayer.play()
             return
         }
+        if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = true)) {
+            return
+        }
+        bridgeListener?.onMediaCommand("next", null)
+    }
+
+    /**
+     * Advances to `queuedTracks[1]` natively even if standbyDeck wasn't ready, crossfade was still in
+     * progress, or dual-deck hit EOF cleanly in Doze while WebView JS was frozen.
+     */
+    private fun advanceToQueuedNextNative(preferCrossfade: Boolean): Boolean {
+        if (!isPlayerReady() || queuedTracks.size < 2) return false
+        val nextEntry = queuedTracks[1]
+        if (nextEntry.url.isBlank()) return false
+
         val standbyEntry = standbyDeck.currentEntry
-        if (isDualDeckOverlapMode() &&
-            exoPlayer.repeatMode != Player.REPEAT_MODE_ONE &&
+        if (preferCrossfade &&
+            isDualDeckOverlapMode() &&
+            fadeRunnable == null &&
+            fadingOutDeckIndex < 0 &&
             standbyEntry != null &&
-            standbyDeck.player.currentMediaItem != null &&
-            queuedTracks.size >= 2
+            standbyEntry.mediaId == nextEntry.mediaId &&
+            standbyDeck.player.currentMediaItem != null
         ) {
             val manualDur = resolveManualCrossfadeDurationMs(transitionMode)
             val quickPlan = AutoTransitionPlan(
@@ -2383,9 +2518,14 @@ class EchoPlaybackService : MediaSessionService() {
                 outgoingTargetSpeed = currentBaseSpeed,
             )
             triggerAutoDualDeckCrossfade(standbyEntry, quickPlan)
-            return
+            return true
         }
-        bridgeListener?.onMediaCommand("next", null)
+
+        val poppedCurrent = queuedTracks.removeAt(0)
+        pushPreviousTrackHistory(previousTracksHistory, poppedCurrent)
+        val remaining = queuedTracks.toList()
+        commitNativeDirectEntry(targetEntry = nextEntry, trailingEntries = remaining.drop(1))
+        return true
     }
 
     private fun handleSkipPreviousNative() {
@@ -2399,6 +2539,14 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     private fun commitNativePreviousTrack(prev: QueuedTrackEntry) {
+        val currentTail = queuedTracks.filter { it.queueIndex != prev.queueIndex || it.url != prev.url }
+        commitNativeDirectEntry(targetEntry = prev, trailingEntries = currentTail)
+    }
+
+    private fun commitNativeDirectEntry(
+        targetEntry: QueuedTrackEntry,
+        trailingEntries: List<QueuedTrackEntry>,
+    ) {
         cancelFade()
         cancelRetry()
         cancelRecoveryFallback()
@@ -2412,27 +2560,23 @@ class EchoPlaybackService : MediaSessionService() {
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
-        originalCatalogDurationMs = prev.metadata.durationMs.coerceAtLeast(0L)
+        originalCatalogDurationMs = targetEntry.metadata.durationMs.coerceAtLeast(0L)
         currentTrackSeq += 1
         val newSeq = currentTrackSeq
-        currentMetadata = prev.metadata
-        currentArtworkBytes = null
-        currentArtworkBitmap = null
+        lastTrackChangedAt = System.currentTimeMillis()
+        currentMetadata = targetEntry.metadata
         currentLiveLyric = ""
         lockScreenLyricCurrent = ""
         lockScreenLyricNext = ""
         lockScreenLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
-        currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+        val cachedBytes = seedArtworkFromMemoryCache(targetEntry.metadata.coverUrl)
 
-        val currentActive = queuedTracks.firstOrNull()
-        val freshMediaId = makeUniqueMediaId(newSeq, prev.queueIndex, prev.metadata)
-        val restoredEntry = prev.copy(mediaId = freshMediaId)
+        val freshMediaId = makeUniqueMediaId(newSeq, targetEntry.queueIndex, targetEntry.metadata)
+        val restoredEntry = targetEntry.copy(mediaId = freshMediaId)
         queuedTracks.clear()
         queuedTracks.add(restoredEntry)
-        if (currentActive != null && (currentActive.queueIndex != prev.queueIndex || currentActive.url != prev.url)) {
-            queuedTracks.add(currentActive)
-        }
+        queuedTracks.addAll(trailingEntries)
         rebuildItemHeaderRegistry()
 
         activeDeck.currentEntry = restoredEntry
@@ -2447,15 +2591,16 @@ class EchoPlaybackService : MediaSessionService() {
 
         isExplicitLoading = true
         try {
-            val item = buildMediaItem(restoredEntry.mediaId, restoredEntry.url, restoredEntry.metadata, null, restoredEntry.cacheKey)
+            val item = buildMediaItem(restoredEntry.mediaId, restoredEntry.url, restoredEntry.metadata, cachedBytes, restoredEntry.cacheKey)
             setActiveDeckRawVolume(0f)
             exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
             exoPlayer.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             exoPlayer.setMediaItem(item, 0L)
             requestServiceAudioFocus()
+            acquireContinuousPlaybackLocks()
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
-            animateVolume(0f, targetVolume, 240L)
+            animateVolume(0f, targetVolume, 220L)
         } finally {
             isExplicitLoading = false
         }
@@ -2464,10 +2609,10 @@ class EchoPlaybackService : MediaSessionService() {
         forceRefreshNotification()
         syncWidgetState()
         emitLoudnessTelemetry(activeDeck.dsp)
-        if (!prev.metadata.coverUrl.isNullOrBlank()) {
-            fetchAndApplyArtwork(prev.metadata.coverUrl, newSeq, prev.metadata)
+        if (cachedBytes == null && !targetEntry.metadata.coverUrl.isNullOrBlank()) {
+            fetchAndApplyArtwork(targetEntry.metadata.coverUrl, newSeq, targetEntry.metadata)
         }
-        bridgeListener?.onNativeTrackAdvanced(prev.queueIndex, newSeq)
+        bridgeListener?.onNativeTrackAdvanced(targetEntry.queueIndex, newSeq)
     }
 
     private fun launchMeluneLockScreen() {
@@ -2608,30 +2753,92 @@ class EchoPlaybackService : MediaSessionService() {
             .build()
     }
 
+    private fun normalizeArtworkUrl(coverUrl: String?): String {
+        val raw = coverUrl?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        return raw.replace("/240/", "/640/").replace("/400/", "/640/")
+    }
+
+    private fun seedArtworkFromMemoryCache(coverUrl: String?): ByteArray? {
+        val hdUrl = normalizeArtworkUrl(coverUrl)
+        val cached = if (hdUrl.isNotEmpty()) artworkMemoryCache.get(hdUrl) else null
+        return if (cached != null) {
+            currentArtworkBytes = cached.bytes
+            currentArtworkBitmap = cached.bitmap
+            currentAccentColor = cached.accentColor
+            cached.bytes
+        } else {
+            currentArtworkBytes = null
+            currentArtworkBitmap = null
+            currentAccentColor = DEFAULT_NOTIFICATION_ACCENT
+            null
+        }
+    }
+
+    private fun loadAndCacheArtworkSync(hdUrl: String): CachedArtwork? {
+        if (hdUrl.isEmpty()) return null
+        artworkMemoryCache.get(hdUrl)?.let { return it }
+        return try {
+            val req = Request.Builder().url(hdUrl).build()
+            okHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val bytes = res.body?.bytes() ?: return null
+                if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
+                val bmp = try {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } catch (_: Exception) {
+                    null
+                }
+                val accent = bmp?.let { extractAccentColorFromBitmap(it) } ?: DEFAULT_NOTIFICATION_ACCENT
+                CachedArtwork(bytes, bmp, accent).also { artworkMemoryCache.put(hdUrl, it) }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun prewarmUpcomingArtworks(entries: List<QueuedTrackEntry>) {
+        if (entries.isEmpty()) return
+        val urls = entries.take(5).map { normalizeArtworkUrl(it.metadata.coverUrl) }.filter { it.isNotEmpty() }.distinct()
+        for (hdUrl in urls) {
+            if (artworkMemoryCache.get(hdUrl) != null) continue
+            if (!artworkInFlight.add(hdUrl)) continue
+            serviceScope.launch {
+                try {
+                    loadAndCacheArtworkSync(hdUrl)
+                } finally {
+                    artworkInFlight.remove(hdUrl)
+                }
+            }
+        }
+    }
+
     private fun fetchAndApplyArtwork(coverUrl: String, trackSeq: Int, meta: TrackMetadataPayload) {
+        val hdUrl = normalizeArtworkUrl(coverUrl)
+        if (hdUrl.isEmpty()) return
+        artworkMemoryCache.get(hdUrl)?.let { cached ->
+            mainHandler.post {
+                if (trackSeq != currentTrackSeq || !isPlayerReady()) return@post
+                currentArtworkBytes = cached.bytes
+                currentArtworkBitmap = cached.bitmap
+                currentAccentColor = cached.accentColor
+                val activeMeta = currentMetadata ?: meta
+                applyMetadataToActiveItem(activeMeta, cached.bytes)
+                syncWidgetState()
+            }
+            return
+        }
         serviceScope.launch {
             try {
-                val hdUrl = coverUrl.replace("/240/", "/640/").replace("/400/", "/640/")
-                val req = Request.Builder().url(hdUrl).build()
-                okHttpClient.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@launch
-                    val bytes = res.body?.bytes() ?: return@launch
-                    if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@launch
-                    val bmp = try {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    val accent = bmp?.let { extractAccentColorFromBitmap(it) } ?: DEFAULT_NOTIFICATION_ACCENT
-                    mainHandler.post {
-                        if (trackSeq != currentTrackSeq || !isPlayerReady()) return@post
-                        currentArtworkBytes = bytes
-                        currentArtworkBitmap = bmp
-                        currentAccentColor = accent
-                        val activeMeta = currentMetadata ?: meta
-                        applyMetadataToActiveItem(activeMeta, bytes)
-                        syncWidgetState()
-                    }
+                val cached = loadAndCacheArtworkSync(hdUrl) ?: return@launch
+                mainHandler.post {
+                    if (trackSeq != currentTrackSeq || !isPlayerReady()) return@post
+                    currentArtworkBytes = cached.bytes
+                    currentArtworkBitmap = cached.bitmap
+                    currentAccentColor = cached.accentColor
+                    val activeMeta = currentMetadata ?: meta
+                    applyMetadataToActiveItem(activeMeta, cached.bytes)
+                    syncWidgetState()
                 }
             } catch (_: Exception) {
                 // Non-fatal

@@ -31,6 +31,40 @@ const { t } = useI18n();
 const stageRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const centerIndex = ref(Math.max(0, player.currentIndex));
+const controlsVisible = ref(true);
+let controlsHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearControlsTimer() {
+  if (controlsHideTimer) {
+    clearTimeout(controlsHideTimer);
+    controlsHideTimer = null;
+  }
+}
+
+function scheduleControlsAutoHide() {
+  clearControlsTimer();
+  if (!props.active || !player.isPlaying || isDragging) return;
+  controlsHideTimer = setTimeout(() => {
+    if (props.active && player.isPlaying && !isDragging) {
+      controlsVisible.value = false;
+    }
+  }, 3500);
+}
+
+function wakeControls(autoHide = true) {
+  controlsVisible.value = true;
+  if (autoHide) scheduleControlsAutoHide();
+  else clearControlsTimer();
+}
+
+const focusedQualityBadge = computed(() => {
+  if (!isFocusedCurrent.value || !player.sourceTag) return '';
+  const tag = String(player.sourceTag).trim();
+  if (/flac|无损|sq|hires|hi-res|ape|wav/i.test(tag) && !tag.includes('无损')) {
+    return `${tag.toUpperCase()} 无损`;
+  }
+  return tag;
+});
 
 const CARD_FALLBACK_COLORS: readonly string[] = [
   '#232b42',
@@ -185,55 +219,9 @@ function getAspectCropRect(img: HTMLImageElement, targetRatio: number) {
   return { sx: 0, sy: (ih - sh) * 0.5, sw: iw, sh };
 }
 
-// ---- Pre-baked Offscreen Mirror Reflection Strip (Zero Main-Canvas Composite Bugs) ----
-const reflectionCache = new Map<string, HTMLCanvasElement>();
-
-function getReflectionCanvas(url: string, img: HTMLImageElement): HTMLCanvasElement | null {
-  const clean = String(url || '').trim();
-  if (!clean || typeof document === 'undefined') return null;
-  const cached = reflectionCache.get(clean);
-  if (cached) return cached;
-
-  const rw = 128;
-  const rh = 44;
-  const off = document.createElement('canvas');
-  off.width = rw;
-  off.height = rh;
-  const octx = off.getContext('2d');
-  if (!octx) return null;
-
-  const crop = getAspectCropRect(img, 1);
-  // Sample bottom 35% of the cover and mirror vertically downward
-  const srcH = crop.sh * 0.35;
-  const srcY = crop.sy + crop.sh - srcH;
-
-  octx.save();
-  octx.translate(0, rh);
-  octx.scale(1, -1);
-  octx.drawImage(img, crop.sx, srcY, crop.sw, srcH, 0, 0, rw, rh);
-  octx.restore();
-
-  octx.save();
-  octx.globalCompositeOperation = 'destination-in';
-  const fade = octx.createLinearGradient(0, 0, 0, rh);
-  fade.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
-  fade.addColorStop(0.52, 'rgba(255, 255, 255, 0.12)');
-  fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  octx.fillStyle = fade;
-  octx.fillRect(0, 0, rw, rh);
-  octx.restore();
-
-  reflectionCache.set(clean, off);
-  if (reflectionCache.size > 80) {
-    const firstKey = reflectionCache.keys().next().value;
-    if (firstKey) reflectionCache.delete(firstKey);
-  }
-  return off;
-}
-
 /**
  * Traces a true perspective-projected rounded rectangle across local card coordinates `(u, v) in [-1, 1]`.
- * Guarantees smooth 16px+ proportional rounded corners on BOTH the center hero AND steeply tilted side cards.
+ * Guarantees smooth proportional rounded corners on BOTH the center hero AND fanned side cards.
  */
 function traceProjectedRoundedQuad(
   ctx: CanvasRenderingContext2D,
@@ -274,64 +262,50 @@ function traceProjectedRoundedQuad(
 
 function drawCoverFlowCard(
   ctx: CanvasRenderingContext2D,
-  coverUrl: string,
+  _coverUrl: string,
   img: HTMLImageElement | null,
   fallbackColor: string,
   g: CoverFlowCanvasCardGeometry,
   isPlayingThis: boolean,
   eqPhaseMs: number,
 ) {
-  const cornerUV = 0.21; // Smooth ~17px iOS-style rounded corners scaled continuously in 3D space
+  const cornerUV = 0.165;
   const absOff = Math.abs(g.offset);
   const slices = absOff < 0.01 ? 1 : 20;
   const crop = img ? getAspectCropRect(img, 1) : null;
 
-  // 1. Classic soft mirror reflection + warm ambient floor glow (eliminates flat dark ovals!)
-  if (absOff <= 2.35) {
-    const reflectAlpha = g.alpha * Math.max(0.18, 1 - absOff * 0.32);
+  // 1. Soft floor shadow glow beneath the fanned deck stack (clean editorial depth, no mirror flip strip)
+  if (absOff <= 1.15) {
     const botLeft = projectCoverFlowCardPoint(g, -1, 1);
     const botRight = projectCoverFlowCardPoint(g, 1, 1);
-    const floorY = (botLeft.y + botRight.y) * 0.5 + 4;
-
-    ctx.save();
-    ctx.globalAlpha = reflectAlpha * 0.65;
-    const halo = ctx.createRadialGradient(g.cx, floorY + 6, 4, g.cx, floorY + 6, Math.max(18, g.drawW * 0.68));
-    halo.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
-    halo.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
-    halo.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.ellipse(g.cx, floorY + 8, Math.max(16, g.drawW * 0.68), 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    const refCanvas = img ? getReflectionCanvas(coverUrl, img) : null;
-    if (refCanvas) {
+    const floorY = (botLeft.y + botRight.y) * 0.5 + 10;
+    const shadowAlpha = g.alpha * Math.max(0, 1 - absOff * 0.85) * 0.55;
+    if (shadowAlpha > 0.02) {
       ctx.save();
-      ctx.globalAlpha = reflectAlpha * 0.85;
-      traceProjectedRoundedQuad(ctx, g, -1, 1, 1.07, 1.46, cornerUV * 0.72);
-      ctx.clip();
-
-      for (let s = 0; s < slices; s += 1) {
-        const frac0 = s / slices;
-        const frac1 = (s + 1) / slices;
-        const u0 = -1 + frac0 * 2;
-        const u1 = -1 + frac1 * 2;
-        const uMid = (u0 + u1) * 0.5;
-        const p0 = projectCoverFlowCardPoint(g, u0, 1.07);
-        const p1 = projectCoverFlowCardPoint(g, u1, 1.07);
-        const topMid = projectCoverFlowCardPoint(g, uMid, 1.07);
-        const botMid = projectCoverFlowCardPoint(g, uMid, 1.46);
-        const dx = Math.min(p0.x, p1.x);
-        const dw = Math.max(1, Math.abs(p1.x - p0.x)) + 0.85;
-        const dh = Math.max(2, botMid.y - topMid.y);
-        const sx = frac0 * refCanvas.width;
-        const sw = Math.max(1, (frac1 - frac0) * refCanvas.width);
-        ctx.drawImage(refCanvas, sx, 0, sw, refCanvas.height, dx, topMid.y, dw, dh);
-      }
+      ctx.globalAlpha = shadowAlpha;
+      const halo = ctx.createRadialGradient(g.cx, floorY, 6, g.cx, floorY, Math.max(28, g.drawW * 0.72));
+      halo.addColorStop(0, 'rgba(0, 0, 0, 0.52)');
+      halo.addColorStop(0.65, 'rgba(0, 0, 0, 0.16)');
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.ellipse(g.cx, floorY, Math.max(24, g.drawW * 0.72), 14, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
   }
+
+  // 1b. Soft directional inter-layer elevation shadow separating tucked side cards
+  ctx.save();
+  ctx.globalAlpha = g.alpha * (absOff < 0.35 ? 0.52 : 0.42);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = absOff < 0.35 ? 26 : 16;
+  ctx.shadowOffsetX = g.offset === 0 ? 0 : g.offset < 0 ? 4 : -4;
+  ctx.shadowOffsetY = absOff < 0.35 ? 10 : 6;
+  traceProjectedRoundedQuad(ctx, g, -1, 1, -1, 1, cornerUV);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.fill();
+  ctx.restore();
 
   // 2. Main card body clipped inside true perspective-projected rounded quad
   ctx.save();
@@ -375,56 +349,57 @@ function drawCoverFlowCard(
     ctx.fillText('♪', g.cx, g.cy);
   }
 
-  // Smooth directional perspective lighting & depth vignette
+  // Smooth directional depth vignette across stacked cards
   if (g.shadeAlpha > 0.015) {
     const shadeGrad = ctx.createLinearGradient(g.leftX, 0, g.rightX, 0);
     if (g.offset < 0) {
-      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.12).toFixed(3)})`);
-      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.16).toFixed(3)})`);
+      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.15).toFixed(3)})`);
+      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.22).toFixed(3)})`);
     } else {
-      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.16).toFixed(3)})`);
-      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.12).toFixed(3)})`);
+      shadeGrad.addColorStop(0, `rgba(6, 8, 16, ${(g.shadeAlpha * 0.22).toFixed(3)})`);
+      shadeGrad.addColorStop(1, `rgba(6, 8, 16, ${(g.shadeAlpha * 1.15).toFixed(3)})`);
     }
     ctx.fillStyle = shadeGrad;
     ctx.fillRect(g.leftX - 2, outerTL.y - g.halfS * 0.4, g.drawW + 4, Math.max(g.leftH, g.rightH) + g.halfS * 0.8);
   }
 
-  // Playing EQ pill smoothly fading with focus near center (zero threshold snap!)
+  // Circular translucent EQ badge on bottom-right corner of the active hero cover
   if (isPlayingThis && absOff < 0.35) {
     const eqFade = Math.max(0, 1 - absOff / 0.35);
     ctx.save();
     ctx.globalAlpha = g.alpha * eqFade;
-    const brAnchor = projectCoverFlowCardPoint(g, 0.88, 0.88);
-    const pillW = 26;
-    const pillH = 18;
-    const px = brAnchor.x - pillW;
-    const py = brAnchor.y - pillH;
-    traceRoundedRect(ctx, px, py, pillW, pillH, 9);
-    ctx.fillStyle = 'rgba(10, 12, 20, 0.68)';
+    const brAnchor = projectCoverFlowCardPoint(g, 0.78, 0.78);
+    const radius = 14;
+    ctx.beginPath();
+    ctx.arc(brAnchor.x, brAnchor.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(18, 22, 32, 0.72)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-    ctx.lineWidth = 0.75;
+    ctx.lineWidth = 0.8;
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
     for (let b = 0; b < 3; b += 1) {
       const barH = player.isPlaying
-        ? 4 + 5.5 * (0.5 + 0.5 * Math.sin(eqPhaseMs * 0.008 + b * 1.4))
-        : 4.5 + (b === 1 ? 2.5 : 0);
-      ctx.fillRect(px + 6 + b * 5.2, py + pillH - 4.5 - barH, 2.4, barH);
+        ? 4.5 + 6.5 * (0.5 + 0.5 * Math.sin(eqPhaseMs * 0.0085 + b * 1.35))
+        : 5 + (b === 1 ? 3 : 0);
+      const bx = brAnchor.x - 5.2 + b * 4.2;
+      const by = brAnchor.y + 5.5 - barH;
+      traceRoundedRect(ctx, bx, by, 2.2, barH, 1.1);
+      ctx.fill();
     }
     ctx.restore();
   }
 
   ctx.restore();
 
-  // 3. Delicate frosted glass perimeter rim (peaks gently at center, blends softly into depth)
-  const rimAlpha = absOff < 0.25 ? 0.42 : Math.max(0.14, 0.26 - absOff * 0.04);
+  // 3. Crisp frosted perimeter rim (strongest on hero cover, subtly fading deeper in deck)
+  const rimAlpha = absOff < 0.25 ? 0.46 : Math.max(0.12, 0.26 - absOff * 0.04);
   ctx.save();
   ctx.globalAlpha = g.alpha;
   traceProjectedRoundedQuad(ctx, g, -1, 1, -1, 1, cornerUV);
   ctx.strokeStyle = `rgba(255, 255, 255, ${rimAlpha.toFixed(3)})`;
-  ctx.lineWidth = absOff < 0.25 ? 1.1 : 0.8;
+  ctx.lineWidth = absOff < 0.25 ? 1.15 : 0.8;
   ctx.stroke();
   ctx.restore();
 }
@@ -439,7 +414,7 @@ function renderCanvas(nowMs: number) {
   if (cw > 80 && ch > 40 && (cw !== stageW || ch !== stageH)) {
     stageW = cw;
     stageH = ch;
-    cardSize = Math.round(Math.max(126, Math.min(232, (stageH - 28) * 0.76, stageW * 0.285)));
+    cardSize = Math.round(Math.max(142, Math.min(268, (stageH - 42) * 0.72, stageW * 0.31)));
   }
   if (stageW <= 0 || stageH <= 0) return;
 
@@ -467,10 +442,10 @@ function renderCanvas(nowMs: number) {
   }
 
   const center = Math.max(0, Math.min(total - 1, Math.round(scrollPos)));
-  const start = Math.max(0, center - 7);
-  const end = Math.min(total - 1, center + 7);
+  const start = Math.max(0, center - 6);
+  const end = Math.min(total - 1, center + 6);
   const cx = stageW * 0.5;
-  const cy = stageH * 0.44;
+  const cy = stageH * 0.50;
 
   const items: Array<{ index: number; geom: CoverFlowCanvasCardGeometry; coverUrl: string; isPlayingThis: boolean }> = [];
   for (let i = start; i <= end; i += 1) {
@@ -507,7 +482,7 @@ function measureStage() {
   if (w < 120 || h < 80) return;
   stageW = w;
   stageH = h;
-  cardSize = Math.round(Math.max(126, Math.min(232, (h - 28) * 0.76, w * 0.285)));
+  cardSize = Math.round(Math.max(142, Math.min(268, (h - 42) * 0.72, w * 0.31)));
   markDirty();
 }
 
@@ -599,6 +574,7 @@ function getLocalPoint(clientX: number, clientY: number) {
 function onPointerDown(e: PointerEvent) {
   if (!props.active || !player.queue.length || (e.button !== 0 && e.pointerType === 'mouse')) return;
   e.stopPropagation();
+  wakeControls(false);
   animTarget = null;
   velocity = 0;
   activePointerId = e.pointerId;
@@ -647,18 +623,29 @@ function onPointerUp(e: PointerEvent) {
   if (didDragMove) {
     const projected = scrollPos + Math.max(-5, Math.min(5, velocity * 0.24));
     springToIndex(projected, Math.max(-16, Math.min(16, velocity * 0.5)));
+    wakeControls(true);
     return;
   }
 
   const pt = getLocalPoint(e.clientX, e.clientY);
   const hit = hitTestCoverFlowCanvasCard(lastHitItems, pt.x, pt.y);
-  if (!hit) return;
+  if (!hit) {
+    if (controlsVisible.value && player.isPlaying) {
+      clearControlsTimer();
+      controlsVisible.value = false;
+    } else {
+      wakeControls(true);
+    }
+    return;
+  }
 
   if (Math.abs(hit.index - scrollPos) > 0.35) {
     echoSystem.haptic('selection');
     springToIndex(hit.index);
+    wakeControls(true);
     return;
   }
+  wakeControls(true);
   if (hit.index === player.currentIndex) {
     void player.togglePlay();
   } else {
@@ -671,10 +658,12 @@ function onWheel(e: WheelEvent) {
   if (!player.queue.length) return;
   const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
   if (Math.abs(delta) < 4) return;
+  wakeControls(true);
   springToIndex(Math.round(scrollPos) + (delta > 0 ? 1 : -1));
 }
 
 function playFocusedTrack() {
+  wakeControls(true);
   const idx = centerIndex.value;
   if (idx < 0 || idx >= player.queue.length) return;
   if (idx === player.currentIndex) {
@@ -691,6 +680,7 @@ watch(
     if (nextIdx >= 0 && !isDragging) {
       if (props.active) {
         springToIndex(nextIdx);
+        wakeControls(true);
       } else {
         scrollPos = nextIdx;
         centerIndex.value = nextIdx;
@@ -701,8 +691,8 @@ watch(
 );
 
 watch(
-  () => [props.active, player.queue.length, player.isPlaying],
-  ([isAct]) => {
+  () => [props.active, player.queue.length, player.isPlaying] as const,
+  ([isAct, , isPlayingNow]) => {
     if (isAct) {
       if (player.currentIndex >= 0 && !isDragging) {
         stopAnim();
@@ -713,8 +703,10 @@ watch(
       measureStage();
       pumpImageQueue();
       markDirty();
+      wakeControls(Boolean(isPlayingNow));
     } else {
       stopAnim();
+      clearControlsTimer();
     }
   },
   { immediate: true },
@@ -727,11 +719,15 @@ onMounted(() => {
     resizeObs = new ResizeObserver(() => measureStage());
     resizeObs.observe(stageRef.value);
   }
-  if (props.active) markDirty();
+  if (props.active) {
+    markDirty();
+    wakeControls(player.isPlaying);
+  }
 });
 
 onUnmounted(() => {
   stopAnim();
+  clearControlsTimer();
   resizeObs?.disconnect();
   resizeObs = null;
 });
@@ -756,33 +752,33 @@ onUnmounted(() => {
       />
     </div>
 
-    <!-- Compact Centered Track Metadata + Independent Floating Glass Controls -->
+    <!-- Compact Centered Track Metadata + Auto-Hiding Floating Glass Controls -->
     <div v-if="focusedSong" class="cf-bottom-bar" @touchstart.stop>
       <div class="cf-meta-block">
-        <div class="flex items-center justify-center gap-2 min-w-0">
-          <span class="text-[15px] font-bold text-white truncate max-w-[48vw] leading-tight">
+        <div class="flex items-center justify-center min-w-0">
+          <span class="text-[16.5px] font-bold text-white truncate max-w-[54vw] leading-tight">
             {{ focusedSong.title }}
           </span>
           <span
-            v-if="isFocusedCurrent && player.sourceTag"
-            class="px-1.5 py-0.5 rounded-[5px] bg-white/15 text-white/90 text-[9.5px] font-semibold shrink-0"
+            v-if="focusedQualityBadge"
+            class="ml-2 px-2 py-0.5 rounded-[6px] bg-white/14 border border-white/18 text-white/90 text-[10px] font-semibold tracking-wide shrink-0"
           >
-            {{ player.sourceTag }}
+            {{ focusedQualityBadge }}
           </span>
         </div>
-        <div class="text-[11.5px] text-white/65 truncate mt-0.5 leading-tight">
+        <div class="text-[12px] text-white/68 truncate mt-1 leading-tight">
           {{ focusedSong.artist }}
-          <span v-if="focusedSong.album" class="opacity-65"> · {{ focusedSong.album }}</span>
-          <span class="opacity-55 ml-1.5 tabular-nums">{{ centerIndex + 1 }} / {{ player.queue.length }}</span>
+          <span v-if="focusedSong.album" class="opacity-70"> · {{ focusedSong.album }}</span>
+          <span class="opacity-55 ml-2 tabular-nums">{{ centerIndex + 1 }} / {{ player.queue.length }}</span>
         </div>
       </div>
 
-      <div class="cf-controls-row">
+      <div class="cf-controls-row mt-2" :class="{ 'is-idle-hidden': !controlsVisible }" data-coverflow-controls>
         <button
           type="button"
           class="cf-icon-btn am-tap"
           :aria-label="t('song.favorite')"
-          @click="player.currentSong && player.toggleFavorite(player.currentSong)"
+          @click="wakeControls(true); player.currentSong && player.toggleFavorite(player.currentSong)"
         >
           <Icon
             :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
@@ -793,42 +789,42 @@ onUnmounted(() => {
 
         <button
           type="button"
-          class="cf-icon-btn am-tap"
+          class="cf-icon-btn am-tap ml-2.5"
           aria-label="上一首"
-          @click="player.previous(true)"
+          @click="wakeControls(true); player.previous(true)"
         >
           <Icon :icon="iconPlayerTrackPrevFilled" class="w-5.5 h-5.5 text-white" />
         </button>
 
         <button
           type="button"
-          class="cf-primary-btn am-tap"
+          class="cf-primary-btn am-tap ml-2.5"
           @click="playFocusedTrack"
         >
           <Icon
             :icon="isFocusedCurrent && player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
             class="w-5.5 h-5.5"
           />
-          <span v-if="!isFocusedCurrent" class="text-[11.5px] font-semibold pr-1">
+          <span v-if="!isFocusedCurrent" class="text-[11.5px] font-semibold pr-1 ml-1">
             {{ t('common.play') }}
           </span>
         </button>
 
         <button
           type="button"
-          class="cf-icon-btn am-tap"
+          class="cf-icon-btn am-tap ml-2.5"
           aria-label="下一首"
-          @click="player.next()"
+          @click="wakeControls(true); player.next()"
         >
           <Icon :icon="iconPlayerTrackNextFilled" class="w-5.5 h-5.5 text-white" />
         </button>
 
         <button
           type="button"
-          class="cf-icon-btn am-tap"
+          class="cf-icon-btn am-tap ml-2.5"
           :aria-label="playModeLabel"
           data-coverflow-playmode-btn
-          @click="player.cyclePlayMode()"
+          @click="wakeControls(true); player.cyclePlayMode()"
         >
           <Icon :icon="playModeIcon" class="w-4.5 h-4.5 text-white/85" />
         </button>
@@ -845,7 +841,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: max(var(--safe-top), 42px) max(var(--safe-right), 18px) max(var(--safe-bottom), 10px) max(var(--safe-left), 18px);
+  padding: max(var(--safe-top), 32px) max(var(--safe-right), 18px) max(var(--safe-bottom), 14px) max(var(--safe-left), 18px);
   overflow: hidden;
   user-select: none;
 }
@@ -878,24 +874,31 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
   padding: 2px 12px 0;
 }
 
 .cf-meta-block {
   text-align: center;
-  max-width: 78vw;
+  max-width: 82vw;
 }
 
 .cf-controls-row {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
   padding: 4px 12px;
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
   border: 0.5px solid rgba(255, 255, 255, 0.20);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 22px rgba(0, 0, 0, 0.24);
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 280ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cf-controls-row.is-idle-hidden {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  pointer-events: none;
 }
 
 .cf-icon-btn {

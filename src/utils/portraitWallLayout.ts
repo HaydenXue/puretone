@@ -32,6 +32,8 @@ export interface PortraitWallVisibleCell {
   itemIndex: number;
   x: number;
   y: number;
+  drawSize?: number;
+  scale?: number;
   item: PortraitWallTileItem;
 }
 
@@ -106,6 +108,75 @@ export function computeVisiblePortraitWallCells(
   return result;
 }
 
+/**
+ * Apple Watch–style hexagonal honeycomb layout with center-focus radial fisheye magnification
+ * and gentle inward compaction for circular artist portrait clouds.
+ */
+export function computeVisibleWatchHoneycombCells(
+  items: readonly PortraitWallTileItem[],
+  spec: PortraitWallGridSpec,
+  panX: number,
+  panY: number,
+  viewportW: number,
+  viewportH: number,
+): PortraitWallVisibleCell[] {
+  const count = items.length;
+  if (!count || spec.cellSize <= 0 || viewportW <= 0 || viewportH <= 0) return [];
+
+  const hexPitchX = spec.cellSize * 0.96;
+  const hexPitchY = hexPitchX * 0.8660254;
+  const vcx = viewportW * 0.5;
+  const vcy = viewportH * 0.5;
+  const maxR = Math.max(220, Math.hypot(vcx, vcy));
+
+  // Extra margin rows/cols account for outer-ring inward pull compaction
+  const pad = spec.cellSize * 1.8;
+  const rowStart = Math.floor((-pad - panY) / hexPitchY) - 1;
+  const rowEnd = Math.ceil((viewportH + pad - panY) / hexPitchY) + 1;
+  const result: PortraitWallVisibleCell[] = [];
+
+  for (let row = rowStart; row <= rowEnd; row += 1) {
+    const staggerX = Math.abs(row % 2) === 1 ? hexPitchX * 0.5 : 0;
+    const colStart = Math.floor((-pad - panX - staggerX) / hexPitchX) - 1;
+    const colEnd = Math.ceil((viewportW + pad - panX - staggerX) / hexPitchX) + 1;
+
+    for (let col = colStart; col <= colEnd; col += 1) {
+      const rawCx = panX + staggerX + col * hexPitchX + spec.cellSize * 0.5;
+      const rawCy = panY + row * hexPitchY + spec.cellSize * 0.5;
+      const dist = Math.hypot(rawCx - vcx, rawCy - vcy);
+      const normR = dist / maxR;
+      const focusT = Math.exp(-normR * normR * 2.15);
+      const scale = 0.54 + 0.64 * focusT;
+      const drawSize = spec.cellSize * scale;
+      const pull = 1 - (1 - focusT) * 0.14;
+      const finalCx = vcx + (rawCx - vcx) * pull;
+      const finalCy = vcy + (rawCy - vcy) * pull;
+      const x = finalCx - drawSize * 0.5;
+      const y = finalCy - drawSize * 0.5;
+
+      if (x + drawSize < -24 || x > viewportW + 24 || y + drawSize < -24 || y > viewportH + 24) {
+        continue;
+      }
+
+      const linearIdx = row * spec.virtualCols + col + Math.floor(row / 3) * 2;
+      const itemIndex = ((linearIdx % count) + count) % count;
+      result.push({
+        col,
+        row,
+        itemIndex,
+        x,
+        y,
+        drawSize,
+        scale,
+        item: items[itemIndex],
+      });
+    }
+  }
+
+  result.sort((a, b) => (a.scale ?? 1) - (b.scale ?? 1));
+  return result;
+}
+
 export function hitTestPortraitWallCell(
   cells: readonly PortraitWallVisibleCell[],
   cellSize: number,
@@ -114,7 +185,14 @@ export function hitTestPortraitWallCell(
 ): PortraitWallVisibleCell | null {
   for (let i = cells.length - 1; i >= 0; i -= 1) {
     const c = cells[i];
-    if (px >= c.x && px <= c.x + cellSize && py >= c.y && py <= c.y + cellSize) {
+    const s = c.drawSize ?? cellSize;
+    if (c.item.shape === 'circle') {
+      const cx = c.x + s * 0.5;
+      const cy = c.y + s * 0.5;
+      if (Math.hypot(px - cx, py - cy) <= s * 0.52) {
+        return c;
+      }
+    } else if (px >= c.x && px <= c.x + s && py >= c.y && py <= c.y + s) {
       return c;
     }
   }
