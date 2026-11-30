@@ -50,7 +50,6 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
-import com.xhd2005.puretone.lockscreen.MeluneLockScreenActivity
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
@@ -580,20 +579,6 @@ class EchoSystemPlugin : Plugin() {
             } catch (_: Exception) {
                 call.resolve(JSObject().put("opened", false))
             }
-        }
-    }
-
-    @PluginMethod
-    fun previewLockScreen(call: PluginCall) {
-        try {
-            val intent = Intent(context, MeluneLockScreenActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(MeluneLockScreenActivity.EXTRA_PREVIEW, true)
-            }
-            context.startActivity(intent)
-            call.resolve(JSObject().put("launched", true))
-        } catch (_: Exception) {
-            call.resolve(JSObject().put("launched", false))
         }
     }
 

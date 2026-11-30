@@ -82,18 +82,11 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
     expect(player.currentIndex).toBe(2);
   });
 
-  it('defaults customLockScreen to false and persists it cleanly across export/import snapshots', () => {
+  it('ensures full-screen customLockScreen option and UI card are removed while showLockScreenLyrics remains', () => {
     const settings = useSettingsStore();
-    expect(settings.customLockScreen).toBe(false);
-
-    settings.customLockScreen = true;
-    const exported = settings.exportSnapshot();
-    expect(exported.customLockScreen).toBe(true);
-
-    const freshSettings = useSettingsStore();
-    freshSettings.customLockScreen = false;
-    freshSettings.importSnapshot({ customLockScreen: true });
-    expect(freshSettings.customLockScreen).toBe(true);
+    expect(settings.showLockScreenLyrics).toBe(false);
+    expect('customLockScreen' in settings).toBe(false);
+    expect('customLockScreen' in settings.exportSnapshot()).toBe(false);
   });
 
   it('verifies choreographed landscape transitions and cleaned-up Studio controls without EQ popup clutter', () => {
@@ -128,16 +121,16 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
     expect(cfVue).not.toContain('openSongComments');
 
     const settingsVue = readFile('src/components/AccountVipSheet.vue');
-    expect(settingsVue).toContain('data-custom-lockscreen-card');
-    expect(settingsVue).toContain('previewLockScreen');
+    expect(settingsVue).not.toContain('data-custom-lockscreen-card');
+    expect(settingsVue).not.toContain('previewLockScreen');
     expect(settingsVue).toContain('openLockScreenPermissionSettings');
   });
 
-  it('verifies Android native crossfade rotation, keep-screen-on, 5-button MediaSession, history stack & MeluneLockScreenActivity', () => {
+  it('verifies Android native crossfade rotation, keep-screen-on, 5-button MediaSession, history stack & removal of MeluneLockScreenActivity', () => {
     const sysPlugin = readFile('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
     expect(sysPlugin).toContain('ROTATION_ANIMATION_CROSSFADE');
     expect(sysPlugin).toContain('FLAG_KEEP_SCREEN_ON');
-    expect(sysPlugin).toContain('fun previewLockScreen');
+    expect(sysPlugin).not.toContain('fun previewLockScreen');
     expect(sysPlugin).toContain('fun checkLockScreenOverlayPermission');
     expect(sysPlugin).toContain('fun openLockScreenPermissionSettings');
 
@@ -146,23 +139,22 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
     expect(svc).toContain('SLOT_BACK_SECONDARY');
     expect(svc).toContain('SLOT_FORWARD_SECONDARY');
     expect(svc).toContain('previousTracksHistory');
-    expect(svc).toContain('ACTION_SCREEN_OFF');
-    expect(svc).toContain('setLockScreenLyrics');
-    expect(svc).toContain('MeluneLockScreenActivity');
+    expect(svc).not.toContain('ACTION_SCREEN_OFF');
+    expect(svc).not.toContain('setLockScreenLyrics');
+    expect(svc).not.toContain('MeluneLockScreenActivity');
 
-    const lockAct = readFile('android/app/src/main/java/com/xhd2005/puretone/lockscreen/MeluneLockScreenActivity.kt');
-    expect(lockAct).toContain('FluidLockBackdropView');
-    expect(lockAct).toContain('ACTION_TIME_TICK');
-    expect(lockAct).toContain('ACTION_USER_PRESENT');
-    expect(lockAct).toContain('EXTRA_PREVIEW');
+    expect(
+      fs.existsSync(
+        path.resolve(process.cwd(), 'android/app/src/main/java/com/xhd2005/puretone/lockscreen/MeluneLockScreenActivity.kt'),
+      ),
+    ).toBe(false);
 
     const manifest = readFile('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toContain('android.permission.SYSTEM_ALERT_WINDOW');
-    expect(manifest).toContain('.lockscreen.MeluneLockScreenActivity');
-    expect(manifest).toContain('android:showOnLockScreen="true"');
+    expect(manifest).not.toContain('MeluneLockScreenActivity');
   });
 
-  it('ships complete v2.5.4 custom lock-screen i18n keys across zh-CN, zh-TW, and en', () => {
+  it('ensures removed custom lock-screen i18n keys are no longer bundled', () => {
     const keys = [
       'settings.customLockScreen',
       'settings.customLockScreenSub',
@@ -173,9 +165,9 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
     ] as const;
 
     for (const k of keys) {
-      expect(zhCN[k].trim().length).toBeGreaterThan(0);
-      expect(zhTW[k].trim().length).toBeGreaterThan(0);
-      expect(enUS[k].trim().length).toBeGreaterThan(0);
+      expect(k in zhCN).toBe(false);
+      expect(k in zhTW).toBe(false);
+      expect(k in enUS).toBe(false);
     }
   });
 });

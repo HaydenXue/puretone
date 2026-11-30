@@ -380,13 +380,14 @@ watch(
   },
 );
 
-// ---- Full-Row Long-Press Drag Reordering for Up Next Queue ----
+// ---- Dual-Mode Drag Reordering for Up Next Queue (Instant ≡ Grip Handle + Touch/Mouse Long-Press) ----
 const queueScrollRef = ref<HTMLElement | null>(null);
 const draggingQueueIndex = ref(-1);
 const dragOverQueueIndex = ref(-1);
 const dragRowTranslateY = ref(0);
 
-let queueDragPointerId = -1;
+let queueTouchId: number | null = null;
+let queueMouseActive = false;
 let queueHoldTimer: ReturnType<typeof setTimeout> | null = null;
 let queueDragStartX = 0;
 let queueDragStartY = 0;
@@ -447,9 +448,11 @@ function stepQueueAutoScroll() {
 
 function detachQueueWindowListeners() {
   if (typeof window === 'undefined') return;
-  window.removeEventListener('pointermove', onQueueWindowPointerMove);
-  window.removeEventListener('pointerup', onQueueWindowPointerUp);
-  window.removeEventListener('pointercancel', onQueueWindowPointerUp);
+  window.removeEventListener('touchmove', onQueueWindowTouchMove);
+  window.removeEventListener('touchend', onQueueWindowTouchEnd);
+  window.removeEventListener('touchcancel', onQueueWindowTouchEnd);
+  window.removeEventListener('mousemove', onQueueWindowMouseMove);
+  window.removeEventListener('mouseup', onQueueWindowMouseUp);
 }
 
 function cancelQueueDrag() {
@@ -467,11 +470,72 @@ function cancelQueueDrag() {
   draggingQueueIndex.value = -1;
   dragOverQueueIndex.value = -1;
   dragRowTranslateY.value = 0;
-  queueDragPointerId = -1;
+  queueTouchId = null;
+  queueMouseActive = false;
 }
 
-function onQueueWindowPointerMove(e: PointerEvent) {
-  if (e.pointerId !== queueDragPointerId) return;
+function beginActiveQueueDrag(rowIndex: number) {
+  if (queueHoldTimer) {
+    clearTimeout(queueHoldTimer);
+    queueHoldTimer = null;
+  }
+  draggingQueueIndex.value = rowIndex;
+  dragOverQueueIndex.value = rowIndex;
+  dragRowTranslateY.value = 0;
+  const scroller = queueScrollRef.value;
+  if (scroller) {
+    scroller.style.overflowY = 'hidden';
+    scroller.style.touchAction = 'none';
+  }
+  echoSystem.haptic('medium');
+}
+
+function commitAndFinishQueueDrag() {
+  const fromIdx = draggingQueueIndex.value;
+  const toIdx = dragOverQueueIndex.value;
+  cancelQueueDrag();
+  if (fromIdx >= 0) {
+    queueSuppressClickUntil = performance.now() + 280;
+    if (toIdx >= 0 && toIdx !== fromIdx) {
+      player.reorderQueueItem(fromIdx, toIdx);
+      echoSystem.haptic('light');
+    }
+  }
+}
+
+function findTrackedTouch(touches: TouchList): Touch | null {
+  if (queueTouchId === null) return touches[0] ?? null;
+  for (let i = 0; i < touches.length; i += 1) {
+    if (touches[i].identifier === queueTouchId) return touches[i];
+  }
+  return null;
+}
+
+function onQueueWindowTouchMove(e: TouchEvent) {
+  const touch = findTrackedTouch(e.touches);
+  if (!touch) return;
+  const dx = touch.clientX - queueDragStartX;
+  const dy = touch.clientY - queueDragStartY;
+  if (draggingQueueIndex.value < 0) {
+    if (Math.hypot(dx, dy) > 10) {
+      cancelQueueDrag();
+    }
+    return;
+  }
+  if (e.cancelable) e.preventDefault();
+  updateQueueDragTarget(touch.clientY);
+  if (!queueAutoScrollRaf) {
+    queueAutoScrollRaf = requestAnimationFrame(stepQueueAutoScroll);
+  }
+}
+
+function onQueueWindowTouchEnd(e: TouchEvent) {
+  if (queueTouchId !== null && findTrackedTouch(e.touches)) return;
+  commitAndFinishQueueDrag();
+}
+
+function onQueueWindowMouseMove(e: MouseEvent) {
+  if (!queueMouseActive) return;
   const dx = e.clientX - queueDragStartX;
   const dy = e.clientY - queueDragStartY;
   if (draggingQueueIndex.value < 0) {
@@ -487,51 +551,74 @@ function onQueueWindowPointerMove(e: PointerEvent) {
   }
 }
 
-function onQueueWindowPointerUp(e: PointerEvent) {
-  if (e.pointerId !== queueDragPointerId) return;
-  const fromIdx = draggingQueueIndex.value;
-  const toIdx = dragOverQueueIndex.value;
-  cancelQueueDrag();
-  if (fromIdx >= 0) {
-    queueSuppressClickUntil = performance.now() + 280;
-    if (toIdx >= 0 && toIdx !== fromIdx) {
-      player.reorderQueueItem(fromIdx, toIdx);
-      echoSystem.haptic('light');
-    }
-  }
+function onQueueWindowMouseUp() {
+  if (!queueMouseActive) return;
+  commitAndFinishQueueDrag();
 }
 
-function onQueueRowPointerDown(e: PointerEvent, rowIndex: number) {
-  if (e.button !== 0 && e.pointerType === 'mouse') return;
-  if ((e.target as HTMLElement | null)?.closest('button')) return;
-  cancelQueueDrag();
-  queueDragPointerId = e.pointerId;
-  queueDragStartX = e.clientX;
-  queueDragStartY = e.clientY;
-  queueDragCurrentClientY = e.clientY;
-  const rowEl = (e.currentTarget as HTMLElement | null);
+function measureQueueRowPitchFrom(el: HTMLElement | null) {
+  const rowEl = el?.closest('.np-queue-row') as HTMLElement | null;
   const measured = rowEl ? rowEl.getBoundingClientRect().height + 4 : 64;
   queueRowPitch = Math.max(48, Math.round(measured));
+}
+
+function onQueueGripTouchStart(e: TouchEvent, rowIndex: number) {
+  const touch = e.changedTouches[0] || e.touches[0];
+  if (!touch) return;
+  cancelQueueDrag();
+  queueTouchId = touch.identifier;
+  queueDragStartX = touch.clientX;
+  queueDragStartY = touch.clientY;
+  queueDragCurrentClientY = touch.clientY;
+  measureQueueRowPitchFrom(e.currentTarget as HTMLElement | null);
   queueDragStartScrollTop = queueScrollRef.value?.scrollTop ?? 0;
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('pointermove', onQueueWindowPointerMove, { passive: false });
-    window.addEventListener('pointerup', onQueueWindowPointerUp);
-    window.addEventListener('pointercancel', onQueueWindowPointerUp);
+    window.addEventListener('touchmove', onQueueWindowTouchMove, { passive: false });
+    window.addEventListener('touchend', onQueueWindowTouchEnd);
+    window.addEventListener('touchcancel', onQueueWindowTouchEnd);
+  }
+  beginActiveQueueDrag(rowIndex);
+}
+
+function onQueueGripMouseDown(e: MouseEvent, rowIndex: number) {
+  if (e.button !== 0) return;
+  cancelQueueDrag();
+  queueMouseActive = true;
+  queueDragStartX = e.clientX;
+  queueDragStartY = e.clientY;
+  queueDragCurrentClientY = e.clientY;
+  measureQueueRowPitchFrom(e.currentTarget as HTMLElement | null);
+  queueDragStartScrollTop = queueScrollRef.value?.scrollTop ?? 0;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mousemove', onQueueWindowMouseMove, { passive: false });
+    window.addEventListener('mouseup', onQueueWindowMouseUp);
+  }
+  beginActiveQueueDrag(rowIndex);
+}
+
+function onQueueRowTouchStart(e: TouchEvent, rowIndex: number) {
+  if ((e.target as HTMLElement | null)?.closest('button')) return;
+  const touch = e.changedTouches[0] || e.touches[0];
+  if (!touch) return;
+  cancelQueueDrag();
+  queueTouchId = touch.identifier;
+  queueDragStartX = touch.clientX;
+  queueDragStartY = touch.clientY;
+  queueDragCurrentClientY = touch.clientY;
+  measureQueueRowPitchFrom(e.currentTarget as HTMLElement | null);
+  queueDragStartScrollTop = queueScrollRef.value?.scrollTop ?? 0;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('touchmove', onQueueWindowTouchMove, { passive: false });
+    window.addEventListener('touchend', onQueueWindowTouchEnd);
+    window.addEventListener('touchcancel', onQueueWindowTouchEnd);
   }
 
   queueHoldTimer = setTimeout(() => {
-    queueHoldTimer = null;
-    draggingQueueIndex.value = rowIndex;
-    dragOverQueueIndex.value = rowIndex;
-    dragRowTranslateY.value = 0;
-    const scroller = queueScrollRef.value;
-    if (scroller) {
-      scroller.style.overflowY = 'hidden';
-      scroller.style.touchAction = 'none';
-    }
-    echoSystem.haptic('medium');
-  }, 300);
+    beginActiveQueueDrag(rowIndex);
+  }, 260);
 }
 
 function handleQueueRowClick(rowIndex: number) {
@@ -1685,14 +1772,15 @@ function openAudioEffectSheet() {
 
               <div
                 v-for="row in visibleQueueItems"
-                :key="`${row.item.id || row.item.hash}-${row.index}`"
+                :key="row.item.id || `${row.item.hash}-${row.index}`"
                 class="np-queue-row flex items-center p-2 rounded-xl select-none"
                 :class="[
                   row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10',
                   row.index === draggingQueueIndex ? 'is-dragging bg-white/24 shadow-lg' : '',
                 ]"
                 :style="getQueueRowStyle(row.index)"
-                @pointerdown="onQueueRowPointerDown($event, row.index)"
+                @touchstart.passive="onQueueRowTouchStart($event, row.index)"
+                @contextmenu.prevent
                 @click="handleQueueRowClick(row.index)"
               >
                 <div class="w-11 h-11 rounded-[9px] overflow-hidden shrink-0 bg-white/10">
@@ -1731,10 +1819,17 @@ function openAudioEffectSheet() {
                 >
                   <Icon :icon="iconX" class="w-4 h-4" />
                 </button>
-                <Icon
-                  :icon="iconGripVertical"
-                  class="w-4 h-4 text-white/30 ml-0.5 shrink-0 pointer-events-none"
-                />
+                <button
+                  type="button"
+                  class="np-drag-handle w-9 h-10 -mr-1 rounded-xl flex items-center justify-center text-white/55 bg-transparent border-0 shrink-0"
+                  aria-label="拖动调整顺序"
+                  data-queue-drag-handle
+                  @touchstart.stop.prevent="onQueueGripTouchStart($event, row.index)"
+                  @mousedown.stop.prevent="onQueueGripMouseDown($event, row.index)"
+                  @click.stop.prevent
+                >
+                  <Icon :icon="iconGripVertical" class="w-4.5 h-4.5 pointer-events-none" />
+                </button>
               </div>
 
               <button
@@ -2357,6 +2452,24 @@ function openAudioEffectSheet() {
   background: rgba(255, 255, 255, 0.92);
   color: #111111;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.np-queue-row {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.np-drag-handle {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.np-drag-handle:active {
+  cursor: grabbing;
 }
 
 .np-queue-row.is-dragging {

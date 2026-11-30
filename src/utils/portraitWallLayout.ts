@@ -34,6 +34,7 @@ export interface PortraitWallVisibleCell {
   y: number;
   drawSize?: number;
   scale?: number;
+  alpha?: number;
   item: PortraitWallTileItem;
 }
 
@@ -108,9 +109,24 @@ export function computeVisiblePortraitWallCells(
   return result;
 }
 
+const SQRT_PI_HALF = Math.sqrt(Math.PI) * 0.5;
+const WATCH_HEX_ROOT3_HALF = Math.sqrt(3) * 0.5;
+
+/** Abramowitz & Stegun 7.1.26 rational approximation to erf(x) (error < 1.5e-7). */
+function approxErf(x: number): number {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const poly =
+    (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) *
+      t);
+  return sign * (1 - poly * Math.exp(-ax * ax));
+}
+
 /**
- * Apple Watch–style hexagonal honeycomb layout with center-focus radial fisheye magnification
- * and gentle inward compaction for circular artist portrait clouds.
+ * Apple Watch–style spherical dome hexagonal cluster with guaranteed ZERO circle overlap:
+ * Because radial screen displacement is the exact integral of `s(r)`, both radial & tangential
+ * center-to-center spacing scale strictly >= diameter / 0.84 everywhere on screen!
  */
 export function computeVisibleWatchHoneycombCells(
   items: readonly PortraitWallTileItem[],
@@ -123,42 +139,56 @@ export function computeVisibleWatchHoneycombCells(
   const count = items.length;
   if (!count || spec.cellSize <= 0 || viewportW <= 0 || viewportH <= 0) return [];
 
-  const hexPitchX = spec.cellSize * 0.96;
-  const hexPitchY = hexPitchX * 0.8660254;
+  const step = spec.cellSize * 1.14;
+  const hexPitchX = step;
+  const hexPitchY = step * WATCH_HEX_ROOT3_HALF;
+  const baseDiameter = step * 0.84;
+
   const vcx = viewportW * 0.5;
   const vcy = viewportH * 0.5;
-  const maxR = Math.max(220, Math.hypot(vcx, vcy));
+  const sigma = Math.max(145, Math.min(viewportW, viewportH) * 0.56);
+  const domeBase = 0.42;
+  const domeBoost = 0.72; // peak scale at exact center = 1.14
 
-  // Extra margin rows/cols account for outer-ring inward pull compaction
-  const pad = spec.cellSize * 1.8;
-  const rowStart = Math.floor((-pad - panY) / hexPitchY) - 1;
-  const rowEnd = Math.ceil((viewportH + pad - panY) / hexPitchY) + 1;
+  // Because inverse dome projection compresses outer coords toward center visually,
+  // sample a slightly wider world lattice range so icons still populate screen margins cleanly.
+  const worldPad = step * 3.8;
+  const rowStart = Math.floor((-worldPad - panY) / hexPitchY) - 1;
+  const rowEnd = Math.ceil((viewportH + worldPad - panY) / hexPitchY) + 1;
   const result: PortraitWallVisibleCell[] = [];
 
   for (let row = rowStart; row <= rowEnd; row += 1) {
     const staggerX = Math.abs(row % 2) === 1 ? hexPitchX * 0.5 : 0;
-    const colStart = Math.floor((-pad - panX - staggerX) / hexPitchX) - 1;
-    const colEnd = Math.ceil((viewportW + pad - panX - staggerX) / hexPitchX) + 1;
+    const colStart = Math.floor((-worldPad - panX - staggerX) / hexPitchX) - 1;
+    const colEnd = Math.ceil((viewportW + worldPad - panX - staggerX) / hexPitchX) + 1;
 
     for (let col = colStart; col <= colEnd; col += 1) {
-      const rawCx = panX + staggerX + col * hexPitchX + spec.cellSize * 0.5;
-      const rawCy = panY + row * hexPitchY + spec.cellSize * 0.5;
-      const dist = Math.hypot(rawCx - vcx, rawCy - vcy);
-      const normR = dist / maxR;
-      const focusT = Math.exp(-normR * normR * 2.15);
-      const scale = 0.54 + 0.64 * focusT;
-      const drawSize = spec.cellSize * scale;
-      const pull = 1 - (1 - focusT) * 0.14;
-      const finalCx = vcx + (rawCx - vcx) * pull;
-      const finalCy = vcy + (rawCy - vcy) * pull;
-      const x = finalCx - drawSize * 0.5;
-      const y = finalCy - drawSize * 0.5;
+      const worldCx = panX + staggerX + col * hexPitchX + step * 0.5;
+      const worldCy = panY + row * hexPitchY + step * 0.5;
+      const dx = worldCx - vcx;
+      const dy = worldCy - vcy;
+      const r = Math.hypot(dx, dy);
 
-      if (x + drawSize < -24 || x > viewportW + 24 || y + drawSize < -24 || y > viewportH + 24) {
+      const u = r / sigma;
+      const s = domeBase + domeBoost * Math.exp(-u * u);
+      const rScreen = domeBase * r + domeBoost * sigma * SQRT_PI_HALF * approxErf(u);
+      const ratio = r > 1e-4 ? rScreen / r : domeBase + domeBoost;
+
+      const drawSize = baseDiameter * s;
+      const cx = vcx + dx * ratio;
+      const cy = vcy + dy * ratio;
+      const x = cx - drawSize * 0.5;
+      const y = cy - drawSize * 0.5;
+
+      if (x + drawSize < -12 || x > viewportW + 12 || y + drawSize < -12 || y > viewportH + 12) {
         continue;
       }
 
-      const linearIdx = row * spec.virtualCols + col + Math.floor(row / 3) * 2;
+      const normDist = Math.hypot(dx * ratio, dy * ratio) / Math.max(200, Math.hypot(vcx, vcy));
+      const alpha = Math.max(0.18, Math.min(1, 1.12 - normDist * 0.72));
+
+      // Co-prime 2D lattice mixing avoids adjacent duet duplicates when count is small
+      const linearIdx = row * spec.virtualCols + col * 3 + Math.floor(row / 2) * 5;
       const itemIndex = ((linearIdx % count) + count) % count;
       result.push({
         col,
@@ -167,7 +197,8 @@ export function computeVisibleWatchHoneycombCells(
         x,
         y,
         drawSize,
-        scale,
+        scale: s,
+        alpha,
         item: items[itemIndex],
       });
     }

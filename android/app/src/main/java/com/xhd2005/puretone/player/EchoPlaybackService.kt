@@ -71,7 +71,6 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.R
-import com.xhd2005.puretone.lockscreen.MeluneLockScreenActivity
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.widget.PureToneWidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -107,24 +106,18 @@ data class QueuedTrackEntry(
     val cacheKey: String?,
 )
 
-data class LockScreenStateSnapshot(
+data class DesktopLyricsSnapshot(
     val title: String,
     val artist: String,
-    val album: String,
     val isPlaying: Boolean,
-    val isFavorite: Boolean,
-    val playMode: String,
-    val positionMs: Long,
-    val durationMs: Long,
-    val artwork: Bitmap?,
     val accentColor: Int,
     val lyricCurrent: String,
     val lyricNext: String,
     val lyricTranslation: String = "",
 )
 
-interface LockScreenStateListener {
-    fun onLockScreenStateChanged(snapshot: LockScreenStateSnapshot)
+interface DesktopLyricsStateListener {
+    fun onDesktopLyricsStateChanged(snapshot: DesktopLyricsSnapshot)
 }
 
 interface PlayerBridgeListener {
@@ -469,9 +462,9 @@ class EchoPlaybackService : MediaSessionService() {
     private var currentAccentColor: Int = DEFAULT_NOTIFICATION_ACCENT
     private var currentLiveLyric: String = ""
     private var lastLiveLyricUpdatedAt: Long = 0L
-    private var lockScreenLyricCurrent: String = ""
-    private var lockScreenLyricNext: String = ""
-    private var lockScreenLyricTranslation: String = ""
+    private var desktopLyricCurrent: String = ""
+    private var desktopLyricNext: String = ""
+    private var desktopLyricTranslation: String = ""
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
@@ -626,18 +619,6 @@ class EchoPlaybackService : MediaSessionService() {
         syncWidgetState()
     }
 
-    private val screenLockReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                mainHandler.post {
-                    if (isCustomLockScreenEnabled(applicationContext) && isCurrentlyActive()) {
-                        launchMeluneLockScreen()
-                    }
-                }
-            }
-        }
-    }
-
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
@@ -707,9 +688,6 @@ class EchoPlaybackService : MediaSessionService() {
                 }
 
                 bridgeListener?.onTimeUpdate(pos, dur, true, currentTrackSeq)
-                if (lockScreenListeners.isNotEmpty()) {
-                    notifyLockScreenListeners()
-                }
             }
             mainHandler.postDelayed(this, 160L)
         }
@@ -743,7 +721,7 @@ class EchoPlaybackService : MediaSessionService() {
                     bridgeListener?.onMediaCommand("toggleFavorite", null)
                 }
                 ACTION_CYCLE_PLAY_MODE -> {
-                    handleLockScreenCyclePlayMode()
+                    cyclePlayModeFromController()
                 }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -821,12 +799,6 @@ class EchoPlaybackService : MediaSessionService() {
             this,
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        ContextCompat.registerReceiver(
-            this,
-            screenLockReceiver,
-            IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
@@ -1250,10 +1222,6 @@ class EchoPlaybackService : MediaSessionService() {
             unregisterReceiver(noisyReceiver)
         } catch (_: Exception) {
         }
-        try {
-            unregisterReceiver(screenLockReceiver)
-        } catch (_: Exception) {
-        }
         serviceScope.cancel()
         artworkMemoryCache.evictAll()
         artworkInFlight.clear()
@@ -1652,9 +1620,9 @@ class EchoPlaybackService : MediaSessionService() {
         lastTrackChangedAt = System.currentTimeMillis()
         currentMetadata = incomingEntry.metadata
         currentLiveLyric = ""
-        lockScreenLyricCurrent = ""
-        lockScreenLyricNext = ""
-        lockScreenLyricTranslation = ""
+        desktopLyricCurrent = ""
+        desktopLyricNext = ""
+        desktopLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
         val cachedBytes = seedArtworkFromMemoryCache(incomingEntry.metadata.coverUrl)
 
@@ -1733,9 +1701,9 @@ class EchoPlaybackService : MediaSessionService() {
         lastTrackChangedAt = System.currentTimeMillis()
         currentMetadata = matched.metadata
         currentLiveLyric = ""
-        lockScreenLyricCurrent = ""
-        lockScreenLyricNext = ""
-        lockScreenLyricTranslation = ""
+        desktopLyricCurrent = ""
+        desktopLyricNext = ""
+        desktopLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
         val cachedBytes = seedArtworkFromMemoryCache(matched.metadata.coverUrl)
 
@@ -1858,11 +1826,9 @@ class EchoPlaybackService : MediaSessionService() {
                 lastTrackChangedAt = System.currentTimeMillis()
                 currentMetadata = metadata
                 currentLiveLyric = ""
-                if (!isRecovery) {
-                    lockScreenLyricCurrent = ""
-                    lockScreenLyricNext = ""
-                    lockScreenLyricTranslation = ""
-                }
+                desktopLyricCurrent = ""
+                desktopLyricNext = ""
+                desktopLyricTranslation = ""
                 lastLiveLyricUpdatedAt = 0L
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
@@ -2004,9 +1970,9 @@ class EchoPlaybackService : MediaSessionService() {
                 lastTrackChangedAt = System.currentTimeMillis()
                 currentMetadata = metadata
                 currentLiveLyric = ""
-                lockScreenLyricCurrent = ""
-                lockScreenLyricNext = ""
-                lockScreenLyricTranslation = ""
+                desktopLyricCurrent = ""
+                desktopLyricNext = ""
+                desktopLyricTranslation = ""
                 lastLiveLyricUpdatedAt = 0L
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
@@ -2259,7 +2225,6 @@ class EchoPlaybackService : MediaSessionService() {
         val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             ?: (currentMetadata?.durationMs ?: 0L)
         bridgeListener?.onTimeUpdate(safePos, dur, effectiveIsPlaying(), currentTrackSeq)
-        notifyLockScreenListeners()
     }
 
     fun setVolume(volume: Float) = mainHandler.post {
@@ -2298,20 +2263,10 @@ class EchoPlaybackService : MediaSessionService() {
                 applyUpcomingQueuePlan()
             }
             refreshCustomNotificationButtons()
-            notifyLockScreenListeners()
         }
     }
 
-    fun setLockScreenLyrics(current: String, next: String, translation: String = "") = mainHandler.post {
-        val c = current.trim()
-        val n = next.trim()
-        val tr = translation.trim()
-        if (c == lockScreenLyricCurrent && n == lockScreenLyricNext && tr == lockScreenLyricTranslation) return@post
-        lockScreenLyricCurrent = c
-        lockScreenLyricNext = n
-        lockScreenLyricTranslation = tr
-        notifyLockScreenListeners()
-    }
+    @Suppress("UNUSED_PARAMETER")
 
     fun setTransitionConfig(
         mode: String,
@@ -2403,6 +2358,17 @@ class EchoPlaybackService : MediaSessionService() {
         applyMetadataToActiveItem(meta, currentArtworkBytes)
     }
 
+    fun setDesktopLyricsLines(current: String, next: String, translation: String = "") = mainHandler.post {
+        val c = current.trim()
+        val n = next.trim()
+        val tr = translation.trim()
+        if (c == desktopLyricCurrent && n == desktopLyricNext && tr == desktopLyricTranslation) return@post
+        desktopLyricCurrent = c
+        desktopLyricNext = n
+        desktopLyricTranslation = tr
+        notifyDesktopLyricsListeners()
+    }
+
     fun updateMetadata(metadata: TrackMetadataPayload) {
         mainHandler.post {
             currentMetadata = metadata
@@ -2454,7 +2420,7 @@ class EchoPlaybackService : MediaSessionService() {
         mainHandler.post { handleSkipPreviousNative() }
     }
 
-    fun handleLockScreenCyclePlayMode() {
+    fun cyclePlayModeFromController() {
         mainHandler.post {
             val nextMode = when (currentPlayMode) {
                 "sequence", "fm" -> "shuffle"
@@ -2467,7 +2433,6 @@ class EchoPlaybackService : MediaSessionService() {
                 applyUpcomingQueuePlan()
             }
             refreshCustomNotificationButtons()
-            notifyLockScreenListeners()
             bridgeListener?.onMediaCommand("cyclePlayMode", null)
         }
     }
@@ -2566,9 +2531,9 @@ class EchoPlaybackService : MediaSessionService() {
         lastTrackChangedAt = System.currentTimeMillis()
         currentMetadata = targetEntry.metadata
         currentLiveLyric = ""
-        lockScreenLyricCurrent = ""
-        lockScreenLyricNext = ""
-        lockScreenLyricTranslation = ""
+        desktopLyricCurrent = ""
+        desktopLyricNext = ""
+        desktopLyricTranslation = ""
         lastLiveLyricUpdatedAt = 0L
         val cachedBytes = seedArtworkFromMemoryCache(targetEntry.metadata.coverUrl)
 
@@ -2615,54 +2580,6 @@ class EchoPlaybackService : MediaSessionService() {
         bridgeListener?.onNativeTrackAdvanced(targetEntry.queueIndex, newSeq)
     }
 
-    private fun launchMeluneLockScreen() {
-        try {
-            val intent = Intent(applicationContext, MeluneLockScreenActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
-                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
-                )
-            }
-            applicationContext.startActivity(intent)
-        } catch (_: Exception) {
-            // OEM background-activity restriction when overlay permission has not been granted yet
-        }
-    }
-
-    fun buildLockScreenSnapshot(): LockScreenStateSnapshot {
-        val meta = currentMetadata
-        val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
-        val dur = if (isPlayerReady()) {
-            exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: (meta?.durationMs ?: 0L)
-        } else {
-            meta?.durationMs ?: 0L
-        }
-        return LockScreenStateSnapshot(
-            title = meta?.title ?: getString(R.string.app_name),
-            artist = meta?.artist ?: "",
-            album = meta?.album ?: "",
-            isPlaying = effectiveIsPlaying(),
-            isFavorite = isCurrentFavorite,
-            playMode = currentPlayMode,
-            positionMs = pos,
-            durationMs = dur,
-            artwork = currentArtworkBitmap,
-            accentColor = currentAccentColor,
-            lyricCurrent = lockScreenLyricCurrent,
-            lyricNext = lockScreenLyricNext,
-            lyricTranslation = lockScreenLyricTranslation,
-        )
-    }
-
-    private fun notifyLockScreenListeners() {
-        if (lockScreenListeners.isEmpty()) return
-        val snap = buildLockScreenSnapshot()
-        for (listener in lockScreenListeners) {
-            listener.onLockScreenStateChanged(snap)
-        }
-    }
-
     fun handleWidgetToggleFav() {
         mainHandler.post {
             isCurrentFavorite = !isCurrentFavorite
@@ -2684,7 +2601,28 @@ class EchoPlaybackService : MediaSessionService() {
             accentColor = currentAccentColor,
             isFavorite = isCurrentFavorite,
         )
-        notifyLockScreenListeners()
+        notifyDesktopLyricsListeners()
+    }
+
+    fun buildDesktopLyricsSnapshot(): DesktopLyricsSnapshot {
+        val meta = currentMetadata
+        return DesktopLyricsSnapshot(
+            title = meta?.title ?: getString(R.string.app_name),
+            artist = meta?.artist ?: "",
+            isPlaying = effectiveIsPlaying(),
+            accentColor = currentAccentColor,
+            lyricCurrent = desktopLyricCurrent,
+            lyricNext = desktopLyricNext,
+            lyricTranslation = desktopLyricTranslation,
+        )
+    }
+
+    private fun notifyDesktopLyricsListeners() {
+        if (desktopLyricsListeners.isEmpty()) return
+        val snap = buildDesktopLyricsSnapshot()
+        for (listener in desktopLyricsListeners) {
+            listener.onDesktopLyricsStateChanged(snap)
+        }
     }
 
     fun snapshotState(): Map<String, Any> {
@@ -2884,40 +2822,19 @@ class EchoPlaybackService : MediaSessionService() {
         const val MAX_AUDIO_CACHE_BYTES = DEFAULT_AUDIO_CACHE_MAX_MB.toLong() * 1024L * 1024L
         private const val CACHE_PREFS_NAME = "melune_cache_prefs"
         private const val KEY_AUDIO_CACHE_MAX_MB = "audio_cache_max_mb"
-        private const val LOCKSCREEN_PREFS_NAME = "melune_lockscreen_prefs"
-        private const val KEY_CUSTOM_LOCKSCREEN = "custom_lockscreen_enabled"
         const val MAX_PREVIOUS_TRACK_HISTORY = 15
         const val ACTION_TOGGLE_FAVORITE = "com.xhd2005.puretone.ACTION_TOGGLE_FAVORITE"
         const val ACTION_CYCLE_PLAY_MODE = "com.xhd2005.puretone.ACTION_CYCLE_PLAY_MODE"
         private const val DEFAULT_NOTIFICATION_ACCENT = 0xFF1A2D70.toInt()
 
-        private val lockScreenListeners = CopyOnWriteArraySet<LockScreenStateListener>()
+        private val desktopLyricsListeners = CopyOnWriteArraySet<DesktopLyricsStateListener>()
 
-        fun addLockScreenListener(listener: LockScreenStateListener) {
-            lockScreenListeners.add(listener)
+        fun addDesktopLyricsListener(listener: DesktopLyricsStateListener) {
+            desktopLyricsListeners.add(listener)
         }
 
-        fun removeLockScreenListener(listener: LockScreenStateListener) {
-            lockScreenListeners.remove(listener)
-        }
-
-        fun isCustomLockScreenEnabled(appContext: Context): Boolean {
-            return try {
-                appContext.getSharedPreferences(LOCKSCREEN_PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_CUSTOM_LOCKSCREEN, false)
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        fun setCustomLockScreenEnabled(appContext: Context, enabled: Boolean) {
-            try {
-                appContext.getSharedPreferences(LOCKSCREEN_PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_CUSTOM_LOCKSCREEN, enabled)
-                    .apply()
-            } catch (_: Exception) {
-            }
+        fun removeDesktopLyricsListener(listener: DesktopLyricsStateListener) {
+            desktopLyricsListeners.remove(listener)
         }
 
         fun pushPreviousTrackHistory(

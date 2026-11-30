@@ -375,7 +375,6 @@ describe('v2.6.0 Modules 2 & 4: Desktop Lyrics, Collapsible Settings & Plugin ku
     const settingsVue = read('src/components/AccountVipSheet.vue');
     expect(settingsVue).toContain('data-desktop-lyrics-card');
     expect(settingsVue).toContain('v-if="settings.desktopLyricsEnabled"');
-    expect(settingsVue).toContain('v-if="settings.customLockScreen"');
     expect(settingsVue).toContain('data-update-channel-fold');
     expect(settingsVue).toContain('settings.updateChannel');
     expect(settingsVue).toContain('handlePreviewDesktopLyrics');

@@ -69,6 +69,7 @@ function resolveCleanCoverUrl(raw?: string): string {
 
 const artistAvatarMap = ref<Record<string, string>>({});
 const resolvingClick = ref(false);
+const focusedArtistTile = ref<PortraitWallTileItem | null>(null);
 
 const wallItems = computed<PortraitWallTileItem[]>(() => {
   const tab = activeTab.value;
@@ -386,7 +387,7 @@ function renderWall(nowMs: number) {
   if (!ctx) return;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#07080d';
+  ctx.fillStyle = activeTab.value === 'artists' ? '#000000' : '#07080d';
   ctx.fillRect(0, 0, viewW, viewH);
 
   const items = wallItems.value;
@@ -414,10 +415,19 @@ function renderWall(nowMs: number) {
       ? computeVisibleWatchHoneycombCells(items, spec, panX, panY, viewW, viewH)
       : computeVisiblePortraitWallCells(items, spec, panX, panY, viewW, viewH);
   lastVisibleCells = cells;
+  if (activeTab.value === 'artists') {
+    // Highest-scale cell in Watch honeycomb is mathematically the one nearest screen center
+    const centerArtist = cells.length ? cells[cells.length - 1].item : null;
+    if (focusedArtistTile.value?.id !== centerArtist?.id) {
+      focusedArtistTile.value = centerArtist;
+    }
+  } else if (focusedArtistTile.value) {
+    focusedArtistTile.value = null;
+  }
+
   const opt = activeMosaicPreset.value?.options;
   const showCaptions =
     activeTab.value === 'playlists' ||
-    activeTab.value === 'artists' ||
     Boolean(opt?.portraitShowCaptions ?? opt?.showTileCaptions);
 
   const tabElapsed = Math.max(0, nowMs - tabAnimStartMs);
@@ -432,7 +442,7 @@ function renderWall(nowMs: number) {
     let s = baseSize;
     let drawX = cell.x;
     let drawY = cell.y;
-    let tileAlpha = 1;
+    let tileAlpha = cell.alpha ?? 1;
 
     if (tabAnimating) {
       const cx = cell.x + baseSize * 0.5;
@@ -444,7 +454,7 @@ function renderWall(nowMs: number) {
       s = baseSize * animScale;
       drawX = cx - s * 0.5;
       drawY = cy - s * 0.5;
-      tileAlpha = Math.min(1, rawT * 1.25);
+      tileAlpha = (cell.alpha ?? 1) * Math.min(1, rawT * 1.25);
     }
 
     const isCircle = cell.item.shape === 'circle';
@@ -506,26 +516,6 @@ function renderWall(nowMs: number) {
     }
     ctx.restore();
 
-    if (isCircle && showCaptions && s >= spec.cellSize * 0.66) {
-      const capAlpha = Math.min(1, Math.max(0, (s / spec.cellSize - 0.66) / 0.22));
-      ctx.save();
-      ctx.globalAlpha = tileAlpha * capAlpha;
-      ctx.fillStyle = 'rgba(10, 12, 20, 0.82)';
-      const pillW = Math.min(s - 6, Math.max(44, cell.item.title.length * 10 + 14));
-      const px = drawX + (s - pillW) * 0.5;
-      const py = drawY + s - 19;
-      traceRoundBox(ctx, px, py, pillW, 17, 8.5);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const maxChars = Math.max(3, Math.floor((pillW - 8) / 10));
-      const nameStr = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
-      ctx.fillText(nameStr, drawX + s * 0.5, py + 9);
-      ctx.restore();
-    }
-
     if (cell.item.active) {
       ctx.save();
       ctx.globalAlpha = tileAlpha;
@@ -542,8 +532,8 @@ function renderWall(nowMs: number) {
     } else if (spec.gap > 0 || isCircle) {
       ctx.save();
       ctx.globalAlpha = tileAlpha;
-      ctx.strokeStyle = isCircle ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = isCircle ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 0.8;
       if (isCircle) {
         ctx.beginPath();
         ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 0.5), 0, Math.PI * 2);
@@ -989,6 +979,21 @@ onUnmounted(() => {
         </div>
       </header>
 
+      <!-- Centered Single Focus Artist Pill (Clean WatchOS Cluster Mode: zero label overlap on circles!) -->
+      <div
+        v-if="activeTab === 'artists' && focusedArtistTile"
+        class="pw-artist-focus-wrap"
+      >
+        <button
+          type="button"
+          class="pw-artist-focus-pill am-tap"
+          data-portrait-wall-focus-artist
+          @click="openArtistDetailItem(focusedArtistTile)"
+        >
+          <span class="truncate">{{ focusedArtistTile.title }}</span>
+        </button>
+      </div>
+
       <!-- Floating Bottom Frosted Mini-Player Bar -->
       <footer class="pw-footer">
         <button
@@ -1180,6 +1185,34 @@ onUnmounted(() => {
 
 .pw-seg-btn.is-active {
   color: #101218;
+}
+
+.pw-artist-focus-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(max(var(--safe-bottom), 16px) + 60px);
+  z-index: 12;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.pw-artist-focus-pill {
+  pointer-events: auto;
+  max-width: 68vw;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(16, 18, 28, 0.82);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pw-footer {

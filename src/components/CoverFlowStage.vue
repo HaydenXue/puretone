@@ -414,7 +414,7 @@ function renderCanvas(nowMs: number) {
   if (cw > 80 && ch > 40 && (cw !== stageW || ch !== stageH)) {
     stageW = cw;
     stageH = ch;
-    cardSize = Math.round(Math.max(142, Math.min(268, (stageH - 42) * 0.72, stageW * 0.31)));
+    cardSize = Math.round(Math.max(156, Math.min(300, (stageH - 24) * 0.78, stageW * 0.35)));
   }
   if (stageW <= 0 || stageH <= 0) return;
 
@@ -442,10 +442,10 @@ function renderCanvas(nowMs: number) {
   }
 
   const center = Math.max(0, Math.min(total - 1, Math.round(scrollPos)));
-  const start = Math.max(0, center - 6);
-  const end = Math.min(total - 1, center + 6);
+  const start = Math.max(0, center - 8);
+  const end = Math.min(total - 1, center + 8);
   const cx = stageW * 0.5;
-  const cy = stageH * 0.50;
+  const cy = stageH * 0.49;
 
   const items: Array<{ index: number; geom: CoverFlowCanvasCardGeometry; coverUrl: string; isPlayingThis: boolean }> = [];
   for (let i = start; i <= end; i += 1) {
@@ -482,7 +482,7 @@ function measureStage() {
   if (w < 120 || h < 80) return;
   stageW = w;
   stageH = h;
-  cardSize = Math.round(Math.max(142, Math.min(268, (h - 42) * 0.72, w * 0.31)));
+  cardSize = Math.round(Math.max(156, Math.min(300, (h - 24) * 0.78, w * 0.35)));
   markDirty();
 }
 

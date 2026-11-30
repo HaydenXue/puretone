@@ -29,9 +29,9 @@ import android.widget.Toast
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.app.NotificationCompat
 import com.xhd2005.puretone.R
+import com.xhd2005.puretone.player.DesktopLyricsSnapshot
+import com.xhd2005.puretone.player.DesktopLyricsStateListener
 import com.xhd2005.puretone.player.EchoPlaybackService
-import com.xhd2005.puretone.player.LockScreenStateListener
-import com.xhd2005.puretone.player.LockScreenStateSnapshot
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -105,7 +105,7 @@ class DesktopLyricsUnlockReceiver : BroadcastReceiver() {
  * and supports vertical drag memory, Liquid Glass mini transport bar, and touch-through locking
  * with one-tap unlock from the system notification shade.
  */
-object DesktopLyricsOverlayManager : LockScreenStateListener {
+object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
 
     private const val PREFS_NAME = "melune_desktop_lyrics_prefs"
     private const val KEY_ENABLED = "enabled"
@@ -124,7 +124,7 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
     private var attachedToService = false
     private var appInForeground = true
     private var previewUntilMs = 0L
-    private var lastSnapshot: LockScreenStateSnapshot? = null
+    private var lastSnapshot: DesktopLyricsSnapshot? = null
 
     private var windowManager: WindowManager? = null
     private var rootView: LinearLayout? = null
@@ -251,11 +251,11 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
     fun attach(context: Context) {
         appContext = context.applicationContext
         if (!attachedToService) {
-            EchoPlaybackService.addLockScreenListener(this)
+            EchoPlaybackService.addDesktopLyricsListener(this)
             attachedToService = true
         }
         mainHandler.post {
-            lastSnapshot = EchoPlaybackService.activeService?.buildLockScreenSnapshot() ?: lastSnapshot
+            lastSnapshot = EchoPlaybackService.activeService?.buildDesktopLyricsSnapshot() ?: lastSnapshot
             refreshOverlayVisibility()
         }
     }
@@ -263,7 +263,7 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
     fun detach() {
         mainHandler.post {
             if (attachedToService) {
-                EchoPlaybackService.removeLockScreenListener(this)
+                EchoPlaybackService.removeDesktopLyricsListener(this)
                 attachedToService = false
             }
             mainHandler.removeCallbacks(hideControlsRunnable)
@@ -280,10 +280,10 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
             if (!inForeground) {
                 // Leaving MELUNE: ensure listener is attached so overlay pops up immediately if playing
                 if (!attachedToService) {
-                    EchoPlaybackService.addLockScreenListener(this)
+                    EchoPlaybackService.addDesktopLyricsListener(this)
                     attachedToService = true
                 }
-                lastSnapshot = EchoPlaybackService.activeService?.buildLockScreenSnapshot() ?: lastSnapshot
+                lastSnapshot = EchoPlaybackService.activeService?.buildDesktopLyricsSnapshot() ?: lastSnapshot
             }
             refreshOverlayVisibility()
         }
@@ -321,10 +321,10 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
         writeConfig(ctx, updated)
         mainHandler.post {
             if (updated.enabled && !attachedToService) {
-                EchoPlaybackService.addLockScreenListener(this)
+                EchoPlaybackService.addDesktopLyricsListener(this)
                 attachedToService = true
             }
-            lastSnapshot = EchoPlaybackService.activeService?.buildLockScreenSnapshot() ?: lastSnapshot
+            lastSnapshot = EchoPlaybackService.activeService?.buildDesktopLyricsSnapshot() ?: lastSnapshot
             if (updated.enabled && updated.locked) {
                 postUnlockNotification(ctx)
             } else {
@@ -361,10 +361,10 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
         }
         mainHandler.post {
             if (!attachedToService) {
-                EchoPlaybackService.addLockScreenListener(this)
+                EchoPlaybackService.addDesktopLyricsListener(this)
                 attachedToService = true
             }
-            lastSnapshot = EchoPlaybackService.activeService?.buildLockScreenSnapshot() ?: lastSnapshot
+            lastSnapshot = EchoPlaybackService.activeService?.buildDesktopLyricsSnapshot() ?: lastSnapshot
             previewUntilMs = SystemClock.elapsedRealtime() + durationMs.coerceIn(2000L, 12_000L)
             mainHandler.removeCallbacks(previewEndRunnable)
             mainHandler.postDelayed(previewEndRunnable, durationMs.coerceIn(2000L, 12_000L))
@@ -374,7 +374,7 @@ object DesktopLyricsOverlayManager : LockScreenStateListener {
         return true
     }
 
-    override fun onLockScreenStateChanged(snapshot: LockScreenStateSnapshot) {
+    override fun onDesktopLyricsStateChanged(snapshot: DesktopLyricsSnapshot) {
         mainHandler.post {
             lastSnapshot = snapshot
             refreshOverlayVisibility()

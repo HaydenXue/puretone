@@ -234,7 +234,7 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(false);
   });
 
-  it('loads real melune-folia v2.1.0 plugin bundle when sibling repo is present and switches dual tabs cleanly', async () => {
+  it('loads real melune-folia v2.2.0 plugin bundle when sibling repo is present and switches dual tabs cleanly', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(pluginDir)) return;
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
@@ -280,7 +280,7 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(false);
   });
 
-  it('loads real melune-local-music v2.0.0 with 3-tab library categorization & manual single-track matching', async () => {
+  it('loads real melune-local-music v2.2.0 with 2-tab player-first UI & optional manual track matching', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-local-music');
     if (!fs.existsSync(pluginDir)) return;
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
@@ -394,7 +394,7 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     expect(listBlk?.type).toBe('track-list');
     if (listBlk?.type === 'track-list') {
       expect(listBlk.items[0].coverUrl).toBe('https://img.example/qlx.jpg');
-      expect(listBlk.items[0].badgeTone).toBe('success');
+      expect(listBlk.items[0].badgeTone).toBe('accent');
     }
     searchSpy.mockRestore();
     void playedLists;

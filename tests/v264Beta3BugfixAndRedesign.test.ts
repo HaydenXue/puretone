@@ -113,9 +113,9 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
 
   it('expands landscape 3D CoverFlow deck cleanly across wide viewports with layered overlap', () => {
     const cf = readRepo('src/components/CoverFlowStage.vue');
-    expect(cf).toContain('center - 6');
-    expect(cf).toContain('center + 6');
-    expect(cf).toContain('Math.min(268');
+    expect(cf).toContain('center - 8');
+    expect(cf).toContain('center + 8');
+    expect(cf).toContain('Math.min(300');
 
     const wing4Right = computeCoverFlowCanvasCard(4, 200, 500, 200);
     const wing4Left = computeCoverFlowCanvasCard(-4, 200, 500, 200);
@@ -147,9 +147,7 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
     await echoSystem.setHapticsEnabled(true);
 
     const ktPlugin = readRepo('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
-    const ktLock = readRepo('android/app/src/main/java/com/xhd2005/puretone/lockscreen/MeluneLockScreenActivity.kt');
     expect(ktPlugin).toContain('fun setHapticsEnabled(call: PluginCall)');
     expect(ktPlugin).toContain('isHapticsEnabled(context.applicationContext)');
-    expect(ktLock).toContain('EchoSystemPlugin.isHapticsEnabled(applicationContext)');
   });
 });

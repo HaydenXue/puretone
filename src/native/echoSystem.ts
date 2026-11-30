@@ -113,7 +113,6 @@ export interface EchoSystemPluginInterface {
   completeOrientationTransition(options?: { transitionId?: number }): Promise<{ dismissed?: boolean }>;
   checkLockScreenOverlayPermission(): Promise<{ granted: boolean }>;
   openLockScreenPermissionSettings(): Promise<{ opened: boolean }>;
-  previewLockScreen(): Promise<{ launched: boolean }>;
   getDesktopLyricsConfig(): Promise<DesktopLyricsConfigResult>;
   setDesktopLyricsConfig(options: DesktopLyricsConfigPayload): Promise<DesktopLyricsConfigResult>;
   unlockDesktopLyrics(): Promise<{ unlocked: boolean }>;
@@ -314,12 +313,6 @@ export const echoSystem = {
     if (!Capacitor.isNativePlatform()) return false;
     const res = await EchoSystemNative.openLockScreenPermissionSettings().catch(() => ({ opened: false }));
     return Boolean(res?.opened);
-  },
-
-  async previewLockScreen(): Promise<boolean> {
-    if (!Capacitor.isNativePlatform()) return false;
-    const res = await EchoSystemNative.previewLockScreen().catch(() => ({ launched: false }));
-    return Boolean(res?.launched);
   },
 
   async getDesktopLyricsConfig(): Promise<DesktopLyricsConfigResult> {

@@ -146,14 +146,14 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(drawnTexts.some((s) => s.includes('Second line preview'))).toBe(true);
   });
 
-  it('loads melune-folia v2.1.0 with 2 cover-wall tabs (portrait | landscape) and switches cleanly via payload.value', async () => {
+  it('loads melune-folia v2.2.0 with 2 cover-wall tabs (portrait | landscape) and switches cleanly via payload.value', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.1.0');
+    expect(manifest.version).toBe('2.2.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.6.4-beta.4',

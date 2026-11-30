@@ -109,7 +109,7 @@ export const usePlayerStore = defineStore('player', () => {
   let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   let shuffleNextIndexCache = -1;
   let lastLiveLyricSent = '';
-  let lastLockScreenLyricKey = '';
+  let lastDesktopLyricKey = '';
   let lastStatSampleAt = 0;
   let activeTrackCacheKey = '';
   let activeTrackIsUnblocked = false;
@@ -227,13 +227,18 @@ export const usePlayerStore = defineStore('player', () => {
     void echoSystem.kvSetJson(RECENT_KEY, []);
   }
 
-  function syncLockScreenLyricLine(posMs: number) {
+  function syncLiveLyricLine(posMs: number) {
     if (!isPlaying.value) return;
+    if (!settingsStore.showLockScreenLyrics && !settingsStore.desktopLyricsEnabled) return;
     const lines = lyrics.value.lines;
     if (!lines.length) {
-      if (lastLockScreenLyricKey !== '') {
-        lastLockScreenLyricKey = '';
-        void echoPlayer.setLockScreenLyrics('', '', '');
+      if (lastLiveLyricSent !== '') {
+        lastLiveLyricSent = '';
+        void echoPlayer.setLiveLyric('');
+      }
+      if (lastDesktopLyricKey !== '') {
+        lastDesktopLyricKey = '';
+        void echoPlayer.setDesktopLyricsLines?.('', '', '');
       }
       return;
     }
@@ -253,10 +258,12 @@ export const usePlayerStore = defineStore('player', () => {
     const currentText = activeLine?.text.trim() || '';
     const nextText = ans >= 0 ? lines[ans + 1]?.text.trim() || '' : lines[1]?.text.trim() || '';
     const translationText = settingsStore.showTranslation ? activeLine?.translation?.trim() || '' : '';
-    const pairKey = `${currentText}\n${nextText}\n${translationText}`;
-    if (pairKey !== lastLockScreenLyricKey) {
-      lastLockScreenLyricKey = pairKey;
-      void echoPlayer.setLockScreenLyrics(currentText, nextText, translationText);
+    if (settingsStore.desktopLyricsEnabled) {
+      const pairKey = `${currentText}\n${nextText}\n${translationText}`;
+      if (pairKey !== lastDesktopLyricKey) {
+        lastDesktopLyricKey = pairKey;
+        void echoPlayer.setDesktopLyricsLines?.(currentText, nextText, translationText);
+      }
     }
     if (settingsStore.showLockScreenLyrics && currentText && currentText !== lastLiveLyricSent) {
       lastLiveLyricSent = currentText;
@@ -518,7 +525,7 @@ export const usePlayerStore = defineStore('player', () => {
           }
         }
         lastStatSampleAt = wallNow;
-        syncLockScreenLyricLine(ev.currentTimeMs);
+        syncLiveLyricLine(ev.currentTimeMs);
       } else {
         lastStatSampleAt = 0;
       }
@@ -653,7 +660,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
       shuffleNextIndexCache = -1;
       lastLiveLyricSent = '';
-      lastLockScreenLyricKey = '';
+      lastDesktopLyricKey = '';
       lastStatSampleAt = 0;
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
@@ -784,7 +791,7 @@ export const usePlayerStore = defineStore('player', () => {
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
       lastLiveLyricSent = '';
-      lastLockScreenLyricKey = '';
+      lastDesktopLyricKey = '';
       currentTimeMs.value = 0;
       lastSampleTimeMs.value = 0;
       lastSampleAt.value = monotonicNow();

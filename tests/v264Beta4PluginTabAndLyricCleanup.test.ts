@@ -73,7 +73,7 @@ describe('v2.6.4-beta.4 Plugin Tab Switch Fix, Folia Lyrics Removal & Chip Wrapp
     expect(renderer).not.toContain('color-mix(');
   });
 
-  it('validates melune-folia v2.1.0 SHA-256, 2-tab switching with exact renderer payload, and landscape stage continuity', async () => {
+  it('validates melune-folia v2.2.0 SHA-256, 2-tab switching with exact renderer payload, and landscape stage continuity', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
@@ -81,7 +81,7 @@ describe('v2.6.4-beta.4 Plugin Tab Switch Fix, Folia Lyrics Removal & Chip Wrapp
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const actualSha = computeUtf8Sha256Hex(code);
     expect(manifestRaw.sha256).toBe(actualSha);
-    expect(manifestRaw.version).toBe('2.1.0');
+    expect(manifestRaw.version).toBe('2.2.0');
 
     const manifest = validatePluginManifest(manifestRaw);
     pluginRuntime.setHostBridge({

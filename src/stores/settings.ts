@@ -39,7 +39,6 @@ export interface PersistedSettings {
   showTranslation: boolean;
   showCoverLyricsPreview: boolean;
   showLockScreenLyrics: boolean;
-  customLockScreen: boolean;
   desktopLyricsEnabled: boolean;
   desktopLyricsDualLine: boolean;
   desktopLyricsFontSize: LyricFontSize;
@@ -76,7 +75,6 @@ const DEFAULTS: PersistedSettings = {
   showTranslation: true,
   showCoverLyricsPreview: true,
   showLockScreenLyrics: false,
-  customLockScreen: false,
   desktopLyricsEnabled: false,
   desktopLyricsDualLine: true,
   desktopLyricsFontSize: 'standard',
@@ -182,7 +180,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
-  const customLockScreen = ref<boolean>(DEFAULTS.customLockScreen);
   const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
   const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
   const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
@@ -271,9 +268,6 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(showLockScreenLyrics, (enabled) => {
     if (!enabled) void echoPlayer.setLiveLyric('');
   });
-  watch(customLockScreen, (enabled) => {
-    void echoPlayer.setCustomLockScreenEnabled?.(enabled);
-  });
   watch(
     hapticsEnabled,
     (enabled) => {
@@ -350,7 +344,6 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
-    customLockScreen.value = saved.customLockScreen ?? DEFAULTS.customLockScreen;
     desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
     desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
     desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
@@ -370,7 +363,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
-    void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
       dualLine: desktopLyricsDualLine.value,
@@ -406,7 +398,6 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation,
       showCoverLyricsPreview,
       showLockScreenLyrics,
-      customLockScreen,
       desktopLyricsEnabled,
       desktopLyricsDualLine,
       desktopLyricsFontSize,
@@ -456,7 +447,6 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation: showTranslation.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
-      customLockScreen: customLockScreen.value,
       desktopLyricsEnabled: desktopLyricsEnabled.value,
       desktopLyricsDualLine: desktopLyricsDualLine.value,
       desktopLyricsFontSize: desktopLyricsFontSize.value,
@@ -500,7 +490,6 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
-    if (typeof saved.customLockScreen === 'boolean') customLockScreen.value = saved.customLockScreen;
     if (typeof saved.desktopLyricsEnabled === 'boolean') desktopLyricsEnabled.value = saved.desktopLyricsEnabled;
     if (typeof saved.desktopLyricsDualLine === 'boolean') desktopLyricsDualLine.value = saved.desktopLyricsDualLine;
     if (saved.desktopLyricsFontSize !== undefined) {
@@ -527,7 +516,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
-    void echoPlayer.setCustomLockScreenEnabled?.(customLockScreen.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
       dualLine: desktopLyricsDualLine.value,
@@ -560,7 +548,6 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation,
     showCoverLyricsPreview,
     showLockScreenLyrics,
-    customLockScreen,
     desktopLyricsEnabled,
     desktopLyricsDualLine,
     desktopLyricsFontSize,

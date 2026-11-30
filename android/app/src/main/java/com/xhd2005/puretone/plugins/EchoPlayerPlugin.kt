@@ -318,18 +318,11 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
-    fun setLockScreenLyrics(call: PluginCall) {
+    fun setDesktopLyricsLines(call: PluginCall) {
         val current = call.getString("current") ?: ""
         val next = call.getString("next") ?: ""
         val translation = call.getString("translation") ?: ""
-        EchoPlaybackService.activeService?.setLockScreenLyrics(current, next, translation)
-        call.resolve()
-    }
-
-    @PluginMethod
-    fun setCustomLockScreenEnabled(call: PluginCall) {
-        val enabled = call.getBoolean("enabled", false) ?: false
-        EchoPlaybackService.setCustomLockScreenEnabled(context.applicationContext, enabled)
+        EchoPlaybackService.activeService?.setDesktopLyricsLines(current, next, translation)
         call.resolve()
     }
 

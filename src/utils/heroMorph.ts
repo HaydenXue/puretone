@@ -376,16 +376,16 @@ export function computeCoverFlowCanvasCard(
   let angleDeg: number;
 
   if (absOff <= 1) {
-    tx = offset * safeSize * 0.68;
-    tz = -absOff * 42;
-    scale = 1 - absOff * 0.14;
-    angleDeg = absOff * 16;
+    tx = offset * safeSize * 0.84;
+    tz = -absOff * 36;
+    scale = 1 - absOff * 0.13;
+    angleDeg = absOff * 18;
   } else {
     const extra = absOff - 1;
-    tx = sign * (safeSize * 0.68 + extra * safeSize * 0.34);
-    tz = -42 - extra * 28;
-    scale = Math.max(0.46, 0.86 * Math.pow(0.84, extra));
-    angleDeg = Math.min(28, 16 + extra * 3.2);
+    tx = sign * (safeSize * 0.84 + extra * safeSize * 0.46);
+    tz = -36 - extra * 24;
+    scale = Math.max(0.50, 0.87 * Math.pow(0.87, extra));
+    angleDeg = Math.min(32, 18 + extra * 3.0);
   }
 
   const angleRad = (angleDeg * Math.PI) / 180;
@@ -414,8 +414,8 @@ export function computeCoverFlowCanvasCard(
   const leftH = Math.max(1, bl.y - tl.y);
   const rightH = Math.max(1, br.y - tr.y);
 
-  const alpha = absOff <= 2.4 ? 1 : Math.max(0, 1 - (absOff - 2.4) * 0.36);
-  const shadeAlpha = Math.min(0.56, (angleDeg / 28) * 0.24 + Math.max(0, absOff - 0.5) * 0.08);
+  const alpha = absOff <= 3.0 ? 1 : Math.max(0, 1 - (absOff - 3.0) * 0.27);
+  const shadeAlpha = Math.min(0.52, (angleDeg / 32) * 0.24 + Math.max(0, absOff - 0.5) * 0.06);
   const zOrder = 1000 - Math.round(absOff * 100);
 
   return {
