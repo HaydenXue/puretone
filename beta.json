@@ -1,14 +1,14 @@
 {
-  "version": "2.6.4",
-  "tag": "v2.6.4",
-  "channel": "stable",
-  "prerelease": false,
-  "title": "弥音 · MELUNE v2.6.4",
-  "publishedAt": "2026-11-29",
-  "releaseNotes": "弥音 · MELUNE v2.6.4 正式发布（支持大陆多路加速下载与 SHA-256 完整性校验），建议立即更新体验最新优化。",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.6.4",
-  "apkFileName": "MELUNE-v2.6.4-release.apk",
-  "apkSizeBytes": 7346676,
-  "apkSha256": "1e9906fcca884d9c55626ae25ba979c69646ae167ee227fbe40334d538fb8156",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.6.4/MELUNE-v2.6.4-release.apk"
+  "version": "2.7.0-beta.1",
+  "tag": "v2.7.0-beta.1",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.7.0-beta.1 (Beta)",
+  "publishedAt": "2026-11-30",
+  "releaseNotes": "### 新特性\n- 全屏锁屏 UI 重构：全新 iOS 18 呼吸流光双色动态背景、封面环境光晕、毛玻璃歌词胶囊卡、加粗手感进度条与液态玻璃悬浮控制坞\n- 待播清单长按拖拽排序：支持列表整行长按 300ms 震动拾取并拖动调整下一首播放顺序，拖拽至边缘自动滚动\n- 竖版封面视界歌手蜂窝布局：歌手圆形头像采用 Apple Watch 六边形蜂窝排列与中心鱼眼渐进放大效果，切换「队列 / 歌单 / 专辑 / 歌手」增加 290ms 弹簧跨页入场动画与胶囊滑块\n- 横屏 3D 封面舞台（Cover Flow）重构：参考层叠扇形牌堆设计，主封面居中放大、去除地面倒影、侧卡 `16°–26°` 紧密层叠、右下角改为圆形律动徽标，播放静止 3.5 秒自动隐退底部按钮条\n- 后台保活健康度检查：在「系统播控」中展示电池无限制放行状态，一键直达电池优化设置\n\n### 体验优化\n- 通知中心与锁屏秒切加速：新增 16 首封面 LRU 内存预热缓存，预加载队列同步预解封面，切歌一次原子更新通知无延迟闪烁；歌词更新节流防止系统通知栏限流\n- 原生切歌接管：交叉淡入未完成或双碟切换期间连点「下一首」直接由原生端瞬时响应\n\n### 问题修复\n- 修复后台/锁屏播放几首后停止自动连播的问题：前瞻预解析队列扩大至 5 首、服务持有播放期 `WakeLock` + `WifiLock`，并在 WebView 休眠兜底触发 EOF 或单曲异常时由原生直接延续播放后续队列\n- 本地识曲插件目录重构：原生扫描与插件设置新增智能音乐过滤模式，默认屏蔽 `Recordings` / `SoundRecorder` / 通话与微信 QQ 语音及铃声，并支持全机音频目录独立勾选与自定义指定路径（配合本地识曲插件 v2.1.0）",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.0-beta.1",
+  "apkFileName": "MELUNE-v2.7.0-beta.1-release.apk",
+  "apkSizeBytes": 7358428,
+  "apkSha256": "2abeaa1aa0456354bf2904444a9274d988d5b282f1b74939e4160176827f12ff",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.0-beta.1/MELUNE-v2.7.0-beta.1-release.apk"
 }
