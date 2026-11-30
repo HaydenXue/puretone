@@ -1,14 +1,14 @@
 {
-  "version": "2.7.0-beta.1",
-  "tag": "v2.7.0-beta.1",
+  "version": "2.7.0-beta.2",
+  "tag": "v2.7.0-beta.2",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.0-beta.1 (Beta)",
+  "title": "弥音 · MELUNE v2.7.0-beta.2 (Beta)",
   "publishedAt": "2026-11-30",
-  "releaseNotes": "### 新特性\n- 全屏锁屏 UI 重构：全新 iOS 18 呼吸流光双色动态背景、封面环境光晕、毛玻璃歌词胶囊卡、加粗手感进度条与液态玻璃悬浮控制坞\n- 待播清单长按拖拽排序：支持列表整行长按 300ms 震动拾取并拖动调整下一首播放顺序，拖拽至边缘自动滚动\n- 竖版封面视界歌手蜂窝布局：歌手圆形头像采用 Apple Watch 六边形蜂窝排列与中心鱼眼渐进放大效果，切换「队列 / 歌单 / 专辑 / 歌手」增加 290ms 弹簧跨页入场动画与胶囊滑块\n- 横屏 3D 封面舞台（Cover Flow）重构：参考层叠扇形牌堆设计，主封面居中放大、去除地面倒影、侧卡 `16°–26°` 紧密层叠、右下角改为圆形律动徽标，播放静止 3.5 秒自动隐退底部按钮条\n- 后台保活健康度检查：在「系统播控」中展示电池无限制放行状态，一键直达电池优化设置\n\n### 体验优化\n- 通知中心与锁屏秒切加速：新增 16 首封面 LRU 内存预热缓存，预加载队列同步预解封面，切歌一次原子更新通知无延迟闪烁；歌词更新节流防止系统通知栏限流\n- 原生切歌接管：交叉淡入未完成或双碟切换期间连点「下一首」直接由原生端瞬时响应\n\n### 问题修复\n- 修复后台/锁屏播放几首后停止自动连播的问题：前瞻预解析队列扩大至 5 首、服务持有播放期 `WakeLock` + `WifiLock`，并在 WebView 休眠兜底触发 EOF 或单曲异常时由原生直接延续播放后续队列\n- 本地识曲插件目录重构：原生扫描与插件设置新增智能音乐过滤模式，默认屏蔽 `Recordings` / `SoundRecorder` / 通话与微信 QQ 语音及铃声，并支持全机音频目录独立勾选与自定义指定路径（配合本地识曲插件 v2.1.0）",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.0-beta.1",
-  "apkFileName": "MELUNE-v2.7.0-beta.1-release.apk",
-  "apkSizeBytes": 7358428,
-  "apkSha256": "2abeaa1aa0456354bf2904444a9274d988d5b282f1b74939e4160176827f12ff",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.0-beta.1/MELUNE-v2.7.0-beta.1-release.apk"
+  "releaseNotes": "### 新特性\n- **封面视界「歌手」页球面蜂窝重构**：真正对齐 Apple Watch App 网格，纯黑 OLED 极简画布 + `erf` 闭式径向透镜映射，严格零重叠圆形排列，移除遮挡圆片的黑色姓名条，底部单枚悬浮胶囊实时跟随并点击直达中心焦点歌手（配合「封面视界」插件 v2.2.0）\n- **本地音乐插件简化重构（更名「本地音乐」v2.2.0）**：回归本地播放核心体验，精简为「本地音乐 | 目录与设置」双页签，默认屏蔽录音与语音杂音目录，移除繁杂的“待识曲”标签体系，将封面与歌词补全降噪为轻量按需辅助能力\n\n### 体验优化\n- **横屏 3D Cover Flow 加宽放大**：主封面扩大至最高 `300px`，两侧翼展卡片间距拓宽且支持最多 `center ± 8` 张卡片扇形铺陈，消除横屏宽画面留白感\n- **待播清单拖拽排序触控修复**：新增右侧零延迟 `≡` 拖拽手柄（`touch-action: none`），并将整行 260ms 长按迁移至非被动 Touch 事件监听，彻底解决 Android WebView 滚动容器吞噬拖拽手势问题\n\n### 移除项\n- **移除原生全屏锁屏功能**：彻底移除设置页开关、`MeluneLockScreenActivity` 及熄屏唤醒广播；锁屏系统媒体播控条（5 键）与桌面悬浮歌词权限检测完整保留",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.0-beta.2",
+  "apkFileName": "MELUNE-v2.7.0-beta.2-release.apk",
+  "apkSizeBytes": 7341376,
+  "apkSha256": "07c0b1aa0a90cd8be202169e5f83819ba6a790830f6db9696a938546deea0a9a",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.0-beta.2/MELUNE-v2.7.0-beta.2-release.apk"
 }
