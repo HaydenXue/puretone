@@ -1,14 +1,14 @@
 {
-  "version": "2.7.1-beta.5",
-  "tag": "v2.7.1-beta.5",
+  "version": "2.7.1-beta.6",
+  "tag": "v2.7.1-beta.6",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.1-beta.5 (Beta)",
+  "title": "弥音 · MELUNE v2.7.1-beta.6 (Beta)",
   "publishedAt": "2026-12-01",
-  "releaseNotes": "### 关键修复与重构\n- **24/32-bit 无损 FLAC DSP 全格式接管 & 真·强力实时去人声**：\n  - [PureToneDspAudioProcessor.kt](android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt) 新增 `C.ENCODING_PCM_24BIT` 与 `C.ENCODING_PCM_32BIT` 64-bit Double 链路支持，解决部分 24-bit 无损 FLAC 歌曲播放时被拒接/旁路导致伴唱消音完全无效的问题\n  - [SpectralVocalRemover.kt](android/app/src/main/java/com/xhd2005/puretone/player/SpectralVocalRemover.kt) 升级为 **自适应中置硬切（Direct Adaptive Center Null）**，拉满即对 `110–7800 Hz` 人声带中置深切至 `-42 dB`，摆脱伴奏/混响干扰下的漏声痛点并保持无电颤音与低音完整度\n- **AI 超清流式低内存重构（根治 OOM 闪退 & 提速）**：\n  - [OnnxVocalSeparator.kt](android/app/src/main/java/com/xhd2005/puretone/player/OnnxVocalSeparator.kt) 与 [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) 启用 `android:largeHeap=\"true\"`，重构解码与分块推理为**全流式磁盘 PCM + 流式 WAV 写出**（JVM 堆峰值从 `~420 MB` 降至 `< 22 MB`）；显式关闭 ONNX 无限增长 Arena 内存池、尝试开启 ARM64 `XNNPACK`、优先直接复用 Media3 `SimpleCache` 本地音频缓存免重下，分离完毕立即释放原生模型会话内存并兜底捕获 `OutOfMemoryError`\n  - 新增端侧真实推理耗时与实时率（`RTF`）遥测，点按「AI 超清」时先自动保持实时消音不冷场，分离完毕原地无缝切入\n- **无遮挡播放页微标交互 & `melune-karaoke@2.1.0` 一屏重构**：\n  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 移除底栏白色麦克风大方块，改在 **`无损 FLAC` 旁新增同款极简磨砂「伴唱」微标**；轻点微标在最底部 44px 底栏原地无遮挡切换控制条（开关 + 连续滑块 + AI 超清 + ⚙设置 + 收起），绝不挡住歌名、歌手、红心和进度条\n  - **`melune-karaoke@2.1.0`** 重塑为简洁「原唱 / 实时伴奏 / AI 超清」三态 A/B 瞬切、实测耗时/RTF 看板与折叠式「高级音效与播放页显示」抽屉",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.1-beta.5",
-  "apkFileName": "MELUNE-v2.7.1-beta.5-release.apk",
-  "apkSizeBytes": 43997626,
-  "apkSha256": "1c8c421d8795683921a5c2ff6bd2fe7785041a7fbeda48da57e186698d41bdd9",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.1-beta.5/MELUNE-v2.7.1-beta.5-release.apk"
+  "releaseNotes": "### 减负瘦身 · 云伴奏重构 · 设置精简\n- **移除端侧 ONNX 模型链路，安装包瘦身 & 零发热**：\n  - 彻底移除 `onnxruntime-android:1.32.0`、`OnnxVocalSeparator.kt`、`MixedRadixFft.kt`、`SpectralVocalRemover.kt`、`android:largeHeap=\"true\"` 与 `ai-training/`，杜绝后台分离耗时与手机发烫\n  - 新增零 FFT、零分配 3 频段 Linkwitz-Riley 4 阶（LR4）时域实时消音引擎 [TimeDomainVocalRemover.kt](android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt)，作为离线/无官方伴奏源曲目的轻量兜底\n- **`melune-karaoke@3.0.0` 官方云伴奏 + 魔法音色重构**：\n  - 对接酷狗官方伴奏匹配接口（`/audio/accompany/matching`）与魔法音色接口（`/song/url`，支持双轨 `acappella` 原唱/伴奏瞬切、钢琴、骨笛、尤克里里、唢呐、DJ），通过 Media3 `TrackSelectionOverride` 与无缝音轨切换实现纯正官方伴奏\n  - 更新播放页 `NowPlayingSheet` 与音效面板 `AudioEffectSheet`，直接展示云伴奏/本地 DSP 实时状态\n- **精简插件生态 & 设置页 4 分组重构**：\n  - 下线与软件本体功能重叠的 `melune-sleep-timer`（`melune-registry.json` 精简至 9 个插件），并在 `usePluginsStore().hydrate()` 中自动清理历史残留安装\n  - 拆分 `SettingsTabPanel.vue` 为「外观与体验」「播放与歌词」「存储与系统」「更新与关于」4 组，去掉重复音效设置改以单一入口直达 `AudioEffectSheet`\n  - 修复 `outputGain` 等分段按钮文本溢出与切换闪烁（`SegmentedControl` 文本截断、移除常驻 `will-change` 与跳高提示文本），同步精简 `messages.ts` 三语设置文案\n- **资料库「我喜欢的」快捷播放顺序修复**：\n  - [LibraryView.vue](src/views/LibraryView.vue) `playFavoritesQuick()` 改为校验快照新鲜度并在全量拉取后统一按 `'newest'`（最近收藏优先）排序从第 1 首起播，与歌单详情页顺序完全一致",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.1-beta.6",
+  "apkFileName": "MELUNE-v2.7.1-beta.6-release.apk",
+  "apkSizeBytes": 7453804,
+  "apkSha256": "a34bf6989a69e81a1e418634bc4368089cbd4c3c20f9a090b48cd81b1664836d",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.1-beta.6/MELUNE-v2.7.1-beta.6-release.apk"
 }
