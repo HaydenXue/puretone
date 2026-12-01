@@ -1,14 +1,14 @@
 {
-  "version": "2.7.1-beta.1",
-  "tag": "v2.7.1-beta.1",
+  "version": "2.7.1-beta.2",
+  "tag": "v2.7.1-beta.2",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.1-beta.1 (Beta)",
+  "title": "弥音 · MELUNE v2.7.1-beta.2 (Beta)",
   "publishedAt": "2026-12-01",
-  "releaseNotes": "### 新特性\n- **「伴唱消音」原生分频 DSP 官方扩展（`melune-karaoke@1.0.0`）**：\n  - 原生 Kotlin 32-bit float `PureToneDspAudioProcessor` 新增 **Stage 0 4 阶 Linkwitz-Riley M/S 分频消人声引擎**：将输入立体声分频为低频保护带、中央人声消除带与超高频泛音带，仅对人声频段做中心相消（`strength` 0–100% + **原唱 / 导唱留声 58% / 纯伴奏 100%** 三档切换），完整保留鼓点贝斯低频与左右声道立体声乐器\n  - 支持 4 种人声频段预设（标准均衡 / 男声主频 / 女声高音 / 宽频伴奏）与 +0 / +2.5 / +4.5 dB 低频补偿，35ms 无爆音交叉渐变且双解码队列 (`A/B Deck`) 无缝同步；开启 **Bit-Perfect 独占直通** 或停用/卸载扩展时自动旁路并归零恢复原唱\n  - 按需无噪挂载：仅当 `melune-karaoke` 启用后，于播放页进度条居中胶囊栏（一键三态轮切）与音频音效抽屉（三档切换 + 频段微调入口）出现，核心零常驻占用\n- **插件三层容器模型与资料库液态玻璃胶囊体系**：\n  - 扩展清单协议 `melune-ext/v1` 新增声明式 **`presentation: 'page' | 'sheet'`** 与 **`entrySurface: 'library' | 'home' | 'none'`**，全屏级应用（`melune-local-music@2.3.1`、`melune-song-download@1.0.1`、`melune-playlist-import@2.0.1`）统一直达独立 `/plugin/:id` 页面，轻量工具（`melune-karaoke`、`melune-sleep-timer` 等）打开紧凑半高抽屉\n  - 彻底分离 **交互抽屉（`panel`）** 与 **管理抽屉（`manage`）**：半高抽屉（62%–90%）去除底部臃肿管理卡片，仅保留右上角 `···` 进入独立管理页（支持全屏打开、独立热更新、卸载、开发者诊断与双固定开关，且不再重绘长列表面板）\n  - 重构 [LibraryView.vue](src/views/LibraryView.vue)：移除硬编码独立大卡片，以零高度按需 **Liquid Glass 扩展胶囊条** 统一承载资料库入口；支持通过「在资料库显示」自由添加或永久隐藏（记住用户的隐藏选择，不再重复强制自动固定）\n\n### 优化与修复\n- **全局吸顶返回栏与全屏插件页返回键修复**：\n  - 将分散在 8 个页面中的 `.sticky-bar` scoped 规则统一收口至全局 `src/styles/apple-music.css`（真正吸顶且强制安全区避让），[PluginPageView.vue](src/views/PluginPageView.vue) 顶部 `< 返回` 扩大至 ≥44px 热区并提供 `/library` 路由回退兜底，移除重复大标题并修复内容区上下遮挡问题\n- **统一跳转路由**：统一首页胶囊、资料库胶囊、插件中心及全局桥接跳转入口，使用 Vue Router 原生栈跳转替代零散 `window.location.hash` 修改，保障安卓物理返回键与页面过渡动效一致",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.1-beta.1",
-  "apkFileName": "MELUNE-v2.7.1-beta.1-release.apk",
-  "apkSizeBytes": 7427736,
-  "apkSha256": "a028a983e4705bf2328221f5b66034d113ec01be47634c6d27502128aa1c94a0",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.1-beta.1/MELUNE-v2.7.1-beta.1-release.apk"
+  "releaseNotes": "### 修复\n- **真机伴唱消音 & 均衡器 / 响度提升 0 效果根因修复**：\n  - 修复 Jetpack Media3 `DefaultAudioSink` 启用 `.setEnableFloatOutput(true)` 时，高分辨率解码格式跳过自定义 `audioProcessorChain` 导致自研 `PureToneDspAudioProcessor` 被完全旁路的底层漏洞；改由 `PureToneDspAudioProcessor` 统一承接全链路 64-bit Double 高精度信号处理并稳定输出至混音器\n  - 修复 `EchoPlayerPlugin.setVocalRemovalConfig` 首次未绑定后台服务时静默丢弃伴唱配置，及双解码队列（`A/B Deck`）切换时可能漏同步伴唱 DSP 参数的问题\n  - 放宽伴唱中心消人声带宽（默认 `130–7500Hz`、新增 **强力消音 `100–9000Hz`**），并增强 **5 档听感均衡器** 频响曲线与 Live 现场中侧（M/S）立体声展宽（带 `-0.3 dBFS` 透明防破音限幅）\n- **应用内更新进度条卡 2% & 懒加载浮层首开同步修复**：\n  - 修复 `App.vue` 异步懒加载重构后 `UpdateModal` 等 9 个模态抽屉首次弹出时 `watch(open/info)` 缺少 `{ immediate: true }` 导致的进度条停滞与初始状态漏挂载问题\n  - 原生下载器新增 `Accept-Encoding: identity`、`expectedSizeBytes` 字节兜底推算（解决国内加速镜像分块传输无 `Content-Length` 卡滞）、实时下载速率（`MB/s`）及 **取消下载** 按钮\n- **横屏 3D 封面墙与沉浸工作台彻底消除闪烁**：\n  - 修复横屏时 `FluidCoverBackground` 在透明舞台后方持续渲染 8 颗超大 `124vw` 光球造成 Android WebView 显存瓦片 cache 溢出的问题：横屏切为超轻量单层静态渐变底布，竖版改用紧凑 `vmin` 尺寸并在切至后台/非封面页自动释放合成提示\n  - [LandscapeStudioStage.vue](src/components/LandscapeStudioStage.vue) 进度条改用零重排 `transform: scaleX(...)` 渲染；[CoverFlowStage.vue](src/components/CoverFlowStage.vue) 消除高频内联 `:ref` 抖动、将脉冲指示点移出 3D 旋转盒并用零矩阵中心平卡彻底杜绝像素撕裂与闪烁\n\n### 体验优化与插件升级\n- **伴唱顺手调节 & 播放页快捷按钮可自定义隐藏**：\n  - 播放页进度条右侧 `伴唱` 胶囊一键直达 62% 轻量调节抽屉，原唱 / 导唱留声 / 纯伴奏与频段切换更顺手\n  - `melune-ext/v1` 新增 `ctx.ui.getPlayerShortcutVisible()` / `setPlayerShortcutVisible()` 协议，用户可在 **伴唱消音 v1.0.1 / 音源解灰 v1.3.0 / 封面视界 v3.1.0** 插件面板内随时隐藏或恢复播放页上的对应快捷按钮\n- **防误操作批量下载保护（配合 `melune-song-download@1.1.0`）**：\n  - 移除歌单详情顶栏一键整单下载按钮及插件内「歌单整单批量下载」面板；保留手动多选勾选下载，并在勾选超过 5 首时弹出 Liquid Glass 二次确认抽屉",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.1-beta.2",
+  "apkFileName": "MELUNE-v2.7.1-beta.2-release.apk",
+  "apkSizeBytes": 7433036,
+  "apkSha256": "eb4445ed3fcc5defe64f796f1d115426f32a9f36f3569ee4acacd7eb5c4bb236",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.1-beta.2/MELUNE-v2.7.1-beta.2-release.apk"
 }
