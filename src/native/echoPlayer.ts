@@ -8,6 +8,14 @@ export interface PlayerTrackMetadata {
   durationMs?: number;
 }
 
+export interface VocalRemovalConfigPayload {
+  enabled: boolean;
+  strength?: number;
+  lowCutHz?: number;
+  highCutHz?: number;
+  bassBoostDb?: number;
+}
+
 export interface PlayerStateSnapshot {
   isPlaying: boolean;
   isBuffering: boolean;
@@ -143,6 +151,7 @@ export interface EchoPlayerPluginInterface {
     showTranslation?: boolean;
   }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
+  setVocalRemovalConfig(options: VocalRemovalConfigPayload): Promise<void>;
   setTransitionConfig(options: TransitionConfigPayload): Promise<void>;
   setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
   setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent>;
@@ -440,6 +449,9 @@ export const echoPlayer = {
   },
   async setEqPreset(preset: EqPresetId) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});
+  },
+  async setVocalRemovalConfig(options: VocalRemovalConfigPayload) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVocalRemovalConfig(options).catch(() => {});
   },
   async crossfadeToTrack(options: Parameters<EchoPlayerPluginInterface['crossfadeToTrack']>[0]) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.crossfadeToTrack(options);

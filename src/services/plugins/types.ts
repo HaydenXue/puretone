@@ -37,6 +37,8 @@ export interface PluginRuntimeDiagnostics {
   hasLyricFilter: boolean;
   hasLandscapeStage: boolean;
   hasLyricStyle: boolean;
+  hasMediaDownloader: boolean;
+  hasVocalRemover: boolean;
   hasLaunchHook: boolean;
   lastError: string;
   logs: PluginLogEntry[];
@@ -49,6 +51,7 @@ export type MelunePermission =
   | 'kugou.auth'
   | 'kugou.playlist'
   | 'audio.resolver'
+  | 'audio.dsp'
   | 'lyric.filter'
   | 'lyric.style'
   | 'landscape.stage'
@@ -65,6 +68,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'kugou.auth',
   'kugou.playlist',
   'audio.resolver',
+  'audio.dsp',
   'lyric.filter',
   'lyric.style',
   'landscape.stage',
@@ -76,6 +80,8 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
 ] as const;
 
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
+export type MelunePluginPresentation = 'page' | 'sheet';
+export type MelunePluginEntrySurface = 'library' | 'home' | 'none';
 
 export interface MelunePluginManifest {
   protocol: typeof MELUNE_EXT_PROTOCOL;
@@ -89,6 +95,8 @@ export interface MelunePluginManifest {
   featured?: boolean;
   icon?: string;
   category?: MelunePluginCategory;
+  presentation?: MelunePluginPresentation;
+  entrySurface?: MelunePluginEntrySurface;
   entry?: string;
   downloadUrl?: string;
   sha256: string;
@@ -493,6 +501,34 @@ export interface MeluneMediaDownloader {
   enqueueTracks: (songs: Song[], meta?: { playlistName?: string }) => Promise<void> | void;
 }
 
+export type MeluneKaraokeMode = 'off' | 'guide' | 'instrumental';
+
+export interface MeluneVocalRemovalConfig {
+  enabled: boolean;
+  strength?: number;
+  lowCutHz?: number;
+  highCutHz?: number;
+  bassBoostDb?: number;
+}
+
+export interface MeluneAudioEffectState {
+  enabled: boolean;
+  mode: MeluneKaraokeMode;
+  modeLabel: string;
+  strength: number;
+  lowCutHz: number;
+  highCutHz: number;
+  bassBoostDb: number;
+}
+
+export interface MeluneAudioEffectHandler {
+  id: string;
+  label: string;
+  getState: () => MeluneAudioEffectState;
+  setMode: (mode: MeluneKaraokeMode) => Promise<void> | void;
+  cycleMode: () => Promise<void> | void;
+}
+
 export interface PluginResolvedDownload {
   url: string;
   quality: AudioQuality;
@@ -588,8 +624,13 @@ export interface MelunePluginContext {
     cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
     onDownloadProgress?: (handler: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
   };
+  readonly audio?: {
+    setVocalRemoval: (config: MeluneVocalRemovalConfig) => Promise<void>;
+    getVocalRemoval: () => MeluneVocalRemovalConfig;
+  };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;
+  readonly registerAudioEffect?: (handler: MeluneAudioEffectHandler) => void;
   readonly registerLyricFilter: (filter: MeluneLyricFilter) => void;
   readonly registerLyricStyle: (preset: MeluneLyricStylePreset) => void;
   readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;

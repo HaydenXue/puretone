@@ -189,15 +189,3 @@ function handleClearAll() {
     </div>
   </div>
 </template>
-
-<style scoped>
-.sticky-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  padding-top: var(--safe-top);
-  transition: background-color 200ms ease;
-}
-</style>

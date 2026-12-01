@@ -685,6 +685,17 @@ html.np-dark-backdrop body {
   cursor: not-allowed;
 }
 
+/* Unified Sticky Top Navigation Bar with automatic status-bar safe-area clearance */
+.sticky-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  padding-top: var(--safe-top);
+  transition: background-color 180ms ease;
+}
+
 /* Unified Plugin Hero Surface (Chromium 80+ compatible, theme-aware via CSS vars, zero :global(.dark)) */
 .melune-plugin-hero {
   background: linear-gradient(135deg, var(--bg-card) 0%, var(--bg-subtle) 100%);

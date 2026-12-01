@@ -11,6 +11,7 @@ import iconWand from '@iconify/icons-tabler/wand';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
 import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconDownload from '@iconify/icons-tabler/download';
+import iconMicrophone2 from '@iconify/icons-tabler/microphone-2';
 import type { MelunePermission, MelunePluginManifest } from './types';
 
 export interface PluginVisualIdentity {
@@ -42,6 +43,13 @@ export function resolvePluginVisual(manifest: Pick<MelunePluginManifest, 'icon' 
       icon: iconUsersGroup,
       gradientClass: 'from-[#ff6b4a] to-[#ff375f]',
       categoryLabel: '账号工具',
+    };
+  }
+  if (iconKey === 'microphone' || iconKey === 'karaoke') {
+    return {
+      icon: iconMicrophone2,
+      gradientClass: 'from-[#f43f5e] to-[#fb7185]',
+      categoryLabel: '音频伴唱',
     };
   }
   if (iconKey === 'download') {
@@ -108,6 +116,7 @@ export const PLUGIN_PERMISSION_META: Record<MelunePermission, { label: string; d
   'kugou.auth': { label: '账号摘要与代签', desc: '读取当前账号昵称/状态并由宿主安全代理调用（不暴露明文 Token）' },
   'kugou.playlist': { label: '云端歌单读写', desc: '允许查询歌单、新建歌单及批量写入曲目（由宿主统一代理同步）' },
   'audio.resolver': { label: '音频源解析扩展', desc: '提供备用候选音源检索与单曲锁定能力' },
+  'audio.dsp': { label: '实时音频处理（伴唱）', desc: '允许调节宿主播放器 DSP 分频伴唱/人声抑制参数，停用插件即刻恢复原声' },
   'lyric.filter': { label: '歌词净化过滤', desc: '在展示前对歌词文本执行过滤或排版增强' },
   'lyric.style': { label: '歌词视觉预设扩展', desc: '向宿主播放器注册声明式歌词排版样式与视觉参数（零原始 HTML 注入）' },
   'landscape.stage': { label: '横屏舞台扩展', desc: '向横屏播放器注册声明式 120Hz 画布舞台模式（仅限预设，安全隔离）' },

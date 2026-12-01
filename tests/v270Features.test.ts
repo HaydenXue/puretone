@@ -131,7 +131,7 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
-    expect(manifest.version).toBe('2.3.0');
+    expect(manifest.version).toBe('2.3.1');
     expect(manifest.name).toBe('本地音乐');
 
     const scanCalls: Array<{ safTreeUris?: string[] }> = [];
@@ -356,10 +356,10 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.0');
+    expect(pkg.version).toBe('2.7.1-beta.1');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 39');
-    expect(gradle).toContain('versionName "2.7.0"');
+    expect(gradle).toContain('versionCode 40');
+    expect(gradle).toContain('versionName "2.7.1-beta.1"');
   });
 
   it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
@@ -390,7 +390,7 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
     expect(manifest.id).toBe('melune-song-download');
-    expect(manifest.version).toBe('1.0.0');
+    expect(manifest.version).toBe('1.0.1');
     expect(manifest.permissions).toContain('media.download');
 
     setActivePinia(createPinia());
@@ -440,7 +440,7 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(playlist).toContain('data-playlist-download-btn');
     expect(playlist).toContain('data-batch-download-btn');
     const library = read('src/views/LibraryView.vue');
-    expect(library).toContain('data-library-download-entry');
+    expect(library).toContain('data-library-plugin-capsules');
 
     await pluginRuntime.unloadPlugin('melune-song-download');
   });
@@ -490,7 +490,7 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     const readmeEn = read('README.en.md');
     const readmeTw = read('README.zh-TW.md');
     expect(readmeZh).toContain('严禁倒卖');
-    expect(readmeZh).toContain('歌曲下载 v1.0.0');
+    expect(readmeZh).toContain('歌曲下载 v1.0.1');
     expect(readmeZh).not.toContain('弥音专属全屏锁屏');
     expect(readmeEn).toContain('Strict Prohibition on Resale');
     expect(readmeEn).not.toContain('Editorial Full-Screen Lock Screen');

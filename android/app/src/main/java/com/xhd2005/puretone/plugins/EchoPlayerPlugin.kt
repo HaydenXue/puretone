@@ -357,6 +357,17 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun setVocalRemovalConfig(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        val strength = call.getDouble("strength") ?: 1.0
+        val lowCutHz = call.getDouble("lowCutHz") ?: 170.0
+        val highCutHz = call.getDouble("highCutHz") ?: 5200.0
+        val bassBoostDb = call.getDouble("bassBoostDb") ?: 2.0
+        EchoPlaybackService.activeService?.setVocalRemovalConfig(enabled, strength, lowCutHz, highCutHz, bassBoostDb)
+        call.resolve()
+    }
+
+    @PluginMethod
     fun setTransitionConfig(call: PluginCall) {
         val mode = call.getString("mode") ?: "rhythm"
         val durationMs = call.getInt("durationMs") ?: 4500

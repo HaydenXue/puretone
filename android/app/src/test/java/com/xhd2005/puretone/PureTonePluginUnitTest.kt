@@ -844,4 +844,66 @@ class PureTonePluginUnitTest {
             EchoPlaybackService.resolveDesktopLyricsFromTimeline(timeline, 9500L, 500L, false),
         )
     }
+
+    @Test
+    fun vocalRemovalDsp_attenuatesCenterVocalPreservesBassAndSideAndPassthrough() {
+        val sampleRate = 48_000
+        val frames = 16_384
+        fun rmsOf(samples: FloatArray, startFrame: Int = frames / 2): Double {
+            var sum = 0.0
+            var count = 0
+            for (f in startFrame until frames) {
+                val l = samples[f * 2].toDouble()
+                val r = samples[f * 2 + 1].toDouble()
+                sum += 0.5 * (l * l + r * r)
+                count += 1
+            }
+            return sqrt(sum / count.coerceAtLeast(1))
+        }
+
+        // 1. Center 1000 Hz stereo sine (simulating centered lead vocal) -> attenuated > 85%
+        val centerVocal = FloatArray(frames * 2)
+        for (f in 0 until frames) {
+            val s = (0.4 * sin(2.0 * PI * 1000.0 * f / sampleRate)).toFloat()
+            centerVocal[f * 2] = s
+            centerVocal[f * 2 + 1] = s
+        }
+        val dsp = PureToneDspAudioProcessor()
+        val passthroughOut = dsp.processFloatSamplesForTest(centerVocal.copyOf(), sampleRate, 2)
+        var maxDiff = 0.0
+        for (i in centerVocal.indices) {
+            maxDiff = maxOf(maxDiff, abs(centerVocal[i] - passthroughOut[i]).toDouble())
+        }
+        assertTrue("Expected bit-perfect passthrough when vocal removal is off, maxDiff=$maxDiff", maxDiff < 1e-6)
+
+        dsp.setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 170.0, highCutHz = 5200.0, bassBoostDb = 0.0)
+        val removedVocal = dsp.processFloatSamplesForTest(centerVocal.copyOf(), sampleRate, 2)
+        val inRms = rmsOf(centerVocal)
+        val outRms = rmsOf(removedVocal)
+        assertTrue("Expected >85% attenuation of center 1kHz vocal: in=$inRms out=$outRms", outRms < inRms * 0.15)
+
+        // 2. Center 80 Hz sub-bass / kick -> preserved >= 90%
+        val bassWave = FloatArray(frames * 2)
+        for (f in 0 until frames) {
+            val s = (0.4 * sin(2.0 * PI * 80.0 * f / sampleRate)).toFloat()
+            bassWave[f * 2] = s
+            bassWave[f * 2 + 1] = s
+        }
+        val bassDsp = PureToneDspAudioProcessor()
+        bassDsp.setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 170.0, highCutHz = 5200.0, bassBoostDb = 0.0)
+        val keptBass = bassDsp.processFloatSamplesForTest(bassWave.copyOf(), sampleRate, 2)
+        assertTrue("Expected 80Hz kick/bass preserved >= 90%", rmsOf(keptBass) >= rmsOf(bassWave) * 0.90)
+
+        // 3. Anti-phase stereo Side accompaniment (L = +s, R = -s) -> preserved >= 95%
+        val sideWave = FloatArray(frames * 2)
+        for (f in 0 until frames) {
+            val s = (0.3 * sin(2.0 * PI * 1000.0 * f / sampleRate)).toFloat()
+            sideWave[f * 2] = s
+            sideWave[f * 2 + 1] = -s
+        }
+        val sideDsp = PureToneDspAudioProcessor()
+        sideDsp.setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 170.0, highCutHz = 5200.0, bassBoostDb = 2.0)
+        val keptSide = sideDsp.processFloatSamplesForTest(sideWave.copyOf(), sampleRate, 2)
+        assertTrue("Expected stereo Side accompaniment preserved >= 95%", rmsOf(keptSide) >= rmsOf(sideWave) * 0.95)
+    }
 }

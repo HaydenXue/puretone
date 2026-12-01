@@ -587,16 +587,6 @@ watch(artistId, () => void bootstrap());
 </template>
 
 <style scoped>
-.sticky-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 25;
-  padding-top: var(--safe-top);
-  transition: background-color 180ms ease;
-}
-
 .artist-ambient {
   position: absolute;
   top: 0;

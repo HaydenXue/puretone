@@ -448,16 +448,6 @@ function openAlbum(al: AlbumSummary) {
 </template>
 
 <style scoped>
-.sticky-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  padding-top: var(--safe-top);
-  transition: background-color 180ms ease;
-}
-
 .search-box {
   height: 42px;
   border-radius: 13px;

@@ -491,6 +491,11 @@ class EchoPlaybackService : MediaSessionService() {
     private var volumeLevelingEnabled: Boolean = false
     private var volumeTargetLufs: Double = PureToneDspAudioProcessor.DEFAULT_TARGET_LUFS
     private var eqPresetName: String = "flat"
+    private var vocalRemovalEnabled: Boolean = false
+    private var vocalRemovalStrength: Double = 1.0
+    private var vocalRemovalLowCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_LOW_CUT_HZ
+    private var vocalRemovalHighCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_HIGH_CUT_HZ
+    private var vocalRemovalBassBoostDb: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_BASS_BOOST_DB
 
     private var fadeRunnable: Runnable? = null
     private var retryRunnable: Runnable? = null
@@ -1639,9 +1644,7 @@ class EchoPlaybackService : MediaSessionService() {
 
         val outVol = activeDeckRawVol.coerceIn(0f, 1f)
         activeDeckIndex = incomingIdx
-        incomingDeck.dsp.setPreset(eqPresetName)
-        incomingDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
-        incomingDeck.dsp.setTargetLufs(volumeTargetLufs)
+        applyDspSettingsToDeck(incomingDeck)
         incomingDeck.profile?.measuredLufs?.let { lufs ->
             incomingDeck.dsp.seedKnownTrackLoudness(lufs)
         }
@@ -1874,9 +1877,7 @@ class EchoPlaybackService : MediaSessionService() {
                 activeDeck.trackKey = trackKey
                 val cachedProfile = loudnessStore.get(trackKey)
                 activeDeck.profile = cachedProfile
-                activeDeck.dsp.setPreset(eqPresetName)
-                activeDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
-                activeDeck.dsp.setTargetLufs(volumeTargetLufs)
+                applyDspSettingsToDeck(activeDeck)
                 activeDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
                 val item = buildMediaItem(mediaId, url, metadata, cachedBytes, cacheKey)
@@ -2011,9 +2012,7 @@ class EchoPlaybackService : MediaSessionService() {
                 incomingDeck.trackKey = trackKey
                 val cachedProfile = loudnessStore.get(trackKey)
                 incomingDeck.profile = cachedProfile
-                incomingDeck.dsp.setPreset(eqPresetName)
-                incomingDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
-                incomingDeck.dsp.setTargetLufs(volumeTargetLufs)
+                applyDspSettingsToDeck(incomingDeck)
                 incomingDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
                 val item = buildMediaItem(mediaId, url, metadata, cachedBytes, cacheKey)
@@ -2081,9 +2080,7 @@ class EchoPlaybackService : MediaSessionService() {
                     standbyDeck.trackKey = nextKey
                     val cachedNext = loudnessStore.get(nextKey)
                     standbyDeck.profile = cachedNext
-                    standbyDeck.dsp.setPreset(eqPresetName)
-                    standbyDeck.dsp.setVolumeLeveling(volumeLevelingEnabled)
-                    standbyDeck.dsp.setTargetLufs(volumeTargetLufs)
+                    applyDspSettingsToDeck(standbyDeck)
                     standbyDeck.dsp.seedKnownTrackLoudness(cachedNext?.measuredLufs)
                     val nextItem = buildMediaItem(nextEntry.mediaId, nextEntry.url, nextEntry.metadata, null, nextEntry.cacheKey)
                     standbyDeck.player.playWhenReady = false
@@ -2344,6 +2341,19 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun applyDspSettingsToDeck(deck: PlaybackDeck) {
+        deck.dsp.setPreset(eqPresetName)
+        deck.dsp.setVolumeLeveling(volumeLevelingEnabled)
+        deck.dsp.setTargetLufs(volumeTargetLufs)
+        deck.dsp.setVocalRemovalConfig(
+            enabled = vocalRemovalEnabled,
+            strength = vocalRemovalStrength,
+            lowCutHz = vocalRemovalLowCutHz,
+            highCutHz = vocalRemovalHighCutHz,
+            bassBoostDb = vocalRemovalBassBoostDb,
+        )
+    }
+
     /**
      * Switches EQ preset smoothly inside [PureToneDspAudioProcessor] using a 35ms dual-bank
      * cosine crossfade in 64-bit Double precision — mathematically zero pops or volume drops.
@@ -2353,6 +2363,31 @@ class EchoPlaybackService : MediaSessionService() {
         if (isPlayerReady()) {
             for (deck in decks) {
                 deck.dsp.setPreset(preset)
+            }
+        }
+    }
+
+    fun setVocalRemovalConfig(
+        enabled: Boolean,
+        strength: Double,
+        lowCutHz: Double,
+        highCutHz: Double,
+        bassBoostDb: Double,
+    ) = mainHandler.post {
+        vocalRemovalEnabled = enabled
+        vocalRemovalStrength = PureToneDspAudioProcessor.sanitizeVocalStrength(strength)
+        vocalRemovalLowCutHz = PureToneDspAudioProcessor.sanitizeVocalLowCutHz(lowCutHz)
+        vocalRemovalHighCutHz = PureToneDspAudioProcessor.sanitizeVocalHighCutHz(highCutHz)
+        vocalRemovalBassBoostDb = PureToneDspAudioProcessor.sanitizeVocalBassBoostDb(bassBoostDb)
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.setVocalRemovalConfig(
+                    enabled = vocalRemovalEnabled,
+                    strength = vocalRemovalStrength,
+                    lowCutHz = vocalRemovalLowCutHz,
+                    highCutHz = vocalRemovalHighCutHz,
+                    bassBoostDb = vocalRemovalBassBoostDb,
+                )
             }
         }
     }

@@ -1,5 +1,6 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
+import { echoPlayer, type VocalRemovalConfigPayload } from '@/native/echoPlayer';
 import {
   echoSystem,
   type AudioDownloadProgressEvent,
@@ -15,7 +16,10 @@ import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { computeUtf8Sha256Hex } from './registryClient';
 import type {
   InstalledMelunePlugin,
+  MeluneAudioEffectHandler,
+  MeluneAudioEffectState,
   MeluneAudioResolverProvider,
+  MeluneKaraokeMode,
   MeluneLandscapeStagePreset,
   MeluneLyricFilter,
   MeluneLyricStylePreset,
@@ -26,6 +30,7 @@ import type {
   MelunePermission,
   MelunePluginContext,
   MelunePluginDefinition,
+  MeluneVocalRemovalConfig,
   PluginAccountSummary,
   PluginLogEntry,
   PluginLogLevel,
@@ -73,6 +78,7 @@ export interface PluginHostBridge {
   downloadAudioFile?: (options: DownloadAudioFileOptions) => Promise<DownloadAudioFileResult>;
   cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
   onAudioDownloadProgress?: (cb: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
+  setVocalRemovalConfig?: (config: VocalRemovalConfigPayload) => Promise<void>;
   getLyricStyle?: () => string;
   setLyricStyle?: (styleId: string) => void;
   getLandscapeStage?: () => string;
@@ -147,6 +153,7 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   downloadAudioFile: (opts) => echoSystem.downloadAudioFile(opts),
   cancelAudioDownload: (taskId) => echoSystem.cancelAudioDownload(taskId),
   onAudioDownloadProgress: (cb) => echoSystem.onAudioDownloadProgress(cb),
+  setVocalRemovalConfig: (config) => echoPlayer.setVocalRemovalConfig(config),
   getLyricStyle: () => 'karaoke',
   setLyricStyle: () => {},
   getLandscapeStage: () => 'studio',
@@ -193,6 +200,7 @@ interface LoadedPluginEntry {
   lyricStyles: MeluneLyricStylePreset[];
   panelProvider: MelunePanelProvider | null;
   mediaDownloader: MeluneMediaDownloader | null;
+  audioEffectHandler: MeluneAudioEffectHandler | null;
   downloadProgressUnsubs: Array<() => void>;
   launchHooks: Array<() => Promise<void> | void>;
   authLoginHooks: Array<(userid: string) => Promise<void> | void>;
@@ -201,6 +209,14 @@ interface LoadedPluginEntry {
   lastError: string;
 }
 
+const DEFAULT_VOCAL_REMOVAL: MeluneVocalRemovalConfig = {
+  enabled: false,
+  strength: 1,
+  lowCutHz: 240,
+  highCutHz: 4200,
+  bassBoostDb: 2.5,
+};
+
 class MelunePluginRuntime {
   private host: PluginHostBridge = DEFAULT_HOST_BRIDGE;
   private loaded = new Map<string, LoadedPluginEntry>();
@@ -208,6 +224,20 @@ class MelunePluginRuntime {
   private safeMode = false;
   private panelListeners = new Set<(pluginId: string) => void>();
   private statusListeners = new Set<() => void>();
+  private currentVocalRemoval: MeluneVocalRemovalConfig = { ...DEFAULT_VOCAL_REMOVAL };
+
+  private async resetVocalRemovalHost(): Promise<void> {
+    this.currentVocalRemoval = { ...DEFAULT_VOCAL_REMOVAL };
+    try {
+      if (this.host.setVocalRemovalConfig) {
+        await this.host.setVocalRemovalConfig({ enabled: false });
+      } else {
+        await echoPlayer.setVocalRemovalConfig({ enabled: false });
+      }
+    } catch {
+      // non-fatal native DSP reset failure
+    }
+  }
 
   private appendLog(pluginId: string, level: PluginLogLevel, message: string) {
     const text = String(message || '').trim().slice(0, 260);
@@ -319,6 +349,7 @@ class MelunePluginRuntime {
       lyricStyles: [],
       panelProvider: null,
       mediaDownloader: null,
+      audioEffectHandler: null,
       downloadProgressUnsubs: [],
       launchHooks: [],
       authLoginHooks: [],
@@ -627,6 +658,23 @@ class MelunePluginRuntime {
           return unsub;
         },
       },
+      audio: {
+        setVocalRemoval: async (config: MeluneVocalRemovalConfig) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const normalized: MeluneVocalRemovalConfig = {
+            enabled: Boolean(config?.enabled),
+            strength: Math.max(0, Math.min(1, Number(config?.strength ?? 1))),
+            lowCutHz: Math.max(80, Math.min(550, Math.round(Number(config?.lowCutHz ?? 240)))),
+            highCutHz: Math.max(1800, Math.min(8000, Math.round(Number(config?.highCutHz ?? 4200)))),
+            bassBoostDb: Math.max(0, Math.min(6, Number(config?.bassBoostDb ?? 2.5))),
+          };
+          this.currentVocalRemoval = normalized;
+          const fn = this.host.setVocalRemovalConfig || DEFAULT_HOST_BRIDGE.setVocalRemovalConfig!;
+          await fn(normalized);
+          this.emitStatusChange();
+        },
+        getVocalRemoval: () => ({ ...this.currentVocalRemoval }),
+      },
       log: (level: PluginLogLevel, message: string) => {
         const safeLevel: PluginLogLevel = level === 'error' || level === 'warn' ? level : 'info';
         this.appendLog(id, safeLevel, message);
@@ -634,6 +682,13 @@ class MelunePluginRuntime {
       registerAudioResolver: (provider: MeluneAudioResolverProvider) => {
         this.assertPermission(id, granted, 'audio.resolver');
         entry.audioResolvers.push(provider);
+      },
+      registerAudioEffect: (handler: MeluneAudioEffectHandler) => {
+        this.assertPermission(id, granted, 'audio.dsp');
+        if (handler && typeof handler.getState === 'function' && typeof handler.setMode === 'function') {
+          entry.audioEffectHandler = handler;
+          this.emitStatusChange();
+        }
       },
       registerLyricFilter: (filter: MeluneLyricFilter) => {
         this.assertPermission(id, granted, 'lyric.filter');
@@ -743,6 +798,7 @@ class MelunePluginRuntime {
       lyricStyles: [],
       panelProvider: null,
       mediaDownloader: null,
+      audioEffectHandler: null,
       downloadProgressUnsubs: [],
       launchHooks: [],
       authLoginHooks: [],
@@ -757,6 +813,9 @@ class MelunePluginRuntime {
     const existing = this.loaded.get(pluginId);
     if (!existing) return;
     this.loaded.delete(pluginId);
+    if (existing.audioEffectHandler) {
+      await this.resetVocalRemovalHost();
+    }
     for (const unsub of existing.downloadProgressUnsubs) {
       try {
         unsub();
@@ -801,6 +860,8 @@ class MelunePluginRuntime {
         hasLyricFilter: false,
         hasLandscapeStage: false,
         hasLyricStyle: false,
+        hasMediaDownloader: false,
+        hasVocalRemover: false,
         hasLaunchHook: false,
         lastError: '',
         logs,
@@ -814,6 +875,8 @@ class MelunePluginRuntime {
       hasLyricFilter: entry.lyricFilters.length > 0,
       hasLandscapeStage: entry.landscapeStages.length > 0,
       hasLyricStyle: entry.lyricStyles.length > 0,
+      hasMediaDownloader: Boolean(entry.mediaDownloader),
+      hasVocalRemover: Boolean(entry.audioEffectHandler),
       hasLaunchHook: entry.launchHooks.length > 0 || entry.authLoginHooks.length > 0,
       lastError: entry.lastError,
       logs,
@@ -1020,6 +1083,51 @@ class MelunePluginRuntime {
     for (const entry of this.loaded.values()) {
       if (entry.lastError || !entry.mediaDownloader) continue;
       await entry.mediaDownloader.enqueueTracks(songs, meta);
+      this.emitPanelUpdate(entry.id);
+      this.emitStatusChange();
+      return true;
+    }
+    return false;
+  }
+
+  hasAudioEffect(): boolean {
+    if (this.safeMode) return false;
+    for (const entry of this.loaded.values()) {
+      if (!entry.lastError && entry.audioEffectHandler) return true;
+    }
+    return false;
+  }
+
+  getAudioEffectState(): MeluneAudioEffectState | null {
+    if (this.safeMode) return null;
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.audioEffectHandler) continue;
+      try {
+        return entry.audioEffectHandler.getState();
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  async setAudioEffectMode(mode: MeluneKaraokeMode): Promise<boolean> {
+    if (this.safeMode) return false;
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.audioEffectHandler) continue;
+      await entry.audioEffectHandler.setMode(mode);
+      this.emitPanelUpdate(entry.id);
+      this.emitStatusChange();
+      return true;
+    }
+    return false;
+  }
+
+  async cycleAudioEffectMode(): Promise<boolean> {
+    if (this.safeMode) return false;
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.audioEffectHandler) continue;
+      await entry.audioEffectHandler.cycleMode();
       this.emitPanelUpdate(entry.id);
       this.emitStatusChange();
       return true;

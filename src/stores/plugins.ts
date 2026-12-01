@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import router from '@/router';
 import type { Song } from '@/types/music';
+import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import { compareSemver, FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { useAccountsStore } from './accounts';
@@ -23,8 +25,11 @@ import {
   DEFAULT_PLUGIN_REGISTRY_ID,
   DEFAULT_PLUGIN_REGISTRY_URL,
   type InstalledMelunePlugin,
+  type MeluneAudioEffectState,
+  type MeluneKaraokeMode,
   type MelunePanelBadge,
   type MelunePluginManifest,
+  type MelunePluginPresentation,
   type SavedPluginRegistry,
 } from '@/services/plugins/types';
 
@@ -37,8 +42,27 @@ const DEFAULT_STALE_TTL_MS = 15 * 60_000;
 interface PluginsMetaRecord {
   defaultRegistryDismissed?: boolean;
   pinnedIds?: string[];
+  libraryPinnedIds?: string[];
+  libraryDismissedIds?: string[];
   developerMode?: boolean;
   lastAutoSyncAt?: number;
+}
+
+const LEGACY_PAGE_PLUGIN_IDS = new Set([
+  'melune-local-music',
+  'melune-song-download',
+  'melune-playlist-import',
+]);
+
+const DEFAULT_LIBRARY_PLUGIN_IDS = new Set([
+  'melune-local-music',
+  'melune-song-download',
+]);
+
+function isDefaultLibraryPlugin(item: InstalledMelunePlugin): boolean {
+  if (item.manifest.entrySurface === 'library') return true;
+  if (item.manifest.entrySurface === 'home' || item.manifest.entrySurface === 'none') return false;
+  return DEFAULT_LIBRARY_PLUGIN_IDS.has(item.manifest.id);
 }
 
 export interface PluginInstallReview {
@@ -71,11 +95,15 @@ export const usePluginsStore = defineStore('plugins', () => {
   const installingId = ref('');
   const activePanelPluginId = ref('');
   const detailPluginId = ref('');
+  const detailMode = ref<'panel' | 'manage'>('panel');
+  const detailCanReturnToPanel = ref(false);
   const pendingReview = ref<PluginInstallReview | null>(null);
   const defaultRegistryDismissed = ref(false);
   const defaultLoading = ref(false);
   const defaultLoadError = ref('');
   const pinnedIds = ref<string[]>([]);
+  const libraryPinnedIds = ref<string[]>([]);
+  const libraryDismissedIds = ref<string[]>([]);
   const lastAutoSyncAt = ref(0);
   const runtimeTick = ref(0);
 
@@ -242,20 +270,21 @@ export const usePluginsStore = defineStore('plugins', () => {
       },
       openPortraitCoverWall: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => {
         detailPluginId.value = '';
+        detailCanReturnToPanel.value = false;
         ui.accountSheetOpen = false;
         const safeTab =
           tab === 'playlists' || tab === 'albums' || tab === 'artists' || tab === 'queue' ? tab : 'albums';
         ui.openPortraitCoverWall(safeTab);
         return true;
       },
+      setVocalRemovalConfig: (config) => echoPlayer.setVocalRemovalConfig(config),
       openPlaylist: (playlistId: string) => {
         const cleanId = String(playlistId || '').trim();
         if (!cleanId) return;
         detailPluginId.value = '';
+        detailCanReturnToPanel.value = false;
         ui.accountSheetOpen = false;
-        if (typeof window !== 'undefined') {
-          window.location.hash = `#/playlist/${encodeURIComponent(cleanId)}`;
-        }
+        void router.push(`/playlist/${encodeURIComponent(cleanId)}`);
       },
     });
   }
@@ -264,6 +293,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     const record: PluginsMetaRecord = {
       defaultRegistryDismissed: defaultRegistryDismissed.value,
       pinnedIds: [...pinnedIds.value],
+      libraryPinnedIds: [...libraryPinnedIds.value],
+      libraryDismissedIds: [...libraryDismissedIds.value],
       developerMode: developerMode.value,
       lastAutoSyncAt: lastAutoSyncAt.value,
     };
@@ -333,6 +364,31 @@ export const usePluginsStore = defineStore('plugins', () => {
   async function enqueueMediaDownload(songs: Song[], playlistName?: string): Promise<boolean> {
     if (safeMode.value || !Array.isArray(songs) || !songs.length) return false;
     return pluginRuntime.enqueueMediaDownload(songs, playlistName ? { playlistName } : undefined);
+  }
+
+  const hasKaraokeCapability = computed(() => {
+    void runtimeTick.value;
+    return !safeMode.value && pluginRuntime.hasAudioEffect();
+  });
+
+  const karaokeState = computed<MeluneAudioEffectState | null>(() => {
+    void runtimeTick.value;
+    if (safeMode.value) return null;
+    return pluginRuntime.getAudioEffectState();
+  });
+
+  async function setKaraokeMode(mode: MeluneKaraokeMode): Promise<boolean> {
+    if (safeMode.value) return false;
+    const ok = await pluginRuntime.setAudioEffectMode(mode);
+    runtimeTick.value += 1;
+    return ok;
+  }
+
+  async function cycleKaraokeMode(): Promise<boolean> {
+    if (safeMode.value) return false;
+    const ok = await pluginRuntime.cycleAudioEffectMode();
+    runtimeTick.value += 1;
+    return ok;
   }
 
   const registeredLyricStyles = computed(() => {
@@ -432,6 +488,41 @@ export const usePluginsStore = defineStore('plugins', () => {
     return nextPinned;
   }
 
+  const libraryPanelPlugins = computed(() => {
+    void runtimeTick.value;
+    if (safeMode.value || !libraryPinnedIds.value.length) return [];
+    const out: InstalledMelunePlugin[] = [];
+    for (const id of libraryPinnedIds.value) {
+      const item = installed.value.find((p) => p.manifest.id === id && p.enabled);
+      if (item && pluginRuntime.getPluginRuntimeStatus(id).hasPanel) {
+        out.push(item);
+      }
+    }
+    return out;
+  });
+
+  function isLibraryPinned(pluginId: string): boolean {
+    return libraryPinnedIds.value.includes(pluginId);
+  }
+
+  async function toggleLibraryPinPlugin(pluginId: string): Promise<boolean> {
+    const idx = libraryPinnedIds.value.indexOf(pluginId);
+    let nextPinned = false;
+    if (idx >= 0) {
+      libraryPinnedIds.value.splice(idx, 1);
+      if (!libraryDismissedIds.value.includes(pluginId)) {
+        libraryDismissedIds.value.push(pluginId);
+      }
+      nextPinned = false;
+    } else {
+      libraryPinnedIds.value.push(pluginId);
+      libraryDismissedIds.value = libraryDismissedIds.value.filter((id) => id !== pluginId);
+      nextPinned = true;
+    }
+    await persistMeta();
+    return nextPinned;
+  }
+
   async function setDeveloperMode(enabled: boolean) {
     developerMode.value = Boolean(enabled);
     await persistMeta();
@@ -477,6 +568,27 @@ export const usePluginsStore = defineStore('plugins', () => {
     pinnedIds.value = Array.isArray(savedMeta?.pinnedIds)
       ? savedMeta.pinnedIds.filter((id) => typeof id === 'string' && installed.value.some((p) => p.manifest.id === id))
       : [];
+    const nextLibDismissed = Array.isArray(savedMeta?.libraryDismissedIds)
+      ? savedMeta.libraryDismissedIds.filter((id): id is string => typeof id === 'string')
+      : [];
+    const nextLibPinned = Array.isArray(savedMeta?.libraryPinnedIds)
+      ? savedMeta.libraryPinnedIds.filter(
+          (id) => typeof id === 'string' && installed.value.some((p) => p.manifest.id === id),
+        )
+      : [];
+    let libPinnedChanged = false;
+    for (const item of installed.value) {
+      if (
+        isDefaultLibraryPlugin(item) &&
+        !nextLibPinned.includes(item.manifest.id) &&
+        !nextLibDismissed.includes(item.manifest.id)
+      ) {
+        nextLibPinned.push(item.manifest.id);
+        libPinnedChanged = true;
+      }
+    }
+    libraryDismissedIds.value = nextLibDismissed;
+    libraryPinnedIds.value = nextLibPinned;
     pluginRuntime.setSafeMode(safeMode.value);
 
     // Strictly local hydration: ZERO network fetches on cold start!
@@ -486,6 +598,9 @@ export const usePluginsStore = defineStore('plugins', () => {
           await pluginRuntime.loadPlugin(item);
         }
       }
+    }
+    if (libPinnedChanged) {
+      await persistMeta();
     }
     hydrated = true;
     runtimeTick.value += 1;
@@ -699,6 +814,14 @@ export const usePluginsStore = defineStore('plugins', () => {
         installed.value.unshift(record);
       }
       await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
+      if (
+        isDefaultLibraryPlugin(record) &&
+        !libraryPinnedIds.value.includes(record.manifest.id) &&
+        !libraryDismissedIds.value.includes(record.manifest.id)
+      ) {
+        libraryPinnedIds.value.push(record.manifest.id);
+        await persistMeta();
+      }
 
       if (!safeMode.value && record.enabled) {
         bindHostBridge();
@@ -778,28 +901,53 @@ export const usePluginsStore = defineStore('plugins', () => {
     return installed.value.some((p) => p.manifest.id === pluginId && p.enabled);
   }
 
-  function openPluginPanel(pluginId: string): boolean {
-    if (!isPluginActive(pluginId)) return false;
-    activePanelPluginId.value = pluginId;
-    if (pluginId === 'melune-local-music' || pluginId === 'melune-song-download') {
-      detailPluginId.value = '';
-      useUiStore().accountSheetOpen = false;
-      if (typeof window !== 'undefined') {
-        window.location.hash = `#/plugin/${encodeURIComponent(pluginId)}`;
-      }
+  function resolvePluginPresentation(pluginId: string): MelunePluginPresentation {
+    const manifest = getInstalledPlugin(pluginId)?.manifest;
+    if (manifest?.presentation === 'page' || manifest?.presentation === 'sheet') {
+      return manifest.presentation;
+    }
+    return LEGACY_PAGE_PLUGIN_IDS.has(pluginId) ? 'page' : 'sheet';
+  }
+
+  function openPluginManage(pluginId: string, fromPanel = false) {
+    if (!getInstalledPlugin(pluginId)) return;
+    detailMode.value = 'manage';
+    detailCanReturnToPanel.value = Boolean(fromPanel);
+    detailPluginId.value = pluginId;
+  }
+
+  function openPlugin(pluginId: string): boolean {
+    if (!getInstalledPlugin(pluginId)) return false;
+    useUiStore().accountSheetOpen = false;
+    if (!isPluginActive(pluginId) || !getStatus(pluginId).hasPanel) {
+      openPluginManage(pluginId, false);
       return true;
     }
+    activePanelPluginId.value = pluginId;
+    if (resolvePluginPresentation(pluginId) === 'page') {
+      detailPluginId.value = '';
+      detailCanReturnToPanel.value = false;
+      void router.push(`/plugin/${encodeURIComponent(pluginId)}`);
+      return true;
+    }
+    detailMode.value = 'panel';
+    detailCanReturnToPanel.value = false;
     detailPluginId.value = pluginId;
     return true;
   }
 
+  function openPluginPanel(pluginId: string): boolean {
+    if (!isPluginActive(pluginId)) return false;
+    return openPlugin(pluginId);
+  }
+
   function openPluginDetail(pluginId: string) {
-    if (!getInstalledPlugin(pluginId)) return;
-    detailPluginId.value = pluginId;
+    openPlugin(pluginId);
   }
 
   function closePluginDetail() {
     detailPluginId.value = '';
+    detailCanReturnToPanel.value = false;
   }
 
   function requestInstallReview(manifest: MelunePluginManifest, registryUrl?: string, registryName?: string) {
@@ -859,9 +1007,18 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
     if (detailPluginId.value === pluginId) {
       detailPluginId.value = '';
+      detailCanReturnToPanel.value = false;
     }
+    let metaChanged = false;
     if (pinnedIds.value.includes(pluginId)) {
       pinnedIds.value = pinnedIds.value.filter((id) => id !== pluginId);
+      metaChanged = true;
+    }
+    if (libraryPinnedIds.value.includes(pluginId)) {
+      libraryPinnedIds.value = libraryPinnedIds.value.filter((id) => id !== pluginId);
+      metaChanged = true;
+    }
+    if (metaChanged) {
       await persistMeta();
     }
     await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
@@ -937,6 +1094,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     installingId,
     activePanelPluginId,
     detailPluginId,
+    detailMode,
+    detailCanReturnToPanel,
     detailPlugin,
     pendingReview,
     defaultRegistryDismissed,
@@ -944,6 +1103,9 @@ export const usePluginsStore = defineStore('plugins', () => {
     defaultLoadError,
     pinnedIds,
     pinnedPanelPlugins,
+    libraryPinnedIds,
+    libraryDismissedIds,
+    libraryPanelPlugins,
     hasDefaultRegistry,
     enabledCount,
     hasAudioResolverPlugin,
@@ -953,6 +1115,10 @@ export const usePluginsStore = defineStore('plugins', () => {
     hasPortraitCoverWall,
     hasMediaDownloader,
     enqueueMediaDownload,
+    hasKaraokeCapability,
+    karaokeState,
+    setKaraokeMode,
+    cycleKaraokeMode,
     registeredLyricStyles,
     hasLandscapeStagePreset,
     hasLyricStylePreset,
@@ -972,12 +1138,17 @@ export const usePluginsStore = defineStore('plugins', () => {
     removeRegistry,
     getInstalledPlugin,
     isPluginActive,
+    resolvePluginPresentation,
+    openPlugin,
+    openPluginManage,
     openPluginPanel,
     getAvailableUpdate,
     openPluginDetail,
     closePluginDetail,
     isPinned,
     togglePinPlugin,
+    isLibraryPinned,
+    toggleLibraryPinPlugin,
     requestInstallReview,
     cancelInstallReview,
     confirmPendingInstall,

@@ -307,7 +307,7 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
 
     const pluginDetail = readRel('src/components/PluginDetailSheet.vue');
     expect(pluginDetail).toContain('lg-sheet-slide');
-    expect(pluginDetail).toContain('<SegmentedControl');
+    expect(pluginDetail).toContain('data-plugin-sheet-mode');
 
     const accountSheet = readRel('src/components/AccountVipSheet.vue');
     expect(accountSheet).toContain('data-lyric-render-mode-setting');

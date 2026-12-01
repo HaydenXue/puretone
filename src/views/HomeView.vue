@@ -275,7 +275,7 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
             :key="item.manifest.id"
             type="button"
             class="h-10.5 pl-2 pr-3.5 rounded-full bg-[var(--bg-card)] shadow-xs border-0 inline-flex items-center gap-2 shrink-0 am-tap"
-            @click="echoSystem.haptic('light'); plugins.openPluginDetail(item.manifest.id)"
+            @click="echoSystem.haptic('light'); plugins.openPlugin(item.manifest.id)"
           >
             <span
               class="w-7 h-7 rounded-full bg-gradient-to-br flex items-center justify-center text-white shrink-0"
@@ -423,16 +423,6 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
 </template>
 
 <style scoped>
-.sticky-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  padding-top: var(--safe-top);
-  transition: background-color 200ms ease;
-}
-
 .editorial-poster {
   position: relative;
   aspect-ratio: 1 / 1.06;

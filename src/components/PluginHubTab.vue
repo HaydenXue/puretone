@@ -5,6 +5,7 @@ import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconShare from '@iconify/icons-tabler/share-2';
+import iconDots from '@iconify/icons-tabler/dots';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconAlertTriangle from '@iconify/icons-tabler/alert-triangle';
 import iconPuzzle from '@iconify/icons-tabler/puzzle';
@@ -458,7 +459,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             v-for="item in plugins.installed"
             :key="item.manifest.id"
             class="px-4 py-3.5 flex items-center gap-3.5 cursor-pointer active:bg-[var(--bg-subtle)]/45 transition-colors"
-            @click="echoSystem.haptic('light'); plugins.openPluginDetail(item.manifest.id)"
+            @click="echoSystem.haptic('light'); plugins.openPlugin(item.manifest.id)"
           >
             <!-- Unified Gradient Icon -->
             <div
@@ -521,6 +522,15 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                 class="ios-switch"
                 @change="echoSystem.haptic('selection'); plugins.togglePluginEnabled(item.manifest.id)"
               />
+              <button
+                type="button"
+                class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-0 inline-flex items-center justify-center shrink-0 am-tap"
+                aria-label="管理插件"
+                data-plugin-hub-manage-btn
+                @click="echoSystem.haptic('light'); plugins.openPluginManage(item.manifest.id, false)"
+              >
+                <Icon :icon="iconDots" class="w-4 h-4" />
+              </button>
               <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] pointer-events-none" />
             </div>
           </div>

@@ -296,8 +296,8 @@ describe('v2.6.1 Local Audio Fast-Path, media.local Sandbox, Declarative UI & Sn
     expect(renderer).not.toContain('v-html');
 
     const libVue = read('src/views/LibraryView.vue');
-    expect(libVue).toContain('data-library-local-music-entry');
-    expect(libVue).toContain('localMusicActive');
+    expect(libVue).toContain('data-library-plugin-capsules');
+    expect(libVue).toContain('libraryPanelPlugins');
     expect(libVue).not.toContain(':global(.dark)');
 
     const keys = ['np.mosaicRecenter', 'library.localMusicTitle', 'library.localMusicSub'] as const;

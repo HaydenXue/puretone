@@ -246,6 +246,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
     expect(registry.plugins.map((p) => p.id).sort()).toEqual([
       'melune-daily-checkin',
       'melune-folia',
+      'melune-karaoke',
       'melune-local-music',
       'melune-lyric-cleaner',
       'melune-playlist-import',

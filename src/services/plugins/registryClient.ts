@@ -7,7 +7,9 @@ import {
   MELUNE_EXT_PROTOCOL,
   MELUNE_REGISTRY_PROTOCOL,
   type MelunePermission,
+  type MelunePluginEntrySurface,
   type MelunePluginManifest,
+  type MelunePluginPresentation,
   type MeluneRegistryIndex,
 } from './types';
 import { normalizeRegistryUrl } from './deepLink';
@@ -67,6 +69,12 @@ export function validatePluginManifest(raw: unknown): MelunePluginManifest {
   const cat = String(obj.category || 'utility').trim();
   const category =
     cat === 'audio' || cat === 'lyrics' || cat === 'account' || cat === 'utility' ? cat : 'utility';
+  const rawPres = String(obj.presentation || '').trim();
+  const presentation: MelunePluginPresentation | undefined =
+    rawPres === 'page' || rawPres === 'sheet' ? rawPres : undefined;
+  const rawSurface = String(obj.entrySurface || '').trim();
+  const entrySurface: MelunePluginEntrySurface | undefined =
+    rawSurface === 'library' || rawSurface === 'home' || rawSurface === 'none' ? rawSurface : undefined;
 
   return {
     protocol: MELUNE_EXT_PROTOCOL,
@@ -80,6 +88,8 @@ export function validatePluginManifest(raw: unknown): MelunePluginManifest {
     featured: Boolean(obj.featured),
     icon: obj.icon ? String(obj.icon).trim() : undefined,
     category,
+    presentation,
+    entrySurface,
     entry,
     downloadUrl,
     sha256,

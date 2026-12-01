@@ -50,22 +50,25 @@ function syncBlocksState(blocks: MelunePanelBlock[]) {
 }
 
 function isChromeFreeSection(sec: MelunePanelSection): boolean {
-  if (props.fullPage) {
-    if (!sec.title && sec.blocks.every((b) =>
-      b.type === 'compact-header' ||
-      b.type === 'segmented' ||
-      b.type === 'stepper' ||
-      b.type === 'hero-banner' ||
-      b.type === 'filter-chips' ||
-      b.type === 'search-bar' ||
-      b.type === 'track-list' ||
-      b.type === 'media-grid' ||
-      b.type === 'button-row' ||
-      b.type === 'progress' ||
-      b.type === 'badge-list',
-    )) {
-      return true;
-    }
+  if (
+    !sec.title &&
+    sec.blocks.every(
+      (b) =>
+        b.type === 'compact-header' ||
+        b.type === 'segmented' ||
+        b.type === 'stepper' ||
+        b.type === 'hero-banner' ||
+        b.type === 'filter-chips' ||
+        b.type === 'search-bar' ||
+        b.type === 'track-list' ||
+        b.type === 'media-grid' ||
+        b.type === 'button-row' ||
+        b.type === 'progress' ||
+        b.type === 'badge-list' ||
+        b.type === 'collapsible',
+    )
+  ) {
+    return true;
   }
   if (sec.title || sec.blocks.length !== 1) return false;
   const t = sec.blocks[0]?.type;

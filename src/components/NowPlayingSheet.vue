@@ -26,6 +26,7 @@ import iconPhoto from '@iconify/icons-tabler/photo';
 import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconMicrophone2 from '@iconify/icons-tabler/microphone-2';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
 import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
@@ -1901,6 +1902,22 @@ function openAudioEffectSheet() {
                 >
                   <Icon :icon="iconSparkles" class="w-2.5 h-2.5" />
                   <span>{{ t('np.chorusJump') }}</span>
+                </button>
+                <button
+                  v-if="plugins.hasKaraokeCapability"
+                  type="button"
+                  class="px-2 py-0.5 rounded-[6px] text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0"
+                  :class="plugins.karaokeState?.enabled ? 'text-white' : 'text-white/90'"
+                  :style="{
+                    backgroundColor: plugins.karaokeState?.enabled
+                      ? 'rgba(250, 45, 72, 0.72)'
+                      : 'rgba(255, 255, 255, 0.14)',
+                  }"
+                  data-karaoke-quick-pill
+                  @click.stop="echoSystem.haptic('selection'); plugins.cycleKaraokeMode()"
+                >
+                  <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5" />
+                  <span>{{ plugins.karaokeState?.enabled ? plugins.karaokeState.modeLabel : t('karaoke.quickPillOff') }}</span>
                 </button>
               </div>
               <span>-{{ fmtTime(displayRemainingMs) }}</span>

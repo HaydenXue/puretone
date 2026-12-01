@@ -15,7 +15,7 @@ const route = useRoute();
 const router = useRouter();
 const plugins = usePluginsStore();
 const { t } = useI18n();
-const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
+const { headerGlassActive, onScroll } = useCollapsingTitle();
 
 const pluginId = computed(() => decodeURIComponent(String(route.params.id || '')).trim());
 const installedPlugin = computed(() => plugins.getInstalledPlugin(pluginId.value));
@@ -32,10 +32,19 @@ watch(
   { immediate: true },
 );
 
+function handleBack() {
+  echoSystem.haptic('light');
+  if (typeof window !== 'undefined' && window.history.length > 1) {
+    router.back();
+  } else {
+    void router.replace('/library');
+  }
+}
+
 function openManageSheet() {
   if (!pluginId.value) return;
   echoSystem.haptic('light');
-  plugins.openPluginDetail(pluginId.value);
+  plugins.openPluginManage(pluginId.value);
 }
 </script>
 
@@ -45,16 +54,17 @@ function openManageSheet() {
       <div class="h-11 px-3 flex items-center justify-between gap-2">
         <button
           type="button"
-          class="flex items-center gap-0.5 text-[16px] font-medium am-accent-text bg-transparent border-0 p-1 am-tap shrink-0"
-          @click="router.back()"
+          class="min-h-[44px] min-w-[68px] flex items-center gap-0.5 text-[16px] font-medium am-accent-text bg-transparent border-0 px-1 am-tap shrink-0"
+          data-plugin-page-back-btn
+          @click="handleBack"
         >
-          <Icon :icon="iconChevronLeft" class="w-6 h-6" />
+          <Icon :icon="iconChevronLeft" class="w-6 h-6 shrink-0" />
           <span>{{ t('common.back') }}</span>
         </button>
 
         <span
-          class="text-[16px] font-semibold text-[var(--text-primary)] truncate transition-opacity duration-150"
-          :style="{ opacity: compactTitleOpacity }"
+          class="flex-1 text-center text-[16.5px] font-semibold text-[var(--text-primary)] truncate pointer-events-none"
+          data-plugin-page-title
         >
           {{ pageTitle }}
         </span>
@@ -62,41 +72,32 @@ function openManageSheet() {
         <button
           v-if="installedPlugin"
           type="button"
-          class="w-9 h-9 rounded-full flex items-center justify-center bg-transparent border-0 text-[var(--text-secondary)] am-tap shrink-0"
+          class="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-end bg-transparent border-0 pr-1 text-[var(--text-secondary)] am-tap shrink-0"
           aria-label="管理扩展"
           data-plugin-page-manage-btn
           @click="openManageSheet"
         >
           <Icon :icon="iconDots" class="w-5 h-5" />
         </button>
-        <div v-else class="w-9 shrink-0" />
+        <div v-else class="min-w-[44px] shrink-0" />
       </div>
     </header>
 
-    <div class="flex-1 am-scroll px-5 pb-36" @scroll.passive="onScroll">
-      <div class="pt-1 pb-3 flex items-center justify-between gap-3">
-        <h1
-          class="text-[30px] font-bold tracking-tight text-[var(--text-primary)] leading-tight truncate transition-opacity"
-          :style="{ opacity: largeTitleOpacity }"
-        >
-          {{ pageTitle }}
-        </h1>
-      </div>
-
+    <div class="flex-1 am-scroll px-4 pt-[calc(var(--safe-top)+52px)] pb-48" @scroll.passive="onScroll">
       <PluginPanelRenderer v-if="isActivePlugin" :plugin-id="pluginId" :full-page="true" />
 
       <div
         v-else
-        class="rounded-[22px] bg-[var(--bg-card)] p-6 text-center space-y-3 shadow-xs"
+        class="rounded-[22px] bg-[var(--bg-card)] p-6 text-center space-y-3 shadow-xs mt-4"
       >
         <Icon :icon="iconPuzzle" class="w-10 h-10 text-[var(--text-tertiary)] mx-auto" />
         <div class="text-[15px] font-semibold text-[var(--text-primary)]">扩展未启用或未安装</div>
         <button
           type="button"
           class="h-9.5 px-4.5 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 am-tap"
-          @click="router.back()"
+          @click="handleBack"
         >
-          返回
+          {{ t('common.back') }}
         </button>
       </div>
     </div>

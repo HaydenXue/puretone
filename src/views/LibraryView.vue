@@ -11,13 +11,11 @@ import iconLock from '@iconify/icons-tabler/lock';
 import iconEdit from '@iconify/icons-tabler/edit';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
-import iconMusic from '@iconify/icons-tabler/music';
-import iconDownload from '@iconify/icons-tabler/download';
-import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import type { PlaylistSummary } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { readPlaylistSnapshot } from '@/services/playback/playlistSnapshotCache';
+import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
@@ -42,23 +40,12 @@ const favoritePlaylist = computed(() => playlistsStore.favoritePlaylist);
 const createdPlaylists = computed(() => playlistsStore.createdPlaylists);
 const collectedPlaylists = computed(() => playlistsStore.collectedPlaylists);
 const recentHeroCover = computed(() => player.recentPlays[0]?.coverUrl || '');
-const localMusicActive = computed(() => pluginsStore.isPluginActive('melune-local-music'));
-const localMusicBadge = computed(() =>
-  localMusicActive.value ? pluginsStore.getBadge('melune-local-music') : null,
-);
-const songDownloadActive = computed(() => pluginsStore.isPluginActive('melune-song-download'));
-const songDownloadBadge = computed(() =>
-  songDownloadActive.value ? pluginsStore.getBadge('melune-song-download') : null,
-);
 
-function openLocalMusicPlugin() {
-  echoSystem.haptic('light');
-  pluginsStore.openPluginPanel('melune-local-music');
-}
-
-function openSongDownloadPlugin() {
-  echoSystem.haptic('light');
-  pluginsStore.openPluginPanel('melune-song-download');
+function pluginBadgeClass(tone?: 'muted' | 'accent' | 'success' | 'warning'): string {
+  if (tone === 'success') return 'bg-[rgba(52,199,89,0.14)] text-[#239941]';
+  if (tone === 'warning') return 'bg-[rgba(255,149,0,0.14)] text-[#c97200]';
+  if (tone === 'accent') return 'bg-[rgba(250,45,72,0.12)] am-accent-text';
+  return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
 
 async function playFavoritesQuick() {
@@ -326,60 +313,35 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
         </div>
       </section>
 
-      <!-- On-Demand Local Music Extension Shortcut (0px when plugin is not installed/enabled) -->
-      <section v-if="localMusicActive" class="px-5 mt-3" data-library-local-music-entry>
-        <button
-          type="button"
-          class="w-full rounded-[20px] bg-[var(--bg-card)] px-3.5 py-3 shadow-xs border-0 flex items-center gap-3 text-left am-tap cursor-pointer"
-          @click="openLocalMusicPlugin"
-        >
-          <div class="w-10 h-10 rounded-[13px] bg-gradient-to-br from-[#0ea5e9] to-[#3456be] text-white flex items-center justify-center shrink-0 shadow-xs">
-            <Icon :icon="iconMusic" class="w-5 h-5" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate">
-              {{ t('library.localMusicTitle') }}
-            </div>
-            <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
-              {{ t('library.localMusicSub') }}
-            </div>
-          </div>
-          <span
-            v-if="localMusicBadge?.text"
-            class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text tabular-nums shrink-0"
+      <!-- Unified On-Demand Liquid Glass Extension Capsules (0px when none active/pinned) -->
+      <section v-if="pluginsStore.libraryPanelPlugins.length" class="mt-3" data-library-plugin-capsules>
+        <div class="am-hscroll flex items-center gap-2.5 px-5 pb-0.5">
+          <button
+            v-for="item in pluginsStore.libraryPanelPlugins"
+            :key="item.manifest.id"
+            type="button"
+            class="h-11 pl-2 pr-3.5 rounded-full bg-[var(--bg-card)] shadow-xs border-0 inline-flex items-center gap-2 shrink-0 am-tap"
+            :data-library-plugin-capsule="item.manifest.id"
+            @click="echoSystem.haptic('light'); pluginsStore.openPlugin(item.manifest.id)"
           >
-            {{ localMusicBadge.text }}
-          </span>
-          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-        </button>
-      </section>
-
-      <!-- On-Demand Song Download Extension Shortcut (0px when plugin is not installed/enabled) -->
-      <section v-if="songDownloadActive" class="px-5 mt-3" data-library-download-entry>
-        <button
-          type="button"
-          class="w-full rounded-[20px] bg-[var(--bg-card)] px-3.5 py-3 shadow-xs border-0 flex items-center gap-3 text-left am-tap cursor-pointer"
-          @click="openSongDownloadPlugin"
-        >
-          <div class="w-10 h-10 rounded-[13px] bg-gradient-to-br from-[#0ea5e9] to-[#6366f1] text-white flex items-center justify-center shrink-0 shadow-xs">
-            <Icon :icon="iconDownload" class="w-5 h-5" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate">
-              {{ t('library.songDownloadTitle') }}
-            </div>
-            <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
-              {{ t('library.songDownloadSub') }}
-            </div>
-          </div>
-          <span
-            v-if="songDownloadBadge?.text"
-            class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text tabular-nums shrink-0"
-          >
-            {{ songDownloadBadge.text }}
-          </span>
-          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-        </button>
+            <span
+              class="w-7.5 h-7.5 rounded-full bg-gradient-to-br flex items-center justify-center text-white shrink-0"
+              :class="resolvePluginVisual(item.manifest).gradientClass"
+            >
+              <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-4 h-4" />
+            </span>
+            <span class="text-[13.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+              {{ item.manifest.name }}
+            </span>
+            <span
+              v-if="pluginsStore.getBadge(item.manifest.id)"
+              class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap tabular-nums"
+              :class="pluginBadgeClass(pluginsStore.getBadge(item.manifest.id)?.tone)"
+            >
+              {{ pluginsStore.getBadge(item.manifest.id)?.text }}
+            </span>
+          </button>
+        </div>
       </section>
 
       <div v-if="!accounts.isLoggedIn" class="px-5 py-12 text-center">
@@ -686,16 +648,6 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
 </template>
 
 <style scoped>
-.sticky-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  padding-top: var(--safe-top);
-  transition: background-color 200ms ease;
-}
-
 .lib-quick-card {
   position: relative;
   height: 112px;

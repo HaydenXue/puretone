@@ -1,5 +1,22 @@
 # MELUNE 更新日志
 
+## v2.7.1-beta.1
+
+### 新特性
+- **「伴唱消音」原生分频 DSP 官方扩展（`melune-karaoke@1.0.0`）**：
+  - 原生 Kotlin 32-bit float `PureToneDspAudioProcessor` 新增 **Stage 0 4 阶 Linkwitz-Riley M/S 分频消人声引擎**：将输入立体声分频为低频保护带、中央人声消除带与超高频泛音带，仅对人声频段做中心相消（`strength` 0–100% + **原唱 / 导唱留声 58% / 纯伴奏 100%** 三档切换），完整保留鼓点贝斯低频与左右声道立体声乐器
+  - 支持 4 种人声频段预设（标准均衡 / 男声主频 / 女声高音 / 宽频伴奏）与 +0 / +2.5 / +4.5 dB 低频补偿，35ms 无爆音交叉渐变且双解码队列 (`A/B Deck`) 无缝同步；开启 **Bit-Perfect 独占直通** 或停用/卸载扩展时自动旁路并归零恢复原唱
+  - 按需无噪挂载：仅当 `melune-karaoke` 启用后，于播放页进度条居中胶囊栏（一键三态轮切）与音频音效抽屉（三档切换 + 频段微调入口）出现，核心零常驻占用
+- **插件三层容器模型与资料库液态玻璃胶囊体系**：
+  - 扩展清单协议 `melune-ext/v1` 新增声明式 **`presentation: 'page' | 'sheet'`** 与 **`entrySurface: 'library' | 'home' | 'none'`**，全屏级应用（`melune-local-music@2.3.1`、`melune-song-download@1.0.1`、`melune-playlist-import@2.0.1`）统一直达独立 `/plugin/:id` 页面，轻量工具（`melune-karaoke`、`melune-sleep-timer` 等）打开紧凑半高抽屉
+  - 彻底分离 **交互抽屉（`panel`）** 与 **管理抽屉（`manage`）**：半高抽屉（62%–90%）去除底部臃肿管理卡片，仅保留右上角 `···` 进入独立管理页（支持全屏打开、独立热更新、卸载、开发者诊断与双固定开关，且不再重绘长列表面板）
+  - 重构 [LibraryView.vue](src/views/LibraryView.vue)：移除硬编码独立大卡片，以零高度按需 **Liquid Glass 扩展胶囊条** 统一承载资料库入口；支持通过「在资料库显示」自由添加或永久隐藏（记住用户的隐藏选择，不再重复强制自动固定）
+
+### 优化与修复
+- **全局吸顶返回栏与全屏插件页返回键修复**：
+  - 将分散在 8 个页面中的 `.sticky-bar` scoped 规则统一收口至全局 `src/styles/apple-music.css`（真正吸顶且强制安全区避让），[PluginPageView.vue](src/views/PluginPageView.vue) 顶部 `< 返回` 扩大至 ≥44px 热区并提供 `/library` 路由回退兜底，移除重复大标题并修复内容区上下遮挡问题
+- **统一跳转路由**：统一首页胶囊、资料库胶囊、插件中心及全局桥接跳转入口，使用 Vue Router 原生栈跳转替代零散 `window.location.hash` 修改，保障安卓物理返回键与页面过渡动效一致
+
 ## v2.7.0
 
 ### 新特性
