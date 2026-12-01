@@ -1,14 +1,14 @@
 {
-  "version": "2.7.0",
-  "tag": "v2.7.0",
-  "channel": "stable",
-  "prerelease": false,
-  "title": "弥音 · MELUNE v2.7.0",
+  "version": "2.7.1-beta.1",
+  "tag": "v2.7.1-beta.1",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.7.1-beta.1 (Beta)",
   "publishedAt": "2026-12-01",
-  "releaseNotes": "### 新特性\n- **原生桌面悬浮歌词根因修复与 Liquid Glass / 极简双主题**：\n  - 彻底修复 Android 11–17 悬浮窗 `WindowContext` + `ContextThemeWrapper` 挂载、缺权误写 `enabled=false`、`settings.ts` 漏监听开关变更及退居后台 WebView 定时器冻结四大根因\n  - 新增 `EchoPlaybackService` 原生歌词时间轴直驱引擎（`setDesktopLyricsTimeline`），后台与息屏场景 160ms 原生二分同步滚动；支持 **液态玻璃（Liquid Glass）/ 极简悬浮** 双主题与「应用内也显示桌面歌词」开关\n- **「歌曲下载」官方扩展（`melune-song-download@1.0.0`）**：\n  - 原生 Kotlin 64 KB 流式下载 + zero-bloat `AudioTagWriter`（无损内嵌 MP3 ID3v2.3 / FLAC Vorbis 标题、歌手、专辑、封面与逐字歌词，并生成 `.lrc` 伴随文件）\n  - 严格按需插件化联动：仅在插件启用后于单曲菜单、歌单详情/多选与曲库页展现下载入口，核心零膨胀\n- **横屏舞台与竖版封面视界全面插件解耦（配合 `melune-folia@3.0.0`）**：\n  - 主程序回归纯净竖屏播放器；「封面视界 v3.0.0」按需注册 **「居中词轴沉浸台」「2D 自由平铺 Folia 封面矩阵」「2-Layer GPU 零闪烁 3D 封面墙」** 三大横屏模式，停用即隐藏入口与设置并自动退出横屏\n  - 竖版「封面视界」重构「歌手」页球面蜂窝网格、底部焦点胶囊直达、单帧时间预算精灵烘焙与动态 `1.5x -> 2.0x` 高清纹理重绘\n- **原生 SAF 文件管理器选目录与全屏「本地音乐」（配合 `melune-local-music@2.3.0`）**：支持 `ACTION_OPEN_DOCUMENT_TREE` 选取系统目录并与 MediaStore 混合去重扫描、`/plugin/:id` 全屏插件页、折叠高级抽屉与轻量封面/歌词补全\n- **偏好设置、更新日志、作者页与 8 条合规声明重塑**：Settings 重组为分组 iOS 26 卡片、「软件更新」内置当前版本更新日志、独立作者卡片（`melune.eu.cc` / GitHub / `melune-plugins`）与一键「复制环境诊断信息」；免责声明扩展至 8 条并三语同步 README\n\n### 体验优化\n- **待播清单触控拖拽排序 & 后台保活健康检查**：右侧 `≡` 触控手柄 + 260ms 非被动长按跟手调整播放顺序，并加强息屏持续播控与 5 首预解析队列续播\n- **首包异步分片启动加速**：`App.vue` 非首屏浮层与横屏舞台全量 `defineAsyncComponent` 按需挂载，主入口 JS 体积大幅瘦身\n\n### 移除项\n- **移除原生全屏锁屏功能**：彻底移除设置页开关、`MeluneLockScreenActivity` 及熄屏唤醒广播，精简保留全端 5 键系统媒体控制卡片与 4×2 动态取色桌面小组件",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.0",
-  "apkFileName": "MELUNE-v2.7.0-release.apk",
-  "apkSizeBytes": 7417247,
-  "apkSha256": "c0e0f746297183fc2252050894d060bfa94d60794cff7f286836b0ed705b9689",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.0/MELUNE-v2.7.0-release.apk"
+  "releaseNotes": "### 新特性\n- **「伴唱消音」原生分频 DSP 官方扩展（`melune-karaoke@1.0.0`）**：\n  - 原生 Kotlin 32-bit float `PureToneDspAudioProcessor` 新增 **Stage 0 4 阶 Linkwitz-Riley M/S 分频消人声引擎**：将输入立体声分频为低频保护带、中央人声消除带与超高频泛音带，仅对人声频段做中心相消（`strength` 0–100% + **原唱 / 导唱留声 58% / 纯伴奏 100%** 三档切换），完整保留鼓点贝斯低频与左右声道立体声乐器\n  - 支持 4 种人声频段预设（标准均衡 / 男声主频 / 女声高音 / 宽频伴奏）与 +0 / +2.5 / +4.5 dB 低频补偿，35ms 无爆音交叉渐变且双解码队列 (`A/B Deck`) 无缝同步；开启 **Bit-Perfect 独占直通** 或停用/卸载扩展时自动旁路并归零恢复原唱\n  - 按需无噪挂载：仅当 `melune-karaoke` 启用后，于播放页进度条居中胶囊栏（一键三态轮切）与音频音效抽屉（三档切换 + 频段微调入口）出现，核心零常驻占用\n- **插件三层容器模型与资料库液态玻璃胶囊体系**：\n  - 扩展清单协议 `melune-ext/v1` 新增声明式 **`presentation: 'page' | 'sheet'`** 与 **`entrySurface: 'library' | 'home' | 'none'`**，全屏级应用（`melune-local-music@2.3.1`、`melune-song-download@1.0.1`、`melune-playlist-import@2.0.1`）统一直达独立 `/plugin/:id` 页面，轻量工具（`melune-karaoke`、`melune-sleep-timer` 等）打开紧凑半高抽屉\n  - 彻底分离 **交互抽屉（`panel`）** 与 **管理抽屉（`manage`）**：半高抽屉（62%–90%）去除底部臃肿管理卡片，仅保留右上角 `···` 进入独立管理页（支持全屏打开、独立热更新、卸载、开发者诊断与双固定开关，且不再重绘长列表面板）\n  - 重构 [LibraryView.vue](src/views/LibraryView.vue)：移除硬编码独立大卡片，以零高度按需 **Liquid Glass 扩展胶囊条** 统一承载资料库入口；支持通过「在资料库显示」自由添加或永久隐藏（记住用户的隐藏选择，不再重复强制自动固定）\n\n### 优化与修复\n- **全局吸顶返回栏与全屏插件页返回键修复**：\n  - 将分散在 8 个页面中的 `.sticky-bar` scoped 规则统一收口至全局 `src/styles/apple-music.css`（真正吸顶且强制安全区避让），[PluginPageView.vue](src/views/PluginPageView.vue) 顶部 `< 返回` 扩大至 ≥44px 热区并提供 `/library` 路由回退兜底，移除重复大标题并修复内容区上下遮挡问题\n- **统一跳转路由**：统一首页胶囊、资料库胶囊、插件中心及全局桥接跳转入口，使用 Vue Router 原生栈跳转替代零散 `window.location.hash` 修改，保障安卓物理返回键与页面过渡动效一致",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.1-beta.1",
+  "apkFileName": "MELUNE-v2.7.1-beta.1-release.apk",
+  "apkSizeBytes": 7427736,
+  "apkSha256": "a028a983e4705bf2328221f5b66034d113ec01be47634c6d27502128aa1c94a0",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.1-beta.1/MELUNE-v2.7.1-beta.1-release.apk"
 }
