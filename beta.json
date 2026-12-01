@@ -1,14 +1,14 @@
 {
-  "version": "2.7.0-beta.2",
-  "tag": "v2.7.0-beta.2",
+  "version": "2.7.0-beta.3",
+  "tag": "v2.7.0-beta.3",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.0-beta.2 (Beta)",
-  "publishedAt": "2026-11-30",
-  "releaseNotes": "### 新特性\n- **封面视界「歌手」页球面蜂窝重构**：真正对齐 Apple Watch App 网格，纯黑 OLED 极简画布 + `erf` 闭式径向透镜映射，严格零重叠圆形排列，移除遮挡圆片的黑色姓名条，底部单枚悬浮胶囊实时跟随并点击直达中心焦点歌手（配合「封面视界」插件 v2.2.0）\n- **本地音乐插件简化重构（更名「本地音乐」v2.2.0）**：回归本地播放核心体验，精简为「本地音乐 | 目录与设置」双页签，默认屏蔽录音与语音杂音目录，移除繁杂的“待识曲”标签体系，将封面与歌词补全降噪为轻量按需辅助能力\n\n### 体验优化\n- **横屏 3D Cover Flow 加宽放大**：主封面扩大至最高 `300px`，两侧翼展卡片间距拓宽且支持最多 `center ± 8` 张卡片扇形铺陈，消除横屏宽画面留白感\n- **待播清单拖拽排序触控修复**：新增右侧零延迟 `≡` 拖拽手柄（`touch-action: none`），并将整行 260ms 长按迁移至非被动 Touch 事件监听，彻底解决 Android WebView 滚动容器吞噬拖拽手势问题\n\n### 移除项\n- **移除原生全屏锁屏功能**：彻底移除设置页开关、`MeluneLockScreenActivity` 及熄屏唤醒广播；锁屏系统媒体播控条（5 键）与桌面悬浮歌词权限检测完整保留",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.0-beta.2",
-  "apkFileName": "MELUNE-v2.7.0-beta.2-release.apk",
-  "apkSizeBytes": 7341376,
-  "apkSha256": "07c0b1aa0a90cd8be202169e5f83819ba6a790830f6db9696a938546deea0a9a",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.0-beta.2/MELUNE-v2.7.0-beta.2-release.apk"
+  "title": "弥音 · MELUNE v2.7.0-beta.3 (Beta)",
+  "publishedAt": "2026-12-01",
+  "releaseNotes": "### 新特性\n- **原生文件管理器（SAF）选目录与全屏本地音乐（配合「本地音乐」v2.3.0）**：支持直接调起 Android 系统文件管理器（`ACTION_OPEN_DOCUMENT_TREE`）选取指定目录并与 MediaStore 混合去重扫描；新增 `/plugin/:id` 全屏插件页路由、紧凑头部（`compact-header`）与折叠高级抽屉，彻底去除列表每行冗余的“配词图”按钮\n- **横屏舞台全面插件解耦（配合「封面视界」v3.0.0）**：主包精简回归纯净竖屏播放器，「沉浸工作台」「2×2 封面矩阵」「3D 封面墙」与竖版「封面视界」统一由插件按需注册与开关控制，停用插件即隐藏入口与设置项并自动回到竖屏\n\n### 体验优化\n- **零闪烁 3D Cover Flow 显卡直绘重构**：从 2D 竖条纹逐列切片切换为 17 槽位 GPU 合成卡片栈（`perspective(920px)` + `rotateY` + `scale`，彻底去除 `preserve-3d` 与闲置逐帧重绘），解决滑动/播放时高频闪烁与条纹撕裂，支持主卡大尺寸与宽幅扇面参数调节\n- **封面视界高帧率精灵池**：竖版「封面视界」（上限 80 张）与横屏 2×2 矩阵（上限 64 张）引入有界离屏 `<canvas>` 精灵池（LRU 淘汰与关闭即释放显存），移除逐帧 `shadowBlur` 并限制 DPR ≤ 2，大幅提升拖拽与惯性滚动帧率\n- **冷启动极速分片**：主入口 `App.vue` 14 个非首屏浮层与横屏舞台组件全部改为异步懒加载按需挂载，显著压缩首屏 JS 体积与启动解析耗时",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.0-beta.3",
+  "apkFileName": "MELUNE-v2.7.0-beta.3-release.apk",
+  "apkSizeBytes": 7388139,
+  "apkSha256": "7146f2880660b0bf10cf662d3fffd5d9fe38bcd64ca6770d4a95a9ef15fe634b",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.0-beta.3/MELUNE-v2.7.0-beta.3-release.apk"
 }
