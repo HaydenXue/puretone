@@ -14,7 +14,12 @@ import iconX from '@iconify/icons-tabler/x';
 import type { PlaylistSummary } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
-import { readPlaylistSnapshot } from '@/services/playback/playlistSnapshotCache';
+import {
+  readPlaylistSnapshot,
+  resolveFavoriteQuickPlaySongs,
+  shouldSyncPlaylistSnapshot,
+  writePlaylistSnapshot,
+} from '@/services/playback/playlistSnapshotCache';
 import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
@@ -55,24 +60,33 @@ async function playFavoritesQuick() {
     ui.loginModalOpen = true;
     return;
   }
-  const snap = await readPlaylistSnapshot(getPlaylistCacheKey(fav)).catch(() => null);
-  if (snap?.songs?.length) {
-    void player.playQueue(snap.songs, 0);
+  const cacheKey = getPlaylistCacheKey(fav);
+  const snap = await readPlaylistSnapshot(cacheKey).catch(() => null);
+  const cloudMeta = {
+    totalVer: fav.totalVer,
+    trackCount: fav.trackCount,
+  };
+  if (snap?.songs?.length && !shouldSyncPlaylistSnapshot(snap, cloudMeta)) {
+    void player.playQueue(resolveFavoriteQuickPlaySongs(snap.songs), 0);
     return;
   }
   try {
-    const res = await kugouApi.getPlaylistTracksPaged({
+    const res = await kugouApi.fetchAllPlaylistTracks({
       globalCollectionId: fav.globalCollectionId,
       listId: fav.listId,
-      page: 1,
-      pagesize: 100,
+      expectedCount: fav.trackCount,
     });
     if (res.songs.length) {
-      void player.playQueue(res.songs, 0);
+      void writePlaylistSnapshot(cacheKey, res.songs, res.total, fav.totalVer);
+      void player.playQueue(resolveFavoriteQuickPlaySongs(res.songs), 0);
       return;
     }
   } catch {
-    // fallback to playlist page
+    // fallback to stale snapshot if offline, or open playlist view
+  }
+  if (snap?.songs?.length) {
+    void player.playQueue(resolveFavoriteQuickPlaySongs(snap.songs), 0);
+    return;
   }
   openPlaylist(fav);
 }

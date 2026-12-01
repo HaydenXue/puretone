@@ -31,6 +31,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -147,20 +149,6 @@ interface PlayerBridgeListener {
         integratedLufs: Double,
         levelingEnabled: Boolean,
     )
-    fun onAiModelProgress(
-        modelId: String,
-        progressPct: Int,
-        receivedBytes: Long,
-        totalBytes: Long,
-        speedBytesPerSec: Long,
-        stage: String,
-    ) {}
-    fun onAiSeparationProgress(
-        trackSeq: Int,
-        modelId: String,
-        progressPct: Int,
-        stage: String,
-    ) {}
 }
 
 @OptIn(UnstableApi::class)
@@ -513,22 +501,12 @@ class EchoPlaybackService : MediaSessionService() {
     private var vocalRemovalHighCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_HIGH_CUT_HZ
     private var vocalRemovalBassBoostDb: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_BASS_BOOST_DB
 
-    // On-device ONNX AI Karaoke Separation & Hot-Swap State
-    private val aiSeparator by lazy { OnnxVocalSeparator(applicationContext) }
-    @Volatile private var aiActiveModelId: String = OnnxVocalSeparator.MODEL_KARA_ID
-    @Volatile private var aiDownloadingModelId: String = ""
-    @Volatile private var aiDownloadPct: Int = 0
-    @Volatile private var aiSeparatingTrackSeq: Int = -1
-    @Volatile private var aiSeparatingPct: Int = 0
-    @Volatile private var aiLastInferenceMs: Long = 0L
-    @Volatile private var aiLastAudioDurationMs: Long = 0L
-    @Volatile private var aiLastModelId: String = ""
-    @Volatile private var aiLastModelBytes: Long = 0L
-    private var activeAiStemPath: String? = null
-    private var activeAiStemTrackSeq: Int = -1
-    private var aiOriginalEntry: QueuedTrackEntry? = null
-    private var aiDownloadJob: Job? = null
-    private var aiSeparationJob: Job? = null
+    // Cloud Track Variant Hot-Swap & Multi-Track MKV Audio Selection State
+    private var variantOriginalEntry: QueuedTrackEntry? = null
+    private var activeVariantId: String = ""
+    private var activeVariantTrackSeq: Int = -1
+    private var activeVariantUrl: String = ""
+    private var desiredVariantAudioTrackIndex: Int = -1
 
     private var fadeRunnable: Runnable? = null
     private var retryRunnable: Runnable? = null
@@ -903,6 +881,13 @@ class EchoPlaybackService : MediaSessionService() {
             .build()
 
         player.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (deckIdx != activeDeckIndex) return
+                if (desiredVariantAudioTrackIndex >= 0 && isTrackVariantActiveForCurrentTrack()) {
+                    applyDesiredAudioTrackSelection(player, desiredVariantAudioTrackIndex)
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (deckIdx != activeDeckIndex || isExplicitLoading || mediaItem == null) return
                 val idx = player.currentMediaItemIndex
@@ -1270,8 +1255,7 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        resetAiStemStateForNewTrack(cancelJob = true)
-        aiSeparator.cancelModelDownload()
+        resetTrackVariantStateForNewTrack()
         cancelFade()
         cancelRetry()
         cancelRecoveryFallback()
@@ -1662,6 +1646,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelRetry()
         cancelRecoveryFallback()
         cleanupFadingOutDeck()
+        resetTrackVariantStateForNewTrack()
         persistActiveIntegratedLoudnessIfReady()
 
         queuedTracks.firstOrNull()?.let { prevEntry ->
@@ -1746,7 +1731,7 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     private fun commitNativeTransition(matched: QueuedTrackEntry, idx: Int) {
-        resetAiStemStateForNewTrack(cancelJob = true)
+        resetTrackVariantStateForNewTrack()
         persistActiveIntegratedLoudnessIfReady()
         if (idx > 0 && queuedTracks.isNotEmpty()) {
             pushPreviousTrackHistory(previousTracksHistory, queuedTracks[0])
@@ -1865,8 +1850,7 @@ class EchoPlaybackService : MediaSessionService() {
     ) {
         mainHandler.post {
             if (!isPlayerReady()) return@post
-            resetAiStemStateForNewTrack(cancelJob = true)
-            resetAiStemStateForNewTrack(cancelJob = true)
+            resetTrackVariantStateForNewTrack()
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
@@ -2005,7 +1989,7 @@ class EchoPlaybackService : MediaSessionService() {
                 return@post
             }
 
-            resetAiStemStateForNewTrack(cancelJob = true)
+            resetTrackVariantStateForNewTrack()
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
@@ -2395,32 +2379,67 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun isAiStemActiveForCurrentTrack(): Boolean {
-        return !activeAiStemPath.isNullOrBlank() && activeAiStemTrackSeq == currentTrackSeq
+    private fun isTrackVariantActiveForCurrentTrack(): Boolean {
+        return activeVariantId.isNotBlank() && activeVariantTrackSeq == currentTrackSeq
     }
 
-    private fun resetAiStemStateForNewTrack(cancelJob: Boolean) {
-        if (cancelJob) {
-            if (aiSeparationJob?.isActive == true) {
-                aiSeparator.cancelSeparation()
-                aiSeparationJob?.cancel()
+    private fun countAudioTracks(player: ExoPlayer): Int {
+        var count = 0
+        for (group in player.currentTracks.groups) {
+            if (group.type == C.TRACK_TYPE_AUDIO) {
+                count += group.length
             }
-            aiSeparatingTrackSeq = -1
-            aiSeparatingPct = 0
         }
-        activeAiStemPath = null
-        activeAiStemTrackSeq = -1
-        aiOriginalEntry = null
+        return count
+    }
+
+    private fun applyDesiredAudioTrackSelection(player: ExoPlayer, trackIndex: Int): Int {
+        val audioEntries = mutableListOf<Pair<Tracks.Group, Int>>()
+        for (group in player.currentTracks.groups) {
+            if (group.type == C.TRACK_TYPE_AUDIO) {
+                for (i in 0 until group.length) {
+                    audioEntries.add(group to i)
+                }
+            }
+        }
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+        if (trackIndex >= 0 && audioEntries.isNotEmpty()) {
+            val clamped = trackIndex.coerceIn(0, audioEntries.size - 1)
+            val (targetGroup, inGroupIdx) = audioEntries[clamped]
+            builder.addOverride(TrackSelectionOverride(targetGroup.mediaTrackGroup, listOf(inGroupIdx)))
+        }
+        player.trackSelectionParameters = builder.build()
+        return audioEntries.size
+    }
+
+    private fun resetTrackVariantStateForNewTrack() {
+        activeVariantId = ""
+        activeVariantTrackSeq = -1
+        activeVariantUrl = ""
+        desiredVariantAudioTrackIndex = -1
+        variantOriginalEntry = null
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                val params = deck.player.trackSelectionParameters
+                if (params.overrides.values.any { it.type == C.TRACK_TYPE_AUDIO }) {
+                    deck.player.trackSelectionParameters = params.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .build()
+                }
+            }
+        }
     }
 
     private fun applyDspSettingsToDeck(deck: PlaybackDeck) {
-        val playingAi = isAiStemActiveForCurrentTrack() && deck === activeDeck
+        val playingVariant = isTrackVariantActiveForCurrentTrack() && deck === activeDeck
         deck.dsp.setPreset(eqPresetName)
         deck.dsp.setVolumeLeveling(volumeLevelingEnabled)
         deck.dsp.setTargetLufs(volumeTargetLufs)
         deck.dsp.setOutputGainDb(outputGainDb)
         deck.dsp.setVocalRemovalConfig(
-            enabled = vocalRemovalEnabled && !playingAi,
+            enabled = vocalRemovalEnabled && !playingVariant,
             strength = vocalRemovalStrength,
             lowCutHz = vocalRemovalLowCutHz,
             highCutHz = vocalRemovalHighCutHz,
@@ -2462,15 +2481,12 @@ class EchoPlaybackService : MediaSessionService() {
         vocalRemovalLowCutHz = PureToneDspAudioProcessor.sanitizeVocalLowCutHz(lowCutHz)
         vocalRemovalHighCutHz = PureToneDspAudioProcessor.sanitizeVocalHighCutHz(highCutHz)
         vocalRemovalBassBoostDb = PureToneDspAudioProcessor.sanitizeVocalBassBoostDb(bassBoostDb)
-        if (!vocalRemovalEnabled && isAiStemActiveForCurrentTrack()) {
-            disableAiStemInternal()
-        }
-        val playingAi = isAiStemActiveForCurrentTrack()
+        val playingVariant = isTrackVariantActiveForCurrentTrack()
         if (isPlayerReady()) {
             for (deck in decks) {
-                val bypassForAi = playingAi && deck === activeDeck
+                val bypassForVariant = playingVariant && deck === activeDeck
                 deck.dsp.setVocalRemovalConfig(
-                    enabled = vocalRemovalEnabled && !bypassForAi,
+                    enabled = vocalRemovalEnabled && !bypassForVariant,
                     strength = vocalRemovalStrength,
                     lowCutHz = vocalRemovalLowCutHz,
                     highCutHz = vocalRemovalHighCutHz,
@@ -2483,7 +2499,7 @@ class EchoPlaybackService : MediaSessionService() {
     private fun resolveCurrentTrackKeyInternal(): String {
         val existingKey = if (isPlayerReady()) activeDeck.trackKey else ""
         if (existingKey.isNotBlank()) return existingKey
-        val entry = aiOriginalEntry ?: if (isPlayerReady()) activeDeck.currentEntry else null
+        val entry = variantOriginalEntry ?: if (isPlayerReady()) activeDeck.currentEntry else null
         return if (entry != null) {
             TrackLoudnessStore.buildTrackKey(
                 entry.cacheKey,
@@ -2497,87 +2513,6 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
-    data class AiKaraokeStatusSnapshot(
-        val activeModelId: String,
-        val models: List<OnnxVocalSeparator.ModelStatus>,
-        val cacheStats: OnnxVocalSeparator.AiCacheStats,
-        val downloadingModelId: String,
-        val downloadPct: Int,
-        val isSeparating: Boolean,
-        val separatingPct: Int,
-        val currentTrackHasAiStem: Boolean,
-        val playingAiStem: Boolean,
-        val lastInferenceMs: Long = 0L,
-        val lastAudioDurationMs: Long = 0L,
-        val lastRtf: Double = 0.0,
-        val lastModelId: String = "",
-        val lastModelBytes: Long = 0L,
-    )
-
-    fun getAiKaraokeStatusSnapshot(): AiKaraokeStatusSnapshot {
-        val curKey = resolveCurrentTrackKeyInternal()
-        val hasStem = curKey.isNotBlank() && aiSeparator.hasCachedStem(curKey, aiActiveModelId)
-        val isSep = aiSeparatingTrackSeq == currentTrackSeq && aiSeparationJob?.isActive == true
-        return AiKaraokeStatusSnapshot(
-            activeModelId = aiActiveModelId,
-            models = aiSeparator.getInstalledModels(),
-            cacheStats = aiSeparator.getCacheStats(),
-            downloadingModelId = aiDownloadingModelId,
-            downloadPct = aiDownloadPct,
-            isSeparating = isSep,
-            separatingPct = if (isSep) aiSeparatingPct else 0,
-            currentTrackHasAiStem = hasStem,
-            playingAiStem = isAiStemActiveForCurrentTrack(),
-            lastInferenceMs = aiLastInferenceMs,
-            lastAudioDurationMs = aiLastAudioDurationMs,
-            lastRtf = OnnxVocalSeparator.computeRtf(aiLastInferenceMs, aiLastAudioDurationMs),
-            lastModelId = aiLastModelId,
-            lastModelBytes = aiLastModelBytes,
-        )
-    }
-
-    fun downloadAiKaraokeModel(
-        modelId: String?,
-        extraMirrors: List<String>,
-        onComplete: (ok: Boolean, error: String?) -> Unit,
-    ) {
-        val spec = OnnxVocalSeparator.findModelSpec(modelId ?: aiActiveModelId)
-        aiActiveModelId = spec.id
-        if (aiDownloadJob?.isActive == true) {
-            onComplete(false, "正在下载模型中")
-            return
-        }
-        aiDownloadingModelId = spec.id
-        aiDownloadPct = 0
-        aiDownloadJob = serviceScope.launch(Dispatchers.IO) {
-            try {
-                val res = aiSeparator.downloadModel(spec.id, extraMirrors) { pct, recv, total, speed, stage ->
-                    aiDownloadPct = pct
-                    bridgeListener?.onAiModelProgress(spec.id, pct, recv, total, speed, stage)
-                }
-                aiDownloadingModelId = ""
-                if (res.isSuccess) {
-                    aiDownloadPct = 100
-                    onComplete(true, null)
-                } else {
-                    aiDownloadPct = 0
-                    onComplete(false, res.exceptionOrNull()?.message ?: "模型下载失败")
-                }
-            } catch (err: Exception) {
-                aiDownloadingModelId = ""
-                aiDownloadPct = 0
-                onComplete(false, err.message ?: "模型下载失败")
-            }
-        }
-    }
-
-    fun cancelAiKaraokeModelDownload() {
-        aiSeparator.cancelModelDownload()
-        aiDownloadJob?.cancel()
-        aiDownloadingModelId = ""
-        aiDownloadPct = 0
-    }
-
     fun getTrackAcousticProfile(trackKeyOverride: String? = null): TrackAcousticProfile? {
         val cleanOverride = trackKeyOverride?.trim().orEmpty()
         val key = if (cleanOverride.isNotEmpty()) cleanOverride else resolveCurrentTrackKeyInternal()
@@ -2585,177 +2520,85 @@ class EchoPlaybackService : MediaSessionService() {
         return loudnessStore.get(key) ?: if (isPlayerReady() && activeDeck.trackKey == key) activeDeck.profile else null
     }
 
-    fun deleteAiKaraokeModel(modelId: String): Boolean {
-        val ok = aiSeparator.deleteModel(modelId)
-        if (aiActiveModelId == modelId) {
-            val another = aiSeparator.getInstalledModels().firstOrNull { it.downloaded }?.id
-            if (another != null) aiActiveModelId = another
-        }
-        return ok
+    data class TrackVariantStatusSnapshot(
+        val activeVariantId: String,
+        val isVariantActive: Boolean,
+        val audioTrackIndex: Int,
+        val availableAudioTracks: Int,
+    )
+
+    fun getTrackVariantStatusSnapshot(): TrackVariantStatusSnapshot {
+        val active = isTrackVariantActiveForCurrentTrack()
+        val count = if (isPlayerReady()) countAudioTracks(exoPlayer) else 0
+        return TrackVariantStatusSnapshot(
+            activeVariantId = if (active) activeVariantId else "",
+            isVariantActive = active,
+            audioTrackIndex = if (active) desiredVariantAudioTrackIndex else -1,
+            availableAudioTracks = count,
+        )
     }
 
-    fun importCustomAiKaraokeModel(
-        uri: Uri,
-        displayName: String?,
-        onComplete: (OnnxVocalSeparator.CustomImportResult) -> Unit,
-    ) {
-        serviceScope.launch(Dispatchers.IO) {
-            val res = aiSeparator.importCustomModelFromUri(uri, displayName)
-            if (res.ok) {
-                aiActiveModelId = OnnxVocalSeparator.MODEL_CUSTOM_ID
-            }
-            mainHandler.post {
-                onComplete(res)
-            }
-        }
-    }
-
-    fun clearAiStemCache(): Boolean {
-        return aiSeparator.clearStemCache()
-    }
-
-    fun separateCurrentTrackAi(
-        requestedModelId: String?,
-        onComplete: (ok: Boolean, stemPath: String?, error: String?) -> Unit,
+    fun swapTrackVariantStream(
+        url: String,
+        headers: Map<String, String>,
+        variantId: String,
+        audioTrackIndex: Int = -1,
+        onComplete: (ok: Boolean, error: String?) -> Unit,
     ) = mainHandler.post {
         if (!isPlayerReady()) {
-            onComplete(false, null, "播放器尚未就绪")
+            onComplete(false, "播放器尚未就绪")
             return@post
         }
-        val entry = aiOriginalEntry ?: activeDeck.currentEntry
-        if (entry == null || entry.url.isBlank()) {
-            onComplete(false, null, "当前没有正在播放的曲目")
+        val cleanUrl = url.trim()
+        val cleanVariantId = variantId.trim().ifBlank { "accompany" }
+        if (cleanUrl.isEmpty()) {
+            onComplete(false, "音轨地址无效")
             return@post
         }
-        val spec = OnnxVocalSeparator.findModelSpec(requestedModelId ?: aiActiveModelId)
-        aiActiveModelId = spec.id
-        val trackKey = resolveCurrentTrackKeyInternal()
-        val targetSeq = currentTrackSeq
-        val existing = aiSeparator.touchStemIfPresent(trackKey, spec.id)
-        if (!existing.isNullOrBlank()) {
-            enableAiStemInternal(existing, targetSeq)
-            onComplete(true, existing, null)
-            return@post
-        }
-        if (!aiSeparator.hasModel(spec.id)) {
-            onComplete(false, null, "请先在插件中下载 AI 伴奏模型")
+        val baseEntry = variantOriginalEntry ?: activeDeck.currentEntry ?: queuedTracks.firstOrNull()
+        if (baseEntry == null) {
+            onComplete(false, "当前没有正在播放的曲目")
             return@post
         }
 
-        if (aiSeparationJob?.isActive == true) {
-            aiSeparator.cancelSeparation()
-            aiSeparationJob?.cancel()
-        }
-        // Keep real-time STFT accompaniment active immediately so user hears vocal removal while AI separates
-        if (!vocalRemovalEnabled) {
-            vocalRemovalEnabled = true
-            for (deck in decks) {
-                applyDspSettingsToDeck(deck)
-            }
-        }
-        aiSeparatingTrackSeq = targetSeq
-        aiSeparatingPct = 1
-        bridgeListener?.onAiSeparationProgress(targetSeq, spec.id, 1, "starting")
-
-        val audioCache = try {
-            getOrCreateAudioCache(applicationContext)
-        } catch (_: Exception) {
-            null
-        }
-
-        aiSeparationJob = serviceScope.launch(Dispatchers.IO) {
-            val res = aiSeparator.separateTrackToWav(
-                trackKey = trackKey,
-                sourceUrl = entry.url,
-                headers = entry.headers,
-                modelId = spec.id,
-                cacheKey = entry.cacheKey,
-                audioCache = audioCache,
-            ) { pct, stage ->
-                aiSeparatingPct = pct
-                bridgeListener?.onAiSeparationProgress(targetSeq, spec.id, pct, stage)
-            }
-            aiSeparatingTrackSeq = -1
-            aiSeparatingPct = 0
-            if (res.ok && res.stemPath.isNotBlank()) {
-                if (res.inferenceMs > 0L && res.audioDurationMs > 0L) {
-                    aiLastInferenceMs = res.inferenceMs
-                    aiLastAudioDurationMs = res.audioDurationMs
-                    aiLastModelId = res.modelId
-                    aiLastModelBytes = res.modelBytes
-                }
-                mainHandler.post {
-                    if (currentTrackSeq == targetSeq && isPlayerReady()) {
-                        vocalRemovalEnabled = true
-                        enableAiStemInternal(res.stemPath, targetSeq)
-                    }
-                    onComplete(true, res.stemPath, null)
-                }
-            } else {
-                onComplete(false, null, res.error.ifBlank { "AI 分离失败" })
-            }
-        }
-    }
-
-    fun cancelAiSeparation() {
-        aiSeparator.cancelSeparation()
-        aiSeparationJob?.cancel()
-        aiSeparatingTrackSeq = -1
-        aiSeparatingPct = 0
-    }
-
-    fun setAiStemPlayback(enabled: Boolean, modelId: String?, onDone: (Boolean) -> Unit) = mainHandler.post {
-        if (!modelId.isNullOrBlank()) {
-            aiActiveModelId = OnnxVocalSeparator.findModelSpec(modelId).id
-        }
-        if (!isPlayerReady()) {
-            onDone(false)
+        // Fast 0ms track switch when already playing the same multi-track container (e.g. MKV accompany <-> vocal)
+        if (isTrackVariantActiveForCurrentTrack() && activeVariantUrl == cleanUrl && audioTrackIndex >= 0) {
+            activeVariantId = cleanVariantId
+            desiredVariantAudioTrackIndex = audioTrackIndex
+            applyDesiredAudioTrackSelection(exoPlayer, audioTrackIndex)
+            onComplete(true, null)
             return@post
         }
-        if (enabled) {
-            val key = resolveCurrentTrackKeyInternal()
-            val stemPath = aiSeparator.touchStemIfPresent(key, aiActiveModelId)
-            if (stemPath.isNullOrBlank()) {
-                onDone(false)
-                return@post
-            }
-            vocalRemovalEnabled = true
-            enableAiStemInternal(stemPath, currentTrackSeq)
-            onDone(true)
-        } else {
-            disableAiStemInternal()
-            onDone(true)
+
+        variantOriginalEntry = baseEntry
+        activeVariantId = cleanVariantId
+        activeVariantTrackSeq = currentTrackSeq
+        activeVariantUrl = cleanUrl
+        desiredVariantAudioTrackIndex = audioTrackIndex
+
+        if (headers.isNotEmpty()) {
+            itemHeadersByKey["uri:$cleanUrl"] = HashMap(headers)
         }
-    }
 
-    private fun enableAiStemInternal(stemPath: String, expectedTrackSeq: Int) {
-        if (!isPlayerReady() || currentTrackSeq != expectedTrackSeq) return
-        val stemFile = File(stemPath)
-        if (!stemFile.isFile || stemFile.length() <= 44L) return
-        val baseEntry = aiOriginalEntry ?: activeDeck.currentEntry ?: return
-        aiOriginalEntry = baseEntry
-        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = exoPlayer.playWhenReady
-
-        activeAiStemPath = stemPath
-        activeAiStemTrackSeq = expectedTrackSeq
-
-        // Bypass STFT spectral vocal remover while AI WAV stem plays cleanly
+        // Cloud accompaniment / magic track already contains separated stems — bypass local vocal DSP
         applyDspSettingsToDeck(activeDeck)
 
-        val stemUri = Uri.fromFile(stemFile).toString()
-        val stemItem = buildMediaItem(
-            mediaId = "${baseEntry.mediaId}_ai",
-            url = stemUri,
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+        val variantItem = buildMediaItem(
+            mediaId = "${baseEntry.mediaId}_var_${cleanVariantId}",
+            url = cleanUrl,
             meta = baseEntry.metadata,
             artworkBytes = currentArtworkBytes,
             cacheKey = null,
         )
+
         isExplicitLoading = true
         try {
             cancelFade()
             if (wasPlaying) setActiveDeckRawVolume(0f)
-            exoPlayer.setMediaItem(stemItem, posMs)
+            exoPlayer.setMediaItem(variantItem, posMs)
+            applyDesiredAudioTrackSelection(exoPlayer, audioTrackIndex)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = wasPlaying
             if (wasPlaying) {
@@ -2767,23 +2610,48 @@ class EchoPlaybackService : MediaSessionService() {
             isExplicitLoading = false
         }
         emitLoudnessTelemetry(activeDeck.dsp)
+        onComplete(true, null)
     }
 
-    private fun disableAiStemInternal() {
-        val baseEntry = aiOriginalEntry ?: run {
-            activeAiStemPath = null
-            activeAiStemTrackSeq = -1
-            return
+    fun selectVariantAudioTrack(
+        audioTrackIndex: Int,
+        variantId: String? = null,
+        onComplete: (Boolean) -> Unit,
+    ) = mainHandler.post {
+        if (!isPlayerReady() || !isTrackVariantActiveForCurrentTrack()) {
+            onComplete(false)
+            return@post
         }
-        activeAiStemPath = null
-        activeAiStemTrackSeq = -1
-        aiOriginalEntry = null
-        if (!isPlayerReady()) return
+        if (!variantId.isNullOrBlank()) {
+            activeVariantId = variantId.trim()
+        }
+        desiredVariantAudioTrackIndex = audioTrackIndex
+        val totalTracks = applyDesiredAudioTrackSelection(exoPlayer, audioTrackIndex)
+        onComplete(totalTracks > 0)
+    }
+
+    fun restoreOriginalTrackStream(onComplete: (Boolean) -> Unit) = mainHandler.post {
+        onComplete(restoreOriginalTrackStreamInternal())
+    }
+
+    private fun restoreOriginalTrackStreamInternal(): Boolean {
+        val baseEntry = variantOriginalEntry ?: run {
+            resetTrackVariantStateForNewTrack()
+            return false
+        }
+        activeVariantId = ""
+        activeVariantTrackSeq = -1
+        activeVariantUrl = ""
+        desiredVariantAudioTrackIndex = -1
+        variantOriginalEntry = null
+        if (!isPlayerReady()) return false
 
         val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
         val wasPlaying = exoPlayer.playWhenReady
 
         applyDspSettingsToDeck(activeDeck)
+        applyDesiredAudioTrackSelection(exoPlayer, -1)
+
         val origItem = buildMediaItem(
             mediaId = baseEntry.mediaId,
             url = baseEntry.url,
@@ -2807,6 +2675,7 @@ class EchoPlaybackService : MediaSessionService() {
             isExplicitLoading = false
         }
         emitLoudnessTelemetry(activeDeck.dsp)
+        return true
     }
 
     fun getDspProcessedFrames(): Long {
@@ -3021,6 +2890,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelRetry()
         cancelRecoveryFallback()
         cleanupFadingOutDeck()
+        resetTrackVariantStateForNewTrack()
         persistActiveIntegratedLoudnessIfReady()
 
         retriedCurrentError = false

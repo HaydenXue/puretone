@@ -4,11 +4,9 @@ import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
-import com.xhd2005.puretone.player.MixedRadixFft
 import com.xhd2005.puretone.player.NativeLyricLine
-import com.xhd2005.puretone.player.OnnxVocalSeparator
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
-import com.xhd2005.puretone.player.SpectralVocalRemover
+import com.xhd2005.puretone.player.TimeDomainVocalRemover
 import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.TrackAcousticProbe
 import com.xhd2005.puretone.player.TrackAcousticProfile
@@ -987,92 +985,62 @@ class PureTonePluginUnitTest {
     }
 
     @Test
-    fun mixedRadixFft_exactRoundTripOnStandardAndMdxLengths() {
-        val sizes = intArrayOf(2048, 5120, 6144, 7680)
-        for (n in sizes) {
-            val fft = MixedRadixFft(n)
-            val origRe = DoubleArray(n) { idx ->
-                0.6 * sin(2.0 * PI * 7.0 * idx / n) + 0.3 * kotlin.math.cos(2.0 * PI * 29.0 * idx / n)
-            }
-            val origIm = DoubleArray(n) { idx ->
-                0.25 * sin(2.0 * PI * 13.0 * idx / n)
-            }
-            val workRe = origRe.copyOf()
-            val workIm = origIm.copyOf()
-            fft.forward(workRe, workIm)
-            fft.inverse(workRe, workIm)
-            var maxErr = 0.0
-            for (i in 0 until n) {
-                maxErr = maxOf(maxErr, abs(workRe[i] - origRe[i]), abs(workIm[i] - origIm[i]))
-            }
-            assertTrue("Expected FFT->IFFT error < 1e-6 for n=$n, got $maxErr", maxErr < 1e-6)
-        }
-    }
-
-    @Test
-    fun spectralVocalRemover_suppressesPanShiftedVocalsAndNeverBoostsSideReverb() {
+    fun timeDomainVocalRemover_cancelsCenteredVocalPreservesSubBassSideAndRejectsNaN() {
         val sampleRate = 44_100
         val frames = 16_384
-        val remover = SpectralVocalRemover()
-        remover.configure(sampleRate.toDouble(), lowCutHz = 100.0, highCutHz = 7500.0, bassBoostDb = 0.0)
+        val remover = TimeDomainVocalRemover()
+        remover.configure(sampleRate.toDouble(), lowCutHz = 110.0, highCutHz = 7500.0, bassBoostDb = 0.0)
+        val outPair = DoubleArray(2)
 
-        fun rmsPair(left: DoubleArray, right: DoubleArray): Double {
-            var sum = 0.0
-            var count = 0
-            for (f in frames / 2 until frames) {
-                sum += 0.5 * (left[f] * left[f] + right[f] * right[f])
-                count++
-            }
-            return sqrt(sum / count.coerceAtLeast(1))
-        }
-
-        // 1. Slightly off-center panned vocal (L = 1.15x, R = 0.85x) at 1200Hz is caught by adaptive alpha
-        val outL = DoubleArray(frames)
-        val outR = DoubleArray(frames)
-        val inL = DoubleArray(frames)
-        val inR = DoubleArray(frames)
-        val pair = DoubleArray(2)
+        // 1. Centered 1000 Hz mono vocal must drop >= 24 dB while stereo side retains full energy
+        var vocalInSq = 0.0
+        var vocalOutSq = 0.0
+        var sideInSq = 0.0
+        var sideOutSq = 0.0
         for (f in 0 until frames) {
-            val s = 0.4 * sin(2.0 * PI * 1200.0 * f / sampleRate)
-            inL[f] = s * 1.15
-            inR[f] = s * 0.85
-            remover.processSample(inL[f], inR[f], strength = 1.0, wet = 1.0, outPair = pair)
-            outL[f] = pair[0]
-            outR[f] = pair[1]
-            assertFalse("Output must not be NaN", outL[f].isNaN() || outR[f].isNaN())
-        }
-        assertTrue(
-            "Expected adaptive STFT to strongly suppress off-center vocal: in=${rmsPair(inL, inR)} out=${rmsPair(outL, outR)}",
-            rmsPair(outL, outR) < rmsPair(inL, inR) * 0.16,
-        )
-
-        // 2. Correlated stereo vocal + small anti-phase reverb shadow (L=V+0.25S, R=V-0.25S) -> Side shadow is NOT boosted!
-        remover.reset()
-        val revInL = DoubleArray(frames)
-        val revInR = DoubleArray(frames)
-        val revOutL = DoubleArray(frames)
-        val revOutR = DoubleArray(frames)
-        var rawSidePower = 0.0
-        var outSidePower = 0.0
-        for (f in 0 until frames) {
-            val v = 0.4 * sin(2.0 * PI * 1000.0 * f / sampleRate)
-            val s = 0.12 * sin(2.0 * PI * 1000.0 * f / sampleRate + 0.4)
-            revInL[f] = v + s
-            revInR[f] = v - s
-            remover.processSample(revInL[f], revInR[f], strength = 1.0, wet = 1.0, outPair = pair)
-            revOutL[f] = pair[0]
-            revOutR[f] = pair[1]
+            val vocal = 0.4 * sin(2.0 * PI * 1000.0 * f / sampleRate)
+            val inst = 0.25 * sin(2.0 * PI * 1800.0 * f / sampleRate)
+            val inL = vocal + inst
+            val inR = vocal - inst
+            remover.processSample(inL, inR, strength = 1.0, wet = 1.0, outPair = outPair)
+            assertFalse("Output must never be NaN", outPair[0].isNaN() || outPair[1].isNaN())
             if (f >= frames / 2) {
-                val rawDiff = 0.5 * (revInL[f] - revInR[f])
-                val outDiff = 0.5 * (revOutL[f] - revOutR[f])
-                rawSidePower += rawDiff * rawDiff
-                outSidePower += outDiff * outDiff
+                val midIn = 0.5 * (inL + inR)
+                val midOut = 0.5 * (outPair[0] + outPair[1])
+                val sideIn = 0.5 * (inL - inR)
+                val sideOut = 0.5 * (outPair[0] - outPair[1])
+                vocalInSq += midIn * midIn
+                vocalOutSq += midOut * midOut
+                sideInSq += sideIn * sideIn
+                sideOutSq += sideOut * sideOut
             }
         }
-        assertTrue(
-            "Expected vocal formant Side reverb NOT to be boosted uncontrollably: outSide=$outSidePower rawSide=$rawSidePower",
-            outSidePower <= rawSidePower * 1.15,
-        )
+        val vocalRatio = sqrt(vocalOutSq / vocalInSq.coerceAtLeast(1e-12))
+        val sideRatio = sqrt(sideOutSq / sideInSq.coerceAtLeast(1e-12))
+        assertTrue("Expected centered 1 kHz vocal attenuation >= 24dB (ratio <= 0.063), got $vocalRatio", vocalRatio <= 0.063)
+        assertTrue("Expected stereo side retention >= 1.0, got $sideRatio", sideRatio >= 1.0)
+
+        // 2. Sub-bass 60 Hz centered kick/bass must remain preserved intact
+        remover.reset()
+        var bassInSq = 0.0
+        var bassOutSq = 0.0
+        for (f in 0 until frames) {
+            val bass = 0.5 * sin(2.0 * PI * 60.0 * f / sampleRate)
+            remover.processSample(bass, bass, strength = 1.0, wet = 1.0, outPair = outPair)
+            if (f >= frames / 2) {
+                bassInSq += bass * bass
+                val midOut = 0.5 * (outPair[0] + outPair[1])
+                bassOutSq += midOut * midOut
+            }
+        }
+        val bassRatio = sqrt(bassOutSq / bassInSq.coerceAtLeast(1e-12))
+        assertTrue("Expected 60 Hz sub-bass preservation >= 0.85, got $bassRatio", bassRatio >= 0.85)
+
+        // 3. NaN/Infinite guard produces finite output without poisoning biquad state
+        remover.processSample(Double.NaN, Double.POSITIVE_INFINITY, strength = 1.0, wet = 1.0, outPair = outPair)
+        assertTrue("Output must stay finite on NaN/Inf input", outPair[0].isFinite() && outPair[1].isFinite())
+        remover.processSample(0.2, 0.2, strength = 1.0, wet = 1.0, outPair = outPair)
+        assertTrue("Filter state must stay finite after NaN/Inf", outPair[0].isFinite() && outPair[1].isFinite())
     }
 
     @Test
@@ -1126,79 +1094,8 @@ class PureTonePluginUnitTest {
     }
 
     @Test
-    fun onnxVocalSeparator_hashTableLookupWavWriterAndLruPrune() {
-        val karaMeta = OnnxVocalSeparator.lookupModelMeta("2f5501189a2f6db6349916fabe8c90de")
-        assertEquals(6144, karaMeta?.nFft)
-        assertEquals(2048, karaMeta?.dimF)
-        assertEquals(OnnxVocalSeparator.PrimaryStem.VOCALS, karaMeta?.primaryStem)
-
-        val tempDir = java.nio.file.Files.createTempDirectory("melune_ai_test").toFile()
-        try {
-            val wavFile = java.io.File(tempDir, "stem_a.wav")
-            val left = FloatArray(200) { 0.25f }
-            val right = FloatArray(200) { -0.25f }
-            OnnxVocalSeparator.writeStereoWav16(wavFile, left, right, 44100)
-            assertEquals(44 + 200 * 4L, wavFile.length())
-            val header = wavFile.readBytes().copyOf(12)
-            assertEquals("RIFF", String(header, 0, 4, Charsets.US_ASCII))
-            assertEquals("WAVE", String(header, 8, 4, Charsets.US_ASCII))
-
-            val oldStem = java.io.File(tempDir, "old_stem.wav").apply {
-                writeBytes(ByteArray(600))
-                setLastModified(1000L)
-            }
-            val newStem = java.io.File(tempDir, "new_stem.wav").apply {
-                writeBytes(ByteArray(600))
-                setLastModified(5000L)
-            }
-            wavFile.setLastModified(3000L)
-            OnnxVocalSeparator.pruneStemCache(tempDir, maxBytes = 1000L, keepFile = newStem)
-            assertFalse("Expected oldest stem evicted by LRU", oldStem.exists())
-            assertTrue("Expected newest kept stem preserved", newStem.exists())
-        } finally {
-            tempDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun beta4_mixedSignalStft_offlineChorusDetection_legacyTsv_andCustomOnnxSpec() {
-        // 1. Calibrated STFT must deeply attenuate center vocals even in realistic mixed stereo while preserving stereo instruments
-        val sr = 44_100
-        val frames = 16_384
-        val remover = SpectralVocalRemover()
-        remover.configure(sr.toDouble(), lowCutHz = 100.0, highCutHz = 7500.0, bassBoostDb = 0.0)
-        val outPair = DoubleArray(2)
-        var vocalOutCos = 0.0
-        var vocalOutSin = 0.0
-        var stereoInSq = 0.0
-        var stereoOutSq = 0.0
-        var evalCount = 0
-        for (f in 0 until frames) {
-            val vocal = 0.35 * sin(2.0 * PI * 600.0 * f / sr)
-            val instL = 0.25 * sin(2.0 * PI * 1400.0 * f / sr)
-            val instR = 0.25 * sin(2.0 * PI * 2100.0 * f / sr)
-            val inL = vocal + instL
-            val inR = vocal + instR
-            remover.processSample(inL, inR, strength = 1.0, wet = 1.0, outPair = outPair)
-            if (f >= frames / 2) {
-                val midOut = 0.5 * (outPair[0] + outPair[1])
-                val phase600 = 2.0 * PI * 600.0 * f / sr
-                vocalOutCos += midOut * cos(phase600)
-                vocalOutSin += midOut * sin(phase600)
-                val sideIn = 0.5 * (inL - inR)
-                val sideOut = 0.5 * (outPair[0] - outPair[1])
-                stereoInSq += sideIn * sideIn
-                stereoOutSq += sideOut * sideOut
-                evalCount++
-            }
-        }
-        val ampOut600 = 2.0 * sqrt(vocalOutCos * vocalOutCos + vocalOutSin * vocalOutSin) / evalCount.coerceAtLeast(1)
-        val vocalAttenRatio = ampOut600 / 0.35
-        val stereoRetainRatio = sqrt(stereoOutSq / stereoInSq.coerceAtLeast(1e-9))
-        assertTrue("Expected mixed center vocal attenuation >= 16dB (ratio <= 0.16), got $vocalAttenRatio", vocalAttenRatio <= 0.16)
-        assertTrue("Expected stereo accompaniment retention >= 0.75, got $stereoRetainRatio", stereoRetainRatio >= 0.75)
-
-        // 2. TrackAcousticProbe offline chorus climax detector finds elevated chorus band & ignores short tracks
+    fun beta4_offlineChorusDetection_andLegacyTsvCompatibility() {
+        // 1. TrackAcousticProbe offline chorus climax detector finds elevated chorus band & ignores short tracks
         val sampleTimes = LongArray(15) { i -> 25_000L + i * 10_000L } // 25s .. 165s of a 200s song
         val sampleEnergies = DoubleArray(15) { idx -> if (idx in 4..7) 0.52 else 0.20 } // peak chorus 65s..95s
         val (cStart, cEnd) = TrackAcousticProbe.detectChorusClimaxRange(sampleTimes, sampleEnergies, totalDurationMs = 200_000L)
@@ -1206,7 +1103,7 @@ class PureTonePluginUnitTest {
         assertTrue("Chorus span should be 22..32s: ${cEnd - cStart}", (cEnd - cStart) in 22_000L..32_000L)
         assertEquals(Pair(0L, 0L), TrackAcousticProbe.detectChorusClimaxRange(sampleTimes, sampleEnergies, totalDurationMs = 30_000L))
 
-        // 3. TrackLoudnessStore backward-compatible 6-col TSV decode & 8-col climax roundtrip
+        // 2. TrackLoudnessStore backward-compatible 6-col TSV decode & 8-col climax roundtrip
         val legacy6Col = "uri%3Aabc\t-12.5\t118.0\t500\t180000\t1700000\n"
         val legacyParsed = TrackLoudnessStore.deserializeProfiles(legacy6Col)
         assertEquals(1, legacyParsed.size)
@@ -1218,24 +1115,16 @@ class PureTonePluginUnitTest {
         assertEquals(1, roundtrip.size)
         assertEquals(64_000L, roundtrip[0].climaxStartMs)
         assertEquals(92_000L, roundtrip[0].climaxEndMs)
-
-        // 4. Custom ONNX model spec & tensor parameter resolution
-        val customSpec = OnnxVocalSeparator.findModelSpec(OnnxVocalSeparator.MODEL_CUSTOM_ID)
-        assertEquals("custom_karaoke.onnx", customSpec.fileName)
-        val resolved = OnnxVocalSeparator.resolveModelParams(null, customSpec, longArrayOf(1L, 4L, 2048L, 256L))
-        assertEquals(4096, resolved.nFft)
-        assertEquals(2048, resolved.dimF)
-        assertEquals(256, resolved.dimT)
     }
 
     @Test
-    fun beta5_24bitHiResDsp_denseMixVocalNull_andStreamingWavRtfHelpers() {
-        // 1. 24-bit PCM FLAC path must be accepted cleanly & suppress centered vocals without overflow/NaN
+    fun beta5_24bitHiResDsp_cancelsCenteredVocalCleanly() {
+        // 24-bit PCM FLAC path must be accepted cleanly & suppress centered vocals >= 24 dB without overflow/NaN
         val dsp24 = PureToneDspAudioProcessor().apply {
             setPreset("flat")
             setVolumeLeveling(false)
             setOutputGainDb(0.0)
-            setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 100.0, highCutHz = 7800.0, bassBoostDb = 0.0)
+            setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 110.0, highCutHz = 7500.0, bassBoostDb = 0.0)
         }
         val fmt24 = androidx.media3.common.audio.AudioProcessor.AudioFormat(
             44_100,
@@ -1280,46 +1169,5 @@ class PureTonePluginUnitTest {
         }
         val midRms24 = sqrt(outSq24 / n24.coerceAtLeast(1))
         assertTrue("Expected 24-bit Hi-Res FLAC centered vocal to drop >= 24 dB, got midRms=$midRms24", midRms24 < 0.025)
-
-        // 2. Dense co-channel overlap mix (centered vocal + equal stereo instruments at overlapping frequencies)
-        val remover = SpectralVocalRemover()
-        remover.configure(44_100.0, lowCutHz = 100.0, highCutHz = 7800.0, bassBoostDb = 0.0)
-        val pair = DoubleArray(2)
-        var cos650 = 0.0
-        var sin650 = 0.0
-        var cnt = 0
-        for (f in 0 until frames) {
-            val vocal = 0.35 * sin(2.0 * PI * 650.0 * f / sr)
-            val instOverlapL = 0.30 * sin(2.0 * PI * 650.0 * f / sr + 1.4)
-            val instOverlapR = -0.30 * sin(2.0 * PI * 650.0 * f / sr + 1.4)
-            remover.processSample(vocal + instOverlapL, vocal + instOverlapR, strength = 1.0, wet = 1.0, outPair = pair)
-            if (f >= frames / 2) {
-                val midOut = 0.5 * (pair[0] + pair[1])
-                val ph = 2.0 * PI * 650.0 * f / sr
-                cos650 += midOut * cos(ph)
-                sin650 += midOut * sin(ph)
-                cnt++
-            }
-        }
-        val ampOut = 2.0 * sqrt(cos650 * cos650 + sin650 * sin650) / cnt.coerceAtLeast(1)
-        assertTrue("Expected dense overlapping vocal attenuation <= 0.04 of 0.35 (got $ampOut)", ampOut <= 0.35 * 0.04)
-
-        // 3. Streaming WAV header patcher + RTF calculation
-        assertEquals(0.25, OnnxVocalSeparator.computeRtf(45_000L, 180_000L), 0.001)
-        assertEquals(0.0, OnnxVocalSeparator.computeRtf(0L, 180_000L), 0.001)
-        val tempDir = java.nio.file.Files.createTempDirectory("melune_wav_patch").toFile()
-        try {
-            val f = java.io.File(tempDir, "stream.wav")
-            java.io.FileOutputStream(f).use { os ->
-                os.write(OnnxVocalSeparator.buildStereoWavHeader(0L, 44_100))
-                os.write(ByteArray(400))
-            }
-            OnnxVocalSeparator.patchWavHeaderSizes(f, 100L)
-            val hdr = java.nio.ByteBuffer.wrap(f.readBytes().copyOf(44)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            assertEquals(436, hdr.getInt(4))
-            assertEquals(400, hdr.getInt(40))
-        } finally {
-            tempDir.deleteRecursively()
-        }
     }
 }

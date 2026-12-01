@@ -16,16 +16,3 @@ android/app/release/
 *.jks
 *.apk
 *.aab
-
-# Self-developed Audio AI Training Lab (local GPU artifacts & datasets)
-ai-training/.venv/
-ai-training/dataset/
-ai-training/smoke_data/
-ai-training/checkpoints/
-ai-training/runs/
-ai-training/outputs/
-ai-training/**/__pycache__/
-ai-training/__pycache__/
-*.onnx
-*.pt
-*.ckpt

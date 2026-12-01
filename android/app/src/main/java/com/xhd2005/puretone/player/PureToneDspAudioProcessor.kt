@@ -197,14 +197,14 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var currentOutputGainLinear: Double = 1.0
     private var targetOutputGainLinear: Double = 1.0
 
-    // Real-time Overlap-Add STFT Spectral Vocal Remover (N = 2048, hop = 512)
+    // Zero-FFT 3-band Linkwitz-Riley 4th-order time-domain vocal remover (0ms delay, ultra-low CPU)
     private var currentVocalWet: Double = 0.0
     private var targetVocalWet: Double = 0.0
     private var currentVocalStrength: Double = 1.0
     private var currentVocalLowCutHz: Double = -1.0
     private var currentVocalHighCutHz: Double = -1.0
     private var currentVocalBassBoostDb: Double = -1.0
-    private val spectralVocalRemover = SpectralVocalRemover()
+    private val vocalRemover = TimeDomainVocalRemover()
     private val vocalFramePair = DoubleArray(2)
 
     // BS.1770 K-weighted momentary power envelope + asymmetric bidirectional AGC
@@ -424,7 +424,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun resetVocalRemovalFilters() {
-        spectralVocalRemover.reset()
+        vocalRemover.reset()
     }
 
     private fun syncVocalRemovalState(sampleRateHz: Double, immediate: Boolean) {
@@ -445,7 +445,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentVocalLowCutHz = nextLow
             currentVocalHighCutHz = nextHigh
             currentVocalBassBoostDb = nextBass
-            spectralVocalRemover.configure(
+            vocalRemover.configure(
                 sampleRateHz = sampleRateHz,
                 lowCutHz = nextLow,
                 highCutHz = nextHigh,
@@ -685,9 +685,9 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentOutputGainLinear = (currentOutputGainLinear - outGainStep).coerceAtLeast(targetOutputGainLinear)
         }
 
-        // Stage 0: Adaptive Overlap-Add STFT Spectral Vocal Removal (stereo only)
+        // Stage 0: Zero-FFT 3-band LR4 Time-Domain Vocal Removal (stereo only)
         if (channels == 2 && currentVocalWet > 1e-6) {
-            spectralVocalRemover.processSample(
+            vocalRemover.processSample(
                 inL = samples[0],
                 inR = samples[1],
                 strength = currentVocalStrength,

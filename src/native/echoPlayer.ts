@@ -81,59 +81,11 @@ export type EqPresetId = 'flat' | 'vocal' | 'bass' | 'night' | 'live';
 export type TransitionModeId = 'rhythm' | 'natural' | 'fade' | 'gapless' | 'off';
 export type OutputGainDb = 0 | 2.5 | 4.5 | 6;
 
-export interface AiKaraokeModelStatus {
-  id: string;
-  title: string;
-  fileName: string;
-  expectedBytes: number;
-  downloaded: boolean;
-  fileBytes: number;
-}
-
-export interface AiKaraokeStatus {
-  activeModelId: string;
-  models: AiKaraokeModelStatus[];
-  cacheBytes: number;
-  cacheCount: number;
-  maxCacheBytes: number;
-  downloadingModelId: string;
-  downloadPct: number;
-  isSeparating: boolean;
-  separatingPct: number;
-  currentTrackHasAiStem: boolean;
-  playingAiStem: boolean;
-  lastInferenceMs?: number;
-  lastAudioDurationMs?: number;
-  lastRtf?: number;
-  lastModelId?: string;
-  lastModelBytes?: number;
-}
-
-export interface AiKaraokeModelProgressEvent {
-  modelId: string;
-  progressPct: number;
-  receivedBytes: number;
-  totalBytes: number;
-  speedBytesPerSec: number;
-  stage: string;
-}
-
-export interface AiKaraokeSeparationProgressEvent {
-  trackSeq: number;
-  modelId: string;
-  progressPct: number;
-  stage: string;
-}
-
-export interface CustomAiModelImportResult {
-  ok: boolean;
-  cancelled?: boolean;
-  fileName?: string;
-  fileBytes?: number;
-  dimF?: number;
-  dimT?: number;
-  primaryStem?: string;
-  error?: string;
+export interface TrackVariantStatus {
+  activeVariantId: string;
+  isVariantActive: boolean;
+  audioTrackIndex: number;
+  availableAudioTracks: number;
 }
 
 export interface TrackAcousticProfileResult {
@@ -220,15 +172,15 @@ export interface EchoPlayerPluginInterface {
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
   setOutputGainDb(options: { gainDb: number }): Promise<void>;
   setVocalRemovalConfig(options: VocalRemovalConfigPayload): Promise<void>;
-  getAiKaraokeStatus(): Promise<AiKaraokeStatus>;
-  downloadAiKaraokeModel(options: { modelId?: string; mirrors?: string[] }): Promise<{ ok: boolean; error?: string }>;
-  cancelAiKaraokeModelDownload(): Promise<void>;
-  deleteAiKaraokeModel(options: { modelId: string }): Promise<{ deleted: boolean }>;
-  importCustomAiKaraokeModel(): Promise<CustomAiModelImportResult>;
-  separateCurrentTrackAi(options: { modelId?: string }): Promise<{ ok: boolean; stemPath?: string; error?: string }>;
-  cancelAiSeparation(): Promise<void>;
-  setAiStemPlayback(options: { enabled: boolean; modelId?: string }): Promise<{ ok: boolean }>;
-  clearAiStemCache(): Promise<{ cleared: boolean }>;
+  getTrackVariantStatus(): Promise<TrackVariantStatus>;
+  swapTrackVariantStream(options: {
+    url: string;
+    headers?: Record<string, string>;
+    variantId: string;
+    audioTrackIndex?: number;
+  }): Promise<{ ok: boolean; error?: string }>;
+  selectVariantAudioTrack(options: { audioTrackIndex: number; variantId?: string }): Promise<{ ok: boolean }>;
+  restoreOriginalTrackStream(): Promise<{ ok: boolean }>;
   setTransitionConfig(options: TransitionConfigPayload): Promise<void>;
   setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
   setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent>;
@@ -257,14 +209,6 @@ export interface EchoPlayerPluginInterface {
   addListener(
     eventName: 'loudnessStats',
     listener: (ev: LoudnessStatsEvent) => void,
-  ): Promise<PluginListenerHandle>;
-  addListener(
-    eventName: 'aiKaraokeModelProgress',
-    listener: (ev: AiKaraokeModelProgressEvent) => void,
-  ): Promise<PluginListenerHandle>;
-  addListener(
-    eventName: 'aiKaraokeSeparationProgress',
-    listener: (ev: AiKaraokeSeparationProgressEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -689,113 +633,54 @@ export const echoPlayer = {
       return EchoPlayerNative.setOutputGainDb({ gainDb }).catch(() => {});
     }
   },
-  async getAiKaraokeStatus(): Promise<AiKaraokeStatus> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.getAiKaraokeStatus().catch(() => ({
-        activeModelId: 'kara',
-        models: [],
-        cacheBytes: 0,
-        cacheCount: 0,
-        maxCacheBytes: 300 * 1024 * 1024,
-        downloadingModelId: '',
-        downloadPct: 0,
-        isSeparating: false,
-        separatingPct: 0,
-        currentTrackHasAiStem: false,
-        playingAiStem: false,
-      }));
-    }
-    return {
-      activeModelId: 'kara',
-      models: [],
-      cacheBytes: 0,
-      cacheCount: 0,
-      maxCacheBytes: 300 * 1024 * 1024,
-      downloadingModelId: '',
-      downloadPct: 0,
-      isSeparating: false,
-      separatingPct: 0,
-      currentTrackHasAiStem: false,
-      playingAiStem: false,
-    };
-  },
-  async downloadAiKaraokeModel(modelId?: string, mirrors?: string[]): Promise<{ ok: boolean; error?: string }> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.downloadAiKaraokeModel({ modelId, mirrors }).catch((err: any) => ({
-        ok: false,
-        error: err?.message || '下载失败',
-      }));
-    }
-    return { ok: false, error: 'Web 预览环境不支持端侧 ONNX 模型下载' };
-  },
-  async cancelAiKaraokeModelDownload(): Promise<void> {
-    if (Capacitor.isNativePlatform()) {
-      await EchoPlayerNative.cancelAiKaraokeModelDownload().catch(() => {});
-    }
-  },
-  async deleteAiKaraokeModel(modelId: string): Promise<boolean> {
-    if (Capacitor.isNativePlatform()) {
-      const r = await EchoPlayerNative.deleteAiKaraokeModel({ modelId }).catch(() => ({ deleted: false }));
-      return Boolean(r?.deleted);
-    }
-    return false;
-  },
-  async importCustomAiKaraokeModel(): Promise<CustomAiModelImportResult> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.importCustomAiKaraokeModel().catch((err: any) => ({
-        ok: false,
-        cancelled: false,
-        error: err?.message || '导入自定义模型失败',
-      }));
-    }
-    return { ok: false, cancelled: false, error: '仅支持在 Android 真机环境中导入本地 ONNX 模型' };
-  },
   async getTrackAcousticProfile(options?: { trackKey?: string }): Promise<TrackAcousticProfileResult> {
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.getTrackAcousticProfile(options || {}).catch(() => ({ found: false }));
     }
     return { found: false };
   },
-  async separateCurrentTrackAi(modelId?: string): Promise<{ ok: boolean; stemPath?: string; error?: string }> {
+  async getTrackVariantStatus(): Promise<TrackVariantStatus> {
     if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.separateCurrentTrackAi({ modelId }).catch((err: any) => ({
-        ok: false,
-        error: err?.message || '分离失败',
+      return EchoPlayerNative.getTrackVariantStatus().catch(() => ({
+        activeVariantId: '',
+        isVariantActive: false,
+        audioTrackIndex: -1,
+        availableAudioTracks: 0,
       }));
     }
-    return { ok: false, error: 'Web 预览环境不支持端侧 ONNX 推理' };
+    return {
+      activeVariantId: '',
+      isVariantActive: false,
+      audioTrackIndex: -1,
+      availableAudioTracks: 0,
+    };
   },
-  async cancelAiSeparation(): Promise<void> {
+  async swapTrackVariantStream(options: {
+    url: string;
+    headers?: Record<string, string>;
+    variantId: string;
+    audioTrackIndex?: number;
+  }): Promise<{ ok: boolean; error?: string }> {
     if (Capacitor.isNativePlatform()) {
-      await EchoPlayerNative.cancelAiSeparation().catch(() => {});
+      return EchoPlayerNative.swapTrackVariantStream(options).catch((err: any) => ({
+        ok: false,
+        error: err?.message || '音轨切换失败',
+      }));
     }
+    return { ok: false, error: '当前预览环境暂不支持云端音轨热切' };
   },
-  async setAiStemPlayback(enabled: boolean, modelId?: string): Promise<boolean> {
+  async selectVariantAudioTrack(options: { audioTrackIndex: number; variantId?: string }): Promise<boolean> {
     if (Capacitor.isNativePlatform()) {
-      const r = await EchoPlayerNative.setAiStemPlayback({ enabled, modelId }).catch(() => ({ ok: false }));
+      const r = await EchoPlayerNative.selectVariantAudioTrack(options).catch(() => ({ ok: false }));
       return Boolean(r?.ok);
     }
     return false;
   },
-  async clearAiStemCache(): Promise<boolean> {
+  async restoreOriginalTrackStream(): Promise<boolean> {
     if (Capacitor.isNativePlatform()) {
-      const r = await EchoPlayerNative.clearAiStemCache().catch(() => ({ cleared: false }));
-      return Boolean(r?.cleared);
+      const r = await EchoPlayerNative.restoreOriginalTrackStream().catch(() => ({ ok: false }));
+      return Boolean(r?.ok);
     }
     return false;
-  },
-  async onAiKaraokeModelProgress(cb: (ev: AiKaraokeModelProgressEvent) => void): Promise<() => void> {
-    if (Capacitor.isNativePlatform()) {
-      const h = await EchoPlayerNative.addListener('aiKaraokeModelProgress', cb);
-      return () => void h.remove();
-    }
-    return () => {};
-  },
-  async onAiKaraokeSeparationProgress(cb: (ev: AiKaraokeSeparationProgressEvent) => void): Promise<() => void> {
-    if (Capacitor.isNativePlatform()) {
-      const h = await EchoPlayerNative.addListener('aiKaraokeSeparationProgress', cb);
-      return () => void h.remove();
-    }
-    return () => {};
   },
 };

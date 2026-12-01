@@ -283,9 +283,9 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     expect(ls).toContain("defineAsyncComponent(() => import('./FoliaCanvasMosaicStage.vue'))");
     expect(ls).toContain('plugins.effectiveLandscapeStages');
 
-    const account = read('src/components/AccountVipSheet.vue');
-    expect(account).toContain('v-if="landscapeDefaultModeOptions.length > 0"');
-    expect(account).toContain('data-landscape-plugin-hint');
+    const settingsPanel = read('src/components/SettingsTabPanel.vue');
+    expect(settingsPanel).toContain('v-if="landscapeDefaultModeOptions.length > 0"');
+    expect(settingsPanel).toContain('data-landscape-plugin-hint');
 
     const router = read('src/router/index.ts');
     expect(router).toContain("path: '/plugin/:id'");
@@ -356,10 +356,10 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.1-beta.5');
+    expect(pkg.version).toBe('2.7.1-beta.6');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 44');
-    expect(gradle).toContain('versionName "2.7.1-beta.5"');
+    expect(gradle).toContain('versionCode 45');
+    expect(gradle).toContain('versionName "2.7.1-beta.6"');
   });
 
   it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
@@ -459,20 +459,20 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     const echoPlayerTs = read('src/native/echoPlayer.ts');
     expect(echoPlayerTs).toContain('setDesktopLyricsTimeline');
 
-    const accountVue = read('src/components/AccountVipSheet.vue');
-    expect(accountVue).toContain('data-desktop-lyrics-card');
-    expect(accountVue).toContain('data-desktop-lyrics-controls');
-    expect(accountVue).toContain('data-settings-update');
-    expect(accountVue).toContain('data-settings-about');
-    expect(accountVue).toContain('data-about-author-card');
-    expect(accountVue).toContain('data-copy-diagnostics-btn');
-    expect(accountVue).toContain('data-current-changelog-toggle');
-    expect(accountVue).toContain('melune.eu.cc');
-    expect(accountVue).not.toContain(':global(.dark)');
-    expect(accountVue).not.toContain('color-mix(');
-    expect(accountVue).not.toContain('oklch(');
-    expect(accountVue).not.toContain('aspect-ratio');
-    expect(accountVue).not.toContain('will-change');
+    const settingsPanel = read('src/components/SettingsTabPanel.vue');
+    expect(settingsPanel).toContain('data-desktop-lyrics-card');
+    expect(settingsPanel).toContain('data-desktop-lyrics-controls');
+    expect(settingsPanel).toContain('data-settings-update');
+    expect(settingsPanel).toContain('data-settings-about');
+    expect(settingsPanel).toContain('data-about-author-card');
+    expect(settingsPanel).toContain('data-copy-diagnostics-btn');
+    expect(settingsPanel).toContain('data-current-changelog-toggle');
+    expect(settingsPanel).toContain('melune.eu.cc');
+    expect(settingsPanel).not.toContain(':global(.dark)');
+    expect(settingsPanel).not.toContain('color-mix(');
+    expect(settingsPanel).not.toContain('oklch(');
+    expect(settingsPanel).not.toContain('aspect-ratio');
+    expect(settingsPanel).not.toContain('will-change');
 
     const modal = read('src/components/ComplianceDisclaimerModal.vue');
     expect(modal).toContain("t('compliance.c8.title')");

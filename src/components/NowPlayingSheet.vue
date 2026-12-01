@@ -1491,15 +1491,6 @@ watch(
   },
 );
 
-watch(
-  () => [ui.nowPlayingOpen, player.currentSong?.hash, plugins.hasKaraokeCapability] as const,
-  ([open, , cap]) => {
-    if (open && cap) {
-      void plugins.refreshAiKaraokeStatus();
-    }
-  },
-);
-
 function onTapKaraokeMetaPill() {
   echoSystem.haptic('light');
   singBarOpen.value = !singBarOpen.value;
@@ -1520,19 +1511,6 @@ function onKaraokeStrengthInput(ev: Event) {
   const target = ev.target as HTMLInputElement | null;
   if (!target) return;
   void plugins.setKaraokeStrength(Number(target.value));
-}
-
-async function onTapAiKaraokeBtn() {
-  echoSystem.haptic('light');
-  if (plugins.aiKaraokeStatus.isSeparating) {
-    ui.showToast(t('karaoke.aiSeparating', { pct: plugins.aiKaraokeStatus.separatingPct }));
-    return;
-  }
-  const res = await plugins.triggerAiKaraokeForCurrentTrack();
-  if (res.needsModel) {
-    ui.showToast(t('karaoke.aiNeedModelToast'), 2600);
-    plugins.openPlugin('melune-karaoke');
-  }
 }
 </script>
 
@@ -2010,13 +1988,11 @@ async function onTapAiKaraokeBtn() {
                   <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5 shrink-0" />
                   <span>
                     {{
-                      plugins.aiKaraokeStatus.isSeparating
-                        ? `AI ${plugins.aiKaraokeStatus.separatingPct}%`
-                        : plugins.karaokeState?.engine === 'ai'
-                          ? t('karaoke.aiActiveShort')
-                          : plugins.karaokeState?.enabled
-                            ? t('karaoke.modeInstrumental')
-                            : t('karaoke.quickPillOff')
+                      plugins.karaokeState?.switching
+                        ? t('karaoke.switching')
+                        : plugins.karaokeState?.enabled
+                          ? (plugins.karaokeState.effectLabel || plugins.karaokeState.modeLabel || t('karaoke.modeInstrumental'))
+                          : t('karaoke.quickPillOff')
                     }}
                   </span>
                 </button>
@@ -2067,10 +2043,10 @@ async function onTapAiKaraokeBtn() {
             >
               {{ plugins.karaokeState?.enabled ? t('karaoke.modeInstrumental') : t('karaoke.singOff') }}
             </button>
-            <div v-if="plugins.karaokeState?.engine === 'ai'" class="np-sing-ai-active-label">
-              {{ t('karaoke.aiActive') }}
-            </div>
-            <div v-else class="np-sing-slider-wrap">
+            <div
+              v-if="plugins.karaokeState?.enabled && plugins.karaokeState?.engine === 'local'"
+              class="np-sing-slider-wrap"
+            >
               <input
                 type="range"
                 min="10"
@@ -2084,27 +2060,15 @@ async function onTapAiKaraokeBtn() {
               />
               <span class="np-sing-pct tabular-nums">{{ karaokeStrengthPct }}%</span>
             </div>
-            <button
-              type="button"
-              class="np-sing-ai-btn am-tap"
-              :class="{
-                'is-ai-on': plugins.karaokeState?.engine === 'ai',
-                'is-busy': plugins.aiKaraokeStatus.isSeparating,
-              }"
-              data-karaoke-ai-btn
-              @click="onTapAiKaraokeBtn"
-            >
-              <Icon :icon="iconSparkles" class="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {{
-                  plugins.aiKaraokeStatus.isSeparating
-                    ? `${plugins.aiKaraokeStatus.separatingPct}%`
-                    : plugins.karaokeState?.engine === 'ai'
-                      ? t('karaoke.aiActiveShort')
-                      : t('karaoke.aiBtn')
-                }}
-              </span>
-            </button>
+            <div v-else class="np-sing-ai-active-label">
+              {{
+                plugins.karaokeState?.switching
+                  ? t('karaoke.switching')
+                  : plugins.karaokeState?.enabled
+                    ? (plugins.karaokeState.effectLabel || plugins.karaokeState.modeLabel || t('karaoke.engineCloud'))
+                    : t('karaoke.singOffHint')
+              }}
+            </div>
             <button
               type="button"
               class="np-sing-icon-btn am-tap"
@@ -2768,33 +2732,6 @@ async function onTapAiKaraokeBtn() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.np-sing-ai-btn {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 0;
-  background: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 11.5px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.np-sing-ai-btn > span {
-  margin-left: 4px;
-}
-
-.np-sing-ai-btn.is-ai-on {
-  background: rgba(255, 255, 255, 0.94);
-  color: #111111;
-}
-
-.np-sing-ai-btn.is-busy {
-  background: rgba(255, 255, 255, 0.28);
 }
 
 .np-queue-row {

@@ -157,7 +157,7 @@ watch(
               <SegmentedControl v-model="settings.eqPreset" :options="eqOptions" />
             </div>
 
-            <!-- 3. On-Demand Dual-Engine Karaoke Accompaniment (STFT + ONNX AI; 0px unless melune-karaoke active) -->
+            <!-- 3. On-Demand Cloud + Time-Domain Karaoke Accompaniment (0px unless melune-karaoke active) -->
             <div v-if="plugins.hasKaraokeCapability" class="px-4 py-3 space-y-2.5" data-karaoke-effect-card>
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
@@ -166,7 +166,13 @@ watch(
                   <span
                     class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold am-accent-text"
                   >
-                    {{ plugins.karaokeState?.engine === 'ai' ? t('karaoke.engineAi') : t('karaoke.engineStft') }}
+                    {{
+                      plugins.karaokeState?.switching
+                        ? t('karaoke.switching')
+                        : plugins.karaokeState?.enabled && plugins.karaokeState?.engine === 'cloud'
+                          ? (plugins.karaokeState.effectLabel || plugins.karaokeState.modeLabel || t('karaoke.engineCloud'))
+                          : t('karaoke.engineLocal')
+                    }}
                   </span>
                 </div>
                 <button
@@ -180,7 +186,7 @@ watch(
               </div>
               <SegmentedControl v-model="karaokeModeModel" :options="karaokeModeOptions" />
               <div
-                v-if="plugins.karaokeState?.enabled && plugins.karaokeState?.engine !== 'ai'"
+                v-if="plugins.karaokeState?.enabled && plugins.karaokeState?.engine !== 'cloud'"
                 class="flex items-center justify-between gap-3 pt-0.5"
               >
                 <span class="text-[11.5px] text-[var(--text-secondary)] shrink-0">{{ t('karaoke.strengthLabel') }}</span>

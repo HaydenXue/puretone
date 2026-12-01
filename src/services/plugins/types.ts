@@ -1,10 +1,6 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import type { NativeHttpRequestOptions, NativeHttpResponse } from '@/native/echoHttp';
-import type {
-  AiKaraokeModelProgressEvent,
-  AiKaraokeSeparationProgressEvent,
-  AiKaraokeStatus,
-} from '@/native/echoPlayer';
+import type { TrackVariantStatus } from '@/native/echoPlayer';
 import type {
   AudioDownloadProgressEvent,
   DownloadAudioFileOptions,
@@ -525,6 +521,8 @@ export interface PluginTrackSummary {
   title: string;
   artist: string;
   album?: string;
+  albumId?: string;
+  mixSongId?: number;
   duration?: number;
 }
 
@@ -546,11 +544,14 @@ export interface MeluneAudioEffectState {
   enabled: boolean;
   mode: MeluneKaraokeMode;
   modeLabel: string;
+  effectId?: string;
+  effectLabel?: string;
+  engine?: 'cloud' | 'local';
+  switching?: boolean;
   strength: number;
   lowCutHz: number;
   highCutHz: number;
   bassBoostDb: number;
-  engine?: 'stft' | 'ai';
 }
 
 export interface MeluneAudioEffectHandler {
@@ -558,6 +559,7 @@ export interface MeluneAudioEffectHandler {
   label: string;
   getState: () => MeluneAudioEffectState;
   setMode: (mode: MeluneKaraokeMode) => Promise<void> | void;
+  setEffect?: (effectId: string) => Promise<void> | void;
   setStrength?: (strength: number) => Promise<void> | void;
   cycleMode: () => Promise<void> | void;
 }
@@ -606,6 +608,15 @@ export interface MelunePluginContext {
       quality?: string,
       opts?: { albumId?: string; albumAudioId?: number },
     ) => Promise<{ status: number; body: Record<string, any> }>;
+    resolveSongEffectUrl?: (
+      song: { hash?: string; title?: string; artist?: string; albumId?: string; mixSongId?: number },
+      effectId: 'accompany' | 'vocal' | 'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj',
+    ) => Promise<{
+      url: string;
+      kind: 'official_accompany' | 'magic_mkv' | 'magic_stream';
+      audioTrackIndex: number;
+      label: string;
+    } | null>;
     getActiveAccount: () => PluginAccountSummary | null;
     listAccounts: () => PluginAccountSummary[];
     refreshAccount: (userid?: string) => Promise<void>;
@@ -662,26 +673,15 @@ export interface MelunePluginContext {
   readonly audio?: {
     setVocalRemoval: (config: MeluneVocalRemovalConfig) => Promise<void>;
     getVocalRemoval: () => MeluneVocalRemovalConfig;
-    getAiKaraokeStatus?: () => Promise<AiKaraokeStatus>;
-    downloadAiKaraokeModel?: (modelId?: string, mirrors?: string[]) => Promise<{ ok: boolean; error?: string }>;
-    cancelAiKaraokeModelDownload?: () => Promise<void>;
-    deleteAiKaraokeModel?: (modelId: string) => Promise<boolean>;
-    importCustomAiKaraokeModel?: () => Promise<{
-      ok: boolean;
-      cancelled?: boolean;
-      fileName?: string;
-      fileBytes?: number;
-      dimF?: number;
-      dimT?: number;
-      primaryStem?: string;
-      error?: string;
-    }>;
-    separateCurrentTrackAi?: (modelId?: string) => Promise<{ ok: boolean; stemPath?: string; error?: string }>;
-    cancelAiSeparation?: () => Promise<void>;
-    setAiStemPlayback?: (enabled: boolean, modelId?: string) => Promise<boolean>;
-    clearAiStemCache?: () => Promise<boolean>;
-    onAiKaraokeModelProgress?: (cb: (ev: AiKaraokeModelProgressEvent) => void) => Promise<() => void>;
-    onAiKaraokeSeparationProgress?: (cb: (ev: AiKaraokeSeparationProgressEvent) => void) => Promise<() => void>;
+    swapTrackVariant?: (options: {
+      url: string;
+      headers?: Record<string, string>;
+      variantId: string;
+      audioTrackIndex?: number;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    selectVariantAudioTrack?: (audioTrackIndex: number, variantId?: string) => Promise<boolean>;
+    restoreOriginalTrack?: () => Promise<boolean>;
+    getTrackVariantStatus?: () => Promise<TrackVariantStatus>;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;

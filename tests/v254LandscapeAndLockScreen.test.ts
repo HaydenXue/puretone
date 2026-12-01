@@ -120,7 +120,7 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
     expect(cfVue).not.toContain('iconAdjustments');
     expect(cfVue).not.toContain('openSongComments');
 
-    const settingsVue = readFile('src/components/AccountVipSheet.vue');
+    const settingsVue = readFile('src/components/SettingsTabPanel.vue');
     expect(settingsVue).not.toContain('data-custom-lockscreen-card');
     expect(settingsVue).not.toContain('previewLockScreen');
     expect(settingsVue).toContain('openLockScreenPermissionSettings');

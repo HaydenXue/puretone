@@ -81,7 +81,7 @@ function selectOption(id: T) {
       ]"
       @click="selectOption(opt.id)"
     >
-      {{ opt.label }}
+      <span class="block w-full truncate">{{ opt.label }}</span>
     </button>
   </div>
 </template>

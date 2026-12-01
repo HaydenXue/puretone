@@ -127,6 +127,14 @@ export function sortPlaylistSongs(songs: Song[], mode: PlaylistSortMode): Song[]
   return mode === 'newest' ? [...songs].reverse() : [...songs];
 }
 
+/**
+ * Ensures "我喜欢的" quick-play always starts from index 0 in the exact same `'newest'`
+ * sort order displayed by PlaylistDetailView.
+ */
+export function resolveFavoriteQuickPlaySongs(songs: Song[]): Song[] {
+  return sortPlaylistSongs(songs, 'newest');
+}
+
 export async function readPlaylistSnapshot(key: string): Promise<PlaylistSnapshot | null> {
   if (!key) return null;
   const snap = await echoSystem.kvGetJson<PlaylistSnapshot | null>(SNAPSHOT_PREFIX + key, null);

@@ -190,7 +190,7 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
     expect(lyricsVue).toContain('SPRING_OMEGA');
     expect(lyricsVue).not.toContain('display: inline-block');
 
-    const settingsVue = read('src/components/AccountVipSheet.vue');
+    const settingsVue = read('src/components/SettingsTabPanel.vue');
     expect(settingsVue).toContain('data-settings-update');
     expect(settingsVue).toContain('data-settings-about');
     expect(settingsVue).toContain('data-brand-philosophy');

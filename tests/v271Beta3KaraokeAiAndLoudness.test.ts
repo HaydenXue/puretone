@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createPinia, setActivePinia } from 'pinia';
 import { describe, expect, it, vi } from 'vitest';
 import { echoSystem } from '@/native/echoSystem';
+import { kugouApi } from '@/services/kugou/kugouEngine';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { computeUtf8Sha256Hex, validatePluginManifest } from '@/services/plugins/registryClient';
 import { sanitizeOutputGainDb, useSettingsStore } from '@/stores/settings';
@@ -30,35 +31,22 @@ function createMemoryStorage(): Storage {
   };
 }
 
-describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI & Loudness Boost', () => {
-  it('configures Android arm64-v8a ONNX Runtime, MixedRadixFft, SpectralVocalRemover, OnnxVocalSeparator & +2.5dB loudness DSP', () => {
+describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () => {
+  it('configures Android TimeDomainVocalRemover & +2.5dB loudness DSP without removed ONNX Runtime', () => {
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 44');
-    expect(gradle).toContain('versionName "2.7.1-beta.5"');
+    expect(gradle).toContain('versionCode 45');
+    expect(gradle).toContain('versionName "2.7.1-beta.6"');
     expect(gradle).toContain("abiFilters 'arm64-v8a'");
-    expect(gradle).toContain('com.microsoft.onnxruntime:onnxruntime-android:1.32.0');
+    expect(gradle).not.toContain('com.microsoft.onnxruntime:onnxruntime-android');
 
-    const fftKt = read('android/app/src/main/java/com/xhd2005/puretone/player/MixedRadixFft.kt');
-    expect(fftKt).toContain('class MixedRadixFft');
-    expect(fftKt).toContain('periodicHannWindow');
-
-    const spectralKt = read('android/app/src/main/java/com/xhd2005/puretone/player/SpectralVocalRemover.kt');
-    expect(spectralKt).toContain('class SpectralVocalRemover');
-    expect(spectralKt).toContain('smoothCenterMask');
-    expect(spectralKt).toContain('sideDamp');
-    expect(spectralKt).not.toContain('sideBoost');
-
-    const onnxKt = read('android/app/src/main/java/com/xhd2005/puretone/player/OnnxVocalSeparator.kt');
-    expect(onnxKt).toContain('UVR_MDXNET_KARA.onnx');
-    expect(onnxKt).toContain('UVR-MDX-NET-Inst_Main.onnx');
-    expect(onnxKt).toContain('2f5501189a2f6db6349916fabe8c90de');
-    expect(onnxKt).toContain('300L * 1024L * 1024L');
-    expect(onnxKt).toContain('pruneStemCache');
+    const timeDomainKt = read('android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt');
+    expect(timeDomainKt).toContain('class TimeDomainVocalRemover');
+    expect(timeDomainKt).toContain('Lr4FilterPair');
 
     const dspKt = read('android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt');
     expect(dspKt).toContain('fun setOutputGainDb');
     expect(dspKt).toContain('DEFAULT_TARGET_LUFS = -11.0');
-    expect(dspKt).toContain('SpectralVocalRemover');
+    expect(dspKt).toContain('TimeDomainVocalRemover');
     expect(dspKt).toContain('SOFT_LIMIT_CEILING = 0.977');
   });
 
@@ -83,13 +71,13 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
     vi.unstubAllGlobals();
   });
 
-  it('uses Apple Music Sing monochrome footer icon + floating slider/AI bar and removes redundant guide vocal mode', () => {
+  it('uses Apple Music Sing monochrome footer icon + floating slider/cloud bar and removes redundant guide vocal mode', () => {
     const npSheet = read('src/components/NowPlayingSheet.vue');
     expect(npSheet).not.toContain('data-karaoke-quick-pill');
     expect(npSheet).toContain('data-karaoke-meta-btn');
     expect(npSheet).toContain('data-karaoke-sing-bar');
     expect(npSheet).toContain('data-karaoke-strength-slider');
-    expect(npSheet).toContain('data-karaoke-ai-btn');
+    expect(npSheet).not.toContain('data-karaoke-ai-btn');
     expect(npSheet).not.toContain(':global(.dark)');
     expect(npSheet).not.toContain('color-mix(');
     expect(npSheet).not.toContain('oklch(');
@@ -97,68 +85,50 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
 
     const fxSheet = read('src/components/AudioEffectSheet.vue');
     expect(fxSheet).not.toContain('karaoke.modeGuide');
-    expect(fxSheet).toContain('karaoke.engineAi');
+    expect(fxSheet).toContain('karaoke.engineCloud');
   });
 
-  it('loads real melune-karaoke v2.1.0 with guide->instrumental migration and AI separation actions', async () => {
+  it('loads real melune-karaoke v3.0.0 with cloud track variant & zero-heat local DSP actions', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.1.0');
-    expect(manifest.minAppVersion).toBe('2.7.1-beta.3');
+    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.minAppVersion).toBe('2.7.1-beta.6');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
     await pluginRuntime.unloadAll();
 
-    // Seed legacy 'guide' mode in isolated storage to verify seamless migration
-    await echoSystem.kvSetJson('ext.data.melune-karaoke:karaoke.state.v1', { mode: 'guide', strength: 58 });
+    let swapCalls = 0;
+    let restoreCalls = 0;
+    let localCalls = 0;
 
-    let dlCalls = 0;
-    let sepCalls = 0;
-    let stftCalls = 0;
-    let clearCalls = 0;
+    const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (_song, effectId) =>
+      effectId === 'accompany'
+        ? { url: 'https://example.com/accompany.mp3', kind: 'official_accompany', audioTrackIndex: -1, label: '官方伴奏' }
+        : null,
+    );
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.3',
+      getAppVersion: () => '2.7.1-beta.6',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: () => {},
-      setVocalRemovalConfig: async () => {},
-      getAiKaraokeStatus: async () => ({
-        activeModelId: 'kara',
-        models: [
-          { id: 'kara', title: '极速主唱消除版 (28.3 MB · 推荐)', fileName: 'UVR_MDXNET_KARA.onnx', expectedBytes: 29700000, downloaded: true, fileBytes: 29700000 },
-        ],
-        cacheBytes: 1024 * 1024,
-        cacheCount: 1,
-        maxCacheBytes: 300 * 1024 * 1024,
-        downloadingModelId: '',
-        downloadPct: 0,
-        isSeparating: false,
-        separatingPct: 0,
-        currentTrackHasAiStem: true,
-        playingAiStem: false,
-      }),
-      downloadAiKaraokeModel: async () => {
-        dlCalls += 1;
-        return { ok: true };
+      getCurrentTrack: () => ({ id: 's1', hash: 'h123', title: 'Test', artist: 'Singer', album: '', duration: 200, coverUrl: '' }),
+      setVocalRemovalConfig: async () => {
+        localCalls += 1;
       },
-      separateCurrentTrackAi: async () => {
-        sepCalls += 1;
-        return { ok: true, stemPath: '/tmp/stem.wav' };
+      swapTrackVariantStream: async () => {
+        swapCalls += 1;
+        return { ok: true, count: 1 };
       },
-      setAiStemPlayback: async () => {
-        stftCalls += 1;
-        return true;
-      },
-      clearAiStemCache: async () => {
-        clearCalls += 1;
+      restoreOriginalTrackStream: async () => {
+        restoreCalls += 1;
         return true;
       },
     });
@@ -173,26 +143,22 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
       grantedPermissions: [...manifest.permissions],
     });
     expect(loaded).toBe(true);
-    expect(pluginRuntime.getAudioEffectState()?.mode).toBe('instrumental');
+    expect(pluginRuntime.getAudioEffectState()?.mode).toBe('off');
 
-    const panel = await pluginRuntime.renderPluginPanel('melune-karaoke');
-    const modeSeg = panel?.sections[0]?.blocks[0];
-    expect(modeSeg?.type === 'segmented' ? modeSeg.options.map((o) => o.id) : []).toEqual(['off', 'stft', 'ai']);
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'accompany' });
+    expect(swapCalls).toBe(1);
+    expect(pluginRuntime.getAudioEffectState()?.engine).toBe('cloud');
 
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'download_ai_model', { modelId: 'kara' });
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'separate_current_ai');
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'switch_to_stft');
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'clear_ai_cache');
-    expect(dlCalls).toBe(1);
-    expect(sepCalls).toBe(1);
-    expect(stftCalls).toBe(1);
-    expect(clearCalls).toBe(1);
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'off' });
+    expect(restoreCalls).toBe(1);
+    expect(localCalls).toBeGreaterThanOrEqual(1);
 
     const store = usePluginsStore();
     expect(typeof store.setKaraokeStrength).toBe('function');
-    expect(typeof store.triggerAiKaraokeForCurrentTrack).toBe('function');
+    expect(typeof store.setKaraokeEffect).toBe('function');
 
-    await echoSystem.kvDelete('ext.data.melune-karaoke:karaoke.state.v1');
+    resolveSpy.mockRestore();
+    await echoSystem.kvDelete('ext.data.melune-karaoke:karaoke.v3.state');
     await pluginRuntime.unloadAll();
     vi.unstubAllGlobals();
   });

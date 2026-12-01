@@ -1,5 +1,21 @@
 # MELUNE 更新日志
 
+## v2.7.1-beta.6
+
+### 减负瘦身 · 云伴奏重构 · 设置精简
+- **移除端侧 ONNX 模型链路，安装包瘦身 & 零发热**：
+  - 彻底移除 `onnxruntime-android:1.32.0`、`OnnxVocalSeparator.kt`、`MixedRadixFft.kt`、`SpectralVocalRemover.kt`、`android:largeHeap="true"` 与 `ai-training/`，杜绝后台分离耗时与手机发烫
+  - 新增零 FFT、零分配 3 频段 Linkwitz-Riley 4 阶（LR4）时域实时消音引擎 [TimeDomainVocalRemover.kt](android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt)，作为离线/无官方伴奏源曲目的轻量兜底
+- **`melune-karaoke@3.0.0` 官方云伴奏 + 魔法音色重构**：
+  - 对接酷狗官方伴奏匹配接口（`/audio/accompany/matching`）与魔法音色接口（`/song/url`，支持双轨 `acappella` 原唱/伴奏瞬切、钢琴、骨笛、尤克里里、唢呐、DJ），通过 Media3 `TrackSelectionOverride` 与无缝音轨切换实现纯正官方伴奏
+  - 更新播放页 `NowPlayingSheet` 与音效面板 `AudioEffectSheet`，直接展示云伴奏/本地 DSP 实时状态
+- **精简插件生态 & 设置页 4 分组重构**：
+  - 下线与软件本体功能重叠的 `melune-sleep-timer`（`melune-registry.json` 精简至 9 个插件），并在 `usePluginsStore().hydrate()` 中自动清理历史残留安装
+  - 拆分 `SettingsTabPanel.vue` 为「外观与体验」「播放与歌词」「存储与系统」「更新与关于」4 组，去掉重复音效设置改以单一入口直达 `AudioEffectSheet`
+  - 修复 `outputGain` 等分段按钮文本溢出与切换闪烁（`SegmentedControl` 文本截断、移除常驻 `will-change` 与跳高提示文本），同步精简 `messages.ts` 三语设置文案
+- **资料库「我喜欢的」快捷播放顺序修复**：
+  - [LibraryView.vue](src/views/LibraryView.vue) `playFavoritesQuick()` 改为校验快照新鲜度并在全量拉取后统一按 `'newest'`（最近收藏优先）排序从第 1 首起播，与歌单详情页顺序完全一致
+
 ## v2.7.1-beta.5
 
 ### 关键修复与重构

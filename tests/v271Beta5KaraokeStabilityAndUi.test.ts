@@ -4,6 +4,7 @@ import { parse as parseSfc, compileTemplate } from 'vue/compiler-sfc';
 import { createPinia, setActivePinia } from 'pinia';
 import { describe, expect, it, vi } from 'vitest';
 import { echoSystem } from '@/native/echoSystem';
+import { kugouApi } from '@/services/kugou/kugouEngine';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { computeUtf8Sha256Hex, validatePluginManifest } from '@/services/plugins/registryClient';
 import { extractVersionChangelog } from '@/utils/changelogParser';
@@ -59,84 +60,54 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
     expect(compiled.errors).toEqual([]);
   });
 
-  it('hardens Android DSP 24/32-bit Hi-Res FLAC handling and streaming low-RAM ONNX separation + telemetry', () => {
+  it('hardens Android DSP 24/32-bit Hi-Res FLAC handling and removes largeHeap / ONNX bloat', () => {
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
-    expect(manifestXml).toContain('android:largeHeap="true"');
+    expect(manifestXml).not.toContain('android:largeHeap="true"');
 
     const dspKt = read('android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt');
     expect(dspKt).toContain('C.ENCODING_PCM_24BIT');
     expect(dspKt).toContain('C.ENCODING_PCM_32BIT');
     expect(dspKt).toContain('processPcm24');
     expect(dspKt).toContain('processPcm32');
-
-    const spectralKt = read('android/app/src/main/java/com/xhd2005/puretone/player/SpectralVocalRemover.kt');
-    expect(spectralKt).toContain('val sup = strength * bandWeight');
-    expect(spectralKt).toContain('coerceIn(0.008, 1.0)');
-
-    const onnxKt = read('android/app/src/main/java/com/xhd2005/puretone/player/OnnxVocalSeparator.kt');
-    expect(onnxKt).toContain('runChunkedMdxInferenceStreaming');
-    expect(onnxKt).toContain('decodeAudioToTempPcm44kStereo');
-    expect(onnxKt).toContain('setCPUArenaAllocator(false)');
-    expect(onnxKt).toContain('addXnnpack');
-    expect(onnxKt).toContain('catch (oom: OutOfMemoryError)');
-    expect(onnxKt).toContain('computeRtf');
+    expect(dspKt).toContain('TimeDomainVocalRemover');
   });
 
-  it('validates melune-karaoke@2.1.0 3-state A/B engine switcher, telemetry HUD & collapsible advanced settings', async () => {
+  it('validates melune-karaoke@3.0.0 cloud/local switching & collapsible fine-tune controls', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.1.0');
+    expect(manifest.version).toBe('3.0.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
     await pluginRuntime.unloadAll();
 
-    let stemEnabled = false;
+    let cloudSwapped = false;
+    let restored = 0;
+    const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (_song, effectId) =>
+      effectId === 'accompany' || effectId === 'piano'
+        ? { url: `https://example.com/${effectId}.mp3`, kind: 'official_accompany', audioTrackIndex: -1, label: effectId }
+        : null,
+    );
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.5',
+      getAppVersion: () => '2.7.1-beta.6',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: () => {},
+      getCurrentTrack: () => ({ id: 's1', hash: 'h1', title: 'Track', artist: 'Artist', album: '', duration: 200, coverUrl: '' }),
       setVocalRemovalConfig: async () => {},
-      getAiKaraokeStatus: async () => ({
-        activeModelId: 'kara',
-        models: [
-          {
-            id: 'kara',
-            title: '极速主唱消除版 (28.3 MB · 推荐)',
-            fileName: 'UVR_MDXNET_KARA.onnx',
-            expectedBytes: 29700000,
-            downloaded: true,
-            fileBytes: 29700000,
-          },
-        ],
-        cacheBytes: 5 * 1024 * 1024,
-        cacheCount: 1,
-        maxCacheBytes: 300 * 1024 * 1024,
-        downloadingModelId: '',
-        downloadPct: 0,
-        isSeparating: false,
-        separatingPct: 0,
-        currentTrackHasAiStem: true,
-        playingAiStem: stemEnabled,
-        lastInferenceMs: 14200,
-        lastAudioDurationMs: 210000,
-        lastRtf: 0.07,
-        lastModelId: 'kara',
-        lastModelBytes: 29700000,
-      }),
-      separateCurrentTrackAi: async () => {
-        stemEnabled = true;
-        return { ok: true, stemPath: '/tmp/cached.wav' };
+      swapTrackVariantStream: async () => {
+        cloudSwapped = true;
+        return { ok: true, count: 1 };
       },
-      setAiStemPlayback: async (enabled) => {
-        stemEnabled = enabled;
+      restoreOriginalTrackStream: async () => {
+        cloudSwapped = false;
+        restored += 1;
         return true;
       },
     });
@@ -152,25 +123,24 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
     });
 
     const panel = await pluginRuntime.renderPluginPanel('melune-karaoke');
-    expect(panel?.sections.length).toBe(3);
-    const seg = panel?.sections[0]?.blocks[0];
-    expect(seg?.type === 'segmented' ? seg.options.map((o) => o.id) : []).toEqual(['off', 'stft', 'ai']);
-    const rtfGrid = panel?.sections[0]?.blocks.find((b) => b.type === 'kv-grid');
-    expect(rtfGrid?.type === 'kv-grid' ? rtfGrid.items[1].value : '').toBe('0.07x');
-    const advCollapsible = panel?.sections[2]?.blocks[0];
+    expect(panel?.sections.length).toBe(2);
+    const chips = panel?.sections[0]?.blocks[0];
+    expect(chips?.type === 'filter-chips' ? chips.items.map((o) => o.id) : []).toContain('fx_accompany');
+    const advCollapsible = panel?.sections[1]?.blocks[0];
     expect(advCollapsible?.type).toBe('collapsible');
 
-    // A/B switch: off -> ai -> stft
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_engine_mode', { value: 'ai' });
-    expect(stemEnabled).toBe(true);
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_engine_mode', { value: 'stft' });
-    expect(stemEnabled).toBe(false);
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'accompany' });
+    expect(cloudSwapped).toBe(true);
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'off' });
+    expect(cloudSwapped).toBe(false);
+    expect(restored).toBeGreaterThanOrEqual(1);
 
     const notesV5 = extractVersionChangelog(read('CHANGELOG.md'), '2.7.1-beta.5');
     expect(notesV5).toContain('C.ENCODING_PCM_24BIT');
     expect(notesV5).toContain('melune-karaoke@2.1.0');
 
-    await echoSystem.kvDelete('ext.data.melune-karaoke:karaoke.state.v1');
+    resolveSpy.mockRestore();
+    await echoSystem.kvDelete('ext.data.melune-karaoke:karaoke.v3.state');
     await pluginRuntime.unloadAll();
     vi.unstubAllGlobals();
   });

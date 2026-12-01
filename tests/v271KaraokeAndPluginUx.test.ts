@@ -32,7 +32,7 @@ function createMemoryStorage(): Storage {
 }
 
 describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
-  it('loads real melune-karaoke v2.0.0, drives 2-state STFT/ONNX DSP config, supports strength slider, resets on unload & enforces audio.dsp permission', async () => {
+  it('loads real melune-karaoke v3.0.0, drives cloud/time-domain DSP config, supports strength slider, resets on unload & enforces audio.dsp permission', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
@@ -41,7 +41,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
     expect(manifest.id).toBe('melune-karaoke');
-    expect(manifest.version).toBe('2.1.0');
+    expect(manifest.version).toBe('3.0.0');
     expect(manifest.presentation).toBe('sheet');
     expect(manifest.entrySurface).toBe('none');
     expect(manifest.permissions).toContain('audio.dsp');
@@ -56,7 +56,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     let shortcutVisible = true;
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.3',
+      getAppVersion: () => '2.7.1-beta.6',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -69,6 +69,8 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       setVocalRemovalConfig: async (cfg) => {
         dspCalls.push({ ...cfg });
       },
+      restoreOriginalTrackStream: async () => true,
+      getCurrentTrack: () => null,
     });
 
     const ok = await pluginRuntime.loadPlugin({
@@ -85,13 +87,13 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(pluginRuntime.getPluginDiagnostics('melune-karaoke').hasVocalRemover).toBe(true);
     expect(pluginRuntime.getAudioEffectState()?.mode).toBe('off');
 
-    // Cycle: off -> instrumental (100%, 100-7500Hz STFT) -> off
+    // Cycle: off -> instrumental (100%, 110-7500Hz zero-heat LR4 local fallback when offline/no hash) -> off
     await pluginRuntime.cycleAudioEffectMode();
     expect(pluginRuntime.getAudioEffectState()?.mode).toBe('instrumental');
     expect(dspCalls[dspCalls.length - 1]).toMatchObject({
       enabled: true,
       strength: 1,
-      lowCutHz: 100,
+      lowCutHz: 110,
       highCutHz: 7500,
     });
 
@@ -102,21 +104,11 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       strength: 0.65,
     });
 
-    // Band preset + bass boost fine tuning + strong preset + shortcut toggle via panel action
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_band_preset', { value: 'female' });
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_bass_boost', { value: '3' });
+    // Bass boost fine tuning + shortcut toggle via panel action
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_bass', { value: '3' });
     expect(dspCalls[dspCalls.length - 1]).toMatchObject({
       enabled: true,
-      lowCutHz: 220,
-      highCutHz: 8200,
       bassBoostDb: 3,
-    });
-
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_band_preset', { value: 'strong' });
-    expect(dspCalls[dspCalls.length - 1]).toMatchObject({
-      enabled: true,
-      lowCutHz: 90,
-      highCutHz: 9000,
     });
 
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'toggle_player_shortcut');
@@ -141,10 +133,11 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       enabled: true,
       installedAt: Date.now(),
       updatedAt: Date.now(),
-      grantedPermissions: ['storage', 'ui.panel'],
+      grantedPermissions: ['storage', 'ui.panel', 'player.control', 'kugou.api'],
     });
     expect(deniedOk).toBe(false);
     expect(pluginRuntime.getPluginRuntimeStatus('melune-karaoke').lastError).toContain('audio.dsp');
+    await echoSystem.kvDelete('ext.data.melune-karaoke:karaoke.v3.state');
   });
 
   it('validates presentation & entrySurface manifest fields across page/sheet official plugins', () => {
@@ -163,7 +156,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     checkManifest('melune-local-music', '2.3.1', 'page', 'library');
     checkManifest('melune-song-download', '1.1.0', 'page', 'library');
     checkManifest('melune-playlist-import', '2.0.1', 'page');
-    checkManifest('melune-karaoke', '2.1.0', 'sheet', 'none');
+    checkManifest('melune-karaoke', '3.0.0', 'sheet', 'none');
     checkManifest('melune-smart-unblock', '1.3.0', 'sheet');
     checkManifest('melune-folia', '3.1.0', 'sheet');
 

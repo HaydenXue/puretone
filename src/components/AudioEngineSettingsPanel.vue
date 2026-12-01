@@ -105,7 +105,7 @@ const activeOutputGainHint = computed(() => {
         <span class="truncate">{{ t('settings.transitionTitle') }}</span>
       </div>
       <SegmentedControl v-model="transitionModel" :options="transitionOptions" />
-      <p class="text-[11px] text-[var(--text-secondary)] leading-snug">
+      <p class="text-[11px] text-[var(--text-secondary)] leading-snug truncate">
         {{ activeTransitionHint }}
       </p>
     </div>
@@ -117,7 +117,7 @@ const activeOutputGainHint = computed(() => {
         <span class="truncate">{{ t('settings.outputGainTitle') }}</span>
       </div>
       <SegmentedControl v-model="outputGainModel" :options="outputGainOptions" />
-      <p class="text-[11px] text-[var(--text-secondary)] leading-snug">
+      <p class="text-[11px] text-[var(--text-secondary)] leading-snug truncate">
         {{ activeOutputGainHint }}
       </p>
     </div>
@@ -129,7 +129,7 @@ const activeOutputGainHint = computed(() => {
         <span class="truncate">{{ t('settings.levelingPresetTitle') }}</span>
       </div>
       <SegmentedControl v-model="levelingModel" :options="levelingOptions" />
-      <p class="text-[11px] text-[var(--text-secondary)] leading-snug">
+      <p class="text-[11px] text-[var(--text-secondary)] leading-snug truncate">
         {{ activeLevelingHint }}
       </p>
     </div>

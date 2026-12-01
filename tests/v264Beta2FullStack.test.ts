@@ -234,9 +234,9 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(audioPanel).not.toContain('color-mix(');
 
     const audioSheet = readRepo('src/components/AudioEffectSheet.vue');
-    const accountSheet = readRepo('src/components/AccountVipSheet.vue');
+    const settingsPanel = readRepo('src/components/SettingsTabPanel.vue');
     expect(audioSheet).toContain('AudioEngineSettingsPanel');
-    expect(accountSheet).toContain('AudioEngineSettingsPanel');
+    expect(settingsPanel).toContain('data-settings-audio-entry');
 
     const nowPlaying = readRepo('src/components/NowPlayingSheet.vue');
     const metaIdx = nowPlaying.indexOf('class="np-meta-row"');

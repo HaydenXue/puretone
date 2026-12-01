@@ -218,7 +218,7 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
     if (!fs.existsSync(registryPath)) return;
 
     const registry = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-    expect(registry.plugins).toHaveLength(10);
+    expect(registry.plugins).toHaveLength(9);
 
     // All curated plugins must have short <= 4 Chinese-char names (zero truncation on mobile!)
     for (const p of registry.plugins) {
@@ -365,28 +365,6 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
     expect(copyLabels[1]).toContain('获得3天VIP');
     expect(teamPanel!.sections[2].blocks[0].type).toBe('collapsible');
     expect(pluginRuntime.getPluginBadge('melune-team-vip')?.text).toContain('第156期');
-
-    // 3. 助眠定时 v1.0.0: countdown badge + end_of_track pauses playback on notifyTrackChange
-    await loadReal('melune-sleep-timer');
-    await pluginRuntime.dispatchPluginAction('melune-sleep-timer', 'set_minutes', { minutes: 30 });
-    expect(pluginRuntime.getPluginBadge('melune-sleep-timer')?.text).toBe('助眠 30m');
-    await pluginRuntime.dispatchPluginAction('melune-sleep-timer', 'add_minutes', { minutes: 10 });
-    expect(pluginRuntime.getPluginBadge('melune-sleep-timer')?.text).toBe('助眠 40m');
-
-    await pluginRuntime.dispatchPluginAction('melune-sleep-timer', 'set_end_of_track');
-    expect(pluginRuntime.getPluginBadge('melune-sleep-timer')?.text).toBe('本曲播完停');
-    pluginRuntime.notifyTrackChange({
-      id: 'song-2',
-      hash: 'h2',
-      title: '夜曲',
-      artist: '周杰伦',
-      album: '十一月的萧邦',
-      duration: 226,
-      coverUrl: '',
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(pluginRuntime.getPluginBadge('melune-sleep-timer')?.text).toBe('未开启');
   });
 
   it('enforces UI anchors, zero :global(.dark) / v-html, and complete v2.5.2 trilingual i18n keys', () => {
@@ -396,6 +374,7 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
       'src/views/LibraryView.vue',
       'src/views/HomeView.vue',
       'src/components/AccountVipSheet.vue',
+      'src/components/SettingsTabPanel.vue',
       'src/components/PluginHubTab.vue',
       'src/components/PluginDetailSheet.vue',
       'src/components/PluginInstallModal.vue',

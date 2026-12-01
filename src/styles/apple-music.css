@@ -172,7 +172,6 @@ html.np-dark-backdrop body {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.65);
   transition: transform 340ms var(--spring-ease);
   pointer-events: none;
-  will-change: transform;
   z-index: 0;
 }
 
@@ -185,7 +184,7 @@ html.np-dark-backdrop body {
   z-index: 1;
   min-width: 0;
   height: 30px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
   border-radius: 10px;
   font-size: 12px;
@@ -494,8 +493,6 @@ html.np-dark-backdrop body {
   pointer-events: none;
   visibility: hidden;
   contain: layout style;
-  will-change: transform, opacity;
-  backface-visibility: hidden;
   transition:
     transform 280ms var(--spring-ease),
     opacity 200ms ease,

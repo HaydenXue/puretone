@@ -98,7 +98,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(lsVue).toContain('isolation: isolate');
     expect(lsVue).not.toContain('settings.landscapeDefaultMode = next');
 
-    const accountVue = read('src/components/AccountVipSheet.vue');
+    const accountVue = read('src/components/SettingsTabPanel.vue');
     expect(accountVue).toContain('data-landscape-default-mode-setting');
     expect(accountVue).toContain('effectiveLandscapeDefaultMode');
     expect(accountVue).toContain('landscapeDefaultModeOptions');
@@ -121,10 +121,10 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.1-beta.5');
+    expect(pkg.version).toBe('2.7.1-beta.6');
     expect(FALLBACK_APP_VERSION).toBe(pkg.version);
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 44');
+    expect(gradle).toContain('versionCode 45');
     expect(gradle).toContain(`versionName "${pkg.version}"`);
   });
 

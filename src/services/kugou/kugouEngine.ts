@@ -3,6 +3,7 @@ import { Buffer } from 'buffer';
 import CryptoJS from 'crypto-js';
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem } from '@/native/echoSystem';
+import { extractUrlsFromPayload } from '@/services/playback/trackUtils';
 import type {
   AccountProfile,
   AlbumDetail,
@@ -183,6 +184,7 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   '/artist/unfollow': () => import('@kugou/module/artist_unfollow.js'),
   '/album/detail': () => import('@kugou/module/album_detail.js'),
   '/album/songs': () => import('@kugou/module/album_songs.js'),
+  '/audio/accompany/matching': () => import('@kugou/module/audio_accompany_matching.js'),
   '/song/climax': () => import('@kugou/module/song_climax.js'),
   '/team/period/info': () => import('@kugou/module/team_period_info.js'),
   '/team/my/info': () => import('@kugou/module/team_my_info.js'),
@@ -1792,6 +1794,134 @@ export const kugouApi = {
     const params: Record<string, unknown> = { hash, quality };
     if (options?.albumAudioId) params.album_audio_id = options.albumAudioId;
     return callKugouRoute('/song/url/new', params);
+  },
+
+  async matchAccompanyTrack(song: {
+    hash?: string;
+    title?: string;
+    artist?: string;
+    mixSongId?: number;
+  }): Promise<{ hash: string; songId?: string; durationMs?: number; remark?: string } | null> {
+    const cleanHash = String(song?.hash || '').trim();
+    if (!cleanHash) return null;
+    const fileName = song.artist && song.title ? `${song.artist} - ${song.title}` : song.title || '';
+    try {
+      const res = await callKugouRoute('/audio/accompany/matching', {
+        hash: cleanHash,
+        fileName,
+        mixId: song.mixSongId || 0,
+      });
+      const data = res?.body?.data;
+      const accompHash = String(data?.hash || '').trim();
+      if (!accompHash || accompHash.length < 16) return null;
+      return {
+        hash: accompHash,
+        songId: data?.songid ? String(data.songid) : undefined,
+        durationMs: Number(data?.duration || 0) || undefined,
+        remark: String(data?.remark || '').trim() || undefined,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async resolveSongEffectUrl(
+    song: {
+      hash?: string;
+      title?: string;
+      artist?: string;
+      albumId?: string;
+      mixSongId?: number;
+    },
+    effectId: 'accompany' | 'vocal' | 'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj',
+  ): Promise<{
+    url: string;
+    kind: 'official_accompany' | 'magic_mkv' | 'magic_stream';
+    audioTrackIndex: number;
+    label: string;
+  } | null> {
+    const cleanHash = String(song?.hash || '').trim();
+    if (!cleanHash) return null;
+
+    const urlOpts = {
+      albumId: song.albumId && song.albumId !== '0' ? song.albumId : undefined,
+      albumAudioId: song.mixSongId || undefined,
+    };
+
+    if (effectId === 'accompany') {
+      const matched = await this.matchAccompanyTrack(song);
+      if (matched?.hash) {
+        for (const q of ['320', '128'] as const) {
+          try {
+            const urlRes = await this.getSongUrl(matched.hash, q);
+            const url = extractUrlsFromPayload(urlRes?.body)[0];
+            if (url) {
+              return {
+                url,
+                kind: 'official_accompany',
+                audioTrackIndex: -1,
+                label: '官方伴奏',
+              };
+            }
+          } catch {
+            // try next quality
+          }
+        }
+      }
+      // Secondary cloud fallback: KuGou magic_acappella dual-track MKV (track 0 = vocals, track 1 = accompaniment)
+      try {
+        const mkvRes = await this.getSongUrl(cleanHash, 'acappella', urlOpts);
+        const url = extractUrlsFromPayload(mkvRes?.body)[0];
+        if (url) {
+          return {
+            url,
+            kind: 'magic_mkv',
+            audioTrackIndex: 1,
+            label: '魔法伴奏',
+          };
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+
+    if (effectId === 'vocal') {
+      try {
+        const mkvRes = await this.getSongUrl(cleanHash, 'acappella', urlOpts);
+        const url = extractUrlsFromPayload(mkvRes?.body)[0];
+        if (!url) return null;
+        return {
+          url,
+          kind: 'magic_mkv',
+          audioTrackIndex: 0,
+          label: '人声',
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    const MAGIC_LABELS: Record<'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj', string> = {
+      piano: '钢琴',
+      subwoofer: '骨笛',
+      ancient: '尤克里里',
+      surnay: '唢呐',
+      dj: 'DJ',
+    };
+    try {
+      const fxRes = await this.getSongUrl(cleanHash, effectId, urlOpts);
+      const url = extractUrlsFromPayload(fxRes?.body)[0];
+      if (!url) return null;
+      return {
+        url,
+        kind: 'magic_stream',
+        audioTrackIndex: -1,
+        label: MAGIC_LABELS[effectId] || effectId,
+      };
+    } catch {
+      return null;
+    }
   },
 
   async searchLyric(keyword: string, hash: string, durationMs?: number) {
