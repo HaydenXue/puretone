@@ -742,6 +742,37 @@ export const usePlayerStore = defineStore('player', () => {
     },
   );
 
+  function pushDesktopLyricsTimeline() {
+    if (!settingsStore.desktopLyricsEnabled) return;
+    const song = currentSong.value;
+    const offsetKey = song ? (song.hash ? song.hash.toLowerCase() : song.id) : '';
+    const offsetMs = offsetKey ? settingsStore.getLyricOffset(offsetKey) : 0;
+    const timeline = lyrics.value.lines.map((l) => ({
+      startMs: Math.round(l.startMs),
+      text: l.text,
+      translation: l.translation || '',
+    }));
+    void echoPlayer.setDesktopLyricsTimeline?.(timeline, offsetMs, settingsStore.showTranslation);
+  }
+
+  watch(
+    [
+      () => lyrics.value,
+      () => currentSong.value?.id || '',
+      () => settingsStore.desktopLyricsEnabled,
+      () => settingsStore.showTranslation,
+      () => {
+        const s = currentSong.value;
+        const k = s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
+        return k ? settingsStore.getLyricOffset(k) : 0;
+      },
+    ],
+    () => {
+      pushDesktopLyricsTimeline();
+      syncLiveLyricLine(currentTimeMs.value);
+    },
+  );
+
   async function refreshCoverPalette(coverUrl: string) {
     const p = await extractPaletteFromCoverUrl(coverUrl);
     palette.value = p;

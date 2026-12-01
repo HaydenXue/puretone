@@ -150,12 +150,13 @@ export function computeVisibleWatchHoneycombCells(
   const domeBase = 0.42;
   const domeBoost = 0.72; // peak scale at exact center = 1.14
 
-  // Because inverse dome projection compresses outer coords toward center visually,
-  // sample a slightly wider world lattice range so icons still populate screen margins cleanly.
-  const worldPad = step * 3.8;
+  // Tightened world lattice padding still populates corner edges while trimming off-screen erf() work
+  const worldPad = step * 2.4;
   const rowStart = Math.floor((-worldPad - panY) / hexPitchY) - 1;
   const rowEnd = Math.ceil((viewportH + worldPad - panY) / hexPitchY) + 1;
   const result: PortraitWallVisibleCell[] = [];
+  let maxScale = -1;
+  let maxScaleIdx = -1;
 
   for (let row = rowStart; row <= rowEnd; row += 1) {
     const staggerX = Math.abs(row % 2) === 1 ? hexPitchX * 0.5 : 0;
@@ -190,6 +191,10 @@ export function computeVisibleWatchHoneycombCells(
       // Co-prime 2D lattice mixing avoids adjacent duet duplicates when count is small
       const linearIdx = row * spec.virtualCols + col * 3 + Math.floor(row / 2) * 5;
       const itemIndex = ((linearIdx % count) + count) % count;
+      if (s > maxScale) {
+        maxScale = s;
+        maxScaleIdx = result.length;
+      }
       result.push({
         col,
         row,
@@ -204,7 +209,12 @@ export function computeVisibleWatchHoneycombCells(
     }
   }
 
-  result.sort((a, b) => (a.scale ?? 1) - (b.scale ?? 1));
+  // O(N) peak-element placement avoids per-frame O(N log N) sort (erf projection has zero overlap)
+  if (maxScaleIdx >= 0 && maxScaleIdx < result.length - 1) {
+    const peak = result[maxScaleIdx];
+    result[maxScaleIdx] = result[result.length - 1];
+    result[result.length - 1] = peak;
+  }
   return result;
 }
 

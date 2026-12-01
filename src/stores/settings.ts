@@ -15,6 +15,7 @@ export type { TransitionModeId };
 export type UpdateMirrorMode = 'auto' | 'direct';
 export type UpdateChannel = 'stable' | 'beta';
 export type DesktopLyricsColorPreset = 'dynamic' | 'white' | 'gold' | 'cyan';
+export type DesktopLyricsStyle = 'glass' | 'clean';
 export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 
@@ -43,6 +44,8 @@ export interface PersistedSettings {
   desktopLyricsDualLine: boolean;
   desktopLyricsFontSize: LyricFontSize;
   desktopLyricsColor: DesktopLyricsColorPreset;
+  desktopLyricsStyle: DesktopLyricsStyle;
+  desktopLyricsShowInApp: boolean;
   landscapeDefaultMode: LandscapeStageMode;
   hapticsEnabled: boolean;
   autoCheckUpdate: boolean;
@@ -79,6 +82,8 @@ const DEFAULTS: PersistedSettings = {
   desktopLyricsDualLine: true,
   desktopLyricsFontSize: 'standard',
   desktopLyricsColor: 'dynamic',
+  desktopLyricsStyle: 'glass',
+  desktopLyricsShowInApp: false,
   landscapeDefaultMode: 'studio',
   hapticsEnabled: true,
   autoCheckUpdate: true,
@@ -138,6 +143,10 @@ function sanitizeDesktopLyricsColor(raw: unknown): DesktopLyricsColorPreset {
   return DEFAULTS.desktopLyricsColor;
 }
 
+function sanitizeDesktopLyricsStyle(raw: unknown): DesktopLyricsStyle {
+  return raw === 'clean' ? 'clean' : 'glass';
+}
+
 function sanitizeLyricFontSize(raw: unknown): LyricFontSize {
   if (raw === 'large' || raw === 'xlarge' || raw === 'standard') return raw;
   return DEFAULTS.lyricFontSize;
@@ -184,6 +193,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
   const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
   const desktopLyricsColor = ref<DesktopLyricsColorPreset>(DEFAULTS.desktopLyricsColor);
+  const desktopLyricsStyle = ref<DesktopLyricsStyle>(DEFAULTS.desktopLyricsStyle);
+  const desktopLyricsShowInApp = ref<boolean>(DEFAULTS.desktopLyricsShowInApp);
   const landscapeDefaultMode = ref<LandscapeStageMode>(DEFAULTS.landscapeDefaultMode);
   const hapticsEnabled = ref<boolean>(DEFAULTS.hapticsEnabled);
   const autoCheckUpdate = ref<boolean>(DEFAULTS.autoCheckUpdate);
@@ -348,6 +359,8 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
     desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
     desktopLyricsColor.value = sanitizeDesktopLyricsColor(saved.desktopLyricsColor);
+    desktopLyricsStyle.value = sanitizeDesktopLyricsStyle(saved.desktopLyricsStyle);
+    desktopLyricsShowInApp.value = saved.desktopLyricsShowInApp ?? DEFAULTS.desktopLyricsShowInApp;
     landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     hapticsEnabled.value = typeof saved.hapticsEnabled === 'boolean' ? saved.hapticsEnabled : DEFAULTS.hapticsEnabled;
     autoCheckUpdate.value = saved.autoCheckUpdate ?? DEFAULTS.autoCheckUpdate;
@@ -368,6 +381,8 @@ export const useSettingsStore = defineStore('settings', () => {
       dualLine: desktopLyricsDualLine.value,
       fontSize: desktopLyricsFontSize.value,
       colorPreset: desktopLyricsColor.value,
+      style: desktopLyricsStyle.value,
+      showInForeground: desktopLyricsShowInApp.value,
     });
   }
 
@@ -402,6 +417,8 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLyricsDualLine,
       desktopLyricsFontSize,
       desktopLyricsColor,
+      desktopLyricsStyle,
+      desktopLyricsShowInApp,
       landscapeDefaultMode,
       hapticsEnabled,
       autoCheckUpdate,
@@ -416,14 +433,27 @@ export const useSettingsStore = defineStore('settings', () => {
     { deep: true },
   );
 
-  watch([desktopLyricsDualLine, desktopLyricsFontSize, desktopLyricsColor], () => {
-    if (!hydrated) return;
-    void echoSystem.setDesktopLyricsConfig?.({
-      dualLine: desktopLyricsDualLine.value,
-      fontSize: desktopLyricsFontSize.value,
-      colorPreset: desktopLyricsColor.value,
-    });
-  });
+  watch(
+    [
+      desktopLyricsEnabled,
+      desktopLyricsDualLine,
+      desktopLyricsFontSize,
+      desktopLyricsColor,
+      desktopLyricsStyle,
+      desktopLyricsShowInApp,
+    ],
+    () => {
+      if (!hydrated) return;
+      void echoSystem.setDesktopLyricsConfig?.({
+        enabled: desktopLyricsEnabled.value,
+        dualLine: desktopLyricsDualLine.value,
+        fontSize: desktopLyricsFontSize.value,
+        colorPreset: desktopLyricsColor.value,
+        style: desktopLyricsStyle.value,
+        showInForeground: desktopLyricsShowInApp.value,
+      });
+    },
+  );
 
   function exportSnapshot(): PersistedSettings {
     return {
@@ -451,6 +481,8 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLyricsDualLine: desktopLyricsDualLine.value,
       desktopLyricsFontSize: desktopLyricsFontSize.value,
       desktopLyricsColor: desktopLyricsColor.value,
+      desktopLyricsStyle: desktopLyricsStyle.value,
+      desktopLyricsShowInApp: desktopLyricsShowInApp.value,
       landscapeDefaultMode: landscapeDefaultMode.value,
       hapticsEnabled: hapticsEnabled.value,
       autoCheckUpdate: autoCheckUpdate.value,
@@ -498,6 +530,12 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.desktopLyricsColor !== undefined) {
       desktopLyricsColor.value = sanitizeDesktopLyricsColor(saved.desktopLyricsColor);
     }
+    if (saved.desktopLyricsStyle !== undefined) {
+      desktopLyricsStyle.value = sanitizeDesktopLyricsStyle(saved.desktopLyricsStyle);
+    }
+    if (typeof saved.desktopLyricsShowInApp === 'boolean') {
+      desktopLyricsShowInApp.value = saved.desktopLyricsShowInApp;
+    }
     if (saved.landscapeDefaultMode !== undefined) {
       landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     }
@@ -521,6 +559,8 @@ export const useSettingsStore = defineStore('settings', () => {
       dualLine: desktopLyricsDualLine.value,
       fontSize: desktopLyricsFontSize.value,
       colorPreset: desktopLyricsColor.value,
+      style: desktopLyricsStyle.value,
+      showInForeground: desktopLyricsShowInApp.value,
     });
     await echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
@@ -552,6 +592,8 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopLyricsDualLine,
     desktopLyricsFontSize,
     desktopLyricsColor,
+    desktopLyricsStyle,
+    desktopLyricsShowInApp,
     landscapeDefaultMode,
     hapticsEnabled,
     autoCheckUpdate,

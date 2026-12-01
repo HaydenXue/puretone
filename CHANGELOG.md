@@ -1,5 +1,22 @@
 # MELUNE 更新日志
 
+## v2.7.0-beta.4
+
+### 新特性
+- **原生桌面悬浮歌词根因修复与 Liquid Glass 美化**：
+  - 彻底修复 Android 11–17 悬浮窗 `WindowContext` + `ContextThemeWrapper` 挂载、开启时因缺权限误写 `enabled=false`、`settings.ts` 漏监听开关变更、以及退居后台 WebView 定时器冻结导致不滚词的四大根因
+  - 新增 `EchoPlaybackService` 原生歌词时间轴引擎（`setDesktopLyricsTimeline`），后台与息屏场景 160ms 原生二分同步滚动；支持 **液态玻璃 / 极简悬浮** 双主题与「应用内也显示桌面歌词」开关
+- **「歌曲下载」官方扩展（`melune-song-download@1.0.0`）**：
+  - 原生 Kotlin 64KB 流式写入 + 自研 zero-bloat `AudioTagWriter`（无损内嵌 MP3 ID3v2.3 / FLAC Vorbis 标题、歌手、专辑、封面与歌词，并生成 `.lrc` 伴随文件）
+  - 主 App 仅在插件启用后按需暴露单曲菜单「下载歌曲」、歌单详情/多选「下载所选」与曲库下载管理入口，核心零膨胀
+- **偏好设置、更新与作者页重塑**：Settings 拆分为呼吸感 iOS 26 分组卡片（含 Tinted Squircle 图标）；「软件更新」内置「查看当前版本更新日志」面板；「关于弥音」新增独立作者卡片（`melune.eu.cc` / GitHub / `melune-plugins`）与一键「复制环境诊断信息」
+
+### 体验优化
+- **3D 封面墙（Cover Flow）零闪烁 2 层 GPU 卡栈**：重塑为 `.cf-slot`（纯 2D 平移/缩放 + 缓存层级）与 `.cf-tilt` 透视旋转双层架构，去除运行时渐变重建，解决快速滑动与切歌闪烁
+- **横屏沉浸台歌词居中**：`LandscapeStudioStage` 开启 `centered` 模式，歌词贴合居中焦点阅读区
+- **高帧率竖版封面视界**：时间预算分片精灵烘焙（`2.2ms`/帧最多 2 张）、歌单文字直接烘焙进精灵、拖动期间动态 `1.5x` 渲染并在静止 `120ms` 后重绘 `2.0x` 高清纹理、Direct-DOM 焦点胶囊与 `O(N)` 蜂窝主峰定位
+- **合规声明与三语文档同步**：免责声明升级至 8 条完整条款（新增严禁倒卖与 `melune-ext/v1` 插件生态独立免责），`README` 简/繁/英三语文档同步移除已下线全屏锁屏描述并更新至 9 款官方扩展
+
 ## v2.7.0-beta.3
 
 ### 新特性

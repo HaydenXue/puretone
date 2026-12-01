@@ -137,6 +137,11 @@ export interface EchoPlayerPluginInterface {
   setPlayModeState(options: { mode: string }): Promise<void>;
   setLiveLyric(options: { line: string }): Promise<void>;
   setDesktopLyricsLines(options: { current: string; next: string; translation?: string }): Promise<void>;
+  setDesktopLyricsTimeline(options: {
+    lines: Array<{ startMs: number; text: string; translation?: string }>;
+    offsetMs?: number;
+    showTranslation?: boolean;
+  }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
   setTransitionConfig(options: TransitionConfigPayload): Promise<void>;
   setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
@@ -422,6 +427,15 @@ export const echoPlayer = {
   async setDesktopLyricsLines(current: string, next: string, translation = '') {
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setDesktopLyricsLines({ current, next, translation }).catch(() => {});
+    }
+  },
+  async setDesktopLyricsTimeline(
+    lines: Array<{ startMs: number; text: string; translation?: string }>,
+    offsetMs = 0,
+    showTranslation = true,
+  ) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setDesktopLyricsTimeline({ lines, offsetMs, showTranslation }).catch(() => {});
     }
   },
   async setEqPreset(preset: EqPresetId) {

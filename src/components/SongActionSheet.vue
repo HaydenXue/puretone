@@ -18,9 +18,11 @@ import iconDisc from '@iconify/icons-tabler/disc';
 import iconMessageCircle from '@iconify/icons-tabler/message-circle';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
 import iconTrash from '@iconify/icons-tabler/trash';
+import iconDownload from '@iconify/icons-tabler/download';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
@@ -30,6 +32,7 @@ import { echoSystem } from '@/native/echoSystem';
 const router = useRouter();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
+const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -125,6 +128,14 @@ function openUnblock() {
   const s = song.value;
   close();
   ui.unblockModalSong = s;
+}
+
+async function downloadCurrentSong() {
+  if (!song.value || !plugins.hasMediaDownloader) return;
+  const s = song.value;
+  echoSystem.haptic('light');
+  close();
+  await plugins.enqueueMediaDownload([s]);
 }
 
 function openComments() {
@@ -241,6 +252,19 @@ async function copyTitle() {
                   <Icon :icon="iconSparkles" class="w-5 h-5" />
                 </span>
                 <span class="quick-tile-label">{{ t('song.unblock') }}</span>
+              </button>
+
+              <button
+                v-if="plugins.hasMediaDownloader"
+                type="button"
+                class="quick-tile am-tap"
+                data-song-action-download
+                @click="downloadCurrentSong"
+              >
+                <span class="quick-tile-icon bg-[#0ea5e9]/14 text-[#0284c7]">
+                  <Icon :icon="iconDownload" class="w-5 h-5" />
+                </span>
+                <span class="quick-tile-label">{{ t('song.download') }}</span>
               </button>
             </div>
 

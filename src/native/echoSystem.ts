@@ -36,12 +36,16 @@ export interface SnapshotCacheStats {
   playlistCount: number;
 }
 
+export type DesktopLyricsStyle = 'glass' | 'clean';
+
 export interface DesktopLyricsConfigPayload {
   enabled?: boolean;
   locked?: boolean;
   dualLine?: boolean;
   fontSize?: 'standard' | 'large' | 'xlarge';
   colorPreset?: 'dynamic' | 'white' | 'gold' | 'cyan';
+  style?: DesktopLyricsStyle;
+  showInForeground?: boolean;
 }
 
 export interface DesktopLyricsConfigResult {
@@ -50,6 +54,8 @@ export interface DesktopLyricsConfigResult {
   dualLine: boolean;
   fontSize: 'standard' | 'large' | 'xlarge';
   colorPreset: 'dynamic' | 'white' | 'gold' | 'cyan';
+  style?: DesktopLyricsStyle;
+  showInForeground?: boolean;
   posY?: number;
   hasPermission?: boolean;
   needsOverlayPermission?: boolean;
@@ -96,6 +102,42 @@ export interface PickedLocalFolderResult {
   label?: string;
 }
 
+export interface DownloadAudioFileOptions {
+  taskId: string;
+  url: string;
+  headers?: Record<string, string>;
+  baseFileName: string;
+  ext: string;
+  subfolder?: string;
+  safTreeUri?: string;
+  skipExisting?: boolean;
+  embedTags?: boolean;
+  title?: string;
+  artist?: string;
+  album?: string;
+  coverUrl?: string;
+  lyricsText?: string;
+  writeLrc?: boolean;
+  lrcContent?: string;
+}
+
+export interface DownloadAudioFileResult {
+  skipped: boolean;
+  savedPath: string;
+  contentUri: string;
+  bytesWritten: number;
+  tagged: boolean;
+  lrcWritten: boolean;
+}
+
+export interface AudioDownloadProgressEvent {
+  taskId: string;
+  receivedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+  stage: 'downloading' | 'tagging';
+}
+
 export interface LocalAudioScanResult {
   granted: boolean;
   tracks: LocalAudioTrackInfo[];
@@ -136,6 +178,8 @@ export interface EchoSystemPluginInterface {
   requestLocalAudioPermission(): Promise<{ granted: boolean }>;
   pickLocalAudioFolder(): Promise<PickedLocalFolderResult>;
   scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult>;
+  downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult>;
+  cancelAudioDownload(options: { taskId: string }): Promise<{ cancelled: boolean }>;
   isIgnoringBatteryOptimizations(): Promise<{ ignored: boolean }>;
   openBatteryOptimizationSettings(): Promise<{ opened: boolean }>;
   openAppNotificationSettings(): Promise<{ opened: boolean }>;
@@ -174,6 +218,10 @@ export interface EchoSystemPluginInterface {
   addListener(
     eventName: 'updateDownloadProgress',
     listener: (ev: UpdateDownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioDownloadProgress',
+    listener: (ev: AudioDownloadProgressEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -341,6 +389,8 @@ export const echoSystem = {
       dualLine: true,
       fontSize: 'standard',
       colorPreset: 'dynamic',
+      style: 'glass',
+      showInForeground: false,
       hasPermission: true,
     };
   },
@@ -353,6 +403,8 @@ export const echoSystem = {
         dualLine: options.dualLine ?? true,
         fontSize: options.fontSize ?? 'standard',
         colorPreset: options.colorPreset ?? 'dynamic',
+        style: options.style ?? 'glass',
+        showInForeground: Boolean(options.showInForeground),
         needsOverlayPermission: false,
       }));
     }
@@ -362,6 +414,8 @@ export const echoSystem = {
       dualLine: options.dualLine ?? true,
       fontSize: options.fontSize ?? 'standard',
       colorPreset: options.colorPreset ?? 'dynamic',
+      style: options.style ?? 'glass',
+      showInForeground: Boolean(options.showInForeground),
       needsOverlayPermission: false,
     };
   },
@@ -482,6 +536,20 @@ export const echoSystem = {
       };
     }
     return { granted: false, tracks: [], total: 0, folders: [] };
+  },
+
+  async downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.downloadAudioFile(options);
+    }
+    throw new Error('当前非 Android 客户端环境，仅支持真机下载音频到本机');
+  },
+
+  async cancelAudioDownload(taskId: string): Promise<{ cancelled: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.cancelAudioDownload({ taskId }).catch(() => ({ cancelled: false }));
+    }
+    return { cancelled: true };
   },
 
   async isIgnoringBatteryOptimizations(): Promise<boolean> {
@@ -687,6 +755,16 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('deepLink', (ev) => {
         if (ev?.url) cb(ev.url);
+      });
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onAudioDownloadProgress(cb: (ev: AudioDownloadProgressEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('audioDownloadProgress', (ev) => {
+        if (ev?.taskId) cb(ev as AudioDownloadProgressEvent);
       });
       return () => void h.remove();
     }

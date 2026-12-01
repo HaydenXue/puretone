@@ -4,12 +4,15 @@ import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
 import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.TrackAcousticProbe
 import com.xhd2005.puretone.player.TrackAcousticProfile
 import com.xhd2005.puretone.player.TrackLoudnessStore
 import com.xhd2005.puretone.player.TrackMetadataPayload
+import com.xhd2005.puretone.plugins.AudioTagMetadata
+import com.xhd2005.puretone.plugins.AudioTagWriter
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
@@ -713,6 +716,132 @@ class PureTonePluginUnitTest {
         assertEquals(
             EchoSystemPlugin.buildLocalAudioDedupeKey("Music/HiRes/", "Song.FLAC", 123456L),
             EchoSystemPlugin.buildLocalAudioDedupeKey("Music\\HiRes", "song.flac", 123456L),
+        )
+
+        // 10. Streaming MP3 ID3v2.3 & FLAC Vorbis/Picture tag writer
+        assertEquals("image/png", AudioTagWriter.detectImageMime(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)))
+        assertEquals("image/jpeg", AudioTagWriter.detectImageMime(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        assertEquals("Jay Chou _ QiLiXiang__", AudioTagWriter.sanitizeFileName("  Jay Chou / QiLiXiang?*  "))
+
+        val tmpDir = java.nio.file.Files.createTempDirectory("audiotag_test").toFile()
+        try {
+            val mp3In = java.io.File(tmpDir, "in.mp3")
+            val mp3Payload = "FAKE_MP3_FRAMES_0123456789".toByteArray()
+            // Prepend dummy 10-byte ID3v2.3 header with 4-byte body ("TEST") so stripping is also exercised
+            mp3In.writeBytes(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 4) + "TEST".toByteArray() + mp3Payload)
+            val mp3Out = java.io.ByteArrayOutputStream()
+            val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            val taggedMp3 = AudioTagWriter.writeMp3WithId3v23(
+                mp3In,
+                mp3Out,
+                AudioTagMetadata(title = "七里香", artist = "周杰伦", album = "七里香", lyrics = "[00:01.00]窗外的麻雀"),
+                coverBytes = fakePng,
+            )
+            assertTrue(taggedMp3)
+            val outBytes = mp3Out.toByteArray()
+            assertEquals('I'.code.toByte(), outBytes[0])
+            assertEquals('D'.code.toByte(), outBytes[1])
+            assertEquals('3'.code.toByte(), outBytes[2])
+            assertEquals(3.toByte(), outBytes[3])
+            val outStr = String(outBytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+            assertTrue(outStr.contains("TIT2"))
+            assertTrue(outStr.contains("USLT"))
+            assertTrue(outStr.contains("APIC"))
+            assertTrue(outStr.contains("FAKE_MP3_FRAMES_0123456789"))
+            assertFalse(outStr.contains("TESTFAKE_MP3"))
+
+            val flacIn = java.io.File(tmpDir, "in.flac")
+            // Minimal valid FLAC: "fLaC" + STREAMINFO (type 0, last=0x80, length=4, body=4 bytes) + audio payload
+            val streamInfo = byteArrayOf(0x80.toByte(), 0, 0, 4, 1, 2, 3, 4)
+            val flacAudio = "FLAC_AUDIO_STREAM_DATA".toByteArray()
+            flacIn.writeBytes("fLaC".toByteArray() + streamInfo + flacAudio)
+            val flacOut = java.io.ByteArrayOutputStream()
+            val taggedFlac = AudioTagWriter.writeFlacWithMetadata(
+                flacIn,
+                flacOut,
+                AudioTagMetadata(title = "晴天", artist = "周杰伦", album = "叶惠美", lyrics = "[00:05.00]故事的小黄花"),
+                coverBytes = fakePng,
+            )
+            assertTrue(taggedFlac)
+            val flacBytes = flacOut.toByteArray()
+            assertEquals("fLaC", String(flacBytes.copyOfRange(0, 4), java.nio.charset.StandardCharsets.US_ASCII))
+            val flacText = String(flacBytes, java.nio.charset.StandardCharsets.UTF_8)
+            assertTrue(flacText.contains("TITLE=晴天"))
+            assertTrue(flacText.contains("LYRICS=[00:05.00]故事的小黄花"))
+            assertTrue(flacText.contains("image/png"))
+            assertTrue(String(flacBytes, java.nio.charset.StandardCharsets.ISO_8859_1).endsWith("FLAC_AUDIO_STREAM_DATA"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun desktopLyricsHelpers_styleVisibilityAndNativeTimelineResolution() {
+        assertEquals("glass", DesktopLyricsOverlayManager.sanitizeStyle(null))
+        assertEquals("glass", DesktopLyricsOverlayManager.sanitizeStyle("liquid"))
+        assertEquals("clean", DesktopLyricsOverlayManager.sanitizeStyle(" CLEAN "))
+
+        assertFalse(
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(
+                enabled = true,
+                hasOverlayPermission = true,
+                inForeground = true,
+                isPlaying = true,
+                inPreviewWindow = false,
+                showInForeground = false,
+            ),
+        )
+        assertTrue(
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(
+                enabled = true,
+                hasOverlayPermission = true,
+                inForeground = true,
+                isPlaying = true,
+                inPreviewWindow = false,
+                showInForeground = true,
+            ),
+        )
+        assertTrue(
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(
+                enabled = true,
+                hasOverlayPermission = true,
+                inForeground = true,
+                isPlaying = false,
+                inPreviewWindow = true,
+                showInForeground = false,
+            ),
+        )
+        assertFalse(
+            DesktopLyricsOverlayManager.shouldOverlayBeVisible(
+                enabled = true,
+                hasOverlayPermission = false,
+                inForeground = false,
+                isPlaying = true,
+                inPreviewWindow = true,
+                showInForeground = true,
+            ),
+        )
+
+        val timeline = listOf(
+            NativeLyricLine(startMs = 2000L, text = "第一句", translation = "Line 1"),
+            NativeLyricLine(startMs = 6000L, text = "第二句", translation = "Line 2"),
+            NativeLyricLine(startMs = 10000L, text = "第三句", translation = ""),
+        )
+        assertEquals(
+            Triple("", "", ""),
+            EchoPlaybackService.resolveDesktopLyricsFromTimeline(emptyList(), 3000L, 0L, true),
+        )
+        assertEquals(
+            Triple("第一句", "第二句", "Line 1"),
+            EchoPlaybackService.resolveDesktopLyricsFromTimeline(timeline, 0L, 0L, true),
+        )
+        assertEquals(
+            Triple("第二句", "第三句", "Line 2"),
+            EchoPlaybackService.resolveDesktopLyricsFromTimeline(timeline, 5900L, 0L, true),
+        )
+        assertEquals(
+            Triple("第三句", "", ""),
+            EchoPlaybackService.resolveDesktopLyricsFromTimeline(timeline, 9500L, 500L, false),
         )
     }
 }

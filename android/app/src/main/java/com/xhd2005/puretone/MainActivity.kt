@@ -53,7 +53,7 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         requestHighRefreshRate()
-        DesktopLyricsOverlayManager.setAppInForeground(applicationContext, true)
+        DesktopLyricsOverlayManager.onAppResume(applicationContext)
     }
 
     /**

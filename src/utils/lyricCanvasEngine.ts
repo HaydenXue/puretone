@@ -81,8 +81,8 @@ export function resolveCanvasLyricMetrics(options: {
   const mainLineHeight = Math.round(mainFontSize * 1.32);
   const transLineHeight = Math.round(transFontSize * 1.42);
   const lineGap = options.compact ? 20 : 28;
-  const padX = options.compact ? 18 : options.centered ? 32 : 26;
-  const anchorRatio = options.centered ? 0.42 : options.compact ? 0.38 : 0.32;
+  const padX = options.compact ? (options.centered ? 20 : 18) : options.centered ? 32 : 26;
+  const anchorRatio = options.compact && options.centered ? 0.44 : options.centered ? 0.42 : options.compact ? 0.38 : 0.32;
 
   return {
     mainFontSize,

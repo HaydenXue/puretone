@@ -58,11 +58,17 @@ import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.net.URI
+import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -192,6 +198,9 @@ class EchoSystemPlugin : Plugin() {
     private var pendingOrientationResolver: (() -> Unit)? = null
     private val updateExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val downloadExecutor = Executors.newFixedThreadPool(4)
+    private val activeDownloadCalls = ConcurrentHashMap<String, okhttp3.Call>()
+    private val cancelledDownloadIds = ConcurrentHashMap.newKeySet<String>()
     private val updateDownloadInProgress = AtomicBoolean(false)
     private val updateHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -596,6 +605,8 @@ class EchoSystemPlugin : Plugin() {
                 .put("dualLine", cfg.dualLine)
                 .put("fontSize", cfg.fontSize)
                 .put("colorPreset", cfg.colorPreset)
+                .put("style", cfg.style)
+                .put("showInForeground", cfg.showInForeground)
                 .put("posY", cfg.posY)
                 .put("hasPermission", DesktopLyricsOverlayManager.hasOverlayPermission(context.applicationContext)),
         )
@@ -608,6 +619,8 @@ class EchoSystemPlugin : Plugin() {
         val dualLine = if (call.data.has("dualLine")) call.getBoolean("dualLine") else null
         val fontSize = if (call.data.has("fontSize")) call.getString("fontSize") else null
         val colorPreset = if (call.data.has("colorPreset")) call.getString("colorPreset") else null
+        val style = if (call.data.has("style")) call.getString("style") else null
+        val showInForeground = if (call.data.has("showInForeground")) call.getBoolean("showInForeground") else null
 
         val (cfg, needsPermission) = DesktopLyricsOverlayManager.updateConfig(
             context = context.applicationContext,
@@ -616,6 +629,8 @@ class EchoSystemPlugin : Plugin() {
             dualLine = dualLine,
             fontSize = fontSize,
             colorPreset = colorPreset,
+            style = style,
+            showInForeground = showInForeground,
         )
         call.resolve(
             JSObject()
@@ -624,6 +639,8 @@ class EchoSystemPlugin : Plugin() {
                 .put("dualLine", cfg.dualLine)
                 .put("fontSize", cfg.fontSize)
                 .put("colorPreset", cfg.colorPreset)
+                .put("style", cfg.style)
+                .put("showInForeground", cfg.showInForeground)
                 .put("posY", cfg.posY)
                 .put("needsOverlayPermission", needsPermission),
         )
@@ -811,6 +828,7 @@ class EchoSystemPlugin : Plugin() {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                         Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
                 )
@@ -831,12 +849,19 @@ class EchoSystemPlugin : Plugin() {
         }
         try {
             val flags = result.data?.flags ?: 0
-            val readFlags = flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+            val rwFlags = flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
-                if (readFlags != 0) readFlags else Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                if (rwFlags != 0) rwFlags else Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         } catch (_: Exception) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: Exception) {
+            }
         }
 
         val docId = try {
@@ -1833,7 +1858,503 @@ class EchoSystemPlugin : Plugin() {
         }
     }
 
+    @PluginMethod
+    fun cancelAudioDownload(call: PluginCall) {
+        val taskId = call.getString("taskId")?.trim().orEmpty()
+        if (taskId.isNotEmpty()) {
+            cancelledDownloadIds.add(taskId)
+            activeDownloadCalls.remove(taskId)?.cancel()
+        }
+        call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun downloadAudioFile(call: PluginCall) {
+        val taskId = call.getString("taskId")?.trim().orEmpty().ifEmpty { "dl_${System.currentTimeMillis()}" }
+        val url = call.getString("url")?.trim().orEmpty()
+        if (url.isEmpty()) {
+            call.reject("Missing audio download url")
+            return
+        }
+        val headersObj = call.getObject("headers")
+        val rawBaseName = call.getString("baseFileName")?.trim().orEmpty()
+        val ext = call.getString("ext")?.trim()?.lowercase().orEmpty().replace(".", "")
+            .takeIf { it in setOf("mp3", "flac", "ogg", "m4a", "wav", "aac") } ?: "mp3"
+        val baseFileName = AudioTagWriter.sanitizeFileName(rawBaseName, "MELUNE_${System.currentTimeMillis()}")
+        val fullFileName = "$baseFileName.$ext"
+        val rawSubfolder = call.getString("subfolder")?.trim().orEmpty()
+            .replace('\\', '/')
+            .split('/')
+            .map { AudioTagWriter.sanitizeFileName(it, "") }
+            .filter { it.isNotEmpty() }
+            .joinToString("/")
+        val safTreeUriStr = call.getString("safTreeUri")?.trim().orEmpty()
+        val skipExisting = call.getBoolean("skipExisting") ?: true
+        val embedTags = call.getBoolean("embedTags") ?: true
+        val title = call.getString("title")?.trim().orEmpty()
+        val artist = call.getString("artist")?.trim().orEmpty()
+        val album = call.getString("album")?.trim().orEmpty()
+        val coverUrl = call.getString("coverUrl")?.trim().orEmpty()
+        val lyricsText = call.getString("lyricsText")?.trim().orEmpty()
+        val writeLrc = call.getBoolean("writeLrc") ?: true
+        val lrcContent = call.getString("lrcContent")?.trim().orEmpty()
+
+        cancelledDownloadIds.remove(taskId)
+
+        downloadExecutor.execute {
+            val cacheDir = File(context.cacheDir, "melune-downloads").apply { mkdirs() }
+            val tempFile = File(cacheDir, "${AudioTagWriter.sanitizeFileName(taskId)}.part")
+            try {
+                // 1. Check skipExisting
+                if (skipExisting) {
+                    val existing = findExistingAudioTarget(safTreeUriStr, rawSubfolder, fullFileName)
+                    if (existing != null) {
+                        call.resolve(
+                            JSObject()
+                                .put("skipped", true)
+                                .put("savedPath", existing.first)
+                                .put("contentUri", existing.second)
+                                .put("bytesWritten", 0)
+                                .put("tagged", false)
+                                .put("lrcWritten", false),
+                        )
+                        return@execute
+                    }
+                }
+
+                // 2. Stream HTTP GET to temp .part file with 250ms throttled progress events
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DOWNLOAD_UA)
+                headersObj?.keys()?.forEach { key ->
+                    val v = headersObj.getString(key)
+                    if (!v.isNullOrBlank()) reqBuilder.header(key, v)
+                }
+
+                val httpCall = updateHttpClient.newCall(reqBuilder.build())
+                activeDownloadCalls[taskId] = httpCall
+
+                var receivedBytes = 0L
+                var totalBytes = -1L
+                httpCall.execute().use { res ->
+                    if (!res.isSuccessful) {
+                        throw IllegalStateException("HTTP ${res.code} 下载失败")
+                    }
+                    val body = res.body ?: throw IllegalStateException("音频响应体为空")
+                    totalBytes = body.contentLength()
+                    val buf = ByteArray(32 * 1024)
+                    var lastEmitMs = 0L
+                    var speedWindowStart = System.currentTimeMillis()
+                    var speedWindowBytes = 0L
+
+                    body.byteStream().use { input ->
+                        BufferedOutputStream(FileOutputStream(tempFile), 64 * 1024).use { output ->
+                            while (true) {
+                                if (cancelledDownloadIds.contains(taskId)) {
+                                    throw IllegalStateException("下载已取消")
+                                }
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                receivedBytes += read
+                                speedWindowBytes += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmitMs >= 250L) {
+                                    val elapsedSec = ((now - speedWindowStart).coerceAtLeast(1L)).toDouble() / 1000.0
+                                    val speed = (speedWindowBytes / elapsedSec).toLong()
+                                    emitDownloadProgress(taskId, receivedBytes, totalBytes, speed, "downloading")
+                                    lastEmitMs = now
+                                    if (now - speedWindowStart >= 1500L) {
+                                        speedWindowStart = now
+                                        speedWindowBytes = 0L
+                                    }
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+                activeDownloadCalls.remove(taskId)
+                if (cancelledDownloadIds.contains(taskId)) {
+                    throw IllegalStateException("下载已取消")
+                }
+
+                emitDownloadProgress(taskId, receivedBytes, totalBytes, 0L, "tagging")
+
+                // 3. Optional cover fetch for embedded artwork
+                var coverBytes: ByteArray? = null
+                if (embedTags && coverUrl.isNotEmpty() && (ext == "mp3" || ext == "flac")) {
+                    coverBytes = fetchCoverBytesCapped(coverUrl, 4 * 1024 * 1024)
+                }
+
+                // 4. Stream-write (with metadata embedding when enabled) to SAF or public MediaStore Music/MELUNE
+                val mimeType = resolveAudioMime(ext)
+                val meta = AudioTagMetadata(title = title, artist = artist, album = album, lyrics = lyricsText)
+                val shouldEmbed = embedTags && (ext == "mp3" || ext == "flac")
+
+                val targetResult = if (safTreeUriStr.isNotEmpty()) {
+                    writeAudioToSafTree(safTreeUriStr, rawSubfolder, fullFileName, mimeType, tempFile, shouldEmbed, ext, meta, coverBytes)
+                } else {
+                    writeAudioToMediaStore(rawSubfolder, fullFileName, mimeType, tempFile, shouldEmbed, ext, meta, coverBytes)
+                }
+
+                // 5. Optional .lrc sidecar
+                var lrcWritten = false
+                if (writeLrc && lrcContent.isNotEmpty()) {
+                    lrcWritten = writeLrcSidecarFile(safTreeUriStr, rawSubfolder, "$baseFileName.lrc", lrcContent)
+                }
+
+                call.resolve(
+                    JSObject()
+                        .put("skipped", false)
+                        .put("savedPath", targetResult.savedPath)
+                        .put("contentUri", targetResult.contentUri)
+                        .put("bytesWritten", targetResult.bytesWritten)
+                        .put("tagged", targetResult.tagged)
+                        .put("lrcWritten", lrcWritten),
+                )
+            } catch (e: Exception) {
+                if (cancelledDownloadIds.contains(taskId)) {
+                    call.reject("下载已取消")
+                } else {
+                    call.reject(e.message ?: "音频下载失败", e)
+                }
+            } finally {
+                activeDownloadCalls.remove(taskId)
+                cancelledDownloadIds.remove(taskId)
+                if (tempFile.exists()) tempFile.delete()
+            }
+        }
+    }
+
+    private data class SavedAudioResult(
+        val savedPath: String,
+        val contentUri: String,
+        val bytesWritten: Long,
+        val tagged: Boolean,
+    )
+
+    private fun emitDownloadProgress(taskId: String, received: Long, total: Long, speed: Long, stage: String) {
+        val data = JSObject()
+            .put("taskId", taskId)
+            .put("receivedBytes", received)
+            .put("totalBytes", total)
+            .put("speedBytesPerSec", speed)
+            .put("stage", stage)
+        notifyListeners("audioDownloadProgress", data)
+    }
+
+    private fun resolveAudioMime(ext: String): String = when (ext) {
+        "flac" -> "audio/flac"
+        "ogg" -> "audio/ogg"
+        "m4a" -> "audio/mp4"
+        "wav" -> "audio/wav"
+        "aac" -> "audio/aac"
+        else -> "audio/mpeg"
+    }
+
+    private fun fetchCoverBytesCapped(coverUrl: String, maxBytes: Int): ByteArray? {
+        return try {
+            val req = Request.Builder().url(coverUrl).header("User-Agent", DOWNLOAD_UA).build()
+            updateHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body ?: return null
+                val stream = body.byteStream()
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeTaggedOrRaw(
+        source: File,
+        target: OutputStream,
+        shouldEmbed: Boolean,
+        ext: String,
+        meta: AudioTagMetadata,
+        coverBytes: ByteArray?,
+    ): Boolean {
+        val tagged = if (shouldEmbed && ext == "mp3") {
+            AudioTagWriter.writeMp3WithId3v23(source, target, meta, coverBytes)
+        } else if (shouldEmbed && ext == "flac") {
+            AudioTagWriter.writeFlacWithMetadata(source, target, meta, coverBytes)
+        } else {
+            FileInputStream(source).use { fis ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = fis.read(buf)
+                    if (n <= 0) break
+                    target.write(buf, 0, n)
+                }
+            }
+            false
+        }
+        target.flush()
+        return tagged
+    }
+
+    private fun findSafChildUri(parentDocUri: Uri, treeUri: Uri, targetName: String): Uri? {
+        val parentId = try {
+            DocumentsContract.getDocumentId(parentDocUri)
+        } catch (_: Exception) {
+            return null
+        }
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIdx) ?: continue
+                if (name.equals(targetName, ignoreCase = true)) {
+                    val docId = cursor.getString(idIdx) ?: continue
+                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun resolveOrCreateSafDir(treeUri: Uri, subfolder: String): Uri {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        var curUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        if (subfolder.isEmpty()) return curUri
+        for (seg in subfolder.split('/').filter { it.isNotBlank() }) {
+            val existing = findSafChildUri(curUri, treeUri, seg)
+            if (existing != null) {
+                curUri = existing
+            } else {
+                val created = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    curUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    seg,
+                ) ?: throw IllegalStateException("无法在所选目录创建子文件夹：$seg")
+                curUri = created
+            }
+        }
+        return curUri
+    }
+
+    private fun findExistingAudioTarget(safTreeUriStr: String, subfolder: String, fullFileName: String): Pair<String, String>? {
+        return try {
+            if (safTreeUriStr.isNotEmpty()) {
+                val treeUri = Uri.parse(safTreeUriStr)
+                val parentUri = resolveOrCreateSafDir(treeUri, subfolder)
+                val hit = findSafChildUri(parentUri, treeUri, fullFileName) ?: return null
+                val (_, label) = parseSafTreeDocumentId(DocumentsContract.getTreeDocumentId(treeUri))
+                val pathLabel = if (subfolder.isNotEmpty()) "$label/$subfolder/$fullFileName" else "$label/$fullFileName"
+                pathLabel to hit.toString()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relDir = if (subfolder.isNotEmpty()) "${Environment.DIRECTORY_MUSIC}/MELUNE/$subfolder/" else "${Environment.DIRECTORY_MUSIC}/MELUNE/"
+                val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} = ?"
+                val args = arrayOf(fullFileName, relDir)
+                context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE),
+                    selection,
+                    args,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                        val size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE))
+                        if (size > 1024L) {
+                            val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                            return@use "$relDir$fullFileName" to uri.toString()
+                        }
+                    }
+                }
+                null
+            } else {
+                @Suppress("DEPRECATION")
+                val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "MELUNE")
+                val dir = if (subfolder.isNotEmpty()) File(baseDir, subfolder) else baseDir
+                val target = File(dir, fullFileName)
+                if (target.exists() && target.length() > 1024L) {
+                    target.absolutePath to Uri.fromFile(target).toString()
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeAudioToSafTree(
+        safTreeUriStr: String,
+        subfolder: String,
+        fullFileName: String,
+        mimeType: String,
+        source: File,
+        shouldEmbed: Boolean,
+        ext: String,
+        meta: AudioTagMetadata,
+        coverBytes: ByteArray?,
+    ): SavedAudioResult {
+        val treeUri = Uri.parse(safTreeUriStr)
+        val dirUri = resolveOrCreateSafDir(treeUri, subfolder)
+        findSafChildUri(dirUri, treeUri, fullFileName)?.let { oldUri ->
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, oldUri)
+            } catch (_: Exception) {
+            }
+        }
+        val docUri = DocumentsContract.createDocument(context.contentResolver, dirUri, mimeType, fullFileName)
+            ?: throw IllegalStateException("无法在所选目录创建音频文件（请重新授权读写权限）")
+        var tagged = false
+        try {
+            context.contentResolver.openOutputStream(docUri, "w")?.use { os ->
+                BufferedOutputStream(os, 64 * 1024).use { bos ->
+                    tagged = writeTaggedOrRaw(source, bos, shouldEmbed, ext, meta, coverBytes)
+                }
+            } ?: throw IllegalStateException("无法写入所选 SAF 文档")
+        } catch (e: Exception) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, docUri)
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+        val (_, rootLabel) = parseSafTreeDocumentId(DocumentsContract.getTreeDocumentId(treeUri))
+        val displayPath = if (subfolder.isNotEmpty()) "$rootLabel/$subfolder/$fullFileName" else "$rootLabel/$fullFileName"
+        return SavedAudioResult(
+            savedPath = displayPath,
+            contentUri = docUri.toString(),
+            bytesWritten = source.length(),
+            tagged = tagged,
+        )
+    }
+
+    private fun writeAudioToMediaStore(
+        subfolder: String,
+        fullFileName: String,
+        mimeType: String,
+        source: File,
+        shouldEmbed: Boolean,
+        ext: String,
+        meta: AudioTagMetadata,
+        coverBytes: ByteArray?,
+    ): SavedAudioResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relDir = if (subfolder.isNotEmpty()) "${Environment.DIRECTORY_MUSIC}/MELUNE/$subfolder" else "${Environment.DIRECTORY_MUSIC}/MELUNE"
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, fullFileName)
+                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, relDir)
+                put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                if (meta.title.isNotEmpty()) put(MediaStore.Audio.Media.TITLE, meta.title)
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore 创建音频记录失败")
+            var tagged = false
+            try {
+                resolver.openOutputStream(uri)?.use { os ->
+                    BufferedOutputStream(os, 64 * 1024).use { bos ->
+                        tagged = writeTaggedOrRaw(source, bos, shouldEmbed, ext, meta, coverBytes)
+                    }
+                } ?: throw IllegalStateException("MediaStore 写入流打开失败")
+                values.clear()
+                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (e: Exception) {
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (_: Exception) {
+                }
+                throw e
+            }
+            return SavedAudioResult(
+                savedPath = "$relDir/$fullFileName",
+                contentUri = uri.toString(),
+                bytesWritten = source.length(),
+                tagged = tagged,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "MELUNE")
+            val dir = if (subfolder.isNotEmpty()) File(baseDir, subfolder) else baseDir
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, fullFileName)
+            var tagged = false
+            BufferedOutputStream(FileOutputStream(outFile), 64 * 1024).use { bos ->
+                tagged = writeTaggedOrRaw(source, bos, shouldEmbed, ext, meta, coverBytes)
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(mimeType), null)
+            return SavedAudioResult(
+                savedPath = outFile.absolutePath,
+                contentUri = Uri.fromFile(outFile).toString(),
+                bytesWritten = outFile.length(),
+                tagged = tagged,
+            )
+        }
+    }
+
+    private fun writeLrcSidecarFile(safTreeUriStr: String, subfolder: String, lrcFileName: String, content: String): Boolean {
+        return try {
+            val lrcBytes = content.toByteArray(StandardCharsets.UTF_8)
+            if (safTreeUriStr.isNotEmpty()) {
+                val treeUri = Uri.parse(safTreeUriStr)
+                val dirUri = resolveOrCreateSafDir(treeUri, subfolder)
+                findSafChildUri(dirUri, treeUri, lrcFileName)?.let { oldUri ->
+                    try {
+                        DocumentsContract.deleteDocument(context.contentResolver, oldUri)
+                    } catch (_: Exception) {
+                    }
+                }
+                val docUri = DocumentsContract.createDocument(context.contentResolver, dirUri, "application/lrc", lrcFileName)
+                    ?: return false
+                context.contentResolver.openOutputStream(docUri, "w")?.use { it.write(lrcBytes) }
+                true
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relDir = if (subfolder.isNotEmpty()) "${Environment.DIRECTORY_MUSIC}/MELUNE/$subfolder" else "${Environment.DIRECTORY_MUSIC}/MELUNE"
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Files.FileColumns.DISPLAY_NAME, lrcFileName)
+                    put(MediaStore.Files.FileColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.Files.FileColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.Files.FileColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: return false
+                resolver.openOutputStream(uri)?.use { it.write(lrcBytes) }
+                values.clear()
+                values.put(MediaStore.Files.FileColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            } else {
+                @Suppress("DEPRECATION")
+                val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "MELUNE")
+                val dir = if (subfolder.isNotEmpty()) File(baseDir, subfolder) else baseDir
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, lrcFileName).writeBytes(lrcBytes)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
+        private const val DOWNLOAD_UA =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         private const val WECHAT_PKG = "com.tencent.mm"
         private const val KUGOU_LITE_PKG = "com.kugou.android.lite"
         private const val KUGOU_MAIN_PKG = "com.kugou.android"

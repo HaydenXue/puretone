@@ -69,26 +69,35 @@ function resolveCleanCoverUrl(raw?: string): string {
 
 const artistAvatarMap = ref<Record<string, string>>({});
 const resolvingClick = ref(false);
-const focusedArtistTile = ref<PortraitWallTileItem | null>(null);
+const hasFocusedArtist = ref(false);
+const focusArtistTextRef = ref<HTMLElement | null>(null);
+let currentFocusedArtist: PortraitWallTileItem | null = null;
+
+const fallbackArtistCoverMap = computed(() => {
+  const map = new Map<string, string>();
+  const record = (artist?: string, coverUrl?: string) => {
+    const cleanArtist = String(artist || '').trim().toLowerCase();
+    const cleanCover = resolveCleanCoverUrl(coverUrl);
+    if (cleanArtist && cleanCover && !map.has(cleanArtist)) {
+      map.set(cleanArtist, cleanCover);
+    }
+  };
+  player.queue.forEach((s) => record(s.artist, s.coverUrl));
+  player.recentPlays.forEach((s) => record(s.artist, s.coverUrl));
+  stats.topSongs.forEach((s) => record(s.artist, s.coverUrl));
+  return map;
+});
+
+function pickSongCover(song: { artist?: string; coverUrl?: string }): string {
+  return (
+    resolveCleanCoverUrl(song.coverUrl) ||
+    fallbackArtistCoverMap.value.get(String(song.artist || '').trim().toLowerCase()) ||
+    ''
+  );
+}
 
 const wallItems = computed<PortraitWallTileItem[]>(() => {
   const tab = activeTab.value;
-  const fallbackArtistCover = new Map<string, string>();
-  const recordFallbackCover = (artist?: string, coverUrl?: string) => {
-    const cleanArtist = String(artist || '').trim().toLowerCase();
-    const cleanCover = resolveCleanCoverUrl(coverUrl);
-    if (cleanArtist && cleanCover && !fallbackArtistCover.has(cleanArtist)) {
-      fallbackArtistCover.set(cleanArtist, cleanCover);
-    }
-  };
-  player.queue.forEach((s) => recordFallbackCover(s.artist, s.coverUrl));
-  player.recentPlays.forEach((s) => recordFallbackCover(s.artist, s.coverUrl));
-  stats.topSongs.forEach((s) => recordFallbackCover(s.artist, s.coverUrl));
-
-  const pickSongCover = (song: { artist?: string; coverUrl?: string }) =>
-    resolveCleanCoverUrl(song.coverUrl) ||
-    fallbackArtistCover.get(String(song.artist || '').trim().toLowerCase()) ||
-    '';
 
   if (tab === 'queue') {
     const seen = new Set<string>();
@@ -319,9 +328,12 @@ function getOrBakeTileSprite(
   cleanUrl: string,
   shape: 'circle' | 'square',
   radiusRatio: number,
+  captionTitle: string,
+  allowBake: boolean,
 ): HTMLCanvasElement | null {
   if (!cleanUrl || typeof document === 'undefined') return null;
-  const key = `${cleanUrl}|${shape}|${Math.round(radiusRatio * 100)}`;
+  const capKey = captionTitle ? `|c:${captionTitle}` : '';
+  const key = `${cleanUrl}|${shape}|${Math.round(radiusRatio * 100)}${capKey}`;
   const hit = spriteCache.get(key);
   if (hit) {
     spriteCache.delete(key);
@@ -329,7 +341,7 @@ function getOrBakeTileSprite(
     return hit;
   }
   const img = getCoverImg(cleanUrl);
-  if (!img) return null;
+  if (!img || !allowBake) return null;
 
   const spriteSize = shape === 'circle' ? 192 : 224;
   const sprite = document.createElement('canvas');
@@ -351,6 +363,22 @@ function getOrBakeTileSprite(
   }
   sctx.clip();
   drawCoverFit(sctx, img, 0, 0, spriteSize);
+
+  // Bake playlist/album caption gradient & text ONCE into sprite (zero per-frame gradient/text overhead!)
+  if (captionTitle && shape !== 'circle') {
+    const grad = sctx.createLinearGradient(0, spriteSize * 0.52, 0, spriteSize);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, 'rgba(5, 6, 12, 0.86)');
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, spriteSize * 0.52, spriteSize, spriteSize * 0.48);
+    sctx.fillStyle = '#ffffff';
+    sctx.font = '600 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    sctx.textAlign = 'left';
+    sctx.textBaseline = 'bottom';
+    const maxChars = 10;
+    const label = captionTitle.length > maxChars ? `${captionTitle.slice(0, maxChars - 1)}…` : captionTitle;
+    sctx.fillText(label, 12, spriteSize - 10);
+  }
   sctx.restore();
 
   // Bake crisp subtle rim once inside sprite (zero per-frame stroke overhead)
@@ -396,8 +424,17 @@ let lastMoveAt = 0;
 let rafId = 0;
 let lastRafTs = 0;
 let dirty = true;
+let needsMoreBakes = false;
+let motionSettleTimer: ReturnType<typeof setTimeout> | null = null;
 let lastVisibleCells: PortraitWallVisibleCell[] = [];
 let lastCellSize = 112;
+
+function clearMotionSettleTimer() {
+  if (motionSettleTimer) {
+    clearTimeout(motionSettleTimer);
+    motionSettleTimer = null;
+  }
+}
 
 function traceRoundBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   const rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
@@ -444,7 +481,21 @@ function renderWall(nowMs: number) {
   }
   if (viewW <= 0 || viewH <= 0) return;
 
-  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  const tabElapsed = Math.max(0, nowMs - tabAnimStartMs);
+  const tabAnimating = tabAnimStartMs > 0 && tabElapsed < TAB_TRANSITION_MS;
+  const isInMotion = isDragging || Math.abs(velX) > 6 || Math.abs(velY) > 6 || tabAnimating;
+  const maxDpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  const dpr = isInMotion ? Math.min(1.5, maxDpr) : maxDpr;
+  if (isInMotion) {
+    clearMotionSettleTimer();
+    motionSettleTimer = setTimeout(() => {
+      motionSettleTimer = null;
+      if (ui.portraitCoverWallOpen && !isDragging && Math.abs(velX) <= 6 && Math.abs(velY) <= 6) {
+        markDirty();
+      }
+    }, 120);
+  }
+
   const pxW = Math.round(viewW * dpr);
   const pxH = Math.round(viewH * dpr);
   if (canvas.width !== pxW || canvas.height !== pxH) {
@@ -465,6 +516,8 @@ function renderWall(nowMs: number) {
 
   if (!items.length) {
     lastVisibleCells = [];
+    currentFocusedArtist = null;
+    if (hasFocusedArtist.value) hasFocusedArtist.value = false;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
     ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
@@ -485,13 +538,20 @@ function renderWall(nowMs: number) {
       : computeVisiblePortraitWallCells(items, spec, panX, panY, viewW, viewH);
   lastVisibleCells = cells;
   if (activeTab.value === 'artists') {
-    // Highest-scale cell in Watch honeycomb is mathematically the one nearest screen center
+    // O(N) peak cell at last index is mathematically nearest screen center
     const centerArtist = cells.length ? cells[cells.length - 1].item : null;
-    if (focusedArtistTile.value?.id !== centerArtist?.id) {
-      focusedArtistTile.value = centerArtist;
+    currentFocusedArtist = centerArtist;
+    const nextHas = Boolean(centerArtist);
+    if (hasFocusedArtist.value !== nextHas) hasFocusedArtist.value = nextHas;
+    if (focusArtistTextRef.value) {
+      const nextText = centerArtist?.title || '';
+      if (focusArtistTextRef.value.textContent !== nextText) {
+        focusArtistTextRef.value.textContent = nextText;
+      }
     }
-  } else if (focusedArtistTile.value) {
-    focusedArtistTile.value = null;
+  } else {
+    currentFocusedArtist = null;
+    if (hasFocusedArtist.value) hasFocusedArtist.value = false;
   }
 
   const opt = activeMosaicPreset.value?.options;
@@ -499,11 +559,13 @@ function renderWall(nowMs: number) {
     activeTab.value === 'playlists' ||
     Boolean(opt?.portraitShowCaptions ?? opt?.showTileCaptions);
 
-  const tabElapsed = Math.max(0, nowMs - tabAnimStartMs);
-  const tabAnimating = tabAnimStartMs > 0 && tabElapsed < TAB_TRANSITION_MS;
   const vcx = viewW * 0.5;
   const vcy = viewH * 0.5;
   const maxDiag = Math.max(180, Math.hypot(vcx, vcy));
+  const MAX_BAKES_PER_FRAME = 2;
+  const bakeBudgetStart = typeof performance !== 'undefined' ? performance.now() : 0;
+  let bakesThisFrame = 0;
+  needsMoreBakes = false;
 
   for (let i = 0; i < cells.length; i += 1) {
     const cell = cells[i];
@@ -530,74 +592,51 @@ function renderWall(nowMs: number) {
     const radiusRatio = isCircle ? 0.5 : spec.radius / Math.max(1, spec.cellSize);
     const tileRadius = isCircle ? s * 0.5 : radiusRatio * s;
     const cleanUrl = resolveCleanCoverUrl(cell.item.coverUrl);
-    const sprite = cleanUrl ? getOrBakeTileSprite(cleanUrl, isCircle ? 'circle' : 'square', radiusRatio) : null;
+    const captionTitle = showCaptions && !isCircle ? cell.item.title : '';
+    const withinBudget =
+      bakesThisFrame < MAX_BAKES_PER_FRAME &&
+      (typeof performance === 'undefined' || performance.now() - bakeBudgetStart < 2.2);
+
+    const key = cleanUrl
+      ? `${cleanUrl}|${isCircle ? 'circle' : 'square'}|${Math.round(radiusRatio * 100)}${captionTitle ? `|c:${captionTitle}` : ''}`
+      : '';
+    const alreadyCachedSprite = key ? spriteCache.has(key) : false;
+    const sprite = cleanUrl
+      ? getOrBakeTileSprite(cleanUrl, isCircle ? 'circle' : 'square', radiusRatio, captionTitle, withinBudget)
+      : null;
+    if (sprite && !alreadyCachedSprite) {
+      bakesThisFrame += 1;
+    }
 
     if (sprite) {
-      // Fast-path hot loop: 1 drawImage call per tile, ZERO per-tile clip() or save/restore!
+      // Fast-path hot loop: 1 drawImage call per tile, ZERO per-tile clip(), gradient(), fillText(), or save/restore!
       ctx.globalAlpha = tileAlpha;
       ctx.drawImage(sprite, drawX, drawY, s, s);
       ctx.globalAlpha = 1;
     } else {
+      const img = getCoverImg(cell.item.coverUrl);
+      if (img) {
+        needsMoreBakes = true;
+      }
       ctx.save();
       ctx.globalAlpha = tileAlpha;
       if (isCircle) {
         ctx.beginPath();
         ctx.arc(drawX + s * 0.5, drawY + s * 0.5, s * 0.5, 0, Math.PI * 2);
         ctx.clip();
-      } else {
-        traceRoundBox(ctx, drawX, drawY, s, s, tileRadius);
-        ctx.clip();
       }
 
-      ctx.fillStyle = FALLBACK_COLORS[(cell.itemIndex + cell.col) % FALLBACK_COLORS.length];
-      ctx.fillRect(drawX, drawY, s, s);
-
-      const img = getCoverImg(cell.item.coverUrl);
       if (img) {
         drawCoverFit(ctx, img, drawX, drawY, s);
       } else {
+        ctx.fillStyle = FALLBACK_COLORS[(cell.itemIndex + cell.col) % FALLBACK_COLORS.length];
+        ctx.fillRect(drawX, drawY, s, s);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
         ctx.font = `700 ${Math.round(Math.max(15, 22 * (s / Math.max(1, spec.cellSize))))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('♪', drawX + s * 0.5, drawY + s * 0.5);
       }
-      ctx.restore();
-
-      if (!cell.item.active && (spec.gap > 0 || isCircle)) {
-        ctx.save();
-        ctx.globalAlpha = tileAlpha;
-        ctx.strokeStyle = isCircle ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.14)';
-        ctx.lineWidth = 0.8;
-        if (isCircle) {
-          ctx.beginPath();
-          ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 0.5), 0, Math.PI * 2);
-        } else {
-          traceRoundBox(ctx, drawX + 0.5, drawY + 0.5, s - 1, s - 1, tileRadius);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    // Crisp live caption rendering (never baked at fixed bitmap resolution so text stays sharp)
-    if (showCaptions && !isCircle) {
-      ctx.save();
-      ctx.globalAlpha = tileAlpha;
-      traceRoundBox(ctx, drawX, drawY, s, s, tileRadius);
-      ctx.clip();
-      const grad = ctx.createLinearGradient(0, drawY + s * 0.55, 0, drawY + s);
-      grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      grad.addColorStop(1, 'rgba(5, 6, 12, 0.84)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(drawX, drawY + s * 0.55, s, s * 0.45);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      const maxChars = Math.max(4, Math.floor((s - 12) / 10.5));
-      const label = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
-      ctx.fillText(label, drawX + 7, drawY + s - 6);
       ctx.restore();
     }
 
@@ -612,8 +651,9 @@ function renderWall(nowMs: number) {
       ctx.fillStyle = 'rgba(8, 10, 18, 0.72)';
       ctx.fill();
       ctx.fillStyle = '#ffffff';
+      const barHeights = [5.5, 8.5, 4.5];
       for (let b = 0; b < 3; b += 1) {
-        const bh = player.isPlaying ? 3.5 + 5 * (0.5 + 0.5 * Math.sin(nowMs * 0.008 + b * 1.4)) : 4;
+        const bh = barHeights[b];
         ctx.fillRect(bx + 5 + b * 4.5, by + badgeH - 4 - bh, 2, bh);
       }
       ctx.strokeStyle = player.palette.accentLight || '#ff5d7d';
@@ -667,11 +707,6 @@ function stepFrame(now: number) {
     velY = 0;
   }
 
-  if (player.isPlaying && activeTab.value === 'queue') {
-    dirty = true;
-    needMore = true;
-  }
-
   if (tabAnimStartMs > 0) {
     if (now - tabAnimStartMs < TAB_TRANSITION_MS) {
       dirty = true;
@@ -685,6 +720,10 @@ function stepFrame(now: number) {
   if (dirty) {
     renderWall(now);
     dirty = false;
+    if (needsMoreBakes) {
+      dirty = true;
+      needMore = true;
+    }
   }
 
   if (needMore) {
@@ -932,14 +971,8 @@ watch(
 );
 
 watch(
-  () => [
-    ui.portraitCoverWallOpen,
-    activeTab.value,
-    wallItems.value.map((w) => w.coverUrl).join('|'),
-    player.currentIndex,
-    stageGapPx.value,
-  ],
-  ([open]) => {
+  () => ui.portraitCoverWallOpen,
+  (open) => {
     if (open) {
       void hydratePlaylistCoverCache();
       if (playlistsStore.playlists.length === 0) {
@@ -956,14 +989,25 @@ watch(
       });
     } else {
       stopRaf();
+      clearMotionSettleTimer();
       clearSpritePool();
     }
   },
   { immediate: true },
 );
 
+watch(
+  () => [activeTab.value, wallItems.value.map((w) => w.coverUrl).join('|'), player.currentIndex, stageGapPx.value],
+  () => {
+    if (ui.portraitCoverWallOpen) {
+      markDirty();
+    }
+  },
+);
+
 onUnmounted(() => {
   stopRaf();
+  clearMotionSettleTimer();
   clearSpritePool();
 });
 </script>
@@ -1065,18 +1109,18 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <!-- Centered Single Focus Artist Pill (Clean WatchOS Cluster Mode: zero label overlap on circles!) -->
+      <!-- Centered Single Focus Artist Pill (Direct-DOM textContent: zero Vue reactivity during Watch Honeycomb pan!) -->
       <div
-        v-if="activeTab === 'artists' && focusedArtistTile"
+        v-show="activeTab === 'artists' && hasFocusedArtist"
         class="pw-artist-focus-wrap"
       >
         <button
           type="button"
           class="pw-artist-focus-pill am-tap"
           data-portrait-wall-focus-artist
-          @click="openArtistDetailItem(focusedArtistTile)"
+          @click="currentFocusedArtist && openArtistDetailItem(currentFocusedArtist)"
         >
-          <span class="truncate">{{ focusedArtistTile.title }}</span>
+          <span ref="focusArtistTextRef" class="truncate" />
         </button>
       </div>
 

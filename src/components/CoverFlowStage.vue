@@ -125,21 +125,88 @@ const visibleDeckSlots = computed(() => {
   return list;
 });
 
-const cardElByIndex = new Map<number, HTMLElement>();
-const shadeElByIndex = new Map<number, HTMLElement>();
+const slotElByIndex = new Map<number, HTMLElement>();
+const tiltElByIndex = new Map<number, HTMLElement>();
+const shadeLElByIndex = new Map<number, HTMLElement>();
+const shadeRElByIndex = new Map<number, HTMLElement>();
+const rimElByIndex = new Map<number, HTMLElement>();
+const lastZByIndex = new Map<number, number>();
 
-function setCardRef(index: number, el: Element | ComponentPublicInstance | null) {
-  if (el && el instanceof HTMLElement) {
-    cardElByIndex.set(index, el);
-    const shade = el.querySelector<HTMLElement>('[data-cf-shade]');
-    if (shade) shadeElByIndex.set(index, shade);
-  } else {
-    cardElByIndex.delete(index);
-    shadeElByIndex.delete(index);
+function applySingleCardTransform(
+  idx: number,
+  el: HTMLElement,
+  cx = stageW * 0.5,
+  cy = stageH * 0.49,
+  opts = projectionTuning.value,
+) {
+  const offset = idx - scrollPos;
+  const g = computeCoverFlowCanvasCard(offset, cardSize, cx, cy, opts);
+  const txPx = g.cx - cx;
+  const angleDeg = (g.angleRad * 180) / Math.PI;
+  const yawDeg = offset < 0 ? angleDeg : offset > 0 ? -angleDeg : 0;
+
+  if (lastZByIndex.get(idx) !== g.zOrder) {
+    lastZByIndex.set(idx, g.zOrder);
+    el.style.zIndex = String(g.zOrder);
+  }
+
+  if (g.alpha <= 0.01) {
+    el.style.opacity = '0';
+    el.style.pointerEvents = 'none';
+    el.style.transform = `translate3d(${txPx.toFixed(1)}px, 0, 0) scale(0.5)`;
+    return;
+  }
+
+  el.style.opacity = g.alpha >= 0.995 ? '1' : g.alpha.toFixed(3);
+  el.style.pointerEvents = 'auto';
+  // Outer slot carries ONLY flat 2D transform + cached z-index; inner .cf-tilt isolates 3D perspective
+  el.style.transform = `translate3d(${txPx.toFixed(2)}px, 0, 0) scale(${g.scale.toFixed(4)})`;
+
+  const tiltEl = tiltElByIndex.get(idx);
+  if (tiltEl) {
+    tiltEl.style.transform = `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg)`;
+  }
+
+  const shadeL = shadeLElByIndex.get(idx);
+  const shadeR = shadeRElByIndex.get(idx);
+  const shadeStr = g.shadeAlpha <= 0.01 ? '0' : g.shadeAlpha.toFixed(3);
+  if (shadeL) shadeL.style.opacity = offset < -0.02 ? shadeStr : '0';
+  if (shadeR) shadeR.style.opacity = offset > 0.02 ? shadeStr : '0';
+
+  const rimEl = rimElByIndex.get(idx);
+  if (rimEl) {
+    const isCenter = idx === centerIndex.value;
+    if (rimEl.classList.contains('is-center') !== isCenter) {
+      rimEl.classList.toggle('is-center', isCenter);
+    }
   }
 }
 
-// ---- Pure-GPU Flat Perspective Deck Physics (ZERO slice jitter, ZERO idle RAF redraws!) ----
+function setCardRef(index: number, el: Element | ComponentPublicInstance | null) {
+  if (el && el instanceof HTMLElement) {
+    slotElByIndex.set(index, el);
+    const tilt = el.querySelector<HTMLElement>('[data-cf-tilt]');
+    const shadeL = el.querySelector<HTMLElement>('[data-cf-shade-l]');
+    const shadeR = el.querySelector<HTMLElement>('[data-cf-shade-r]');
+    const rim = el.querySelector<HTMLElement>('[data-cf-rim]');
+    if (tilt) tiltElByIndex.set(index, tilt);
+    if (shadeL) shadeLElByIndex.set(index, shadeL);
+    if (shadeR) shadeRElByIndex.set(index, shadeR);
+    if (rim) rimElByIndex.set(index, rim);
+    if (stageW > 0 && stageH > 0) {
+      applySingleCardTransform(index, el);
+    }
+  } else {
+    slotElByIndex.delete(index);
+    tiltElByIndex.delete(index);
+    shadeLElByIndex.delete(index);
+    shadeRElByIndex.delete(index);
+    rimElByIndex.delete(index);
+    lastZByIndex.delete(index);
+  }
+}
+
+// ---- Flattened 2-Layer GPU Perspective Deck Physics (ZERO center-flash, ZERO gradient repaint!) ----
 let stageW = 760;
 let stageH = 260;
 let cardSize = 200;
@@ -167,38 +234,13 @@ function resolveCardSizePx(w: number, h: number): number {
 }
 
 function applyDeckTransforms() {
-  if (stageW <= 0 || stageH <= 0 || cardElByIndex.size === 0) return;
+  if (stageW <= 0 || stageH <= 0 || slotElByIndex.size === 0) return;
   const cx = stageW * 0.5;
   const cy = stageH * 0.49;
   const opts = projectionTuning.value;
 
-  cardElByIndex.forEach((el, idx) => {
-    const offset = idx - scrollPos;
-    const g = computeCoverFlowCanvasCard(offset, cardSize, cx, cy, opts);
-    const txPx = g.cx - cx;
-    const angleDeg = (g.angleRad * 180) / Math.PI;
-    const yawDeg = offset < 0 ? angleDeg : offset > 0 ? -angleDeg : 0;
-
-    // Flat sibling z-index + per-element perspective (no nested 3D transform-style or positive Z depth!)
-    el.style.zIndex = String(g.zOrder);
-    if (g.alpha <= 0.01) {
-      el.style.opacity = '0';
-      el.style.pointerEvents = 'none';
-      el.style.transform = `translate3d(${txPx.toFixed(1)}px, 0, 0) scale(0.5)`;
-      return;
-    }
-    el.style.opacity = g.alpha >= 0.995 ? '1' : g.alpha.toFixed(3);
-    el.style.pointerEvents = 'auto';
-    el.style.transform = `translate3d(${txPx.toFixed(2)}px, 0, 0) perspective(920px) rotateY(${yawDeg.toFixed(2)}deg) scale(${g.scale.toFixed(4)})`;
-
-    const shadeEl = shadeElByIndex.get(idx);
-    if (shadeEl) {
-      shadeEl.style.opacity = g.shadeAlpha <= 0.01 ? '0' : g.shadeAlpha.toFixed(3);
-      shadeEl.style.background =
-        offset < 0
-          ? 'linear-gradient(90deg, rgba(6, 8, 16, 0.92) 0%, rgba(6, 8, 16, 0.18) 100%)'
-          : 'linear-gradient(270deg, rgba(6, 8, 16, 0.92) 0%, rgba(6, 8, 16, 0.18) 100%)';
-    }
+  slotElByIndex.forEach((el, idx) => {
+    applySingleCardTransform(idx, el, cx, cy, opts);
   });
 }
 
@@ -498,8 +540,12 @@ onUnmounted(() => {
   clearControlsTimer();
   resizeObs?.disconnect();
   resizeObs = null;
-  cardElByIndex.clear();
-  shadeElByIndex.clear();
+  slotElByIndex.clear();
+  tiltElByIndex.clear();
+  shadeLElByIndex.clear();
+  shadeRElByIndex.clear();
+  rimElByIndex.clear();
+  lastZByIndex.clear();
 });
 </script>
 
@@ -521,40 +567,46 @@ onUnmounted(() => {
         :key="slot.index"
         :ref="(el) => setCardRef(slot.index, el)"
         :data-cf-index="slot.index"
-        class="cf-card"
+        class="cf-slot"
         :style="{
           width: `${cardSizePx}px`,
           height: `${cardSizePx}px`,
           marginLeft: `${-cardSizePx * 0.5}px`,
           marginTop: `${-cardSizePx * 0.5}px`,
-          background: slot.fallbackColor,
         }"
       >
-        <img
-          v-if="slot.song.coverUrl"
-          :src="slot.song.coverUrl"
-          :alt="slot.song.title"
-          decoding="async"
-          referrerpolicy="no-referrer"
-          draggable="false"
-          class="cf-card-img"
-        />
-        <div v-else class="cf-card-fallback">
-          <Icon :icon="iconMusic" class="w-14 h-14 text-white/35" />
-        </div>
-
-        <div data-cf-shade class="cf-card-shade" />
-        <div class="cf-card-rim" :class="{ 'is-center': slot.index === centerIndex }" />
-
-        <!-- Pure CSS animated EQ pulse badge on active track (0 JS RAF overhead) -->
         <div
-          v-if="slot.index === player.currentIndex && slot.index === centerIndex"
-          class="cf-eq-badge"
-          :class="{ 'is-paused': !player.isPlaying }"
+          data-cf-tilt
+          class="cf-tilt"
+          :style="{ background: slot.fallbackColor }"
         >
-          <span class="cf-eq-bar cf-eq-1" />
-          <span class="cf-eq-bar cf-eq-2" />
-          <span class="cf-eq-bar cf-eq-3" />
+          <img
+            v-if="slot.song.coverUrl"
+            :src="slot.song.coverUrl"
+            :alt="slot.song.title"
+            decoding="async"
+            referrerpolicy="no-referrer"
+            draggable="false"
+            class="cf-card-img"
+          />
+          <div v-else class="cf-card-fallback">
+            <Icon :icon="iconMusic" class="w-14 h-14 text-white/35" />
+          </div>
+
+          <div data-cf-shade-l class="cf-shade-l" />
+          <div data-cf-shade-r class="cf-shade-r" />
+          <div data-cf-rim class="cf-card-rim" />
+
+          <!-- Pure CSS animated EQ pulse badge on active track (0 JS RAF overhead) -->
+          <div
+            v-if="slot.index === player.currentIndex && slot.index === centerIndex"
+            class="cf-eq-badge"
+            :class="{ 'is-paused': !player.isPlaying }"
+          >
+            <span class="cf-eq-bar cf-eq-1" />
+            <span class="cf-eq-bar cf-eq-2" />
+            <span class="cf-eq-bar cf-eq-3" />
+          </div>
         </div>
       </div>
     </div>
@@ -667,14 +719,24 @@ onUnmounted(() => {
   cursor: grabbing;
 }
 
-.cf-card {
+.cf-slot {
   position: absolute;
   left: 50%;
   top: 49%;
+  opacity: 0;
+  pointer-events: none;
+  contain: layout style paint;
+  isolation: isolate;
+  transform-origin: center center;
+}
+
+.cf-tilt {
+  position: relative;
+  width: 100%;
+  height: 100%;
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.32);
-  pointer-events: auto;
+  backface-visibility: hidden;
   transform-origin: center center;
 }
 
@@ -694,7 +756,8 @@ onUnmounted(() => {
   justify-content: center;
 }
 
-.cf-card-shade {
+.cf-shade-l,
+.cf-shade-r {
   position: absolute;
   top: 0;
   right: 0;
@@ -702,6 +765,14 @@ onUnmounted(() => {
   left: 0;
   pointer-events: none;
   opacity: 0;
+}
+
+.cf-shade-l {
+  background: linear-gradient(90deg, rgba(6, 8, 16, 0.90) 0%, rgba(6, 8, 16, 0.16) 100%);
+}
+
+.cf-shade-r {
+  background: linear-gradient(270deg, rgba(6, 8, 16, 0.90) 0%, rgba(6, 8, 16, 0.16) 100%);
 }
 
 .cf-card-rim {

@@ -16,6 +16,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.common.util.concurrent.ListenableFuture
 import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PlayerBridgeListener
 import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.TrackMetadataPayload
@@ -323,6 +324,26 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val next = call.getString("next") ?: ""
         val translation = call.getString("translation") ?: ""
         EchoPlaybackService.activeService?.setDesktopLyricsLines(current, next, translation)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setDesktopLyricsTimeline(call: PluginCall) {
+        val rawLines = call.getArray("lines")
+        val offsetMs = (call.getInt("offsetMs") ?: 0).toLong()
+        val showTranslation = call.getBoolean("showTranslation", true) ?: true
+        val parsed = ArrayList<NativeLyricLine>(rawLines?.length() ?: 0)
+        if (rawLines != null) {
+            for (i in 0 until rawLines.length()) {
+                val obj = rawLines.optJSONObject(i) ?: continue
+                val text = obj.optString("text", "").trim()
+                if (text.isEmpty()) continue
+                val startMs = obj.optLong("startMs", 0L).coerceAtLeast(0L)
+                val translation = obj.optString("translation", "").trim()
+                parsed.add(NativeLyricLine(startMs = startMs, text = text, translation = translation))
+            }
+        }
+        EchoPlaybackService.activeService?.setDesktopLyricsTimeline(parsed, offsetMs, showTranslation)
         call.resolve()
     }
 

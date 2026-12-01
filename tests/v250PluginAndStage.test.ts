@@ -251,6 +251,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
       'melune-playlist-import',
       'melune-sleep-timer',
       'melune-smart-unblock',
+      'melune-song-download',
       'melune-team-vip',
     ]);
 

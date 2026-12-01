@@ -836,6 +836,7 @@ onUnmounted(() => {
               <KrcLyricsView
                 :active="active && mode === 'studio' && rightPane === 'lyrics'"
                 :compact="true"
+                :centered="true"
                 @user-scroll="revealHud(true)"
                 @tap-blank="toggleHud"
               />

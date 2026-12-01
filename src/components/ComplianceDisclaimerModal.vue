@@ -49,6 +49,7 @@ const clauses = computed(() => [
   { title: t('compliance.c5.title'), body: t('compliance.c5.body') },
   { title: t('compliance.c6.title'), body: t('compliance.c6.body') },
   { title: t('compliance.c7.title'), body: t('compliance.c7.body') },
+  { title: t('compliance.c8.title'), body: t('compliance.c8.body') },
 ]);
 
 async function acceptAndClose() {

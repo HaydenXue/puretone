@@ -106,6 +106,12 @@ data class QueuedTrackEntry(
     val cacheKey: String?,
 )
 
+data class NativeLyricLine(
+    val startMs: Long,
+    val text: String,
+    val translation: String = "",
+)
+
 data class DesktopLyricsSnapshot(
     val title: String,
     val artist: String,
@@ -465,6 +471,9 @@ class EchoPlaybackService : MediaSessionService() {
     private var desktopLyricCurrent: String = ""
     private var desktopLyricNext: String = ""
     private var desktopLyricTranslation: String = ""
+    private var desktopLyricTimeline: List<NativeLyricLine> = emptyList()
+    private var desktopLyricOffsetMs: Long = 0L
+    private var desktopLyricShowTranslation: Boolean = true
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
@@ -645,6 +654,7 @@ class EchoPlaybackService : MediaSessionService() {
                 }
 
                 val nowMs = System.currentTimeMillis()
+                syncDesktopLyricFromTimeline(pos)
                 if (nowMs - lastLoudnessBroadcastAt >= 320L) {
                     lastLoudnessBroadcastAt = nowMs
                     emitLoudnessTelemetry(activeDeck.dsp)
@@ -1623,6 +1633,7 @@ class EchoPlaybackService : MediaSessionService() {
         desktopLyricCurrent = ""
         desktopLyricNext = ""
         desktopLyricTranslation = ""
+        desktopLyricTimeline = emptyList()
         lastLiveLyricUpdatedAt = 0L
         val cachedBytes = seedArtworkFromMemoryCache(incomingEntry.metadata.coverUrl)
 
@@ -1704,6 +1715,7 @@ class EchoPlaybackService : MediaSessionService() {
         desktopLyricCurrent = ""
         desktopLyricNext = ""
         desktopLyricTranslation = ""
+        desktopLyricTimeline = emptyList()
         lastLiveLyricUpdatedAt = 0L
         val cachedBytes = seedArtworkFromMemoryCache(matched.metadata.coverUrl)
 
@@ -1829,6 +1841,7 @@ class EchoPlaybackService : MediaSessionService() {
                 desktopLyricCurrent = ""
                 desktopLyricNext = ""
                 desktopLyricTranslation = ""
+                desktopLyricTimeline = emptyList()
                 lastLiveLyricUpdatedAt = 0L
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
@@ -1973,6 +1986,7 @@ class EchoPlaybackService : MediaSessionService() {
                 desktopLyricCurrent = ""
                 desktopLyricNext = ""
                 desktopLyricTranslation = ""
+                desktopLyricTimeline = emptyList()
                 lastLiveLyricUpdatedAt = 0L
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
@@ -2222,6 +2236,7 @@ class EchoPlaybackService : MediaSessionService() {
         val safePos = positionMs.coerceAtLeast(0L)
         lastPlayingPositionMs = safePos
         exoPlayer.seekTo(safePos)
+        syncDesktopLyricFromTimeline(safePos, forceNotify = true)
         val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             ?: (currentMetadata?.durationMs ?: 0L)
         bridgeListener?.onTimeUpdate(safePos, dur, effectiveIsPlaying(), currentTrackSeq)
@@ -2363,6 +2378,40 @@ class EchoPlaybackService : MediaSessionService() {
         val n = next.trim()
         val tr = translation.trim()
         if (c == desktopLyricCurrent && n == desktopLyricNext && tr == desktopLyricTranslation) return@post
+        desktopLyricCurrent = c
+        desktopLyricNext = n
+        desktopLyricTranslation = tr
+        notifyDesktopLyricsListeners()
+    }
+
+    fun setDesktopLyricsTimeline(
+        lines: List<NativeLyricLine>,
+        offsetMs: Long = 0L,
+        showTranslation: Boolean = true,
+    ) = mainHandler.post {
+        desktopLyricTimeline = lines.sortedBy { it.startMs }
+        desktopLyricOffsetMs = offsetMs
+        desktopLyricShowTranslation = showTranslation
+        val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
+        syncDesktopLyricFromTimeline(pos, forceNotify = true)
+    }
+
+    private fun syncDesktopLyricFromTimeline(posMs: Long, forceNotify: Boolean = false) {
+        val timeline = desktopLyricTimeline
+        if (timeline.isEmpty()) return
+        val (c, n, tr) = resolveDesktopLyricsFromTimeline(
+            lines = timeline,
+            positionMs = posMs,
+            offsetMs = desktopLyricOffsetMs,
+            showTranslation = desktopLyricShowTranslation,
+        )
+        if (!forceNotify &&
+            c == desktopLyricCurrent &&
+            n == desktopLyricNext &&
+            tr == desktopLyricTranslation
+        ) {
+            return
+        }
         desktopLyricCurrent = c
         desktopLyricNext = n
         desktopLyricTranslation = tr
@@ -2534,6 +2583,7 @@ class EchoPlaybackService : MediaSessionService() {
         desktopLyricCurrent = ""
         desktopLyricNext = ""
         desktopLyricTranslation = ""
+        desktopLyricTimeline = emptyList()
         lastLiveLyricUpdatedAt = 0L
         val cachedBytes = seedArtworkFromMemoryCache(targetEntry.metadata.coverUrl)
 
@@ -2835,6 +2885,35 @@ class EchoPlaybackService : MediaSessionService() {
 
         fun removeDesktopLyricsListener(listener: DesktopLyricsStateListener) {
             desktopLyricsListeners.remove(listener)
+        }
+
+        fun resolveDesktopLyricsFromTimeline(
+            lines: List<NativeLyricLine>,
+            positionMs: Long,
+            offsetMs: Long = 0L,
+            showTranslation: Boolean = true,
+        ): Triple<String, String, String> {
+            if (lines.isEmpty()) return Triple("", "", "")
+            val effectiveMs = (positionMs + offsetMs).coerceAtLeast(0L) + 120L
+            var lo = 0
+            var hi = lines.size - 1
+            var ans = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (lines[mid].startMs <= effectiveMs) {
+                    ans = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            val active = if (ans >= 0) lines[ans] else lines[0]
+            val next = if (ans >= 0) lines.getOrNull(ans + 1) else lines.getOrNull(1)
+            return Triple(
+                active.text.trim(),
+                next?.text?.trim().orEmpty(),
+                if (showTranslation) active.translation.trim() else "",
+            )
         }
 
         fun pushPreviousTrackHistory(

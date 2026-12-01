@@ -1,6 +1,9 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import type { NativeHttpRequestOptions, NativeHttpResponse } from '@/native/echoHttp';
 import type {
+  AudioDownloadProgressEvent,
+  DownloadAudioFileOptions,
+  DownloadAudioFileResult,
   HapticStyle,
   LocalAudioFolderInfo,
   LocalAudioScanResult,
@@ -52,7 +55,8 @@ export type MelunePermission =
   | 'ui.panel'
   | 'lifecycle.launch'
   | 'player.control'
-  | 'media.local';
+  | 'media.local'
+  | 'media.download';
 
 export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'storage',
@@ -68,6 +72,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'lifecycle.launch',
   'player.control',
   'media.local',
+  'media.download',
 ] as const;
 
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
@@ -484,6 +489,18 @@ export interface PluginTrackSummary {
   duration?: number;
 }
 
+export interface MeluneMediaDownloader {
+  enqueueTracks: (songs: Song[], meta?: { playlistName?: string }) => Promise<void> | void;
+}
+
+export interface PluginResolvedDownload {
+  url: string;
+  quality: AudioQuality;
+  sourceTag: string;
+  isUnblocked: boolean;
+  headers?: Record<string, string>;
+}
+
 export interface MelunePluginContext {
   readonly pluginId: string;
   readonly appVersion: string;
@@ -527,6 +544,13 @@ export interface MelunePluginContext {
     createPlaylist: (name: string, isPrivate?: boolean) => Promise<PluginPlaylistSummary | null>;
     addTracksToPlaylist: (listId: string, tracks: Song[]) => Promise<number>;
     refreshPlaylists: () => Promise<PluginPlaylistSummary[]>;
+    getPlaylistTracks?: (listId: string, globalCollectionId?: string) => Promise<Song[]>;
+    resolveTrackDownload?: (
+      song: Song,
+      preferredQuality?: AudioQuality,
+      enablePluginFallback?: boolean,
+    ) => Promise<PluginResolvedDownload>;
+    fetchFormattedLyrics?: (song: Song, preferBilingual?: boolean) => Promise<string>;
   };
   readonly ui: {
     toast: (msg: string, durationMs?: number) => void;
@@ -560,6 +584,9 @@ export interface MelunePluginContext {
       excludeRecordings?: boolean;
       safTreeUris?: string[];
     }) => Promise<LocalAudioScanResult>;
+    downloadAudioFile?: (options: DownloadAudioFileOptions) => Promise<DownloadAudioFileResult>;
+    cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
+    onDownloadProgress?: (handler: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;
@@ -567,6 +594,7 @@ export interface MelunePluginContext {
   readonly registerLyricStyle: (preset: MeluneLyricStylePreset) => void;
   readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;
   readonly clearLandscapeStages?: () => void;
+  readonly registerMediaDownloader?: (handler: MeluneMediaDownloader) => void;
   readonly registerPanel: (provider: MelunePanelProvider) => void;
   readonly onAppLaunch: (handler: () => Promise<void> | void) => void;
   readonly onAuthLogin: (handler: (userid: string) => Promise<void> | void) => void;

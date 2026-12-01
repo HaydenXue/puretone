@@ -12,6 +12,7 @@ import iconEdit from '@iconify/icons-tabler/edit';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
 import iconMusic from '@iconify/icons-tabler/music';
+import iconDownload from '@iconify/icons-tabler/download';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import type { PlaylistSummary } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
@@ -45,10 +46,19 @@ const localMusicActive = computed(() => pluginsStore.isPluginActive('melune-loca
 const localMusicBadge = computed(() =>
   localMusicActive.value ? pluginsStore.getBadge('melune-local-music') : null,
 );
+const songDownloadActive = computed(() => pluginsStore.isPluginActive('melune-song-download'));
+const songDownloadBadge = computed(() =>
+  songDownloadActive.value ? pluginsStore.getBadge('melune-song-download') : null,
+);
 
 function openLocalMusicPlugin() {
   echoSystem.haptic('light');
   pluginsStore.openPluginPanel('melune-local-music');
+}
+
+function openSongDownloadPlugin() {
+  echoSystem.haptic('light');
+  pluginsStore.openPluginPanel('melune-song-download');
 }
 
 async function playFavoritesQuick() {
@@ -339,6 +349,34 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text tabular-nums shrink-0"
           >
             {{ localMusicBadge.text }}
+          </span>
+          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+        </button>
+      </section>
+
+      <!-- On-Demand Song Download Extension Shortcut (0px when plugin is not installed/enabled) -->
+      <section v-if="songDownloadActive" class="px-5 mt-3" data-library-download-entry>
+        <button
+          type="button"
+          class="w-full rounded-[20px] bg-[var(--bg-card)] px-3.5 py-3 shadow-xs border-0 flex items-center gap-3 text-left am-tap cursor-pointer"
+          @click="openSongDownloadPlugin"
+        >
+          <div class="w-10 h-10 rounded-[13px] bg-gradient-to-br from-[#0ea5e9] to-[#6366f1] text-white flex items-center justify-center shrink-0 shadow-xs">
+            <Icon :icon="iconDownload" class="w-5 h-5" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate">
+              {{ t('library.songDownloadTitle') }}
+            </div>
+            <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
+              {{ t('library.songDownloadSub') }}
+            </div>
+          </div>
+          <span
+            v-if="songDownloadBadge?.text"
+            class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text tabular-nums shrink-0"
+          >
+            {{ songDownloadBadge.text }}
           </span>
           <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
         </button>

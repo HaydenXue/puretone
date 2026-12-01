@@ -7,6 +7,8 @@ import { usePluginsStore } from '@/stores/plugins';
 import { computeUtf8Sha256Hex, validatePluginManifest } from '@/services/plugins/registryClient';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { computeCoverFlowCanvasCard } from '@/utils/heroMorph';
+import { extractVersionChangelog } from '@/utils/changelogParser';
+import { zhCN, zhTW, enUS } from '@/i18n/messages';
 import {
   computeVisibleWatchHoneycombCells,
   hitTestPortraitWallCell,
@@ -335,5 +337,159 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleStageModule', { key: 'enableCoverFlow' });
     expect(pluginRuntime.getRegisteredLandscapeStages().map((s) => s.id)).toEqual(['studio', 'mosaic']);
     await pluginRuntime.unloadPlugin('melune-folia');
+  });
+});
+
+describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
+  const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+  it('extracts current version release notes via extractVersionChangelog and keeps beta.4 versions aligned', () => {
+    const md = read('CHANGELOG.md');
+    const beta4 = extractVersionChangelog(md, '2.7.0-beta.4');
+    expect(beta4).toContain('melune-song-download@1.0.0');
+    expect(beta4).toContain('Liquid Glass');
+    expect(beta4).not.toContain('## v2.7.0-beta.3');
+
+    const pkg = JSON.parse(read('package.json')) as { version: string };
+    expect(pkg.version).toBe('2.7.0-beta.4');
+    const gradle = read('android/app/build.gradle');
+    expect(gradle).toContain('versionCode 38');
+    expect(gradle).toContain('versionName "2.7.0-beta.4"');
+  });
+
+  it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
+    const cf = read('src/components/CoverFlowStage.vue');
+    expect(cf).toContain('cf-slot');
+    expect(cf).toContain('cf-tilt');
+    expect(cf).toContain('applySingleCardTransform');
+    expect(cf).toContain('backface-visibility: hidden');
+    expect(cf).not.toContain(':global(.dark)');
+    expect(cf).not.toContain('color-mix(');
+
+    const ls = read('src/components/LandscapeStudioStage.vue');
+    expect(ls).toContain(':centered="true"');
+    const lyricEngine = read('src/utils/lyricCanvasEngine.ts');
+    expect(lyricEngine).toContain('options.centered');
+
+    const wall = read('src/components/FoliaPortraitWallStage.vue');
+    expect(wall).toContain('MAX_BAKES_PER_FRAME');
+    expect(wall).toContain('2.2');
+    expect(wall).not.toContain(':global(.dark)');
+  });
+
+  it('loads real melune-song-download v1.0.0 bundle and exposes on-demand download hooks', async () => {
+    const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-song-download');
+    if (!fs.existsSync(pluginDir)) return;
+
+    const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
+    const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
+    const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
+    expect(manifest.id).toBe('melune-song-download');
+    expect(manifest.version).toBe('1.0.0');
+    expect(manifest.permissions).toContain('media.download');
+
+    setActivePinia(createPinia());
+    const pluginsStore = usePluginsStore();
+
+    pluginRuntime.setHostBridge({
+      getAppVersion: () => '2.7.0-beta.4',
+      getActiveAccount: () => null,
+      listAccounts: () => [],
+      getAuthForUser: () => null,
+      refreshAccount: async () => {},
+      showToast: () => {},
+      resolveTrackDownload: async () => ({
+        url: 'https://example.com/test.mp3',
+        quality: '320',
+        sourceTag: 'test',
+        isUnblocked: false,
+      }),
+      fetchFormattedLyrics: async () => '[00:01.00]Hello',
+      downloadAudioFile: async () => ({
+        ok: true,
+        skipped: false,
+        savedPath: '/Music/Test.mp3',
+        contentUri: 'content://media/external/audio/1',
+        fileName: 'Test.mp3',
+        bytesWritten: 1024,
+        tagged: true,
+        lrcWritten: true,
+      }),
+    });
+
+    const loaded = await pluginRuntime.loadPlugin({
+      manifest,
+      code,
+      sourceUrl: 'https://example.com/melune-song-download.js',
+      enabled: true,
+      installedAt: Date.now(),
+      updatedAt: Date.now(),
+      grantedPermissions: manifest.permissions,
+    });
+    expect(loaded).toBe(true);
+    expect(pluginsStore.hasMediaDownloader || pluginRuntime.hasMediaDownloader()).toBe(true);
+
+    const sheet = read('src/components/SongActionSheet.vue');
+    expect(sheet).toContain('data-song-action-download');
+    const playlist = read('src/views/PlaylistDetailView.vue');
+    expect(playlist).toContain('data-playlist-download-btn');
+    expect(playlist).toContain('data-batch-download-btn');
+    const library = read('src/views/LibraryView.vue');
+    expect(library).toContain('data-library-download-entry');
+
+    await pluginRuntime.unloadPlugin('melune-song-download');
+  });
+
+  it('wires reactive desktop lyrics config, native timeline sync, beautified Settings/Author & 8-clause disclaimer', () => {
+    const settingsTs = read('src/stores/settings.ts');
+    expect(settingsTs).toContain('desktopLyricsStyle');
+    expect(settingsTs).toContain('desktopLyricsShowInApp');
+    expect(settingsTs).toContain('desktopLyricsEnabled,');
+
+    const playerTs = read('src/stores/player.ts');
+    expect(playerTs).toContain('pushDesktopLyricsTimeline');
+    expect(playerTs).toContain('setDesktopLyricsTimeline');
+
+    const echoPlayerTs = read('src/native/echoPlayer.ts');
+    expect(echoPlayerTs).toContain('setDesktopLyricsTimeline');
+
+    const accountVue = read('src/components/AccountVipSheet.vue');
+    expect(accountVue).toContain('data-desktop-lyrics-card');
+    expect(accountVue).toContain('data-desktop-lyrics-controls');
+    expect(accountVue).toContain('data-settings-update');
+    expect(accountVue).toContain('data-settings-about');
+    expect(accountVue).toContain('data-about-author-card');
+    expect(accountVue).toContain('data-copy-diagnostics-btn');
+    expect(accountVue).toContain('data-current-changelog-toggle');
+    expect(accountVue).toContain('melune.eu.cc');
+    expect(accountVue).not.toContain(':global(.dark)');
+    expect(accountVue).not.toContain('color-mix(');
+    expect(accountVue).not.toContain('oklch(');
+    expect(accountVue).not.toContain('aspect-ratio');
+    expect(accountVue).not.toContain('will-change');
+
+    const modal = read('src/components/ComplianceDisclaimerModal.vue');
+    expect(modal).toContain("t('compliance.c8.title')");
+    for (const dict of [zhCN, zhTW, enUS]) {
+      for (let i = 1; i <= 8; i += 1) {
+        const titleKey = `compliance.c${i}.title` as keyof typeof dict;
+        const bodyKey = `compliance.c${i}.body` as keyof typeof dict;
+        expect(dict[titleKey]).toBeTruthy();
+        expect(dict[bodyKey]).toBeTruthy();
+      }
+      expect(dict['song.download']).toBeTruthy();
+      expect(dict['settings.desktopLyricsStyleGlass']).toBeTruthy();
+    }
+
+    const readmeZh = read('README.md');
+    const readmeEn = read('README.en.md');
+    const readmeTw = read('README.zh-TW.md');
+    expect(readmeZh).toContain('严禁倒卖');
+    expect(readmeZh).toContain('歌曲下载 v1.0.0');
+    expect(readmeZh).not.toContain('弥音专属全屏锁屏');
+    expect(readmeEn).toContain('Strict Prohibition on Resale');
+    expect(readmeEn).not.toContain('Editorial Full-Screen Lock Screen');
+    expect(readmeTw).toContain('嚴禁倒賣');
+    expect(readmeTw).not.toContain('彌音專屬全螢幕鎖屏');
   });
 });

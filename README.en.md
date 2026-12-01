@@ -102,8 +102,8 @@
 - **Artist & Album Profiles**: Rich artist pages (track/album/follower stats, full bio modal, follow/unfollow, hot/latest filters, multi-artist picker) and complete paginated album views.
 - **Advanced Playback**: Jetpack Media3 native 2-track lookahead queue with queue pinning/removal, play modes, playback speed, cosine-eased fade transitions (`Off` / `1.5s` / `3s` / `5s`), and seek-buffering state stability that prevents play-button flashes, cover scale twitch, and scrubber bounce.
 - **Zero-Skip Self-Healing & Trial Guard**: Per-track isolated HTTP headers prevent cross-source pre-buffering collisions; full-pipeline 30s/60s trial snippet detection and premature EOF protection drive in-place timestamp recovery without ever auto-skipping mid-song.
-- **Global Portrait Lock & Zero-Flash 3-Mode Landscape Studio**: Phones stay locked to portrait during normal browsing with zero accidental rotation. Tapping *Landscape* runs a native `FluidTransitionCurtainView` zero-flash rotation into three switchable modes — *Split Studio*, *2D Free-Pan Folia Cover Mosaic* (omnidirectional 2D inertia panning, 2D viewport virtualization mounting only ~24–36 visible tiles even for 1,000-track queues, flush in-grid `2×2` glowing hero tile with 2-line synced sweep lyrics & floating *Back to Now Playing* pill, plus automatic background fluid pause to save GPU), and *Direct-DOM 120Hz 3D Cover Flow* (`touch-action: none` gesture isolation & clip-free sizing). Portrait cover swiping uses a Direct-DOM 3-slot ring with 120Hz spring physics.
-- **Native Kotlin Floating Desktop Lyrics**: Zero-WebView `TYPE_APPLICATION_OVERLAY` subscribed directly to `EchoPlaybackService` — automatically hides inside MELUNE foreground and appears over desktop/other apps, with a 5-second live preview in Settings, dual-line/translation support, 3 font sizes, 4 color themes (including dynamic cover accent), vertical drag memory, Liquid Glass mini transport bar, and `FLAG_NOT_TOUCHABLE` touch-through lock with one-tap notification unlock.
+- **Global Portrait Lock & Plugin-Decoupled Visual Stages**: Normal browsing stays locked to portrait with zero accidental rotation. Optional *Cover World v3.0.0* dynamically registers 3 switchable Landscape Stages (*Centered Studio Lyrics*, *2D Free-Pan Folia Mosaic*, and *Zero-Flicker 2-Layer GPU 3D Cover Flow*) alongside a time-budgeted high-FPS Portrait Cover Wall — clean core stays lean when disabled.
+- **Native Kotlin Floating Desktop Lyrics**: Zero-WebView `TYPE_APPLICATION_OVERLAY` engineered with Android 11–17 `WindowContext` mounting and an in-service native lyric timeline driver that keeps ticking when the WebView sleeps in background. Offers **Liquid Glass** & **Minimal Clean** dual themes, optional *Show Inside App* toggle, 3.5s/5s preview, dual-line/translation support, 3 font sizes, 4 color themes, vertical drag memory, and `FLAG_NOT_TOUCHABLE` touch-through lock with one-tap notification unlock.
 - **Original `melune-ext/v1` Sandboxed Extension Ecosystem**: MELUNE core stays 100% pure under the principle *"100% Native MELUNE Liquid Glass UI · Plugin-First Modularity"*. Pre-configured on-demand with [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) (zero cold-start requests, zero auto-install), offering **Consumer vs. Developer dual modes**, an App Store-style Featured Spotlight carousel, crisp 4-character plugin names with live status badges, **independent OTA hot-updates decoupled from App APK releases**, Home quick-launch capsules, `melune://ext/install` deep links, mandatory SHA-256 verification, and zero-plaintext-token host proxying.
 - **Personal FM**: Personalized radio queue with automatic lookahead replenishment for uninterrupted screen-off listening.
 - **Cloud Playlists & 0ms Optimistic Snapshots**: Unified iOS 26 Liquid Glass bottom sheets for playlist creation/editing, backed by 0ms optimistic creation, instant track-count & first-cover updates with 25s anti-stale cloud replication guards, and `totalVer`-verified SQLite snapshots for 0ms opens.
@@ -111,7 +111,7 @@
 - **Track Details & Comments**: Multi-quality audio metadata specs alongside Featured / Top / Latest / Hotword comments, deduplicated floor-reply threads, 100+ native emoji mappings, real-time likes, and signed-in replies.
 - **120Hz Hardware Canvas Zero-Flicker Lyrics & Poster Studio**: 3-tier fallback engine (*KuGou KRC + Translation → NetEase Bilingual LRC → LRCLIB*) powered by a single-`<canvas>` hardware 2D renderer that eliminates WebView DOM flicker completely, offering *Word Sweep* and *Clean Line* styles, 120Hz spring scrolling, 3 font sizes, per-track sync offsets, scrub-bar chorus climax markers, and a 5-template 1080p Lyric Poster Studio.
 - **Audio Enhancement**: Custom 32-bit Float `PureToneDspAudioProcessor` (5 pop-free EQ presets + transparent loudness & soft limiter) with genuine Hi-Res / FLAC / OGG 320 playback.
-- **Dual Lock-Screen Experience, 5-Button Controls & Home Widget**: Single-tapping Previous always jumps directly to the previous track across lock screen, Bluetooth, widget, and in-app controls (backed by a native 15-track history stack for 0ms screen-off skip-back). System media cards feature a full 5-button layout (dynamic Play Mode + Prev + Play/Pause + Next + Heart) with Android 16/17 Live Updates, complemented by an opt-in **Native Kotlin Editorial Full-Screen Lock Screen** (0ms wake, fluid cover backdrop, big clock, independent dual-line synced lyrics, seekbar, 5-button deck, swipe-to-unlock) and a 4×2 dynamic album-colored home widget.
+- **5-Button System Media Controls & Home Widget**: Single-tapping Previous always jumps directly to the previous track across lock screen, Bluetooth, widget, and in-app controls (backed by a native 15-track history stack for 0ms screen-off skip-back). System & lock-screen media cards feature a full 5-button layout (dynamic Play Mode + Prev + Play/Pause + Next + Heart) with Android 16/17 Live Updates synced lyrics, paired with a 4×2 dynamic album-colored home widget.
 - **Multi-Account & Listening Insights**: Android Keystore AES-256-GCM hardware-encrypted session storage, multi-account switcher, and iOS Screen-Time-style local listening statistics charts.
 - **Persistence & Safe Backup**: All preferences, queues, history, and snapshots persist in local SQLite; plain JSON export/restore migrates stats and settings while strictly excluding all login cookies and tokens.
 - **Broad Device Compatibility**: Build-time CSS downlevel plugin automatically unwraps modern CSS for Android 11 / Chromium 80+ legacy WebViews so older phones render as cleanly as flagships.
@@ -122,7 +122,7 @@
 
 MELUNE core contains zero built-in check-in scripts, auto-team bots, or external audio scrapers. Optional community extensions run strictly inside the original **`melune-ext/v1`** sandbox:
 
-- **Curated Official Registry**: [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) ships 7 curated extensions (*Daily Check-in, Auto Team, Smart Unblock, Playlist Import v1.1 [2,000-track paginated & checkpoint resume], Local Music [read-only MediaStore scan + HD art/KRC enrichment], Sleep Timer, Lyric Cleaner*) — fetched lazily on demand, independently hot-updatable outside App releases, and never auto-installed.
+- **Curated Official Registry**: [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) ships 9 curated extensions (*Daily Check-in, Auto Team, Smart Unblock, Playlist Import [2,000-track paginated & checkpoint resume], Local Music v2.3.0 [SAF folder picker + MediaStore scan], Sleep Timer, Lyric Cleaner, Cover World v3.0.0, Song Download v1.0.0 [streaming MP3 ID3v2.3 / FLAC Vorbis & cover tagging]*) — fetched lazily on demand, independently hot-updatable outside App releases, and never auto-installed.
 - **Consumer / Developer Modes & Hardened Sandbox**: Default Consumer Mode hides technical clutter and lets you pin live capsules to Home; Developer Mode unlocks custom registries, Safe Mode, 20-entry sandbox logs, and permission audits. Enforces UTF-8 SHA-256 checksums, zero raw token exposure, `ext.data.<id>:*` isolated KV storage, and declarative Liquid Glass UI (zero `v-html`).
 - **Specs & Roadmap**: See 👉 **[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)** and **[`docs/ROADMAP.md`](docs/ROADMAP.md)** (Pad adaptation, pluggable local scan/download & headless multi-source plan).
 
@@ -138,7 +138,7 @@ MELUNE core contains zero built-in check-in scripts, auto-team bots, or external
 - **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1 (`ExoPlayer` + `MediaSessionService` + `SimpleCache`)
 - **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) (`server` submodule, direct on-device execution)
-- **Testing**: [Vitest](https://vitest.dev/) 3 (153 frontend tests) + JUnit 4 (Android native unit tests)
+- **Testing**: [Vitest](https://vitest.dev/) 3 (195 frontend tests) + JUnit 4 (Android native unit tests)
 
 ## 🚀 Quick Start
 
@@ -202,7 +202,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/EchoSystemPlugin.kt` | SQLite KV store, multi-mirror SHA-256 verified APK updater & installer, edge-to-edge safe insets, haptics, and gallery export / native share |
    | `ui/FluidTransitionCurtainView.kt` | Synchronous native `DecorView` fluid cover curtain that masks async WebView resize for zero-flash portrait/landscape transitions |
    | `overlay/DesktopLyricsOverlayManager.kt` | Native `TYPE_APPLICATION_OVERLAY` floating desktop lyrics (foreground auto-hide, 5s preview, dual-line/translation, 4 color themes, drag memory & touch-through lock with notification unlock) |
-   | `lockscreen/MeluneLockScreenActivity.kt` | Native Kotlin editorial full-screen lock screen (zero WebView, fluid backdrop, live clock, dual-line synced lyrics, 5-button deck & swipe unlock) |
+   | `plugins/AudioTagWriter.kt` | Streaming 64 KB MP3 ID3v2.3 / FLAC Vorbis metadata, cover art & synced-lyric tag writer (zero OOM, powers `melune-song-download`) |
    | `widget/PureToneWidgetProvider.kt` | 4×2 dynamic album-colored home screen playback widget with heart synchronization |
 
 5. **Build web bundle, sync Android, and run native tests & debug APK build**
@@ -222,7 +222,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 ## 🏗️ Build & Release
 
-Automated builds run via GitHub Actions ([android-build.yml](.github/workflows/android-build.yml)). Pushes to `main` and manual `workflow_dispatch` triggers execute typechecking, all 146 frontend unit tests, Android native unit tests, and upload CI APK artifacts. Pushing a `v*` tag automatically distinguishes Stable vs. Pre-release (`v*-beta*` / `v*-rc*`), signs the Release APK with the permanent keystore, verifies its certificate fingerprint, independently maintains `latest.json` and `beta.json`, publishes the GitHub Release, and purges the `updates` branch + jsDelivr CDN cache.
+Automated builds run via GitHub Actions ([android-build.yml](.github/workflows/android-build.yml)). Pushes to `main` and manual `workflow_dispatch` triggers execute typechecking, all 195 frontend unit tests, Android native unit tests, and upload CI APK artifacts. Pushing a `v*` tag automatically distinguishes Stable vs. Pre-release (`v*-beta*` / `v*-rc*`), signs the Release APK with the permanent keystore, verifies its certificate fingerprint, independently maintains `latest.json` and `beta.json`, publishes the GitHub Release, and purges the `updates` branch + jsDelivr CDN cache.
 
 **Manual Release Build:**
 
@@ -279,14 +279,16 @@ MELUNE's design, ergonomics, and documentation draw inspiration from:
 
 ## 📄 Disclaimer
 
-This project is a pure on-device third-party music client built atop public APIs strictly for personal study and technical research.
+MELUNE is a pure on-device third-party music client built atop public APIs strictly for personal study and technical research. The 8 clauses below match the in-app `ComplianceDisclaimerModal`:
 
-- **Data Source**: All music, lyrics, artwork, and comments are fetched directly from public APIs by your device; this project operates no relay servers and neither stores nor distributes copyrighted audio files
-- **Copyright**: All music content and entitlements belong to their original platforms, labels, and copyright holders; please respect intellectual property, support official music services, and remove evaluation builds within 24 hours
-- **Privacy Boundary**: Zero telemetry, analytics, or credential collection; sessions and caches stay strictly inside the local app sandbox, and JSON backups exclude all cookies and tokens
-- **Usage Restrictions**: Commercial use, paid redistribution, and unlawful usage of this project or its derivatives are strictly prohibited
-- **Liability**: Users assume full responsibility for any legal disputes, account risks, or damages arising from third-party API changes or improper use
-- **Takedown Requests**: If any rights holder believes this project infringes legitimate rights, please submit proof of ownership via [GitHub Issues](https://github.com/xhd2005/puretone/issues) and we will remove the material within **24 hours**
+1. **Educational & Strictly Non-Commercial Purpose**: Open-sourced free of charge by Hayden Xue (@xhd2005) under GNU GPL-3.0 solely for studying mobile audio architecture, Jetpack Media3, and Liquid Glass UI engineering. Permanently free and ad-free with zero monetization.
+2. **Strict Prohibition on Resale & Paid Distribution**: Selling, reselling, repackaging, gating behind paid memberships, or commercially exploiting MELUNE APKs, source code, modded builds, plugin registries, or tutorials is strictly prohibited. Official builds are released free on GitHub only; any paid channel is unauthorized fraud.
+3. **Pure On-Device Client & Zero Content Hosting**: Runs exclusively on your device. The author operates no relay or media servers and never stores, uploads, distributes, or provides copyrighted audio, lyrics, or artwork; all requests originate directly from your device.
+4. **Intellectual Property & Support Official Platforms**: All audio streams, lyrics, artwork, comments, and platform entitlements belong to their respective music platforms, record labels, and copyright holders. Please support official services and delete evaluation files within 24 hours.
+5. **Extension Ecosystem (`melune-ext/v1`) Independence & Liability**: Core remains pure with zero built-in unblocker, downloader, or scraper scripts. Extensions execute strictly inside the `melune-ext/v1` sandbox solely after manual installation and opt-in; users and respective plugin authors bear sole responsibility for any account, copyright, or compliance risks arising from official sample or community plugins.
+6. **Privacy & Local Data Boundary**: Zero telemetry, analytics, or credential collection. Sessions are encrypted via Android Keystore inside the app sandbox, and JSON backups exclude all cookies and tokens.
+7. **GNU GPL-3.0 & "AS-IS" Limitation of Liability**: Provided "AS-IS" without warranties of any kind. To the maximum extent permitted by law, the author and contributors are not liable for any direct, indirect, incidental, or consequential damages arising from the app or any extensions.
+8. **Copyright Takedown & 24-Hour Response Channel**: If any rights holder believes this project infringes legitimate rights, please submit proof of ownership via [GitHub Issues](https://github.com/xhd2005/puretone/issues) and we will remove the material within **24 hours**.
 
 **This project does not accept any commercial partnerships, advertisements, or donations.**
 

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import type { Song } from '@/types/music';
 import { echoSystem } from '@/native/echoSystem';
 import { compareSemver, FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { useAccountsStore } from './accounts';
@@ -207,6 +208,9 @@ export const usePluginsStore = defineStore('plugins', () => {
       requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
       pickLocalAudioFolder: () => echoSystem.pickLocalAudioFolder(),
       scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
+      downloadAudioFile: (opts) => echoSystem.downloadAudioFile(opts),
+      cancelAudioDownload: (taskId) => echoSystem.cancelAudioDownload(taskId),
+      onAudioDownloadProgress: (cb) => echoSystem.onAudioDownloadProgress(cb),
       getLyricStyle: () => settingsStore.lyricRenderMode,
       setLyricStyle: (styleId: string) => {
         if (styleId === 'karaoke' || styleId === 'line') {
@@ -320,6 +324,16 @@ export const usePluginsStore = defineStore('plugins', () => {
       (s) => s.supportsPortraitWall || s.id === 'mosaic' || s.engine === 'folia-canvas-mosaic',
     ),
   );
+
+  const hasMediaDownloader = computed(() => {
+    void runtimeTick.value;
+    return pluginRuntime.hasMediaDownloader();
+  });
+
+  async function enqueueMediaDownload(songs: Song[], playlistName?: string): Promise<boolean> {
+    if (safeMode.value || !Array.isArray(songs) || !songs.length) return false;
+    return pluginRuntime.enqueueMediaDownload(songs, playlistName ? { playlistName } : undefined);
+  }
 
   const registeredLyricStyles = computed(() => {
     void runtimeTick.value;
@@ -767,7 +781,7 @@ export const usePluginsStore = defineStore('plugins', () => {
   function openPluginPanel(pluginId: string): boolean {
     if (!isPluginActive(pluginId)) return false;
     activePanelPluginId.value = pluginId;
-    if (pluginId === 'melune-local-music') {
+    if (pluginId === 'melune-local-music' || pluginId === 'melune-song-download') {
       detailPluginId.value = '';
       useUiStore().accountSheetOpen = false;
       if (typeof window !== 'undefined') {
@@ -937,6 +951,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     effectiveLandscapeStages,
     hasLandscapeCapability,
     hasPortraitCoverWall,
+    hasMediaDownloader,
+    enqueueMediaDownload,
     registeredLyricStyles,
     hasLandscapeStagePreset,
     hasLyricStylePreset,

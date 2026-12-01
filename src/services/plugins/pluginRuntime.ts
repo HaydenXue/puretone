@@ -2,6 +2,9 @@ import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate }
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
 import {
   echoSystem,
+  type AudioDownloadProgressEvent,
+  type DownloadAudioFileOptions,
+  type DownloadAudioFileResult,
   type HapticStyle,
   type LocalAudioScanOptions,
   type LocalAudioScanResult,
@@ -16,6 +19,7 @@ import type {
   MeluneLandscapeStagePreset,
   MeluneLyricFilter,
   MeluneLyricStylePreset,
+  MeluneMediaDownloader,
   MelunePanelBadge,
   MelunePanelProvider,
   MelunePanelView,
@@ -27,9 +31,18 @@ import type {
   PluginLogLevel,
   PluginPlaylistSummary,
   PluginResolvedAudio,
+  PluginResolvedDownload,
   PluginRuntimeDiagnostics,
   PluginTrackSummary,
 } from './types';
+
+function formatLrcTimestamp(ms: number): string {
+  const safeMs = Math.max(0, Math.round(ms));
+  const min = Math.floor(safeMs / 60000);
+  const sec = Math.floor((safeMs % 60000) / 1000);
+  const cs = Math.floor((safeMs % 1000) / 10);
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
 
 export interface PluginHostBridge {
   getAppVersion: () => string;
@@ -46,10 +59,20 @@ export interface PluginHostBridge {
   createUserPlaylist?: (name: string, isPrivate?: boolean) => Promise<PluginPlaylistSummary | null>;
   addTracksToUserPlaylist?: (listId: string, tracks: Song[]) => Promise<number>;
   refreshUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
+  getPlaylistTracks?: (listId: string, globalCollectionId?: string) => Promise<Song[]>;
+  resolveTrackDownload?: (
+    song: Song,
+    preferredQuality?: AudioQuality,
+    enablePluginFallback?: boolean,
+  ) => Promise<PluginResolvedDownload>;
+  fetchFormattedLyrics?: (song: Song, preferBilingual?: boolean) => Promise<string>;
   checkLocalAudioPermission?: () => Promise<boolean>;
   requestLocalAudioPermission?: () => Promise<boolean>;
   pickLocalAudioFolder?: () => Promise<PickedLocalFolderResult>;
   scanLocalAudio?: (options?: LocalAudioScanOptions) => Promise<LocalAudioScanResult>;
+  downloadAudioFile?: (options: DownloadAudioFileOptions) => Promise<DownloadAudioFileResult>;
+  cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
+  onAudioDownloadProgress?: (cb: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
   getLyricStyle?: () => string;
   setLyricStyle?: (styleId: string) => void;
   getLandscapeStage?: () => string;
@@ -74,10 +97,56 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   createUserPlaylist: async () => null,
   addTracksToUserPlaylist: async () => 0,
   refreshUserPlaylists: async () => [],
+  getPlaylistTracks: async (listId: string, globalCollectionId?: string) => {
+    const res = await kugouApi.getPlaylistTracksPaged({
+      globalCollectionId,
+      listId,
+      page: 1,
+      pagesize: 300,
+    });
+    return res.songs || [];
+  },
+  resolveTrackDownload: async (song: Song, preferredQuality: AudioQuality = '320', enablePluginFallback = true) => {
+    const { resolvePlayableStream } = await import('@/services/playback/urlResolver');
+    const resolved = await resolvePlayableStream(song, preferredQuality, { enableUnblock: enablePluginFallback });
+    if (!resolved?.url || resolved.sourceTag === '试听片段') {
+      throw new Error('仅返回试听片段或暂无完整音源，已跳过下载');
+    }
+    return {
+      url: resolved.url,
+      quality: resolved.quality,
+      sourceTag: resolved.sourceTag,
+      isUnblocked: resolved.isUnblocked,
+      headers: resolved.headers,
+    };
+  },
+  fetchFormattedLyrics: async (song: Song, preferBilingual = true) => {
+    const { fetchLyricsForSong } = await import('@/services/playback/krcParser');
+    const parsed = await fetchLyricsForSong(song);
+    if (!parsed?.lines?.length) return '';
+    const out: string[] = [];
+    if (song.title) out.push(`[ti:${song.title}]`);
+    if (song.artist) out.push(`[ar:${song.artist}]`);
+    if (song.album) out.push(`[al:${song.album}]`);
+    for (const line of parsed.lines) {
+      const ts = `[${formatLrcTimestamp(line.startMs)}]`;
+      const text = String(line.text || '').trim();
+      if (!text) continue;
+      out.push(`${ts}${text}`);
+      const trans = preferBilingual ? String(line.translation || '').trim() : '';
+      if (trans && trans !== text) {
+        out.push(`${ts}${trans}`);
+      }
+    }
+    return out.join('\n');
+  },
   checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
   requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
   pickLocalAudioFolder: () => echoSystem.pickLocalAudioFolder(),
   scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
+  downloadAudioFile: (opts) => echoSystem.downloadAudioFile(opts),
+  cancelAudioDownload: (taskId) => echoSystem.cancelAudioDownload(taskId),
+  onAudioDownloadProgress: (cb) => echoSystem.onAudioDownloadProgress(cb),
   getLyricStyle: () => 'karaoke',
   setLyricStyle: () => {},
   getLandscapeStage: () => 'studio',
@@ -123,6 +192,8 @@ interface LoadedPluginEntry {
   landscapeStages: MeluneLandscapeStagePreset[];
   lyricStyles: MeluneLyricStylePreset[];
   panelProvider: MelunePanelProvider | null;
+  mediaDownloader: MeluneMediaDownloader | null;
+  downloadProgressUnsubs: Array<() => void>;
   launchHooks: Array<() => Promise<void> | void>;
   authLoginHooks: Array<(userid: string) => Promise<void> | void>;
   trackChangeHooks: Array<(track: PluginTrackSummary | null) => void>;
@@ -247,6 +318,8 @@ class MelunePluginRuntime {
       landscapeStages: [],
       lyricStyles: [],
       panelProvider: null,
+      mediaDownloader: null,
+      downloadProgressUnsubs: [],
       launchHooks: [],
       authLoginHooks: [],
       trackChangeHooks: [],
@@ -413,6 +486,28 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'kugou.playlist');
           return this.host.refreshUserPlaylists ? this.host.refreshUserPlaylists() : [];
         },
+        getPlaylistTracks: async (listId: string, globalCollectionId?: string) => {
+          this.assertPermission(id, granted, 'kugou.playlist');
+          if (this.host.getPlaylistTracks) {
+            return this.host.getPlaylistTracks(String(listId || ''), globalCollectionId);
+          }
+          const fn = DEFAULT_HOST_BRIDGE.getPlaylistTracks!;
+          return fn(String(listId || ''), globalCollectionId);
+        },
+        resolveTrackDownload: async (
+          song: Song,
+          preferredQuality: AudioQuality = '320',
+          enablePluginFallback = true,
+        ) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          const fn = this.host.resolveTrackDownload || DEFAULT_HOST_BRIDGE.resolveTrackDownload!;
+          return fn(song, preferredQuality, enablePluginFallback);
+        },
+        fetchFormattedLyrics: async (song: Song, preferBilingual = true) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          const fn = this.host.fetchFormattedLyrics || DEFAULT_HOST_BRIDGE.fetchFormattedLyrics!;
+          return fn(song, preferBilingual);
+        },
       },
       ui: {
         toast: (msg: string, durationMs?: number) => {
@@ -514,6 +609,23 @@ class MelunePluginRuntime {
             ? this.host.scanLocalAudio(options)
             : echoSystem.scanLocalAudio(options);
         },
+        downloadAudioFile: async (options: DownloadAudioFileOptions) => {
+          this.assertPermission(id, granted, 'media.download');
+          const fn = this.host.downloadAudioFile || DEFAULT_HOST_BRIDGE.downloadAudioFile!;
+          return fn(options);
+        },
+        cancelAudioDownload: async (taskId: string) => {
+          this.assertPermission(id, granted, 'media.download');
+          const fn = this.host.cancelAudioDownload || DEFAULT_HOST_BRIDGE.cancelAudioDownload!;
+          return fn(String(taskId || ''));
+        },
+        onDownloadProgress: async (handler: (ev: AudioDownloadProgressEvent) => void) => {
+          this.assertPermission(id, granted, 'media.download');
+          const fn = this.host.onAudioDownloadProgress || DEFAULT_HOST_BRIDGE.onAudioDownloadProgress!;
+          const unsub = await fn(handler);
+          entry.downloadProgressUnsubs.push(unsub);
+          return unsub;
+        },
       },
       log: (level: PluginLogLevel, message: string) => {
         const safeLevel: PluginLogLevel = level === 'error' || level === 'warn' ? level : 'info';
@@ -553,6 +665,13 @@ class MelunePluginRuntime {
         this.assertPermission(id, granted, 'landscape.stage');
         entry.landscapeStages = [];
         this.emitStatusChange();
+      },
+      registerMediaDownloader: (handler: MeluneMediaDownloader) => {
+        this.assertPermission(id, granted, 'media.download');
+        if (handler && typeof handler.enqueueTracks === 'function') {
+          entry.mediaDownloader = handler;
+          this.emitStatusChange();
+        }
       },
       registerPanel: (provider: MelunePanelProvider) => {
         this.assertPermission(id, granted, 'ui.panel');
@@ -623,6 +742,8 @@ class MelunePluginRuntime {
       landscapeStages: [],
       lyricStyles: [],
       panelProvider: null,
+      mediaDownloader: null,
+      downloadProgressUnsubs: [],
       launchHooks: [],
       authLoginHooks: [],
       trackChangeHooks: [],
@@ -636,6 +757,13 @@ class MelunePluginRuntime {
     const existing = this.loaded.get(pluginId);
     if (!existing) return;
     this.loaded.delete(pluginId);
+    for (const unsub of existing.downloadProgressUnsubs) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
     try {
       await existing.definition.teardown?.();
     } catch {
@@ -877,6 +1005,26 @@ class MelunePluginRuntime {
     const styles = this.getRegisteredLyricStyles();
     if (!id) return styles.length > 0;
     return styles.some((s) => s.id === id);
+  }
+
+  hasMediaDownloader(): boolean {
+    if (this.safeMode) return false;
+    for (const entry of this.loaded.values()) {
+      if (!entry.lastError && entry.mediaDownloader) return true;
+    }
+    return false;
+  }
+
+  async enqueueMediaDownload(songs: Song[], meta?: { playlistName?: string }): Promise<boolean> {
+    if (this.safeMode || !Array.isArray(songs) || !songs.length) return false;
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.mediaDownloader) continue;
+      await entry.mediaDownloader.enqueueTracks(songs, meta);
+      this.emitPanelUpdate(entry.id);
+      this.emitStatusChange();
+      return true;
+    }
+    return false;
   }
 
   // ---- Declarative UI Panel Host Hooks ----

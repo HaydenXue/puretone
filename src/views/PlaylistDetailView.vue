@@ -18,6 +18,7 @@ import iconBookmark from '@iconify/icons-tabler/bookmark';
 import iconBookmarkFilled from '@iconify/icons-tabler/bookmark-filled';
 import iconLock from '@iconify/icons-tabler/lock';
 import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconDownload from '@iconify/icons-tabler/download';
 import type { PlaylistActionContext, PlaylistSortMode, Song } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import {
@@ -34,6 +35,7 @@ import {
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -45,6 +47,7 @@ const router = useRouter();
 const accounts = useAccountsStore();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
+const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -300,6 +303,20 @@ function handleBatchAdd() {
   if (!selectedSongs.value.length) return;
   ui.openAddToPlaylist([...selectedSongs.value]);
   exitBatchMode();
+}
+
+async function handleDownloadPlaylist() {
+  if (!plugins.hasMediaDownloader || !filteredSongs.value.length) return;
+  echoSystem.haptic('light');
+  await plugins.enqueueMediaDownload([...filteredSongs.value], name.value);
+}
+
+async function handleBatchDownload() {
+  if (!plugins.hasMediaDownloader || !selectedSongs.value.length) return;
+  echoSystem.haptic('light');
+  const targets = [...selectedSongs.value];
+  exitBatchMode();
+  await plugins.enqueueMediaDownload(targets, name.value);
 }
 
 async function handleBatchRemove() {
@@ -739,6 +756,17 @@ onUnmounted(() => {
           </button>
 
           <button
+            v-if="plugins.hasMediaDownloader && filteredSongs.length"
+            type="button"
+            class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[12.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center gap-1.5 am-tap"
+            data-playlist-download-btn
+            @click="handleDownloadPlaylist"
+          >
+            <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text" />
+            <span>{{ t('playlist.batchDownload') }}</span>
+          </button>
+
+          <button
             v-if="isOwner && !isFavorite && listId"
             type="button"
             class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[12.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center gap-1.5 am-tap"
@@ -795,6 +823,20 @@ onUnmounted(() => {
               <Icon :icon="iconPlaylistAdd" class="w-4.5 h-4.5 shrink-0" />
               <span class="truncate">
                 {{ t('playlist.batchAdd') }}<template v-if="selectedSongs.length"> ({{ selectedSongs.length }})</template>
+              </span>
+            </button>
+
+            <button
+              v-if="plugins.hasMediaDownloader"
+              type="button"
+              class="flex-1 h-11 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
+              :disabled="!selectedSongs.length || batchBusy"
+              data-batch-download-btn
+              @click="handleBatchDownload"
+            >
+              <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text shrink-0" />
+              <span class="truncate">
+                {{ t('song.download') }}<template v-if="selectedSongs.length"> ({{ selectedSongs.length }})</template>
               </span>
             </button>
 
