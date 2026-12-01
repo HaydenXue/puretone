@@ -1,5 +1,27 @@
 # MELUNE 更新日志
 
+## v2.7.0
+
+### 新特性
+- **原生桌面悬浮歌词根因修复与 Liquid Glass / 极简双主题**：
+  - 彻底修复 Android 11–17 悬浮窗 `WindowContext` + `ContextThemeWrapper` 挂载、缺权误写 `enabled=false`、`settings.ts` 漏监听开关变更及退居后台 WebView 定时器冻结四大根因
+  - 新增 `EchoPlaybackService` 原生歌词时间轴直驱引擎（`setDesktopLyricsTimeline`），后台与息屏场景 160ms 原生二分同步滚动；支持 **液态玻璃（Liquid Glass）/ 极简悬浮** 双主题与「应用内也显示桌面歌词」开关
+- **「歌曲下载」官方扩展（`melune-song-download@1.0.0`）**：
+  - 原生 Kotlin 64 KB 流式下载 + zero-bloat `AudioTagWriter`（无损内嵌 MP3 ID3v2.3 / FLAC Vorbis 标题、歌手、专辑、封面与逐字歌词，并生成 `.lrc` 伴随文件）
+  - 严格按需插件化联动：仅在插件启用后于单曲菜单、歌单详情/多选与曲库页展现下载入口，核心零膨胀
+- **横屏舞台与竖版封面视界全面插件解耦（配合 `melune-folia@3.0.0`）**：
+  - 主程序回归纯净竖屏播放器；「封面视界 v3.0.0」按需注册 **「居中词轴沉浸台」「2D 自由平铺 Folia 封面矩阵」「2-Layer GPU 零闪烁 3D 封面墙」** 三大横屏模式，停用即隐藏入口与设置并自动退出横屏
+  - 竖版「封面视界」重构「歌手」页球面蜂窝网格、底部焦点胶囊直达、单帧时间预算精灵烘焙与动态 `1.5x -> 2.0x` 高清纹理重绘
+- **原生 SAF 文件管理器选目录与全屏「本地音乐」（配合 `melune-local-music@2.3.0`）**：支持 `ACTION_OPEN_DOCUMENT_TREE` 选取系统目录并与 MediaStore 混合去重扫描、`/plugin/:id` 全屏插件页、折叠高级抽屉与轻量封面/歌词补全
+- **偏好设置、更新日志、作者页与 8 条合规声明重塑**：Settings 重组为分组 iOS 26 卡片、「软件更新」内置当前版本更新日志、独立作者卡片（`melune.eu.cc` / GitHub / `melune-plugins`）与一键「复制环境诊断信息」；免责声明扩展至 8 条并三语同步 README
+
+### 体验优化
+- **待播清单触控拖拽排序 & 后台保活健康检查**：右侧 `≡` 触控手柄 + 260ms 非被动长按跟手调整播放顺序，并加强息屏持续播控与 5 首预解析队列续播
+- **首包异步分片启动加速**：`App.vue` 非首屏浮层与横屏舞台全量 `defineAsyncComponent` 按需挂载，主入口 JS 体积大幅瘦身
+
+### 移除项
+- **移除原生全屏锁屏功能**：彻底移除设置页开关、`MeluneLockScreenActivity` 及熄屏唤醒广播，精简保留全端 5 键系统媒体控制卡片与 4×2 动态取色桌面小组件
+
 ## v2.7.0-beta.4
 
 ### 新特性

@@ -343,18 +343,23 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
 describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
   const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
 
-  it('extracts current version release notes via extractVersionChangelog and keeps beta.4 versions aligned', () => {
+  it('extracts current version release notes via extractVersionChangelog and keeps v2.7.0 stable versions aligned', () => {
     const md = read('CHANGELOG.md');
-    const beta4 = extractVersionChangelog(md, '2.7.0-beta.4');
-    expect(beta4).toContain('melune-song-download@1.0.0');
-    expect(beta4).toContain('Liquid Glass');
-    expect(beta4).not.toContain('## v2.7.0-beta.3');
+    const stableBody = extractVersionChangelog(md, '2.7.0');
+    expect(stableBody).toContain('melune-song-download@1.0.0');
+    expect(stableBody).toContain('Liquid Glass');
+    expect(stableBody).not.toContain('## v2.7.0-beta.4');
+
+    const extractedStable = extractChangelogSection(md, 'v2.7.0');
+    expect(extractedStable).toContain('### 新特性');
+    expect(extractedStable).toContain('### 移除项');
+    expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.0-beta.4');
+    expect(pkg.version).toBe('2.7.0');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 38');
-    expect(gradle).toContain('versionName "2.7.0-beta.4"');
+    expect(gradle).toContain('versionCode 39');
+    expect(gradle).toContain('versionName "2.7.0"');
   });
 
   it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
@@ -392,7 +397,7 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     const pluginsStore = usePluginsStore();
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.0-beta.4',
+      getAppVersion: () => '2.7.0',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
