@@ -115,18 +115,18 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     expect(storeKt).toContain('climaxEndMs');
 
     const spectralKt = read('android/app/src/main/java/com/xhd2005/puretone/player/SpectralVocalRemover.kt');
-    expect(spectralKt).toContain('cohEff');
-    expect(spectralKt).toContain('coerceIn(0.015, 1.0)');
+    expect(spectralKt).toContain('smoothCenterMask');
+    expect(spectralKt).toContain('coerceIn(0.008, 1.0)');
   });
 
-  it('supports melune-karaoke@2.0.1 button-row downloads, custom ONNX import hook, and AI model switching', async () => {
+  it('supports melune-karaoke@2.1.0 button-row downloads, custom ONNX import hook, and AI model switching', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.0.1');
+    expect(manifest.version).toBe('2.1.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -211,9 +211,9 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     });
     expect(loaded).toBe(true);
 
-    // Before custom import: AI section renders explicit download button-rows (no silent missing UI!)
+    // Before custom import: AI model section renders explicit download button-rows (no silent missing UI!)
     const initialPanel = await pluginRuntime.renderPluginPanel('melune-karaoke');
-    const aiBlocks = initialPanel?.sections[2]?.blocks || [];
+    const aiBlocks = initialPanel?.sections[1]?.blocks || [];
     const dlButtons = aiBlocks.flatMap((b) => (b.type === 'button-row' ? b.buttons.map((btn) => btn.action) : []));
     expect(dlButtons).toContain('download_ai_model');
     expect(dlButtons).toContain('import_custom_model');
@@ -223,8 +223,8 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     expect(importCalls).toBe(1);
 
     const updatedPanel = await pluginRuntime.renderPluginPanel('melune-karaoke');
-    const updatedKv = updatedPanel?.sections[1]?.blocks.find((b) => b.type === 'kv-grid');
-    expect(updatedKv?.type === 'kv-grid' ? updatedKv.items[2].value : '').toBe('自定义');
+    const modelHeaders = (updatedPanel?.sections[1]?.blocks || []).filter((b) => b.type === 'compact-header');
+    expect(modelHeaders.some((h) => h.type === 'compact-header' && (h.subtitle || '').includes('当前默认模型'))).toBe(true);
 
     // Verify native fallback + PyTorch training scaffold files exist
     expect(await echoPlayer.getTrackAcousticProfile()).toEqual({ found: false });

@@ -146,9 +146,8 @@ internal class SpectralVocalRemover {
         fft.forward(reR, imR)
 
         val binHz = sampleRateHz / fftSize.toDouble()
-        var drumTransientEnergy = 0.0
 
-        // 2. First pass: accumulate broadband energy & instantaneous phase coherence
+        // 2. First pass: accumulate per-bin power & instantaneous phase coherence
         for (k in 0 until halfBins) {
             val lr = reL[k]
             val li = imL[k]
@@ -160,11 +159,6 @@ internal class SpectralVocalRemover {
             pwrSmoothL[k] += panAlpha * (pL - pwrSmoothL[k])
             pwrSmoothR[k] += panAlpha * (pR - pwrSmoothR[k])
 
-            val freq = k * binHz
-            if (freq < 220.0 || freq > 4800.0) {
-                drumTransientEnergy += pL + pR
-            }
-
             val crossRe = lr * rr + li * ri
             val denom = pL + pR + 1e-12
             val coh = ((2.0 * crossRe) / denom).coerceIn(0.0, 1.0)
@@ -174,20 +168,7 @@ internal class SpectralVocalRemover {
             smoothCoherence[k] = smoothed
         }
 
-        val fluxRatio = if (prevBroadbandEnergy > 1e-9) {
-            drumTransientEnergy / (prevBroadbandEnergy + 1e-12)
-        } else {
-            1.0
-        }
-        prevBroadbandEnergy += 0.25 * (drumTransientEnergy - prevBroadbandEnergy)
-        // Protect snare/kick transients by easing mid attenuation slightly on sharp percussive hits
-        val transientGuard = if (fluxRatio > 2.2) {
-            (1.0 - min(0.32, (fluxRatio - 2.2) * 0.10))
-        } else {
-            1.0
-        }
-
-        // 3. 3-bin spectral smoothing on coherence mask before spectral subtraction
+        // 3. 3-bin spectral smoothing on coherence & apply Direct Adaptive Center Null
         for (k in 0 until halfBins) {
             val left = smoothCoherence[max(0, k - 1)]
             val cur = smoothCoherence[k]
@@ -203,17 +184,17 @@ internal class SpectralVocalRemover {
                 else -> 0.0
             }
 
-            // Calibrated steep soft-knee coherence mask: leaves wide stereo intact (C <= 0.16)
-            // while deeply attenuating real-mix lead vocals (C >= 0.68) with zero warble.
-            val cohEff = ((cohSmoothed - 0.16) / 0.52).coerceIn(0.0, 1.0)
-            val sup = cohEff * strength * bandWeight * transientGuard
-            rawCenterMask[k] = (1.0 - sup).coerceIn(0.015, 1.0)
+            // Direct Adaptive Center Null across vocal band (110..7800 Hz):
+            // Never lets overlapping stereo instruments/reverb weaken lead vocal removal,
+            // while 3-bin + temporal smoothing prevents musical noise / warble ("电颤音").
+            val sup = strength * bandWeight
+            rawCenterMask[k] = (1.0 - sup).coerceIn(0.008, 1.0)
             // Temporal smoothing across frames for warble-free decay
-            smoothCenterMask[k] = 0.58 * smoothCenterMask[k] + 0.42 * rawCenterMask[k]
+            smoothCenterMask[k] = 0.50 * smoothCenterMask[k] + 0.50 * rawCenterMask[k]
         }
 
-        // Gentle accompaniment loudness & air makeup so track matches original level (+1.6 dB when active)
-        val bodyMakeup = 1.0 + 0.20 * strength
+        // Gentle accompaniment loudness & air makeup without lifting residual center vocal bleed
+        val bodyMakeup = 1.0 + 0.12 * strength
 
         // 4. Modify bins 0..N/2 and enforce conjugate symmetry on k in 1..N/2-1
         for (k in 0 until halfBins) {
@@ -236,9 +217,13 @@ internal class SpectralVocalRemover {
                 outBinRIm = ri * bassLinear
             } else {
                 // Adaptive L/R panning balance alpha catches slightly off-center lead vocal
+                // while locking alpha near 1.0 when stereo instruments overlap center vocals
                 val pSumL = pwrSmoothL[k] + 1e-12
                 val pSumR = pwrSmoothR[k] + 1e-12
-                val alpha = sqrt(pSumL / pSumR).coerceIn(0.72, 1.40)
+                val cohVal = smoothCoherence[k]
+                val rawAlpha = sqrt(pSumL / pSumR).coerceIn(0.72, 1.40)
+                val panConfidence = ((cohVal - 0.35) / 0.55).coerceIn(0.0, 1.0)
+                val alpha = 1.0 + (rawAlpha - 1.0) * panConfidence
                 val invAlpha = 1.0 / alpha
 
                 // Residual side (vocal-cancelled stereo difference) vs adaptive pan-balanced center
@@ -250,9 +235,8 @@ internal class SpectralVocalRemover {
                 val centerGain = smoothCenterMask[k]
 
                 // De-cloud stereo vocal plate reverb inside formant band (280..4500 Hz) without boosting Side
-                val cohVal = smoothCoherence[k]
                 val sideDamp = if (freq in 280.0..4500.0 && cohVal > 0.30) {
-                    (1.0 - 0.34 * strength * (cohVal - 0.30) / 0.70).coerceIn(0.65, 1.0)
+                    (1.0 - 0.30 * strength * (cohVal - 0.30) / 0.70).coerceIn(0.70, 1.0)
                 } else {
                     1.0
                 }

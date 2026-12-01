@@ -1,5 +1,18 @@
 # MELUNE 更新日志
 
+## v2.7.1-beta.5
+
+### 关键修复与重构
+- **24/32-bit 无损 FLAC DSP 全格式接管 & 真·强力实时去人声**：
+  - [PureToneDspAudioProcessor.kt](android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt) 新增 `C.ENCODING_PCM_24BIT` 与 `C.ENCODING_PCM_32BIT` 64-bit Double 链路支持，解决部分 24-bit 无损 FLAC 歌曲播放时被拒接/旁路导致伴唱消音完全无效的问题
+  - [SpectralVocalRemover.kt](android/app/src/main/java/com/xhd2005/puretone/player/SpectralVocalRemover.kt) 升级为 **自适应中置硬切（Direct Adaptive Center Null）**，拉满即对 `110–7800 Hz` 人声带中置深切至 `-42 dB`，摆脱伴奏/混响干扰下的漏声痛点并保持无电颤音与低音完整度
+- **AI 超清流式低内存重构（根治 OOM 闪退 & 提速）**：
+  - [OnnxVocalSeparator.kt](android/app/src/main/java/com/xhd2005/puretone/player/OnnxVocalSeparator.kt) 与 [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) 启用 `android:largeHeap="true"`，重构解码与分块推理为**全流式磁盘 PCM + 流式 WAV 写出**（JVM 堆峰值从 `~420 MB` 降至 `< 22 MB`）；显式关闭 ONNX 无限增长 Arena 内存池、尝试开启 ARM64 `XNNPACK`、优先直接复用 Media3 `SimpleCache` 本地音频缓存免重下，分离完毕立即释放原生模型会话内存并兜底捕获 `OutOfMemoryError`
+  - 新增端侧真实推理耗时与实时率（`RTF`）遥测，点按「AI 超清」时先自动保持实时消音不冷场，分离完毕原地无缝切入
+- **无遮挡播放页微标交互 & `melune-karaoke@2.1.0` 一屏重构**：
+  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 移除底栏白色麦克风大方块，改在 **`无损 FLAC` 旁新增同款极简磨砂「伴唱」微标**；轻点微标在最底部 44px 底栏原地无遮挡切换控制条（开关 + 连续滑块 + AI 超清 + ⚙设置 + 收起），绝不挡住歌名、歌手、红心和进度条
+  - **`melune-karaoke@2.1.0`** 重塑为简洁「原唱 / 实时伴奏 / AI 超清」三态 A/B 瞬切、实测耗时/RTF 看板与折叠式「高级音效与播放页显示」抽屉
+
 ## v2.7.1-beta.4
 
 ### 新特性与核心强化

@@ -33,8 +33,8 @@ function createMemoryStorage(): Storage {
 describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI & Loudness Boost', () => {
   it('configures Android arm64-v8a ONNX Runtime, MixedRadixFft, SpectralVocalRemover, OnnxVocalSeparator & +2.5dB loudness DSP', () => {
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 43');
-    expect(gradle).toContain('versionName "2.7.1-beta.4"');
+    expect(gradle).toContain('versionCode 44');
+    expect(gradle).toContain('versionName "2.7.1-beta.5"');
     expect(gradle).toContain("abiFilters 'arm64-v8a'");
     expect(gradle).toContain('com.microsoft.onnxruntime:onnxruntime-android:1.32.0');
 
@@ -86,7 +86,7 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
   it('uses Apple Music Sing monochrome footer icon + floating slider/AI bar and removes redundant guide vocal mode', () => {
     const npSheet = read('src/components/NowPlayingSheet.vue');
     expect(npSheet).not.toContain('data-karaoke-quick-pill');
-    expect(npSheet).toContain('data-karaoke-footer-btn');
+    expect(npSheet).toContain('data-karaoke-meta-btn');
     expect(npSheet).toContain('data-karaoke-sing-bar');
     expect(npSheet).toContain('data-karaoke-strength-slider');
     expect(npSheet).toContain('data-karaoke-ai-btn');
@@ -100,14 +100,14 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
     expect(fxSheet).toContain('karaoke.engineAi');
   });
 
-  it('loads real melune-karaoke v2.0.0 with guide->instrumental migration and AI separation actions', async () => {
+  it('loads real melune-karaoke v2.1.0 with guide->instrumental migration and AI separation actions', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.0.1');
+    expect(manifest.version).toBe('2.1.0');
     expect(manifest.minAppVersion).toBe('2.7.1-beta.3');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
@@ -177,7 +177,7 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
 
     const panel = await pluginRuntime.renderPluginPanel('melune-karaoke');
     const modeSeg = panel?.sections[0]?.blocks[0];
-    expect(modeSeg?.type === 'segmented' ? modeSeg.options.map((o) => o.id) : []).toEqual(['off', 'instrumental']);
+    expect(modeSeg?.type === 'segmented' ? modeSeg.options.map((o) => o.id) : []).toEqual(['off', 'stft', 'ai']);
 
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'download_ai_model', { modelId: 'kara' });
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'separate_current_ai');

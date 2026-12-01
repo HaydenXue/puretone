@@ -1478,14 +1478,16 @@ function openAudioEffectSheet() {
 }
 
 const singBarOpen = ref(false);
-const karaokeStrengthPct = computed(() =>
-  Math.round(Math.max(20, Math.min(100, (plugins.karaokeState?.strength ?? 1) * 100))),
-);
+const karaokeStrengthPct = computed(() => {
+  const s = plugins.karaokeState?.strength;
+  if (!plugins.karaokeState?.enabled || !s || s <= 0) return 100;
+  return Math.round(Math.max(10, Math.min(100, s * 100)));
+});
 
 watch(
-  () => plugins.karaokeState?.enabled,
-  (enabled) => {
-    if (!enabled) singBarOpen.value = false;
+  () => ui.nowPlayingOpen,
+  (open) => {
+    if (!open) singBarOpen.value = false;
   },
 );
 
@@ -1498,25 +1500,20 @@ watch(
   },
 );
 
-function onTapKaraokeFooterBtn() {
+function onTapKaraokeMetaPill() {
   echoSystem.haptic('light');
-  if (!plugins.karaokeState?.enabled) {
-    void plugins.setKaraokeMode('instrumental');
-    singBarOpen.value = true;
-    return;
-  }
-  if (!singBarOpen.value) {
-    singBarOpen.value = true;
-    return;
-  }
-  void plugins.setKaraokeMode('off');
-  singBarOpen.value = false;
+  singBarOpen.value = !singBarOpen.value;
 }
 
-function onTapKaraokeTurnOff() {
+function onTapKaraokeToggleMode() {
   echoSystem.haptic('selection');
-  void plugins.setKaraokeMode('off');
-  singBarOpen.value = false;
+  const next = plugins.karaokeState?.enabled ? 'off' : 'instrumental';
+  void plugins.setKaraokeMode(next);
+}
+
+function openKaraokeSettingsPanel() {
+  echoSystem.haptic('light');
+  plugins.openPlugin('melune-karaoke');
 }
 
 function onKaraokeStrengthInput(ev: Event) {
@@ -1971,62 +1968,6 @@ async function onTapAiKaraokeBtn() {
             'is-lyrics-backdrop': ui.nowPlayingMode === 'lyrics',
           }"
         >
-          <Transition name="am-expand">
-            <div
-              v-if="singBarOpen && plugins.hasKaraokeCapability"
-              class="np-sing-bar"
-              data-karaoke-sing-bar
-              @click.stop
-            >
-              <button
-                type="button"
-                class="np-sing-pill-btn am-tap"
-                data-karaoke-off-btn
-                @click="onTapKaraokeTurnOff"
-              >
-                {{ t('karaoke.singOff') }}
-              </button>
-              <div v-if="plugins.karaokeState?.engine === 'ai'" class="np-sing-ai-active-label">
-                {{ t('karaoke.aiActive') }}
-              </div>
-              <div v-else class="np-sing-slider-wrap">
-                <input
-                  type="range"
-                  min="20"
-                  max="100"
-                  step="5"
-                  :value="karaokeStrengthPct"
-                  class="np-sing-slider"
-                  :aria-label="t('karaoke.strengthLabel')"
-                  data-karaoke-strength-slider
-                  @input="onKaraokeStrengthInput"
-                />
-                <span class="np-sing-pct tabular-nums">{{ karaokeStrengthPct }}%</span>
-              </div>
-              <button
-                type="button"
-                class="np-sing-ai-btn am-tap"
-                :class="{
-                  'is-ai-on': plugins.karaokeState?.engine === 'ai',
-                  'is-busy': plugins.aiKaraokeStatus.isSeparating,
-                }"
-                data-karaoke-ai-btn
-                @click="onTapAiKaraokeBtn"
-              >
-                <Icon :icon="iconSparkles" class="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {{
-                    plugins.aiKaraokeStatus.isSeparating
-                      ? `${plugins.aiKaraokeStatus.separatingPct}%`
-                      : plugins.karaokeState?.engine === 'ai'
-                        ? t('karaoke.aiActiveShort')
-                        : t('karaoke.aiBtn')
-                  }}
-                </span>
-              </button>
-            </div>
-          </Transition>
-
           <div class="px-1">
             <div
               class="scrub-hit"
@@ -2053,6 +1994,31 @@ async function onTapAiKaraokeBtn() {
                   @click.stop="openAudioEffectSheet"
                 >
                   {{ player.sourceTag }}
+                </button>
+                <button
+                  v-if="plugins.hasKaraokeCapability && plugins.isPlayerShortcutVisible('melune-karaoke')"
+                  type="button"
+                  class="px-2 py-0.5 rounded-[6px] text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0 transition-colors"
+                  :class="
+                    plugins.karaokeState?.enabled || singBarOpen
+                      ? 'bg-white/28 text-white'
+                      : 'bg-white/14 text-white/90'
+                  "
+                  data-karaoke-meta-btn
+                  @click.stop="onTapKaraokeMetaPill"
+                >
+                  <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5 shrink-0" />
+                  <span>
+                    {{
+                      plugins.aiKaraokeStatus.isSeparating
+                        ? `AI ${plugins.aiKaraokeStatus.separatingPct}%`
+                        : plugins.karaokeState?.engine === 'ai'
+                          ? t('karaoke.aiActiveShort')
+                          : plugins.karaokeState?.enabled
+                            ? t('karaoke.modeInstrumental')
+                            : t('karaoke.quickPillOff')
+                    }}
+                  </span>
                 </button>
                 <button
                   v-if="showChorusJump"
@@ -2085,7 +2051,81 @@ async function onTapAiKaraokeBtn() {
             </button>
           </div>
 
-          <div class="np-footer-bar">
+          <!-- In-place bottom slot: toggles seamlessly between clean footer tools & zero-overlap Karaoke Sing bar -->
+          <div
+            v-if="singBarOpen && plugins.hasKaraokeCapability"
+            class="np-sing-bar"
+            data-karaoke-sing-bar
+            @click.stop
+          >
+            <button
+              type="button"
+              class="np-sing-pill-btn am-tap"
+              :class="{ 'is-on': Boolean(plugins.karaokeState?.enabled) }"
+              data-karaoke-toggle-btn
+              @click="onTapKaraokeToggleMode"
+            >
+              {{ plugins.karaokeState?.enabled ? t('karaoke.modeInstrumental') : t('karaoke.singOff') }}
+            </button>
+            <div v-if="plugins.karaokeState?.engine === 'ai'" class="np-sing-ai-active-label">
+              {{ t('karaoke.aiActive') }}
+            </div>
+            <div v-else class="np-sing-slider-wrap">
+              <input
+                type="range"
+                min="10"
+                max="100"
+                step="5"
+                :value="karaokeStrengthPct"
+                class="np-sing-slider"
+                :aria-label="t('karaoke.strengthLabel')"
+                data-karaoke-strength-slider
+                @input="onKaraokeStrengthInput"
+              />
+              <span class="np-sing-pct tabular-nums">{{ karaokeStrengthPct }}%</span>
+            </div>
+            <button
+              type="button"
+              class="np-sing-ai-btn am-tap"
+              :class="{
+                'is-ai-on': plugins.karaokeState?.engine === 'ai',
+                'is-busy': plugins.aiKaraokeStatus.isSeparating,
+              }"
+              data-karaoke-ai-btn
+              @click="onTapAiKaraokeBtn"
+            >
+              <Icon :icon="iconSparkles" class="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {{
+                  plugins.aiKaraokeStatus.isSeparating
+                    ? `${plugins.aiKaraokeStatus.separatingPct}%`
+                    : plugins.karaokeState?.engine === 'ai'
+                      ? t('karaoke.aiActiveShort')
+                      : t('karaoke.aiBtn')
+                }}
+              </span>
+            </button>
+            <button
+              type="button"
+              class="np-sing-icon-btn am-tap"
+              :aria-label="t('karaoke.fineTune')"
+              data-karaoke-settings-btn
+              @click="openKaraokeSettingsPanel"
+            >
+              <Icon :icon="iconAdjustments" class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="np-sing-icon-btn am-tap"
+              aria-label="Close"
+              data-karaoke-close-btn
+              @click="singBarOpen = false"
+            >
+              <Icon :icon="iconX" class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div v-else class="np-footer-bar">
             <button
               type="button"
               class="np-tool-btn am-tap"
@@ -2112,18 +2152,6 @@ async function onTapAiKaraokeBtn() {
               @click="openAudioEffectSheet"
             >
               <Icon :icon="iconAdjustments" class="w-6 h-6" />
-            </button>
-
-            <button
-              v-if="plugins.hasKaraokeCapability && plugins.isPlayerShortcutVisible('melune-karaoke')"
-              type="button"
-              class="np-tool-btn am-tap"
-              :class="{ 'is-on': Boolean(plugins.karaokeState?.enabled) }"
-              :aria-label="t('karaoke.title')"
-              data-karaoke-footer-btn
-              @click="onTapKaraokeFooterBtn"
-            >
-              <Icon :icon="iconMicrophone2" class="w-6 h-6" />
             </button>
 
             <button
@@ -2615,6 +2643,7 @@ async function onTapAiKaraokeBtn() {
   display: flex;
   align-items: center;
   justify-content: space-around;
+  min-height: 44px;
   padding-top: 2px;
 }
 
@@ -2643,8 +2672,8 @@ async function onTapAiKaraokeBtn() {
 .np-sing-bar {
   display: flex;
   align-items: center;
-  padding: 6px 8px;
-  margin-bottom: 2px;
+  min-height: 44px;
+  padding: 5px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -2653,7 +2682,7 @@ async function onTapAiKaraokeBtn() {
 }
 
 .np-sing-pill-btn {
-  height: 28px;
+  height: 30px;
   padding: 0 11px;
   border-radius: 999px;
   border: 0;
@@ -2661,6 +2690,25 @@ async function onTapAiKaraokeBtn() {
   color: rgba(255, 255, 255, 0.92);
   font-size: 11.5px;
   font-weight: 600;
+  flex-shrink: 0;
+}
+
+.np-sing-pill-btn.is-on {
+  background: rgba(255, 255, 255, 0.92);
+  color: #111111;
+}
+
+.np-sing-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  margin-left: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 

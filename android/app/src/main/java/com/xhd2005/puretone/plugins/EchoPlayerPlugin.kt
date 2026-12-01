@@ -412,7 +412,12 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                         .put("isSeparating", snap.isSeparating)
                         .put("separatingPct", snap.separatingPct)
                         .put("currentTrackHasAiStem", snap.currentTrackHasAiStem)
-                        .put("playingAiStem", snap.playingAiStem),
+                        .put("playingAiStem", snap.playingAiStem)
+                        .put("lastInferenceMs", snap.lastInferenceMs)
+                        .put("lastAudioDurationMs", snap.lastAudioDurationMs)
+                        .put("lastRtf", snap.lastRtf)
+                        .put("lastModelId", snap.lastModelId)
+                        .put("lastModelBytes", snap.lastModelBytes),
                 )
             }
         }

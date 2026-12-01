@@ -120,6 +120,11 @@ export const usePluginsStore = defineStore('plugins', () => {
     separatingPct: 0,
     currentTrackHasAiStem: false,
     playingAiStem: false,
+    lastInferenceMs: 0,
+    lastAudioDurationMs: 0,
+    lastRtf: 0,
+    lastModelId: '',
+    lastModelBytes: 0,
   });
   let aiListenersBound = false;
 

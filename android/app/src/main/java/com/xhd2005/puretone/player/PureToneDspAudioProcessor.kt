@@ -333,7 +333,11 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         val encoding = inputAudioFormat.encoding
-        if (encoding != C.ENCODING_PCM_FLOAT && encoding != C.ENCODING_PCM_16BIT) {
+        if (encoding != C.ENCODING_PCM_FLOAT &&
+            encoding != C.ENCODING_PCM_16BIT &&
+            encoding != C.ENCODING_PCM_24BIT &&
+            encoding != C.ENCODING_PCM_32BIT
+        ) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
@@ -508,7 +512,12 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         val format = inputAudioFormat
         val channels = format.channelCount.coerceAtLeast(1)
         val sampleRate = format.sampleRate.coerceAtLeast(8000).toDouble()
-        val bytesPerFrame = channels * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        val bytesPerSample = when (format.encoding) {
+            C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_32BIT -> 4
+            C.ENCODING_PCM_24BIT -> 3
+            else -> 2
+        }
+        val bytesPerFrame = channels * bytesPerSample
         if (bytesPerFrame > 0) {
             processedFrames.addAndGet((remaining / bytesPerFrame).toLong())
         }
@@ -535,12 +544,57 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        if (format.encoding == C.ENCODING_PCM_FLOAT) {
-            processPcmFloat(inputBuffer, out, channels)
-        } else {
-            processPcm16(inputBuffer, out, channels)
+        when (format.encoding) {
+            C.ENCODING_PCM_FLOAT -> processPcmFloat(inputBuffer, out, channels)
+            C.ENCODING_PCM_24BIT -> processPcm24(inputBuffer, out, channels)
+            C.ENCODING_PCM_32BIT -> processPcm32(inputBuffer, out, channels)
+            else -> processPcm16(inputBuffer, out, channels)
         }
         out.flip()
+    }
+
+    private fun processPcm24(input: ByteBuffer, output: ByteBuffer, channels: Int) {
+        val frameBytes = channels * 3
+        val frameCount = input.remaining() / frameBytes
+        val frameBuf = DoubleArray(channels)
+        for (f in 0 until frameCount) {
+            for (c in 0 until channels) {
+                val b0 = input.get().toInt() and 0xFF
+                val b1 = input.get().toInt() and 0xFF
+                val b2 = input.get().toInt() // Keep sign bit on high byte
+                val sample24 = b0 or (b1 shl 8) or (b2 shl 16)
+                frameBuf[c] = sample24.toDouble() / 8388608.0
+            }
+            processFrameInPlace(frameBuf, channels)
+            for (c in 0 until channels) {
+                val scaled = (frameBuf[c] * 8388607.0).roundToInt().coerceIn(-8388608, 8388607)
+                output.put((scaled and 0xFF).toByte())
+                output.put(((scaled ushr 8) and 0xFF).toByte())
+                output.put(((scaled ushr 16) and 0xFF).toByte())
+            }
+        }
+        while (input.hasRemaining()) {
+            output.put(input.get())
+        }
+    }
+
+    private fun processPcm32(input: ByteBuffer, output: ByteBuffer, channels: Int) {
+        val frameBytes = channels * 4
+        val frameCount = input.remaining() / frameBytes
+        val frameBuf = DoubleArray(channels)
+        for (f in 0 until frameCount) {
+            for (c in 0 until channels) {
+                frameBuf[c] = input.getInt().toDouble() / 2147483648.0
+            }
+            processFrameInPlace(frameBuf, channels)
+            for (c in 0 until channels) {
+                val scaled = (frameBuf[c] * 2147483647.0).coerceIn(-2147483648.0, 2147483647.0).roundToInt()
+                output.putInt(scaled)
+            }
+        }
+        while (input.hasRemaining()) {
+            output.put(input.get())
+        }
     }
 
     private fun processPcmFloat(input: ByteBuffer, output: ByteBuffer, channels: Int) {

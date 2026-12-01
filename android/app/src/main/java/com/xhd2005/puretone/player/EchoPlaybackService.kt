@@ -520,6 +520,10 @@ class EchoPlaybackService : MediaSessionService() {
     @Volatile private var aiDownloadPct: Int = 0
     @Volatile private var aiSeparatingTrackSeq: Int = -1
     @Volatile private var aiSeparatingPct: Int = 0
+    @Volatile private var aiLastInferenceMs: Long = 0L
+    @Volatile private var aiLastAudioDurationMs: Long = 0L
+    @Volatile private var aiLastModelId: String = ""
+    @Volatile private var aiLastModelBytes: Long = 0L
     private var activeAiStemPath: String? = null
     private var activeAiStemTrackSeq: Int = -1
     private var aiOriginalEntry: QueuedTrackEntry? = null
@@ -2503,6 +2507,11 @@ class EchoPlaybackService : MediaSessionService() {
         val separatingPct: Int,
         val currentTrackHasAiStem: Boolean,
         val playingAiStem: Boolean,
+        val lastInferenceMs: Long = 0L,
+        val lastAudioDurationMs: Long = 0L,
+        val lastRtf: Double = 0.0,
+        val lastModelId: String = "",
+        val lastModelBytes: Long = 0L,
     )
 
     fun getAiKaraokeStatusSnapshot(): AiKaraokeStatusSnapshot {
@@ -2519,6 +2528,11 @@ class EchoPlaybackService : MediaSessionService() {
             separatingPct = if (isSep) aiSeparatingPct else 0,
             currentTrackHasAiStem = hasStem,
             playingAiStem = isAiStemActiveForCurrentTrack(),
+            lastInferenceMs = aiLastInferenceMs,
+            lastAudioDurationMs = aiLastAudioDurationMs,
+            lastRtf = OnnxVocalSeparator.computeRtf(aiLastInferenceMs, aiLastAudioDurationMs),
+            lastModelId = aiLastModelId,
+            lastModelBytes = aiLastModelBytes,
         )
     }
 
@@ -2632,9 +2646,22 @@ class EchoPlaybackService : MediaSessionService() {
             aiSeparator.cancelSeparation()
             aiSeparationJob?.cancel()
         }
+        // Keep real-time STFT accompaniment active immediately so user hears vocal removal while AI separates
+        if (!vocalRemovalEnabled) {
+            vocalRemovalEnabled = true
+            for (deck in decks) {
+                applyDspSettingsToDeck(deck)
+            }
+        }
         aiSeparatingTrackSeq = targetSeq
         aiSeparatingPct = 1
         bridgeListener?.onAiSeparationProgress(targetSeq, spec.id, 1, "starting")
+
+        val audioCache = try {
+            getOrCreateAudioCache(applicationContext)
+        } catch (_: Exception) {
+            null
+        }
 
         aiSeparationJob = serviceScope.launch(Dispatchers.IO) {
             val res = aiSeparator.separateTrackToWav(
@@ -2642,6 +2669,8 @@ class EchoPlaybackService : MediaSessionService() {
                 sourceUrl = entry.url,
                 headers = entry.headers,
                 modelId = spec.id,
+                cacheKey = entry.cacheKey,
+                audioCache = audioCache,
             ) { pct, stage ->
                 aiSeparatingPct = pct
                 bridgeListener?.onAiSeparationProgress(targetSeq, spec.id, pct, stage)
@@ -2649,6 +2678,12 @@ class EchoPlaybackService : MediaSessionService() {
             aiSeparatingTrackSeq = -1
             aiSeparatingPct = 0
             if (res.ok && res.stemPath.isNotBlank()) {
+                if (res.inferenceMs > 0L && res.audioDurationMs > 0L) {
+                    aiLastInferenceMs = res.inferenceMs
+                    aiLastAudioDurationMs = res.audioDurationMs
+                    aiLastModelId = res.modelId
+                    aiLastModelBytes = res.modelBytes
+                }
                 mainHandler.post {
                     if (currentTrackSeq == targetSeq && isPlayerReady()) {
                         vocalRemovalEnabled = true

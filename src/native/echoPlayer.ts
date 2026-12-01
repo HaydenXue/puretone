@@ -102,6 +102,11 @@ export interface AiKaraokeStatus {
   separatingPct: number;
   currentTrackHasAiStem: boolean;
   playingAiStem: boolean;
+  lastInferenceMs?: number;
+  lastAudioDurationMs?: number;
+  lastRtf?: number;
+  lastModelId?: string;
+  lastModelBytes?: number;
 }
 
 export interface AiKaraokeModelProgressEvent {

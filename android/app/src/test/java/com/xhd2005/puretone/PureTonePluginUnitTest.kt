@@ -1227,4 +1227,99 @@ class PureTonePluginUnitTest {
         assertEquals(2048, resolved.dimF)
         assertEquals(256, resolved.dimT)
     }
+
+    @Test
+    fun beta5_24bitHiResDsp_denseMixVocalNull_andStreamingWavRtfHelpers() {
+        // 1. 24-bit PCM FLAC path must be accepted cleanly & suppress centered vocals without overflow/NaN
+        val dsp24 = PureToneDspAudioProcessor().apply {
+            setPreset("flat")
+            setVolumeLeveling(false)
+            setOutputGainDb(0.0)
+            setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 100.0, highCutHz = 7800.0, bassBoostDb = 0.0)
+        }
+        val fmt24 = androidx.media3.common.audio.AudioProcessor.AudioFormat(
+            44_100,
+            2,
+            androidx.media3.common.C.ENCODING_PCM_24BIT,
+        )
+        val outFmt24 = dsp24.configure(fmt24)
+        assertEquals(androidx.media3.common.C.ENCODING_PCM_24BIT, outFmt24.encoding)
+        dsp24.flush()
+
+        val frames = 16_384
+        val inBuf24 = java.nio.ByteBuffer.allocate(frames * 2 * 3).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val sr = 44_100
+        for (f in 0 until frames) {
+            val v = (0.35 * sin(2.0 * PI * 700.0 * f / sr) * 8388607.0).toInt().coerceIn(-8388608, 8388607)
+            for (ch in 0 until 2) {
+                inBuf24.put((v and 0xFF).toByte())
+                inBuf24.put(((v ushr 8) and 0xFF).toByte())
+                inBuf24.put(((v ushr 16) and 0xFF).toByte())
+            }
+        }
+        inBuf24.flip()
+        dsp24.queueInput(inBuf24)
+        val outBuf24 = dsp24.output
+        assertEquals(frames * 6, outBuf24.remaining())
+        // Skip first half warm-up, measure centered vocal RMS on second half
+        outBuf24.position((frames / 2) * 6)
+        var outSq24 = 0.0
+        var n24 = 0
+        while (outBuf24.remaining() >= 6) {
+            val l0 = outBuf24.get().toInt() and 0xFF
+            val l1 = outBuf24.get().toInt() and 0xFF
+            val l2 = outBuf24.get().toInt()
+            val sampleL = ((l0 or (l1 shl 8) or (l2 shl 16)).toDouble()) / 8388608.0
+            val r0 = outBuf24.get().toInt() and 0xFF
+            val r1 = outBuf24.get().toInt() and 0xFF
+            val r2 = outBuf24.get().toInt()
+            val sampleR = ((r0 or (r1 shl 8) or (r2 shl 16)).toDouble()) / 8388608.0
+            val mid = 0.5 * (sampleL + sampleR)
+            outSq24 += mid * mid
+            n24++
+        }
+        val midRms24 = sqrt(outSq24 / n24.coerceAtLeast(1))
+        assertTrue("Expected 24-bit Hi-Res FLAC centered vocal to drop >= 24 dB, got midRms=$midRms24", midRms24 < 0.025)
+
+        // 2. Dense co-channel overlap mix (centered vocal + equal stereo instruments at overlapping frequencies)
+        val remover = SpectralVocalRemover()
+        remover.configure(44_100.0, lowCutHz = 100.0, highCutHz = 7800.0, bassBoostDb = 0.0)
+        val pair = DoubleArray(2)
+        var cos650 = 0.0
+        var sin650 = 0.0
+        var cnt = 0
+        for (f in 0 until frames) {
+            val vocal = 0.35 * sin(2.0 * PI * 650.0 * f / sr)
+            val instOverlapL = 0.30 * sin(2.0 * PI * 650.0 * f / sr + 1.4)
+            val instOverlapR = -0.30 * sin(2.0 * PI * 650.0 * f / sr + 1.4)
+            remover.processSample(vocal + instOverlapL, vocal + instOverlapR, strength = 1.0, wet = 1.0, outPair = pair)
+            if (f >= frames / 2) {
+                val midOut = 0.5 * (pair[0] + pair[1])
+                val ph = 2.0 * PI * 650.0 * f / sr
+                cos650 += midOut * cos(ph)
+                sin650 += midOut * sin(ph)
+                cnt++
+            }
+        }
+        val ampOut = 2.0 * sqrt(cos650 * cos650 + sin650 * sin650) / cnt.coerceAtLeast(1)
+        assertTrue("Expected dense overlapping vocal attenuation <= 0.04 of 0.35 (got $ampOut)", ampOut <= 0.35 * 0.04)
+
+        // 3. Streaming WAV header patcher + RTF calculation
+        assertEquals(0.25, OnnxVocalSeparator.computeRtf(45_000L, 180_000L), 0.001)
+        assertEquals(0.0, OnnxVocalSeparator.computeRtf(0L, 180_000L), 0.001)
+        val tempDir = java.nio.file.Files.createTempDirectory("melune_wav_patch").toFile()
+        try {
+            val f = java.io.File(tempDir, "stream.wav")
+            java.io.FileOutputStream(f).use { os ->
+                os.write(OnnxVocalSeparator.buildStereoWavHeader(0L, 44_100))
+                os.write(ByteArray(400))
+            }
+            OnnxVocalSeparator.patchWavHeaderSizes(f, 100L)
+            val hdr = java.nio.ByteBuffer.wrap(f.readBytes().copyOf(44)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            assertEquals(436, hdr.getInt(4))
+            assertEquals(400, hdr.getInt(40))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
