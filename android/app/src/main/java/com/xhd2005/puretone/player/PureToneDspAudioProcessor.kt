@@ -8,6 +8,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -153,8 +154,11 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
     private val configVersion = AtomicInteger(0)
     private val trackResetVersion = AtomicInteger(0)
+    private val processedFrames = AtomicLong(0L)
     private var appliedVersion = -1
     private var appliedTrackResetVersion = -1
+
+    fun getProcessedFrames(): Long = processedFrames.get()
 
     private var currentPreset: String = "flat"
     private var currentTargetLufs: Double = DEFAULT_TARGET_LUFS
@@ -181,6 +185,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var currentLevelerWet: Double = 0.0
     private var targetLevelerWet: Double = 0.0
     private var levelerWetStep: Double = 0.001
+
+    // Smooth stereo stage width factor for "live" preset (0.0 .. 1.0)
+    private var currentLiveWidthWet: Double = 0.0
+    private var targetLiveWidthWet: Double = 0.0
 
     // Real-time band-split Mid/Side vocal-removal crossover state (4th-order Linkwitz-Riley on Mid)
     private var currentVocalWet: Double = 0.0
@@ -352,6 +360,8 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         startMakeupLinear = targetMakeupLinear
         targetLevelerWet = if (leveling) 1.0 else 0.0
         currentLevelerWet = targetLevelerWet
+        targetLiveWidthWet = if (sanitizePreset(preset) == "live") 1.0 else 0.0
+        currentLiveWidthWet = targetLiveWidthWet
         syncVocalRemovalState(sampleRate.toDouble(), immediate = true)
         resetLoudnessState(resetTrackAccumulators = true)
         appliedVersion = configVersion.get()
@@ -390,6 +400,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         crossfadeRemainingFrames = 0
         currentMakeupLinear = targetMakeupLinear
         currentLevelerWet = targetLevelerWet
+        currentLiveWidthWet = targetLiveWidthWet
         currentVocalWet = targetVocalWet
         resetLoudnessState(resetTrackAccumulators = false)
     }
@@ -451,6 +462,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         val nextPreset = desiredPreset
         val nextLeveling = desiredLeveling
         targetLevelerWet = if (nextLeveling) 1.0 else 0.0
+        targetLiveWidthWet = if (nextPreset == "live") 1.0 else 0.0
         syncVocalRemovalState(sampleRateHz, immediate = false)
 
         if (tVer != appliedTrackResetVersion) {
@@ -478,6 +490,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         val format = inputAudioFormat
         val channels = format.channelCount.coerceAtLeast(1)
         val sampleRate = format.sampleRate.coerceAtLeast(8000).toDouble()
+        val bytesPerFrame = channels * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        if (bytesPerFrame > 0) {
+            processedFrames.addAndGet((remaining / bytesPerFrame).toLong())
+        }
         syncPendingConfig(sampleRate)
 
         val out = replaceOutputBuffer(remaining)
@@ -487,6 +503,8 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             crossfadeRemainingFrames == 0 &&
             targetLevelerWet == 0.0 &&
             currentLevelerWet == 0.0 &&
+            targetLiveWidthWet == 0.0 &&
+            currentLiveWidthWet == 0.0 &&
             targetVocalWet == 0.0 &&
             currentVocalWet == 0.0 &&
             abs(currentMakeupLinear - 1.0) < 1e-6
@@ -578,6 +596,13 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentVocalWet = (currentVocalWet - levelerWetStep).coerceAtLeast(targetVocalWet)
         }
 
+        // Advance Live stereo stage width ramp smoothly
+        if (currentLiveWidthWet < targetLiveWidthWet) {
+            currentLiveWidthWet = (currentLiveWidthWet + levelerWetStep).coerceAtMost(targetLiveWidthWet)
+        } else if (currentLiveWidthWet > targetLiveWidthWet) {
+            currentLiveWidthWet = (currentLiveWidthWet - levelerWetStep).coerceAtLeast(targetLiveWidthWet)
+        }
+
         // Stage 0: Band-split 4th-order Linkwitz-Riley Mid/Side Vocal Removal (stereo only)
         if (channels == 2 && currentVocalWet > 1e-6) {
             val wet = currentVocalWet
@@ -619,6 +644,14 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             for (c in 0 until channels) {
                 samples[c] *= currentMakeupLinear
             }
+        }
+
+        // Gentle M/S stereo width enhancement for "live" preset (skipped while vocal removal already expands side)
+        if (channels == 2 && currentLiveWidthWet > 1e-6 && currentVocalWet <= 1e-6) {
+            val mid = 0.5 * (samples[0] + samples[1])
+            val side = 0.5 * (samples[0] - samples[1]) * (1.0 + 0.22 * currentLiveWidthWet)
+            samples[0] = mid + side
+            samples[1] = mid - side
         }
 
         // Stage 2: ITU-R BS.1770-4 K-weighted side-chain measurement + bidirectional AGC
@@ -705,6 +738,27 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         return out
     }
 
+    internal fun processPcm16SamplesForTest(
+        interleavedSamples: ShortArray,
+        sampleRateHz: Int = 48000,
+        channels: Int = 2,
+    ): ShortArray {
+        val format = AudioFormat(sampleRateHz, channels, C.ENCODING_PCM_16BIT)
+        if (inputAudioFormat != format) {
+            configure(format)
+            flush()
+        }
+        val inBuf = ByteBuffer.allocateDirect(interleavedSamples.size * 2)
+            .order(java.nio.ByteOrder.nativeOrder())
+        for (s in interleavedSamples) inBuf.putShort(s)
+        inBuf.flip()
+        queueInput(inBuf)
+        val outBuf = output
+        val out = ShortArray(outBuf.remaining() / 2)
+        for (i in out.indices) out[i] = outBuf.getShort()
+        return out
+    }
+
     companion object {
         private const val CROSSFADE_SECONDS = 0.035 // 35ms click-free dual-bank ramp
         private const val SOFT_LIMIT_KNEE = 0.85    // ~ -1.4 dBFS: completely transparent 1:1 below knee
@@ -718,9 +772,9 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         const val MIN_GAIN_DB = -18.0
         const val MAX_GAIN_DB = 7.5
         const val NOISE_FLOOR_LUFS = -58.0
-        const val DEFAULT_VOCAL_LOW_CUT_HZ = 170.0
-        const val DEFAULT_VOCAL_HIGH_CUT_HZ = 5200.0
-        const val DEFAULT_VOCAL_BASS_BOOST_DB = 2.0
+        const val DEFAULT_VOCAL_LOW_CUT_HZ = 130.0
+        const val DEFAULT_VOCAL_HIGH_CUT_HZ = 7500.0
+        const val DEFAULT_VOCAL_BASS_BOOST_DB = 2.5
         private const val BUTTERWORTH_Q = 0.7071067811865476
 
         fun sanitizeVocalStrength(raw: Double): Double {
@@ -730,12 +784,12 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
         fun sanitizeVocalLowCutHz(raw: Double): Double {
             if (!raw.isFinite()) return DEFAULT_VOCAL_LOW_CUT_HZ
-            return raw.coerceIn(80.0, 320.0)
+            return raw.coerceIn(70.0, 400.0)
         }
 
         fun sanitizeVocalHighCutHz(raw: Double): Double {
             if (!raw.isFinite()) return DEFAULT_VOCAL_HIGH_CUT_HZ
-            return raw.coerceIn(3000.0, 9000.0)
+            return raw.coerceIn(2200.0, 10000.0)
         }
 
         fun sanitizeVocalBassBoostDb(raw: Double): Double {
@@ -856,10 +910,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
          */
         fun presetGainsDb(preset: String): DoubleArray {
             return when (sanitizePreset(preset)) {
-                "vocal" -> doubleArrayOf(-1.4, -0.5, 2.4, 2.8, 1.0)
-                "bass" -> doubleArrayOf(4.2, 2.2, -0.8, 0.4, 1.2)
-                "night" -> doubleArrayOf(1.2, 0.5, -0.6, -2.6, -4.0)
-                "live" -> doubleArrayOf(2.4, -1.2, 0.6, 2.2, 3.4)
+                "vocal" -> doubleArrayOf(-3.2, -1.5, 3.6, 4.4, 1.8)
+                "bass" -> doubleArrayOf(6.8, 3.8, -1.6, 0.4, 1.2)
+                "night" -> doubleArrayOf(2.0, 0.8, -1.2, -4.5, -6.8)
+                "live" -> doubleArrayOf(4.2, -2.6, 0.8, 3.6, 5.2)
                 else -> doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0)
             }
         }
@@ -869,10 +923,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
          */
         fun presetMakeupGainDb(preset: String): Double {
             return when (sanitizePreset(preset)) {
-                "vocal" -> 0.4
-                "bass" -> 0.2
-                "night" -> 1.2
-                "live" -> 0.5
+                "vocal" -> 0.0
+                "bass" -> -0.8
+                "night" -> 0.6
+                "live" -> -0.4
                 else -> 0.0
             }
         }

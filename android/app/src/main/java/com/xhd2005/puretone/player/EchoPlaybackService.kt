@@ -832,6 +832,13 @@ class EchoPlaybackService : MediaSessionService() {
             setPreset(eqPresetName)
             setVolumeLeveling(volumeLevelingEnabled)
             setTargetLufs(volumeTargetLufs)
+            setVocalRemovalConfig(
+                enabled = vocalRemovalEnabled,
+                strength = vocalRemovalStrength,
+                lowCutHz = vocalRemovalLowCutHz,
+                highCutHz = vocalRemovalHighCutHz,
+                bassBoostDb = vocalRemovalBassBoostDb,
+            )
         }
         val deckMediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(ResilientAudioLoadErrorPolicy())
@@ -842,8 +849,10 @@ class EchoPlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
+                // Keep float-output disabled on the Sink so Media3 1.5.1 never bypasses
+                // audioProcessorChain (PureToneDspAudioProcessor still runs 64-bit Double internally).
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(dsp))
                     .build()
@@ -2390,6 +2399,10 @@ class EchoPlaybackService : MediaSessionService() {
                 )
             }
         }
+    }
+
+    fun getDspProcessedFrames(): Long {
+        return if (isPlayerReady()) activeDeck.dsp.getProcessedFrames() else 0L
     }
 
     fun setLiveLyric(lyricLine: String) = mainHandler.post {

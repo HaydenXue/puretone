@@ -57,6 +57,7 @@ watch(
   ([s]) => {
     if (s) void runScan();
   },
+  { immediate: true },
 );
 
 async function pick(cand: UnblockCandidate, pin: boolean) {

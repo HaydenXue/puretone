@@ -121,21 +121,21 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.1-beta.1');
+    expect(pkg.version).toBe('2.7.1-beta.2');
     expect(FALLBACK_APP_VERSION).toBe(pkg.version);
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 40');
+    expect(gradle).toContain('versionCode 41');
     expect(gradle).toContain(`versionName "${pkg.version}"`);
   });
 
-  it('verifies melune-folia v3.0.0 2-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
+  it('verifies melune-folia v3.1.0 2-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.version).toBe('3.1.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
     let landscapeStage = 'studio';

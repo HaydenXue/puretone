@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 type FluidQuad = [string, string, string, string];
 
@@ -8,7 +8,21 @@ const DEFAULT_QUAD: FluidQuad = ['#233b86', '#192458', '#0e1638', '#241948'];
 const props = defineProps<{
   active?: boolean;
   colors?: FluidQuad;
+  staticMode?: boolean;
 }>();
+
+const staticBgStyle = computed(() => {
+  const c = Array.isArray(props.colors) && props.colors.length === 4 ? props.colors : DEFAULT_QUAD;
+  return {
+    background: [
+      `radial-gradient(circle at 22% 20%, ${c[0]} 0%, transparent 56%)`,
+      `radial-gradient(circle at 82% 26%, ${c[1]} 0%, transparent 54%)`,
+      `radial-gradient(circle at 26% 84%, ${c[2]} 0%, transparent 58%)`,
+      `radial-gradient(circle at 80% 82%, ${c[3]} 0%, transparent 54%)`,
+      '#0b0b0e',
+    ].join(', '),
+  };
+});
 
 const docVisible = ref(typeof document === 'undefined' ? true : !document.hidden);
 
@@ -62,7 +76,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="fluid-bg" :class="{ paused: !active || !docVisible }" aria-hidden="true">
+  <!-- Ultra-lightweight single-layer static mesh for landscape 3D/Studio (saves ~340MB GPU tiles!) -->
+  <div v-if="staticMode" class="fluid-static-bg" :style="staticBgStyle" aria-hidden="true" data-fluid-static>
+    <div class="fluid-scrim" />
+  </div>
+
+  <div v-else class="fluid-bg" :class="{ paused: !active || !docVisible }" aria-hidden="true">
     <!-- Buffer Layer A -->
     <div class="fluid-layer" :class="{ 'is-front': activeSlot === 'a' }">
       <div
@@ -116,6 +135,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.fluid-static-bg {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  background: #0d0d10;
+  z-index: 0;
+}
+
 .fluid-bg {
   position: absolute;
   top: 0;
@@ -126,8 +156,6 @@ onUnmounted(() => {
   background: #0d0d10;
   z-index: 0;
   contain: strict;
-  backface-visibility: hidden;
-  transform: translateZ(0);
 }
 
 .fluid-layer {
@@ -139,7 +167,6 @@ onUnmounted(() => {
   opacity: 0;
   z-index: 1;
   transition: opacity 780ms ease;
-  will-change: opacity;
 }
 
 .fluid-layer.is-front {
@@ -165,32 +192,32 @@ onUnmounted(() => {
 }
 
 .orb-1 {
-  width: 118vw;
-  height: 118vw;
+  width: 118vmin;
+  height: 118vmin;
   top: -32%;
   left: -34%;
   animation: drift-a 20s ease-in-out infinite alternate;
 }
 
 .orb-2 {
-  width: 112vw;
-  height: 112vw;
+  width: 112vmin;
+  height: 112vmin;
   top: 12%;
   right: -40%;
   animation: drift-b 24s ease-in-out infinite alternate;
 }
 
 .orb-3 {
-  width: 124vw;
-  height: 124vw;
+  width: 124vmin;
+  height: 124vmin;
   bottom: -36%;
   left: -26%;
   animation: drift-c 27s ease-in-out infinite alternate;
 }
 
 .orb-4 {
-  width: 102vw;
-  height: 102vw;
+  width: 102vmin;
+  height: 102vmin;
   bottom: -6%;
   right: -28%;
   animation: drift-d 22s ease-in-out infinite alternate;
@@ -214,6 +241,7 @@ onUnmounted(() => {
 .fluid-bg.paused .orb,
 .fluid-layer:not(.is-front) .orb {
   animation-play-state: paused;
+  will-change: auto;
 }
 
 @keyframes drift-a {

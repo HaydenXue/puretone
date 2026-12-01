@@ -81,7 +81,7 @@ describe('v2.6.4-beta.4 Plugin Tab Switch Fix, Folia Lyrics Removal & Chip Wrapp
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const actualSha = computeUtf8Sha256Hex(code);
     expect(manifestRaw.sha256).toBe(actualSha);
-    expect(manifestRaw.version).toBe('3.0.0');
+    expect(manifestRaw.version).toBe('3.1.0');
 
     const manifest = validatePluginManifest(manifestRaw);
     pluginRuntime.setHostBridge({

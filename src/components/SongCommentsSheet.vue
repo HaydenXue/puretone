@@ -363,6 +363,7 @@ watch(
     void fetchComments(true, true);
     void loadEnrichedTrackDetails(next, seq);
   },
+  { immediate: true },
 );
 
 function switchSubMode(next: CommentSubMode) {

@@ -206,6 +206,7 @@ watch(
       }
     }
   },
+  { immediate: true },
 );
 
 watch(

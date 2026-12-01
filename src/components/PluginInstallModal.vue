@@ -23,6 +23,7 @@ watch(
   () => {
     showTechDetails.value = plugins.developerMode;
   },
+  { immediate: true },
 );
 </script>
 

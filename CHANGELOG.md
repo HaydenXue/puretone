@@ -1,5 +1,26 @@
 # MELUNE 更新日志
 
+## v2.7.1-beta.2
+
+### 修复
+- **真机伴唱消音 & 均衡器 / 响度提升 0 效果根因修复**：
+  - 修复 Jetpack Media3 `DefaultAudioSink` 启用 `.setEnableFloatOutput(true)` 时，高分辨率解码格式跳过自定义 `audioProcessorChain` 导致自研 `PureToneDspAudioProcessor` 被完全旁路的底层漏洞；改由 `PureToneDspAudioProcessor` 统一承接全链路 64-bit Double 高精度信号处理并稳定输出至混音器
+  - 修复 `EchoPlayerPlugin.setVocalRemovalConfig` 首次未绑定后台服务时静默丢弃伴唱配置，及双解码队列（`A/B Deck`）切换时可能漏同步伴唱 DSP 参数的问题
+  - 放宽伴唱中心消人声带宽（默认 `130–7500Hz`、新增 **强力消音 `100–9000Hz`**），并增强 **5 档听感均衡器** 频响曲线与 Live 现场中侧（M/S）立体声展宽（带 `-0.3 dBFS` 透明防破音限幅）
+- **应用内更新进度条卡 2% & 懒加载浮层首开同步修复**：
+  - 修复 `App.vue` 异步懒加载重构后 `UpdateModal` 等 9 个模态抽屉首次弹出时 `watch(open/info)` 缺少 `{ immediate: true }` 导致的进度条停滞与初始状态漏挂载问题
+  - 原生下载器新增 `Accept-Encoding: identity`、`expectedSizeBytes` 字节兜底推算（解决国内加速镜像分块传输无 `Content-Length` 卡滞）、实时下载速率（`MB/s`）及 **取消下载** 按钮
+- **横屏 3D 封面墙与沉浸工作台彻底消除闪烁**：
+  - 修复横屏时 `FluidCoverBackground` 在透明舞台后方持续渲染 8 颗超大 `124vw` 光球造成 Android WebView 显存瓦片 cache 溢出的问题：横屏切为超轻量单层静态渐变底布，竖版改用紧凑 `vmin` 尺寸并在切至后台/非封面页自动释放合成提示
+  - [LandscapeStudioStage.vue](src/components/LandscapeStudioStage.vue) 进度条改用零重排 `transform: scaleX(...)` 渲染；[CoverFlowStage.vue](src/components/CoverFlowStage.vue) 消除高频内联 `:ref` 抖动、将脉冲指示点移出 3D 旋转盒并用零矩阵中心平卡彻底杜绝像素撕裂与闪烁
+
+### 体验优化与插件升级
+- **伴唱顺手调节 & 播放页快捷按钮可自定义隐藏**：
+  - 播放页进度条右侧 `伴唱` 胶囊一键直达 62% 轻量调节抽屉，原唱 / 导唱留声 / 纯伴奏与频段切换更顺手
+  - `melune-ext/v1` 新增 `ctx.ui.getPlayerShortcutVisible()` / `setPlayerShortcutVisible()` 协议，用户可在 **伴唱消音 v1.0.1 / 音源解灰 v1.3.0 / 封面视界 v3.1.0** 插件面板内随时隐藏或恢复播放页上的对应快捷按钮
+- **防误操作批量下载保护（配合 `melune-song-download@1.1.0`）**：
+  - 移除歌单详情顶栏一键整单下载按钮及插件内「歌单整单批量下载」面板；保留手动多选勾选下载，并在勾选超过 5 首时弹出 Liquid Glass 二次确认抽屉
+
 ## v2.7.1-beta.1
 
 ### 新特性

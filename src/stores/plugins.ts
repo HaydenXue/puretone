@@ -44,6 +44,7 @@ interface PluginsMetaRecord {
   pinnedIds?: string[];
   libraryPinnedIds?: string[];
   libraryDismissedIds?: string[];
+  hiddenPlayerShortcutIds?: string[];
   developerMode?: boolean;
   lastAutoSyncAt?: number;
 }
@@ -97,6 +98,7 @@ export const usePluginsStore = defineStore('plugins', () => {
   const detailPluginId = ref('');
   const detailMode = ref<'panel' | 'manage'>('panel');
   const detailCanReturnToPanel = ref(false);
+  const hiddenPlayerShortcutIds = ref<string[]>([]);
   const pendingReview = ref<PluginInstallReview | null>(null);
   const defaultRegistryDismissed = ref(false);
   const defaultLoading = ref(false);
@@ -286,6 +288,10 @@ export const usePluginsStore = defineStore('plugins', () => {
         ui.accountSheetOpen = false;
         void router.push(`/playlist/${encodeURIComponent(cleanId)}`);
       },
+      getPlayerShortcutVisible: (pluginId: string) => isPlayerShortcutVisible(pluginId),
+      setPlayerShortcutVisible: (pluginId: string, visible: boolean) => {
+        void setPlayerShortcutVisible(pluginId, visible);
+      },
     });
   }
 
@@ -295,6 +301,7 @@ export const usePluginsStore = defineStore('plugins', () => {
       pinnedIds: [...pinnedIds.value],
       libraryPinnedIds: [...libraryPinnedIds.value],
       libraryDismissedIds: [...libraryDismissedIds.value],
+      hiddenPlayerShortcutIds: [...hiddenPlayerShortcutIds.value],
       developerMode: developerMode.value,
       lastAutoSyncAt: lastAutoSyncAt.value,
     };
@@ -488,6 +495,32 @@ export const usePluginsStore = defineStore('plugins', () => {
     return nextPinned;
   }
 
+  function isPlayerShortcutVisible(pluginId: string): boolean {
+    void runtimeTick.value;
+    return !hiddenPlayerShortcutIds.value.includes(pluginId);
+  }
+
+  async function setPlayerShortcutVisible(pluginId: string, visible: boolean): Promise<boolean> {
+    const cleanId = String(pluginId || '').trim();
+    if (!cleanId) return true;
+    const currentlyVisible = !hiddenPlayerShortcutIds.value.includes(cleanId);
+    const nextVisible = Boolean(visible);
+    if (currentlyVisible !== nextVisible) {
+      if (nextVisible) {
+        hiddenPlayerShortcutIds.value = hiddenPlayerShortcutIds.value.filter((id) => id !== cleanId);
+      } else {
+        hiddenPlayerShortcutIds.value = [...hiddenPlayerShortcutIds.value, cleanId];
+      }
+      runtimeTick.value += 1;
+      await persistMeta();
+    }
+    return nextVisible;
+  }
+
+  async function togglePlayerShortcutVisible(pluginId: string): Promise<boolean> {
+    return setPlayerShortcutVisible(pluginId, !isPlayerShortcutVisible(pluginId));
+  }
+
   const libraryPanelPlugins = computed(() => {
     void runtimeTick.value;
     if (safeMode.value || !libraryPinnedIds.value.length) return [];
@@ -589,6 +622,9 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
     libraryDismissedIds.value = nextLibDismissed;
     libraryPinnedIds.value = nextLibPinned;
+    hiddenPlayerShortcutIds.value = Array.isArray(savedMeta?.hiddenPlayerShortcutIds)
+      ? savedMeta.hiddenPlayerShortcutIds.filter((id): id is string => typeof id === 'string')
+      : [];
     pluginRuntime.setSafeMode(safeMode.value);
 
     // Strictly local hydration: ZERO network fetches on cold start!
@@ -1018,6 +1054,10 @@ export const usePluginsStore = defineStore('plugins', () => {
       libraryPinnedIds.value = libraryPinnedIds.value.filter((id) => id !== pluginId);
       metaChanged = true;
     }
+    if (hiddenPlayerShortcutIds.value.includes(pluginId)) {
+      hiddenPlayerShortcutIds.value = hiddenPlayerShortcutIds.value.filter((id) => id !== pluginId);
+      metaChanged = true;
+    }
     if (metaChanged) {
       await persistMeta();
     }
@@ -1106,6 +1146,10 @@ export const usePluginsStore = defineStore('plugins', () => {
     libraryPinnedIds,
     libraryDismissedIds,
     libraryPanelPlugins,
+    hiddenPlayerShortcutIds,
+    isPlayerShortcutVisible,
+    setPlayerShortcutVisible,
+    togglePlayerShortcutVisible,
     hasDefaultRegistry,
     enabledCount,
     hasAudioResolverPlugin,

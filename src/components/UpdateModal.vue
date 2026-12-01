@@ -17,11 +17,14 @@ const { t } = useI18n();
 const info = computed(() => ui.updateReleaseInfo);
 
 const downloading = ref(false);
+const cancelling = ref(false);
 const progressPct = ref(0);
 const downloadedText = ref('');
+const speedText = ref('');
 const activeNodeLabel = ref('');
 const errorText = ref('');
 let unsubProgress: (() => void) | null = null;
+let listenerSetupPromise: Promise<void> | null = null;
 
 interface ParsedNoteLine {
   type: 'heading' | 'bullet' | 'text';
@@ -45,37 +48,77 @@ const formattedNotes = computed<ParsedNoteLine[]>(() => {
     });
 });
 
-watch(info, async (val) => {
-  errorText.value = '';
-  progressPct.value = 0;
-  downloadedText.value = '';
-  activeNodeLabel.value = '';
-  downloading.value = false;
-  if (val && !unsubProgress) {
-    unsubProgress = await echoSystem.onUpdateDownloadProgress((ev) => {
-      if (ev.sourceLabel) activeNodeLabel.value = ev.sourceLabel;
-      if (ev.error) {
-        downloading.value = false;
-        errorText.value = ev.error;
-        return;
-      }
-      progressPct.value = ev.percent;
-      if (ev.totalBytes > 0) {
-        downloadedText.value = `${formatBytes(ev.downloadedBytes)} / ${formatBytes(ev.totalBytes)}`;
-      } else if (ev.downloadedBytes > 0) {
-        downloadedText.value = formatBytes(ev.downloadedBytes);
-      }
-      if (ev.done) {
-        downloading.value = false;
-        ui.showToast('安装包校验通过，请在系统弹窗中确认安装');
-      }
-    });
+async function ensureProgressListener(): Promise<void> {
+  if (unsubProgress) return;
+  if (!listenerSetupPromise) {
+    listenerSetupPromise = echoSystem
+      .onUpdateDownloadProgress((ev) => {
+        if (ev.sourceLabel) activeNodeLabel.value = ev.sourceLabel;
+        if (ev.cancelled) {
+          downloading.value = false;
+          cancelling.value = false;
+          progressPct.value = 0;
+          downloadedText.value = '';
+          speedText.value = '';
+          errorText.value = '';
+          ui.showToast(t('update.cancelledToast'));
+          return;
+        }
+        if (ev.error) {
+          downloading.value = false;
+          cancelling.value = false;
+          speedText.value = '';
+          errorText.value = ev.error;
+          return;
+        }
+        progressPct.value = Math.max(0, Math.min(100, Number(ev.percent || 0)));
+        if (ev.totalBytes > 0) {
+          downloadedText.value = `${formatBytes(ev.downloadedBytes)} / ${formatBytes(ev.totalBytes)}`;
+        } else if (ev.downloadedBytes > 0) {
+          downloadedText.value = formatBytes(ev.downloadedBytes);
+        }
+        if (ev.speedBytesPerSec && ev.speedBytesPerSec > 0 && !ev.done) {
+          speedText.value = `${formatBytes(ev.speedBytesPerSec)}/s`;
+        } else if (ev.done) {
+          speedText.value = '';
+        }
+        if (ev.done) {
+          downloading.value = false;
+          cancelling.value = false;
+          ui.showToast('安装包校验通过，请在系统弹窗中确认安装');
+        }
+      })
+      .then((unsub) => {
+        unsubProgress = unsub;
+      })
+      .finally(() => {
+        listenerSetupPromise = null;
+      });
   }
-});
+  await listenerSetupPromise;
+}
+
+watch(
+  info,
+  async (val) => {
+    errorText.value = '';
+    progressPct.value = 0;
+    downloadedText.value = '';
+    speedText.value = '';
+    activeNodeLabel.value = '';
+    downloading.value = false;
+    cancelling.value = false;
+    if (val) {
+      await ensureProgressListener();
+    }
+  },
+  { immediate: true },
+);
 
 onUnmounted(() => {
   unsubProgress?.();
   unsubProgress = null;
+  listenerSetupPromise = null;
 });
 
 function close() {
@@ -99,22 +142,39 @@ async function handleDownloadInstall() {
     return;
   }
 
+  await ensureProgressListener();
   downloading.value = true;
+  cancelling.value = false;
   progressPct.value = 2;
+  speedText.value = '';
   activeNodeLabel.value = candidates[0].label;
   const res = await echoSystem.downloadAndInstallApk({
     url: candidates[0].url,
     candidates,
     fileName: info.value.apkFileName,
     expectedSha256: info.value.apkSha256,
+    expectedSizeBytes: info.value.apkSizeBytes || 0,
   });
   if (!res.started) {
     downloading.value = false;
+    cancelling.value = false;
     if (res.message) {
       errorText.value = res.message;
       ui.showToast(res.message, 3200);
     }
   }
+}
+
+async function handleCancelDownload() {
+  if (!downloading.value || cancelling.value) return;
+  echoSystem.haptic('light');
+  cancelling.value = true;
+  await echoSystem.cancelUpdateDownload();
+  downloading.value = false;
+  cancelling.value = false;
+  progressPct.value = 0;
+  downloadedText.value = '';
+  speedText.value = '';
 }
 
 async function handleOpenBrowser() {
@@ -212,7 +272,11 @@ async function handleSkip() {
               <span class="text-[var(--text-primary)]">
                 {{ progressPct >= 100 ? '校验通过，正在拉起安装…' : '正在下载安装包…' }}
               </span>
-              <span class="am-accent-text tabular-nums">{{ progressPct }}% {{ downloadedText ? `(${downloadedText})` : '' }}</span>
+              <span class="am-accent-text tabular-nums">
+                {{ progressPct }}%
+                <template v-if="speedText"> · {{ speedText }}</template>
+                <template v-if="downloadedText"> ({{ downloadedText }})</template>
+              </span>
             </div>
             <div v-if="activeNodeLabel" class="text-[11px] text-[var(--text-secondary)] truncate">
               {{ t('update.sourceNode', { node: activeNodeLabel }) }}
@@ -250,9 +314,19 @@ async function handleSkip() {
               <span class="truncate">{{ t('update.browserDownload') }}</span>
             </button>
             <button
+              v-if="downloading"
+              type="button"
+              class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[#ff3b30] text-[13px] font-semibold border-0 am-tap"
+              :disabled="cancelling"
+              data-update-cancel-btn
+              @click="handleCancelDownload"
+            >
+              {{ t('update.cancelDownload') }}
+            </button>
+            <button
+              v-else
               type="button"
               class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[13px] font-semibold border-0 am-tap"
-              :disabled="downloading"
               @click="close"
             >
               {{ t('update.later') }}

@@ -86,6 +86,8 @@ export interface PluginHostBridge {
   previewLandscapeStage?: (stageId: string) => boolean | void;
   openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => boolean | void;
   openPlaylist?: (playlistId: string) => void;
+  getPlayerShortcutVisible?: (pluginId: string) => boolean;
+  setPlayerShortcutVisible?: (pluginId: string, visible: boolean) => void;
 }
 
 const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
@@ -161,6 +163,8 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   previewLandscapeStage: () => false,
   openPortraitCoverWall: () => false,
   openPlaylist: () => {},
+  getPlayerShortcutVisible: () => true,
+  setPlayerShortcutVisible: () => {},
 };
 
 const ALLOWED_KUGOU_PLUGIN_ROUTES = new Set<string>([
@@ -212,8 +216,8 @@ interface LoadedPluginEntry {
 const DEFAULT_VOCAL_REMOVAL: MeluneVocalRemovalConfig = {
   enabled: false,
   strength: 1,
-  lowCutHz: 240,
-  highCutHz: 4200,
+  lowCutHz: 130,
+  highCutHz: 7500,
   bassBoostDb: 2.5,
 };
 
@@ -584,6 +588,14 @@ class MelunePluginRuntime {
             this.host.openPlaylist?.(cleanId);
           }
         },
+        getPlayerShortcutVisible: () => {
+          return this.host.getPlayerShortcutVisible ? Boolean(this.host.getPlayerShortcutVisible(id)) : true;
+        },
+        setPlayerShortcutVisible: (visible: boolean) => {
+          this.host.setPlayerShortcutVisible?.(id, Boolean(visible));
+          this.emitStatusChange();
+          this.emitPanelUpdate(id);
+        },
       },
       player: {
         getCurrentTrack: () => {
@@ -664,8 +676,8 @@ class MelunePluginRuntime {
           const normalized: MeluneVocalRemovalConfig = {
             enabled: Boolean(config?.enabled),
             strength: Math.max(0, Math.min(1, Number(config?.strength ?? 1))),
-            lowCutHz: Math.max(80, Math.min(550, Math.round(Number(config?.lowCutHz ?? 240)))),
-            highCutHz: Math.max(1800, Math.min(8000, Math.round(Number(config?.highCutHz ?? 4200)))),
+            lowCutHz: Math.max(70, Math.min(400, Math.round(Number(config?.lowCutHz ?? 130)))),
+            highCutHz: Math.max(2200, Math.min(10000, Math.round(Number(config?.highCutHz ?? 7500)))),
             bassBoostDb: Math.max(0, Math.min(6, Number(config?.bassBoostDb ?? 2.5))),
           };
           this.currentVocalRemoval = normalized;

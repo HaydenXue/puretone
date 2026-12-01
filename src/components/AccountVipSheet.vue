@@ -248,6 +248,7 @@ watch(
       activeTab.value = nextTab;
     }
   },
+  { immediate: true },
 );
 
 watch(
@@ -264,6 +265,7 @@ watch(
       }
     }
   },
+  { immediate: true },
 );
 
 const eqOptions = computed<Array<{ id: EqPresetId; label: string }>>(() => [

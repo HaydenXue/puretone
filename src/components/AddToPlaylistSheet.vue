@@ -40,18 +40,22 @@ const dragSheet = useDraggableSheet({
   onDismiss: close,
 });
 
-watch(isOpen, (open) => {
-  if (open) {
-    dragSheet.reset();
-    creatingOpen.value = false;
-    newName.value = '';
-    newPrivate.value = false;
-    submittingId.value = null;
-    if (accounts.isLoggedIn) {
-      void playlistsStore.fetchPlaylists(false);
+watch(
+  isOpen,
+  (open) => {
+    if (open) {
+      dragSheet.reset();
+      creatingOpen.value = false;
+      newName.value = '';
+      newPrivate.value = false;
+      submittingId.value = null;
+      if (accounts.isLoggedIn) {
+        void playlistsStore.fetchPlaylists(false);
+      }
     }
-  }
-});
+  },
+  { immediate: true },
+);
 
 function close() {
   if (submittingId.value || creatingAndAdding.value) return;

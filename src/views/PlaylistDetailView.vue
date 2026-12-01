@@ -305,16 +305,25 @@ function handleBatchAdd() {
   exitBatchMode();
 }
 
-async function handleDownloadPlaylist() {
-  if (!plugins.hasMediaDownloader || !filteredSongs.value.length) return;
-  echoSystem.haptic('light');
-  await plugins.enqueueMediaDownload([...filteredSongs.value], name.value);
-}
+const batchDownloadConfirmSongs = ref<Song[]>([]);
 
 async function handleBatchDownload() {
   if (!plugins.hasMediaDownloader || !selectedSongs.value.length) return;
   echoSystem.haptic('light');
   const targets = [...selectedSongs.value];
+  if (targets.length > 5) {
+    batchDownloadConfirmSongs.value = targets;
+    return;
+  }
+  exitBatchMode();
+  await plugins.enqueueMediaDownload(targets, name.value);
+}
+
+async function confirmBatchDownload() {
+  const targets = [...batchDownloadConfirmSongs.value];
+  batchDownloadConfirmSongs.value = [];
+  if (!targets.length) return;
+  echoSystem.haptic('medium');
   exitBatchMode();
   await plugins.enqueueMediaDownload(targets, name.value);
 }
@@ -756,17 +765,6 @@ onUnmounted(() => {
           </button>
 
           <button
-            v-if="plugins.hasMediaDownloader && filteredSongs.length"
-            type="button"
-            class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[12.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center gap-1.5 am-tap"
-            data-playlist-download-btn
-            @click="handleDownloadPlaylist"
-          >
-            <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text" />
-            <span>{{ t('playlist.batchDownload') }}</span>
-          </button>
-
-          <button
             v-if="isOwner && !isFavorite && listId"
             type="button"
             class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[12.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center gap-1.5 am-tap"
@@ -856,6 +854,46 @@ onUnmounted(() => {
         </div>
       </Transition>
     </Teleport>
+
+    <!-- Confirmation Bottom Sheet when Multi-Select Download Exceeds 5 Tracks -->
+    <Transition name="lg-modal">
+      <div
+        v-if="batchDownloadConfirmSongs.length"
+        class="fixed inset-0 z-[96] flex flex-col justify-end lg-scrim"
+        data-batch-download-confirm
+        @click="batchDownloadConfirmSongs = []"
+      >
+        <div class="lg-sheet-slide" @click.stop>
+          <div class="lg-sheet-panel rounded-t-[28px] px-4 pt-3 pb-[calc(var(--safe-bottom)+18px)] space-y-3.5">
+            <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55 mx-auto" />
+            <div class="rounded-[20px] bg-[var(--bg-card)] p-4 space-y-2 shadow-xs">
+              <h3 class="text-[16.5px] font-bold text-[var(--text-primary)] m-0">
+                {{ t('playlist.batchDownloadConfirmTitle', { count: batchDownloadConfirmSongs.length }) }}
+              </h3>
+              <p class="text-[13px] text-[var(--text-secondary)] leading-relaxed m-0">
+                {{ t('playlist.batchDownloadConfirmSub', { count: batchDownloadConfirmSongs.length }) }}
+              </p>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="h-11 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14.5px] font-semibold border-0 am-tap"
+                @click="batchDownloadConfirmSongs = []"
+              >
+                {{ t('common.cancel') }}
+              </button>
+              <button
+                type="button"
+                class="h-11 rounded-full am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap shadow-xs"
+                @click="confirmBatchDownload"
+              >
+                {{ t('playlist.batchDownloadConfirmBtn', { count: batchDownloadConfirmSongs.length }) }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
 
     <!-- Floating Liquid Glass "Locate Currently Playing" Button -->
     <Transition name="fade-pop">

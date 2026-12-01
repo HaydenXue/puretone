@@ -1447,6 +1447,7 @@ function openAudioEffectSheet() {
       <FluidCoverBackground
         :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
+        :static-mode="renderedLandscape"
       />
 
       <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
@@ -1476,7 +1477,7 @@ function openAudioEffectSheet() {
           @touchend.passive="onHandleTouchEnd"
         >
           <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasPortraitCoverWall"
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasPortraitCoverWall && plugins.isPlayerShortcutVisible('melune-folia')"
             type="button"
             class="np-portrait-wall-trigger np-glass-chip am-tap"
             aria-label="竖版封面视界"
@@ -1487,7 +1488,7 @@ function openAudioEffectSheet() {
           </button>
           <div class="np-handle" />
           <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability"
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
             type="button"
             class="np-landscape-trigger np-glass-chip am-tap"
             :aria-label="t('np.enterLandscape')"
@@ -1606,7 +1607,7 @@ function openAudioEffectSheet() {
                 <Icon :icon="iconLanguage" class="w-5 h-5" />
               </button>
               <button
-                v-if="plugins.hasLandscapeCapability"
+                v-if="plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
                 :aria-label="t('np.enterLandscape')"
@@ -1904,19 +1905,19 @@ function openAudioEffectSheet() {
                   <span>{{ t('np.chorusJump') }}</span>
                 </button>
                 <button
-                  v-if="plugins.hasKaraokeCapability"
+                  v-if="plugins.hasKaraokeCapability && plugins.isPlayerShortcutVisible('melune-karaoke')"
                   type="button"
-                  class="px-2 py-0.5 rounded-[6px] text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0"
+                  class="min-h-[26px] px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide border-0 inline-flex items-center gap-1 am-tap shrink-0"
                   :class="plugins.karaokeState?.enabled ? 'text-white' : 'text-white/90'"
                   :style="{
                     backgroundColor: plugins.karaokeState?.enabled
-                      ? 'rgba(250, 45, 72, 0.72)'
-                      : 'rgba(255, 255, 255, 0.14)',
+                      ? 'rgba(250, 45, 72, 0.78)'
+                      : 'rgba(255, 255, 255, 0.16)',
                   }"
                   data-karaoke-quick-pill
-                  @click.stop="echoSystem.haptic('selection'); plugins.cycleKaraokeMode()"
+                  @click.stop="echoSystem.haptic('light'); plugins.openPlugin('melune-karaoke')"
                 >
-                  <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5" />
+                  <Icon :icon="iconMicrophone2" class="w-3 h-3" />
                   <span>{{ plugins.karaokeState?.enabled ? plugins.karaokeState.modeLabel : t('karaoke.quickPillOff') }}</span>
                 </button>
               </div>
@@ -1971,9 +1972,11 @@ function openAudioEffectSheet() {
             </button>
 
             <button
+              v-if="plugins.hasAudioResolverPlugin && plugins.isPlayerShortcutVisible('melune-smart-unblock')"
               type="button"
               class="np-tool-btn am-tap"
               :aria-label="t('song.unblock')"
+              data-unblock-quick-btn
               @click="ui.unblockModalSong = player.currentSong"
             >
               <Icon :icon="iconSparkles" class="w-6 h-6" />
@@ -2022,13 +2025,10 @@ function openAudioEffectSheet() {
   width: 100%;
   height: 100%;
   opacity: 1;
-  transform: scale3d(1, 1, 1);
   transform-origin: center center;
   transition:
     opacity 240ms ease-out,
     transform 290ms var(--spring-ease);
-  will-change: opacity, transform;
-  backface-visibility: hidden;
 }
 
 .np-rot-stage.is-rot-fading-out {

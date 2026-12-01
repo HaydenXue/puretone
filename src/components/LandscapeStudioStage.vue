@@ -771,7 +771,7 @@ onUnmounted(() => {
               >
                 <div class="ls-scrub-track" :class="{ 'is-scrubbing': scrubbing }">
                   <div v-if="climaxBarStyle" class="ls-scrub-climax" :style="climaxBarStyle" />
-                  <div class="ls-scrub-fill" :style="{ width: `${progressRatio * 100}%` }" />
+                  <div class="ls-scrub-fill" :style="{ transform: `scaleX(${progressRatio})` }" />
                 </div>
               </div>
               <span class="text-[10px] font-medium tabular-nums text-white/58 shrink-0">-{{ fmtTime(displayRemainingMs) }}</span>
@@ -946,8 +946,6 @@ onUnmounted(() => {
   letter-spacing: 0.04em;
   color: rgba(255, 255, 255, 0.72);
   pointer-events: none;
-  transform: translateZ(0);
-  will-change: transform;
   transition: opacity 280ms ease;
 }
 
@@ -971,8 +969,6 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transform: translateZ(0);
-  will-change: transform;
   transition: opacity 240ms ease, transform 280ms var(--spring-ease);
 }
 
@@ -1057,8 +1053,6 @@ onUnmounted(() => {
   position: relative;
   width: 100%;
   height: 100%;
-  will-change: transform, opacity;
-  backface-visibility: hidden;
 }
 
 .ls-cover-card {
@@ -1258,9 +1252,11 @@ onUnmounted(() => {
 .ls-scrub-fill {
   position: relative;
   z-index: 1;
+  width: 100%;
   height: 100%;
   background: rgba(255, 255, 255, 0.95);
   border-radius: 999px;
+  transform-origin: left center;
 }
 
 .ls-right-col {

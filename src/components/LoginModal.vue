@@ -81,6 +81,7 @@ watch(
       void loadKugouQr();
     }
   },
+  { immediate: true },
 );
 
 watch(mode, (m) => {

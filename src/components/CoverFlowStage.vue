@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -164,7 +164,9 @@ function applySingleCardTransform(
 
   const tiltEl = tiltElByIndex.get(idx);
   if (tiltEl) {
-    tiltEl.style.transform = `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg)`;
+    // Center hero card stays 100% flat (zero perspective distortion / WebView shimmer)
+    tiltEl.style.transform =
+      Math.abs(yawDeg) < 0.25 ? 'none' : `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg)`;
   }
 
   const shadeL = shadeLElByIndex.get(idx);
@@ -182,28 +184,34 @@ function applySingleCardTransform(
   }
 }
 
-function setCardRef(index: number, el: Element | ComponentPublicInstance | null) {
-  if (el && el instanceof HTMLElement) {
-    slotElByIndex.set(index, el);
+function syncCardDomCache() {
+  slotElByIndex.clear();
+  tiltElByIndex.clear();
+  shadeLElByIndex.clear();
+  shadeRElByIndex.clear();
+  rimElByIndex.clear();
+  const deck = stageRef.value;
+  if (!deck) return;
+  const nodes = deck.querySelectorAll<HTMLElement>('[data-cf-index]');
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    const rawIdx = el.getAttribute('data-cf-index');
+    const idx = rawIdx !== null ? Number(rawIdx) : NaN;
+    if (!Number.isFinite(idx)) continue;
+    slotElByIndex.set(idx, el);
     const tilt = el.querySelector<HTMLElement>('[data-cf-tilt]');
     const shadeL = el.querySelector<HTMLElement>('[data-cf-shade-l]');
     const shadeR = el.querySelector<HTMLElement>('[data-cf-shade-r]');
     const rim = el.querySelector<HTMLElement>('[data-cf-rim]');
-    if (tilt) tiltElByIndex.set(index, tilt);
-    if (shadeL) shadeLElByIndex.set(index, shadeL);
-    if (shadeR) shadeRElByIndex.set(index, shadeR);
-    if (rim) rimElByIndex.set(index, rim);
-    if (stageW > 0 && stageH > 0) {
-      applySingleCardTransform(index, el);
-    }
-  } else {
-    slotElByIndex.delete(index);
-    tiltElByIndex.delete(index);
-    shadeLElByIndex.delete(index);
-    shadeRElByIndex.delete(index);
-    rimElByIndex.delete(index);
-    lastZByIndex.delete(index);
+    if (tilt) tiltElByIndex.set(idx, tilt);
+    if (shadeL) shadeLElByIndex.set(idx, shadeL);
+    if (shadeR) shadeRElByIndex.set(idx, shadeR);
+    if (rim) rimElByIndex.set(idx, rim);
   }
+  const activeKeys = new Set(slotElByIndex.keys());
+  lastZByIndex.forEach((_v, k) => {
+    if (!activeKeys.has(k)) lastZByIndex.delete(k);
+  });
 }
 
 // ---- Flattened 2-Layer GPU Perspective Deck Physics (ZERO center-flash, ZERO gradient repaint!) ----
@@ -470,7 +478,10 @@ watch(
         lastHapticIdx = player.currentIndex;
       }
       measureStage();
-      void nextTick(() => applyDeckTransforms());
+      void nextTick(() => {
+        syncCardDomCache();
+        applyDeckTransforms();
+      });
       wakeControls(player.isPlaying);
     } else {
       stopAnim();
@@ -516,21 +527,28 @@ watch(
 watch(
   visibleDeckSlots,
   () => {
-    if (props.active) {
-      void nextTick(() => applyDeckTransforms());
-    }
+    void nextTick(() => {
+      syncCardDomCache();
+      if (props.active) {
+        applyDeckTransforms();
+      }
+    });
   },
 );
 
 let resizeObs: ResizeObserver | null = null;
 onMounted(() => {
+  syncCardDomCache();
   measureStage();
   if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
     resizeObs = new ResizeObserver(() => measureStage());
     resizeObs.observe(stageRef.value);
   }
   if (props.active) {
-    void nextTick(() => applyDeckTransforms());
+    void nextTick(() => {
+      syncCardDomCache();
+      applyDeckTransforms();
+    });
     wakeControls(player.isPlaying);
   }
 });
@@ -565,7 +583,6 @@ onUnmounted(() => {
       <div
         v-for="slot in visibleDeckSlots"
         :key="slot.index"
-        :ref="(el) => setCardRef(slot.index, el)"
         :data-cf-index="slot.index"
         class="cf-slot"
         :style="{
@@ -596,17 +613,17 @@ onUnmounted(() => {
           <div data-cf-shade-l class="cf-shade-l" />
           <div data-cf-shade-r class="cf-shade-r" />
           <div data-cf-rim class="cf-card-rim" />
+        </div>
 
-          <!-- Pure CSS animated EQ pulse badge on active track (0 JS RAF overhead) -->
-          <div
-            v-if="slot.index === player.currentIndex && slot.index === centerIndex"
-            class="cf-eq-badge"
-            :class="{ 'is-paused': !player.isPlaying }"
-          >
-            <span class="cf-eq-bar cf-eq-1" />
-            <span class="cf-eq-bar cf-eq-2" />
-            <span class="cf-eq-bar cf-eq-3" />
-          </div>
+        <!-- Outside 3D perspective & overflow-hidden so Android GPU never re-rasters card corners every frame -->
+        <div
+          v-if="slot.index === player.currentIndex && slot.index === centerIndex"
+          class="cf-eq-badge"
+          :class="{ 'is-paused': !player.isPlaying }"
+        >
+          <span class="cf-eq-bar cf-eq-1" />
+          <span class="cf-eq-bar cf-eq-2" />
+          <span class="cf-eq-bar cf-eq-3" />
         </div>
       </div>
     </div>
@@ -792,8 +809,9 @@ onUnmounted(() => {
 
 .cf-eq-badge {
   position: absolute;
-  right: 10%;
-  bottom: 10%;
+  right: 8%;
+  bottom: 8%;
+  z-index: 4;
   width: 28px;
   height: 28px;
   border-radius: 50%;

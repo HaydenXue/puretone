@@ -27,6 +27,8 @@ export interface UpdateDownloadProgressEvent {
   totalBytes: number;
   percent: number;
   done: boolean;
+  speedBytesPerSec?: number;
+  cancelled?: boolean;
   sourceLabel?: string;
   error?: string;
 }
@@ -190,11 +192,13 @@ export interface EchoSystemPluginInterface {
     candidates?: UpdateDownloadCandidate[];
     fileName?: string;
     expectedSha256?: string;
+    expectedSizeBytes?: number;
   }): Promise<{
     started: boolean;
     needsInstallPermission?: boolean;
     message?: string;
   }>;
+  cancelUpdateDownload(): Promise<{ cancelled: boolean }>;
   copyToClipboard(options: { text: string }): Promise<void>;
   isWeChatInstalled(): Promise<{ installed: boolean }>;
   launchKugouWithQr(options: { base64Image: string }): Promise<{
@@ -642,6 +646,7 @@ export const echoSystem = {
           candidates?: UpdateDownloadCandidate[];
           fileName?: string;
           expectedSha256?: string;
+          expectedSizeBytes?: number;
         },
     fileName?: string,
   ): Promise<{ started: boolean; needsInstallPermission?: boolean; message?: string }> {
@@ -655,6 +660,13 @@ export const echoSystem = {
       return { started: false, message: '已在浏览器打开下载链接' };
     }
     return EchoSystemNative.downloadAndInstallApk(opts);
+  },
+
+  async cancelUpdateDownload(): Promise<{ cancelled: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.cancelUpdateDownload().catch(() => ({ cancelled: false }));
+    }
+    return { cancelled: false };
   },
 
   async onUpdateDownloadProgress(cb: (ev: UpdateDownloadProgressEvent) => void): Promise<() => void> {

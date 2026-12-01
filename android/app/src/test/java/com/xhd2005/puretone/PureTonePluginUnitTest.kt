@@ -906,4 +906,79 @@ class PureTonePluginUnitTest {
         val keptSide = sideDsp.processFloatSamplesForTest(sideWave.copyOf(), sampleRate, 2)
         assertTrue("Expected stereo Side accompaniment preserved >= 95%", rmsOf(keptSide) >= rmsOf(sideWave) * 0.95)
     }
+
+    @Test
+    fun pureToneDspAudioProcessor_pcm16EqCurvesLiveWidthAndWideVocalRemoval() {
+        val sampleRate = 48_000
+        val frames = 16_384
+
+        fun pcmRms(samples: ShortArray, startFrame: Int = frames / 2): Double {
+            var sum = 0.0
+            var count = 0
+            for (f in startFrame until frames) {
+                val l = samples[f * 2] / 32768.0
+                val r = samples[f * 2 + 1] / 32768.0
+                sum += 0.5 * (l * l + r * r)
+                count += 1
+            }
+            return sqrt(sum / count.coerceAtLeast(1))
+        }
+
+        fun makeStereoTone(freqHz: Double, amp: Double, phaseInvertRight: Boolean = false): ShortArray {
+            return ShortArray(frames * 2) { idx ->
+                val f = idx / 2
+                val sign = if (phaseInvertRight && idx % 2 == 1) -1.0 else 1.0
+                (amp * sign * sin(2.0 * PI * freqHz * f / sampleRate) * 32767.0).toInt().toShort()
+            }
+        }
+
+        // 1. PCM-16BIT bass preset boosts sub-bass (40Hz) cleanly while processedFrames advances
+        val subBass = makeStereoTone(40.0, 0.25)
+        val flatDsp = PureToneDspAudioProcessor().apply { setPreset("flat") }
+        val bassDsp = PureToneDspAudioProcessor().apply { setPreset("bass") }
+        val flatBassOut = flatDsp.processPcm16SamplesForTest(subBass.copyOf(), sampleRate, 2)
+        val boostedBassOut = bassDsp.processPcm16SamplesForTest(subBass.copyOf(), sampleRate, 2)
+        assertTrue("Expected processedFrames to increment", bassDsp.getProcessedFrames() >= frames)
+        assertTrue(
+            "Expected bass preset to boost sub-bass noticeably: flat=${pcmRms(flatBassOut)} bass=${pcmRms(boostedBassOut)}",
+            pcmRms(boostedBassOut) > pcmRms(flatBassOut) * 1.45,
+        )
+
+        // 2. Night preset clearly attenuates 14kHz air/harshness; Vocal preset clearly lifts 3.6kHz presence
+        val highTone = makeStereoTone(14000.0, 0.30)
+        val nightDsp = PureToneDspAudioProcessor().apply { setPreset("night") }
+        val nightHighOut = nightDsp.processPcm16SamplesForTest(highTone.copyOf(), sampleRate, 2)
+        assertTrue(
+            "Expected night preset to attenuate 14kHz treble: out=${pcmRms(nightHighOut)}",
+            pcmRms(nightHighOut) < 0.30 * 0.7071 * 0.68,
+        )
+
+        val presenceTone = makeStereoTone(3600.0, 0.22)
+        val vocalDsp = PureToneDspAudioProcessor().apply { setPreset("vocal") }
+        val vocalOut = vocalDsp.processPcm16SamplesForTest(presenceTone.copyOf(), sampleRate, 2)
+        assertTrue(
+            "Expected vocal preset to boost 3.6kHz presence: out=${pcmRms(vocalOut)}",
+            pcmRms(vocalOut) > 0.22 * 0.7071 * 1.32,
+        )
+
+        // 3. Live preset widens stereo side signal cleanly without clipping
+        val wideSignal = makeStereoTone(1000.0, 0.35, phaseInvertRight = true)
+        val liveDsp = PureToneDspAudioProcessor().apply { setPreset("live") }
+        val liveOut = liveDsp.processPcm16SamplesForTest(wideSignal.copyOf(), sampleRate, 2)
+        assertTrue(
+            "Expected live preset stereo side widening: out=${pcmRms(liveOut)} vs raw=${pcmRms(wideSignal)}",
+            pcmRms(liveOut) > pcmRms(wideSignal) * 1.12,
+        )
+
+        // 4. Wide-band karaoke (100-9000Hz) attenuates 6kHz center sibilance as well as 1kHz vocal
+        val sibilance = makeStereoTone(6000.0, 0.45)
+        val karaokeDsp = PureToneDspAudioProcessor().apply {
+            setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 100.0, highCutHz = 9000.0, bassBoostDb = 2.5)
+        }
+        val killedSibilance = karaokeDsp.processPcm16SamplesForTest(sibilance.copyOf(), sampleRate, 2)
+        assertTrue(
+            "Expected wide karaoke to suppress 6kHz center sibilance: in=${pcmRms(sibilance)} out=${pcmRms(killedSibilance)}",
+            pcmRms(killedSibilance) < pcmRms(sibilance) * 0.25,
+        )
+    }
 }

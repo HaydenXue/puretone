@@ -32,7 +32,7 @@ function createMemoryStorage(): Storage {
 }
 
 describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
-  it('loads real melune-karaoke v1.0.0, drives Mid/Side band-split DSP config across modes, resets on unload & enforces audio.dsp permission', async () => {
+  it('loads real melune-karaoke v1.0.1, drives Mid/Side band-split DSP config across modes, resets on unload & enforces audio.dsp permission', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
@@ -41,7 +41,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
     expect(manifest.id).toBe('melune-karaoke');
-    expect(manifest.version).toBe('1.0.0');
+    expect(manifest.version).toBe('1.0.1');
     expect(manifest.presentation).toBe('sheet');
     expect(manifest.entrySurface).toBe('none');
     expect(manifest.permissions).toContain('audio.dsp');
@@ -53,14 +53,19 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       highCutHz?: number;
       bassBoostDb?: number;
     }> = [];
+    let shortcutVisible = true;
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.1',
+      getAppVersion: () => '2.7.1-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: () => {},
+      getPlayerShortcutVisible: () => shortcutVisible,
+      setPlayerShortcutVisible: (_pluginId, visible) => {
+        shortcutVisible = visible;
+      },
       setVocalRemovalConfig: async (cfg) => {
         dspCalls.push({ ...cfg });
       },
@@ -86,8 +91,8 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(dspCalls[dspCalls.length - 1]).toMatchObject({
       enabled: true,
       strength: 0.58,
-      lowCutHz: 240,
-      highCutHz: 4200,
+      lowCutHz: 130,
+      highCutHz: 7500,
     });
 
     await pluginRuntime.cycleAudioEffectMode();
@@ -97,15 +102,25 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       strength: 1,
     });
 
-    // Band preset + bass boost fine tuning via panel action
+    // Band preset + bass boost fine tuning + strong preset + shortcut toggle via panel action
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_band_preset', { value: 'female' });
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_bass_boost', { value: '4.5' });
     expect(dspCalls[dspCalls.length - 1]).toMatchObject({
       enabled: true,
-      lowCutHz: 320,
-      highCutHz: 5200,
+      lowCutHz: 220,
+      highCutHz: 8200,
       bassBoostDb: 4.5,
     });
+
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_band_preset', { value: 'strong' });
+    expect(dspCalls[dspCalls.length - 1]).toMatchObject({
+      enabled: true,
+      lowCutHz: 100,
+      highCutHz: 9000,
+    });
+
+    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'toggle_player_shortcut');
+    expect(shortcutVisible).toBe(false);
 
     await pluginRuntime.cycleAudioEffectMode();
     expect(pluginRuntime.getAudioEffectState()?.mode).toBe('off');
@@ -146,9 +161,11 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     };
 
     checkManifest('melune-local-music', '2.3.1', 'page', 'library');
-    checkManifest('melune-song-download', '1.0.1', 'page', 'library');
+    checkManifest('melune-song-download', '1.1.0', 'page', 'library');
     checkManifest('melune-playlist-import', '2.0.1', 'page');
-    checkManifest('melune-karaoke', '1.0.0', 'sheet', 'none');
+    checkManifest('melune-karaoke', '1.0.1', 'sheet', 'none');
+    checkManifest('melune-smart-unblock', '1.3.0', 'sheet');
+    checkManifest('melune-folia', '3.1.0', 'sheet');
 
     // Invalid presentation / entrySurface values are safely ignored
     const sanitized = validatePluginManifest({
@@ -329,5 +346,107 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     const betaNotes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.1-beta.1');
     expect(betaNotes).toContain('melune-karaoke@1.0.0');
     expect(betaNotes).toContain('Liquid Glass');
+  });
+
+  it('verifies v2.7.1-beta.2 DSP chain wiring, lazy-overlay immediate sync, anti-flicker stages, shortcut toggles & bulk-download guard', async () => {
+    // 1. Native DSP chain cannot be bypassed by DefaultAudioSink float output + EchoPlayerPlugin binds service lazily
+    const playbackSvc = read('android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt');
+    expect(playbackSvc).toContain('.setEnableFloatOutput(false)');
+    expect(playbackSvc).toContain('vocalRemovalEnabled');
+    const playerPlugin = read('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoPlayerPlugin.kt');
+    expect(playerPlugin).toMatch(/fun setVocalRemovalConfig[\s\S]*?ensureServiceBound/);
+
+    // 2. All 9 lazy overlays watch props/state with immediate: true & UpdateModal supports expectedSizeBytes + cancel
+    const overlayWatchFiles = [
+      'src/components/UpdateModal.vue',
+      'src/components/SongCommentsSheet.vue',
+      'src/components/UnblockSourceSheet.vue',
+      'src/components/LyricPosterModal.vue',
+      'src/components/LoginModal.vue',
+      'src/components/AccountVipSheet.vue',
+      'src/components/AddToPlaylistSheet.vue',
+      'src/components/PluginInstallModal.vue',
+      'src/components/FoliaPortraitWallStage.vue',
+    ];
+    for (const file of overlayWatchFiles) {
+      expect(read(file)).toContain('immediate: true');
+    }
+    const sysPlugin = read('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
+    expect(sysPlugin).toContain('expectedSizeBytes');
+    expect(sysPlugin).toContain('Accept-Encoding');
+    expect(sysPlugin).toContain('fun cancelUpdateDownload');
+    const updateModal = read('src/components/UpdateModal.vue');
+    expect(updateModal).toContain('data-update-cancel-btn');
+    expect(updateModal).toContain('expectedSizeBytes');
+
+    // 3. Anti-flicker landscape stages & FluidCoverBackground staticMode
+    const fluidBg = read('src/components/FluidCoverBackground.vue');
+    expect(fluidBg).toContain('data-fluid-static');
+    expect(fluidBg).toContain('vmin');
+    const npSheet = read('src/components/NowPlayingSheet.vue');
+    expect(npSheet).toContain(':static-mode="renderedLandscape"');
+    expect(npSheet).toContain("isPlayerShortcutVisible('melune-karaoke')");
+    expect(npSheet).toContain("isPlayerShortcutVisible('melune-smart-unblock')");
+    expect(npSheet).toContain("isPlayerShortcutVisible('melune-folia')");
+    const studioStage = read('src/components/LandscapeStudioStage.vue');
+    expect(studioStage).toContain('scaleX(');
+    const cfStage = read('src/components/CoverFlowStage.vue');
+    expect(cfStage).toContain('syncCardDomCache');
+    expect(cfStage).not.toContain('will-change: transform');
+
+    // 4. Playlist bulk-download confirmation guard & melune-song-download v1.1.0
+    const playlistVue = read('src/views/PlaylistDetailView.vue');
+    expect(playlistVue).not.toContain('data-playlist-download-btn');
+    expect(playlistVue).toContain('data-batch-download-confirm');
+    const dlDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-song-download');
+    if (fs.existsSync(dlDir)) {
+      const dlCode = fs.readFileSync(path.join(dlDir, 'index.js'), 'utf8');
+      expect(dlCode).not.toContain("action === 'loadPlaylists'");
+      expect(dlCode).not.toContain("action === 'enqueuePlaylist'");
+    }
+
+    // 5. Player shortcut visibility persistence round-trip + unblock & folia plugin toggles
+    vi.stubGlobal('localStorage', createMemoryStorage());
+    setActivePinia(createPinia());
+    const store = usePluginsStore();
+    await store.hydrate('2.7.1-beta.2');
+    expect(store.isPlayerShortcutVisible('melune-karaoke')).toBe(true);
+    await store.setPlayerShortcutVisible('melune-karaoke', false);
+    expect(store.isPlayerShortcutVisible('melune-karaoke')).toBe(false);
+
+    setActivePinia(createPinia());
+    const store2 = usePluginsStore();
+    await store2.hydrate('2.7.1-beta.2');
+    expect(store2.isPlayerShortcutVisible('melune-karaoke')).toBe(false);
+
+    const unblockDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-smart-unblock');
+    if (fs.existsSync(unblockDir)) {
+      expect(fs.readFileSync(path.join(unblockDir, 'index.js'), 'utf8')).toContain('toggle_player_shortcut');
+    }
+    const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
+    if (fs.existsSync(foliaDir)) {
+      expect(fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8')).toContain('togglePlayerShortcut');
+    }
+
+    await echoSystem.kvDelete('plugins.installed.v1');
+    await echoSystem.kvDelete('plugins.meta.v1');
+    vi.unstubAllGlobals();
+
+    // 6. New i18n keys + beta.2 changelog extraction
+    for (const k of [
+      'update.cancelDownload',
+      'update.cancelledToast',
+      'playlist.batchDownloadConfirmTitle',
+      'playlist.batchDownloadConfirmSub',
+      'playlist.batchDownloadConfirmBtn',
+    ] as const) {
+      expect(zhCN[k].trim().length).toBeGreaterThan(0);
+      expect(zhTW[k].trim().length).toBeGreaterThan(0);
+      expect(enUS[k].trim().length).toBeGreaterThan(0);
+    }
+
+    const beta2Notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.1-beta.2');
+    expect(beta2Notes).toContain('PureToneDspAudioProcessor');
+    expect(beta2Notes).toContain('melune-song-download@1.1.0');
   });
 });

@@ -73,6 +73,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -202,6 +203,8 @@ class EchoSystemPlugin : Plugin() {
     private val activeDownloadCalls = ConcurrentHashMap<String, okhttp3.Call>()
     private val cancelledDownloadIds = ConcurrentHashMap.newKeySet<String>()
     private val updateDownloadInProgress = AtomicBoolean(false)
+    private val updateDownloadCancelled = AtomicBoolean(false)
+    private val activeUpdateCall = AtomicReference<okhttp3.Call?>(null)
     private val updateHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
@@ -1359,8 +1362,19 @@ class EchoSystemPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun cancelUpdateDownload(call: PluginCall) {
+        updateDownloadCancelled.set(true)
+        try {
+            activeUpdateCall.getAndSet(null)?.cancel()
+        } catch (_: Exception) {
+        }
+        call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
     fun downloadAndInstallApk(call: PluginCall) {
         val expectedSha256 = call.getString("expectedSha256")?.trim()?.lowercase().orEmpty()
+        val expectedSizeBytes = (call.getData().optLong("expectedSizeBytes", 0L)).coerceAtLeast(0L)
         val candidateList = mutableListOf<Pair<String, String>>()
         val rawCandidates = call.getArray("candidates")
         if (rawCandidates != null) {
@@ -1420,6 +1434,7 @@ class EchoSystemPlugin : Plugin() {
             return
         }
 
+        updateDownloadCancelled.set(false)
         call.resolve(JSObject().put("started", true).put("needsInstallPermission", false))
 
         updateExecutor.execute {
@@ -1430,16 +1445,20 @@ class EchoSystemPlugin : Plugin() {
 
             try {
                 for ((idx, pair) in candidateList.withIndex()) {
+                    if (updateDownloadCancelled.get()) break
                     val (targetUrl, nodeLabel) = pair
                     if (apkFile.exists()) apkFile.delete()
-                    notifyUpdateProgress(0L, 0L, if (idx == 0) 2 else 4, false, nodeLabel, null)
+                    notifyUpdateProgress(0L, expectedSizeBytes, if (idx == 0) 2 else 4, false, nodeLabel, null)
 
                     try {
                         val req = Request.Builder()
                             .url(targetUrl)
                             .header("User-Agent", "MELUNE-Android/${BuildConfig.VERSION_NAME}")
+                            .header("Accept-Encoding", "identity")
                             .build()
-                        val downloadedOk = updateHttpClient.newCall(req).execute().use { res ->
+                        val httpCall = updateHttpClient.newCall(req)
+                        activeUpdateCall.set(httpCall)
+                        val downloadedOk = httpCall.execute().use { res ->
                             if (!res.isSuccessful) {
                                 lastError = "$nodeLabel 失败（HTTP ${res.code}）"
                                 return@use false
@@ -1448,17 +1467,23 @@ class EchoSystemPlugin : Plugin() {
                                 lastError = "$nodeLabel 响应为空"
                                 return@use false
                             }
-                            val total = body.contentLength().coerceAtLeast(0L)
+                            val contentLen = body.contentLength().coerceAtLeast(0L)
+                            val total = if (contentLen > 0L) contentLen else expectedSizeBytes
                             var downloaded = 0L
                             var lastEmit = 0L
+                            val startedAt = System.currentTimeMillis()
                             val buf = ByteArray(16 * 1024)
                             val headerBytes = ByteArray(4)
                             var headerRead = 0
                             val shaDigest = MessageDigest.getInstance("SHA-256")
+                            notifyUpdateProgress(0L, total, 2, false, nodeLabel, null)
 
                             body.byteStream().use { input ->
                                 FileOutputStream(apkFile).use { out ->
                                     while (true) {
+                                        if (updateDownloadCancelled.get()) {
+                                            return@use false
+                                        }
                                         val read = input.read(buf)
                                         if (read == -1) break
                                         if (headerRead < 4) {
@@ -1474,16 +1499,25 @@ class EchoSystemPlugin : Plugin() {
                                         shaDigest.update(buf, 0, read)
                                         downloaded += read
                                         val now = System.currentTimeMillis()
-                                        if (now - lastEmit >= 160L) {
+                                        if (now - lastEmit >= 150L) {
                                             lastEmit = now
-                                            val pct = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(1, 99) else 0
-                                            notifyUpdateProgress(downloaded, total, pct, false, nodeLabel, null)
+                                            val elapsedMs = (now - startedAt).coerceAtLeast(1L)
+                                            val speedBps = (downloaded * 1000L) / elapsedMs
+                                            val pct = if (total > 0L) {
+                                                ((downloaded * 100L) / total).toInt().coerceIn(2, 99)
+                                            } else {
+                                                minOf(92, 6 + (downloaded / (512L * 1024L)).toInt())
+                                            }
+                                            notifyUpdateProgress(downloaded, total, pct, false, nodeLabel, null, speedBps, false)
                                         }
                                     }
                                     out.flush()
                                 }
                             }
 
+                            if (updateDownloadCancelled.get()) {
+                                return@use false
+                            }
                             if (headerRead < 4 || !isValidApkHeader(headerBytes) || downloaded < 1024L * 100L) {
                                 lastError = "$nodeLabel 安装包不完整，正在切换线路"
                                 return@use false
@@ -1496,8 +1530,16 @@ class EchoSystemPlugin : Plugin() {
                                 }
                             }
 
-                            notifyUpdateProgress(downloaded, total.coerceAtLeast(downloaded), 100, true, nodeLabel, null)
+                            val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                            val finalSpeed = (downloaded * 1000L) / elapsedMs
+                            notifyUpdateProgress(downloaded, total.coerceAtLeast(downloaded), 100, true, nodeLabel, null, finalSpeed, false)
                             true
+                        }
+
+                        if (updateDownloadCancelled.get()) {
+                            if (apkFile.exists()) apkFile.delete()
+                            notifyUpdateProgress(0L, expectedSizeBytes, 0, false, nodeLabel, null, 0L, true)
+                            return@execute
                         }
 
                         if (downloadedOk) {
@@ -1510,17 +1552,28 @@ class EchoSystemPlugin : Plugin() {
                             return@execute
                         }
                     } catch (e: Exception) {
+                        if (updateDownloadCancelled.get()) {
+                            if (apkFile.exists()) apkFile.delete()
+                            notifyUpdateProgress(0L, expectedSizeBytes, 0, false, nodeLabel, null, 0L, true)
+                            return@execute
+                        }
                         lastError = "$nodeLabel 连接失败：${e.message ?: "超时"}"
                     } finally {
-                        if (!apkFile.exists() || apkFile.length() < 1024L * 100L) {
+                        activeUpdateCall.set(null)
+                        if (!apkFile.exists() || apkFile.length() < 1024L * 100L || updateDownloadCancelled.get()) {
                             apkFile.delete()
                         }
                     }
                 }
 
                 if (apkFile.exists()) apkFile.delete()
-                notifyUpdateProgress(0L, 0L, 0, false, null, lastError)
+                if (updateDownloadCancelled.get()) {
+                    notifyUpdateProgress(0L, expectedSizeBytes, 0, false, null, null, 0L, true)
+                } else {
+                    notifyUpdateProgress(0L, 0L, 0, false, null, lastError, 0L, false)
+                }
             } finally {
+                activeUpdateCall.set(null)
                 updateDownloadInProgress.set(false)
             }
         }
@@ -1533,12 +1586,16 @@ class EchoSystemPlugin : Plugin() {
         done: Boolean,
         sourceLabel: String?,
         error: String?,
+        speedBytesPerSec: Long = 0L,
+        cancelled: Boolean = false,
     ) {
         val obj = JSObject()
             .put("downloadedBytes", downloadedBytes)
             .put("totalBytes", totalBytes)
             .put("percent", percent)
             .put("done", done)
+            .put("speedBytesPerSec", speedBytesPerSec)
+            .put("cancelled", cancelled)
         if (!sourceLabel.isNullOrBlank()) obj.put("sourceLabel", sourceLabel)
         if (!error.isNullOrBlank()) obj.put("error", error)
         notifyListeners("updateDownloadProgress", obj)

@@ -600,6 +600,8 @@ export interface MelunePluginContext {
     previewLandscapeStage?: (stageId: string) => void;
     openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
+    getPlayerShortcutVisible?: () => boolean;
+    setPlayerShortcutVisible?: (visible: boolean) => void;
   };
   readonly player: {
     getCurrentTrack: () => PluginTrackSummary | null;
