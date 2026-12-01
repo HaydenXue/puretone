@@ -452,6 +452,32 @@ export type MelunePanelBlock =
       }>;
     }
   | {
+      type: 'action-list';
+      title?: string;
+      items: Array<{
+        id?: string;
+        title: string;
+        subtitle?: string;
+        sub?: string;
+        badge?: string;
+        badgeTone?: 'default' | 'accent' | 'muted' | 'success' | 'warning';
+        action?: string;
+        payload?: Record<string, unknown>;
+        actionLabel?: string;
+        secondaryAction?:
+          | string
+          | {
+              label: string;
+              action: string;
+              payload?: Record<string, unknown>;
+            };
+        secondaryPayload?: Record<string, unknown>;
+        secondaryLabel?: string;
+        variant?: 'primary' | 'secondary' | 'danger';
+        disabled?: boolean;
+      }>;
+    }
+  | {
       type: 'collapsible';
       id: string;
       title: string;
@@ -640,6 +666,16 @@ export interface MelunePluginContext {
     downloadAiKaraokeModel?: (modelId?: string, mirrors?: string[]) => Promise<{ ok: boolean; error?: string }>;
     cancelAiKaraokeModelDownload?: () => Promise<void>;
     deleteAiKaraokeModel?: (modelId: string) => Promise<boolean>;
+    importCustomAiKaraokeModel?: () => Promise<{
+      ok: boolean;
+      cancelled?: boolean;
+      fileName?: string;
+      fileBytes?: number;
+      dimF?: number;
+      dimT?: number;
+      primaryStem?: string;
+      error?: string;
+    }>;
     separateCurrentTrackAi?: (modelId?: string) => Promise<{ ok: boolean; stemPath?: string; error?: string }>;
     cancelAiSeparation?: () => Promise<void>;
     setAiStemPlayback?: (enabled: boolean, modelId?: string) => Promise<boolean>;

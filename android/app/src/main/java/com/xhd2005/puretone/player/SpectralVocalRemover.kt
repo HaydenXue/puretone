@@ -203,9 +203,11 @@ internal class SpectralVocalRemover {
                 else -> 0.0
             }
 
-            // Soft Wiener vocal suppression factor: strong on coherent center voice, gentle on diffuse ambience
-            val sup = (cohSmoothed * cohSmoothed) * strength * bandWeight * transientGuard
-            rawCenterMask[k] = (1.0 - sup).coerceIn(0.03, 1.0)
+            // Calibrated steep soft-knee coherence mask: leaves wide stereo intact (C <= 0.16)
+            // while deeply attenuating real-mix lead vocals (C >= 0.68) with zero warble.
+            val cohEff = ((cohSmoothed - 0.16) / 0.52).coerceIn(0.0, 1.0)
+            val sup = cohEff * strength * bandWeight * transientGuard
+            rawCenterMask[k] = (1.0 - sup).coerceIn(0.015, 1.0)
             // Temporal smoothing across frames for warble-free decay
             smoothCenterMask[k] = 0.58 * smoothCenterMask[k] + 0.42 * rawCenterMask[k]
         }
@@ -236,7 +238,7 @@ internal class SpectralVocalRemover {
                 // Adaptive L/R panning balance alpha catches slightly off-center lead vocal
                 val pSumL = pwrSmoothL[k] + 1e-12
                 val pSumR = pwrSmoothR[k] + 1e-12
-                val alpha = sqrt(pSumL / pSumR).coerceIn(0.65, 1.55)
+                val alpha = sqrt(pSumL / pSumR).coerceIn(0.72, 1.40)
                 val invAlpha = 1.0 / alpha
 
                 // Residual side (vocal-cancelled stereo difference) vs adaptive pan-balanced center
@@ -249,8 +251,8 @@ internal class SpectralVocalRemover {
 
                 // De-cloud stereo vocal plate reverb inside formant band (280..4500 Hz) without boosting Side
                 val cohVal = smoothCoherence[k]
-                val sideDamp = if (freq in 280.0..4500.0 && cohVal > 0.35) {
-                    (1.0 - 0.24 * strength * (cohVal - 0.35) / 0.65).coerceIn(0.72, 1.0)
+                val sideDamp = if (freq in 280.0..4500.0 && cohVal > 0.30) {
+                    (1.0 - 0.34 * strength * (cohVal - 0.30) / 0.70).coerceIn(0.65, 1.0)
                 } else {
                     1.0
                 }

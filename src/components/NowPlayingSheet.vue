@@ -57,6 +57,7 @@ import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
+import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
@@ -937,9 +938,37 @@ const lyricOffsetLabel = computed(() => {
 });
 
 let extrasSeq = 0;
+let climaxRetryTimer: ReturnType<typeof setTimeout> | null = null;
+function clearClimaxRetryTimer() {
+  if (climaxRetryTimer) {
+    clearTimeout(climaxRetryTimer);
+    climaxRetryTimer = null;
+  }
+}
+
+async function resolveAcousticClimaxFallback(seq: number): Promise<boolean> {
+  if (typeof echoPlayer?.getTrackAcousticProfile !== 'function') return false;
+  const profile = await echoPlayer.getTrackAcousticProfile().catch(() => null);
+  if (seq !== extrasSeq) return true;
+  if (
+    profile?.found &&
+    Number.isFinite(profile.climaxStartMs) &&
+    Number.isFinite(profile.climaxEndMs) &&
+    Number(profile.climaxEndMs) > Number(profile.climaxStartMs) + 5000
+  ) {
+    climaxRange.value = {
+      startMs: Number(profile.climaxStartMs),
+      endMs: Number(profile.climaxEndMs),
+    };
+    return true;
+  }
+  return false;
+}
+
 watch(
-  () => [player.currentSong?.hash, ui.nowPlayingOpen],
-  async ([hash, open]) => {
+  () => [player.currentSong?.id, player.currentSong?.hash, ui.nowPlayingOpen],
+  async ([, hash, open]) => {
+    clearClimaxRetryTimer();
     if (!open || !player.currentSong) return;
     const seq = ++extrasSeq;
     climaxRange.value = null;
@@ -947,7 +976,19 @@ watch(
     const durMs = player.durationMs || (s.duration ? s.duration * 1000 : 0);
     const clx = hash ? await kugouApi.getSongClimax(String(hash), durMs).catch(() => null) : null;
     if (seq !== extrasSeq) return;
-    climaxRange.value = clx;
+    if (clx) {
+      climaxRange.value = clx;
+      return;
+    }
+    const foundNative = await resolveAcousticClimaxFallback(seq);
+    if (!foundNative && seq === extrasSeq && Capacitor.isNativePlatform()) {
+      climaxRetryTimer = setTimeout(() => {
+        climaxRetryTimer = null;
+        if (seq === extrasSeq && !climaxRange.value) {
+          void resolveAcousticClimaxFallback(seq);
+        }
+      }, 1800);
+    }
   },
   { immediate: true },
 );
@@ -1175,6 +1216,7 @@ onUnmounted(() => {
   stopRingSpring();
   clearLyricsHideTimer();
   cancelQueueDrag();
+  clearClimaxRetryTimer();
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
 });
 

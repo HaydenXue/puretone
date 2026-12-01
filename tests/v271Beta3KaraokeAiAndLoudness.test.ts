@@ -33,8 +33,8 @@ function createMemoryStorage(): Storage {
 describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI & Loudness Boost', () => {
   it('configures Android arm64-v8a ONNX Runtime, MixedRadixFft, SpectralVocalRemover, OnnxVocalSeparator & +2.5dB loudness DSP', () => {
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 42');
-    expect(gradle).toContain('versionName "2.7.1-beta.3"');
+    expect(gradle).toContain('versionCode 43');
+    expect(gradle).toContain('versionName "2.7.1-beta.4"');
     expect(gradle).toContain("abiFilters 'arm64-v8a'");
     expect(gradle).toContain('com.microsoft.onnxruntime:onnxruntime-android:1.32.0');
 
@@ -107,7 +107,7 @@ describe('v2.7.1-beta.3 STFT + ONNX AI Dual-Engine Karaoke, Apple Music Sing UI 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.0.0');
+    expect(manifest.version).toBe('2.0.1');
     expect(manifest.minAppVersion).toBe('2.7.1-beta.3');
 
     vi.stubGlobal('localStorage', createMemoryStorage());

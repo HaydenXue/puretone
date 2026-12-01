@@ -28,6 +28,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -1157,5 +1158,73 @@ class PureTonePluginUnitTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun beta4_mixedSignalStft_offlineChorusDetection_legacyTsv_andCustomOnnxSpec() {
+        // 1. Calibrated STFT must deeply attenuate center vocals even in realistic mixed stereo while preserving stereo instruments
+        val sr = 44_100
+        val frames = 16_384
+        val remover = SpectralVocalRemover()
+        remover.configure(sr.toDouble(), lowCutHz = 100.0, highCutHz = 7500.0, bassBoostDb = 0.0)
+        val outPair = DoubleArray(2)
+        var vocalOutCos = 0.0
+        var vocalOutSin = 0.0
+        var stereoInSq = 0.0
+        var stereoOutSq = 0.0
+        var evalCount = 0
+        for (f in 0 until frames) {
+            val vocal = 0.35 * sin(2.0 * PI * 600.0 * f / sr)
+            val instL = 0.25 * sin(2.0 * PI * 1400.0 * f / sr)
+            val instR = 0.25 * sin(2.0 * PI * 2100.0 * f / sr)
+            val inL = vocal + instL
+            val inR = vocal + instR
+            remover.processSample(inL, inR, strength = 1.0, wet = 1.0, outPair = outPair)
+            if (f >= frames / 2) {
+                val midOut = 0.5 * (outPair[0] + outPair[1])
+                val phase600 = 2.0 * PI * 600.0 * f / sr
+                vocalOutCos += midOut * cos(phase600)
+                vocalOutSin += midOut * sin(phase600)
+                val sideIn = 0.5 * (inL - inR)
+                val sideOut = 0.5 * (outPair[0] - outPair[1])
+                stereoInSq += sideIn * sideIn
+                stereoOutSq += sideOut * sideOut
+                evalCount++
+            }
+        }
+        val ampOut600 = 2.0 * sqrt(vocalOutCos * vocalOutCos + vocalOutSin * vocalOutSin) / evalCount.coerceAtLeast(1)
+        val vocalAttenRatio = ampOut600 / 0.35
+        val stereoRetainRatio = sqrt(stereoOutSq / stereoInSq.coerceAtLeast(1e-9))
+        assertTrue("Expected mixed center vocal attenuation >= 16dB (ratio <= 0.16), got $vocalAttenRatio", vocalAttenRatio <= 0.16)
+        assertTrue("Expected stereo accompaniment retention >= 0.75, got $stereoRetainRatio", stereoRetainRatio >= 0.75)
+
+        // 2. TrackAcousticProbe offline chorus climax detector finds elevated chorus band & ignores short tracks
+        val sampleTimes = LongArray(15) { i -> 25_000L + i * 10_000L } // 25s .. 165s of a 200s song
+        val sampleEnergies = DoubleArray(15) { idx -> if (idx in 4..7) 0.52 else 0.20 } // peak chorus 65s..95s
+        val (cStart, cEnd) = TrackAcousticProbe.detectChorusClimaxRange(sampleTimes, sampleEnergies, totalDurationMs = 200_000L)
+        assertTrue("Chorus start should land near verse->chorus peak: $cStart", cStart in 50_000L..80_000L)
+        assertTrue("Chorus span should be 22..32s: ${cEnd - cStart}", (cEnd - cStart) in 22_000L..32_000L)
+        assertEquals(Pair(0L, 0L), TrackAcousticProbe.detectChorusClimaxRange(sampleTimes, sampleEnergies, totalDurationMs = 30_000L))
+
+        // 3. TrackLoudnessStore backward-compatible 6-col TSV decode & 8-col climax roundtrip
+        val legacy6Col = "uri%3Aabc\t-12.5\t118.0\t500\t180000\t1700000\n"
+        val legacyParsed = TrackLoudnessStore.deserializeProfiles(legacy6Col)
+        assertEquals(1, legacyParsed.size)
+        assertEquals(0L, legacyParsed[0].climaxStartMs)
+        assertEquals(0L, legacyParsed[0].climaxEndMs)
+
+        val profileV4 = TrackAcousticProfile("ck:test", -11.2, 126.0, 200L, 195_000L, 1700000L, 64_000L, 92_000L)
+        val roundtrip = TrackLoudnessStore.deserializeProfiles(TrackLoudnessStore.serializeProfiles(listOf(profileV4)))
+        assertEquals(1, roundtrip.size)
+        assertEquals(64_000L, roundtrip[0].climaxStartMs)
+        assertEquals(92_000L, roundtrip[0].climaxEndMs)
+
+        // 4. Custom ONNX model spec & tensor parameter resolution
+        val customSpec = OnnxVocalSeparator.findModelSpec(OnnxVocalSeparator.MODEL_CUSTOM_ID)
+        assertEquals("custom_karaoke.onnx", customSpec.fileName)
+        val resolved = OnnxVocalSeparator.resolveModelParams(null, customSpec, longArrayOf(1L, 4L, 2048L, 256L))
+        assertEquals(4096, resolved.nFft)
+        assertEquals(2048, resolved.dimF)
+        assertEquals(256, resolved.dimT)
     }
 }

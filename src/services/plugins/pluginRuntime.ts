@@ -89,6 +89,16 @@ export interface PluginHostBridge {
   downloadAiKaraokeModel?: (modelId?: string, mirrors?: string[]) => Promise<{ ok: boolean; error?: string }>;
   cancelAiKaraokeModelDownload?: () => Promise<void>;
   deleteAiKaraokeModel?: (modelId: string) => Promise<boolean>;
+  importCustomAiKaraokeModel?: () => Promise<{
+    ok: boolean;
+    cancelled?: boolean;
+    fileName?: string;
+    fileBytes?: number;
+    dimF?: number;
+    dimT?: number;
+    primaryStem?: string;
+    error?: string;
+  }>;
   separateCurrentTrackAi?: (modelId?: string) => Promise<{ ok: boolean; stemPath?: string; error?: string }>;
   cancelAiSeparation?: () => Promise<void>;
   setAiStemPlayback?: (enabled: boolean, modelId?: string) => Promise<boolean>;
@@ -176,6 +186,7 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   downloadAiKaraokeModel: (modelId, mirrors) => echoPlayer.downloadAiKaraokeModel(modelId, mirrors),
   cancelAiKaraokeModelDownload: () => echoPlayer.cancelAiKaraokeModelDownload(),
   deleteAiKaraokeModel: (modelId) => echoPlayer.deleteAiKaraokeModel(modelId),
+  importCustomAiKaraokeModel: () => echoPlayer.importCustomAiKaraokeModel(),
   separateCurrentTrackAi: (modelId) => echoPlayer.separateCurrentTrackAi(modelId),
   cancelAiSeparation: () => echoPlayer.cancelAiSeparation(),
   setAiStemPlayback: (enabled, modelId) => echoPlayer.setAiStemPlayback(enabled, modelId),
@@ -731,6 +742,11 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'audio.dsp');
           const fn = this.host.deleteAiKaraokeModel || DEFAULT_HOST_BRIDGE.deleteAiKaraokeModel!;
           return fn(modelId);
+        },
+        importCustomAiKaraokeModel: async () => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.importCustomAiKaraokeModel || DEFAULT_HOST_BRIDGE.importCustomAiKaraokeModel!;
+          return fn();
         },
         separateCurrentTrackAi: async (modelId?: string) => {
           this.assertPermission(id, granted, 'audio.dsp');

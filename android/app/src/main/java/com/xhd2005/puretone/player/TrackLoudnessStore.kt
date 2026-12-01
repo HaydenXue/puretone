@@ -15,6 +15,8 @@ data class TrackAcousticProfile(
     val introSoftEndMs: Long = 0L,
     val outroSoftAtMs: Long = 0L,
     val updatedAtMs: Long = System.currentTimeMillis(),
+    val climaxStartMs: Long = 0L,
+    val climaxEndMs: Long = 0L,
 )
 
 /**
@@ -106,6 +108,8 @@ class TrackLoudnessStore private constructor(
                 introSoftEndMs = prev?.introSoftEndMs ?: 0L,
                 outroSoftAtMs = prev?.outroSoftAtMs ?: 0L,
                 updatedAtMs = System.currentTimeMillis(),
+                climaxStartMs = prev?.climaxStartMs ?: 0L,
+                climaxEndMs = prev?.climaxEndMs ?: 0L,
             )
             persistLocked()
         }
@@ -206,7 +210,7 @@ class TrackLoudnessStore private constructor(
         }
 
         fun serializeProfiles(profiles: Collection<TrackAcousticProfile>): String {
-            val sb = StringBuilder(profiles.size * 48)
+            val sb = StringBuilder(profiles.size * 56)
             for (p in profiles) {
                 if (!isValidProfile(p)) continue
                 sb.append(encodeField(p.trackKey)).append('\t')
@@ -214,7 +218,9 @@ class TrackLoudnessStore private constructor(
                     .append(p.estimatedBpm).append('\t')
                     .append(p.introSoftEndMs).append('\t')
                     .append(p.outroSoftAtMs).append('\t')
-                    .append(p.updatedAtMs).append('\n')
+                    .append(p.updatedAtMs).append('\t')
+                    .append(p.climaxStartMs).append('\t')
+                    .append(p.climaxEndMs).append('\n')
             }
             return sb.toString()
         }
@@ -233,6 +239,8 @@ class TrackLoudnessStore private constructor(
                 val introMs = (parts[3].toLongOrNull() ?: 0L).coerceAtLeast(0L)
                 val outroMs = (parts[4].toLongOrNull() ?: 0L).coerceAtLeast(0L)
                 val updatedMs = (parts[5].toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                val climaxStartMs = (parts.getOrNull(6)?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                val climaxEndMs = (parts.getOrNull(7)?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
                 out.add(
                     TrackAcousticProfile(
                         trackKey = key,
@@ -241,6 +249,8 @@ class TrackLoudnessStore private constructor(
                         introSoftEndMs = introMs,
                         outroSoftAtMs = outroMs,
                         updatedAtMs = updatedMs,
+                        climaxStartMs = climaxStartMs,
+                        climaxEndMs = if (climaxEndMs > climaxStartMs) climaxEndMs else 0L,
                     ),
                 )
             }

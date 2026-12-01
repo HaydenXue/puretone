@@ -540,6 +540,7 @@ class EchoPlaybackService : MediaSessionService() {
     private var isExplicitLoading: Boolean = false
 
     private val loudnessStore by lazy { TrackLoudnessStore.getInstance(applicationContext) }
+    private val climaxBackfillAttemptedKeys = ConcurrentHashMap.newKeySet<String>()
     private var lastLoudnessBroadcastAt: Long = 0L
     private var lastLoudnessSaveAt: Long = 0L
 
@@ -1540,7 +1541,11 @@ class EchoPlaybackService : MediaSessionService() {
             if (targetDeck !== activeDeck || !targetDeck.player.isPlaying) {
                 targetDeck.dsp.seedKnownTrackLoudness(stored.measuredLufs)
             }
-            return
+            if (stored.climaxEndMs > stored.climaxStartMs || !climaxBackfillAttemptedKeys.add(key)) {
+                return
+            }
+        } else {
+            climaxBackfillAttemptedKeys.add(key)
         }
 
         val cache = if (!isLocalAudioUri(entry.url) && !entry.cacheKey.isNullOrBlank()) {
@@ -2559,6 +2564,13 @@ class EchoPlaybackService : MediaSessionService() {
         aiDownloadPct = 0
     }
 
+    fun getTrackAcousticProfile(trackKeyOverride: String? = null): TrackAcousticProfile? {
+        val cleanOverride = trackKeyOverride?.trim().orEmpty()
+        val key = if (cleanOverride.isNotEmpty()) cleanOverride else resolveCurrentTrackKeyInternal()
+        if (key.isBlank()) return null
+        return loudnessStore.get(key) ?: if (isPlayerReady() && activeDeck.trackKey == key) activeDeck.profile else null
+    }
+
     fun deleteAiKaraokeModel(modelId: String): Boolean {
         val ok = aiSeparator.deleteModel(modelId)
         if (aiActiveModelId == modelId) {
@@ -2566,6 +2578,22 @@ class EchoPlaybackService : MediaSessionService() {
             if (another != null) aiActiveModelId = another
         }
         return ok
+    }
+
+    fun importCustomAiKaraokeModel(
+        uri: Uri,
+        displayName: String?,
+        onComplete: (OnnxVocalSeparator.CustomImportResult) -> Unit,
+    ) {
+        serviceScope.launch(Dispatchers.IO) {
+            val res = aiSeparator.importCustomModelFromUri(uri, displayName)
+            if (res.ok) {
+                aiActiveModelId = OnnxVocalSeparator.MODEL_CUSTOM_ID
+            }
+            mainHandler.post {
+                onComplete(res)
+            }
+        }
     }
 
     fun clearAiStemCache(): Boolean {

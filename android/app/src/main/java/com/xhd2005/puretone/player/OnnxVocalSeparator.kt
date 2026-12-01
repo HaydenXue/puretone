@@ -84,6 +84,17 @@ class OnnxVocalSeparator(private val context: Context) {
         val error: String = "",
     )
 
+    data class CustomImportResult(
+        val ok: Boolean,
+        val cancelled: Boolean = false,
+        val fileName: String = "",
+        val fileBytes: Long = 0L,
+        val dimF: Int = 0,
+        val dimT: Int = 0,
+        val primaryStem: String = "instrumental",
+        val error: String = "",
+    )
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -107,18 +118,52 @@ class OnnxVocalSeparator(private val context: Context) {
     private var cachedEnv: OrtEnvironment? = null
 
     fun modelFile(modelId: String): File {
-        val spec = findModelSpec(modelId)
+        val spec = resolveSpec(modelId)
         return File(modelsDir, spec.fileName)
     }
 
     fun stemFile(trackKey: String, modelId: String): File {
         val safeKey = sanitizeCacheKey(trackKey)
-        val cleanModel = findModelSpec(modelId).id
+        val cleanModel = resolveSpec(modelId).id
         return File(stemsDir, "${safeKey}_${cleanModel}.wav")
     }
 
+    private fun resolveSpec(modelId: String): ModelCatalogItem {
+        return if (modelId == MODEL_CUSTOM_ID) resolveCustomSpec() else findModelSpec(modelId)
+    }
+
+    private val customPrefs by lazy {
+        context.getSharedPreferences(CUSTOM_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun minModelBytes(modelId: String): Long {
+        return if (modelId == MODEL_CUSTOM_ID) MIN_CUSTOM_MODEL_BYTES else MIN_VALID_MODEL_BYTES
+    }
+
+    private fun resolveCustomSpec(): ModelCatalogItem {
+        val displayTitle = customPrefs.getString(KEY_CUSTOM_TITLE, null)?.takeIf { it.isNotBlank() }
+            ?: "自定义本地 ONNX 模型"
+        val stemRaw = customPrefs.getString(KEY_CUSTOM_STEM, "instrumental") ?: "instrumental"
+        val stem = if (stemRaw == "vocals") PrimaryStem.VOCALS else PrimaryStem.INSTRUMENTAL
+        return ModelCatalogItem(
+            id = MODEL_CUSTOM_ID,
+            title = displayTitle,
+            fileName = CUSTOM_MODEL_FILE_NAME,
+            expectedBytes = 8_000_000L,
+            releaseUrl = "",
+            defaultParams = ModelParams(
+                nFft = 4096,
+                hopLength = 1024,
+                dimF = 2048,
+                dimT = 256,
+                compensate = 1.0,
+                primaryStem = stem,
+            ),
+        )
+    }
+
     fun getInstalledModels(): List<ModelStatus> {
-        return MODEL_CATALOG.map { spec ->
+        val list = MODEL_CATALOG.map { spec ->
             val f = File(modelsDir, spec.fileName)
             val valid = f.isFile && f.length() > MIN_VALID_MODEL_BYTES
             ModelStatus(
@@ -129,12 +174,139 @@ class OnnxVocalSeparator(private val context: Context) {
                 downloaded = valid,
                 fileBytes = if (valid) f.length() else 0L,
             )
+        }.toMutableList()
+
+        val customFile = File(modelsDir, CUSTOM_MODEL_FILE_NAME)
+        if (customFile.isFile && customFile.length() >= MIN_CUSTOM_MODEL_BYTES) {
+            val customSpec = resolveCustomSpec()
+            list.add(
+                ModelStatus(
+                    id = customSpec.id,
+                    title = customSpec.title,
+                    fileName = customSpec.fileName,
+                    expectedBytes = customFile.length(),
+                    downloaded = true,
+                    fileBytes = customFile.length(),
+                ),
+            )
         }
+        return list
     }
 
     fun hasModel(modelId: String): Boolean {
         val f = modelFile(modelId)
-        return f.isFile && f.length() > MIN_VALID_MODEL_BYTES
+        return f.isFile && f.length() >= minModelBytes(modelId)
+    }
+
+    fun importCustomModelFromUri(uri: Uri, originalFileName: String? = null): CustomImportResult {
+        val partFile = File(modelsDir, "$CUSTOM_MODEL_FILE_NAME.part")
+        val targetFile = File(modelsDir, CUSTOM_MODEL_FILE_NAME)
+        var probeSession: OrtSession? = null
+        try {
+            if (partFile.exists()) partFile.delete()
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    val buf = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_CUSTOM_MODEL_BYTES) {
+                            return CustomImportResult(ok = false, error = "自定义模型文件过大（上限 320 MB）")
+                        }
+                        output.write(buf, 0, n)
+                    }
+                    output.flush()
+                }
+            } ?: return CustomImportResult(ok = false, error = "无法读取所选 ONNX 文件")
+
+            val fileBytes = partFile.length()
+            if (fileBytes < MIN_CUSTOM_MODEL_BYTES) {
+                return CustomImportResult(ok = false, error = "文件过小或不是有效的 ONNX 模型（需 >= 512 KB）")
+            }
+
+            val env = cachedEnv ?: OrtEnvironment.getEnvironment().also { cachedEnv = it }
+            val opts = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(1)
+                setInterOpNumThreads(1)
+            }
+            probeSession = env.createSession(partFile.absolutePath, opts)
+            val inputName = probeSession.inputNames.firstOrNull() ?: "input"
+            val shape = extractInputShape(probeSession, inputName)
+            if (shape == null || shape.size != 4 || (shape[1] > 0L && shape[1] != 4L)) {
+                return CustomImportResult(
+                    ok = false,
+                    error = "模型输入张量不兼容：需 4D 复数谱 [1, 4, dim_f, dim_t]",
+                )
+            }
+            val dimF = shape[2].toInt().let { if (it in 512..4096) it else 2048 }
+            val dimT = shape[3].toInt().let { if (it in 64..1024) it else 256 }
+            try {
+                probeSession.close()
+            } catch (_: Exception) {
+            }
+            probeSession = null
+
+            synchronized(this) {
+                if (cachedSessionModelId == MODEL_CUSTOM_ID) {
+                    try {
+                        cachedSession?.close()
+                    } catch (_: Exception) {
+                    }
+                    cachedSession = null
+                    cachedSessionModelId = null
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
+                }
+            }
+
+            // Clear old cached stems generated by any previous custom model
+            stemsDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith("_${MODEL_CUSTOM_ID}.wav")) {
+                    f.delete()
+                }
+            }
+
+            val cleanName = originalFileName?.trim()?.takeIf { it.isNotEmpty() } ?: CUSTOM_MODEL_FILE_NAME
+            val lowerName = cleanName.lowercase()
+            val uvrMeta = lookupModelMeta(computeUvrModelHash(targetFile))
+            val primaryStem = when {
+                uvrMeta != null -> if (uvrMeta.primaryStem == PrimaryStem.VOCALS) "vocals" else "instrumental"
+                (lowerName.contains("vocal") || lowerName.contains("kara")) && !lowerName.contains("inst") -> "vocals"
+                else -> "instrumental"
+            }
+            val mbText = String.format(java.util.Locale.US, "%.1f MB", fileBytes / (1024.0 * 1024.0))
+            val title = "自定义 · ${cleanName.removeSuffix(".onnx").take(26)} ($mbText)"
+            customPrefs.edit()
+                .putString(KEY_CUSTOM_TITLE, title)
+                .putString(KEY_CUSTOM_STEM, primaryStem)
+                .apply()
+
+            return CustomImportResult(
+                ok = true,
+                cancelled = false,
+                fileName = cleanName,
+                fileBytes = fileBytes,
+                dimF = dimF,
+                dimT = dimT,
+                primaryStem = primaryStem,
+            )
+        } catch (err: Exception) {
+            return CustomImportResult(
+                ok = false,
+                error = "ONNX 模型解析失败：${err.message ?: "请检查算子兼容性"}",
+            )
+        } finally {
+            try {
+                probeSession?.close()
+            } catch (_: Exception) {
+            }
+            if (partFile.exists()) partFile.delete()
+        }
     }
 
     fun hasCachedStem(trackKey: String, modelId: String): Boolean {
@@ -182,6 +354,14 @@ class OnnxVocalSeparator(private val context: Context) {
         val f = modelFile(modelId)
         val tmp = File(modelsDir, "${f.name}.tmp")
         if (tmp.exists()) tmp.delete()
+        if (modelId == MODEL_CUSTOM_ID) {
+            customPrefs.edit().clear().apply()
+            stemsDir.listFiles()?.forEach { stem ->
+                if (stem.isFile && stem.name.endsWith("_${MODEL_CUSTOM_ID}.wav")) {
+                    stem.delete()
+                }
+            }
+        }
         return !f.exists() || f.delete()
     }
 
@@ -304,9 +484,9 @@ class OnnxVocalSeparator(private val context: Context) {
         modelId: String,
         onProgress: (pct: Int, stage: String) -> Unit,
     ): SeparationResult {
-        val spec = findModelSpec(modelId)
+        val spec = resolveSpec(modelId)
         val modelPath = File(modelsDir, spec.fileName)
-        if (!modelPath.isFile || modelPath.length() < MIN_VALID_MODEL_BYTES) {
+        if (!modelPath.isFile || modelPath.length() < minModelBytes(spec.id)) {
             return SeparationResult(ok = false, error = "AI 伴奏模型尚未下载")
         }
 
@@ -880,10 +1060,17 @@ class OnnxVocalSeparator(private val context: Context) {
     companion object {
         const val TARGET_SAMPLE_RATE = 44100
         const val MIN_VALID_MODEL_BYTES = 5_000_000L
+        const val MIN_CUSTOM_MODEL_BYTES = 512L * 1024L
+        const val MAX_CUSTOM_MODEL_BYTES = 320L * 1024L * 1024L
         const val MAX_STEM_CACHE_BYTES = 300L * 1024L * 1024L
 
         const val MODEL_KARA_ID = "kara"
         const val MODEL_INST_MAIN_ID = "inst_main"
+        const val MODEL_CUSTOM_ID = "custom"
+        const val CUSTOM_MODEL_FILE_NAME = "custom_karaoke.onnx"
+        private const val CUSTOM_PREFS_NAME = "melune_ai_karaoke_custom_v1"
+        private const val KEY_CUSTOM_TITLE = "custom_title"
+        private const val KEY_CUSTOM_STEM = "custom_stem"
 
         val MODEL_CATALOG: List<ModelCatalogItem> = listOf(
             ModelCatalogItem(
@@ -951,6 +1138,23 @@ class OnnxVocalSeparator(private val context: Context) {
         )
 
         fun findModelSpec(modelId: String): ModelCatalogItem {
+            if (modelId == MODEL_CUSTOM_ID) {
+                return ModelCatalogItem(
+                    id = MODEL_CUSTOM_ID,
+                    title = "自定义本地 ONNX 模型",
+                    fileName = CUSTOM_MODEL_FILE_NAME,
+                    expectedBytes = 8_000_000L,
+                    releaseUrl = "",
+                    defaultParams = ModelParams(
+                        nFft = 4096,
+                        hopLength = 1024,
+                        dimF = 2048,
+                        dimT = 256,
+                        compensate = 1.0,
+                        primaryStem = PrimaryStem.INSTRUMENTAL,
+                    ),
+                )
+            }
             return MODEL_CATALOG.firstOrNull { it.id == modelId } ?: MODEL_CATALOG.first()
         }
 

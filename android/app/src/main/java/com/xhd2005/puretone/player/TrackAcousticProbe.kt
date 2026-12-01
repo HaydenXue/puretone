@@ -54,11 +54,13 @@ object TrackAcousticProbe {
         val extractor = MediaExtractor()
         var cacheSource: CacheMediaDataSource? = null
         try {
+            var cachedCoverageRatio = if (isLocal) 1.0 else 0.0
             if (isLocal) {
                 extractor.setDataSource(context, Uri.parse(url), null)
             } else {
+                var contentLen = -1L
                 val cachedBytes = try {
-                    val contentLen = androidx.media3.datasource.cache.ContentMetadata.getContentLength(
+                    contentLen = androidx.media3.datasource.cache.ContentMetadata.getContentLength(
                         cache!!.getContentMetadata(cleanCacheKey),
                     )
                     if (contentLen > 0L) cache.getCachedBytes(cleanCacheKey, 0L, contentLen) else 0L
@@ -67,6 +69,9 @@ object TrackAcousticProbe {
                 }
                 if (cachedBytes < 128 * 1024L) {
                     return@withContext null
+                }
+                if (contentLen > 0L) {
+                    cachedCoverageRatio = (cachedBytes.toDouble() / contentLen.toDouble()).coerceIn(0.0, 1.0)
                 }
                 cacheSource = CacheMediaDataSource(cache!!, url, cleanCacheKey)
                 extractor.setDataSource(cacheSource)
@@ -108,7 +113,7 @@ object TrackAcousticProbe {
                 )
                 if (bodyStats.frameCount <= 0) return@withContext null
 
-                val tailStats = if (durationMs > 32_000L && isLocal) {
+                val tailStats = if (durationMs > 32_000L && (isLocal || cachedCoverageRatio >= 0.90)) {
                     val tailStartMs = (durationMs - MAX_TAIL_SCAN_MS).coerceAtLeast(0L)
                     codec.flush()
                     decodeWindow(
@@ -119,6 +124,11 @@ object TrackAcousticProbe {
                     )
                 } else {
                     null
+                }
+
+                var climaxRange = Pair(0L, 0L)
+                if (durationMs >= 45_000L && (isLocal || cachedCoverageRatio >= 0.75)) {
+                    climaxRange = probeChorusClimaxCoarse(extractor, codec, durationMs)
                 }
 
                 val integratedLufs = PureToneDspAudioProcessor.meanSqToLufs(bodyStats.meanKPowerSum)
@@ -150,6 +160,8 @@ object TrackAcousticProbe {
                     introSoftEndMs = introSoftEndMs,
                     outroSoftAtMs = outroSoftAtMs,
                     updatedAtMs = System.currentTimeMillis(),
+                    climaxStartMs = climaxRange.first,
+                    climaxEndMs = climaxRange.second,
                 )
             } finally {
                 try {
@@ -329,6 +341,124 @@ object TrackAcousticProbe {
             frameCount = totalFrames,
             envelope20ms = envList.toDoubleArray(),
         )
+    }
+
+    private fun probeChorusClimaxCoarse(
+        extractor: MediaExtractor,
+        codec: MediaCodec,
+        durationMs: Long,
+    ): Pair<Long, Long> {
+        val sampleCount = 15
+        val startMs = (durationMs * 0.14).toLong()
+        val endMs = (durationMs * 0.86).toLong()
+        if (endMs <= startMs + 15_000L) return Pair(0L, 0L)
+
+        val times = LongArray(sampleCount)
+        val energies = DoubleArray(sampleCount)
+        val stepMs = (endMs - startMs) / (sampleCount - 1).coerceAtLeast(1)
+        val deadlineNs = System.nanoTime() + 1_200_000_000L // Hard 1.2s cap to protect weak CPUs
+        var collected = 0
+
+        for (i in 0 until sampleCount) {
+            if (System.nanoTime() > deadlineNs) break
+            val tMs = startMs + stepMs * i
+            try {
+                codec.flush()
+                val win = decodeWindow(
+                    extractor = extractor,
+                    codec = codec,
+                    seekUs = tMs * 1000L,
+                    windowDurationUs = 450_000L,
+                )
+                if (win.frameCount > 0) {
+                    times[collected] = tMs
+                    // Blend raw RMS and K-weighted energy so chorus drums + lead vocal warmth both count
+                    energies[collected] = 0.6 * win.meanRms + 0.4 * sqrt(max(0.0, win.meanKPowerSum))
+                    collected++
+                }
+            } catch (_: Exception) {
+                break
+            }
+        }
+        if (collected < 6) return Pair(0L, 0L)
+        return detectChorusClimaxRange(
+            sampleTimesMs = times.copyOf(collected),
+            sampleEnergies = energies.copyOf(collected),
+            totalDurationMs = durationMs,
+        )
+    }
+
+    /**
+     * Pure-JVM chorus climax finder from multi-point song energy samples.
+     * Returns (climaxStartMs, climaxEndMs) or (0L, 0L) if track is too short or flat.
+     */
+    internal fun detectChorusClimaxRange(
+        sampleTimesMs: LongArray,
+        sampleEnergies: DoubleArray,
+        totalDurationMs: Long,
+    ): Pair<Long, Long> {
+        val count = minOf(sampleTimesMs.size, sampleEnergies.size)
+        if (totalDurationMs < 45_000L || count < 6) return Pair(0L, 0L)
+
+        val sortedEnergies = sampleEnergies.copyOf(count).also { it.sort() }
+        val medianEnergy = sortedEnergies[count / 2]
+        val peakSampleEnergy = sortedEnergies[count - 1]
+        if (!peakSampleEnergy.isFinite() || peakSampleEnergy <= 0.015) return Pair(0L, 0L)
+
+        val climaxLenMs = (totalDurationMs * 0.14).toLong().coerceIn(22_000L, 32_000L)
+        val minStartMs = (totalDurationMs * 0.18).toLong()
+        val maxStartMs = minOf(
+            (totalDurationMs * 0.72).toLong(),
+            totalDurationMs - climaxLenMs - 10_000L,
+        )
+        if (maxStartMs <= minStartMs) return Pair(0L, 0L)
+
+        var bestScore = -1.0
+        var bestPeakAvg = 0.0
+        var bestStartMs = 0L
+
+        val step = 2_000L
+        var candStart = minStartMs
+        while (candStart <= maxStartMs) {
+            val candEnd = candStart + climaxLenMs
+            var sumIn = 0.0
+            var cntIn = 0
+            var sumPre = 0.0
+            var cntPre = 0
+            val preStart = (candStart - 14_000L).coerceAtLeast(0L)
+
+            for (i in 0 until count) {
+                val t = sampleTimesMs[i]
+                val e = sampleEnergies[i]
+                if (!e.isFinite() || e < 0.0) continue
+                if (t in candStart..candEnd) {
+                    sumIn += e
+                    cntIn++
+                } else if (t in preStart until candStart) {
+                    sumPre += e
+                    cntPre++
+                }
+            }
+
+            if (cntIn > 0) {
+                val avgIn = sumIn / cntIn.toDouble()
+                val avgPre = if (cntPre > 0) sumPre / cntPre.toDouble() else medianEnergy
+                // Reward high sustained chorus loudness + clean energy lift over preceding verse
+                val liftBonus = max(0.0, avgIn - avgPre) * 0.35
+                val score = avgIn + liftBonus
+                if (score > bestScore) {
+                    bestScore = score
+                    bestPeakAvg = avgIn
+                    bestStartMs = candStart
+                }
+            }
+            candStart += step
+        }
+
+        if (bestStartMs <= 0L || bestPeakAvg < medianEnergy * 1.03) {
+            return Pair(0L, 0L)
+        }
+        return Pair(bestStartMs, (bestStartMs + climaxLenMs).coerceAtMost(totalDurationMs - 4_000L))
     }
 
     /**

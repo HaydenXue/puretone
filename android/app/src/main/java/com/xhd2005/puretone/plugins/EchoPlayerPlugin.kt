@@ -1,9 +1,12 @@
 package com.xhd2005.puretone.plugins
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import androidx.activity.result.ActivityResult
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
@@ -13,6 +16,7 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.common.util.concurrent.ListenableFuture
 import com.xhd2005.puretone.player.EchoPlaybackService
@@ -451,6 +455,60 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun importCustomAiKaraokeModel(call: PluginCall) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivityForResult(call, intent, "onCustomOnnxPicked")
+        } catch (_: Exception) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("cancelled", false)
+                    .put("error", "无法打开系统文件选择器"),
+            )
+        }
+    }
+
+    @ActivityCallback
+    private fun onCustomOnnxPicked(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            call.resolve(JSObject().put("ok", false).put("cancelled", true))
+            return
+        }
+        var displayName: String? = null
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) displayName = c.getString(idx)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        ensureServiceBound { svc ->
+            svc.importCustomAiKaraokeModel(uri, displayName) { res ->
+                call.resolve(
+                    JSObject()
+                        .put("ok", res.ok)
+                        .put("cancelled", res.cancelled)
+                        .put("fileName", res.fileName)
+                        .put("fileBytes", res.fileBytes)
+                        .put("dimF", res.dimF)
+                        .put("dimT", res.dimT)
+                        .put("primaryStem", res.primaryStem)
+                        .put("error", res.error),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
     fun separateCurrentTrackAi(call: PluginCall) {
         val modelId = call.getString("modelId")
         ensureServiceBound { svc ->
@@ -554,6 +612,34 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                     .put("integratedLufs", snap.integratedLufs)
                     .put("levelingEnabled", snap.levelingEnabled),
             )
+        }
+    }
+
+    @PluginMethod
+    fun getTrackAcousticProfile(call: PluginCall) {
+        val trackKey = call.getString("trackKey")
+        val svc = EchoPlaybackService.activeService
+        if (svc == null) {
+            call.resolve(JSObject().put("found", false))
+            return
+        }
+        mainHandler.post {
+            val profile = svc.getTrackAcousticProfile(trackKey)
+            if (profile == null) {
+                call.resolve(JSObject().put("found", false))
+            } else {
+                call.resolve(
+                    JSObject()
+                        .put("found", true)
+                        .put("trackKey", profile.trackKey)
+                        .put("measuredLufs", profile.measuredLufs)
+                        .put("estimatedBpm", profile.estimatedBpm)
+                        .put("introSoftEndMs", profile.introSoftEndMs)
+                        .put("outroSoftAtMs", profile.outroSoftAtMs)
+                        .put("climaxStartMs", profile.climaxStartMs)
+                        .put("climaxEndMs", profile.climaxEndMs),
+                )
+            }
         }
     }
 

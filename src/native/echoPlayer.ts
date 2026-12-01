@@ -120,6 +120,28 @@ export interface AiKaraokeSeparationProgressEvent {
   stage: string;
 }
 
+export interface CustomAiModelImportResult {
+  ok: boolean;
+  cancelled?: boolean;
+  fileName?: string;
+  fileBytes?: number;
+  dimF?: number;
+  dimT?: number;
+  primaryStem?: string;
+  error?: string;
+}
+
+export interface TrackAcousticProfileResult {
+  found: boolean;
+  trackKey?: string;
+  measuredLufs?: number;
+  estimatedBpm?: number;
+  introSoftEndMs?: number;
+  outroSoftAtMs?: number;
+  climaxStartMs?: number;
+  climaxEndMs?: number;
+}
+
 export interface TransitionConfigPayload {
   mode: TransitionModeId;
   durationMs: number;
@@ -197,6 +219,7 @@ export interface EchoPlayerPluginInterface {
   downloadAiKaraokeModel(options: { modelId?: string; mirrors?: string[] }): Promise<{ ok: boolean; error?: string }>;
   cancelAiKaraokeModelDownload(): Promise<void>;
   deleteAiKaraokeModel(options: { modelId: string }): Promise<{ deleted: boolean }>;
+  importCustomAiKaraokeModel(): Promise<CustomAiModelImportResult>;
   separateCurrentTrackAi(options: { modelId?: string }): Promise<{ ok: boolean; stemPath?: string; error?: string }>;
   cancelAiSeparation(): Promise<void>;
   setAiStemPlayback(options: { enabled: boolean; modelId?: string }): Promise<{ ok: boolean }>;
@@ -205,6 +228,7 @@ export interface EchoPlayerPluginInterface {
   setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
   setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent>;
   getLoudnessStats(): Promise<LoudnessStatsEvent>;
+  getTrackAcousticProfile(options?: { trackKey?: string }): Promise<TrackAcousticProfileResult>;
   setVolumeLeveling(options: { enabled: boolean }): Promise<void>;
   updateMetadata(options: PlayerTrackMetadata): Promise<void>;
   getAudioCacheStats(): Promise<AudioCacheStats>;
@@ -710,6 +734,22 @@ export const echoPlayer = {
       return Boolean(r?.deleted);
     }
     return false;
+  },
+  async importCustomAiKaraokeModel(): Promise<CustomAiModelImportResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.importCustomAiKaraokeModel().catch((err: any) => ({
+        ok: false,
+        cancelled: false,
+        error: err?.message || '导入自定义模型失败',
+      }));
+    }
+    return { ok: false, cancelled: false, error: '仅支持在 Android 真机环境中导入本地 ONNX 模型' };
+  },
+  async getTrackAcousticProfile(options?: { trackKey?: string }): Promise<TrackAcousticProfileResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getTrackAcousticProfile(options || {}).catch(() => ({ found: false }));
+    }
+    return { found: false };
   },
   async separateCurrentTrackAi(modelId?: string): Promise<{ ok: boolean; stemPath?: string; error?: string }> {
     if (Capacitor.isNativePlatform()) {

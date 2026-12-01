@@ -931,6 +931,86 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <!-- Action List Block (clean action cards with title, subtitle, badge & optional secondary action) -->
+            <div v-else-if="blk.type === 'action-list'" class="space-y-2" data-plugin-action-list>
+              <div v-if="blk.title" class="text-[12px] font-medium text-[var(--text-secondary)]">
+                {{ blk.title }}
+              </div>
+              <div class="rounded-2xl bg-[var(--bg-subtle)]/45 divide-y divide-[var(--hairline)] overflow-hidden">
+                <div
+                  v-for="(item, ai) in blk.items"
+                  :key="item.id || ai"
+                  class="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate leading-snug">
+                        {{ item.title }}
+                      </span>
+                      <span
+                        v-if="item.badge"
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                        :class="
+                          item.badgeTone === 'success'
+                            ? 'bg-[#34c759]/14 text-[#239941]'
+                            : item.badgeTone === 'warning'
+                              ? 'bg-[#ff9500]/14 text-[#c97200]'
+                              : item.badgeTone === 'accent'
+                                ? 'am-accent-soft-bg am-accent-text'
+                                : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                        "
+                      >
+                        {{ item.badge }}
+                      </span>
+                    </div>
+                    <div
+                      v-if="item.subtitle || item.sub"
+                      class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-snug"
+                    >
+                      {{ item.subtitle || item.sub }}
+                    </div>
+                  </div>
+                  <div v-if="item.action || item.secondaryAction" class="flex items-center gap-1.5 shrink-0">
+                    <button
+                      v-if="item.secondaryAction"
+                      type="button"
+                      class="h-8 px-3 rounded-full bg-[var(--bg-card)] text-[var(--text-primary)] text-[11.5px] font-semibold border-0 shrink-0 am-tap"
+                      :disabled="item.disabled || Boolean(actingKey)"
+                      @click="
+                        runAction(
+                          typeof item.secondaryAction === 'string' ? item.secondaryAction : item.secondaryAction.action,
+                          typeof item.secondaryAction === 'string' ? item.secondaryPayload : item.secondaryAction.payload,
+                          `act-sec:${item.id || ai}`,
+                        )
+                      "
+                    >
+                      {{
+                        typeof item.secondaryAction === 'string'
+                          ? item.secondaryLabel || '操作'
+                          : item.secondaryAction.label
+                      }}
+                    </button>
+                    <button
+                      v-if="item.action"
+                      type="button"
+                      class="h-8 px-3.5 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap"
+                      :class="
+                        item.variant === 'danger'
+                          ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
+                          : item.variant === 'secondary'
+                            ? 'bg-[var(--bg-card)] text-[var(--text-primary)]'
+                            : 'am-accent-bg text-white shadow-xs'
+                      "
+                      :disabled="item.disabled || Boolean(actingKey)"
+                      @click="runAction(item.action, item.payload, `act:${item.id || ai}`)"
+                    >
+                      {{ item.actionLabel || (item.variant === 'danger' ? '删除' : '执行') }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Collapsible Advanced Section (keeps primary UI clean & effortless!) -->
             <div v-else-if="blk.type === 'collapsible'" class="space-y-3" data-plugin-collapsible>
               <button

@@ -313,6 +313,13 @@ export const usePluginsStore = defineStore('plugins', () => {
         await refreshAiKaraokeStatus();
         return ok;
       },
+      importCustomAiKaraokeModel: async () => {
+        const res = await echoPlayer.importCustomAiKaraokeModel();
+        if (res?.ok) {
+          await refreshAiKaraokeStatus();
+        }
+        return res;
+      },
       separateCurrentTrackAi: async (modelId) => {
         const res = await echoPlayer.separateCurrentTrackAi(modelId);
         await refreshAiKaraokeStatus();

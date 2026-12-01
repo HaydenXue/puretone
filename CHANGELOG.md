@@ -1,5 +1,20 @@
 # MELUNE 更新日志
 
+## v2.7.1-beta.4
+
+### 新特性与核心强化
+- **`action-list` 插件区块渲染补齐 & 官方插件零缺席防回归守卫**：
+  - [PluginPanelRenderer.vue](src/components/PluginPanelRenderer.vue) 正式新增 `action-list` 面板组件支持（兼顾亮/暗色液态玻璃样式与 Chromium 80+ CSS 兼容）；同步发布 **`melune-karaoke@2.0.1`**，修复旧版面板缺少模型下载按钮的问题，可直接 1 键下载 `UVR_MDXNET_KARA (28.3 MB)` / `UVR-MDX-NET-Inst_Main (50.3 MB)`
+  - 新增 Vitest 自动化守卫，自动扫描所有官方插件发射的 `type` 区块名并校验渲染器 100% 覆盖
+- **无模型实时 STFT 伴奏消音深度增强（保持零电颤音）**：
+  - 针对真实流行混音人声与伴奏重叠特性，重构 [SpectralVocalRemover.kt](android/app/src/main/java/com/xhd2005/puretone/player/SpectralVocalRemover.kt) 相干性软膝映射曲线（`cohEff = ((C - 0.16) / 0.52).coerceIn(0, 1)`），Center 门限下潜至 `0.015` 并加强 `280–4500 Hz` 人声共振峰侧声混响衰减，显著消除“人声仍清晰残留”痛点
+- **全曲库离线副歌高潮识别 + BPM 分析**：
+  - 扩展 `TrackLoudnessStore` 与 [TrackAcousticProbe.kt](android/app/src/main/java/com/xhd2005/puretone/player/TrackAcousticProbe.kt)，在不阻塞播放的前提下对本地音乐、已缓存音频及解灰音源自动扫描 15%–85% 能量曲线，定位 22–32s 副歌高潮段落（`climaxStartMs` / `climaxEndMs`）与精准 BPM
+  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 在在线高潮接口返回 `null` 或无 Hash 的本地曲目上自动无缝回退至离线声学剖析，全面点亮进度条副歌高亮与 `✨ 跳转副歌`
+- **自研 / 本地 `.onnx` 模型导入 + 轻量模型蒸馏脚手架 `ai-training/`**：
+  - `OnnxVocalSeparator` + `EchoPlayerPlugin` 新增 **自定义本地 `.onnx` 模型导入**（Android SAF 文件选择器安全拷贝并即时通过 ONNX Runtime 校验 `[1, 4, dim_f, dim_t]` 张量形状，支持任意自研或 FP16 量化压缩模型即插即用）
+  - 仓库新增开源 `ai-training/` 目录，提供基于 PyTorch 的 `MeluneKaraokeLite`（~1.8M 参数）教师-学生蒸馏脚本、多分辨率 STFT 损失及一键 FP16/INT8 ONNX 压缩导出工具
+
 ## v2.7.1-beta.3
 
 ### 新特性与重构
