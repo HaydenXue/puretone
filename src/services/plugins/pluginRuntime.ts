@@ -1,6 +1,12 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
-import { echoPlayer, type VocalRemovalConfigPayload } from '@/native/echoPlayer';
+import {
+  echoPlayer,
+  type AiKaraokeModelProgressEvent,
+  type AiKaraokeSeparationProgressEvent,
+  type AiKaraokeStatus,
+  type VocalRemovalConfigPayload,
+} from '@/native/echoPlayer';
 import {
   echoSystem,
   type AudioDownloadProgressEvent,
@@ -79,6 +85,16 @@ export interface PluginHostBridge {
   cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
   onAudioDownloadProgress?: (cb: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
   setVocalRemovalConfig?: (config: VocalRemovalConfigPayload) => Promise<void>;
+  getAiKaraokeStatus?: () => Promise<AiKaraokeStatus>;
+  downloadAiKaraokeModel?: (modelId?: string, mirrors?: string[]) => Promise<{ ok: boolean; error?: string }>;
+  cancelAiKaraokeModelDownload?: () => Promise<void>;
+  deleteAiKaraokeModel?: (modelId: string) => Promise<boolean>;
+  separateCurrentTrackAi?: (modelId?: string) => Promise<{ ok: boolean; stemPath?: string; error?: string }>;
+  cancelAiSeparation?: () => Promise<void>;
+  setAiStemPlayback?: (enabled: boolean, modelId?: string) => Promise<boolean>;
+  clearAiStemCache?: () => Promise<boolean>;
+  onAiKaraokeModelProgress?: (cb: (ev: AiKaraokeModelProgressEvent) => void) => Promise<() => void>;
+  onAiKaraokeSeparationProgress?: (cb: (ev: AiKaraokeSeparationProgressEvent) => void) => Promise<() => void>;
   getLyricStyle?: () => string;
   setLyricStyle?: (styleId: string) => void;
   getLandscapeStage?: () => string;
@@ -156,6 +172,16 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   cancelAudioDownload: (taskId) => echoSystem.cancelAudioDownload(taskId),
   onAudioDownloadProgress: (cb) => echoSystem.onAudioDownloadProgress(cb),
   setVocalRemovalConfig: (config) => echoPlayer.setVocalRemovalConfig(config),
+  getAiKaraokeStatus: () => echoPlayer.getAiKaraokeStatus(),
+  downloadAiKaraokeModel: (modelId, mirrors) => echoPlayer.downloadAiKaraokeModel(modelId, mirrors),
+  cancelAiKaraokeModelDownload: () => echoPlayer.cancelAiKaraokeModelDownload(),
+  deleteAiKaraokeModel: (modelId) => echoPlayer.deleteAiKaraokeModel(modelId),
+  separateCurrentTrackAi: (modelId) => echoPlayer.separateCurrentTrackAi(modelId),
+  cancelAiSeparation: () => echoPlayer.cancelAiSeparation(),
+  setAiStemPlayback: (enabled, modelId) => echoPlayer.setAiStemPlayback(enabled, modelId),
+  clearAiStemCache: () => echoPlayer.clearAiStemCache(),
+  onAiKaraokeModelProgress: (cb) => echoPlayer.onAiKaraokeModelProgress(cb),
+  onAiKaraokeSeparationProgress: (cb) => echoPlayer.onAiKaraokeSeparationProgress(cb),
   getLyricStyle: () => 'karaoke',
   setLyricStyle: () => {},
   getLandscapeStage: () => 'studio',
@@ -216,9 +242,9 @@ interface LoadedPluginEntry {
 const DEFAULT_VOCAL_REMOVAL: MeluneVocalRemovalConfig = {
   enabled: false,
   strength: 1,
-  lowCutHz: 130,
+  lowCutHz: 100,
   highCutHz: 7500,
-  bassBoostDb: 2.5,
+  bassBoostDb: 1.5,
 };
 
 class MelunePluginRuntime {
@@ -676,9 +702,9 @@ class MelunePluginRuntime {
           const normalized: MeluneVocalRemovalConfig = {
             enabled: Boolean(config?.enabled),
             strength: Math.max(0, Math.min(1, Number(config?.strength ?? 1))),
-            lowCutHz: Math.max(70, Math.min(400, Math.round(Number(config?.lowCutHz ?? 130)))),
+            lowCutHz: Math.max(70, Math.min(400, Math.round(Number(config?.lowCutHz ?? 100)))),
             highCutHz: Math.max(2200, Math.min(10000, Math.round(Number(config?.highCutHz ?? 7500)))),
-            bassBoostDb: Math.max(0, Math.min(6, Number(config?.bassBoostDb ?? 2.5))),
+            bassBoostDb: Math.max(0, Math.min(6, Number(config?.bassBoostDb ?? 1.5))),
           };
           this.currentVocalRemoval = normalized;
           const fn = this.host.setVocalRemovalConfig || DEFAULT_HOST_BRIDGE.setVocalRemovalConfig!;
@@ -686,6 +712,60 @@ class MelunePluginRuntime {
           this.emitStatusChange();
         },
         getVocalRemoval: () => ({ ...this.currentVocalRemoval }),
+        getAiKaraokeStatus: async () => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.getAiKaraokeStatus || DEFAULT_HOST_BRIDGE.getAiKaraokeStatus!;
+          return fn();
+        },
+        downloadAiKaraokeModel: async (modelId?: string, mirrors?: string[]) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.downloadAiKaraokeModel || DEFAULT_HOST_BRIDGE.downloadAiKaraokeModel!;
+          return fn(modelId, mirrors);
+        },
+        cancelAiKaraokeModelDownload: async () => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.cancelAiKaraokeModelDownload || DEFAULT_HOST_BRIDGE.cancelAiKaraokeModelDownload!;
+          return fn();
+        },
+        deleteAiKaraokeModel: async (modelId: string) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.deleteAiKaraokeModel || DEFAULT_HOST_BRIDGE.deleteAiKaraokeModel!;
+          return fn(modelId);
+        },
+        separateCurrentTrackAi: async (modelId?: string) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.separateCurrentTrackAi || DEFAULT_HOST_BRIDGE.separateCurrentTrackAi!;
+          return fn(modelId);
+        },
+        cancelAiSeparation: async () => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.cancelAiSeparation || DEFAULT_HOST_BRIDGE.cancelAiSeparation!;
+          return fn();
+        },
+        setAiStemPlayback: async (enabled: boolean, modelId?: string) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.setAiStemPlayback || DEFAULT_HOST_BRIDGE.setAiStemPlayback!;
+          return fn(Boolean(enabled), modelId);
+        },
+        clearAiStemCache: async () => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.clearAiStemCache || DEFAULT_HOST_BRIDGE.clearAiStemCache!;
+          return fn();
+        },
+        onAiKaraokeModelProgress: async (handler: (ev: AiKaraokeModelProgressEvent) => void) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.onAiKaraokeModelProgress || DEFAULT_HOST_BRIDGE.onAiKaraokeModelProgress!;
+          const unsub = await fn(handler);
+          entry.downloadProgressUnsubs.push(unsub);
+          return unsub;
+        },
+        onAiKaraokeSeparationProgress: async (handler: (ev: AiKaraokeSeparationProgressEvent) => void) => {
+          this.assertPermission(id, granted, 'audio.dsp');
+          const fn = this.host.onAiKaraokeSeparationProgress || DEFAULT_HOST_BRIDGE.onAiKaraokeSeparationProgress!;
+          const unsub = await fn(handler);
+          entry.downloadProgressUnsubs.push(unsub);
+          return unsub;
+        },
       },
       log: (level: PluginLogLevel, message: string) => {
         const safeLevel: PluginLogLevel = level === 'error' || level === 'warn' ? level : 'info';
@@ -1131,6 +1211,21 @@ class MelunePluginRuntime {
       this.emitPanelUpdate(entry.id);
       this.emitStatusChange();
       return true;
+    }
+    return false;
+  }
+
+  async setAudioEffectStrength(strength: number): Promise<boolean> {
+    if (this.safeMode) return false;
+    const clamped = Math.max(0, Math.min(1, Number(strength)));
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.audioEffectHandler) continue;
+      if (typeof entry.audioEffectHandler.setStrength === 'function') {
+        await entry.audioEffectHandler.setStrength(clamped);
+        this.emitPanelUpdate(entry.id);
+        this.emitStatusChange();
+        return true;
+      }
     }
     return false;
   }

@@ -138,6 +138,9 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var desiredLeveling: Boolean = false
 
     @Volatile
+    private var desiredOutputGainDb: Double = 0.0
+
+    @Volatile
     private var desiredTargetLufs: Double = DEFAULT_TARGET_LUFS
 
     @Volatile
@@ -190,21 +193,19 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var currentLiveWidthWet: Double = 0.0
     private var targetLiveWidthWet: Double = 0.0
 
-    // Real-time band-split Mid/Side vocal-removal crossover state (4th-order Linkwitz-Riley on Mid)
+    // Smooth output loudness compensation gain (0.0 .. +6.0 dB)
+    private var currentOutputGainLinear: Double = 1.0
+    private var targetOutputGainLinear: Double = 1.0
+
+    // Real-time Overlap-Add STFT Spectral Vocal Remover (N = 2048, hop = 512)
     private var currentVocalWet: Double = 0.0
     private var targetVocalWet: Double = 0.0
     private var currentVocalStrength: Double = 1.0
     private var currentVocalLowCutHz: Double = -1.0
     private var currentVocalHighCutHz: Double = -1.0
-    private var currentVocalBassLinear: Double = dbToLinear(DEFAULT_VOCAL_BASS_BOOST_DB)
-    private val vrLowLpCoeffs = BiquadCoeffs()
-    private val vrLowHpCoeffs = BiquadCoeffs()
-    private val vrHighLpCoeffs = BiquadCoeffs()
-    private val vrHighHpCoeffs = BiquadCoeffs()
-    private val vrLowLpFilter = CascadedBiquad()
-    private val vrLowHpFilter = CascadedBiquad()
-    private val vrHighLpFilter = CascadedBiquad()
-    private val vrHighHpFilter = CascadedBiquad()
+    private var currentVocalBassBoostDb: Double = -1.0
+    private val spectralVocalRemover = SpectralVocalRemover()
+    private val vocalFramePair = DoubleArray(2)
 
     // BS.1770 K-weighted momentary power envelope + asymmetric bidirectional AGC
     private var kPowerEnvelope: Double = lufsToKMeanSqSum(DEFAULT_TARGET_LUFS)
@@ -263,6 +264,16 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             configVersion.incrementAndGet()
         }
     }
+
+    fun setOutputGainDb(gainDb: Double) {
+        val clean = sanitizeOutputGainDb(gainDb)
+        if (abs(desiredOutputGainDb - clean) > 1e-4) {
+            desiredOutputGainDb = clean
+            configVersion.incrementAndGet()
+        }
+    }
+
+    fun getOutputGainDb(): Double = desiredOutputGainDb
 
     fun setTargetLufs(targetLufs: Double) {
         val clean = sanitizeTargetLufs(targetLufs)
@@ -362,6 +373,8 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         currentLevelerWet = targetLevelerWet
         targetLiveWidthWet = if (sanitizePreset(preset) == "live") 1.0 else 0.0
         currentLiveWidthWet = targetLiveWidthWet
+        targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
+        currentOutputGainLinear = targetOutputGainLinear
         syncVocalRemovalState(sampleRate.toDouble(), immediate = true)
         resetLoudnessState(resetTrackAccumulators = true)
         appliedVersion = configVersion.get()
@@ -401,15 +414,13 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         currentMakeupLinear = targetMakeupLinear
         currentLevelerWet = targetLevelerWet
         currentLiveWidthWet = targetLiveWidthWet
+        currentOutputGainLinear = targetOutputGainLinear
         currentVocalWet = targetVocalWet
         resetLoudnessState(resetTrackAccumulators = false)
     }
 
     private fun resetVocalRemovalFilters() {
-        vrLowLpFilter.reset()
-        vrLowHpFilter.reset()
-        vrHighLpFilter.reset()
-        vrHighHpFilter.reset()
+        spectralVocalRemover.reset()
     }
 
     private fun syncVocalRemovalState(sampleRateHz: Double, immediate: Boolean) {
@@ -422,15 +433,20 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
         targetVocalWet = if (nextEnabled && nextStrength > 1e-4) 1.0 else 0.0
         currentVocalStrength = nextStrength
-        currentVocalBassLinear = dbToLinear(nextBass)
 
-        if (abs(currentVocalLowCutHz - nextLow) > 0.5 || abs(currentVocalHighCutHz - nextHigh) > 0.5) {
+        if (abs(currentVocalLowCutHz - nextLow) > 0.5 ||
+            abs(currentVocalHighCutHz - nextHigh) > 0.5 ||
+            abs(currentVocalBassBoostDb - nextBass) > 0.05
+        ) {
             currentVocalLowCutHz = nextLow
             currentVocalHighCutHz = nextHigh
-            designButterworthLowPass(nextLow, sampleRateHz, vrLowLpCoeffs)
-            designButterworthHighPass(nextLow, sampleRateHz, vrLowHpCoeffs)
-            designButterworthLowPass(nextHigh, sampleRateHz, vrHighLpCoeffs)
-            designButterworthHighPass(nextHigh, sampleRateHz, vrHighHpCoeffs)
+            currentVocalBassBoostDb = nextBass
+            spectralVocalRemover.configure(
+                sampleRateHz = sampleRateHz,
+                lowCutHz = nextLow,
+                highCutHz = nextHigh,
+                bassBoostDb = nextBass,
+            )
         }
         if (wasOff && targetVocalWet > 0.0) {
             resetVocalRemovalFilters()
@@ -447,6 +463,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         resetVocalRemovalFilters()
         currentVocalLowCutHz = -1.0
         currentVocalHighCutHz = -1.0
+        currentVocalBassBoostDb = -1.0
         crossfadeRemainingFrames = 0
         appliedVersion = -1
         appliedTrackResetVersion = -1
@@ -463,6 +480,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         val nextLeveling = desiredLeveling
         targetLevelerWet = if (nextLeveling) 1.0 else 0.0
         targetLiveWidthWet = if (nextPreset == "live") 1.0 else 0.0
+        targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
         syncVocalRemovalState(sampleRateHz, immediate = false)
 
         if (tVer != appliedTrackResetVersion) {
@@ -498,7 +516,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
         val out = replaceOutputBuffer(remaining)
 
-        // True Bit-Perfect Passthrough when flat EQ + leveling OFF + vocal removal OFF + no active transitions
+        // True Bit-Perfect Passthrough when flat EQ + leveling OFF + 0dB output gain + vocal removal OFF + no active transitions
         val isBitPerfect = currentPreset == "flat" &&
             crossfadeRemainingFrames == 0 &&
             targetLevelerWet == 0.0 &&
@@ -507,6 +525,8 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentLiveWidthWet == 0.0 &&
             targetVocalWet == 0.0 &&
             currentVocalWet == 0.0 &&
+            abs(targetOutputGainLinear - 1.0) < 1e-6 &&
+            abs(currentOutputGainLinear - 1.0) < 1e-6 &&
             abs(currentMakeupLinear - 1.0) < 1e-6
 
         if (isBitPerfect) {
@@ -603,21 +623,25 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentLiveWidthWet = (currentLiveWidthWet - levelerWetStep).coerceAtLeast(targetLiveWidthWet)
         }
 
-        // Stage 0: Band-split 4th-order Linkwitz-Riley Mid/Side Vocal Removal (stereo only)
+        // Advance output loudness gain smoothly (~35ms ramp)
+        val outGainStep = 2.0 * levelerWetStep
+        if (currentOutputGainLinear < targetOutputGainLinear) {
+            currentOutputGainLinear = (currentOutputGainLinear + outGainStep).coerceAtMost(targetOutputGainLinear)
+        } else if (currentOutputGainLinear > targetOutputGainLinear) {
+            currentOutputGainLinear = (currentOutputGainLinear - outGainStep).coerceAtLeast(targetOutputGainLinear)
+        }
+
+        // Stage 0: Adaptive Overlap-Add STFT Spectral Vocal Removal (stereo only)
         if (channels == 2 && currentVocalWet > 1e-6) {
-            val wet = currentVocalWet
-            val mid = 0.5 * (samples[0] + samples[1])
-            val side = 0.5 * (samples[0] - samples[1])
-            val midLow = vrLowLpFilter.processSample(mid, vrLowLpCoeffs)
-            val aboveLow = vrLowHpFilter.processSample(mid, vrLowHpCoeffs)
-            val midVocal = vrHighLpFilter.processSample(aboveLow, vrHighLpCoeffs)
-            val midHigh = vrHighHpFilter.processSample(aboveLow, vrHighHpCoeffs)
-            val atten = (currentVocalStrength * wet).coerceIn(0.0, 1.0)
-            val bassGain = 1.0 + (currentVocalBassLinear - 1.0) * wet
-            val midOut = midLow * bassGain + midVocal * (1.0 - atten) + midHigh
-            val sideBoost = 1.0 + 0.14 * atten
-            samples[0] = midOut + side * sideBoost
-            samples[1] = midOut - side * sideBoost
+            spectralVocalRemover.processSample(
+                inL = samples[0],
+                inR = samples[1],
+                strength = currentVocalStrength,
+                wet = currentVocalWet,
+                outPair = vocalFramePair,
+            )
+            samples[0] = vocalFramePair[0]
+            samples[1] = vocalFramePair[1]
         }
 
         // Stage 1: 5-band 64-bit Double biquad EQ (with dual-bank crossfade when switching)
@@ -708,9 +732,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        // Stage 3: Apply dynamic gain + transparent -0.3 dBFS soft-knee tanh limiter (zero hard clipping)
+        // Stage 3: Apply dynamic gain + user output loudness compensation + transparent -0.2 dBFS soft-knee tanh limiter
+        val totalStage3Gain = dynamicGain * currentOutputGainLinear
         for (c in 0 until channels) {
-            samples[c] = softLimit(samples[c] * dynamicGain)
+            samples[c] = softLimit(samples[c] * totalStage3Gain)
         }
     }
 
@@ -761,21 +786,28 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
     companion object {
         private const val CROSSFADE_SECONDS = 0.035 // 35ms click-free dual-bank ramp
-        private const val SOFT_LIMIT_KNEE = 0.85    // ~ -1.4 dBFS: completely transparent 1:1 below knee
-        private const val SOFT_LIMIT_CEILING = 0.966 // ~ -0.3 dBFS: strict inter-sample peak safety
+        private const val SOFT_LIMIT_KNEE = 0.88    // ~ -1.1 dBFS: transparent 1:1 below knee
+        private const val SOFT_LIMIT_CEILING = 0.977 // ~ -0.2 dBFS: loud headroom with zero hard clipping
 
-        const val DEFAULT_TARGET_LUFS = -14.0
+        const val DEFAULT_TARGET_LUFS = -11.0
         const val MIN_TARGET_LUFS = -24.0
         const val MAX_TARGET_LUFS = -8.0
+        const val MIN_OUTPUT_GAIN_DB = 0.0
+        const val MAX_OUTPUT_GAIN_DB = 6.0
         const val LEVELER_MIN_GAIN = 0.126           // ~ -18.0 dB attenuation for hot masters (-0..6 LUFS -> night comfort)
         const val LEVELER_MAX_GAIN = 2.37            // ~ +7.5 dB clean lift without cranking quiet intros/noise
         const val MIN_GAIN_DB = -18.0
         const val MAX_GAIN_DB = 7.5
         const val NOISE_FLOOR_LUFS = -58.0
-        const val DEFAULT_VOCAL_LOW_CUT_HZ = 130.0
+        const val DEFAULT_VOCAL_LOW_CUT_HZ = 100.0
         const val DEFAULT_VOCAL_HIGH_CUT_HZ = 7500.0
-        const val DEFAULT_VOCAL_BASS_BOOST_DB = 2.5
+        const val DEFAULT_VOCAL_BASS_BOOST_DB = 1.5
         private const val BUTTERWORTH_Q = 0.7071067811865476
+
+        fun sanitizeOutputGainDb(raw: Double): Double {
+            if (!raw.isFinite()) return 0.0
+            return raw.coerceIn(MIN_OUTPUT_GAIN_DB, MAX_OUTPUT_GAIN_DB)
+        }
 
         fun sanitizeVocalStrength(raw: Double): Double {
             if (!raw.isFinite()) return 1.0
@@ -919,14 +951,14 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         }
 
         /**
-         * Perceived loudness makeup gain (dB) per preset so switching presets keeps consistent fullness.
+         * Perceived loudness makeup gain (dB) per preset so switching presets keeps full loudness.
          */
         fun presetMakeupGainDb(preset: String): Double {
             return when (sanitizePreset(preset)) {
-                "vocal" -> 0.0
-                "bass" -> -0.8
-                "night" -> 0.6
-                "live" -> -0.4
+                "vocal" -> 0.6
+                "bass" -> 0.0
+                "night" -> 0.8
+                "live" -> 0.4
                 else -> 0.0
             }
         }

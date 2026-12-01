@@ -2,7 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import router from '@/router';
 import type { Song } from '@/types/music';
-import { echoPlayer } from '@/native/echoPlayer';
+import { echoPlayer, type AiKaraokeStatus } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import { compareSemver, FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { useAccountsStore } from './accounts';
@@ -108,6 +108,20 @@ export const usePluginsStore = defineStore('plugins', () => {
   const libraryDismissedIds = ref<string[]>([]);
   const lastAutoSyncAt = ref(0);
   const runtimeTick = ref(0);
+  const aiKaraokeStatus = ref<AiKaraokeStatus>({
+    activeModelId: 'kara',
+    models: [],
+    cacheBytes: 0,
+    cacheCount: 0,
+    maxCacheBytes: 300 * 1024 * 1024,
+    downloadingModelId: '',
+    downloadPct: 0,
+    isSeparating: false,
+    separatingPct: 0,
+    currentTrackHasAiStem: false,
+    playingAiStem: false,
+  });
+  let aiListenersBound = false;
 
   let hydrated = false;
   let unsubStatus: (() => void) | null = null;
@@ -280,6 +294,47 @@ export const usePluginsStore = defineStore('plugins', () => {
         return true;
       },
       setVocalRemovalConfig: (config) => echoPlayer.setVocalRemovalConfig(config),
+      getAiKaraokeStatus: async () => {
+        const snap = await echoPlayer.getAiKaraokeStatus();
+        aiKaraokeStatus.value = snap;
+        return snap;
+      },
+      downloadAiKaraokeModel: async (modelId, mirrors) => {
+        const res = await echoPlayer.downloadAiKaraokeModel(modelId, mirrors);
+        await refreshAiKaraokeStatus();
+        return res;
+      },
+      cancelAiKaraokeModelDownload: async () => {
+        await echoPlayer.cancelAiKaraokeModelDownload();
+        await refreshAiKaraokeStatus();
+      },
+      deleteAiKaraokeModel: async (modelId) => {
+        const ok = await echoPlayer.deleteAiKaraokeModel(modelId);
+        await refreshAiKaraokeStatus();
+        return ok;
+      },
+      separateCurrentTrackAi: async (modelId) => {
+        const res = await echoPlayer.separateCurrentTrackAi(modelId);
+        await refreshAiKaraokeStatus();
+        return res;
+      },
+      cancelAiSeparation: async () => {
+        await echoPlayer.cancelAiSeparation();
+        await refreshAiKaraokeStatus();
+      },
+      setAiStemPlayback: async (enabled, modelId) => {
+        const ok = await echoPlayer.setAiStemPlayback(enabled, modelId);
+        await refreshAiKaraokeStatus();
+        runtimeTick.value += 1;
+        return ok;
+      },
+      clearAiStemCache: async () => {
+        const ok = await echoPlayer.clearAiStemCache();
+        await refreshAiKaraokeStatus();
+        return ok;
+      },
+      onAiKaraokeModelProgress: (cb) => echoPlayer.onAiKaraokeModelProgress(cb),
+      onAiKaraokeSeparationProgress: (cb) => echoPlayer.onAiKaraokeSeparationProgress(cb),
       openPlaylist: (playlistId: string) => {
         const cleanId = String(playlistId || '').trim();
         if (!cleanId) return;
@@ -381,12 +436,57 @@ export const usePluginsStore = defineStore('plugins', () => {
   const karaokeState = computed<MeluneAudioEffectState | null>(() => {
     void runtimeTick.value;
     if (safeMode.value) return null;
-    return pluginRuntime.getAudioEffectState();
+    const base = pluginRuntime.getAudioEffectState();
+    if (!base) return null;
+    return {
+      ...base,
+      engine: base.enabled && aiKaraokeStatus.value.playingAiStem ? 'ai' : 'stft',
+    };
   });
+
+  async function refreshAiKaraokeStatus(): Promise<AiKaraokeStatus> {
+    if (!aiListenersBound) {
+      aiListenersBound = true;
+      void echoPlayer.onAiKaraokeModelProgress((ev) => {
+        aiKaraokeStatus.value = {
+          ...aiKaraokeStatus.value,
+          downloadingModelId: ev.stage === 'ready' ? '' : ev.modelId,
+          downloadPct: ev.progressPct,
+        };
+      });
+      void echoPlayer.onAiKaraokeSeparationProgress((ev) => {
+        aiKaraokeStatus.value = {
+          ...aiKaraokeStatus.value,
+          isSeparating: ev.stage !== 'done' && ev.stage !== 'cached',
+          separatingPct: ev.progressPct,
+        };
+      });
+    }
+    const snap = await echoPlayer.getAiKaraokeStatus();
+    aiKaraokeStatus.value = snap;
+    return snap;
+  }
 
   async function setKaraokeMode(mode: MeluneKaraokeMode): Promise<boolean> {
     if (safeMode.value) return false;
     const ok = await pluginRuntime.setAudioEffectMode(mode);
+    if (mode === 'off' && aiKaraokeStatus.value.playingAiStem) {
+      await echoPlayer.setAiStemPlayback(false);
+    } else if (mode === 'instrumental') {
+      const snap = await refreshAiKaraokeStatus();
+      if (snap.currentTrackHasAiStem && !snap.playingAiStem) {
+        await echoPlayer.setAiStemPlayback(true, snap.activeModelId);
+      }
+    }
+    await refreshAiKaraokeStatus();
+    runtimeTick.value += 1;
+    return ok;
+  }
+
+  async function setKaraokeStrength(strengthPctOrRatio: number): Promise<boolean> {
+    if (safeMode.value) return false;
+    const ratio = strengthPctOrRatio > 1 ? strengthPctOrRatio / 100 : strengthPctOrRatio;
+    const ok = await pluginRuntime.setAudioEffectStrength(Math.max(0.1, Math.min(1, ratio)));
     runtimeTick.value += 1;
     return ok;
   }
@@ -394,8 +494,59 @@ export const usePluginsStore = defineStore('plugins', () => {
   async function cycleKaraokeMode(): Promise<boolean> {
     if (safeMode.value) return false;
     const ok = await pluginRuntime.cycleAudioEffectMode();
+    const cur = pluginRuntime.getAudioEffectState();
+    if (!cur?.enabled && aiKaraokeStatus.value.playingAiStem) {
+      await echoPlayer.setAiStemPlayback(false);
+    } else if (cur?.enabled) {
+      const snap = await refreshAiKaraokeStatus();
+      if (snap.currentTrackHasAiStem && !snap.playingAiStem) {
+        await echoPlayer.setAiStemPlayback(true, snap.activeModelId);
+      }
+    }
+    await refreshAiKaraokeStatus();
     runtimeTick.value += 1;
     return ok;
+  }
+
+  async function triggerAiKaraokeForCurrentTrack(): Promise<{ ok: boolean; needsModel?: boolean; error?: string }> {
+    const snap = await refreshAiKaraokeStatus();
+    if (snap.playingAiStem) {
+      await echoPlayer.setAiStemPlayback(false);
+      await refreshAiKaraokeStatus();
+      runtimeTick.value += 1;
+      useUiStore().showToast('已切回实时频域伴唱模式');
+      return { ok: true };
+    }
+    if (snap.currentTrackHasAiStem) {
+      if (!karaokeState.value?.enabled) {
+        await pluginRuntime.setAudioEffectMode('instrumental');
+      }
+      await echoPlayer.setAiStemPlayback(true, snap.activeModelId);
+      await refreshAiKaraokeStatus();
+      runtimeTick.value += 1;
+      useUiStore().showToast('已启用 AI 超清纯伴奏');
+      return { ok: true };
+    }
+    const hasAnyModel = snap.models.some((m) => m.downloaded);
+    if (!hasAnyModel) {
+      return { ok: false, needsModel: true, error: '需先下载端侧 AI 伴奏模型（约 28 MB）' };
+    }
+    if (!karaokeState.value?.enabled) {
+      await pluginRuntime.setAudioEffectMode('instrumental');
+    }
+    const targetModelId = snap.models.find((m) => m.id === snap.activeModelId && m.downloaded)?.id
+      || snap.models.find((m) => m.downloaded)?.id
+      || snap.activeModelId;
+    useUiStore().showToast('正在后台 AI 分离超清伴奏，可继续聆听…');
+    const res = await echoPlayer.separateCurrentTrackAi(targetModelId);
+    await refreshAiKaraokeStatus();
+    runtimeTick.value += 1;
+    if (res.ok) {
+      useUiStore().showToast('AI 超清伴奏分离完成，已无缝切入！');
+    } else if (res.error) {
+      useUiStore().showToast(res.error, 3000);
+    }
+    return { ok: Boolean(res.ok), error: res.error };
   }
 
   const registeredLyricStyles = computed(() => {
@@ -1161,8 +1312,12 @@ export const usePluginsStore = defineStore('plugins', () => {
     enqueueMediaDownload,
     hasKaraokeCapability,
     karaokeState,
+    aiKaraokeStatus,
+    refreshAiKaraokeStatus,
     setKaraokeMode,
+    setKaraokeStrength,
     cycleKaraokeMode,
+    triggerAiKaraokeForCurrentTrack,
     registeredLyricStyles,
     hasLandscapeStagePreset,
     hasLyricStylePreset,

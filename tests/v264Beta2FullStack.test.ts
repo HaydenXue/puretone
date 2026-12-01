@@ -217,7 +217,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(settings.volumeLeveling).toBe(true);
 
     const player = usePlayerStore();
-    expect(player.loudnessTelemetry.targetLufs).toBe(-14);
+    expect(player.loudnessTelemetry.targetLufs).toBe(-11);
     player.setSleepTimer('15');
     expect(player.sleepGuardActive).toBe(true);
     player.clearSleepTimer();

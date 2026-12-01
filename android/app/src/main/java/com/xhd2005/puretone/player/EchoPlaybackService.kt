@@ -75,6 +75,7 @@ import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.widget.PureToneWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -146,6 +147,20 @@ interface PlayerBridgeListener {
         integratedLufs: Double,
         levelingEnabled: Boolean,
     )
+    fun onAiModelProgress(
+        modelId: String,
+        progressPct: Int,
+        receivedBytes: Long,
+        totalBytes: Long,
+        speedBytesPerSec: Long,
+        stage: String,
+    ) {}
+    fun onAiSeparationProgress(
+        trackSeq: Int,
+        modelId: String,
+        progressPct: Int,
+        stage: String,
+    ) {}
 }
 
 @OptIn(UnstableApi::class)
@@ -490,12 +505,26 @@ class EchoPlaybackService : MediaSessionService() {
     private var transitionFadeMs: Long = 1500L
     private var volumeLevelingEnabled: Boolean = false
     private var volumeTargetLufs: Double = PureToneDspAudioProcessor.DEFAULT_TARGET_LUFS
+    private var outputGainDb: Double = 2.5
     private var eqPresetName: String = "flat"
     private var vocalRemovalEnabled: Boolean = false
     private var vocalRemovalStrength: Double = 1.0
     private var vocalRemovalLowCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_LOW_CUT_HZ
     private var vocalRemovalHighCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_HIGH_CUT_HZ
     private var vocalRemovalBassBoostDb: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_BASS_BOOST_DB
+
+    // On-device ONNX AI Karaoke Separation & Hot-Swap State
+    private val aiSeparator by lazy { OnnxVocalSeparator(applicationContext) }
+    @Volatile private var aiActiveModelId: String = OnnxVocalSeparator.MODEL_KARA_ID
+    @Volatile private var aiDownloadingModelId: String = ""
+    @Volatile private var aiDownloadPct: Int = 0
+    @Volatile private var aiSeparatingTrackSeq: Int = -1
+    @Volatile private var aiSeparatingPct: Int = 0
+    private var activeAiStemPath: String? = null
+    private var activeAiStemTrackSeq: Int = -1
+    private var aiOriginalEntry: QueuedTrackEntry? = null
+    private var aiDownloadJob: Job? = null
+    private var aiSeparationJob: Job? = null
 
     private var fadeRunnable: Runnable? = null
     private var retryRunnable: Runnable? = null
@@ -832,6 +861,7 @@ class EchoPlaybackService : MediaSessionService() {
             setPreset(eqPresetName)
             setVolumeLeveling(volumeLevelingEnabled)
             setTargetLufs(volumeTargetLufs)
+            setOutputGainDb(outputGainDb)
             setVocalRemovalConfig(
                 enabled = vocalRemovalEnabled,
                 strength = vocalRemovalStrength,
@@ -1235,6 +1265,8 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        resetAiStemStateForNewTrack(cancelJob = true)
+        aiSeparator.cancelModelDownload()
         cancelFade()
         cancelRetry()
         cancelRecoveryFallback()
@@ -1705,6 +1737,7 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     private fun commitNativeTransition(matched: QueuedTrackEntry, idx: Int) {
+        resetAiStemStateForNewTrack(cancelJob = true)
         persistActiveIntegratedLoudnessIfReady()
         if (idx > 0 && queuedTracks.isNotEmpty()) {
             pushPreviousTrackHistory(previousTracksHistory, queuedTracks[0])
@@ -1823,6 +1856,8 @@ class EchoPlaybackService : MediaSessionService() {
     ) {
         mainHandler.post {
             if (!isPlayerReady()) return@post
+            resetAiStemStateForNewTrack(cancelJob = true)
+            resetAiStemStateForNewTrack(cancelJob = true)
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
@@ -1961,6 +1996,7 @@ class EchoPlaybackService : MediaSessionService() {
                 return@post
             }
 
+            resetAiStemStateForNewTrack(cancelJob = true)
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
@@ -2350,17 +2386,46 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun isAiStemActiveForCurrentTrack(): Boolean {
+        return !activeAiStemPath.isNullOrBlank() && activeAiStemTrackSeq == currentTrackSeq
+    }
+
+    private fun resetAiStemStateForNewTrack(cancelJob: Boolean) {
+        if (cancelJob) {
+            if (aiSeparationJob?.isActive == true) {
+                aiSeparator.cancelSeparation()
+                aiSeparationJob?.cancel()
+            }
+            aiSeparatingTrackSeq = -1
+            aiSeparatingPct = 0
+        }
+        activeAiStemPath = null
+        activeAiStemTrackSeq = -1
+        aiOriginalEntry = null
+    }
+
     private fun applyDspSettingsToDeck(deck: PlaybackDeck) {
+        val playingAi = isAiStemActiveForCurrentTrack() && deck === activeDeck
         deck.dsp.setPreset(eqPresetName)
         deck.dsp.setVolumeLeveling(volumeLevelingEnabled)
         deck.dsp.setTargetLufs(volumeTargetLufs)
+        deck.dsp.setOutputGainDb(outputGainDb)
         deck.dsp.setVocalRemovalConfig(
-            enabled = vocalRemovalEnabled,
+            enabled = vocalRemovalEnabled && !playingAi,
             strength = vocalRemovalStrength,
             lowCutHz = vocalRemovalLowCutHz,
             highCutHz = vocalRemovalHighCutHz,
             bassBoostDb = vocalRemovalBassBoostDb,
         )
+    }
+
+    fun setOutputGainDb(gainDb: Double) = mainHandler.post {
+        outputGainDb = PureToneDspAudioProcessor.sanitizeOutputGainDb(gainDb)
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.setOutputGainDb(outputGainDb)
+            }
+        }
     }
 
     /**
@@ -2388,10 +2453,15 @@ class EchoPlaybackService : MediaSessionService() {
         vocalRemovalLowCutHz = PureToneDspAudioProcessor.sanitizeVocalLowCutHz(lowCutHz)
         vocalRemovalHighCutHz = PureToneDspAudioProcessor.sanitizeVocalHighCutHz(highCutHz)
         vocalRemovalBassBoostDb = PureToneDspAudioProcessor.sanitizeVocalBassBoostDb(bassBoostDb)
+        if (!vocalRemovalEnabled && isAiStemActiveForCurrentTrack()) {
+            disableAiStemInternal()
+        }
+        val playingAi = isAiStemActiveForCurrentTrack()
         if (isPlayerReady()) {
             for (deck in decks) {
+                val bypassForAi = playingAi && deck === activeDeck
                 deck.dsp.setVocalRemovalConfig(
-                    enabled = vocalRemovalEnabled,
+                    enabled = vocalRemovalEnabled && !bypassForAi,
                     strength = vocalRemovalStrength,
                     lowCutHz = vocalRemovalLowCutHz,
                     highCutHz = vocalRemovalHighCutHz,
@@ -2399,6 +2469,281 @@ class EchoPlaybackService : MediaSessionService() {
                 )
             }
         }
+    }
+
+    private fun resolveCurrentTrackKeyInternal(): String {
+        val existingKey = if (isPlayerReady()) activeDeck.trackKey else ""
+        if (existingKey.isNotBlank()) return existingKey
+        val entry = aiOriginalEntry ?: if (isPlayerReady()) activeDeck.currentEntry else null
+        return if (entry != null) {
+            TrackLoudnessStore.buildTrackKey(
+                entry.cacheKey,
+                entry.mediaId,
+                entry.url,
+                entry.metadata.title,
+                entry.metadata.artist,
+            )
+        } else {
+            ""
+        }
+    }
+
+    data class AiKaraokeStatusSnapshot(
+        val activeModelId: String,
+        val models: List<OnnxVocalSeparator.ModelStatus>,
+        val cacheStats: OnnxVocalSeparator.AiCacheStats,
+        val downloadingModelId: String,
+        val downloadPct: Int,
+        val isSeparating: Boolean,
+        val separatingPct: Int,
+        val currentTrackHasAiStem: Boolean,
+        val playingAiStem: Boolean,
+    )
+
+    fun getAiKaraokeStatusSnapshot(): AiKaraokeStatusSnapshot {
+        val curKey = resolveCurrentTrackKeyInternal()
+        val hasStem = curKey.isNotBlank() && aiSeparator.hasCachedStem(curKey, aiActiveModelId)
+        val isSep = aiSeparatingTrackSeq == currentTrackSeq && aiSeparationJob?.isActive == true
+        return AiKaraokeStatusSnapshot(
+            activeModelId = aiActiveModelId,
+            models = aiSeparator.getInstalledModels(),
+            cacheStats = aiSeparator.getCacheStats(),
+            downloadingModelId = aiDownloadingModelId,
+            downloadPct = aiDownloadPct,
+            isSeparating = isSep,
+            separatingPct = if (isSep) aiSeparatingPct else 0,
+            currentTrackHasAiStem = hasStem,
+            playingAiStem = isAiStemActiveForCurrentTrack(),
+        )
+    }
+
+    fun downloadAiKaraokeModel(
+        modelId: String?,
+        extraMirrors: List<String>,
+        onComplete: (ok: Boolean, error: String?) -> Unit,
+    ) {
+        val spec = OnnxVocalSeparator.findModelSpec(modelId ?: aiActiveModelId)
+        aiActiveModelId = spec.id
+        if (aiDownloadJob?.isActive == true) {
+            onComplete(false, "正在下载模型中")
+            return
+        }
+        aiDownloadingModelId = spec.id
+        aiDownloadPct = 0
+        aiDownloadJob = serviceScope.launch(Dispatchers.IO) {
+            try {
+                val res = aiSeparator.downloadModel(spec.id, extraMirrors) { pct, recv, total, speed, stage ->
+                    aiDownloadPct = pct
+                    bridgeListener?.onAiModelProgress(spec.id, pct, recv, total, speed, stage)
+                }
+                aiDownloadingModelId = ""
+                if (res.isSuccess) {
+                    aiDownloadPct = 100
+                    onComplete(true, null)
+                } else {
+                    aiDownloadPct = 0
+                    onComplete(false, res.exceptionOrNull()?.message ?: "模型下载失败")
+                }
+            } catch (err: Exception) {
+                aiDownloadingModelId = ""
+                aiDownloadPct = 0
+                onComplete(false, err.message ?: "模型下载失败")
+            }
+        }
+    }
+
+    fun cancelAiKaraokeModelDownload() {
+        aiSeparator.cancelModelDownload()
+        aiDownloadJob?.cancel()
+        aiDownloadingModelId = ""
+        aiDownloadPct = 0
+    }
+
+    fun deleteAiKaraokeModel(modelId: String): Boolean {
+        val ok = aiSeparator.deleteModel(modelId)
+        if (aiActiveModelId == modelId) {
+            val another = aiSeparator.getInstalledModels().firstOrNull { it.downloaded }?.id
+            if (another != null) aiActiveModelId = another
+        }
+        return ok
+    }
+
+    fun clearAiStemCache(): Boolean {
+        return aiSeparator.clearStemCache()
+    }
+
+    fun separateCurrentTrackAi(
+        requestedModelId: String?,
+        onComplete: (ok: Boolean, stemPath: String?, error: String?) -> Unit,
+    ) = mainHandler.post {
+        if (!isPlayerReady()) {
+            onComplete(false, null, "播放器尚未就绪")
+            return@post
+        }
+        val entry = aiOriginalEntry ?: activeDeck.currentEntry
+        if (entry == null || entry.url.isBlank()) {
+            onComplete(false, null, "当前没有正在播放的曲目")
+            return@post
+        }
+        val spec = OnnxVocalSeparator.findModelSpec(requestedModelId ?: aiActiveModelId)
+        aiActiveModelId = spec.id
+        val trackKey = resolveCurrentTrackKeyInternal()
+        val targetSeq = currentTrackSeq
+        val existing = aiSeparator.touchStemIfPresent(trackKey, spec.id)
+        if (!existing.isNullOrBlank()) {
+            enableAiStemInternal(existing, targetSeq)
+            onComplete(true, existing, null)
+            return@post
+        }
+        if (!aiSeparator.hasModel(spec.id)) {
+            onComplete(false, null, "请先在插件中下载 AI 伴奏模型")
+            return@post
+        }
+
+        if (aiSeparationJob?.isActive == true) {
+            aiSeparator.cancelSeparation()
+            aiSeparationJob?.cancel()
+        }
+        aiSeparatingTrackSeq = targetSeq
+        aiSeparatingPct = 1
+        bridgeListener?.onAiSeparationProgress(targetSeq, spec.id, 1, "starting")
+
+        aiSeparationJob = serviceScope.launch(Dispatchers.IO) {
+            val res = aiSeparator.separateTrackToWav(
+                trackKey = trackKey,
+                sourceUrl = entry.url,
+                headers = entry.headers,
+                modelId = spec.id,
+            ) { pct, stage ->
+                aiSeparatingPct = pct
+                bridgeListener?.onAiSeparationProgress(targetSeq, spec.id, pct, stage)
+            }
+            aiSeparatingTrackSeq = -1
+            aiSeparatingPct = 0
+            if (res.ok && res.stemPath.isNotBlank()) {
+                mainHandler.post {
+                    if (currentTrackSeq == targetSeq && isPlayerReady()) {
+                        vocalRemovalEnabled = true
+                        enableAiStemInternal(res.stemPath, targetSeq)
+                    }
+                    onComplete(true, res.stemPath, null)
+                }
+            } else {
+                onComplete(false, null, res.error.ifBlank { "AI 分离失败" })
+            }
+        }
+    }
+
+    fun cancelAiSeparation() {
+        aiSeparator.cancelSeparation()
+        aiSeparationJob?.cancel()
+        aiSeparatingTrackSeq = -1
+        aiSeparatingPct = 0
+    }
+
+    fun setAiStemPlayback(enabled: Boolean, modelId: String?, onDone: (Boolean) -> Unit) = mainHandler.post {
+        if (!modelId.isNullOrBlank()) {
+            aiActiveModelId = OnnxVocalSeparator.findModelSpec(modelId).id
+        }
+        if (!isPlayerReady()) {
+            onDone(false)
+            return@post
+        }
+        if (enabled) {
+            val key = resolveCurrentTrackKeyInternal()
+            val stemPath = aiSeparator.touchStemIfPresent(key, aiActiveModelId)
+            if (stemPath.isNullOrBlank()) {
+                onDone(false)
+                return@post
+            }
+            vocalRemovalEnabled = true
+            enableAiStemInternal(stemPath, currentTrackSeq)
+            onDone(true)
+        } else {
+            disableAiStemInternal()
+            onDone(true)
+        }
+    }
+
+    private fun enableAiStemInternal(stemPath: String, expectedTrackSeq: Int) {
+        if (!isPlayerReady() || currentTrackSeq != expectedTrackSeq) return
+        val stemFile = File(stemPath)
+        if (!stemFile.isFile || stemFile.length() <= 44L) return
+        val baseEntry = aiOriginalEntry ?: activeDeck.currentEntry ?: return
+        aiOriginalEntry = baseEntry
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+
+        activeAiStemPath = stemPath
+        activeAiStemTrackSeq = expectedTrackSeq
+
+        // Bypass STFT spectral vocal remover while AI WAV stem plays cleanly
+        applyDspSettingsToDeck(activeDeck)
+
+        val stemUri = Uri.fromFile(stemFile).toString()
+        val stemItem = buildMediaItem(
+            mediaId = "${baseEntry.mediaId}_ai",
+            url = stemUri,
+            meta = baseEntry.metadata,
+            artworkBytes = currentArtworkBytes,
+            cacheKey = null,
+        )
+        isExplicitLoading = true
+        try {
+            cancelFade()
+            if (wasPlaying) setActiveDeckRawVolume(0f)
+            exoPlayer.setMediaItem(stemItem, posMs)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = wasPlaying
+            if (wasPlaying) {
+                animateVolume(0f, targetVolume, 120L)
+            } else {
+                setActiveDeckRawVolume(targetVolume)
+            }
+        } finally {
+            isExplicitLoading = false
+        }
+        emitLoudnessTelemetry(activeDeck.dsp)
+    }
+
+    private fun disableAiStemInternal() {
+        val baseEntry = aiOriginalEntry ?: run {
+            activeAiStemPath = null
+            activeAiStemTrackSeq = -1
+            return
+        }
+        activeAiStemPath = null
+        activeAiStemTrackSeq = -1
+        aiOriginalEntry = null
+        if (!isPlayerReady()) return
+
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+
+        applyDspSettingsToDeck(activeDeck)
+        val origItem = buildMediaItem(
+            mediaId = baseEntry.mediaId,
+            url = baseEntry.url,
+            meta = baseEntry.metadata,
+            artworkBytes = currentArtworkBytes,
+            cacheKey = baseEntry.cacheKey,
+        )
+        isExplicitLoading = true
+        try {
+            cancelFade()
+            if (wasPlaying) setActiveDeckRawVolume(0f)
+            exoPlayer.setMediaItem(origItem, posMs)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = wasPlaying
+            if (wasPlaying) {
+                animateVolume(0f, targetVolume, 120L)
+            } else {
+                setActiveDeckRawVolume(targetVolume)
+            }
+        } finally {
+            isExplicitLoading = false
+        }
+        emitLoudnessTelemetry(activeDeck.dsp)
     }
 
     fun getDspProcessedFrames(): Long {

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import type { AudioQuality } from '@/types/music';
 import { echoSystem } from '@/native/echoSystem';
-import { echoPlayer, type EqPresetId, type TransitionModeId } from '@/native/echoPlayer';
+import { echoPlayer, type EqPresetId, type OutputGainDb, type TransitionModeId } from '@/native/echoPlayer';
 import { applyLocaleToDocument, resolveEffectiveLocale } from '@/i18n';
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
@@ -11,7 +11,7 @@ export type AppLocale = 'system' | 'zh-CN' | 'zh-TW' | 'en';
 export type LyricFontSize = 'standard' | 'large' | 'xlarge';
 export type LyricRenderMode = 'karaoke' | 'line';
 export type TrackTransitionFadeMs = 0 | 1500 | 3000 | 5000;
-export type { TransitionModeId };
+export type { OutputGainDb, TransitionModeId };
 export type UpdateMirrorMode = 'auto' | 'direct';
 export type UpdateChannel = 'stable' | 'beta';
 export type DesktopLyricsColorPreset = 'dynamic' | 'white' | 'gold' | 'cyan';
@@ -35,6 +35,7 @@ export interface PersistedSettings {
   playbackFadeInMs: number;
   volumeLeveling: boolean;
   volumeTargetLufs: number;
+  outputGainDb: OutputGainDb;
   sleepComfortEnabled: boolean;
   lyricOffsets: Record<string, number>;
   showTranslation: boolean;
@@ -72,7 +73,8 @@ const DEFAULTS: PersistedSettings = {
   playbackFadeInEnabled: true,
   playbackFadeInMs: 1600,
   volumeLeveling: false,
-  volumeTargetLufs: -14,
+  volumeTargetLufs: -11,
+  outputGainDb: 2.5,
   sleepComfortEnabled: true,
   lyricOffsets: {},
   showTranslation: true,
@@ -130,6 +132,12 @@ export function sanitizeTargetLufs(raw: unknown): number {
   return Math.max(-24, Math.min(-8, n));
 }
 
+export function sanitizeOutputGainDb(raw: unknown): OutputGainDb {
+  const n = Number(raw);
+  if (n === 0 || n === 2.5 || n === 4.5 || n === 6) return n;
+  return DEFAULTS.outputGainDb;
+}
+
 function sanitizeMirrorMode(raw: unknown): UpdateMirrorMode {
   return raw === 'direct' ? 'direct' : 'auto';
 }
@@ -184,6 +192,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const playbackFadeInMs = ref<number>(DEFAULTS.playbackFadeInMs);
   const volumeLeveling = ref<boolean>(DEFAULTS.volumeLeveling);
   const volumeTargetLufs = ref<number>(DEFAULTS.volumeTargetLufs);
+  const outputGainDb = ref<OutputGainDb>(DEFAULTS.outputGainDb);
   const sleepComfortEnabled = ref<boolean>(DEFAULTS.sleepComfortEnabled);
   const lyricOffsets = ref<Record<string, number>>({});
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
@@ -276,6 +285,9 @@ export const useSettingsStore = defineStore('settings', () => {
   watch([volumeLeveling, volumeTargetLufs], () => {
     pushLoudnessConfigToNative();
   });
+  watch(outputGainDb, (gainDb) => {
+    void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(gainDb));
+  });
   watch(showLockScreenLyrics, (enabled) => {
     if (!enabled) void echoPlayer.setLiveLyric('');
   });
@@ -349,6 +361,7 @@ export const useSettingsStore = defineStore('settings', () => {
     playbackFadeInMs.value = sanitizeFadeInMs(saved.playbackFadeInMs);
     volumeLeveling.value = saved.volumeLeveling ?? DEFAULTS.volumeLeveling;
     volumeTargetLufs.value = sanitizeTargetLufs(saved.volumeTargetLufs);
+    outputGainDb.value = sanitizeOutputGainDb(saved.outputGainDb);
     sleepComfortEnabled.value = saved.sleepComfortEnabled ?? DEFAULTS.sleepComfortEnabled;
     lyricOffsets.value =
       saved.lyricOffsets && typeof saved.lyricOffsets === 'object' ? { ...saved.lyricOffsets } : {};
@@ -375,6 +388,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setEqPreset(eqPreset.value);
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
+    void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
@@ -408,6 +422,7 @@ export const useSettingsStore = defineStore('settings', () => {
       playbackFadeInMs,
       volumeLeveling,
       volumeTargetLufs,
+      outputGainDb,
       sleepComfortEnabled,
       lyricOffsets,
       showTranslation,
@@ -472,6 +487,7 @@ export const useSettingsStore = defineStore('settings', () => {
       playbackFadeInMs: sanitizeFadeInMs(playbackFadeInMs.value),
       volumeLeveling: volumeLeveling.value,
       volumeTargetLufs: sanitizeTargetLufs(volumeTargetLufs.value),
+      outputGainDb: sanitizeOutputGainDb(outputGainDb.value),
       sleepComfortEnabled: sleepComfortEnabled.value,
       lyricOffsets: { ...lyricOffsets.value },
       showTranslation: showTranslation.value,
@@ -515,6 +531,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.playbackFadeInMs !== undefined) playbackFadeInMs.value = sanitizeFadeInMs(saved.playbackFadeInMs);
     if (typeof saved.volumeLeveling === 'boolean') volumeLeveling.value = saved.volumeLeveling;
     if (saved.volumeTargetLufs !== undefined) volumeTargetLufs.value = sanitizeTargetLufs(saved.volumeTargetLufs);
+    if (saved.outputGainDb !== undefined) outputGainDb.value = sanitizeOutputGainDb(saved.outputGainDb);
     if (typeof saved.sleepComfortEnabled === 'boolean') sleepComfortEnabled.value = saved.sleepComfortEnabled;
     if (saved.lyricOffsets && typeof saved.lyricOffsets === 'object') {
       lyricOffsets.value = { ...saved.lyricOffsets };
@@ -553,6 +570,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setEqPreset(eqPreset.value);
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
+    void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
@@ -581,6 +599,7 @@ export const useSettingsStore = defineStore('settings', () => {
     playbackFadeInMs,
     volumeLeveling,
     volumeTargetLufs,
+    outputGainDb,
     sleepComfortEnabled,
     pushTransitionConfigToNative,
     pushLoudnessConfigToNative,

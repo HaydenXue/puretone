@@ -20,6 +20,7 @@ import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PlayerBridgeListener
 import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.TrackMetadataPayload
+import org.json.JSONArray
 import org.json.JSONObject
 
 @OptIn(UnstableApi::class)
@@ -360,12 +361,132 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     fun setVocalRemovalConfig(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
         val strength = call.getDouble("strength") ?: 1.0
-        val lowCutHz = call.getDouble("lowCutHz") ?: 130.0
+        val lowCutHz = call.getDouble("lowCutHz") ?: 100.0
         val highCutHz = call.getDouble("highCutHz") ?: 7500.0
-        val bassBoostDb = call.getDouble("bassBoostDb") ?: 2.5
+        val bassBoostDb = call.getDouble("bassBoostDb") ?: 1.5
         ensureServiceBound { svc ->
             svc.setVocalRemovalConfig(enabled, strength, lowCutHz, highCutHz, bassBoostDb)
             call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun setOutputGainDb(call: PluginCall) {
+        val gainDb = call.getDouble("gainDb") ?: 2.5
+        ensureServiceBound { svc ->
+            svc.setOutputGainDb(gainDb)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun getAiKaraokeStatus(call: PluginCall) {
+        ensureServiceBound { svc ->
+            mainHandler.post {
+                val snap = svc.getAiKaraokeStatusSnapshot()
+                val modelsArr = JSONArray()
+                for (m in snap.models) {
+                    modelsArr.put(
+                        JSONObject()
+                            .put("id", m.id)
+                            .put("title", m.title)
+                            .put("fileName", m.fileName)
+                            .put("expectedBytes", m.expectedBytes)
+                            .put("downloaded", m.downloaded)
+                            .put("fileBytes", m.fileBytes),
+                    )
+                }
+                call.resolve(
+                    JSObject()
+                        .put("activeModelId", snap.activeModelId)
+                        .put("models", modelsArr)
+                        .put("cacheBytes", snap.cacheStats.cacheBytes)
+                        .put("cacheCount", snap.cacheStats.cacheCount)
+                        .put("maxCacheBytes", snap.cacheStats.maxCacheBytes)
+                        .put("downloadingModelId", snap.downloadingModelId)
+                        .put("downloadPct", snap.downloadPct)
+                        .put("isSeparating", snap.isSeparating)
+                        .put("separatingPct", snap.separatingPct)
+                        .put("currentTrackHasAiStem", snap.currentTrackHasAiStem)
+                        .put("playingAiStem", snap.playingAiStem),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun downloadAiKaraokeModel(call: PluginCall) {
+        val modelId = call.getString("modelId")
+        val rawMirrors = call.getArray("mirrors")
+        val extraMirrors = mutableListOf<String>()
+        if (rawMirrors != null) {
+            for (i in 0 until rawMirrors.length()) {
+                rawMirrors.optString(i, "").takeIf { it.isNotBlank() }?.let { extraMirrors.add(it) }
+            }
+        }
+        ensureServiceBound { svc ->
+            svc.downloadAiKaraokeModel(modelId, extraMirrors) { ok, err ->
+                if (ok) {
+                    call.resolve(JSObject().put("ok", true))
+                } else {
+                    call.resolve(JSObject().put("ok", false).put("error", err ?: "下载失败"))
+                }
+            }
+        }
+    }
+
+    @PluginMethod
+    fun cancelAiKaraokeModelDownload(call: PluginCall) {
+        EchoPlaybackService.activeService?.cancelAiKaraokeModelDownload()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun deleteAiKaraokeModel(call: PluginCall) {
+        val modelId = call.getString("modelId") ?: "kara"
+        ensureServiceBound { svc ->
+            val deleted = svc.deleteAiKaraokeModel(modelId)
+            call.resolve(JSObject().put("deleted", deleted))
+        }
+    }
+
+    @PluginMethod
+    fun separateCurrentTrackAi(call: PluginCall) {
+        val modelId = call.getString("modelId")
+        ensureServiceBound { svc ->
+            svc.separateCurrentTrackAi(modelId) { ok, stemPath, err ->
+                call.resolve(
+                    JSObject()
+                        .put("ok", ok)
+                        .put("stemPath", stemPath ?: "")
+                        .put("error", err ?: ""),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun cancelAiSeparation(call: PluginCall) {
+        EchoPlaybackService.activeService?.cancelAiSeparation()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setAiStemPlayback(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", true) ?: true
+        val modelId = call.getString("modelId")
+        ensureServiceBound { svc ->
+            svc.setAiStemPlayback(enabled, modelId) { ok ->
+                call.resolve(JSObject().put("ok", ok))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun clearAiStemCache(call: PluginCall) {
+        ensureServiceBound { svc ->
+            val cleared = svc.clearAiStemCache()
+            call.resolve(JSObject().put("cleared", cleared))
         }
     }
 
@@ -615,6 +736,42 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 .put("appliedGainDb", appliedGainDb)
                 .put("integratedLufs", integratedLufs)
                 .put("levelingEnabled", levelingEnabled),
+        )
+    }
+
+    override fun onAiModelProgress(
+        modelId: String,
+        progressPct: Int,
+        receivedBytes: Long,
+        totalBytes: Long,
+        speedBytesPerSec: Long,
+        stage: String,
+    ) {
+        notifyListeners(
+            "aiKaraokeModelProgress",
+            JSObject()
+                .put("modelId", modelId)
+                .put("progressPct", progressPct)
+                .put("receivedBytes", receivedBytes)
+                .put("totalBytes", totalBytes)
+                .put("speedBytesPerSec", speedBytesPerSec)
+                .put("stage", stage),
+        )
+    }
+
+    override fun onAiSeparationProgress(
+        trackSeq: Int,
+        modelId: String,
+        progressPct: Int,
+        stage: String,
+    ) {
+        notifyListeners(
+            "aiKaraokeSeparationProgress",
+            JSObject()
+                .put("trackSeq", trackSeq)
+                .put("modelId", modelId)
+                .put("progressPct", progressPct)
+                .put("stage", stage),
         )
     }
 }

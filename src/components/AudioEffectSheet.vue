@@ -26,17 +26,26 @@ const { t } = useI18n();
 
 const karaokeModeOptions = computed<Array<{ id: MeluneKaraokeMode; label: string }>>(() => [
   { id: 'off', label: t('karaoke.modeOff') },
-  { id: 'guide', label: t('karaoke.modeGuide') },
   { id: 'instrumental', label: t('karaoke.modeInstrumental') },
 ]);
 
 const karaokeModeModel = computed<MeluneKaraokeMode>({
-  get: () => plugins.karaokeState?.mode || 'off',
+  get: () => (plugins.karaokeState?.mode === 'instrumental' ? 'instrumental' : 'off'),
   set: (mode) => {
     echoSystem.haptic('selection');
     void plugins.setKaraokeMode(mode);
   },
 });
+
+const karaokeStrengthPct = computed(() =>
+  Math.round(Math.max(10, Math.min(100, (plugins.karaokeState?.strength ?? 1) * 100))),
+);
+
+function onAudioEffectStrengthInput(ev: Event) {
+  const target = ev.target as HTMLInputElement | null;
+  if (!target) return;
+  void plugins.setKaraokeStrength(Number(target.value));
+}
 
 function openKaraokeFineTune() {
   echoSystem.haptic('light');
@@ -148,12 +157,17 @@ watch(
               <SegmentedControl v-model="settings.eqPreset" :options="eqOptions" />
             </div>
 
-            <!-- 3. On-Demand Band-Split Karaoke Accompaniment DSP (0px unless melune-karaoke active) -->
-            <div v-if="plugins.hasKaraokeCapability" class="px-4 py-3 space-y-2" data-karaoke-effect-card>
+            <!-- 3. On-Demand Dual-Engine Karaoke Accompaniment (STFT + ONNX AI; 0px unless melune-karaoke active) -->
+            <div v-if="plugins.hasKaraokeCapability" class="px-4 py-3 space-y-2.5" data-karaoke-effect-card>
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
                   <Icon :icon="iconMicrophone2" class="w-4 h-4 am-accent-text shrink-0" />
                   <span>{{ t('karaoke.title') }}</span>
+                  <span
+                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold am-accent-text"
+                  >
+                    {{ plugins.karaokeState?.engine === 'ai' ? t('karaoke.engineAi') : t('karaoke.engineStft') }}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -165,6 +179,24 @@ watch(
                 </button>
               </div>
               <SegmentedControl v-model="karaokeModeModel" :options="karaokeModeOptions" />
+              <div
+                v-if="plugins.karaokeState?.enabled && plugins.karaokeState?.engine !== 'ai'"
+                class="flex items-center justify-between gap-3 pt-0.5"
+              >
+                <span class="text-[11.5px] text-[var(--text-secondary)] shrink-0">{{ t('karaoke.strengthLabel') }}</span>
+                <input
+                  type="range"
+                  min="20"
+                  max="100"
+                  step="5"
+                  :value="karaokeStrengthPct"
+                  class="flex-1 h-1.5 accent-[var(--accent)] cursor-pointer"
+                  @input="onAudioEffectStrengthInput"
+                />
+                <span class="text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)] w-9 text-right">
+                  {{ karaokeStrengthPct }}%
+                </span>
+              </div>
             </div>
 
             <!-- 4. EchoMusic Transition, Beat Sync, Fade-In, LUFS Leveling & Sleep Guard -->

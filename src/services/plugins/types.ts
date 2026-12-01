@@ -1,6 +1,11 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import type { NativeHttpRequestOptions, NativeHttpResponse } from '@/native/echoHttp';
 import type {
+  AiKaraokeModelProgressEvent,
+  AiKaraokeSeparationProgressEvent,
+  AiKaraokeStatus,
+} from '@/native/echoPlayer';
+import type {
   AudioDownloadProgressEvent,
   DownloadAudioFileOptions,
   DownloadAudioFileResult,
@@ -501,7 +506,7 @@ export interface MeluneMediaDownloader {
   enqueueTracks: (songs: Song[], meta?: { playlistName?: string }) => Promise<void> | void;
 }
 
-export type MeluneKaraokeMode = 'off' | 'guide' | 'instrumental';
+export type MeluneKaraokeMode = 'off' | 'instrumental';
 
 export interface MeluneVocalRemovalConfig {
   enabled: boolean;
@@ -519,6 +524,7 @@ export interface MeluneAudioEffectState {
   lowCutHz: number;
   highCutHz: number;
   bassBoostDb: number;
+  engine?: 'stft' | 'ai';
 }
 
 export interface MeluneAudioEffectHandler {
@@ -526,6 +532,7 @@ export interface MeluneAudioEffectHandler {
   label: string;
   getState: () => MeluneAudioEffectState;
   setMode: (mode: MeluneKaraokeMode) => Promise<void> | void;
+  setStrength?: (strength: number) => Promise<void> | void;
   cycleMode: () => Promise<void> | void;
 }
 
@@ -629,6 +636,16 @@ export interface MelunePluginContext {
   readonly audio?: {
     setVocalRemoval: (config: MeluneVocalRemovalConfig) => Promise<void>;
     getVocalRemoval: () => MeluneVocalRemovalConfig;
+    getAiKaraokeStatus?: () => Promise<AiKaraokeStatus>;
+    downloadAiKaraokeModel?: (modelId?: string, mirrors?: string[]) => Promise<{ ok: boolean; error?: string }>;
+    cancelAiKaraokeModelDownload?: () => Promise<void>;
+    deleteAiKaraokeModel?: (modelId: string) => Promise<boolean>;
+    separateCurrentTrackAi?: (modelId?: string) => Promise<{ ok: boolean; stemPath?: string; error?: string }>;
+    cancelAiSeparation?: () => Promise<void>;
+    setAiStemPlayback?: (enabled: boolean, modelId?: string) => Promise<boolean>;
+    clearAiStemCache?: () => Promise<boolean>;
+    onAiKaraokeModelProgress?: (cb: (ev: AiKaraokeModelProgressEvent) => void) => Promise<() => void>;
+    onAiKaraokeSeparationProgress?: (cb: (ev: AiKaraokeSeparationProgressEvent) => void) => Promise<() => void>;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;

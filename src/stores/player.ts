@@ -91,8 +91,8 @@ export const usePlayerStore = defineStore('player', () => {
 
   // Real-time ITU-R BS.1770 loudness telemetry streamed from PureToneDspAudioProcessor
   const loudnessTelemetry = ref<LoudnessStatsEvent>({
-    measuredLufs: -14,
-    targetLufs: -14,
+    measuredLufs: -11,
+    targetLufs: -11,
     appliedGainDb: 0,
     integratedLufs: -70,
     levelingEnabled: false,
