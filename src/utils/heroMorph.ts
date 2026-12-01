@@ -359,16 +359,28 @@ export function projectCoverFlowCardPoint(
  * - `zOrder` strictly peaks at offset 0 (1000), guaranteeing the focused center card ALWAYS draws last on top.
  * - Uses continuous pinhole perspective & rounded corner UV math with generous breathing space and depth falloff.
  */
+export interface CoverFlowProjectionOptions {
+  spreadRatio?: number;
+  outerStepRatio?: number;
+  baseTiltDeg?: number;
+  maxTiltDeg?: number;
+}
+
 export function computeCoverFlowCanvasCard(
   offset: number,
   cardSizePx: number,
   stageCenterX: number,
   stageCenterY: number,
+  opts?: CoverFlowProjectionOptions,
 ): CoverFlowCanvasCardGeometry {
   const safeSize = Math.max(100, Number(cardSizePx) || 168);
   const absOff = Math.abs(offset);
   const sign = offset === 0 ? 0 : offset > 0 ? 1 : -1;
   const focal = 920;
+  const spreadRatio = typeof opts?.spreadRatio === 'number' ? opts.spreadRatio : 0.84;
+  const outerStepRatio = typeof opts?.outerStepRatio === 'number' ? opts.outerStepRatio : 0.46;
+  const baseTiltDeg = typeof opts?.baseTiltDeg === 'number' ? opts.baseTiltDeg : 18;
+  const maxTiltDeg = typeof opts?.maxTiltDeg === 'number' ? opts.maxTiltDeg : 32;
 
   let tx: number;
   let tz: number;
@@ -376,16 +388,16 @@ export function computeCoverFlowCanvasCard(
   let angleDeg: number;
 
   if (absOff <= 1) {
-    tx = offset * safeSize * 0.84;
+    tx = offset * safeSize * spreadRatio;
     tz = -absOff * 36;
     scale = 1 - absOff * 0.13;
-    angleDeg = absOff * 18;
+    angleDeg = absOff * baseTiltDeg;
   } else {
     const extra = absOff - 1;
-    tx = sign * (safeSize * 0.84 + extra * safeSize * 0.46);
+    tx = sign * (safeSize * spreadRatio + extra * safeSize * outerStepRatio);
     tz = -36 - extra * 24;
     scale = Math.max(0.50, 0.87 * Math.pow(0.87, extra));
-    angleDeg = Math.min(32, 18 + extra * 3.0);
+    angleDeg = Math.min(maxTiltDeg, baseTiltDeg + extra * 3.0);
   }
 
   const angleRad = (angleDeg * Math.PI) / 180;

@@ -1,6 +1,7 @@
 package com.xhd2005.puretone.plugins
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -24,6 +25,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
@@ -33,6 +35,7 @@ import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import androidx.activity.result.ActivityResult
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -46,6 +49,7 @@ import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
@@ -802,8 +806,62 @@ class EchoSystemPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun pickLocalAudioFolder(call: PluginCall) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(call, intent, "handlePickLocalAudioFolder")
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("cancelled", true))
+        }
+    }
+
+    @ActivityCallback
+    private fun handlePickLocalAudioFolder(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val treeUri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || treeUri == null) {
+            call.resolve(JSObject().put("cancelled", true))
+            return
+        }
+        try {
+            val flags = result.data?.flags ?: 0
+            val readFlags = flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                if (readFlags != 0) readFlags else Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (_: Exception) {
+        }
+
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
+            ""
+        }
+        val (relPath, label) = parseSafTreeDocumentId(docId)
+        val uriStr = treeUri.toString()
+        persistSafFolderGrant(context.applicationContext, uriStr, relPath, label)
+
+        call.resolve(
+            JSObject()
+                .put("cancelled", false)
+                .put("treeUri", uriStr)
+                .put("path", relPath)
+                .put("label", label),
+        )
+    }
+
+    @PluginMethod
     fun scanLocalAudio(call: PluginCall) {
-        if (!isLocalAudioPermissionGranted()) {
+        val safTreeUris = extractStringList(call.getArray("safTreeUris"))
+        val mediaGranted = isLocalAudioPermissionGranted()
+        if (!mediaGranted && safTreeUris.isEmpty()) {
             call.resolve(
                 JSObject()
                     .put("granted", false)
@@ -822,153 +880,184 @@ class EchoSystemPlugin : Plugin() {
         ioExecutor.execute {
             val tracks = JSArray()
             val folderStats = LinkedHashMap<String, Triple<String, Int, Boolean>>()
-            try {
-                val useRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                @Suppress("DEPRECATION")
-                val pathCol = if (useRelativePath) {
-                    MediaStore.Audio.Media.RELATIVE_PATH
-                } else {
-                    MediaStore.Audio.Media.DATA
-                }
-                val cols = mutableListOf(
-                    MediaStore.Audio.Media._ID,
-                    MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.ALBUM,
-                    MediaStore.Audio.Media.DURATION,
-                    MediaStore.Audio.Media.SIZE,
-                    MediaStore.Audio.Media.DISPLAY_NAME,
-                    MediaStore.Audio.Media.MIME_TYPE,
-                    MediaStore.Audio.Media.DATE_ADDED,
-                    pathCol,
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    cols.add(MediaStore.Audio.Media.IS_ALARM)
-                    cols.add(MediaStore.Audio.Media.IS_NOTIFICATION)
-                    cols.add(MediaStore.Audio.Media.IS_RINGTONE)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    cols.add(MediaStore.Audio.Media.IS_RECORDING)
-                }
-                val projection = cols.toTypedArray()
-                val selection = if (minDurationSec > 0) {
-                    "${MediaStore.Audio.Media.DURATION} >= ?"
-                } else {
-                    null
-                }
-                val selectionArgs = if (minDurationSec > 0) {
-                    arrayOf((minDurationSec * 1000L).toString())
-                } else {
-                    null
-                }
-                val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+            val seenDedupeKeys = HashSet<String>()
+            var count = 0
+            if (mediaGranted) {
+                try {
+                    val useRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    @Suppress("DEPRECATION")
+                    val pathCol = if (useRelativePath) {
+                        MediaStore.Audio.Media.RELATIVE_PATH
+                    } else {
+                        MediaStore.Audio.Media.DATA
+                    }
+                    val cols = mutableListOf(
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.DATE_ADDED,
+                        pathCol,
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        cols.add(MediaStore.Audio.Media.IS_ALARM)
+                        cols.add(MediaStore.Audio.Media.IS_NOTIFICATION)
+                        cols.add(MediaStore.Audio.Media.IS_RINGTONE)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        cols.add(MediaStore.Audio.Media.IS_RECORDING)
+                    }
+                    val projection = cols.toTypedArray()
+                    val selection = if (minDurationSec > 0) {
+                        "${MediaStore.Audio.Media.DURATION} >= ?"
+                    } else {
+                        null
+                    }
+                    val selectionArgs = if (minDurationSec > 0) {
+                        arrayOf((minDurationSec * 1000L).toString())
+                    } else {
+                        null
+                    }
+                    val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
 
-                context.contentResolver.query(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    sortOrder,
-                )?.use { cursor ->
-                    val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                    val titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
-                    val artistIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
-                    val albumIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
-                    val durIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
-                    val sizeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
-                    val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
-                    val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
-                    val addedIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
-                    val pathIdx = cursor.getColumnIndex(pathCol)
-                    val alarmIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_ALARM) else -1
-                    val notifIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION) else -1
-                    val ringIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE) else -1
-                    val recIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
+                    context.contentResolver.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        projection,
+                        selection,
+                        selectionArgs,
+                        sortOrder,
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                        val titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                        val artistIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                        val albumIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                        val durIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                        val sizeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                        val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+                        val addedIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                        val pathIdx = cursor.getColumnIndex(pathCol)
+                        val alarmIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_ALARM) else -1
+                        val notifIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION) else -1
+                        val ringIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE) else -1
+                        val recIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
 
-                    var count = 0
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idIdx)
-                        val durationMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
-                        val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-                        val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                        val mimeType = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getLong(idIdx)
+                            val durationMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                            val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                            val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                            val mimeType = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
 
-                        if (!isEligibleLocalAudio(durationMs, sizeBytes, displayName, mimeType, minDurationSec)) {
-                            continue
-                        }
+                            if (!isEligibleLocalAudio(durationMs, sizeBytes, displayName, mimeType, minDurationSec)) {
+                                continue
+                            }
 
-                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
-                        val relPath = extractRelativeAudioFolderPath(rawPath, useRelativePath)
-                        val folder = normalizeLocalAudioFolder(relPath)
-                        val systemFlaggedRecording = (alarmIdx >= 0 && cursor.getInt(alarmIdx) == 1) ||
-                            (notifIdx >= 0 && cursor.getInt(notifIdx) == 1) ||
-                            (ringIdx >= 0 && cursor.getInt(ringIdx) == 1) ||
-                            (recIdx >= 0 && cursor.getInt(recIdx) == 1)
-                        val looksRecording = systemFlaggedRecording ||
-                            isRecordingOrSystemAudioPath(relPath, displayName)
+                            val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                            val relPath = extractRelativeAudioFolderPath(rawPath, useRelativePath)
+                            val folder = normalizeLocalAudioFolder(relPath)
+                            val systemFlaggedRecording = (alarmIdx >= 0 && cursor.getInt(alarmIdx) == 1) ||
+                                (notifIdx >= 0 && cursor.getInt(notifIdx) == 1) ||
+                                (ringIdx >= 0 && cursor.getInt(ringIdx) == 1) ||
+                                (recIdx >= 0 && cursor.getInt(recIdx) == 1)
+                            val looksRecording = systemFlaggedRecording ||
+                                isRecordingOrSystemAudioPath(relPath, displayName)
 
-                        val prevStat = folderStats[relPath]
-                        folderStats[relPath] = Triple(
-                            folder,
-                            (prevStat?.second ?: 0) + 1,
-                            (prevStat?.third ?: false) || looksRecording,
-                        )
-
-                        if (count >= limit) continue
-                        if (!isFolderSelectedByFilter(
-                                relFolderPath = relPath,
-                                displayFolder = folder,
-                                looksLikeRecording = looksRecording,
-                                includeFolders = includeFolders,
-                                excludeFolders = excludeFolders,
-                                excludeRecordings = excludeRecordings,
+                            val prevStat = folderStats[relPath]
+                            folderStats[relPath] = Triple(
+                                folder,
+                                (prevStat?.second ?: 0) + 1,
+                                (prevStat?.third ?: false) || looksRecording,
                             )
-                        ) {
-                            continue
+
+                            if (count >= limit) continue
+                            if (!isFolderSelectedByFilter(
+                                    relFolderPath = relPath,
+                                    displayFolder = folder,
+                                    looksLikeRecording = looksRecording,
+                                    includeFolders = includeFolders,
+                                    excludeFolders = excludeFolders,
+                                    excludeRecordings = excludeRecordings,
+                                )
+                            ) {
+                                continue
+                            }
+
+                            val rawTitle = if (titleIdx >= 0) cursor.getString(titleIdx)?.trim().orEmpty() else ""
+                            val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
+                            val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx)?.trim().orEmpty() else ""
+                            val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
+
+                            val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
+                            val unknownArtist = rawArtist.isEmpty() ||
+                                rawArtist.equals("<unknown>", ignoreCase = true) ||
+                                rawArtist.equals("unknown", ignoreCase = true) ||
+                                rawArtist == "未知歌手"
+                            val baseNoExt = displayName.substringBeforeLast('.').trim()
+                            val titleLooksRawFilename = rawTitle.isEmpty() ||
+                                (inferredArtist.isNotEmpty() && rawTitle.equals(baseNoExt, ignoreCase = true))
+
+                            val title = if (titleLooksRawFilename && inferredTitle.isNotEmpty()) inferredTitle else rawTitle.ifEmpty { inferredTitle.ifEmpty { "本地音频" } }
+                            val artist = if (unknownArtist) inferredArtist.ifEmpty { "未知歌手" } else rawArtist
+                            val album = if (rawAlbum.isEmpty() || rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
+                            val format = inferAudioFormatLabel(displayName, mimeType)
+                            val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
+
+                            seenDedupeKeys.add(buildLocalAudioDedupeKey(relPath, displayName, sizeBytes))
+                            tracks.put(
+                                JSObject()
+                                    .put("id", "local_$id")
+                                    .put("mediaStoreId", id)
+                                    .put("contentUri", contentUri)
+                                    .put("title", title)
+                                    .put("artist", artist)
+                                    .put("album", album)
+                                    .put("duration", (durationMs / 1000L).toInt())
+                                    .put("sizeBytes", sizeBytes)
+                                    .put("fileName", displayName)
+                                    .put("folder", folder)
+                                    .put("relativePath", relPath)
+                                    .put("mimeType", mimeType)
+                                    .put("format", format)
+                                    .put("dateAdded", dateAdded),
+                            )
+                            count += 1
                         }
+                    }
+                } catch (_: Exception) {
+                    // Return partial/empty gracefully on OEM MediaStore quirks
+                }
+            }
 
-                        val rawTitle = if (titleIdx >= 0) cursor.getString(titleIdx)?.trim().orEmpty() else ""
-                        val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
-                        val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx)?.trim().orEmpty() else ""
-                        val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
-
-                        val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
-                        val unknownArtist = rawArtist.isEmpty() ||
-                            rawArtist.equals("<unknown>", ignoreCase = true) ||
-                            rawArtist.equals("unknown", ignoreCase = true) ||
-                            rawArtist == "未知歌手"
-                        val baseNoExt = displayName.substringBeforeLast('.').trim()
-                        val titleLooksRawFilename = rawTitle.isEmpty() ||
-                            (inferredArtist.isNotEmpty() && rawTitle.equals(baseNoExt, ignoreCase = true))
-
-                        val title = if (titleLooksRawFilename && inferredTitle.isNotEmpty()) inferredTitle else rawTitle.ifEmpty { inferredTitle.ifEmpty { "本地音频" } }
-                        val artist = if (unknownArtist) inferredArtist.ifEmpty { "未知歌手" } else rawArtist
-                        val album = if (rawAlbum.isEmpty() || rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
-                        val format = inferAudioFormatLabel(displayName, mimeType)
-                        val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
-
-                        tracks.put(
-                            JSObject()
-                                .put("id", "local_$id")
-                                .put("mediaStoreId", id)
-                                .put("contentUri", contentUri)
-                                .put("title", title)
-                                .put("artist", artist)
-                                .put("album", album)
-                                .put("duration", (durationMs / 1000L).toInt())
-                                .put("sizeBytes", sizeBytes)
-                                .put("fileName", displayName)
-                                .put("folder", folder)
-                                .put("relativePath", relPath)
-                                .put("mimeType", mimeType)
-                                .put("format", format)
-                                .put("dateAdded", dateAdded),
-                        )
-                        count += 1
+            // Hybrid non-blocking SAF supplemental scan (handles .nomedia / external SD / MediaStore misses)
+            val resolvedSafUris = LinkedHashSet<String>(safTreeUris)
+            if (includeFolders.isNotEmpty()) {
+                val persisted = loadPersistedSafGrants(context.applicationContext)
+                for (grant in persisted) {
+                    val gPath = grant.second
+                    if (includeFolders.any { inc ->
+                            val cleanInc = inc.replace('\\', '/').trim().trim('/')
+                            cleanInc.isNotEmpty() &&
+                                (gPath.equals(cleanInc, ignoreCase = true) || gPath.startsWith("$cleanInc/", ignoreCase = true))
+                        }
+                    ) {
+                        resolvedSafUris.add(grant.first)
                     }
                 }
-            } catch (_: Exception) {
-                // Return partial/empty gracefully on OEM MediaStore quirks
+            }
+            if (resolvedSafUris.isNotEmpty() && count < limit) {
+                count = appendSafTreeTracks(
+                    safUris = resolvedSafUris.toList(),
+                    limit = limit,
+                    currentCount = count,
+                    tracks = tracks,
+                    folderStats = folderStats,
+                    seenDedupeKeys = seenDedupeKeys,
+                )
             }
 
             val foldersArr = JSArray()
@@ -994,6 +1083,123 @@ class EchoSystemPlugin : Plugin() {
                     .put("folders", foldersArr),
             )
         }
+    }
+
+    private fun appendSafTreeTracks(
+        safUris: List<String>,
+        limit: Int,
+        currentCount: Int,
+        tracks: JSArray,
+        folderStats: LinkedHashMap<String, Triple<String, Int, Boolean>>,
+        seenDedupeKeys: HashSet<String>,
+    ): Int {
+        var count = currentCount
+        var safAdded = 0
+        val safMaxAdded = 600
+        val safMaxDepth = 4
+        val deadlineMs = android.os.SystemClock.elapsedRealtime() + 3500L
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+
+        for (rawUri in safUris) {
+            if (count >= limit || safAdded >= safMaxAdded) break
+            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) break
+            val treeUri = try {
+                Uri.parse(rawUri)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val rootDocId = try {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            } catch (_: Exception) {
+                continue
+            }
+            val (baseRelPath, _) = parseSafTreeDocumentId(rootDocId)
+            val queue = ArrayDeque<Triple<String, String, Int>>()
+            queue.addLast(Triple(rootDocId, baseRelPath, 0))
+
+            while (queue.isNotEmpty() && count < limit && safAdded < safMaxAdded) {
+                if (android.os.SystemClock.elapsedRealtime() > deadlineMs) break
+                val (docId, curRelPath, depth) = queue.removeFirst()
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                try {
+                    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                        while (cursor.moveToNext() && count < limit && safAdded < safMaxAdded) {
+                            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) break
+                            val childDocId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else ""
+                            if (childDocId.isEmpty()) continue
+                            val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                            val mimeType = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                            val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                            val lastMod = if (modIdx >= 0) cursor.getLong(modIdx).coerceAtLeast(0L) else 0L
+
+                            if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                if (depth < safMaxDepth && !displayName.startsWith(".")) {
+                                    val subRel = if (curRelPath == "根目录") displayName else "$curRelPath/$displayName"
+                                    queue.addLast(Triple(childDocId, subRel, depth + 1))
+                                }
+                                continue
+                            }
+
+                            if (!isEligibleLocalAudio(0L, sizeBytes, displayName, mimeType, minDurationSec = 0)) {
+                                continue
+                            }
+
+                            val folderDisplay = normalizeLocalAudioFolder(curRelPath)
+                            val dedupeKey = buildLocalAudioDedupeKey(curRelPath, displayName, sizeBytes)
+                            if (!seenDedupeKeys.add(dedupeKey)) {
+                                continue
+                            }
+
+                            val prevStat = folderStats[curRelPath]
+                            folderStats[curRelPath] = Triple(
+                                folderDisplay,
+                                (prevStat?.second ?: 0) + 1,
+                                prevStat?.third ?: false,
+                            )
+
+                            val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
+                            val title = inferredTitle.ifEmpty { displayName.substringBeforeLast('.').ifEmpty { "本地音频" } }
+                            val artist = inferredArtist.ifEmpty { "未知歌手" }
+                            val format = inferAudioFormatLabel(displayName, mimeType)
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId).toString()
+
+                            tracks.put(
+                                JSObject()
+                                    .put("id", "saf_${dedupeKey.hashCode()}")
+                                    .put("contentUri", docUri)
+                                    .put("title", title)
+                                    .put("artist", artist)
+                                    .put("album", folderDisplay)
+                                    .put("duration", 0)
+                                    .put("sizeBytes", sizeBytes)
+                                    .put("fileName", displayName)
+                                    .put("folder", folderDisplay)
+                                    .put("relativePath", curRelPath)
+                                    .put("mimeType", mimeType)
+                                    .put("format", format)
+                                    .put("dateAdded", lastMod / 1000L),
+                            )
+                            count += 1
+                            safAdded += 1
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return count
     }
 
     @PluginMethod
@@ -1633,6 +1839,62 @@ class EchoSystemPlugin : Plugin() {
         private const val KUGOU_MAIN_PKG = "com.kugou.android"
         private const val SYSTEM_PREFS_NAME = "melune_system_prefs"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_SAF_GRANTS_JSON = "saf_folder_grants_v1"
+
+        fun parseSafTreeDocumentId(rawDocId: String?): Pair<String, String> {
+            val clean = rawDocId?.trim().orEmpty()
+            if (clean.isEmpty()) return "根目录" to "内部存储"
+            val colonIdx = clean.indexOf(':')
+            val rawRel = if (colonIdx >= 0) clean.substring(colonIdx + 1) else clean
+            val normalized = rawRel.replace('\\', '/').trim().trim('/')
+            if (normalized.isEmpty()) {
+                val vol = if (colonIdx > 0) clean.substring(0, colonIdx) else "内部存储"
+                val label = if (vol.equals("primary", ignoreCase = true)) "内部存储" else vol
+                return "根目录" to label
+            }
+            val label = normalized.substringAfterLast('/', normalized).ifEmpty { normalized }
+            return normalized to label
+        }
+
+        fun buildLocalAudioDedupeKey(relFolderPath: String?, displayName: String?, sizeBytes: Long): String {
+            val cleanFolder = relFolderPath?.replace('\\', '/')?.trim()?.trim('/')?.lowercase().orEmpty()
+            val cleanName = displayName?.trim()?.lowercase().orEmpty()
+            return "$cleanFolder/$cleanName:${sizeBytes.coerceAtLeast(0L)}"
+        }
+
+        fun persistSafFolderGrant(appContext: Context, treeUri: String, relPath: String, label: String) {
+            try {
+                val prefs = appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                val existing = loadPersistedSafGrants(appContext).toMutableList()
+                existing.removeAll { it.first == treeUri || it.second.equals(relPath, ignoreCase = true) }
+                existing.add(Triple(treeUri, relPath, label))
+                val arr = JSArray()
+                existing.takeLast(24).forEach { (u, p, l) ->
+                    arr.put(JSObject().put("treeUri", u).put("path", p).put("label", l))
+                }
+                prefs.edit().putString(KEY_SAF_GRANTS_JSON, arr.toString()).apply()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun loadPersistedSafGrants(appContext: Context): List<Triple<String, String, String>> {
+            return try {
+                val prefs = appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_SAF_GRANTS_JSON, null) ?: return emptyList()
+                val arr = JSArray(raw)
+                val out = ArrayList<Triple<String, String, String>>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val u = obj.optString("treeUri", "").trim()
+                    val p = obj.optString("path", "").trim()
+                    val l = obj.optString("label", "").trim()
+                    if (u.isNotEmpty() && p.isNotEmpty()) out.add(Triple(u, p, l))
+                }
+                out
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
 
         @Volatile
         private var cachedHapticsEnabled: Boolean? = null

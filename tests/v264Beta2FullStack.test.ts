@@ -59,7 +59,9 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(wall).toContain('canvas.width !== pxW || canvas.height !== pxH');
     expect(wall).toContain('watch(');
     expect(wall).toContain('stageRef');
-    expect(readRepo('src/components/CoverFlowStage.vue')).toContain('canvas.width !== pxW || canvas.height !== pxH');
+    const cfDeck = readRepo('src/components/CoverFlowStage.vue');
+    expect(cfDeck).toContain('data-coverflow-deck');
+    expect(cfDeck).toContain('ResizeObserver');
     expect(readRepo('src/components/FoliaCanvasMosaicStage.vue')).toContain('canvas.width !== pixelW || canvas.height !== pixelH');
 
     for (const file of [
@@ -146,17 +148,17 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(drawnTexts.some((s) => s.includes('Second line preview'))).toBe(true);
   });
 
-  it('loads melune-folia v2.2.0 with 2 cover-wall tabs (portrait | landscape) and switches cleanly via payload.value', async () => {
+  it('loads melune-folia v3.0.0 with 2 cover-wall tabs (portrait | landscape) and switches cleanly via payload.value', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.2.0');
+    expect(manifest.version).toBe('3.0.0');
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.4-beta.4',
+      getAppVersion: () => '2.7.0-beta.3',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -178,7 +180,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     const seg = portraitView?.sections[0]?.blocks[0];
     expect(seg?.type === 'segmented' ? seg.options.map((o) => o.label) : []).toEqual([
       '竖版视界',
-      '横版矩阵',
+      '横屏舞台',
     ]);
     const portraitHero = portraitView?.sections[1]?.blocks[0];
     expect(portraitHero?.type === 'hero-banner' ? portraitHero.primaryAction?.action : '').toBe('openPortraitCoverWall');

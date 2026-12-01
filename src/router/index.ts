@@ -55,6 +55,12 @@ const router = createRouter({
       component: () => import('@/views/AlbumDetailView.vue'),
       meta: { tab: 'search', depth: 2, title: 'Album' },
     },
+    {
+      path: '/plugin/:id',
+      name: 'plugin-page',
+      component: () => import('@/views/PluginPageView.vue'),
+      meta: { tab: 'library', depth: 1, title: 'Plugin' },
+    },
   ],
 });
 

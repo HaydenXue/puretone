@@ -58,11 +58,26 @@ interface HitControlRect {
   h: number;
 }
 
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 96;
+const MAX_MOSAIC_SPRITES = 64;
+const MAX_LYRIC_WRAP_CACHE = 32;
 const MAX_CONCURRENT_LOADS = 6;
 const coverCache = new Map<string, CoverEntry>();
+const mosaicSpriteCache = new Map<string, HTMLCanvasElement>();
+const lyricWrapCache = new Map<string, { lines: string[]; widths: number[] }>();
 const pendingUrls: string[] = [];
 let inFlightLoads = 0;
+
+function releaseMosaicSprite(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function clearMosaicSpritePool() {
+  mosaicSpriteCache.forEach((c) => releaseMosaicSprite(c));
+  mosaicSpriteCache.clear();
+  lyricWrapCache.clear();
+}
 
 let heroBlurKey = '';
 let heroBlurCanvas: HTMLCanvasElement | null = null;
@@ -180,23 +195,21 @@ function pumpCoverQueue() {
 }
 
 function evictCoverCacheIfNeeded() {
-  if (coverCache.size <= MAX_CACHE_ENTRIES) return;
-  const sorted = Array.from(coverCache.entries()).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-  const removeCount = sorted.length - MAX_CACHE_ENTRIES;
-  for (let i = 0; i < removeCount; i += 1) {
-    const key = sorted[i][0];
-    if (key === heroBlurKey) continue;
-    coverCache.delete(key);
+  while (coverCache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = coverCache.keys().next().value;
+    if (!oldestKey) break;
+    coverCache.delete(oldestKey);
+    if (coverCache.size <= MAX_CACHE_ENTRIES) break;
   }
 }
 
 function requestCoverImage(url: string): HTMLImageElement | null {
   const clean = String(url || '').trim();
   if (!clean) return null;
-  const now = performance.now();
   const existing = coverCache.get(clean);
   if (existing) {
-    existing.lastUsed = now;
+    coverCache.delete(clean);
+    coverCache.set(clean, existing);
     if (existing.status === 'ready') return existing.img;
     return null;
   }
@@ -204,11 +217,57 @@ function requestCoverImage(url: string): HTMLImageElement | null {
   const img = new Image();
   img.decoding = 'async';
   img.referrerPolicy = 'no-referrer';
-  coverCache.set(clean, { img, status: 'loading', lastUsed: now });
+  coverCache.set(clean, { img, status: 'loading', lastUsed: 0 });
   evictCoverCacheIfNeeded();
   pendingUrls.push(clean);
   pumpCoverQueue();
   return null;
+}
+
+function getMosaicTileSprite(url: string, tileRadius: number, cellSize: number, hasHairline: boolean): HTMLCanvasElement | null {
+  const clean = String(url || '').trim();
+  if (!clean || typeof document === 'undefined') return null;
+  const ratioKey = Math.round((tileRadius / Math.max(1, cellSize)) * 100);
+  const key = `${clean}|${ratioKey}|${hasHairline ? 1 : 0}`;
+  const hit = mosaicSpriteCache.get(key);
+  if (hit) {
+    mosaicSpriteCache.delete(key);
+    mosaicSpriteCache.set(key, hit);
+    return hit;
+  }
+  const img = requestCoverImage(clean);
+  if (!img) return null;
+
+  const spriteSize = 192;
+  const sprite = document.createElement('canvas');
+  sprite.width = spriteSize;
+  sprite.height = spriteSize;
+  const sctx = sprite.getContext('2d');
+  if (!sctx) {
+    releaseMosaicSprite(sprite);
+    return null;
+  }
+  const rPx = (tileRadius / Math.max(1, cellSize)) * spriteSize;
+  sctx.save();
+  traceRoundedRect(sctx, 0, 0, spriteSize, spriteSize, rPx);
+  sctx.clip();
+  drawCoverBitmap(sctx, img, 0, 0, spriteSize, spriteSize);
+  sctx.restore();
+  if (hasHairline) {
+    sctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    sctx.lineWidth = 1.4;
+    traceRoundedRect(sctx, 0.7, 0.7, spriteSize - 1.4, spriteSize - 1.4, Math.max(0, rPx - 0.7));
+    sctx.stroke();
+  }
+
+  mosaicSpriteCache.set(key, sprite);
+  while (mosaicSpriteCache.size > MAX_MOSAIC_SPRITES) {
+    const oldest = mosaicSpriteCache.entries().next().value as [string, HTMLCanvasElement] | undefined;
+    if (!oldest) break;
+    mosaicSpriteCache.delete(oldest[0]);
+    releaseMosaicSprite(oldest[1]);
+  }
+  return sprite;
 }
 
 function drawCoverBitmap(
@@ -279,6 +338,32 @@ function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxW: numbe
     }
   }
   return lines;
+}
+
+function getCachedLyricLayout(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxW: number,
+  maxLines: number,
+  fontKey: string,
+): { lines: string[]; widths: number[] } {
+  const key = `${fontKey}|${Math.round(maxW)}|${maxLines}|${text}`;
+  const hit = lyricWrapCache.get(key);
+  if (hit) {
+    lyricWrapCache.delete(key);
+    lyricWrapCache.set(key, hit);
+    return hit;
+  }
+  const lines = wrapCanvasText(ctx, text, maxW, maxLines);
+  const widths = lines.map((line) => ctx.measureText(line).width);
+  const entry = { lines, widths };
+  lyricWrapCache.set(key, entry);
+  while (lyricWrapCache.size > MAX_LYRIC_WRAP_CACHE) {
+    const oldest = lyricWrapCache.keys().next().value;
+    if (!oldest) break;
+    lyricWrapCache.delete(oldest);
+  }
+  return entry;
 }
 
 function formatClock(ms: number): string {
@@ -414,7 +499,7 @@ function renderCanvasFrame() {
   }
   if (viewportW <= 0 || viewportH <= 0) return;
 
-  const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
   const pixelW = Math.round(viewportW * dpr);
   const pixelH = Math.round(viewportH * dpr);
   if (canvas.width !== pixelW || canvas.height !== pixelH || lastRenderedDpr !== dpr) {
@@ -448,6 +533,13 @@ function renderCanvasFrame() {
     const sx = cell.x + camX;
     const sy = cell.y + camY;
     const size = layout.cellSize;
+    const coverUrl = cell.song.coverUrl || '';
+    const sprite = !showCaptions ? getMosaicTileSprite(coverUrl, tileRadius, size, layout.gap > 0) : null;
+
+    if (sprite) {
+      ctx.drawImage(sprite, sx, sy, size, size);
+      continue;
+    }
 
     ctx.save();
     traceRoundedRect(ctx, sx, sy, size, size, tileRadius);
@@ -456,7 +548,6 @@ function renderCanvasFrame() {
     ctx.fillStyle = TILE_FALLBACK_RGB[(cell.queueIndex + cell.col) % TILE_FALLBACK_RGB.length];
     ctx.fillRect(sx, sy, size, size);
 
-    const coverUrl = cell.song.coverUrl || '';
     const img = requestCoverImage(coverUrl);
     if (img) {
       drawCoverBitmap(ctx, img, sx, sy, size, size);
@@ -564,15 +655,16 @@ function renderCanvasFrame() {
     ctx.font = `800 ${lyricFontPx}px ${SYSTEM_FONT}`;
 
     if (activeLine && activeLine.text) {
-      const wrappedActive = wrapCanvasText(ctx, activeLine.text, innerW, 2);
+      const cachedActive = getCachedLyricLayout(ctx, activeLine.text, innerW, 2, `a-${lyricFontPx}`);
+      const wrappedActive = cachedActive.lines;
       const sweepRatio = computeActiveLineSweepRatio(activeLine, nowMs);
       const totalChars = wrappedActive.reduce((acc, s) => acc + Math.max(1, s.length), 0);
       let passedChars = 0;
 
       if (highContrast && wrappedActive.length > 0) {
         let maxRowW = 0;
-        for (let r = 0; r < wrappedActive.length; r += 1) {
-          maxRowW = Math.max(maxRowW, ctx.measureText(wrappedActive[r]).width);
+        for (let r = 0; r < cachedActive.widths.length; r += 1) {
+          maxRowW = Math.max(maxRowW, cachedActive.widths[r]);
         }
         const pillX = Math.max(hx + 6, hx + pad - 10);
         const pillW = Math.min(hw - 12, maxRowW + 20);
@@ -591,7 +683,7 @@ function renderCanvasFrame() {
       for (let r = 0; r < wrappedActive.length; r += 1) {
         const rowText = wrappedActive[r];
         const ry = lyricTop + r * lyricLineH;
-        const rowW = ctx.measureText(rowText).width;
+        const rowW = cachedActive.widths[r] ?? ctx.measureText(rowText).width;
         const rowLen = Math.max(1, rowText.length);
         const startRatio = passedChars / totalChars;
         const endRatio = (passedChars + rowLen) / totalChars;
@@ -608,8 +700,9 @@ function renderCanvasFrame() {
           ctx.rect(hx + pad - 2, ry - 4, sweepW + 3, lyricLineH + 6);
           ctx.clip();
           if (highlightGlow) {
-            ctx.shadowBlur = 16;
-            ctx.shadowColor = 'rgba(255, 255, 255, 0.56)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+            ctx.lineWidth = 3;
+            ctx.strokeText(rowText, hx + pad, ry);
           }
           ctx.fillStyle = '#ffffff';
           ctx.fillText(rowText, hx + pad, ry);
@@ -676,12 +769,16 @@ function renderCanvasFrame() {
 
     ctx.restore();
 
-    // Outer subtle luminous rim around active 2x2 hero tile
+    // Outer subtle luminous rim around active 2x2 hero tile (zero expensive per-frame blur pass)
     ctx.save();
     const accentRim = player.palette.accentLight || 'rgba(255, 96, 130, 0.85)';
     if (rimGlow) {
-      ctx.shadowBlur = 14;
-      ctx.shadowColor = accentRim;
+      ctx.globalAlpha = 0.24;
+      ctx.strokeStyle = accentRim;
+      ctx.lineWidth = 4.2;
+      traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
     ctx.strokeStyle = rimGlow ? accentRim : 'rgba(255, 255, 255, 0.36)';
     ctx.lineWidth = rimGlow ? 1.8 : 1.2;
@@ -903,6 +1000,7 @@ watch(
       ensureRaf();
     } else {
       stopRaf();
+      clearMosaicSpritePool();
     }
   },
 );
@@ -941,6 +1039,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopRaf();
+  clearMosaicSpritePool();
   resizeObs?.disconnect();
   resizeObs = null;
 });

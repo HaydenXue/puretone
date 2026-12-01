@@ -176,14 +176,18 @@ export interface MeluneLandscapeStageOptions {
   portraitGap?: number;
   portraitShowCaptions?: boolean;
   portraitDefaultTab?: 'playlists' | 'albums' | 'artists' | 'queue';
+  coverFlowScale?: 'compact' | 'standard' | 'large';
+  coverFlowSpread?: 'compact' | 'wide';
+  honeycombScale?: 'compact' | 'standard' | 'large';
 }
 
 export interface MeluneLandscapeStagePreset {
   id: string;
   label: string;
   shortLabel?: string;
-  engine: 'folia-canvas-mosaic';
+  engine: 'landscape-studio' | 'coverflow-3d' | 'folia-canvas-mosaic';
   opaque?: boolean;
+  supportsPortraitWall?: boolean;
   options?: MeluneLandscapeStageOptions;
 }
 
@@ -213,6 +217,27 @@ export type MelunePanelBlock =
       action: string;
       size?: 'sm' | 'md';
       options: Array<{ id: string; label: string; badge?: string }>;
+    }
+  | {
+      type: 'compact-header';
+      title: string;
+      subtitle?: string;
+      primaryAction?: {
+        label: string;
+        action: string;
+        payload?: Record<string, unknown>;
+        disabled?: boolean;
+        loading?: boolean;
+        allowWhileBusy?: boolean;
+      };
+      secondaryAction?: {
+        label: string;
+        action: string;
+        payload?: Record<string, unknown>;
+        disabled?: boolean;
+        loading?: boolean;
+        allowWhileBusy?: boolean;
+      };
     }
   | {
       type: 'hero-banner';
@@ -428,6 +453,7 @@ export interface MelunePanelSection {
 }
 
 export interface MelunePanelView {
+  displayMode?: 'sheet' | 'page';
   subtitle?: string;
   sections: MelunePanelSection[];
 }
@@ -525,13 +551,22 @@ export interface MelunePluginContext {
   readonly media: {
     checkPermission: () => Promise<boolean>;
     requestPermission: () => Promise<boolean>;
-    scanLocalAudio: (options?: { minDurationSec?: number; limit?: number }) => Promise<LocalAudioScanResult>;
+    pickFolder?: () => Promise<{ cancelled: boolean; treeUri?: string; path?: string; label?: string }>;
+    scanLocalAudio: (options?: {
+      minDurationSec?: number;
+      limit?: number;
+      includeFolders?: string[];
+      excludeFolders?: string[];
+      excludeRecordings?: boolean;
+      safTreeUris?: string[];
+    }) => Promise<LocalAudioScanResult>;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;
   readonly registerLyricFilter: (filter: MeluneLyricFilter) => void;
   readonly registerLyricStyle: (preset: MeluneLyricStylePreset) => void;
   readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;
+  readonly clearLandscapeStages?: () => void;
   readonly registerPanel: (provider: MelunePanelProvider) => void;
   readonly onAppLaunch: (handler: () => Promise<void> | void) => void;
   readonly onAuthLogin: (handler: (userid: string) => Promise<void> | void) => void;

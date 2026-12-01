@@ -205,6 +205,7 @@ export const usePluginsStore = defineStore('plugins', () => {
       },
       checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
       requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
+      pickLocalAudioFolder: () => echoSystem.pickLocalAudioFolder(),
       scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
       getLyricStyle: () => settingsStore.lyricRenderMode,
       setLyricStyle: (styleId: string) => {
@@ -221,6 +222,10 @@ export const usePluginsStore = defineStore('plugins', () => {
         }
       },
       previewLandscapeStage: (stageId: string) => {
+        if (!hasLandscapeCapability.value) {
+          ui.showToast('请先启用支持横屏舞台的扩展（如封面视界）');
+          return false;
+        }
         if (!player.currentSong) {
           ui.showToast('请先播放一首歌曲再进入横屏体验');
           return false;
@@ -276,6 +281,45 @@ export const usePluginsStore = defineStore('plugins', () => {
     void runtimeTick.value;
     return pluginRuntime.getRegisteredLandscapeStages();
   });
+
+  // Legacy v2.x melune-folia registered only 'mosaic': smoothly synthesize studio & coverflow until updated to v3.0.0
+  const effectiveLandscapeStages = computed(() => {
+    const raw = registeredLandscapeStages.value;
+    const foliaLegacy = installed.value.some(
+      (p) => p.manifest.id === 'melune-folia' && p.enabled && compareSemver(p.manifest.version, '3.0.0') < 0,
+    );
+    if (!foliaLegacy || !raw.length) return raw;
+    const result = [...raw];
+    if (!result.some((s) => s.id === 'studio' || s.engine === 'landscape-studio')) {
+      result.unshift({
+        id: 'studio',
+        pluginId: 'melune-folia',
+        label: '沉浸工作台',
+        shortLabel: '沉浸台',
+        engine: 'landscape-studio',
+        opaque: false,
+      });
+    }
+    if (!result.some((s) => s.id === 'coverflow' || s.engine === 'coverflow-3d')) {
+      result.push({
+        id: 'coverflow',
+        pluginId: 'melune-folia',
+        label: '3D 封面墙',
+        shortLabel: '3D 封面',
+        engine: 'coverflow-3d',
+        opaque: false,
+      });
+    }
+    return result;
+  });
+
+  const hasLandscapeCapability = computed(() => effectiveLandscapeStages.value.length > 0);
+
+  const hasPortraitCoverWall = computed(() =>
+    effectiveLandscapeStages.value.some(
+      (s) => s.supportsPortraitWall || s.id === 'mosaic' || s.engine === 'folia-canvas-mosaic',
+    ),
+  );
 
   const registeredLyricStyles = computed(() => {
     void runtimeTick.value;
@@ -723,6 +767,14 @@ export const usePluginsStore = defineStore('plugins', () => {
   function openPluginPanel(pluginId: string): boolean {
     if (!isPluginActive(pluginId)) return false;
     activePanelPluginId.value = pluginId;
+    if (pluginId === 'melune-local-music') {
+      detailPluginId.value = '';
+      useUiStore().accountSheetOpen = false;
+      if (typeof window !== 'undefined') {
+        window.location.hash = `#/plugin/${encodeURIComponent(pluginId)}`;
+      }
+      return true;
+    }
     detailPluginId.value = pluginId;
     return true;
   }
@@ -882,6 +934,9 @@ export const usePluginsStore = defineStore('plugins', () => {
     enabledCount,
     hasAudioResolverPlugin,
     registeredLandscapeStages,
+    effectiveLandscapeStages,
+    hasLandscapeCapability,
+    hasPortraitCoverWall,
     registeredLyricStyles,
     hasLandscapeStagePreset,
     hasLyricStylePreset,

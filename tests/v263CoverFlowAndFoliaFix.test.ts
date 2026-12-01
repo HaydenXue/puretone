@@ -83,9 +83,9 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(ui.requestedLandscapeStage).toBeNull();
 
     const cfVue = read('src/components/CoverFlowStage.vue');
-    expect(cfVue).toContain('data-coverflow-canvas');
+    expect(cfVue).toContain('data-coverflow-deck');
     expect(cfVue).toContain('computeCoverFlowCanvasCard');
-    expect(cfVue).toContain('hitTestCoverFlowCanvasCard');
+    expect(cfVue).toContain('elementFromPoint');
     expect(cfVue).toContain('cf-bottom-bar');
     expect(cfVue).not.toContain('will-change');
     expect(cfVue).not.toContain('aspect-ratio');
@@ -121,21 +121,21 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.0-beta.2');
+    expect(pkg.version).toBe('2.7.0-beta.3');
     expect(FALLBACK_APP_VERSION).toBe(pkg.version);
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 36');
+    expect(gradle).toContain('versionCode 37');
     expect(gradle).toContain(`versionName "${pkg.version}"`);
   });
 
-  it('verifies melune-folia v2.2.0 2-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
+  it('verifies melune-folia v3.0.0 2-tab panel feedback, short chip labels & one-tap landscape preview when present', async () => {
     const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(foliaDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.2.0');
+    expect(manifest.version).toBe('3.0.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
     let landscapeStage = 'studio';
@@ -143,7 +143,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     const toasts: string[] = [];
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.4-beta.4',
+      getAppVersion: () => '2.7.0-beta.3',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -192,9 +192,11 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     ]);
 
     await pluginRuntime.dispatchPluginAction('melune-folia', 'setGap', { gap: 6 });
-    expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.gap).toBe(6);
+    const mosaicAfterGap = pluginRuntime.getRegisteredLandscapeStages().find((s) => s.id === 'mosaic');
+    expect(mosaicAfterGap?.options?.gap).toBe(6);
     await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleRimGlow', {});
-    expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.rimGlow).toBe(false);
+    const mosaicAfterRim = pluginRuntime.getRegisteredLandscapeStages().find((s) => s.id === 'mosaic');
+    expect(mosaicAfterRim?.options?.rimGlow).toBe(false);
     await pluginRuntime.dispatchPluginAction('melune-folia', 'previewLandscapeMosaic', {});
     expect(previewedStages).toEqual(['mosaic']);
     expect(toasts.length).toBeGreaterThanOrEqual(2);

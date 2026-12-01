@@ -81,7 +81,7 @@ describe('v2.5.1 Unified Plugin UI, On-Demand Default Registry, Diagnostics & Re
     expect(detailSheet).not.toContain(':global(.dark)');
 
     const appVue = read('src/App.vue');
-    expect(appVue).toContain('<PluginDetailSheet />');
+    expect(appVue).toContain('<PluginDetailSheet v-if="mountedOverlays.pluginDetail" />');
     expect(appVue).toContain('plugins.closePluginDetail()');
 
     const spec = read('docs/PLUGIN_SPEC.md');

@@ -1,6 +1,12 @@
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
-import { echoSystem, type HapticStyle, type LocalAudioScanOptions, type LocalAudioScanResult } from '@/native/echoSystem';
+import {
+  echoSystem,
+  type HapticStyle,
+  type LocalAudioScanOptions,
+  type LocalAudioScanResult,
+  type PickedLocalFolderResult,
+} from '@/native/echoSystem';
 import { callKugouRoute, kugouApi } from '@/services/kugou/kugouEngine';
 import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { computeUtf8Sha256Hex } from './registryClient';
@@ -42,6 +48,7 @@ export interface PluginHostBridge {
   refreshUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
   checkLocalAudioPermission?: () => Promise<boolean>;
   requestLocalAudioPermission?: () => Promise<boolean>;
+  pickLocalAudioFolder?: () => Promise<PickedLocalFolderResult>;
   scanLocalAudio?: (options?: LocalAudioScanOptions) => Promise<LocalAudioScanResult>;
   getLyricStyle?: () => string;
   setLyricStyle?: (styleId: string) => void;
@@ -69,6 +76,7 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   refreshUserPlaylists: async () => [],
   checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
   requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
+  pickLocalAudioFolder: () => echoSystem.pickLocalAudioFolder(),
   scanLocalAudio: (opts) => echoSystem.scanLocalAudio(opts),
   getLyricStyle: () => 'karaoke',
   setLyricStyle: () => {},
@@ -494,6 +502,12 @@ class MelunePluginRuntime {
             ? Boolean(await this.host.requestLocalAudioPermission())
             : echoSystem.requestLocalAudioPermission();
         },
+        pickFolder: async () => {
+          this.assertPermission(id, granted, 'media.local');
+          return this.host.pickLocalAudioFolder
+            ? this.host.pickLocalAudioFolder()
+            : echoSystem.pickLocalAudioFolder();
+        },
         scanLocalAudio: async (options?: LocalAudioScanOptions) => {
           this.assertPermission(id, granted, 'media.local');
           return this.host.scanLocalAudio
@@ -533,6 +547,11 @@ class MelunePluginRuntime {
         } else {
           entry.landscapeStages.push({ ...preset });
         }
+        this.emitStatusChange();
+      },
+      clearLandscapeStages: () => {
+        this.assertPermission(id, granted, 'landscape.stage');
+        entry.landscapeStages = [];
         this.emitStatusChange();
       },
       registerPanel: (provider: MelunePanelProvider) => {

@@ -19,6 +19,7 @@ import { useUiStore } from '@/stores/ui';
 
 const props = defineProps<{
   pluginId: string;
+  fullPage?: boolean;
 }>();
 
 const ui = useUiStore();
@@ -49,9 +50,26 @@ function syncBlocksState(blocks: MelunePanelBlock[]) {
 }
 
 function isChromeFreeSection(sec: MelunePanelSection): boolean {
+  if (props.fullPage) {
+    if (!sec.title && sec.blocks.every((b) =>
+      b.type === 'compact-header' ||
+      b.type === 'segmented' ||
+      b.type === 'stepper' ||
+      b.type === 'hero-banner' ||
+      b.type === 'filter-chips' ||
+      b.type === 'search-bar' ||
+      b.type === 'track-list' ||
+      b.type === 'media-grid' ||
+      b.type === 'button-row' ||
+      b.type === 'progress' ||
+      b.type === 'badge-list',
+    )) {
+      return true;
+    }
+  }
   if (sec.title || sec.blocks.length !== 1) return false;
   const t = sec.blocks[0]?.type;
-  return t === 'segmented' || t === 'stepper' || t === 'hero-banner';
+  return t === 'segmented' || t === 'stepper' || t === 'hero-banner' || t === 'compact-header';
 }
 
 function resolveSecondaryIcon(name?: string) {
@@ -231,6 +249,52 @@ onUnmounted(() => {
                 <span class="truncate">{{ opt.label }}</span>
                 <span v-if="opt.badge" class="pr-seg-badge tabular-nums">{{ opt.badge }}</span>
               </button>
+            </div>
+
+            <!-- Compact Tool Header (minimalist horizontal header without bulky stats card) -->
+            <div
+              v-else-if="blk.type === 'compact-header'"
+              class="flex items-center justify-between gap-3 py-1"
+              data-plugin-compact-header
+            >
+              <div class="min-w-0 flex-1">
+                <div class="text-[16px] font-bold tracking-tight text-[var(--text-primary)] truncate">
+                  {{ blk.title }}
+                </div>
+                <div v-if="blk.subtitle" class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 tabular-nums">
+                  {{ blk.subtitle }}
+                </div>
+              </div>
+              <div v-if="blk.primaryAction || blk.secondaryAction" class="flex items-center gap-1.5 shrink-0">
+                <button
+                  v-if="blk.secondaryAction"
+                  type="button"
+                  class="h-8.5 px-3 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                  :disabled="blk.secondaryAction.disabled || (Boolean(actingKey) && !blk.secondaryAction.allowWhileBusy)"
+                  @click="runAction(blk.secondaryAction.action, blk.secondaryAction.payload, 'compact-secondary', Boolean(blk.secondaryAction.allowWhileBusy))"
+                >
+                  <Icon
+                    v-if="blk.secondaryAction.loading || actingKey === 'compact-secondary'"
+                    :icon="iconRefresh"
+                    class="w-3.5 h-3.5 animate-spin shrink-0"
+                  />
+                  <span>{{ blk.secondaryAction.label }}</span>
+                </button>
+                <button
+                  v-if="blk.primaryAction"
+                  type="button"
+                  class="h-8.5 px-3.5 rounded-full am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center gap-1 shadow-xs shrink-0 am-tap"
+                  :disabled="blk.primaryAction.disabled || (Boolean(actingKey) && !blk.primaryAction.allowWhileBusy)"
+                  @click="runAction(blk.primaryAction.action, blk.primaryAction.payload, 'compact-primary', Boolean(blk.primaryAction.allowWhileBusy))"
+                >
+                  <Icon
+                    v-if="blk.primaryAction.loading || actingKey === 'compact-primary'"
+                    :icon="iconRefresh"
+                    class="w-3.5 h-3.5 animate-spin shrink-0"
+                  />
+                  <span>{{ blk.primaryAction.label }}</span>
+                </button>
+              </div>
             </div>
 
             <!-- Stylized Liquid Glass Hero Banner -->

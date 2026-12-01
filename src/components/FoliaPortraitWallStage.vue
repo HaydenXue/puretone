@@ -228,17 +228,28 @@ const wallItems = computed<PortraitWallTileItem[]>(() => {
   });
 });
 
-// ---- Bounded Non-CORS LRU Cover Cache (420 tiles + automatic retry on transient CDN drops) ----
+// ---- Bounded Non-CORS LRU Cover & 80-Tile Sprite Cache (O(1) LRU + Explicit GPU Backing Release) ----
 interface CachedCover {
   img: HTMLImageElement;
   status: 'loading' | 'ready' | 'error';
-  lastUsed: number;
   retries: number;
 }
-const MAX_CACHE = 420;
+const MAX_CACHE = 160;
+const MAX_SPRITE_CACHE = 80;
 const coverCache = new Map<string, CachedCover>();
+const spriteCache = new Map<string, HTMLCanvasElement>();
 const loadQueue: string[] = [];
 let inFlightLoads = 0;
+
+function releaseSpriteCanvas(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function clearSpritePool() {
+  spriteCache.forEach((c) => releaseSpriteCanvas(c));
+  spriteCache.clear();
+}
 
 function pumpCoverQueue() {
   if (!ui.portraitCoverWallOpen) return;
@@ -281,10 +292,11 @@ function pumpCoverQueue() {
 function getCoverImg(url: string): HTMLImageElement | null {
   const clean = resolveCleanCoverUrl(url);
   if (!clean) return null;
-  const now = performance.now();
   const cached = coverCache.get(clean);
   if (cached) {
-    cached.lastUsed = now;
+    // O(1) LRU promotion via Map insertion order
+    coverCache.delete(clean);
+    coverCache.set(clean, cached);
     if (cached.status === 'ready' && cached.img.complete && cached.img.naturalWidth > 0) {
       return cached.img;
     }
@@ -293,16 +305,73 @@ function getCoverImg(url: string): HTMLImageElement | null {
   const img = new Image();
   img.decoding = 'async';
   img.referrerPolicy = 'no-referrer';
-  coverCache.set(clean, { img, status: 'loading', lastUsed: now, retries: 0 });
+  coverCache.set(clean, { img, status: 'loading', retries: 0 });
   if (coverCache.size > MAX_CACHE) {
-    const oldest = Array.from(coverCache.entries()).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-    for (let i = 0; i < oldest.length - MAX_CACHE; i += 1) {
-      coverCache.delete(oldest[i][0]);
-    }
+    const oldestKey = coverCache.keys().next().value;
+    if (oldestKey) coverCache.delete(oldestKey);
   }
   loadQueue.push(clean);
   pumpCoverQueue();
   return null;
+}
+
+function getOrBakeTileSprite(
+  cleanUrl: string,
+  shape: 'circle' | 'square',
+  radiusRatio: number,
+): HTMLCanvasElement | null {
+  if (!cleanUrl || typeof document === 'undefined') return null;
+  const key = `${cleanUrl}|${shape}|${Math.round(radiusRatio * 100)}`;
+  const hit = spriteCache.get(key);
+  if (hit) {
+    spriteCache.delete(key);
+    spriteCache.set(key, hit);
+    return hit;
+  }
+  const img = getCoverImg(cleanUrl);
+  if (!img) return null;
+
+  const spriteSize = shape === 'circle' ? 192 : 224;
+  const sprite = document.createElement('canvas');
+  sprite.width = spriteSize;
+  sprite.height = spriteSize;
+  const sctx = sprite.getContext('2d');
+  if (!sctx) {
+    releaseSpriteCanvas(sprite);
+    return null;
+  }
+
+  const rPx = shape === 'circle' ? spriteSize * 0.5 : Math.max(0, spriteSize * radiusRatio);
+  sctx.save();
+  if (shape === 'circle') {
+    sctx.beginPath();
+    sctx.arc(spriteSize * 0.5, spriteSize * 0.5, rPx, 0, Math.PI * 2);
+  } else {
+    traceRoundBox(sctx, 0, 0, spriteSize, spriteSize, rPx);
+  }
+  sctx.clip();
+  drawCoverFit(sctx, img, 0, 0, spriteSize);
+  sctx.restore();
+
+  // Bake crisp subtle rim once inside sprite (zero per-frame stroke overhead)
+  sctx.strokeStyle = shape === 'circle' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.14)';
+  sctx.lineWidth = 1.5;
+  if (shape === 'circle') {
+    sctx.beginPath();
+    sctx.arc(spriteSize * 0.5, spriteSize * 0.5, spriteSize * 0.5 - 0.75, 0, Math.PI * 2);
+  } else {
+    traceRoundBox(sctx, 0.75, 0.75, spriteSize - 1.5, spriteSize - 1.5, Math.max(0, rPx - 0.75));
+  }
+  sctx.stroke();
+
+  spriteCache.set(key, sprite);
+  while (spriteCache.size > MAX_SPRITE_CACHE) {
+    const oldest = spriteCache.entries().next().value as [string, HTMLCanvasElement] | undefined;
+    if (!oldest) break;
+    spriteCache.delete(oldest[0]);
+    releaseSpriteCanvas(oldest[1]);
+  }
+  return sprite;
 }
 
 const FALLBACK_COLORS = ['#1d243b', '#33203d', '#1c3430', '#3a2229', '#252a45', '#342c20'];
@@ -375,7 +444,7 @@ function renderWall(nowMs: number) {
   }
   if (viewW <= 0 || viewH <= 0) return;
 
-  const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
   const pxW = Math.round(viewW * dpr);
   const pxH = Math.round(viewH * dpr);
   if (canvas.width !== pxW || canvas.height !== pxH) {
@@ -458,34 +527,65 @@ function renderWall(nowMs: number) {
     }
 
     const isCircle = cell.item.shape === 'circle';
-    const tileRadius = isCircle ? s * 0.5 : (spec.radius * s) / Math.max(1, spec.cellSize);
+    const radiusRatio = isCircle ? 0.5 : spec.radius / Math.max(1, spec.cellSize);
+    const tileRadius = isCircle ? s * 0.5 : radiusRatio * s;
+    const cleanUrl = resolveCleanCoverUrl(cell.item.coverUrl);
+    const sprite = cleanUrl ? getOrBakeTileSprite(cleanUrl, isCircle ? 'circle' : 'square', radiusRatio) : null;
 
-    ctx.save();
-    ctx.globalAlpha = tileAlpha;
-    if (isCircle) {
-      ctx.beginPath();
-      ctx.arc(drawX + s * 0.5, drawY + s * 0.5, s * 0.5, 0, Math.PI * 2);
-      ctx.clip();
+    if (sprite) {
+      // Fast-path hot loop: 1 drawImage call per tile, ZERO per-tile clip() or save/restore!
+      ctx.globalAlpha = tileAlpha;
+      ctx.drawImage(sprite, drawX, drawY, s, s);
+      ctx.globalAlpha = 1;
     } else {
+      ctx.save();
+      ctx.globalAlpha = tileAlpha;
+      if (isCircle) {
+        ctx.beginPath();
+        ctx.arc(drawX + s * 0.5, drawY + s * 0.5, s * 0.5, 0, Math.PI * 2);
+        ctx.clip();
+      } else {
+        traceRoundBox(ctx, drawX, drawY, s, s, tileRadius);
+        ctx.clip();
+      }
+
+      ctx.fillStyle = FALLBACK_COLORS[(cell.itemIndex + cell.col) % FALLBACK_COLORS.length];
+      ctx.fillRect(drawX, drawY, s, s);
+
+      const img = getCoverImg(cell.item.coverUrl);
+      if (img) {
+        drawCoverFit(ctx, img, drawX, drawY, s);
+      } else {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.font = `700 ${Math.round(Math.max(15, 22 * (s / Math.max(1, spec.cellSize))))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('♪', drawX + s * 0.5, drawY + s * 0.5);
+      }
+      ctx.restore();
+
+      if (!cell.item.active && (spec.gap > 0 || isCircle)) {
+        ctx.save();
+        ctx.globalAlpha = tileAlpha;
+        ctx.strokeStyle = isCircle ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 0.8;
+        if (isCircle) {
+          ctx.beginPath();
+          ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 0.5), 0, Math.PI * 2);
+        } else {
+          traceRoundBox(ctx, drawX + 0.5, drawY + 0.5, s - 1, s - 1, tileRadius);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Crisp live caption rendering (never baked at fixed bitmap resolution so text stays sharp)
+    if (showCaptions && !isCircle) {
+      ctx.save();
+      ctx.globalAlpha = tileAlpha;
       traceRoundBox(ctx, drawX, drawY, s, s, tileRadius);
       ctx.clip();
-    }
-
-    ctx.fillStyle = FALLBACK_COLORS[(cell.itemIndex + cell.col) % FALLBACK_COLORS.length];
-    ctx.fillRect(drawX, drawY, s, s);
-
-    const img = getCoverImg(cell.item.coverUrl);
-    if (img) {
-      drawCoverFit(ctx, img, drawX, drawY, s);
-    } else {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-      ctx.font = `700 ${Math.round(Math.max(15, 22 * (s / Math.max(1, spec.cellSize))))}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('♪', drawX + s * 0.5, drawY + s * 0.5);
-    }
-
-    if (showCaptions && !isCircle) {
       const grad = ctx.createLinearGradient(0, drawY + s * 0.55, 0, drawY + s);
       grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
       grad.addColorStop(1, 'rgba(5, 6, 12, 0.84)');
@@ -498,9 +598,12 @@ function renderWall(nowMs: number) {
       const maxChars = Math.max(4, Math.floor((s - 12) / 10.5));
       const label = cell.item.title.length > maxChars ? `${cell.item.title.slice(0, maxChars - 1)}…` : cell.item.title;
       ctx.fillText(label, drawX + 7, drawY + s - 6);
+      ctx.restore();
     }
 
     if (cell.item.active) {
+      ctx.save();
+      ctx.globalAlpha = tileAlpha;
       const badgeW = 22;
       const badgeH = 16;
       const bx = drawX + s - badgeW - 6;
@@ -513,12 +616,6 @@ function renderWall(nowMs: number) {
         const bh = player.isPlaying ? 3.5 + 5 * (0.5 + 0.5 * Math.sin(nowMs * 0.008 + b * 1.4)) : 4;
         ctx.fillRect(bx + 5 + b * 4.5, by + badgeH - 4 - bh, 2, bh);
       }
-    }
-    ctx.restore();
-
-    if (cell.item.active) {
-      ctx.save();
-      ctx.globalAlpha = tileAlpha;
       ctx.strokeStyle = player.palette.accentLight || '#ff5d7d';
       ctx.lineWidth = 2.2;
       if (isCircle) {
@@ -526,19 +623,6 @@ function renderWall(nowMs: number) {
         ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 1), 0, Math.PI * 2);
       } else {
         traceRoundBox(ctx, drawX + 1, drawY + 1, s - 2, s - 2, tileRadius);
-      }
-      ctx.stroke();
-      ctx.restore();
-    } else if (spec.gap > 0 || isCircle) {
-      ctx.save();
-      ctx.globalAlpha = tileAlpha;
-      ctx.strokeStyle = isCircle ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 0.8;
-      if (isCircle) {
-        ctx.beginPath();
-        ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 0.5), 0, Math.PI * 2);
-      } else {
-        traceRoundBox(ctx, drawX + 0.5, drawY + 0.5, s - 1, s - 1, tileRadius);
       }
       ctx.stroke();
       ctx.restore();
@@ -872,6 +956,7 @@ watch(
       });
     } else {
       stopRaf();
+      clearSpritePool();
     }
   },
   { immediate: true },
@@ -879,6 +964,7 @@ watch(
 
 onUnmounted(() => {
   stopRaf();
+  clearSpritePool();
 });
 </script>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconDisc from '@iconify/icons-tabler/disc';
@@ -34,8 +34,8 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import KrcLyricsView from './KrcLyricsView.vue';
-import CoverFlowStage from './CoverFlowStage.vue';
-import FoliaCanvasMosaicStage from './FoliaCanvasMosaicStage.vue';
+const CoverFlowStage = defineAsyncComponent(() => import('./CoverFlowStage.vue'));
+const FoliaCanvasMosaicStage = defineAsyncComponent(() => import('./FoliaCanvasMosaicStage.vue'));
 
 const props = defineProps<{
   active: boolean;
@@ -57,24 +57,49 @@ const { t } = useI18n();
 
 type LandscapeMode = 'studio' | 'mosaic' | 'coverflow';
 
-const registeredStages = computed(() => plugins.registeredLandscapeStages);
+const registeredStages = computed(() => plugins.effectiveLandscapeStages);
+const activePluginStudioStage = computed(() =>
+  registeredStages.value.find((s) => s.id === 'studio' || s.engine === 'landscape-studio') || null,
+);
 const activePluginMosaicStage = computed(() =>
   registeredStages.value.find((s) => s.id === 'mosaic' || s.engine === 'folia-canvas-mosaic') || null,
 );
+const activePluginCoverFlowStage = computed(() =>
+  registeredStages.value.find((s) => s.id === 'coverflow' || s.engine === 'coverflow-3d') || null,
+);
 
 const availableModes = computed<Array<{ id: LandscapeMode; icon: any; label: string; opaque: boolean }>>(() => {
-  const list: Array<{ id: LandscapeMode; icon: any; label: string; opaque: boolean }> = [
-    { id: 'studio', icon: iconLayoutColumns, label: t('np.landscapeStudio'), opaque: false },
-  ];
-  if (activePluginMosaicStage.value) {
-    list.push({
-      id: 'mosaic',
-      icon: iconLayoutGrid,
-      label: activePluginMosaicStage.value.shortLabel || activePluginMosaicStage.value.label || t('np.landscapeMosaic'),
-      opaque: activePluginMosaicStage.value.opaque !== false,
-    });
+  const list: Array<{ id: LandscapeMode; icon: any; label: string; opaque: boolean }> = [];
+  for (const stage of registeredStages.value) {
+    if (stage.id === 'studio' || stage.engine === 'landscape-studio') {
+      if (!list.some((item) => item.id === 'studio')) {
+        list.push({
+          id: 'studio',
+          icon: iconLayoutColumns,
+          label: stage.shortLabel || stage.label || t('np.landscapeStudio'),
+          opaque: Boolean(stage.opaque),
+        });
+      }
+    } else if (stage.id === 'mosaic' || stage.engine === 'folia-canvas-mosaic') {
+      if (!list.some((item) => item.id === 'mosaic')) {
+        list.push({
+          id: 'mosaic',
+          icon: iconLayoutGrid,
+          label: stage.shortLabel || stage.label || t('np.landscapeMosaic'),
+          opaque: stage.opaque !== false,
+        });
+      }
+    } else if (stage.id === 'coverflow' || stage.engine === 'coverflow-3d') {
+      if (!list.some((item) => item.id === 'coverflow')) {
+        list.push({
+          id: 'coverflow',
+          icon: iconCarouselHorizontal,
+          label: stage.shortLabel || stage.label || t('np.landscapeCoverFlow'),
+          opaque: Boolean(stage.opaque),
+        });
+      }
+    }
   }
-  list.push({ id: 'coverflow', icon: iconCarouselHorizontal, label: t('np.landscapeCoverFlow'), opaque: false });
   return list;
 });
 
@@ -83,7 +108,7 @@ function clampAvailableMode(candidate: unknown): LandscapeMode {
   if (list.some((item) => item.id === candidate)) {
     return candidate as LandscapeMode;
   }
-  return 'studio';
+  return list[0]?.id || 'studio';
 }
 
 function resolvePreferredMode(): LandscapeMode {
@@ -593,6 +618,7 @@ onUnmounted(() => {
       </template>
 
       <button
+        v-if="availableModes.length > 1"
         type="button"
         class="ls-chip-pill am-tap"
         data-landscape-mode-switch
@@ -615,7 +641,7 @@ onUnmounted(() => {
     </div>
 
     <!-- ==================== NON-BLOCKING STAGE BODY (Instant switch; zero out-in lock!) ==================== -->
-    <div v-if="mode === 'studio'" class="ls-split-grid ls-stage-layer" data-landscape-split>
+    <div v-if="mode === 'studio' && activePluginStudioStage" class="ls-split-grid ls-stage-layer" data-landscape-split>
         <!-- Left Column (42%): Crisp Cover OR Compact Spinning Vinyl + Height-Safe Deck (<= 94px) -->
         <div class="ls-left-col">
           <div
@@ -884,8 +910,16 @@ onUnmounted(() => {
       </div>
 
       <!-- ==================== MODE 2: 3D COVER FLOW RECORD WALL ==================== -->
-      <div v-else class="w-full h-full ls-stage-layer" data-landscape-coverflow @click.stop>
-        <CoverFlowStage :active="active && mode === 'coverflow'" />
+      <div
+        v-else-if="mode === 'coverflow' && activePluginCoverFlowStage"
+        class="w-full h-full ls-stage-layer"
+        data-landscape-coverflow
+        @click.stop
+      >
+        <CoverFlowStage
+          :active="active && mode === 'coverflow'"
+          :stage-options="activePluginCoverFlowStage.options"
+        />
       </div>
   </div>
 </template>

@@ -234,7 +234,7 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(false);
   });
 
-  it('loads real melune-folia v2.2.0 plugin bundle when sibling repo is present and switches dual tabs cleanly', async () => {
+  it('loads real melune-folia v3.0.0 plugin bundle when sibling repo is present and switches dual tabs cleanly', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
     if (!fs.existsSync(pluginDir)) return;
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
@@ -243,7 +243,7 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
 
     let curStage = 'studio';
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.6.4-beta.4',
+      getAppVersion: () => '2.7.0-beta.3',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -274,7 +274,8 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
       value: 'landscape',
     });
     await pluginRuntime.dispatchPluginAction('melune-folia', 'setGap', { gap: 0 });
-    expect(pluginRuntime.getRegisteredLandscapeStages()[0]?.options?.gap).toBe(0);
+    const mosaicStage = pluginRuntime.getRegisteredLandscapeStages().find((s) => s.id === 'mosaic');
+    expect(mosaicStage?.options?.gap).toBe(0);
 
     await pluginRuntime.unloadPlugin('melune-folia');
     expect(pluginRuntime.hasLandscapeStagePreset('mosaic')).toBe(false);

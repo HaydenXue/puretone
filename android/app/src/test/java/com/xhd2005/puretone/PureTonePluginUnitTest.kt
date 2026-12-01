@@ -696,5 +696,23 @@ class PureTonePluginUnitTest {
                 excludeRecordings = true,
             ),
         )
+
+        // 9. Android SAF Tree Document ID parsing & MediaStore/SAF dedupe key normalization
+        assertEquals(
+            "Music/HiRes" to "HiRes",
+            EchoSystemPlugin.parseSafTreeDocumentId("primary:Music/HiRes"),
+        )
+        assertEquals(
+            "根目录" to "内部存储",
+            EchoSystemPlugin.parseSafTreeDocumentId("primary:"),
+        )
+        assertEquals(
+            "无损音乐/周杰伦" to "周杰伦",
+            EchoSystemPlugin.parseSafTreeDocumentId("1A2B-3C4D:无损音乐/周杰伦"),
+        )
+        assertEquals(
+            EchoSystemPlugin.buildLocalAudioDedupeKey("Music/HiRes/", "Song.FLAC", 123456L),
+            EchoSystemPlugin.buildLocalAudioDedupeKey("Music\\HiRes", "song.flac", 123456L),
+        )
     }
 }

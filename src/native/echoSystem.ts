@@ -86,6 +86,14 @@ export interface LocalAudioScanOptions {
   includeFolders?: string[];
   excludeFolders?: string[];
   excludeRecordings?: boolean;
+  safTreeUris?: string[];
+}
+
+export interface PickedLocalFolderResult {
+  cancelled: boolean;
+  treeUri?: string;
+  path?: string;
+  label?: string;
 }
 
 export interface LocalAudioScanResult {
@@ -126,6 +134,7 @@ export interface EchoSystemPluginInterface {
   requestNotificationPermission(): Promise<{ granted: boolean }>;
   checkLocalAudioPermission(): Promise<{ granted: boolean; apiLevel?: number }>;
   requestLocalAudioPermission(): Promise<{ granted: boolean }>;
+  pickLocalAudioFolder(): Promise<PickedLocalFolderResult>;
   scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult>;
   isIgnoringBatteryOptimizations(): Promise<{ ignored: boolean }>;
   openBatteryOptimizationSettings(): Promise<{ opened: boolean }>;
@@ -440,6 +449,21 @@ export const echoSystem = {
       return Boolean(res?.granted);
     }
     return false;
+  },
+
+  async pickLocalAudioFolder(): Promise<PickedLocalFolderResult> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.pickLocalAudioFolder().catch(
+        (): PickedLocalFolderResult => ({ cancelled: true }),
+      );
+      return {
+        cancelled: Boolean(res?.cancelled),
+        treeUri: res?.treeUri,
+        path: res?.path,
+        label: res?.label,
+      };
+    }
+    return { cancelled: true };
   },
 
   async scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult> {

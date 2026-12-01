@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createPinia, setActivePinia } from 'pinia';
 import { describe, expect, it } from 'vitest';
 import { reorderQueueWithCurrentIndex } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { computeUtf8Sha256Hex, validatePluginManifest } from '@/services/plugins/registryClient';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { computeCoverFlowCanvasCard } from '@/utils/heroMorph';
@@ -120,18 +122,19 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     expect(cfVue).toContain('300');
   });
 
-  it('loads real melune-local-music v2.2.0 renamed to 本地音乐 with 2 player-first tabs and no 待识曲 clutter', async () => {
+  it('loads real melune-local-music v2.3.0 with SAF folder picker, compact-header, collapsible drawers & no per-row 配词图', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-local-music');
     if (!fs.existsSync(pluginDir)) return;
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
-    expect(manifest.version).toBe('2.2.0');
+    expect(manifest.version).toBe('2.3.0');
     expect(manifest.name).toBe('本地音乐');
 
+    const scanCalls: Array<{ safTreeUris?: string[] }> = [];
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.0-beta.2',
+      getAppVersion: () => '2.7.0-beta.3',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -139,7 +142,37 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
       showToast: () => {},
       checkLocalAudioPermission: async () => true,
       requestLocalAudioPermission: async () => true,
-      scanLocalAudio: async () => ({ granted: true, total: 0, folders: [], tracks: [] }),
+      pickLocalAudioFolder: async () => ({
+        cancelled: false,
+        treeUri: 'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FLossless',
+        path: 'Music/Lossless',
+        label: 'Lossless',
+      }),
+      scanLocalAudio: async (opts) => {
+        scanCalls.push({ safTreeUris: opts?.safTreeUris });
+        return {
+          granted: true,
+          total: 1,
+          folders: [{ name: 'Lossless', path: 'Music/Lossless', count: 1 }],
+          tracks: [
+            {
+              id: 'saf_1',
+              mediaStoreId: 0,
+              contentUri: 'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FLossless/document/song.flac',
+              title: '富士山下',
+              artist: '陈奕迅',
+              album: 'What is Going On...?',
+              duration: 259,
+              sizeBytes: 32000000,
+              fileName: '富士山下.flac',
+              folder: 'Music/Lossless',
+              mimeType: 'audio/flac',
+              format: 'FLAC',
+              dateAdded: 1700000000,
+            },
+          ],
+        };
+      },
     });
 
     await pluginRuntime.loadPlugin({
@@ -152,10 +185,31 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
       grantedPermissions: manifest.permissions,
     });
 
+    await pluginRuntime.dispatchPluginAction('melune-local-music', 'scanNow');
     const panel = await pluginRuntime.renderPluginPanel('melune-local-music');
+    expect(panel?.displayMode).toBe('page');
     const seg = panel?.sections[0]?.blocks.find((b) => b.type === 'segmented');
     expect(seg?.type === 'segmented' ? seg.options.map((o) => o.id) : []).toEqual(['library', 'settings']);
     expect(seg?.type === 'segmented' ? seg.options.map((o) => o.label) : []).toEqual(['本地音乐', '目录与设置']);
+    const libBlocks = (panel?.sections || []).flatMap((s) => s.blocks);
+    expect(libBlocks.some((b) => b.type === 'compact-header')).toBe(true);
+    const listBlk = libBlocks.find((b) => b.type === 'track-list');
+    expect(listBlk?.type === 'track-list' ? listBlk.items[0]?.secondaryAction : 'unexpected').toBeUndefined();
+
+    // Switch to settings tab & pick SAF folder via Android file manager
+    await pluginRuntime.dispatchPluginAction('melune-local-music', 'switchMainTab', { value: 'settings' });
+    await pluginRuntime.dispatchPluginAction('melune-local-music', 'pickSafFolder', {});
+    expect(scanCalls.at(-1)?.safTreeUris).toEqual([
+      'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FLossless',
+    ]);
+    const settingsPanel = await pluginRuntime.renderPluginPanel('melune-local-music');
+    const settingsBlocks = (settingsPanel?.sections || []).flatMap((s) => s.blocks);
+    expect(settingsBlocks.some((b) => b.type === 'badge-list')).toBe(true);
+    const collapsibles = settingsBlocks.filter((b) => b.type === 'collapsible');
+    expect(collapsibles.map((c) => (c.type === 'collapsible' ? c.id : ''))).toEqual([
+      'discoveredFolders',
+      'advancedScanRules',
+    ]);
     expect(code).not.toContain('待识曲');
   });
 
@@ -168,8 +222,14 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     expect(npVue).toContain('onQueueRowTouchStart');
   });
 
-  it('extracts structured release notes for v2.7.0-beta.2 and v2.7.0-beta.1 from CHANGELOG.md', () => {
+  it('extracts structured release notes for v2.7.0-beta.3, v2.7.0-beta.2 and v2.7.0-beta.1 from CHANGELOG.md', () => {
     const md = fs.readFileSync(path.resolve(process.cwd(), 'CHANGELOG.md'), 'utf8');
+    const extractedBeta3 = extractChangelogSection(md, 'v2.7.0-beta.3');
+    expect(extractedBeta3).toContain('### 新特性');
+    expect(extractedBeta3).toContain('封面视界');
+    expect(extractedBeta3).toContain('v3.0.0');
+    expect(extractedBeta3).not.toContain('v2.7.0-beta.2');
+
     const extractedBeta2 = extractChangelogSection(md, 'v2.7.0-beta.2');
     expect(extractedBeta2).toContain('### 新特性');
     expect(extractedBeta2).toContain('### 移除项');
@@ -179,5 +239,101 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     expect(extractedBeta1).toContain('### 新特性');
     expect(extractedBeta1).toContain('### 问题修复');
     expect(extractedBeta1).not.toContain('v2.6.4');
+  });
+});
+
+describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
+  const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+  it('renders CoverFlowStage as a flat 17-slot GPU card deck with zero flicker primitives', () => {
+    const cf = read('src/components/CoverFlowStage.vue');
+    expect(cf).toContain('data-coverflow-deck');
+    expect(cf).toContain('perspective(920px)');
+    expect(cf).not.toContain('preserve-3d');
+    expect(cf).not.toContain('translateZ');
+    expect(cf).not.toContain('shadowBlur');
+    expect(cf).not.toContain("getContext('2d')");
+    expect(cf).toContain('cf-eq-bar');
+    expect(cf).toContain('cf-eq-pulse');
+  });
+
+  it('bounds Folia sprite pools (80 PortraitWall / 64 Mosaic), caps DPR <= 2, and removes shadowBlur', () => {
+    const portrait = read('src/components/FoliaPortraitWallStage.vue');
+    expect(portrait).toContain('MAX_SPRITE_CACHE = 80');
+    expect(portrait).toContain('Math.min(2, Math.max(1, window.devicePixelRatio || 1))');
+    expect(portrait).toContain('clearSpritePool');
+
+    const mosaic = read('src/components/FoliaCanvasMosaicStage.vue');
+    expect(mosaic).toContain('MAX_MOSAIC_SPRITES = 64');
+    expect(mosaic).toContain('Math.min(2, Math.max(1, window.devicePixelRatio || 1))');
+    expect(mosaic).toContain('clearMosaicSpritePool');
+    expect(mosaic).not.toContain('shadowBlur');
+  });
+
+  it('decouples landscape & portrait cover wall cleanly from core and keeps /plugin/:id + App.vue async splits', () => {
+    const np = read('src/components/NowPlayingSheet.vue');
+    expect(np).toContain("defineAsyncComponent(() => import('./LandscapeStudioStage.vue'))");
+    expect(np).toContain('plugins.hasLandscapeCapability');
+    expect(np).toContain('plugins.hasPortraitCoverWall');
+
+    const ls = read('src/components/LandscapeStudioStage.vue');
+    expect(ls).toContain("defineAsyncComponent(() => import('./CoverFlowStage.vue'))");
+    expect(ls).toContain("defineAsyncComponent(() => import('./FoliaCanvasMosaicStage.vue'))");
+    expect(ls).toContain('plugins.effectiveLandscapeStages');
+
+    const account = read('src/components/AccountVipSheet.vue');
+    expect(account).toContain('v-if="landscapeDefaultModeOptions.length > 0"');
+    expect(account).toContain('data-landscape-plugin-hint');
+
+    const router = read('src/router/index.ts');
+    expect(router).toContain("path: '/plugin/:id'");
+    expect(read('src/views/PluginPageView.vue')).toContain('PluginPanelRenderer');
+
+    const app = read('src/App.vue');
+    const asyncCount = (app.match(/defineAsyncComponent\(/g) || []).length;
+    expect(asyncCount).toBe(14);
+    expect(app).toContain('mountedOverlays');
+  });
+
+  it('synthesizes legacy studio/coverflow fallback only for melune-folia < 3.0.0 and supports v3.0.0 3-stage registration', async () => {
+    setActivePinia(createPinia());
+    const store = usePluginsStore();
+    expect(store.hasLandscapeCapability).toBe(false);
+    expect(store.hasPortraitCoverWall).toBe(false);
+
+    const foliaDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-folia');
+    if (!fs.existsSync(foliaDir)) return;
+    const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
+    const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
+    const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
+    expect(manifest.version).toBe('3.0.0');
+
+    pluginRuntime.setHostBridge({
+      getAppVersion: () => '2.7.0-beta.3',
+      getActiveAccount: () => null,
+      listAccounts: () => [],
+      getAuthForUser: () => null,
+      refreshAccount: async () => {},
+      showToast: () => {},
+    });
+
+    await pluginRuntime.loadPlugin({
+      manifest,
+      code,
+      sourceUrl: 'https://example.com/melune-folia.js',
+      enabled: true,
+      installedAt: Date.now(),
+      updatedAt: Date.now(),
+      grantedPermissions: manifest.permissions,
+    });
+
+    expect(pluginRuntime.getRegisteredLandscapeStages().map((s) => s.id)).toEqual([
+      'studio',
+      'mosaic',
+      'coverflow',
+    ]);
+    await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleStageModule', { key: 'enableCoverFlow' });
+    expect(pluginRuntime.getRegisteredLandscapeStages().map((s) => s.id)).toEqual(['studio', 'mosaic']);
+    await pluginRuntime.unloadPlugin('melune-folia');
   });
 });

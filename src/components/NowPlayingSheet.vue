@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Capacitor } from '@capacitor/core';
 import { Icon } from '@iconify/vue';
@@ -59,7 +59,7 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
-import LandscapeStudioStage from './LandscapeStudioStage.vue';
+const LandscapeStudioStage = defineAsyncComponent(() => import('./LandscapeStudioStage.vue'));
 
 const router = useRouter();
 const player = usePlayerStore();
@@ -258,8 +258,21 @@ watch(
 );
 
 function enterLandscapeMode() {
+  if (!plugins.hasLandscapeCapability) {
+    ui.showToast('请先在「我的 → 插件中心」启用「封面视界」体验横屏舞台');
+    return;
+  }
   ui.setNowPlayingLandscape(true);
 }
+
+watch(
+  () => plugins.hasLandscapeCapability,
+  (enabled) => {
+    if (!enabled && ui.nowPlayingLandscape) {
+      ui.setNowPlayingLandscape(false);
+    }
+  },
+);
 
 function handleViewportResize() {
   if (!renderedLandscape.value && ui.nowPlayingOpen) {
@@ -1444,7 +1457,7 @@ function openAudioEffectSheet() {
       >
         <!-- ==================== LANDSCAPE STUDIO + EXTENSIBLE PLUGIN STAGES ==================== -->
         <LandscapeStudioStage
-          v-if="renderedLandscape"
+          v-if="renderedLandscape && plugins.hasLandscapeCapability"
           :active="ui.nowPlayingOpen && renderedLandscape && orientationPhase === 'idle'"
           :displayed-cover-url="displayedCoverUrl"
           :climax-range="climaxRange"
@@ -1462,7 +1475,7 @@ function openAudioEffectSheet() {
           @touchend.passive="onHandleTouchEnd"
         >
           <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeStagePreset('mosaic')"
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasPortraitCoverWall"
             type="button"
             class="np-portrait-wall-trigger np-glass-chip am-tap"
             aria-label="竖版封面视界"
@@ -1473,7 +1486,7 @@ function openAudioEffectSheet() {
           </button>
           <div class="np-handle" />
           <button
-            v-if="ui.nowPlayingMode === 'cover'"
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability"
             type="button"
             class="np-landscape-trigger np-glass-chip am-tap"
             :aria-label="t('np.enterLandscape')"
@@ -1592,6 +1605,7 @@ function openAudioEffectSheet() {
                 <Icon :icon="iconLanguage" class="w-5 h-5" />
               </button>
               <button
+                v-if="plugins.hasLandscapeCapability"
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
                 :aria-label="t('np.enterLandscape')"

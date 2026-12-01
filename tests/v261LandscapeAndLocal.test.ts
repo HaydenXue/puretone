@@ -119,7 +119,7 @@ describe('v2.6.1 2D Folia Mosaic Overhaul, Direct-DOM CoverFlow & GPU Pause', ()
 
     const cfVue = read('src/components/CoverFlowStage.vue');
     expect(cfVue).toContain('touch-action: none');
-    expect(cfVue).toContain('data-coverflow-canvas');
+    expect(cfVue).toContain('data-coverflow-deck');
     expect(cfVue).toContain('computeCoverFlowCanvasCard');
     expect(cfVue).not.toContain('will-change');
     expect(cfVue).not.toContain(':global(.dark)');

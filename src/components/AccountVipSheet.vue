@@ -156,17 +156,22 @@ const effectiveLyricRenderMode = computed<LyricRenderMode>({
 });
 
 const landscapeDefaultModeOptions = computed<Array<{ id: LandscapeStageMode; label: string }>>(() => {
-  const list: Array<{ id: LandscapeStageMode; label: string }> = [
-    { id: 'studio', label: t('np.landscapeStudio') },
-  ];
-  for (const stage of plugins.registeredLandscapeStages) {
-    if (stage.id === 'mosaic' || stage.engine === 'folia-canvas-mosaic') {
+  const list: Array<{ id: LandscapeStageMode; label: string }> = [];
+  for (const stage of plugins.effectiveLandscapeStages) {
+    if (stage.id === 'studio' || stage.engine === 'landscape-studio') {
+      if (!list.some((o) => o.id === 'studio')) {
+        list.push({ id: 'studio', label: stage.shortLabel || stage.label || t('np.landscapeStudio') });
+      }
+    } else if (stage.id === 'mosaic' || stage.engine === 'folia-canvas-mosaic') {
       if (!list.some((o) => o.id === 'mosaic')) {
         list.push({ id: 'mosaic', label: stage.shortLabel || stage.label || t('np.landscapeMosaic') });
       }
+    } else if (stage.id === 'coverflow' || stage.engine === 'coverflow-3d') {
+      if (!list.some((o) => o.id === 'coverflow')) {
+        list.push({ id: 'coverflow', label: stage.shortLabel || stage.label || t('np.landscapeCoverFlow') });
+      }
     }
   }
-  list.push({ id: 'coverflow', label: t('np.landscapeCoverFlow') });
   return list;
 });
 
@@ -176,7 +181,7 @@ const effectiveLandscapeDefaultMode = computed<LandscapeStageMode>({
     if (allowed.some((item) => item.id === settings.landscapeDefaultMode)) {
       return settings.landscapeDefaultMode;
     }
-    return 'studio';
+    return allowed[0]?.id || 'studio';
   },
   set: (val) => {
     settings.landscapeDefaultMode = val;
@@ -863,14 +868,35 @@ async function openAuthorProfile() {
                     <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
                   </div>
 
-                  <!-- Default Landscape Stage Mode (dynamically shows Folia Matrix when melune-folia is enabled) -->
-                  <div class="px-4 py-3 space-y-2" data-landscape-default-mode-setting>
+                  <!-- Default Landscape Stage Mode (only shown when a landscape stage plugin such as melune-folia is active) -->
+                  <div
+                    v-if="landscapeDefaultModeOptions.length > 0"
+                    class="px-4 py-3 space-y-2"
+                    data-landscape-default-mode-setting
+                  >
                     <div class="flex items-center gap-1.5 text-[14.5px] font-medium text-[var(--text-primary)]">
                       <Icon :icon="iconDeviceMobile" class="w-4 h-4 am-accent-text shrink-0" />
                       <span class="truncate">{{ t('settings.landscapeDefaultMode') }}</span>
                     </div>
                     <SegmentedControl v-model="effectiveLandscapeDefaultMode" :options="landscapeDefaultModeOptions" />
                   </div>
+                  <button
+                    v-else
+                    type="button"
+                    class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left am-tap"
+                    data-landscape-plugin-hint
+                    @click="switchTab('plugins')"
+                  >
+                    <div class="min-w-0">
+                      <div class="text-[14.5px] font-medium text-[var(--text-primary)] leading-snug">
+                        {{ t('settings.landscapeDefaultMode') }}
+                      </div>
+                      <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                        已解耦为纯竖屏模式 · 前往「插件中心」启用「封面视界」即可解锁横屏舞台
+                      </div>
+                    </div>
+                    <span class="text-[12px] font-semibold am-accent-text shrink-0">去启用</span>
+                  </button>
 
                   <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
                     <div class="min-w-0">

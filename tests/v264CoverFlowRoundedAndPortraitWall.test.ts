@@ -70,9 +70,11 @@ describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
     expect(farOuter.alpha).toBeLessThan(0.5);
 
     const cfVue = read('src/components/CoverFlowStage.vue');
-    expect(cfVue).toContain('traceProjectedRoundedQuad');
-    expect(cfVue).toContain('drawCoverFlowCard');
+    expect(cfVue).toContain('data-coverflow-deck');
+    expect(cfVue).toContain('perspective(920px)');
+    expect(cfVue).toContain('rotateY(');
     expect(cfVue).toContain('is-idle-hidden');
+    expect(cfVue).not.toContain('preserve-3d');
     expect(cfVue).not.toContain('getReflectionCanvas');
     expect(cfVue).not.toContain('drawPerspectiveTiltedCard');
     expect(cfVue).not.toContain('will-change');

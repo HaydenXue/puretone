@@ -179,7 +179,7 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
     const appVue = read('src/App.vue');
     expect(appVue).toContain('<AppShell v-if="complianceReady" />');
     expect(appVue).toContain('deferNetworkRefresh: true');
-    expect(appVue).toContain('<AudioEffectSheet />');
+    expect(appVue).toContain('<AudioEffectSheet v-if="mountedOverlays.audioEffect" />');
 
     const disclaimerVue = read('src/components/ComplianceDisclaimerModal.vue');
     expect(disclaimerVue).toContain('declineAndExit');
@@ -264,7 +264,7 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
 
     const cfVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CoverFlowStage.vue'), 'utf8');
     expect(cfVue).toContain('computeCoverFlowCanvasCard');
-    expect(cfVue).toContain('data-coverflow-canvas');
+    expect(cfVue).toContain('data-coverflow-deck');
     expect(cfVue).not.toContain('will-change');
     expect(cfVue).not.toContain(':global(.dark)');
     expect(cfVue).not.toMatch(/\btranslate\s*:/);

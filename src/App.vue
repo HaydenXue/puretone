@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { echoSystem } from '@/native/echoSystem';
 import { initKugouEngine } from '@/services/kugou/kugouEngine';
@@ -14,25 +14,43 @@ import { useUiStore } from '@/stores/ui';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
 import NowPlayingSheet from '@/components/NowPlayingSheet.vue';
-import FoliaPortraitWallStage from '@/components/FoliaPortraitWallStage.vue';
-import AudioEffectSheet from '@/components/AudioEffectSheet.vue';
-import AccountVipSheet from '@/components/AccountVipSheet.vue';
-import LoginModal from '@/components/LoginModal.vue';
-import SongActionSheet from '@/components/SongActionSheet.vue';
-import AddToPlaylistSheet from '@/components/AddToPlaylistSheet.vue';
-import SongCommentsSheet from '@/components/SongCommentsSheet.vue';
-import ArtistPickerSheet from '@/components/ArtistPickerSheet.vue';
-import UnblockSourceSheet from '@/components/UnblockSourceSheet.vue';
-import PluginDetailSheet from '@/components/PluginDetailSheet.vue';
-import PluginInstallModal from '@/components/PluginInstallModal.vue';
-import VerificationModal from '@/components/VerificationModal.vue';
-import UpdateModal from '@/components/UpdateModal.vue';
-import LyricPosterModal from '@/components/LyricPosterModal.vue';
 import ComplianceDisclaimerModal, {
   COMPLIANCE_ACCEPTED_KEY,
   shouldShowComplianceDisclaimer,
   type ComplianceAcceptanceRecord,
 } from '@/components/ComplianceDisclaimerModal.vue';
+
+const FoliaPortraitWallStage = defineAsyncComponent(() => import('@/components/FoliaPortraitWallStage.vue'));
+const AudioEffectSheet = defineAsyncComponent(() => import('@/components/AudioEffectSheet.vue'));
+const AccountVipSheet = defineAsyncComponent(() => import('@/components/AccountVipSheet.vue'));
+const LoginModal = defineAsyncComponent(() => import('@/components/LoginModal.vue'));
+const SongActionSheet = defineAsyncComponent(() => import('@/components/SongActionSheet.vue'));
+const AddToPlaylistSheet = defineAsyncComponent(() => import('@/components/AddToPlaylistSheet.vue'));
+const SongCommentsSheet = defineAsyncComponent(() => import('@/components/SongCommentsSheet.vue'));
+const ArtistPickerSheet = defineAsyncComponent(() => import('@/components/ArtistPickerSheet.vue'));
+const UnblockSourceSheet = defineAsyncComponent(() => import('@/components/UnblockSourceSheet.vue'));
+const PluginDetailSheet = defineAsyncComponent(() => import('@/components/PluginDetailSheet.vue'));
+const PluginInstallModal = defineAsyncComponent(() => import('@/components/PluginInstallModal.vue'));
+const LyricPosterModal = defineAsyncComponent(() => import('@/components/LyricPosterModal.vue'));
+const VerificationModal = defineAsyncComponent(() => import('@/components/VerificationModal.vue'));
+const UpdateModal = defineAsyncComponent(() => import('@/components/UpdateModal.vue'));
+
+const mountedOverlays = reactive({
+  portraitWall: false,
+  audioEffect: false,
+  accountVip: false,
+  login: false,
+  songAction: false,
+  addToPlaylist: false,
+  songComments: false,
+  artistPicker: false,
+  unblockSource: false,
+  pluginDetail: false,
+  pluginInstall: false,
+  lyricPoster: false,
+  verification: false,
+  update: false,
+});
 
 const router = useRouter();
 const settings = useSettingsStore();
@@ -129,6 +147,42 @@ watch(
   },
 );
 
+watch(
+  () => ({
+    portraitWall: ui.portraitCoverWallOpen,
+    audioEffect: ui.audioEffectSheetOpen,
+    accountVip: ui.accountSheetOpen,
+    login: ui.loginModalOpen,
+    songAction: Boolean(ui.actionSheetSong),
+    addToPlaylist: Boolean(ui.addToPlaylistSongs && ui.addToPlaylistSongs.length),
+    songComments: Boolean(ui.commentsSheetSong),
+    artistPicker: Boolean(ui.artistPickerCandidates && ui.artistPickerCandidates.length),
+    unblockSource: Boolean(ui.unblockModalSong),
+    pluginDetail: Boolean(plugins.detailPlugin),
+    pluginInstall: Boolean(plugins.pendingReview),
+    lyricPoster: Boolean(ui.lyricPosterSong),
+    verification: Boolean(accounts.pendingChallenge),
+    update: Boolean(ui.updateReleaseInfo),
+  }),
+  (next) => {
+    if (next.portraitWall) mountedOverlays.portraitWall = true;
+    if (next.audioEffect) mountedOverlays.audioEffect = true;
+    if (next.accountVip) mountedOverlays.accountVip = true;
+    if (next.login) mountedOverlays.login = true;
+    if (next.songAction) mountedOverlays.songAction = true;
+    if (next.addToPlaylist) mountedOverlays.addToPlaylist = true;
+    if (next.songComments) mountedOverlays.songComments = true;
+    if (next.artistPicker) mountedOverlays.artistPicker = true;
+    if (next.unblockSource) mountedOverlays.unblockSource = true;
+    if (next.pluginDetail) mountedOverlays.pluginDetail = true;
+    if (next.pluginInstall) mountedOverlays.pluginInstall = true;
+    if (next.lyricPoster) mountedOverlays.lyricPoster = true;
+    if (next.verification) mountedOverlays.verification = true;
+    if (next.update) mountedOverlays.update = true;
+  },
+  { immediate: true },
+);
+
 onUnmounted(() => {
   if (autoUpdatePromptTimer) {
     clearTimeout(autoUpdatePromptTimer);
@@ -214,20 +268,20 @@ onMounted(async () => {
 <template>
   <AppShell v-if="complianceReady" />
   <NowPlayingSheet />
-  <FoliaPortraitWallStage />
-  <AudioEffectSheet />
-  <AccountVipSheet />
-  <LoginModal />
-  <SongActionSheet />
-  <AddToPlaylistSheet />
-  <SongCommentsSheet />
-  <ArtistPickerSheet />
-  <UnblockSourceSheet />
-  <PluginDetailSheet />
-  <PluginInstallModal />
-  <LyricPosterModal />
-  <VerificationModal />
-  <UpdateModal />
+  <FoliaPortraitWallStage v-if="mountedOverlays.portraitWall" />
+  <AudioEffectSheet v-if="mountedOverlays.audioEffect" />
+  <AccountVipSheet v-if="mountedOverlays.accountVip" />
+  <LoginModal v-if="mountedOverlays.login" />
+  <SongActionSheet v-if="mountedOverlays.songAction" />
+  <AddToPlaylistSheet v-if="mountedOverlays.addToPlaylist" />
+  <SongCommentsSheet v-if="mountedOverlays.songComments" />
+  <ArtistPickerSheet v-if="mountedOverlays.artistPicker" />
+  <UnblockSourceSheet v-if="mountedOverlays.unblockSource" />
+  <PluginDetailSheet v-if="mountedOverlays.pluginDetail" />
+  <PluginInstallModal v-if="mountedOverlays.pluginInstall" />
+  <LyricPosterModal v-if="mountedOverlays.lyricPoster" />
+  <VerificationModal v-if="mountedOverlays.verification" />
+  <UpdateModal v-if="mountedOverlays.update" />
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
 

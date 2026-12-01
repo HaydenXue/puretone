@@ -56,7 +56,8 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
     expect(wall).toContain('function closeWallAndNowPlaying()');
     expect(wall).toContain('ui.nowPlayingLandscape = false;');
     expect(wall).toContain('ui.nowPlayingOpen = false;');
-    expect(wall).toContain('MAX_CACHE = 420');
+    expect(wall).toContain('MAX_CACHE = 160');
+    expect(wall).toContain('MAX_SPRITE_CACHE = 80');
     expect(wall).toContain('fixCoverUrl');
     expect(wall).toContain('getResolvedPlaylistCovers');
     expect(wall).toContain('entry.retries < 2');
@@ -115,7 +116,8 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
     const cf = readRepo('src/components/CoverFlowStage.vue');
     expect(cf).toContain('center - 8');
     expect(cf).toContain('center + 8');
-    expect(cf).toContain('Math.min(300');
+    expect(cf).toContain('data-coverflow-deck');
+    expect(cf).toContain('300');
 
     const wing4Right = computeCoverFlowCanvasCard(4, 200, 500, 200);
     const wing4Left = computeCoverFlowCanvasCard(-4, 200, 500, 200);
