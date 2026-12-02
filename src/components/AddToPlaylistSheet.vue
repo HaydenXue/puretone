@@ -34,7 +34,7 @@ const isOpen = computed(() => songs.value.length > 0);
 const primarySong = computed(() => songs.value[0] || null);
 
 const dragSheet = useDraggableSheet({
-  detents: [0.68, 0.90],
+  detents: [0.78, 0.90],
   initialDetentIndex: 0,
   scrollElRef: scrollRef,
   onDismiss: close,
@@ -111,7 +111,7 @@ async function handleCreateAndAdd() {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="isOpen"
       class="fixed inset-0 z-[96] flex flex-col justify-end lg-scrim"

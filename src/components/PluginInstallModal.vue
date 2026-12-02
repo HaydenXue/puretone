@@ -28,7 +28,7 @@ watch(
 </script>
 
 <template>
-  <Transition name="lg-dialog">
+  <Transition name="lg-dialog" appear>
     <div
       v-if="review"
       class="fixed inset-0 z-[102] flex items-center justify-center p-4 lg-scrim"

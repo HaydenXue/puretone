@@ -230,7 +230,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="open"
       class="fixed top-0 right-0 bottom-0 left-0 z-[98] flex flex-col justify-end lg-scrim"

@@ -70,6 +70,11 @@ async function declineAndExit() {
   await echoSystem.exitApp();
 }
 
+function closeReview() {
+  echoSystem.haptic('light');
+  ui.complianceModalOpen = false;
+}
+
 async function openRepo() {
   echoSystem.haptic('light');
   await echoSystem.openExternalUrl(APP_REPO_URL);
@@ -77,13 +82,15 @@ async function openRepo() {
 </script>
 
 <template>
-  <Transition name="lg-dialog">
+  <Transition name="lg-dialog" appear>
     <div
       v-if="ui.complianceModalOpen"
       class="fixed inset-0 z-[105] flex items-center justify-center p-4 lg-scrim"
+      @click="ui.complianceAccepted ? closeReview() : undefined"
     >
       <div
         class="lg-sheet-panel lg-dialog-card w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3.5"
+        data-compliance-modal
         @click.stop
       >
         <div class="flex items-center gap-3">
@@ -98,14 +105,31 @@ async function openRepo() {
           </div>
         </div>
 
-        <div class="rounded-[18px] bg-[var(--bg-card)] p-3.5 text-[12px] leading-relaxed text-[var(--text-secondary)] space-y-2.5 max-h-[50vh] am-scroll">
+        <div class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3.5 text-[12px] leading-relaxed text-[var(--text-secondary)] space-y-2.5 max-h-[50vh] am-scroll">
           <div v-for="(c, idx) in clauses" :key="idx" class="space-y-0.5">
             <div class="font-bold text-[var(--text-primary)]">{{ c.title }}</div>
             <p class="m-0">{{ c.body }}</p>
           </div>
         </div>
 
-        <div class="space-y-2">
+        <div v-if="ui.complianceAccepted" class="space-y-2" data-compliance-review-actions>
+          <button
+            type="button"
+            class="w-full h-11 rounded-[14px] am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap shadow-sm"
+            @click="closeReview"
+          >
+            {{ t('common.done') }}
+          </button>
+          <button
+            type="button"
+            class="w-full h-9 rounded-[12px] bg-[var(--bg-subtle)] border-0 text-[12px] font-semibold am-accent-text am-tap truncate"
+            @click="openRepo"
+          >
+            {{ t('compliance.viewRepo') }}
+          </button>
+        </div>
+
+        <div v-else class="space-y-2">
           <button
             type="button"
             class="w-full h-11 rounded-[14px] am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap shadow-sm"

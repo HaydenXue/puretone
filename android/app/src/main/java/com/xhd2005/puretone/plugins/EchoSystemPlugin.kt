@@ -19,6 +19,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
@@ -375,6 +376,11 @@ class EchoSystemPlugin : Plugin() {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.isAppearanceLightStatusBars = darkIcons
             controller.isAppearanceLightNavigationBars = darkIcons
+            // Sync Android Window & WebView hardware backing surface with current Light/Dark/NowPlaying mode
+            // so transient Chromium Skia tile reallocations in Light Mode never flash dark navy (#0B1336).
+            val surfaceColor = if (darkIcons) Color.WHITE else Color.parseColor("#0D0D10")
+            window.setBackgroundDrawable(ColorDrawable(surfaceColor))
+            bridge?.webView?.setBackgroundColor(surfaceColor)
         }
         call.resolve()
     }

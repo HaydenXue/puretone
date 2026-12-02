@@ -27,6 +27,13 @@ const searchOpen = ref(false);
 const searchQuery = ref('');
 const searchInputRef = ref<HTMLInputElement | null>(null);
 
+const heroCovers = computed(() =>
+  player.recentPlays
+    .map((s) => s.coverUrl)
+    .filter((u): u is string => Boolean(u))
+    .slice(0, 3),
+);
+
 const filteredSongs = computed<Song[]>(() => {
   const kw = searchQuery.value.trim().toLowerCase();
   if (!kw) return player.recentPlays;
@@ -135,35 +142,69 @@ function handleClearAll() {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-5 pt-[calc(var(--safe-top)+52px)] pb-4">
-        <h1
-          class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]"
-          :style="{ opacity: largeTitleOpacity }"
-        >
-          {{ t('recent.title') }}
-        </h1>
-        <p class="text-[13px] text-[var(--text-secondary)] mt-2 tabular-nums">
-          {{ t('common.totalSongs', { count: player.recentPlays.length }) }}
-        </p>
+      <div class="px-4 pt-[calc(var(--safe-top)+52px)] pb-4">
+        <section class="rp-hero-stage" data-recent-hero :style="{ opacity: Math.max(0.25, largeTitleOpacity) }">
+          <img
+            v-if="heroCovers[0]"
+            :src="heroCovers[0]"
+            class="rp-hero-blur"
+            alt=""
+            aria-hidden="true"
+          />
+          <div class="rp-hero-scrim" aria-hidden="true" />
 
-        <div v-if="filteredSongs.length" class="grid grid-cols-2 gap-3 mt-4 max-w-sm">
-          <button
-            type="button"
-            class="h-11 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
-            @click="player.playQueue(filteredSongs, 0)"
-          >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
-            <span>{{ t('common.playAll') }}</span>
-          </button>
-          <button
-            type="button"
-            class="h-11 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
-            @click="shufflePlay"
-          >
-            <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
-            <span>{{ t('common.shuffle') }}</span>
-          </button>
-        </div>
+          <div class="relative z-[1] space-y-5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0 flex-1 space-y-2">
+                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full bg-white/14 text-white/90 text-[11px] font-semibold tracking-wide">
+                  <Icon :icon="iconClock" class="w-3.5 h-3.5" />
+                  <span>RECENTLY PLAYED</span>
+                </div>
+                <h1 class="text-[26px] font-extrabold tracking-[-0.025em] leading-tight text-white m-0">
+                  {{ t('recent.title') }}
+                </h1>
+                <p class="text-[12.5px] text-white/75 m-0 tabular-nums">
+                  {{ t('common.totalSongs', { count: player.recentPlays.length }) }}
+                </p>
+              </div>
+
+              <!-- Staggered 3-Cover Recent History Deck -->
+              <div class="rp-cover-stack shrink-0">
+                <div v-if="heroCovers[2]" class="rp-stack-item is-back-2">
+                  <img :src="heroCovers[2]" class="w-full h-full object-cover" alt="" />
+                </div>
+                <div v-if="heroCovers[1]" class="rp-stack-item is-back-1">
+                  <img :src="heroCovers[1]" class="w-full h-full object-cover" alt="" />
+                </div>
+                <div class="rp-stack-item is-front">
+                  <img v-if="heroCovers[0]" :src="heroCovers[0]" class="w-full h-full object-cover" alt="" />
+                  <div v-else class="w-full h-full flex items-center justify-center bg-white/14 text-white/80">
+                    <Icon :icon="iconClock" class="w-7 h-7" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="filteredSongs.length" class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="h-11 rounded-[14px] bg-white text-[#101420] text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
+                @click="player.playQueue(filteredSongs, 0)"
+              >
+                <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
+                <span>{{ t('common.playAll') }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-11 rounded-[14px] bg-white/16 text-white text-[14.5px] font-semibold border border-white/18 flex items-center justify-center gap-1.5 am-tap"
+                @click="shufflePlay"
+              >
+                <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
+                <span>{{ t('common.shuffle') }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
 
       <div v-if="!player.recentPlays.length" class="py-20 text-center px-6">
@@ -189,3 +230,74 @@ function handleClearAll() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.rp-hero-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 26px;
+  padding: 20px 18px 18px;
+  background: linear-gradient(145deg, #212c56 0%, #151a30 58%, #10131e 100%);
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+}
+
+.rp-hero-blur {
+  position: absolute;
+  top: -22%;
+  left: -18%;
+  width: 136%;
+  height: 144%;
+  object-fit: cover;
+  opacity: 0.4;
+  filter: blur(34px) saturate(1.45);
+  pointer-events: none;
+}
+
+.rp-hero-scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(165deg, rgba(16, 22, 42, 0.36) 0%, rgba(12, 14, 24, 0.74) 100%);
+  pointer-events: none;
+}
+
+.rp-cover-stack {
+  position: relative;
+  width: 92px;
+  height: 82px;
+}
+
+.rp-stack-item {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+.rp-stack-item.is-front {
+  right: 0;
+  top: 5px;
+  z-index: 3;
+}
+
+.rp-stack-item.is-back-1 {
+  right: 12px;
+  top: 2px;
+  transform: scale(0.92) rotate(-6deg);
+  opacity: 0.82;
+  z-index: 2;
+}
+
+.rp-stack-item.is-back-2 {
+  right: 22px;
+  top: 0;
+  transform: scale(0.84) rotate(-12deg);
+  opacity: 0.56;
+  z-index: 1;
+}
+</style>

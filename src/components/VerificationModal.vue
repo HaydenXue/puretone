@@ -7,7 +7,7 @@ const accounts = useAccountsStore();
 </script>
 
 <template>
-  <Transition name="lg-dialog">
+  <Transition name="lg-dialog" appear>
     <div
       v-if="accounts.pendingChallenge"
       class="fixed inset-0 z-[95] flex items-center justify-center px-6 lg-scrim"

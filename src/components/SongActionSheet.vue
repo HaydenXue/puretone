@@ -19,10 +19,13 @@ import iconMessageCircle from '@iconify/icons-tabler/message-circle';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconDownload from '@iconify/icons-tabler/download';
+import iconClock from '@iconify/icons-tabler/clock';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
@@ -33,6 +36,7 @@ const router = useRouter();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
 const plugins = usePluginsStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -42,6 +46,39 @@ const canRemoveFromPlaylist = computed(() =>
   Boolean(playlistCtx.value?.isOwner && playlistCtx.value.listId && song.value?.fileId),
 );
 const isFav = computed(() => Boolean(song.value?.hash && player.favoriteHashes.has(song.value.hash.toLowerCase())));
+const isCurrentPlayingSong = computed(() => {
+  const s = song.value;
+  const cur = player.currentSong;
+  if (!s || !cur) return false;
+  if (s.id && cur.id && s.id === cur.id) return true;
+  return Boolean(s.hash && cur.hash && s.hash.toLowerCase() === cur.hash.toLowerCase());
+});
+const songOffsetKey = computed(() => {
+  const s = song.value;
+  return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
+});
+const currentLyricOffsetMs = computed(() => settings.getLyricOffset(songOffsetKey.value));
+const lyricOffsetBadge = computed(() => {
+  const ms = currentLyricOffsetMs.value;
+  if (ms === 0) return '0.0s';
+  const sec = (ms / 1000).toFixed(1);
+  return ms > 0 ? `提前 +${sec}s` : `延后 ${sec}s`;
+});
+
+function nudgeLyricOffset(deltaMs: number) {
+  const key = songOffsetKey.value;
+  if (!key) return;
+  echoSystem.haptic('selection');
+  settings.adjustLyricOffset(key, deltaMs);
+}
+
+function resetLyricOffset() {
+  const key = songOffsetKey.value;
+  if (!key) return;
+  echoSystem.haptic('light');
+  settings.resetLyricOffset(key);
+  ui.showToast(t('np.lyricOffsetReset'));
+}
 
 const dragSheet = useDraggableSheet({
   onDismiss: () => {
@@ -172,12 +209,13 @@ async function copyTitle() {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div v-if="song" class="fixed inset-0 z-[80] flex flex-col justify-end lg-scrim" @click="close">
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel rounded-t-[28px] px-4 pt-2 pb-[calc(var(--safe-bottom)+18px)] space-y-3 max-h-[88vh] flex flex-col overflow-hidden"
+          class="lg-sheet-panel rounded-t-[28px] px-4 pt-2 pb-[calc(var(--safe-bottom)+18px)] space-y-3 max-h-[78vh] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
+          data-song-action-sheet
         >
           <!-- Drag Handle -->
           <div
@@ -193,7 +231,7 @@ async function copyTitle() {
           <div class="flex-1 am-scroll space-y-3 pb-1">
             <!-- Refined Track Hero Header -->
             <div class="flex items-center gap-3 px-1 pb-2.5 am-hairline-b">
-              <div class="w-14 h-14 rounded-[13px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 shadow-md flex items-center justify-center">
+              <div class="w-14 h-14 rounded-[13px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 shadow-sm flex items-center justify-center">
                 <img v-if="song.coverUrl" :src="song.coverUrl" class="w-full h-full object-cover" alt="" />
                 <Icon v-else :icon="iconMusic" class="w-6 h-6 text-[var(--text-tertiary)]" />
               </div>
@@ -269,12 +307,14 @@ async function copyTitle() {
             </div>
 
             <!-- Playback Speed + Sleep Timer Dual Controls Card -->
-            <div class="rounded-[20px] bg-[var(--bg-card)] px-4 py-3.5 shadow-xs space-y-3.5">
+            <div class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3.5 shadow-xs space-y-3.5">
               <!-- Speed Row (Clean 0.75x / 1.0x / 1.25x / 1.5x — ZERO overflow!) -->
               <div>
                 <div class="flex items-center justify-between mb-2">
-                  <div class="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                    <Icon :icon="iconGauge" class="w-4 h-4 am-accent-text" />
+                  <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                    <span class="sas-row-icon bg-[#007aff]/12 text-[#007aff]">
+                      <Icon :icon="iconGauge" class="w-3.5 h-3.5" />
+                    </span>
                     <span>{{ t('song.speed') }}</span>
                   </div>
                   <span class="text-[12px] font-semibold am-accent-text tabular-nums">{{ player.playbackSpeed }}x</span>
@@ -299,8 +339,10 @@ async function copyTitle() {
 
               <div class="am-hairline-t pt-3">
                 <div class="flex items-center justify-between mb-2">
-                  <div class="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                    <Icon :icon="iconMoon" class="w-4 h-4 am-accent-text" />
+                  <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                    <span class="sas-row-icon bg-[#5856d6]/12 text-[#5856d6]">
+                      <Icon :icon="iconMoon" class="w-3.5 h-3.5" />
+                    </span>
                     <span>{{ t('song.sleepTimer') }}</span>
                   </div>
                   <span v-if="player.sleepTimerBadge" class="text-[12px] font-semibold am-accent-text tabular-nums">
@@ -326,47 +368,146 @@ async function copyTitle() {
               </div>
             </div>
 
-            <!-- Discover & Playlist Management Actions -->
-            <div class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+            <!-- Discover & Playlist Management Actions (Apple Settings Squircle Badges) -->
+            <div class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
               <button type="button" class="sheet-item am-tap" @click="openAddToPlaylist">
-                <span class="truncate font-semibold am-accent-text">{{ t('song.addToPlaylist') }}</span>
-                <Icon :icon="iconPlaylistAdd" class="w-5 h-5 am-accent-text shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff2d55]/12 text-[#ff2d55]">
+                    <Icon :icon="iconPlaylistAdd" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold am-accent-text">{{ t('song.addToPlaylist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
               <button type="button" class="sheet-item am-tap" @click="openComments">
-                <span class="truncate">{{ t('song.viewComments') }}</span>
-                <Icon :icon="iconMessageCircle" class="w-5 h-5 text-[var(--text-secondary)] shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#0ea5e9]/12 text-[#0284c7]">
+                    <Icon :icon="iconMessageCircle" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('song.viewComments') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
               <button type="button" class="sheet-item am-tap" @click="openArtist">
-                <span class="truncate">{{ t('song.viewArtist') }}</span>
-                <Icon :icon="iconUser" class="w-5 h-5 text-[var(--text-secondary)] shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#af52de]/12 text-[#af52de]">
+                    <Icon :icon="iconUser" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('song.viewArtist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
               <button v-if="song.album || song.albumId" type="button" class="sheet-item am-tap" @click="openAlbum">
-                <span class="truncate">{{ t('song.viewAlbum') }}</span>
-                <Icon :icon="iconDisc" class="w-5 h-5 text-[var(--text-secondary)] shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff9500]/12 text-[#e08200]">
+                    <Icon :icon="iconDisc" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('song.viewAlbum') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
               <button type="button" class="sheet-item am-tap" @click="playNow">
-                <span class="truncate">{{ t('song.playNow') }}</span>
-                <Icon :icon="iconPlayerPlay" class="w-5 h-5 text-[var(--text-secondary)] shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#34c759]/12 text-[#2fb350]">
+                    <Icon :icon="iconPlayerPlay" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('song.playNow') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
               <button type="button" class="sheet-item am-tap" @click="copyTitle">
-                <span class="truncate">{{ t('song.copyMeta') }}</span>
-                <Icon :icon="iconCopy" class="w-5 h-5 text-[var(--text-secondary)] shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#64748b]/12 text-[#64748b]">
+                    <Icon :icon="iconCopy" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('song.copyMeta') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
             </div>
 
             <!-- Context-Aware Remove From Current Self-Created Playlist -->
             <div
               v-if="canRemoveFromPlaylist"
-              class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden shadow-xs"
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden shadow-xs"
             >
               <button
                 type="button"
                 class="sheet-item am-tap text-[#ff3b30]"
                 @click="removeFromCurrentPlaylist"
               >
-                <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
-                <Icon :icon="iconTrash" class="w-5 h-5 text-[#ff3b30] shrink-0" />
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff3b30]/12 text-[#ff3b30]">
+                    <Icon :icon="iconTrash" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[#ff3b30]/60 shrink-0" />
               </button>
+            </div>
+
+            <!-- Tucked Lyric Timing Offset Adjuster (Current Playing Song Only) -->
+            <div
+              v-if="isCurrentPlayingSong"
+              data-action-lyric-offset
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3.5 shadow-xs space-y-2.5"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                  <span class="sas-row-icon bg-[#0ea5e9]/12 text-[#0284c7]">
+                    <Icon :icon="iconClock" class="w-3.5 h-3.5" />
+                  </span>
+                  <span>{{ t('np.lyricOffset') }}</span>
+                </div>
+                <span
+                  class="text-[12px] font-semibold tabular-nums"
+                  :class="currentLyricOffsetMs !== 0 ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
+                >
+                  {{ lyricOffsetBadge }}
+                </span>
+              </div>
+              <div class="grid grid-cols-5 gap-1.5">
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(-1000)"
+                >
+                  -1s
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(-500)"
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl text-[11.5px] font-semibold border-0 am-tap"
+                  :class="
+                    currentLyricOffsetMs !== 0
+                      ? 'am-accent-bg text-white shadow-xs'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                  "
+                  @click="resetLyricOffset"
+                >
+                  归零
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(500)"
+                >
+                  +0.5s
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(1000)"
+                >
+                  +1s
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -377,7 +518,7 @@ async function copyTitle() {
 
 <style scoped>
 .quick-tile {
-  border: 0;
+  border: 0.5px solid var(--hairline);
   border-radius: 18px;
   background: var(--bg-card);
   padding: 11px 4px;
@@ -408,10 +549,20 @@ async function copyTitle() {
   text-overflow: ellipsis;
 }
 
+.sas-row-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .sheet-item {
   width: 100%;
-  height: 48px;
-  padding: 0 16px;
+  height: 49px;
+  padding: 0 14px;
   background: transparent;
   border: 0;
   display: flex;

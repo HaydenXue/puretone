@@ -333,7 +333,6 @@ const activeLandscapeOpaque = ref(false);
 
 // Track extras: Chorus Climax marker (no comment count badge!)
 const climaxRange = ref<SongClimaxRange | null>(null);
-const showLyricOffsetBar = ref(false);
 
 // Adjacent queue songs for 3-slot ring cover carousel
 const prevQueueSong = computed(() => {
@@ -1001,11 +1000,6 @@ const currentTrackOffsetKey = computed(() => {
 });
 
 const currentLyricOffsetMs = computed(() => settings.getLyricOffset(currentTrackOffsetKey.value));
-const lyricOffsetLabel = computed(() => {
-  const sec = currentLyricOffsetMs.value / 1000;
-  if (sec === 0) return '0.0s';
-  return `${sec > 0 ? '+' : ''}${sec.toFixed(1)}s`;
-});
 
 let extrasSeq = 0;
 let climaxRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1086,23 +1080,6 @@ function jumpToChorus() {
   if (!clx) return;
   echoSystem.haptic('medium');
   void player.seek(clx.startMs);
-}
-
-function nudgeLyricOffset(deltaMs: number) {
-  const key = currentTrackOffsetKey.value;
-  if (!key) return;
-  echoSystem.haptic('selection');
-  revealLyricsHud(true);
-  settings.adjustLyricOffset(key, deltaMs);
-}
-
-function resetLyricOffset() {
-  const key = currentTrackOffsetKey.value;
-  if (!key) return;
-  echoSystem.haptic('light');
-  revealLyricsHud(true);
-  settings.resetLyricOffset(key);
-  ui.showToast(t('np.lyricOffsetReset'));
 }
 
 async function openCurrentArtist() {
@@ -1242,7 +1219,6 @@ watch(
       artworkReadyForTransition.value = false;
       isDraggingSheet.value = false;
       dragOffsetY.value = 0;
-      showLyricOffsetBar.value = false;
       clearLyricsHideTimer();
       lyricsHudVisible.value = true;
     }
@@ -1256,7 +1232,6 @@ watch(
     if (mode === 'lyrics') {
       revealLyricsHud(true);
     } else {
-      showLyricOffsetBar.value = false;
       clearLyricsHideTimer();
       lyricsHudVisible.value = true;
     }
@@ -1714,15 +1689,6 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
               <button
                 v-if="ui.nowPlayingMode === 'lyrics'"
                 type="button"
-                class="np-glass-chip h-9 px-2.5 rounded-full text-[11px] font-semibold text-white/90 tabular-nums am-tap"
-                :class="{ '!bg-white/30 !text-white': showLyricOffsetBar || currentLyricOffsetMs !== 0 }"
-                @click="showLyricOffsetBar = !showLyricOffsetBar; revealLyricsHud(true); echoSystem.haptic('selection')"
-              >
-                {{ currentLyricOffsetMs !== 0 ? lyricOffsetLabel : t('np.lyricOffset') }}
-              </button>
-              <button
-                v-if="ui.nowPlayingMode === 'lyrics'"
-                type="button"
                 class="np-circle-btn np-glass-chip am-tap"
                 :aria-label="t('song.poster')"
                 @click="ui.lyricPosterSong = player.currentSong"
@@ -1759,28 +1725,6 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
               </button>
             </div>
           </div>
-
-          <!-- Floating Lyric Offset Adjuster -->
-          <Transition name="am-expand">
-            <div
-              v-if="ui.nowPlayingMode === 'lyrics' && showLyricOffsetBar"
-              class="np-offset-bar"
-            >
-              <button type="button" class="np-glass-chip h-7 px-2.5 rounded-full text-[11px] font-semibold text-white tabular-nums am-tap" @click="nudgeLyricOffset(-1000)">-1s</button>
-              <button type="button" class="np-glass-chip h-7 px-2.5 rounded-full text-[11px] font-semibold text-white tabular-nums am-tap" @click="nudgeLyricOffset(-500)">-0.5s</button>
-              <button type="button" class="np-glass-chip h-7 px-3 rounded-full text-[11px] font-bold text-white/95 tabular-nums am-tap" @click="resetLyricOffset">
-                {{
-                  currentLyricOffsetMs > 0
-                    ? `提前 ${lyricOffsetLabel}`
-                    : currentLyricOffsetMs < 0
-                      ? `延后 ${lyricOffsetLabel}`
-                      : `${t('np.lyricOffset')} 0.0s`
-                }}
-              </button>
-              <button type="button" class="np-glass-chip h-7 px-2.5 rounded-full text-[11px] font-semibold text-white tabular-nums am-tap" @click="nudgeLyricOffset(500)">+0.5s</button>
-              <button type="button" class="np-glass-chip h-7 px-2.5 rounded-full text-[11px] font-semibold text-white tabular-nums am-tap" @click="nudgeLyricOffset(1000)">+1s</button>
-            </div>
-          </Transition>
 
           <!-- PERSISTENT LAYER 1: COVER STAGE -->
           <div
@@ -2362,19 +2306,6 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   transform: translate3d(0, 0, 0);
   opacity: 1;
   transition-delay: 60ms;
-}
-
-.np-offset-bar {
-  position: absolute;
-  top: 64px;
-  left: 0;
-  right: 0;
-  z-index: 22;
-  padding: 2px 24px 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
 }
 
 .np-pane {

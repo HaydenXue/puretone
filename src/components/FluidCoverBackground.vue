@@ -238,7 +238,11 @@ onUnmounted(() => {
   );
 }
 
-.fluid-bg.paused .orb,
+/* Keep GPU layers intact while paused so opening sheets over NowPlaying never triggers a texture-teardown flash */
+.fluid-bg.paused .orb {
+  animation-play-state: paused;
+}
+
 .fluid-layer:not(.is-front) .orb {
   animation-play-state: paused;
   will-change: auto;

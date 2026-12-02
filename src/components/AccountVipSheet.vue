@@ -168,7 +168,7 @@ const kugouListenDurationLabel = computed(() => {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="ui.accountSheetOpen"
       class="fixed inset-0 z-[75] flex flex-col justify-end lg-scrim"

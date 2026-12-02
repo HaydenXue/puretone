@@ -13,6 +13,7 @@ import type { AlbumSummary, ArtistSummary, HotSearchTab, PlaylistSummary, Song }
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { echoSystem } from '@/native/echoSystem';
+import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useI18n } from '@/i18n';
@@ -24,6 +25,7 @@ import PlaylistCover from '@/components/PlaylistCover.vue';
 type SearchTab = 'song' | 'artist' | 'album' | 'playlist';
 
 const router = useRouter();
+const network = useNetworkStore();
 const player = usePlayerStore();
 const plugins = usePluginsStore();
 const { t, effectiveLocale } = useI18n();
@@ -66,10 +68,23 @@ let suggestTimer: ReturnType<typeof setTimeout> | null = null;
 
 const activeHotTab = computed(() => hotTabs.value[activeHotTabIdx.value] || hotTabs.value[0] || null);
 
+async function loadHotTabs() {
+  hotTabs.value = await kugouApi.getHotSearchTabs().catch(() => []);
+}
+
 onMounted(async () => {
   history.value = await echoSystem.kvGetJson<string[]>(HISTORY_KEY, []);
-  hotTabs.value = await kugouApi.getHotSearchTabs().catch(() => []);
+  await loadHotTabs();
 });
+
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (ts && !hotTabs.value.length) {
+      void loadHotTabs();
+    }
+  },
+);
 
 watch(query, (val) => {
   if (suggestTimer) clearTimeout(suggestTimer);
@@ -220,43 +235,51 @@ function openAlbum(al: AlbumSummary) {
 
       <!-- ==================== SEARCH RESULTS (4-TAB: SONGS / ARTISTS / ALBUMS / PLAYLISTS) ==================== -->
       <div v-else-if="submittedQuery" class="overflow-x-hidden">
-        <div class="px-5 mb-3">
-          <div class="pt-seg-group grid-cols-4">
+        <div class="px-5 mb-3 am-hairline-b">
+          <div class="srch-tab-bar" role="tablist" data-search-result-tabs>
             <div
-              class="pt-seg-thumb"
+              class="srch-tab-indicator"
               :style="{
-                width: 'calc((100% - 6px) / 4)',
-                transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+                width: '25%',
+                left: `${activeTabIndex * 25}%`,
               }"
             />
             <button
               type="button"
-              class="pt-seg-btn bg-transparent"
-              :class="activeTab === 'song' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
+              role="tab"
+              :aria-selected="activeTab === 'song'"
+              class="srch-tab-btn"
+              :class="activeTab === 'song' ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-secondary)] font-medium'"
               @click="switchSearchTab('song')"
             >
               {{ t('search.songsTab') }}
             </button>
             <button
               type="button"
-              class="pt-seg-btn bg-transparent"
-              :class="activeTab === 'artist' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
+              role="tab"
+              :aria-selected="activeTab === 'artist'"
+              class="srch-tab-btn"
+              :class="activeTab === 'artist' ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-secondary)] font-medium'"
               @click="switchSearchTab('artist')"
             >
               {{ t('search.artistsTab') }}
             </button>
             <button
               type="button"
-              class="pt-seg-btn bg-transparent"
-              :class="activeTab === 'album' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
+              role="tab"
+              :aria-selected="activeTab === 'album'"
+              class="srch-tab-btn"
+              :class="activeTab === 'album' ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-secondary)] font-medium'"
               @click="switchSearchTab('album')"
             >
               {{ t('search.albumsTab') }}
             </button>
             <button
               type="button"
-              class="pt-seg-btn bg-transparent"
-              :class="activeTab === 'playlist' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
+              role="tab"
+              :aria-selected="activeTab === 'playlist'"
+              class="srch-tab-btn"
+              :class="activeTab === 'playlist' ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-secondary)] font-medium'"
               @click="switchSearchTab('playlist')"
             >
               {{ t('search.playlistsTab') }}
@@ -286,7 +309,7 @@ function openAlbum(al: AlbumSummary) {
               v-for="art in artists"
               :key="art.id"
               type="button"
-              class="w-full p-2.5 rounded-[18px] bg-[var(--bg-card)] border-0 flex items-center gap-3 text-left shadow-xs am-tap"
+              class="w-full p-2.5 rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center gap-3 text-left shadow-xs am-tap"
               @click="openArtist(art)"
             >
               <div class="w-13 h-13 rounded-full overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center">
@@ -389,16 +412,16 @@ function openAlbum(al: AlbumSummary) {
           </div>
 
           <!-- Chart Category Pills (when multiple KuGou hot tabs exist) -->
-          <div v-if="hotTabs.length > 1" class="flex items-center gap-1.5 am-hscroll pb-0.5">
+          <div v-if="hotTabs.length > 1" class="flex items-center gap-2 am-hscroll pb-0.5">
             <button
               v-for="(tab, idx) in hotTabs"
               :key="`${tab.title}-${idx}`"
               type="button"
-              class="px-3 h-7 rounded-full text-[12px] font-semibold border-0 shrink-0 transition-colors"
+              class="px-3.5 h-7.5 rounded-full text-[12px] font-semibold shrink-0 transition-colors am-tap"
               :class="
                 activeHotTabIdx === idx
-                  ? 'am-accent-bg text-white shadow-xs'
-                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                  ? 'am-accent-bg text-white border border-transparent shadow-xs'
+                  : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--hairline)]'
               "
               @click="echoSystem.haptic('selection'); activeHotTabIdx = idx"
             >
@@ -409,7 +432,8 @@ function openAlbum(al: AlbumSummary) {
           <!-- Ranked Top 20 Chart Card -->
           <div
             v-if="activeHotTab"
-            class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs"
+            class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs"
+            data-search-hot-board
           >
             <button
               v-for="item in activeHotTab.items"
@@ -419,15 +443,15 @@ function openAlbum(al: AlbumSummary) {
               @click="runSearch(item.keyword)"
             >
               <span
-                class="w-6 text-center text-[15px] font-extrabold tabular-nums shrink-0"
+                class="w-6 h-6 rounded-[7px] inline-flex items-center justify-center tabular-nums shrink-0"
                 :class="
                   item.rank === 1
-                    ? 'text-[#f59e0b]'
+                    ? 'bg-[#ff3b30]/14 text-[#ff3b30] text-[13px] font-extrabold'
                     : item.rank === 2
-                      ? 'text-[#94a3b8]'
+                      ? 'bg-[#ff9500]/14 text-[#e08200] text-[13px] font-extrabold'
                       : item.rank === 3
-                        ? 'text-[#d97706]'
-                        : 'text-[var(--text-tertiary)] font-semibold text-[13.5px]'
+                        ? 'bg-[#f59e0b]/14 text-[#d97706] text-[13px] font-extrabold'
+                        : 'bg-transparent text-[var(--text-tertiary)] font-semibold text-[13px]'
                 "
               >
                 {{ item.rank }}
@@ -467,12 +491,53 @@ function openAlbum(al: AlbumSummary) {
 
 <style scoped>
 .search-box {
-  height: 42px;
-  border-radius: 13px;
+  height: 44px;
+  border-radius: 14px;
   background: var(--bg-subtle);
-  padding: 0 12px;
+  border: 0.5px solid var(--hairline);
+  padding: 0 13px;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.srch-tab-bar {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: 40px;
+  contain: layout paint style;
+  isolation: isolate;
+}
+
+.srch-tab-btn {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border: 0;
+  font-size: 13.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.srch-tab-indicator {
+  position: absolute;
+  bottom: 0;
+  height: 2.5px;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.srch-tab-indicator::after {
+  content: '';
+  width: 28px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
 }
 </style>

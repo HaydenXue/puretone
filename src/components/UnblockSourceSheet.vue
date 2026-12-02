@@ -96,7 +96,7 @@ function platformBadge(cand: UnblockCandidate): string {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="ui.unblockModalSong"
       class="fixed inset-0 z-[85] flex flex-col justify-end lg-scrim"
@@ -104,7 +104,7 @@ function platformBadge(cand: UnblockCandidate): string {
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel rounded-t-[28px] max-h-[82vh] flex flex-col pb-[calc(var(--safe-bottom)+14px)]"
+          class="lg-sheet-panel rounded-t-[28px] h-[78vh] max-h-[78vh] flex flex-col pb-[calc(var(--safe-bottom)+14px)]"
           :style="dragSheet.sheetStyle.value"
         >
           <div

@@ -67,6 +67,7 @@ const complianceReady = ref(false);
 const pendingCompliancePrompt = ref(false);
 const pendingAutoUpdate = ref<ReleaseUpdateInfo | null>(null);
 let autoUpdatePromptTimer: ReturnType<typeof setTimeout> | null = null;
+let nowPlayingPrewarmTimer: ReturnType<typeof setTimeout> | null = null;
 let onlineServicesStarted = false;
 let resolvedAppVersion = FALLBACK_APP_VERSION;
 let pendingOpenNowPlayingOnConsent = false;
@@ -205,6 +206,22 @@ watch(
 );
 
 watch(
+  () => ui.nowPlayingOpen,
+  (open) => {
+    if (!open) return;
+    if (mountedOverlays.audioEffect && mountedOverlays.songComments && mountedOverlays.songAction) return;
+    if (nowPlayingPrewarmTimer) clearTimeout(nowPlayingPrewarmTimer);
+    // Pre-warm high-frequency NowPlaying bottom sheets after entrance settles so first tap never cold-snaps
+    nowPlayingPrewarmTimer = setTimeout(() => {
+      nowPlayingPrewarmTimer = null;
+      mountedOverlays.audioEffect = true;
+      mountedOverlays.songComments = true;
+      mountedOverlays.songAction = true;
+    }, 350);
+  },
+);
+
+watch(
   () => network.lastRecoveredAt,
   (ts) => {
     if (!ts) return;
@@ -217,6 +234,10 @@ onUnmounted(() => {
   if (autoUpdatePromptTimer) {
     clearTimeout(autoUpdatePromptTimer);
     autoUpdatePromptTimer = null;
+  }
+  if (nowPlayingPrewarmTimer) {
+    clearTimeout(nowPlayingPrewarmTimer);
+    nowPlayingPrewarmTimer = null;
   }
   if (removeAfterEachHook) {
     removeAfterEachHook();

@@ -354,13 +354,13 @@ watch(artistId, () => void bootstrap());
           </button>
         </div>
 
-        <!-- Songs / Albums Segmented Tabs with Sliding Pill Thumb -->
+        <!-- Songs / Albums Segmented Tabs with Flicker-Free Sliding Pill Thumb -->
         <div class="pt-seg-group grid-cols-2">
           <div
             class="pt-seg-thumb"
             :style="{
-              width: 'calc((100% - 6px) / 2)',
-              transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+              width: 'calc(50% - 3px)',
+              left: activeTabIndex === 0 ? '3px' : '50%',
             }"
           />
           <button
@@ -497,7 +497,7 @@ watch(artistId, () => void bootstrap());
     </div>
 
     <!-- Full Artist Biography Modal (Structured Multi-Section Reader) -->
-    <Transition name="lg-modal">
+    <Transition name="lg-modal" appear>
       <div
         v-if="bioModalOpen"
         class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"

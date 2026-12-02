@@ -476,7 +476,7 @@ watch(
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="ui.audioEffectSheetOpen"
       class="fixed top-0 right-0 bottom-0 left-0 z-[96] flex flex-col justify-end lg-scrim"
@@ -484,7 +484,7 @@ watch(
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel w-full h-[80vh] max-h-[86vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)] shadow-2xl"
+          class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)] shadow-2xl"
           :style="dragSheet.sheetStyle.value"
           data-audio-effect-sheet
         >

@@ -326,7 +326,7 @@ async function handleOpenKugouH5() {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="ui.loginModalOpen"
       class="fixed inset-0 z-[90] flex flex-col justify-end lg-scrim"

@@ -23,7 +23,7 @@ async function pickArtist(item: SongArtistRef) {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="ui.artistPickerCandidates && ui.artistPickerCandidates.length"
       class="fixed inset-0 z-[102] flex flex-col justify-end lg-scrim"

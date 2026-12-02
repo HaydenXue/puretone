@@ -334,7 +334,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             v-for="item in pluginsStore.libraryPanelPlugins"
             :key="item.manifest.id"
             type="button"
-            class="h-11 pl-2 pr-3.5 rounded-full bg-[var(--bg-card)] shadow-xs border-0 inline-flex items-center gap-2 shrink-0 am-tap"
+            class="h-11 pl-2 pr-3.5 rounded-full bg-[var(--bg-card)] border border-[var(--hairline)] shadow-xs inline-flex items-center gap-2 shrink-0 am-tap"
             :data-library-plugin-capsule="item.manifest.id"
             @click="echoSystem.haptic('light'); pluginsStore.openPlugin(item.manifest.id)"
           >
@@ -400,7 +400,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
               class="cursor-pointer min-w-0"
               @click="openPlaylist(pl)"
             >
-              <div class="relative aspect-square rounded-[14px] overflow-hidden shadow-sm am-tap">
+              <div class="relative aspect-square rounded-[16px] overflow-hidden border border-[var(--hairline)] shadow-md am-tap">
                 <PlaylistCover
                   :playlist-key="getPlaylistCacheKey(pl)"
                   :cover-url="pl.coverUrl"
@@ -422,10 +422,10 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
                   <Icon :icon="iconDots" class="w-4 h-4" />
                 </button>
               </div>
-              <div class="text-[15px] font-medium text-[var(--text-primary)] truncate mt-2 leading-snug">
+              <div class="text-[14.5px] font-semibold text-[var(--text-primary)] truncate mt-2 leading-snug">
                 {{ pl.name }}
               </div>
-              <div class="text-[13px] text-[var(--text-secondary)] truncate tabular-nums">
+              <div class="text-[12.5px] text-[var(--text-secondary)] truncate tabular-nums">
                 {{ t('common.songsCount', { count: pl.trackCount }) }}
               </div>
             </div>
@@ -433,7 +433,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
 
           <div
             v-else
-            class="rounded-[18px] bg-[var(--bg-card)] px-4 py-6 text-center text-[13.5px] text-[var(--text-secondary)] shadow-xs"
+            class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-6 text-center text-[13.5px] text-[var(--text-secondary)] shadow-xs"
           >
             {{ t('playlist.createTitle') }}
           </div>
@@ -451,7 +451,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
               class="cursor-pointer min-w-0"
               @click="openPlaylist(pl)"
             >
-              <div class="relative aspect-square rounded-[14px] overflow-hidden shadow-sm am-tap">
+              <div class="relative aspect-square rounded-[16px] overflow-hidden border border-[var(--hairline)] shadow-md am-tap">
                 <PlaylistCover
                   :playlist-key="getPlaylistCacheKey(pl)"
                   :cover-url="pl.coverUrl"
@@ -466,10 +466,10 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
                   <Icon :icon="iconDots" class="w-4 h-4" />
                 </button>
               </div>
-              <div class="text-[15px] font-medium text-[var(--text-primary)] truncate mt-2 leading-snug">
+              <div class="text-[14.5px] font-semibold text-[var(--text-primary)] truncate mt-2 leading-snug">
                 {{ pl.name }}
               </div>
-              <div class="text-[13px] text-[var(--text-secondary)] truncate tabular-nums">
+              <div class="text-[12.5px] text-[var(--text-secondary)] truncate tabular-nums">
                 {{ t('common.songsCount', { count: pl.trackCount }) }}
               </div>
             </div>
@@ -479,7 +479,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
     </div>
 
     <!-- Create / Edit Playlist Liquid Glass Bottom Sheet -->
-    <Transition name="lg-modal">
+    <Transition name="lg-modal" appear>
       <div
         v-if="editorOpen"
         class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
@@ -563,7 +563,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
     </Transition>
 
     <!-- Per-Playlist Manage Bottom Sheet -->
-    <Transition name="lg-modal">
+    <Transition name="lg-modal" appear>
       <div
         v-if="managingPlaylist"
         class="fixed inset-0 z-[94] flex flex-col justify-end lg-scrim"

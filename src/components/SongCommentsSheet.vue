@@ -34,6 +34,7 @@ import {
   openAlbumFromSong,
 } from '@/services/playback/artistNavigation';
 import { useAccountsStore } from '@/stores/accounts';
+import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
@@ -58,6 +59,7 @@ interface FloorState {
 
 const router = useRouter();
 const accounts = useAccountsStore();
+const network = useNetworkStore();
 const player = usePlayerStore();
 const ui = useUiStore();
 const { t, effectiveLocale } = useI18n();
@@ -69,11 +71,12 @@ const activeScrollRef = computed(() =>
 );
 const subMode = ref<CommentSubMode>('all');
 const mainTabIndex = computed(() => (ui.commentsSheetTab === 'comments' ? 1 : 0));
-const subModeIndex = computed(() => {
-  const order: CommentSubMode[] = ['all', 'hot', 'newest', 'hotword'];
-  const idx = order.indexOf(subMode.value);
-  return idx >= 0 ? idx : 0;
-});
+const subModeOptions = computed<Array<{ id: CommentSubMode; label: string }>>(() => [
+  { id: 'all', label: t('comments.all') },
+  { id: 'hot', label: t('comments.hot') },
+  { id: 'newest', label: t('comments.newest') },
+  { id: 'hotword', label: t('comments.hotword') },
+]);
 
 function switchMainTab(next: 'details' | 'comments') {
   if (ui.commentsSheetTab === next) return;
@@ -187,8 +190,8 @@ const albumPreviewTracks = computed<Song[]>(() => {
 });
 
 const dragSheet = useDraggableSheet({
-  detents: [0.74, 0.94],
-  initialDetentIndex: 1,
+  detents: [0.78, 0.90],
+  initialDetentIndex: 0,
   scrollElRef: activeScrollRef,
   onDismiss: () => {
     ui.commentsSheetSong = null;
@@ -702,10 +705,20 @@ function addToPlaylist() {
   if (!song.value) return;
   ui.openAddToPlaylist(song.value);
 }
+
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (!ts || !song.value || loading.value) return;
+    if (!comments.value.length) {
+      void fetchComments(true);
+    }
+  },
+);
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="song"
       class="fixed inset-0 z-[92] flex flex-col justify-end lg-scrim"
@@ -715,6 +728,7 @@ function addToPlaylist() {
         <div
           class="lg-sheet-panel rounded-t-[28px] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
+          data-song-comments-sheet
         >
           <!-- Draggable Top Hero + Details/Comments Dual Tab -->
           <div
@@ -759,23 +773,25 @@ function addToPlaylist() {
               </button>
             </div>
 
-            <!-- Main 2-Segment Tabs with Sliding Pill Thumb: Details | Comments (N) -->
-            <div class="px-4 pb-2.5 am-hairline-b" @touchstart.stop>
-              <div class="pt-seg-group grid-cols-2">
+            <!-- Flicker-Free Apple Underline Main Tabs: Details | Comments (N) -->
+            <div class="px-4 am-hairline-b" @touchstart.stop>
+              <div class="cmt-tab-bar" role="tablist" data-comments-main-tabs>
                 <div
-                  class="pt-seg-thumb"
+                  class="cmt-tab-indicator"
                   :style="{
-                    width: 'calc((100% - 6px) / 2)',
-                    transform: `translate3d(${mainTabIndex * 100}%, 0, 0)`,
+                    width: '50%',
+                    left: `${mainTabIndex * 50}%`,
                   }"
                 />
                 <button
                   type="button"
-                  class="pt-seg-btn bg-transparent"
+                  role="tab"
+                  :aria-selected="ui.commentsSheetTab === 'details'"
+                  class="cmt-tab-btn"
                   :class="
                     ui.commentsSheetTab === 'details'
-                      ? 'text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)]'
+                      ? 'text-[var(--text-primary)] font-bold'
+                      : 'text-[var(--text-secondary)] font-medium'
                   "
                   @click="switchMainTab('details')"
                 >
@@ -783,11 +799,13 @@ function addToPlaylist() {
                 </button>
                 <button
                   type="button"
-                  class="pt-seg-btn tabular-nums bg-transparent"
+                  role="tab"
+                  :aria-selected="ui.commentsSheetTab === 'comments'"
+                  class="cmt-tab-btn tabular-nums"
                   :class="
                     ui.commentsSheetTab === 'comments'
-                      ? 'text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)]'
+                      ? 'text-[var(--text-primary)] font-bold'
+                      : 'text-[var(--text-secondary)] font-medium'
                   "
                   @click="switchMainTab('comments')"
                 >
@@ -1077,45 +1095,21 @@ function addToPlaylist() {
                 @touchend.passive="dragSheet.onBodyTouchEnd"
                 @touchcancel.passive="dragSheet.onBodyTouchEnd"
               >
-              <div class="pt-seg-group grid-cols-4">
-                <div
-                  class="pt-seg-thumb"
-                  :style="{
-                    width: 'calc((100% - 6px) / 4)',
-                    transform: `translate3d(${subModeIndex * 100}%, 0, 0)`,
-                  }"
-                />
+              <!-- Compact Flicker-Free Sort Filter Pills -->
+              <div class="flex items-center gap-2 pb-0.5 am-hscroll" data-comments-submode-bar>
                 <button
+                  v-for="opt in subModeOptions"
+                  :key="opt.id"
                   type="button"
-                  class="pt-seg-btn bg-transparent"
-                  :class="subMode === 'all' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
-                  @click="switchSubMode('all')"
+                  class="px-3.5 h-7.5 rounded-full text-[12px] font-semibold transition-colors shrink-0 am-tap"
+                  :class="
+                    subMode === opt.id
+                      ? 'am-accent-bg text-white border border-transparent shadow-xs'
+                      : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--hairline)]'
+                  "
+                  @click="switchSubMode(opt.id)"
                 >
-                  {{ t('comments.all') }}
-                </button>
-                <button
-                  type="button"
-                  class="pt-seg-btn bg-transparent"
-                  :class="subMode === 'hot' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
-                  @click="switchSubMode('hot')"
-                >
-                  {{ t('comments.hot') }}
-                </button>
-                <button
-                  type="button"
-                  class="pt-seg-btn bg-transparent"
-                  :class="subMode === 'newest' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
-                  @click="switchSubMode('newest')"
-                >
-                  {{ t('comments.newest') }}
-                </button>
-                <button
-                  type="button"
-                  class="pt-seg-btn bg-transparent"
-                  :class="subMode === 'hotword' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
-                  @click="switchSubMode('hotword')"
-                >
-                  {{ t('comments.hotword') }}
+                  {{ opt.label }}
                 </button>
               </div>
 
@@ -1161,7 +1155,7 @@ function addToPlaylist() {
                 <article
                   v-for="cmt in comments"
                   :key="cmt.id"
-                  class="rounded-[18px] bg-[var(--bg-card)] p-3.5 shadow-xs space-y-2"
+                  class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3.5 shadow-xs space-y-2"
                 >
                   <div class="flex items-start justify-between gap-2.5">
                     <div class="flex items-center gap-2.5 min-w-0">
@@ -1374,3 +1368,45 @@ function addToPlaylist() {
     </div>
   </Transition>
 </template>
+
+<style scoped>
+.cmt-tab-bar {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 40px;
+  contain: layout paint style;
+  isolation: isolate;
+}
+
+.cmt-tab-btn {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border: 0;
+  font-size: 13.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cmt-tab-indicator {
+  position: absolute;
+  bottom: 0;
+  height: 2.5px;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cmt-tab-indicator::after {
+  content: '';
+  width: 34px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+</style>

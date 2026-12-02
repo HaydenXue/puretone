@@ -1,5 +1,25 @@
 # MELUNE 更新日志
 
+## v2.7.2-beta.6
+
+### 全仓架构级防闪烁根治 & CI 门禁 · 播放页 78vh 抽屉高度统一 · 歌词顶栏减法收纳词轴 · 全应用 Apple Music 编辑风视觉统一
+- **全仓架构级根治 Android WebView 闪烁（覆盖播放页、开源声明及全站弹窗）**：
+  - [EchoSystemPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt) 在 `setStatusBarStyle` 中同步更新 Android Window 与 WebView 底层画布色（浅色模式 `#FFFFFF`、深色/播放页 `#0D0D10`），彻底消除浅色模式下 Skia 瓦片重建透出深蓝 `#0B1336` 导致的刺眼闪烁
+  - [FluidCoverBackground.vue](src/components/FluidCoverBackground.vue) 暂停流光背景时保持前台 GPU 图层不销毁（移除 `.fluid-bg.paused .orb` 的 `will-change: auto`），联动 [App.vue](src/App.vue) 在播放页展开 `350ms` 后空闲预热音效/评论/更多三大抽屉，彻底消灭点击「音效与音质」「评论」瞬间的重绘闪屏与冷加载跳闪
+  - [apple-music.css](src/styles/apple-music.css) 全局对齐 `lg-modal` / `lg-dialog` / `am-toast` / `am-dock-slide` / `am-slide-*` 的父子过渡时长，清除全部动画期间临时装拆的 `will-change`，并移除 `lg-dialog` 在长文滚动卡片上的 `scale3d` 缩放；同时为全站 18 处弹窗/抽屉补齐 `<Transition ... appear>`，并彻底清零全仓残留的 `pt-seg-thumb + translate3d` 滑块（覆盖评论、搜索、歌词海报与歌手页）
+  - [ComplianceDisclaimerModal.vue](src/components/ComplianceDisclaimerModal.vue) 已同意后从设置页查阅时升级为柔和「完成」关闭按钮与遮罩轻点关闭，首次安装或版本更新仍严格保留强制同意与退出门禁
+  - 新增全仓自动化防闪烁 CI 静态门禁测试，永久拦截上述反模式回潮
+- **播放页抽屉高度阶梯统一（Apple Music 78vh 黄金基线）与评论抽屉重构**：
+  - [SongCommentsSheet.vue](src/components/SongCommentsSheet.vue)（`78vh` 首开 / `90vh` 可上拉）、[AudioEffectSheet.vue](src/components/AudioEffectSheet.vue)（`78vh`）、[AddToPlaylistSheet.vue](src/components/AddToPlaylistSheet.vue)（`78vh` / `90vh`）、[UnblockSourceSheet.vue](src/components/UnblockSourceSheet.vue)（`78vh`）与 [SongActionSheet.vue](src/components/SongActionSheet.vue)（`max-h-[78vh]`）全面对齐 `78vh` 视觉基线
+  - [SongCommentsSheet.vue](src/components/SongCommentsSheet.vue) 顶部双灰条重构为清爽 Apple 下划线主导航（`详情 / 评论`）+ 轻量排序滤镜胶囊（`推荐 / 最热 / 最新 / 热词`），并补齐断网恢复自动重拉
+- **歌词顶栏减法 & 「词轴」优雅收纳**：
+  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 从歌词页顶栏彻底移除「词轴」按钮及浮动条，顶栏保持极简清爽
+  - [SongActionSheet.vue](src/components/SongActionSheet.vue) 全面升级为设置页同款 `28×28` iOS 语义色圆角图标徽章，并在底部为当前播放歌曲收纳独立的「词轴（歌词时间偏移）」校准卡片
+- **全应用视觉短板页面统一 Apple Music 编辑风美化**：
+  - [DailyRecommendView.vue](src/views/DailyRecommendView.vue)、[NewSongsView.vue](src/views/NewSongsView.vue) 与 [RecentPlaysView.vue](src/views/RecentPlaysView.vue) 统一升级为与私人 FM 同源的动态封面柔光 + 三叠专辑卡片编辑头图舞台，并补齐弱网重试与联网自愈
+  - [RankingsView.vue](src/views/RankingsView.vue) 新增顶部 2 列官方精选大海报墙、前三名色阶标注与弱网自动恢复
+  - [SearchView.vue](src/views/SearchView.vue) 与 [LibraryView.vue](src/views/LibraryView.vue) 升级为无闪烁下划线搜索结果页签、前三名奖牌热搜榜卡与细腻描边阴影质感歌单网格
+
 ## v2.7.2-beta.5
 
 ### 分段切换零闪烁 · 音效面板层级重构 · 识曲悬浮球极速一键流 · 弱网防卡死自愈 · 插件中心无缝往返 · 设置与私人 FM 双页重做

@@ -256,6 +256,8 @@ html.np-dark-backdrop body {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 /* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker over NowPlaying!) */
@@ -332,15 +334,13 @@ html.np-dark-backdrop body {
 /* Fullscreen NowPlaying Sheet slide-up (pure GPU transform + opacity — zero border-radius/scale WebView re-raster flash) */
 .am-sheet-enter-active {
   transition:
-    transform 420ms var(--spring-ease),
-    opacity 220ms ease;
-  will-change: transform, opacity;
+    transform 380ms var(--spring-ease),
+    opacity 380ms ease;
 }
 .am-sheet-leave-active {
   transition:
-    transform 340ms var(--ios-curve),
-    opacity 220ms ease;
-  will-change: transform, opacity;
+    transform 300ms var(--ios-curve),
+    opacity 300ms ease;
 }
 .am-sheet-enter-from,
 .am-sheet-leave-to {
@@ -348,20 +348,20 @@ html.np-dark-backdrop body {
   opacity: 0.96;
 }
 
-/* Decoupled Bottom Sheet Transition: Backdrop ONLY fades, .lg-sheet-slide glides smoothly from bottom! */
+/* Decoupled Bottom Sheet Transition: Aligned root & child durations so Vue never clips spring slide mid-flight */
 .lg-modal-enter-active {
-  transition: opacity 280ms ease;
+  transition: opacity 360ms ease;
 }
 .lg-modal-leave-active {
-  transition: opacity 220ms ease;
+  transition: opacity 260ms ease;
 }
 .lg-modal-enter-active > .lg-sheet-slide,
 .lg-modal-enter-active > .lg-sheet-panel {
-  transition: transform 440ms var(--spring-ease);
+  transition: transform 360ms var(--spring-ease);
 }
 .lg-modal-leave-active > .lg-sheet-slide,
 .lg-modal-leave-active > .lg-sheet-panel {
-  transition: transform 320ms var(--ios-curve);
+  transition: transform 260ms var(--ios-curve);
 }
 .lg-modal-enter-from,
 .lg-modal-leave-to {
@@ -374,7 +374,7 @@ html.np-dark-backdrop body {
   transform: translate3d(0, 100%, 0);
 }
 
-/* Centered Dialog Modal Transition: Crisp iOS Spring Scale-In (zero bottom-slab jump!) */
+/* Centered Dialog Modal Transition: Zero-scale lift + aligned root/card duration (prevents Android WebView scrollable-text re-raster flash) */
 .lg-dialog-enter-active {
   transition: opacity 240ms ease;
 }
@@ -382,28 +382,24 @@ html.np-dark-backdrop body {
   transition: opacity 190ms ease;
 }
 .lg-dialog-enter-active > .lg-dialog-card {
-  transition:
-    transform 380ms var(--spring-ease),
-    opacity 240ms ease;
-  will-change: transform, opacity;
+  transition: transform 240ms var(--spring-ease);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 .lg-dialog-leave-active > .lg-dialog-card {
-  transition:
-    transform 210ms cubic-bezier(0.4, 0, 1, 1),
-    opacity 180ms ease;
-  will-change: transform, opacity;
+  transition: transform 190ms ease;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 .lg-dialog-enter-from,
 .lg-dialog-leave-to {
   opacity: 0;
 }
 .lg-dialog-enter-from > .lg-dialog-card {
-  transform: translate3d(0, 14px, 0) scale3d(0.92, 0.92, 1);
-  opacity: 0;
+  transform: translate3d(0, 12px, 0);
 }
 .lg-dialog-leave-to > .lg-dialog-card {
-  transform: translate3d(0, 8px, 0) scale3d(0.94, 0.94, 1);
-  opacity: 0;
+  transform: translate3d(0, 8px, 0);
 }
 
 /* Generic fade */
@@ -416,57 +412,52 @@ html.np-dark-backdrop body {
   opacity: 0;
 }
 
-/* Top Pill Toast Spring Drop-In */
+/* Top Pill Toast Spring Drop-In (zero transient will-change layer teardown) */
 .am-toast-enter-active {
   transition:
-    transform 360ms var(--spring-bounce),
-    opacity 220ms ease;
-  will-change: transform, opacity;
+    transform 280ms var(--spring-ease),
+    opacity 280ms ease;
 }
 .am-toast-leave-active {
   transition:
-    transform 220ms ease,
-    opacity 180ms ease;
-  will-change: transform, opacity;
+    transform 200ms ease,
+    opacity 200ms ease;
 }
 .am-toast-enter-from {
   opacity: 0;
-  transform: translate3d(0, -14px, 0) scale3d(0.92, 0.92, 1);
+  transform: translate3d(0, -12px, 0);
 }
 .am-toast-leave-to {
   opacity: 0;
-  transform: translate3d(0, -10px, 0) scale3d(0.95, 0.95, 1);
+  transform: translate3d(0, -8px, 0);
 }
 
 /* Floating Bottom Dock / MiniPlayer Spring Slide-Up */
 .am-dock-slide-enter-active {
   transition:
-    transform 400ms var(--spring-ease),
-    opacity 240ms ease;
-  will-change: transform, opacity;
+    transform 340ms var(--spring-ease),
+    opacity 340ms ease;
 }
 .am-dock-slide-leave-active {
   transition:
-    transform 280ms var(--ios-curve),
-    opacity 200ms ease;
-  will-change: transform, opacity;
+    transform 240ms var(--ios-curve),
+    opacity 240ms ease;
 }
 .am-dock-slide-enter-from,
 .am-dock-slide-leave-to {
   opacity: 0;
-  transform: translate3d(0, 44px, 0) scale3d(0.95, 0.95, 1);
+  transform: translate3d(0, 38px, 0);
 }
 
 /* Smooth In-Page Tab / Panel Crossfade + Micro-Lift */
 .am-panel-switch-enter-active {
   transition:
     opacity 220ms ease,
-    transform 280ms var(--spring-ease);
-  will-change: transform, opacity;
+    transform 220ms var(--spring-ease);
 }
 .am-panel-switch-leave-active {
   transition:
-    opacity 120ms ease,
+    opacity 140ms ease,
     transform 140ms ease;
 }
 .am-panel-switch-enter-from {
@@ -534,21 +525,19 @@ html.np-dark-backdrop body {
   min-width: 0;
 }
 
-/* Directional Segmented Tab Transitions (Simultaneous GPU cross-slide — zero 140ms blank gap!) */
+/* Directional Segmented Tab Transitions (Simultaneous cross-slide — zero blank gap, zero transient will-change flash) */
 .am-slide-left-enter-active,
 .am-slide-right-enter-active {
   transition:
-    transform 280ms var(--spring-ease),
-    opacity 200ms ease;
-  will-change: transform, opacity;
+    transform 260ms var(--spring-ease),
+    opacity 260ms ease;
 }
 .am-slide-left-leave-active,
 .am-slide-right-leave-active {
   pointer-events: none;
   transition:
-    transform 220ms ease,
-    opacity 170ms ease;
-  will-change: transform, opacity;
+    transform 200ms ease,
+    opacity 200ms ease;
 }
 .am-slide-left-enter-from {
   opacity: 0;
@@ -593,10 +582,9 @@ html.np-dark-backdrop body {
 .ios-pop-leave-active {
   position: absolute !important;
   inset: 0;
-  will-change: transform, opacity;
   transition:
-    transform 390ms var(--ios-curve),
-    opacity 320ms ease;
+    transform 360ms var(--ios-curve),
+    opacity 360ms ease;
   backface-visibility: hidden;
 }
 
@@ -634,10 +622,9 @@ html.np-dark-backdrop body {
 .ios-tab-leave-active {
   position: absolute !important;
   inset: 0;
-  will-change: transform, opacity;
   transition:
-    opacity 210ms ease,
-    transform 270ms var(--spring-ease);
+    opacity 220ms ease,
+    transform 220ms var(--spring-ease);
 }
 .ios-tab-enter-from {
   opacity: 0;

@@ -188,7 +188,7 @@ async function handleUninstall() {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="isOpen && plugin && visual"
       class="fixed inset-0 z-[92] flex flex-col justify-end lg-scrim"

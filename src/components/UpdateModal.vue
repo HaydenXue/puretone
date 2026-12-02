@@ -194,7 +194,7 @@ async function handleSkip() {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="info"
       class="fixed inset-0 z-[95] flex flex-col justify-end sm:items-center sm:justify-center lg-scrim"

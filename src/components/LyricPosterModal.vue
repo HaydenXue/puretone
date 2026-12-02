@@ -270,7 +270,7 @@ async function handleSharePoster() {
 </script>
 
 <template>
-  <Transition name="lg-modal">
+  <Transition name="lg-modal" appear>
     <div
       v-if="song"
       class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
@@ -316,13 +316,13 @@ async function handleSharePoster() {
             @touchend.passive="dragSheet.onBodyTouchEnd"
             @touchcancel.passive="dragSheet.onBodyTouchEnd"
           >
-            <!-- 5 Curated Editorial Templates with 120fps Spring Sliding Pill -->
+            <!-- 5 Curated Editorial Templates with Flicker-Free Sliding Pill -->
             <div class="pt-seg-group grid-cols-5">
               <div
                 class="pt-seg-thumb"
                 :style="{
-                  width: 'calc((100% - 6px) / 5)',
-                  transform: `translate3d(${themeIndex * 100}%, 0, 0)`,
+                  width: 'calc(20% - 1.2px)',
+                  left: `calc(${themeIndex * 20}% + ${(3 - themeIndex * 1.2).toFixed(2)}px)`,
                 }"
               />
               <button

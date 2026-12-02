@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
+import iconSparkles from '@iconify/icons-tabler/sparkles';
+import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconMusic from '@iconify/icons-tabler/music';
 import type { Song } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import {
@@ -12,6 +15,7 @@ import {
   writeDailyRecommendSnapshot,
 } from '@/services/playback/playlistSnapshotCache';
 import { useAccountsStore } from '@/stores/accounts';
+import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
@@ -19,35 +23,65 @@ import SongRow from '@/components/SongRow.vue';
 
 const router = useRouter();
 const accounts = useAccountsStore();
+const network = useNetworkStore();
 const player = usePlayerStore();
 const { t } = useI18n();
 const { compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 const songs = ref<Song[]>([]);
 const loading = ref(true);
+const loadError = ref(false);
 
-const todayLabel = `${new Date().getMonth() + 1}月${new Date().getDate()}日`;
+const now = new Date();
+const todayDay = String(now.getDate()).padStart(2, '0');
+const todayMonthLabel = `${now.getMonth() + 1}月`;
+const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const todayWeekday = weekdayLabels[now.getDay()] || '';
 
-onMounted(async () => {
+const heroCovers = computed(() =>
+  songs.value
+    .map((s) => s.coverUrl)
+    .filter((u): u is string => Boolean(u))
+    .slice(0, 3),
+);
+
+async function loadDaily(forceRefresh = false) {
   const uid = accounts.activeAccount?.userid || '';
-  if (uid) {
+  loadError.value = false;
+  if (!forceRefresh && uid && !songs.value.length) {
     const cached = await readDailyRecommendSnapshot(uid);
     if (cached?.length) {
       songs.value = cached;
       loading.value = false;
     }
   }
+  if (!songs.value.length) loading.value = true;
   try {
     const fresh = await kugouApi.getEverydayRecommend();
     if (fresh.length > 0) {
       songs.value = fresh;
       if (uid) void writeDailyRecommendSnapshot(uid, fresh);
+    } else if (!songs.value.length) {
+      loadError.value = true;
     }
   } catch {
-    // keep cached today picks when offline
+    if (!songs.value.length) loadError.value = true;
   } finally {
     loading.value = false;
   }
+}
+
+onMounted(() => {
+  void loadDaily(false);
 });
+
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (ts && (loadError.value || !songs.value.length)) {
+      void loadDaily(true);
+    }
+  },
+);
 
 function shufflePlay() {
   if (!songs.value.length) return;
@@ -79,45 +113,179 @@ function shufflePlay() {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-5 pt-[calc(var(--safe-top)+56px)] pb-5 text-center">
-        <div class="w-44 h-44 mx-auto rounded-[18px] am-accent-bg shadow-xl flex flex-col items-center justify-center text-white">
-          <span class="text-[13px] font-semibold uppercase tracking-widest opacity-85">Daily Mix</span>
-          <span class="text-[36px] font-bold tracking-tight mt-1">{{ todayLabel }}</span>
-        </div>
-        <h1 class="text-[24px] font-bold tracking-tight mt-4 text-[var(--text-primary)]">{{ t('daily.title') }}</h1>
-        <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('daily.subtitle') }} · {{ t('common.songsCount', { count: songs.length }) }}</p>
+      <!-- Apple Music Editorial Atmosphere Hero Card -->
+      <div class="px-4 pt-[calc(var(--safe-top)+52px)] pb-4">
+        <section class="daily-hero-stage" data-daily-hero>
+          <img
+            v-if="heroCovers[0]"
+            :src="heroCovers[0]"
+            class="daily-hero-blur"
+            alt=""
+            aria-hidden="true"
+          />
+          <div class="daily-hero-scrim" aria-hidden="true" />
 
-        <div class="grid grid-cols-2 gap-3 mt-5 max-w-sm mx-auto">
-          <button
-            type="button"
-            class="h-11 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
-            :disabled="!songs.length"
-            @click="player.playQueue(songs, 0)"
-          >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
-            <span>{{ t('common.play') }}</span>
-          </button>
-          <button
-            type="button"
-            class="h-11 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
-            :disabled="!songs.length"
-            @click="shufflePlay"
-          >
-            <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
-            <span>{{ t('common.shuffle') }}</span>
-          </button>
-        </div>
+          <div class="relative z-[1] space-y-5">
+            <div class="flex items-start justify-between gap-3">
+              <!-- Editorial Date + Title -->
+              <div class="min-w-0 flex-1 space-y-2">
+                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full bg-white/14 text-white/92 text-[11px] font-semibold tracking-wide">
+                  <Icon :icon="iconSparkles" class="w-3.5 h-3.5" />
+                  <span>DAILY MIX · {{ todayMonthLabel }} {{ todayWeekday }}</span>
+                </div>
+                <div class="flex items-baseline gap-2.5">
+                  <span class="text-[42px] font-extrabold leading-none tracking-tight text-white tabular-nums">
+                    {{ todayDay }}
+                  </span>
+                  <div class="min-w-0">
+                    <h1 class="text-[22px] font-bold tracking-tight text-white leading-tight m-0 truncate">
+                      {{ t('daily.title') }}
+                    </h1>
+                    <p class="text-[12px] text-white/74 mt-1 m-0 truncate">
+                      {{ t('daily.subtitle') }} · {{ t('common.songsCount', { count: songs.length }) }}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Staggered 3-Cover Preview Stack -->
+              <div class="daily-cover-stack shrink-0">
+                <div v-if="heroCovers[2]" class="daily-stack-item is-back-2">
+                  <img :src="heroCovers[2]" class="w-full h-full object-cover" alt="" />
+                </div>
+                <div v-if="heroCovers[1]" class="daily-stack-item is-back-1">
+                  <img :src="heroCovers[1]" class="w-full h-full object-cover" alt="" />
+                </div>
+                <div class="daily-stack-item is-front">
+                  <img v-if="heroCovers[0]" :src="heroCovers[0]" class="w-full h-full object-cover" alt="" />
+                  <div v-else class="w-full h-full flex items-center justify-center bg-white/14 text-white/85">
+                    <Icon :icon="iconMusic" class="w-7 h-7" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="h-11 rounded-[14px] bg-white text-[#11131d] text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
+                :disabled="!songs.length"
+                @click="player.playQueue(songs, 0)"
+              >
+                <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
+                <span>{{ t('common.play') }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-11 rounded-[14px] bg-white/16 text-white text-[14.5px] font-semibold border border-white/18 flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
+                :disabled="!songs.length"
+                @click="shufflePlay"
+              >
+                <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
+                <span>{{ t('common.shuffle') }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
 
-      <div v-if="loading" class="py-12 text-center text-[14px] text-[var(--text-secondary)]">{{ t('common.loading') }}</div>
-      <div v-else>
+      <div v-if="loading" class="px-4 space-y-2.5">
+        <div v-for="i in 8" :key="i" class="h-14 rounded-2xl bg-[var(--bg-subtle)] animate-pulse" />
+      </div>
+
+      <div v-else-if="loadError && !songs.length" class="px-5 py-14 text-center space-y-3">
+        <p class="text-[13.5px] text-[var(--text-secondary)] m-0">网络连接较慢，未能获取今日推荐</p>
+        <button
+          type="button"
+          class="px-4 h-9 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
+          @click="loadDaily(true)"
+        >
+          <Icon :icon="iconRefresh" class="w-4 h-4" />
+          <span>重新加载</span>
+        </button>
+      </div>
+
+      <div v-else class="px-2">
         <SongRow
           v-for="(song, idx) in songs"
           :key="song.id"
           :song="song"
+          :index="idx"
+          :active="player.currentSong?.hash === song.hash"
           @play="player.playQueue(songs, idx)"
         />
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.daily-hero-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 26px;
+  padding: 20px 18px 18px;
+  background: linear-gradient(145deg, #213478 0%, #151c3b 58%, #101322 100%);
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+}
+
+.daily-hero-blur {
+  position: absolute;
+  top: -22%;
+  left: -18%;
+  width: 136%;
+  height: 144%;
+  object-fit: cover;
+  opacity: 0.42;
+  filter: blur(34px) saturate(1.55);
+  pointer-events: none;
+}
+
+.daily-hero-scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(165deg, rgba(16, 22, 46, 0.34) 0%, rgba(12, 15, 28, 0.72) 100%);
+  pointer-events: none;
+}
+
+.daily-cover-stack {
+  position: relative;
+  width: 92px;
+  height: 82px;
+}
+
+.daily-stack-item {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+.daily-stack-item.is-front {
+  right: 0;
+  top: 5px;
+  z-index: 3;
+}
+
+.daily-stack-item.is-back-1 {
+  right: 12px;
+  top: 2px;
+  transform: scale(0.92) rotate(-6deg);
+  opacity: 0.82;
+  z-index: 2;
+}
+
+.daily-stack-item.is-back-2 {
+  right: 22px;
+  top: 0;
+  transform: scale(0.84) rotate(-12deg);
+  opacity: 0.56;
+  z-index: 1;
+}
+</style>

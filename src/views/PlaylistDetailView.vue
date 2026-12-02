@@ -856,7 +856,7 @@ onUnmounted(() => {
     </Teleport>
 
     <!-- Confirmation Bottom Sheet when Multi-Select Download Exceeds 5 Tracks -->
-    <Transition name="lg-modal">
+    <Transition name="lg-modal" appear>
       <div
         v-if="batchDownloadConfirmSongs.length"
         class="fixed inset-0 z-[96] flex flex-col justify-end lg-scrim"
@@ -910,7 +910,7 @@ onUnmounted(() => {
     </Transition>
 
     <!-- Playlist Header Management Sheet -->
-    <Transition name="lg-modal">
+    <Transition name="lg-modal" appear>
       <div
         v-if="manageSheetOpen"
         class="fixed inset-0 z-[94] flex flex-col justify-end lg-scrim"
@@ -1016,7 +1016,7 @@ onUnmounted(() => {
     </Transition>
 
     <!-- Edit Playlist Info Liquid Glass Bottom Sheet -->
-    <Transition name="lg-modal">
+    <Transition name="lg-modal" appear>
       <div
         v-if="editModalOpen"
         class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
