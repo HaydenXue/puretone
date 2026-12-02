@@ -200,18 +200,21 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
     expect(library).not.toContain('backdrop-blur-md');
   });
 
-  it('aligns version metadata & CHANGELOG notes to 2.7.2-beta.6 (versionCode 51)', () => {
+  it('aligns version metadata & CHANGELOG notes to stable 2.7.2 (versionCode 52)', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.7.2-beta.6');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.6');
+    expect(pkg.version).toBe('2.7.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.2');
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 51');
-    expect(gradle).toContain('versionName "2.7.2-beta.6"');
+    expect(gradle).toContain('versionCode 52');
+    expect(gradle).toContain('versionName "2.7.2"');
 
-    const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.6');
-    expect(notes).toContain('78vh');
-    expect(notes).toContain('词轴');
-    expect(notes).toContain('EchoSystemPlugin.kt');
+    const stableNotes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2');
+    expect(stableNotes).toContain('78vh');
+    expect(stableNotes).toContain('词轴');
+    expect(stableNotes).toContain('AudioEffectSheet.vue');
+
+    const beta6Notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.6');
+    expect(beta6Notes).toContain('EchoSystemPlugin.kt');
   });
 });
