@@ -452,9 +452,23 @@ function getWebFallback() {
   return webFallback;
 }
 
+function withBridgeTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return Promise.race<T>([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(errorMessage)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
 export const echoPlayer = {
   async load(options: Parameters<EchoPlayerPluginInterface['load']>[0]) {
-    if (Capacitor.isNativePlatform()) return EchoPlayerNative.load(options);
+    if (Capacitor.isNativePlatform()) {
+      return withBridgeTimeout(EchoPlayerNative.load(options), 12000, '播放器加载超时，请重试');
+    }
     return getWebFallback().load(options);
   },
   async syncUpcomingTracks(tracks: UpcomingNativeTrack[]) {
@@ -546,7 +560,11 @@ export const echoPlayer = {
   }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }> {
     const wetMix = Math.max(0, Math.min(1, Number(options.wetMix ?? 1)));
     if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.applySpatialEffect({ ...options, wetMix }).catch((err: any) => ({
+      return withBridgeTimeout(
+        EchoPlayerNative.applySpatialEffect({ ...options, wetMix }),
+        22000,
+        '空间音效加载超时，请检查网络后重试',
+      ).catch((err: any) => ({
         ok: false,
         error: err?.message || '空间音效加载失败',
       }));
@@ -593,7 +611,9 @@ export const echoPlayer = {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVocalRemovalConfig(options).catch(() => {});
   },
   async crossfadeToTrack(options: Parameters<EchoPlayerPluginInterface['crossfadeToTrack']>[0]) {
-    if (Capacitor.isNativePlatform()) return EchoPlayerNative.crossfadeToTrack(options);
+    if (Capacitor.isNativePlatform()) {
+      return withBridgeTimeout(EchoPlayerNative.crossfadeToTrack(options), 12000, '切换曲目超时，请重试');
+    }
     return getWebFallback().load(options);
   },
   async setTransitionConfig(options: TransitionConfigPayload) {
@@ -771,7 +791,11 @@ export const echoPlayer = {
     audioTrackIndex?: number;
   }): Promise<{ ok: boolean; error?: string }> {
     if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.swapTrackVariantStream(options).catch((err: any) => ({
+      return withBridgeTimeout(
+        EchoPlayerNative.swapTrackVariantStream(options),
+        12000,
+        '音轨切换超时，请检查网络后重试',
+      ).catch((err: any) => ({
         ok: false,
         error: err?.message || '音轨切换失败',
       }));
@@ -780,14 +804,22 @@ export const echoPlayer = {
   },
   async selectVariantAudioTrack(options: { audioTrackIndex: number; variantId?: string }): Promise<boolean> {
     if (Capacitor.isNativePlatform()) {
-      const r = await EchoPlayerNative.selectVariantAudioTrack(options).catch(() => ({ ok: false }));
+      const r = await withBridgeTimeout(
+        EchoPlayerNative.selectVariantAudioTrack(options),
+        8000,
+        '音轨选择超时',
+      ).catch(() => ({ ok: false }));
       return Boolean(r?.ok);
     }
     return false;
   },
   async restoreOriginalTrackStream(): Promise<boolean> {
     if (Capacitor.isNativePlatform()) {
-      const r = await EchoPlayerNative.restoreOriginalTrackStream().catch(() => ({ ok: false }));
+      const r = await withBridgeTimeout(
+        EchoPlayerNative.restoreOriginalTrackStream(),
+        10000,
+        '恢复原声超时',
+      ).catch(() => ({ ok: false }));
       return Boolean(r?.ok);
     }
     return false;

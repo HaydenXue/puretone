@@ -11,6 +11,7 @@ export interface SafeAreaInsets {
 export interface AppLaunchFlags {
   openNowPlaying: boolean;
   pendingDeepLink?: string;
+  pendingOpenPluginId?: string;
   versionName: string;
   versionCode: number;
 }
@@ -264,6 +265,7 @@ export interface EchoSystemPluginInterface {
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'openPluginIntent', listener: (ev: { pluginId: string }) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'deepLink', listener: (ev: { url: string }) => void): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'updateDownloadProgress',
@@ -922,6 +924,17 @@ export const echoSystem = {
   async onOpenNowPlayingIntent(cb: () => void): Promise<() => void> {
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('openNowPlayingIntent', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onOpenPluginIntent(cb: (pluginId: string) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('openPluginIntent', (ev) => {
+        const pid = String(ev?.pluginId || '').trim();
+        if (pid) cb(pid);
+      });
       return () => void h.remove();
     }
     return () => {};

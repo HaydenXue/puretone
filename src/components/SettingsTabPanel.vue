@@ -4,7 +4,9 @@ import { Icon } from '@iconify/vue';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconAppWindow from '@iconify/icons-tabler/app-window';
 import iconBrandGithub from '@iconify/icons-tabler/brand-github';
+import iconCheck from '@iconify/icons-tabler/check';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconCopy from '@iconify/icons-tabler/copy';
 import iconDatabase from '@iconify/icons-tabler/database';
 import iconDeviceMobile from '@iconify/icons-tabler/device-mobile';
@@ -23,6 +25,7 @@ import iconPalette from '@iconify/icons-tabler/palette';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
+import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconWorld from '@iconify/icons-tabler/world';
 import {
   useSettingsStore,
@@ -72,6 +75,8 @@ const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
+const showLanguagePanel = ref(false);
+const showLyricsDisplayPanel = ref(false);
 const showSystemPermPanel = ref(false);
 const showBackupPanel = ref(false);
 const showUpdateRoutePanel = ref(false);
@@ -158,6 +163,11 @@ const langOptions = computed<Array<{ id: AppLocale; label: string }>>(() => [
   { id: 'en', label: t('settings.lang.en') },
 ]);
 
+const activeLangLabel = computed(() => {
+  const found = langOptions.value.find((o) => o.id === settings.locale);
+  return found?.label || t('settings.lang.system');
+});
+
 const lyricSizeOptions = computed<Array<{ id: LyricFontSize; label: string }>>(() => [
   { id: 'standard', label: t('settings.lyricSize.standard') },
   { id: 'large', label: t('settings.lyricSize.large') },
@@ -174,6 +184,14 @@ const effectiveLyricRenderMode = computed<LyricRenderMode>({
   set: (val) => {
     settings.lyricRenderMode = val === 'line' ? 'line' : 'karaoke';
   },
+});
+
+const lyricsSummaryBadge = computed(() => {
+  const modeLabel =
+    effectiveLyricRenderMode.value === 'line' ? t('settings.lyricModeLine') : t('settings.lyricModeKaraoke');
+  const sizeFound = lyricSizeOptions.value.find((o) => o.id === settings.lyricFontSize);
+  const sizeLabel = sizeFound?.label || t('settings.lyricSize.standard');
+  return `${modeLabel} · ${sizeLabel}`;
 });
 
 const landscapeDefaultModeOptions = computed<Array<{ id: LandscapeStageMode; label: string }>>(() => {
@@ -232,6 +250,18 @@ const desktopLyricsStyleOptions = computed<Array<{ id: DesktopLyricsStyle; label
 ]);
 
 const currentChangelogBody = computed(() => extractVersionChangelog(changelogMd, appVersion.value));
+
+function selectAppearance(mode: AppearanceMode) {
+  if (settings.appearance === mode) return;
+  echoSystem.haptic('selection');
+  settings.appearance = mode;
+}
+
+function selectAccentMode(mode: AccentThemeMode) {
+  if (settings.accentMode === mode) return;
+  echoSystem.haptic('selection');
+  settings.accentMode = mode;
+}
 
 async function refreshDeviceStats() {
   const [perm, overlayPerm, batteryOk, cache, snapStats, ver] = await Promise.all([
@@ -489,76 +519,191 @@ async function handleCopyDiagnostics() {
 </script>
 
 <template>
-  <!-- Group 1: 外观与体验 (Appearance, Accent, Language & Haptics) -->
+  <!-- Group 1: 外观与体验 (Visual Theme Cards, Swatch Accent Cards, Folded Language & Haptics) -->
   <section class="space-y-2">
-    <div class="flex items-center gap-2 px-1.5">
-      <span
-        class="w-6 h-6 rounded-[8px] inline-flex items-center justify-center shrink-0"
-        style="background: rgba(175, 82, 222, 0.14); color: #af52de"
-      >
+    <div class="st-group-head">
+      <span class="st-group-dot st-tone-violet">
         <Icon :icon="iconPalette" class="w-3.5 h-3.5" />
       </span>
-      <span class="text-[12px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-        {{ t('settings.groupAppearance') }}
-      </span>
+      <span class="st-group-title">{{ t('settings.groupAppearance') }}</span>
     </div>
-    <div class="rounded-[24px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
-      <div class="px-4 py-3 space-y-2">
-        <div class="text-[14px] font-medium text-[var(--text-primary)]">{{ t('settings.appearance') }}</div>
-        <SegmentedControl v-model="settings.appearance" :options="appearanceOptions" />
-      </div>
 
-      <div class="px-4 py-3 space-y-2">
-        <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
-          <Icon :icon="iconPalette" class="w-4 h-4 am-accent-text shrink-0" />
-          <span class="truncate">{{ t('settings.accent') }}</span>
+    <div class="st-card divide-y divide-[var(--hairline)]">
+      <!-- Visual 3-Card Theme Picker -->
+      <div class="px-4 py-3.5 space-y-2.5" data-appearance-cards>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="st-badge st-tone-violet">
+              <Icon :icon="iconPalette" class="w-4 h-4" />
+            </span>
+            <span class="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+              {{ t('settings.appearance') }}
+            </span>
+          </div>
+          <span class="text-[11.5px] font-medium text-[var(--text-tertiary)] shrink-0">
+            {{ appearanceOptions.find((o) => o.id === settings.appearance)?.label }}
+          </span>
         </div>
-        <SegmentedControl v-model="settings.accentMode" :options="accentOptions" />
-      </div>
 
-      <div class="px-4 py-3 space-y-2">
-        <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
-          <Icon :icon="iconLanguage" class="w-4 h-4 am-accent-text shrink-0" />
-          <span class="truncate">{{ t('settings.language') }}</span>
+        <div class="grid grid-cols-3 gap-2.5">
+          <button
+            v-for="opt in appearanceOptions"
+            :key="opt.id"
+            type="button"
+            class="st-theme-tile am-tap"
+            :class="{ 'is-selected': settings.appearance === opt.id }"
+            @click="selectAppearance(opt.id)"
+          >
+            <div class="st-theme-preview" :class="`is-${opt.id}`">
+              <!-- Split Auto Preview -->
+              <template v-if="opt.id === 'system'">
+                <div class="st-preview-half is-light">
+                  <div class="st-mini-bar w-7 bg-[#d7dce8]" />
+                  <div class="st-mini-card bg-white" />
+                </div>
+                <div class="st-preview-half is-dark">
+                  <div class="st-mini-bar w-6 bg-[#3b4254]" />
+                  <div class="st-mini-card bg-[#252730]" />
+                </div>
+              </template>
+              <!-- Pure Light Preview -->
+              <template v-else-if="opt.id === 'light'">
+                <div class="st-preview-full is-light">
+                  <div class="st-mini-bar w-10 bg-[#d8dde9]" />
+                  <div class="st-mini-card bg-white" />
+                  <div class="st-mini-pill bg-[#3456be]/20" />
+                </div>
+              </template>
+              <!-- Pure OLED Dark Preview -->
+              <template v-else>
+                <div class="st-preview-full is-dark">
+                  <div class="st-mini-bar w-10 bg-[#3c4152]" />
+                  <div class="st-mini-card bg-[#23252d]" />
+                  <div class="st-mini-pill bg-[#6b96ff]/35" />
+                </div>
+              </template>
+              <span v-if="settings.appearance === opt.id" class="st-theme-check">
+                <Icon :icon="iconCheck" class="w-2.5 h-2.5 text-white" />
+              </span>
+            </div>
+            <span
+              class="text-[11.5px] font-semibold mt-1.5 truncate"
+              :class="settings.appearance === opt.id ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
+            >
+              {{ opt.label }}
+            </span>
+          </button>
         </div>
-        <SegmentedControl v-model="settings.locale" :options="langOptions" />
       </div>
 
+      <!-- Visual 2-Card Accent Swatch Selector -->
+      <div class="px-4 py-3.5 space-y-2.5" data-accent-cards>
+        <div class="flex items-center gap-2.5">
+          <span class="st-badge st-tone-pink">
+            <Icon :icon="iconSparkles" class="w-4 h-4" />
+          </span>
+          <span class="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+            {{ t('settings.accent') }}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            v-for="opt in accentOptions"
+            :key="opt.id"
+            type="button"
+            class="st-swatch-card am-tap"
+            :class="{ 'is-selected': settings.accentMode === opt.id }"
+            @click="selectAccentMode(opt.id)"
+          >
+            <span
+              class="st-swatch-orb shrink-0"
+              :class="opt.id === 'dynamic' ? 'is-dynamic' : 'is-moonlit'"
+            />
+            <span class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate flex-1 text-left">
+              {{ opt.label }}
+            </span>
+            <Icon
+              v-if="settings.accentMode === opt.id"
+              :icon="iconCheck"
+              class="w-4 h-4 am-accent-text shrink-0"
+            />
+          </button>
+        </div>
+      </div>
+
+      <!-- Folded Language Summary Row -->
+      <div data-language-fold>
+        <button
+          type="button"
+          class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
+          @click="echoSystem.haptic('selection'); showLanguagePanel = !showLanguagePanel"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="st-badge st-tone-blue">
+              <Icon :icon="iconLanguage" class="w-4 h-4" />
+            </span>
+            <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">
+              {{ t('settings.language') }}
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)] shrink-0">
+            <span class="font-medium">{{ activeLangLabel }}</span>
+            <Icon
+              :icon="iconChevronDown"
+              class="w-3.5 h-3.5 opacity-70 transition-transform"
+              :class="{ 'rotate-180': showLanguagePanel }"
+            />
+          </div>
+        </button>
+        <div v-if="showLanguagePanel" class="px-4 pb-3.5 pt-0.5">
+          <SegmentedControl v-model="settings.locale" :options="langOptions" />
+        </div>
+      </div>
+
+      <!-- Haptics Row -->
       <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-haptics-setting>
-        <div class="min-w-0">
-          <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.hapticsTitle') }}</div>
-          <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.hapticsSub') }}</div>
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="st-badge st-tone-teal">
+            <Icon :icon="iconWaveSine" class="w-4 h-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">
+              {{ t('settings.hapticsTitle') }}
+            </div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">
+              {{ t('settings.hapticsSub') }}
+            </div>
+          </div>
         </div>
         <input v-model="settings.hapticsEnabled" type="checkbox" class="ios-switch shrink-0" data-haptics-toggle />
       </label>
     </div>
   </section>
 
-  <!-- Group 2: 播放与歌词 (Audio Sheet Entry, Landscape Stage, Lyrics & Floating Overlay) -->
+  <!-- Group 2: 播放与歌词 (Audio Entry, Landscape Stage, Folded Lyrics Display & Floating Overlay) -->
   <section class="space-y-2">
-    <div class="flex items-center gap-2 px-1.5">
-      <span
-        class="w-6 h-6 rounded-[8px] inline-flex items-center justify-center shrink-0"
-        style="background: rgba(250, 45, 72, 0.14); color: #fa2d48"
-      >
+    <div class="st-group-head">
+      <span class="st-group-dot st-tone-rose">
         <Icon :icon="iconHeadphones" class="w-3.5 h-3.5" />
       </span>
-      <span class="text-[12px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-        {{ t('settings.groupLyrics') }}
-      </span>
+      <span class="st-group-title">{{ t('settings.groupLyrics') }}</span>
     </div>
-    <div class="rounded-[24px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
-      <!-- Single unified entry to AudioEffectSheet (Song FX, Spatial, Loudness & Transitions, EQ) -->
+
+    <div class="st-card divide-y divide-[var(--hairline)]">
+      <!-- Single Unified Focal Entry to AudioEffectSheet -->
       <button
         type="button"
-        class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
+        class="w-full px-4 py-3.5 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
         data-settings-audio-entry
         @click="openAudioEffectSheet"
       >
         <div class="flex items-center gap-2.5 min-w-0">
-          <Icon :icon="iconAdjustments" class="w-4 h-4 am-accent-text shrink-0" />
+          <span class="st-badge st-tone-audio-grad">
+            <Icon :icon="iconAdjustments" class="w-4 h-4 text-white" />
+          </span>
           <div class="min-w-0">
-            <div class="text-[14px] font-medium text-[var(--text-primary)] truncate">
+            <div class="text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
               {{ t('settings.audioEffectEntryTitle') }}
             </div>
             <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
@@ -566,20 +711,27 @@ async function handleCopyDiagnostics() {
             </div>
           </div>
         </div>
-        <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text shrink-0">
-          {{ audioEntryBadge }}
-        </span>
+        <div class="flex items-center gap-1 shrink-0">
+          <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text">
+            {{ audioEntryBadge }}
+          </span>
+          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)]" />
+        </div>
       </button>
 
-      <!-- Default Landscape Stage Mode (unlocked when landscape plugin active) -->
+      <!-- Default Landscape Stage Mode -->
       <div
         v-if="landscapeDefaultModeOptions.length > 0"
-        class="px-4 py-3 space-y-2"
+        class="px-4 py-3 space-y-2.5"
         data-landscape-default-mode-setting
       >
-        <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
-          <Icon :icon="iconDeviceMobile" class="w-4 h-4 am-accent-text shrink-0" />
-          <span class="truncate">{{ t('settings.landscapeDefaultMode') }}</span>
+        <div class="flex items-center gap-2.5">
+          <span class="st-badge st-tone-indigo">
+            <Icon :icon="iconDeviceMobile" class="w-4 h-4" />
+          </span>
+          <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">
+            {{ t('settings.landscapeDefaultMode') }}
+          </span>
         </div>
         <SegmentedControl v-model="effectiveLandscapeDefaultMode" :options="landscapeDefaultModeOptions" />
       </div>
@@ -590,55 +742,95 @@ async function handleCopyDiagnostics() {
         data-landscape-plugin-hint
         @click="emit('switch-to-plugins')"
       >
-        <div class="min-w-0">
-          <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">
-            {{ t('settings.landscapeDefaultMode') }}
-          </div>
-          <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">
-            {{ t('settings.landscapeDecoupledHint') }}
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="st-badge st-tone-indigo">
+            <Icon :icon="iconDeviceMobile" class="w-4 h-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">
+              {{ t('settings.landscapeDefaultMode') }}
+            </div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">
+              {{ t('settings.landscapeDecoupledHint') }}
+            </div>
           </div>
         </div>
-        <span class="text-[12px] font-semibold am-accent-text shrink-0">{{ t('settings.enableAction') }}</span>
+        <span class="text-[12px] font-semibold am-accent-text shrink-0 inline-flex items-center gap-0.5">
+          <span>{{ t('settings.enableAction') }}</span>
+          <Icon :icon="iconChevronRight" class="w-3.5 h-3.5" />
+        </span>
       </button>
 
-      <!-- Lyrics Font Size & Render Mode -->
-      <div class="px-4 py-3 space-y-2">
-        <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
-          <Icon :icon="iconMessageQuote" class="w-4 h-4 am-accent-text shrink-0" />
-          <span class="truncate">{{ t('settings.lyricSize') }}</span>
+      <!-- Folded Lyrics Display & Style Summary Row -->
+      <div data-lyrics-display-fold>
+        <button
+          type="button"
+          class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
+          @click="echoSystem.haptic('selection'); showLyricsDisplayPanel = !showLyricsDisplayPanel"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="st-badge st-tone-rose">
+              <Icon :icon="iconMessageQuote" class="w-4 h-4" />
+            </span>
+            <div class="min-w-0">
+              <div class="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                {{ t('settings.lyricsDisplayTitle') }}
+              </div>
+              <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ t('settings.lyricsDisplaySub') }}
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)]">
+              {{ lyricsSummaryBadge }}
+            </span>
+            <Icon
+              :icon="iconChevronDown"
+              class="w-3.5 h-3.5 opacity-70 transition-transform"
+              :class="{ 'rotate-180': showLyricsDisplayPanel }"
+            />
+          </div>
+        </button>
+
+        <div v-if="showLyricsDisplayPanel" class="px-4 pb-3.5 pt-0.5">
+          <div class="st-inset-box divide-y divide-[var(--hairline)]">
+            <div class="p-3 space-y-2">
+              <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('settings.lyricSize') }}</div>
+              <SegmentedControl v-model="settings.lyricFontSize" :options="lyricSizeOptions" />
+            </div>
+
+            <div class="p-3 space-y-2" data-lyric-render-mode-setting>
+              <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('settings.lyricRenderMode') }}</div>
+              <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
+            </div>
+
+            <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.coverLyrics') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.coverLyricsSub') }}</div>
+              </div>
+              <input v-model="settings.showCoverLyricsPreview" type="checkbox" class="ios-switch shrink-0" />
+            </label>
+
+            <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
+              </div>
+              <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
+            </label>
+          </div>
         </div>
-        <SegmentedControl v-model="settings.lyricFontSize" :options="lyricSizeOptions" />
       </div>
-
-      <div class="px-4 py-3 space-y-2" data-lyric-render-mode-setting>
-        <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
-          <Icon :icon="iconSparkles" class="w-4 h-4 am-accent-text shrink-0" />
-          <span class="truncate">{{ t('settings.lyricRenderMode') }}</span>
-        </div>
-        <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
-      </div>
-
-      <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-        <div class="min-w-0">
-          <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.coverLyrics') }}</div>
-          <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.coverLyricsSub') }}</div>
-        </div>
-        <input v-model="settings.showCoverLyricsPreview" type="checkbox" class="ios-switch shrink-0" />
-      </label>
-
-      <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-        <div class="min-w-0">
-          <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
-          <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
-        </div>
-        <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
-      </label>
 
       <!-- Native Desktop Floating Lyrics -->
       <div class="px-4 py-3 space-y-3" data-desktop-lyrics-card>
         <label class="flex items-center justify-between gap-3 cursor-pointer">
-          <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <Icon :icon="iconAppWindow" class="w-4 h-4 am-accent-text shrink-0 mt-0.5" />
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
+            <span class="st-badge st-tone-teal">
+              <Icon :icon="iconAppWindow" class="w-4 h-4" />
+            </span>
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
                 <span class="truncate">{{ t('settings.desktopLyrics') }}</span>
@@ -661,7 +853,7 @@ async function handleCopyDiagnostics() {
           />
         </label>
 
-        <div v-if="settings.desktopLyricsEnabled" class="space-y-3 pt-1" data-desktop-lyrics-controls>
+        <div v-if="settings.desktopLyricsEnabled" class="st-inset-box p-3 space-y-3" data-desktop-lyrics-controls>
           <div class="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -673,7 +865,7 @@ async function handleCopyDiagnostics() {
             </button>
             <button
               type="button"
-              class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+              class="h-8.5 px-3 rounded-xl bg-[var(--bg-card)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate shadow-xs"
               @click="lockScreenPermGranted ? handleUnlockDesktopLyrics() : handleOpenLockScreenPerm()"
             >
               <Icon :icon="iconLockOpen" class="w-3.5 h-3.5 shrink-0" />
@@ -718,25 +910,23 @@ async function handleCopyDiagnostics() {
     </div>
   </section>
 
-  <!-- Group 3: 存储与系统 (Audio Cache, Snapshot Cache, Folded System Perms & JSON Backup) -->
+  <!-- Group 3: 存储与系统 (Audio Cache, Snapshot Cache, System Perms & JSON Backup) -->
   <section class="space-y-2">
-    <div class="flex items-center gap-2 px-1.5">
-      <span
-        class="w-6 h-6 rounded-[8px] inline-flex items-center justify-center shrink-0"
-        style="background: rgba(52, 199, 89, 0.14); color: #34c759"
-      >
+    <div class="st-group-head">
+      <span class="st-group-dot st-tone-green">
         <Icon :icon="iconDatabase" class="w-3.5 h-3.5" />
       </span>
-      <span class="text-[12px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-        {{ t('settings.groupSystem') }}
-      </span>
+      <span class="st-group-title">{{ t('settings.groupSystem') }}</span>
     </div>
-    <div class="rounded-[24px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+
+    <div class="st-card divide-y divide-[var(--hairline)]">
       <!-- Audio Cache -->
-      <div class="px-4 py-3 space-y-2.5">
+      <div class="px-4 py-3.5 space-y-2.5">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
-            <Icon :icon="iconDatabase" class="w-4 h-4 am-accent-text shrink-0" />
+            <span class="st-badge st-tone-green">
+              <Icon :icon="iconDatabase" class="w-4 h-4" />
+            </span>
             <div class="min-w-0">
               <div class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('settings.cacheTitle') }}</div>
               <div class="text-[11px] text-[var(--text-secondary)] tabular-nums truncate mt-0.5">
@@ -753,8 +943,8 @@ async function handleCopyDiagnostics() {
             {{ clearingCache ? t('settings.btnClearing') : t('settings.btnClear') }}
           </button>
         </div>
-        <div v-if="settings.audioCacheMaxMb > 0" class="h-[5px] rounded-full bg-[var(--bg-subtle)] overflow-hidden">
-          <div class="h-full rounded-full am-accent-bg transition-all duration-300" :style="{ width: `${cacheUsagePercent}%` }" />
+        <div v-if="settings.audioCacheMaxMb > 0" class="h-[6px] rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+          <div class="h-full rounded-full st-cache-fill transition-all duration-300" :style="{ width: `${cacheUsagePercent}%` }" />
         </div>
         <SegmentedControl
           :model-value="settings.audioCacheMaxMb"
@@ -767,7 +957,9 @@ async function handleCopyDiagnostics() {
       <!-- Playlist & Home Snapshot Cache -->
       <div class="px-4 py-3 flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 min-w-0">
-          <Icon :icon="iconFolder" class="w-4 h-4 am-accent-text shrink-0" />
+          <span class="st-badge st-tone-amber">
+            <Icon :icon="iconFolder" class="w-4 h-4" />
+          </span>
           <div class="min-w-0">
             <div class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('settings.snapshotCacheTitle') }}</div>
             <div class="text-[11px] text-[var(--text-secondary)] tabular-nums truncate mt-0.5">
@@ -793,11 +985,26 @@ async function handleCopyDiagnostics() {
           @click="echoSystem.haptic('selection'); showSystemPermPanel = !showSystemPermPanel"
         >
           <div class="flex items-center gap-2.5 min-w-0">
-            <Icon :icon="iconDeviceMobile" class="w-4 h-4 am-accent-text shrink-0" />
+            <span class="st-badge st-tone-indigo">
+              <Icon :icon="iconDeviceMobile" class="w-4 h-4" />
+            </span>
             <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('settings.systemAndPermissions') }}</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="w-2 h-2 rounded-full" :class="notifGranted && batteryUnrestricted ? 'bg-[#34c759]' : 'bg-[#ff9500]'" />
+            <span
+              class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1"
+              :class="
+                notifGranted && batteryUnrestricted
+                  ? 'bg-[#34c759]/14 text-[#239941]'
+                  : 'bg-[#ff9500]/14 text-[#c97200]'
+              "
+            >
+              <span
+                class="w-1.5 h-1.5 rounded-full"
+                :class="notifGranted && batteryUnrestricted ? 'bg-[#34c759]' : 'bg-[#ff9500]'"
+              />
+              <span>{{ notifGranted && batteryUnrestricted ? t('settings.permStatusReady') : t('settings.permStatusPending') }}</span>
+            </span>
             <Icon
               :icon="iconChevronDown"
               class="w-3.5 h-3.5 transition-transform opacity-70"
@@ -858,7 +1065,9 @@ async function handleCopyDiagnostics() {
           @click="echoSystem.haptic('selection'); showBackupPanel = !showBackupPanel"
         >
           <div class="flex items-center gap-2.5 min-w-0">
-            <Icon :icon="iconFileExport" class="w-4 h-4 am-accent-text shrink-0" />
+            <span class="st-badge st-tone-teal">
+              <Icon :icon="iconFileExport" class="w-4 h-4" />
+            </span>
             <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('settings.backupEntryTitle') }}</span>
           </div>
           <Icon
@@ -899,31 +1108,25 @@ async function handleCopyDiagnostics() {
     </div>
   </section>
 
-  <!-- Group 4: 更新与关于 (Version Update + Folded Brand Philosophy / Legal / Diagnostics) -->
+  <!-- Group 4: 更新与关于 (Version Hero Card, Auto-Check, Channels & Folded About) -->
   <section class="space-y-2.5" data-settings-update>
-    <div class="flex items-center gap-2 px-1.5">
-      <span
-        class="w-6 h-6 rounded-[8px] inline-flex items-center justify-center shrink-0"
-        style="background: rgba(255, 149, 0, 0.14); color: #ff9500"
-      >
+    <div class="st-group-head">
+      <span class="st-group-dot st-tone-amber">
         <Icon :icon="iconDownload" class="w-3.5 h-3.5" />
       </span>
-      <span class="text-[12px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-        {{ t('settings.groupUpdate') }}
-      </span>
+      <span class="st-group-title">{{ t('settings.groupUpdate') }}</span>
     </div>
-    <div class="rounded-[24px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+
+    <div class="st-card divide-y divide-[var(--hairline)]">
       <!-- Hero Version Row -->
-      <div class="px-4 py-3 space-y-2.5">
+      <div class="px-4 py-3.5 space-y-2.5">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
-            <div class="w-9 h-9 rounded-xl am-accent-soft am-accent-text flex items-center justify-center shrink-0">
-              <Icon :icon="iconDownload" class="w-4.5 h-4.5" />
-            </div>
+            <PureToneMark :size="40" class="rounded-[12px] shadow-xs shrink-0" />
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
                 <span class="text-[15px] font-bold text-[var(--text-primary)] tabular-nums truncate">
-                  v{{ appVersion }}
+                  MELUNE v{{ appVersion }}
                 </span>
                 <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold text-[var(--text-secondary)] shrink-0">
                   {{ settings.updateChannel === 'beta' ? t('update.releaseBetaShort') : t('update.releaseStable') }}
@@ -983,9 +1186,14 @@ async function handleCopyDiagnostics() {
 
       <!-- Auto-check Update Toggle -->
       <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-        <div class="min-w-0">
-          <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.autoCheckUpdate') }}</div>
-          <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.autoCheckUpdateSub') }}</div>
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="st-badge st-tone-blue">
+            <Icon :icon="iconRefresh" class="w-4 h-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.autoCheckUpdate') }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.autoCheckUpdateSub') }}</div>
+          </div>
         </div>
         <input v-model="settings.autoCheckUpdate" type="checkbox" class="ios-switch shrink-0" />
       </label>
@@ -997,7 +1205,12 @@ async function handleCopyDiagnostics() {
           class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
           @click="echoSystem.haptic('selection'); showUpdateRoutePanel = !showUpdateRoutePanel"
         >
-          <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('update.channel') }}</span>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="st-badge st-tone-amber">
+              <Icon :icon="iconWorld" class="w-4 h-4" />
+            </span>
+            <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('update.channel') }}</span>
+          </div>
           <div class="flex items-center gap-1 text-[12px] text-[var(--text-secondary)] shrink-0">
             <span>
               {{ settings.updateChannel === 'beta' ? t('update.releaseBetaShort') : t('update.releaseStable') }} ·
@@ -1038,7 +1251,9 @@ async function handleCopyDiagnostics() {
           @click="echoSystem.haptic('selection'); showUpdateMorePanel = !showUpdateMorePanel"
         >
           <div class="flex items-center gap-2.5 min-w-0">
-            <Icon :icon="iconInfoCircle" class="w-4 h-4 am-accent-text shrink-0" />
+            <span class="st-badge st-tone-slate">
+              <Icon :icon="iconInfoCircle" class="w-4 h-4" />
+            </span>
             <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">{{ t('settings.moreAboutEntryTitle') }}</span>
           </div>
           <div class="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] shrink-0">
@@ -1194,6 +1409,231 @@ async function handleCopyDiagnostics() {
 </template>
 
 <style scoped>
+.st-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+}
+
+.st-group-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.st-card {
+  border-radius: 22px;
+  background: var(--bg-card);
+  overflow: hidden;
+  border: 0.5px solid var(--hairline);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.dark .st-card {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.st-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-tone-violet {
+  background: rgba(175, 82, 222, 0.14);
+  color: #af52de;
+}
+.st-tone-blue {
+  background: rgba(52, 120, 246, 0.14);
+  color: #3478f6;
+}
+.st-tone-rose {
+  background: rgba(250, 45, 72, 0.14);
+  color: #fa2d48;
+}
+.st-tone-pink {
+  background: rgba(236, 72, 153, 0.14);
+  color: #ec4899;
+}
+.st-tone-teal {
+  background: rgba(20, 184, 166, 0.14);
+  color: #0d9488;
+}
+.st-tone-green {
+  background: rgba(52, 199, 89, 0.15);
+  color: #28a745;
+}
+.st-tone-amber {
+  background: rgba(255, 149, 0, 0.15);
+  color: #e68600;
+}
+.st-tone-indigo {
+  background: rgba(88, 86, 214, 0.15);
+  color: #5856d6;
+}
+.st-tone-slate {
+  background: rgba(118, 118, 128, 0.15);
+  color: var(--text-secondary);
+}
+.st-tone-audio-grad {
+  background: linear-gradient(135deg, #fa2d48 0%, #6366f1 100%);
+  box-shadow: 0 2px 6px rgba(99, 102, 241, 0.28);
+}
+
+.st-theme-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.st-theme-preview {
+  position: relative;
+  width: 100%;
+  height: 54px;
+  border-radius: 13px;
+  overflow: hidden;
+  border: 1.5px solid var(--hairline);
+  display: flex;
+  transition: border-color 180ms ease;
+}
+
+.st-theme-tile.is-selected .st-theme-preview {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(52, 86, 190, 0.16);
+}
+
+.dark .st-theme-tile.is-selected .st-theme-preview {
+  box-shadow: 0 0 0 2px rgba(107, 150, 255, 0.24);
+}
+
+.st-preview-half {
+  width: 50%;
+  height: 100%;
+  padding: 8px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.st-preview-full {
+  width: 100%;
+  height: 100%;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.st-preview-half.is-light,
+.st-preview-full.is-light {
+  background: #f2f4f9;
+}
+
+.st-preview-half.is-dark,
+.st-preview-full.is-dark {
+  background: #14151a;
+}
+
+.st-mini-bar {
+  height: 5px;
+  border-radius: 999px;
+}
+
+.st-mini-card {
+  height: 16px;
+  border-radius: 5px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.st-mini-pill {
+  width: 24px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.st-theme-check {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.st-swatch-card {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1.5px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.st-swatch-card.is-selected {
+  background: rgba(52, 86, 190, 0.10);
+  border-color: rgba(52, 86, 190, 0.40);
+}
+
+.dark .st-swatch-card.is-selected {
+  background: rgba(107, 150, 255, 0.15);
+  border-color: rgba(107, 150, 255, 0.45);
+}
+
+.st-swatch-orb {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45), 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.st-swatch-orb.is-dynamic {
+  background: linear-gradient(135deg, #fa2d48 0%, #f59e0b 38%, #10b981 72%, #3b82f6 100%);
+}
+
+.st-swatch-orb.is-moonlit {
+  background: linear-gradient(135deg, #4b7bff 0%, #2a49b8 100%);
+}
+
+.st-inset-box {
+  border-radius: 16px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.st-cache-fill {
+  background: linear-gradient(90deg, var(--accent) 0%, #6366f1 100%);
+}
+
 .ml-about-hero {
   background: var(--ml-about-bg);
   border: 1px solid var(--ml-about-border);

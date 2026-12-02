@@ -133,7 +133,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     checkManifest('melune-local-music', '2.4.0', 'page', 'library');
     checkManifest('melune-song-download', '1.1.0', 'page', 'library');
     checkManifest('melune-playlist-import', '2.0.1', 'page');
-    checkManifest('melune-audio-match', '2.0.0', 'sheet', 'none');
+    checkManifest('melune-audio-match', '2.0.1', 'sheet', 'none');
     checkManifest('melune-smart-unblock', '1.3.0', 'sheet');
     checkManifest('melune-folia', '3.1.0', 'sheet');
 

@@ -300,7 +300,8 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
     expect(audioSheet).toContain('lg-sheet-slide');
     expect(audioSheet).toContain('useDraggableSheet');
     expect(audioEnginePanel).toContain('ios-switch');
-    expect(audioSheet).toContain('<SegmentedControl');
+    expect(audioEnginePanel).toContain('<SegmentedControl');
+    expect(audioSheet).toContain('aes-underline-tabs');
     expect(audioSheet).not.toContain('name="lg-sheet"');
     expect(audioSheet).not.toContain('ae-switch');
 

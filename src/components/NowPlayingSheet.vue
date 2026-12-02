@@ -31,6 +31,7 @@ import iconWand from '@iconify/icons-tabler/wand';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
 import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
+import iconRefresh from '@iconify/icons-tabler/refresh';
 import type { SongClimaxRange } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -57,6 +58,7 @@ import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
+import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
@@ -69,7 +71,24 @@ const player = usePlayerStore();
 const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
+const network = useNetworkStore();
 const { t } = useI18n();
+
+const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() => {
+  if (!network.isOnline && (player.isResolving || player.isBuffering || player.playbackStalledReason === 'offline')) {
+    return { text: '网络已断开 · 点击重试', canRetry: true };
+  }
+  if (player.playbackStalledReason === 'timeout') {
+    return { text: '加载超时 · 点击重试', canRetry: true };
+  }
+  if (player.playbackStalledReason === 'error') {
+    return { text: '连接中断 · 点击重试', canRetry: true };
+  }
+  if (player.isResolvingSlow || player.isBufferingSlow) {
+    return { text: '网络较慢，正在缓冲…', canRetry: false };
+  }
+  return null;
+});
 
 // Double-buffered pre-decoded cover URL: zero empty gray flash on track switch!
 const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl || '');
@@ -1774,6 +1793,21 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
             <div class="np-artwork-wrap">
               <div ref="coverSlotRef" class="np-artwork-slot" aria-hidden="true" />
             </div>
+
+            <button
+              v-if="weakNetworkPill"
+              type="button"
+              data-nowplaying-network-pill
+              class="mx-auto mt-1 mb-0.5 px-3 h-7 rounded-full np-glass-chip text-[11.5px] font-semibold text-white/92 inline-flex items-center gap-1.5 border-0 am-tap"
+              @click.stop="weakNetworkPill.canRetry ? player.retryCurrentPlayback() : undefined"
+            >
+              <Icon
+                :icon="iconRefresh"
+                class="w-3.5 h-3.5 shrink-0"
+                :class="{ 'animate-spin': !weakNetworkPill.canRetry }"
+              />
+              <span>{{ weakNetworkPill.text }}</span>
+            </button>
 
             <button
               v-if="coverLyricsPreview"

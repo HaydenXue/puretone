@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
+import iconCompass from '@iconify/icons-tabler/compass';
+import iconDisc from '@iconify/icons-tabler/disc';
+import iconFlame from '@iconify/icons-tabler/flame';
 import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartOff from '@iconify/icons-tabler/heart-off';
+import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconRadio from '@iconify/icons-tabler/radio';
+import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
+import iconUsers from '@iconify/icons-tabler/users';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
+import iconWorld from '@iconify/icons-tabler/world';
 import {
   kugouApi,
   type FmStationItem,
@@ -17,6 +25,7 @@ import {
   type PersonalFmPoolId,
 } from '@/services/kugou/kugouEngine';
 import { usePlayerStore } from '@/stores/player';
+import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import { echoSystem } from '@/native/echoSystem';
@@ -24,6 +33,7 @@ import SegmentedControl from '@/components/SegmentedControl.vue';
 
 const router = useRouter();
 const player = usePlayerStore();
+const network = useNetworkStore();
 const { t } = useI18n();
 const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
@@ -38,49 +48,106 @@ const selectedPoolId = ref<PersonalFmPoolId>(player.fmPoolId);
 
 const stations = ref<FmStationItem[]>([]);
 const loadingStations = ref(true);
+const stationsError = ref(false);
 const activeStationCat = ref('全部');
 const startingPlayback = ref(false);
+const startingSlow = ref(false);
+let startSlowTimer: ReturnType<typeof setTimeout> | null = null;
+let startOpSeq = 0;
 
 const sectionTabs: Array<{ id: FmSectionTab; label: string }> = [
   { id: 'roam', label: '个性漫游' },
   { id: 'stations', label: '风格电台' },
 ];
 
-const roamModeCards: Array<{
+const roamModes: Array<{
   id: RoamModeId;
+  shortLabel: string;
   title: string;
   desc: string;
   icon: typeof iconHeart;
-  tint: string;
+  stageClass: string;
 }> = [
   {
     id: 'normal',
+    shortLabel: '红心',
     title: '红心 Radio',
-    desc: '基于日常收听与红心偏爱推送',
+    desc: '基于日常收听与红心偏爱实时推送',
     icon: iconHeart,
-    tint: 'rgba(250, 45, 72, 0.14)',
+    stageClass: 'stage-normal',
   },
   {
     id: 'small',
+    shortLabel: '小众',
     title: '小众 Radio',
-    desc: '挖掘冷门宝藏与独立精选佳作',
+    desc: '挖掘冷门宝藏与独立音乐人佳作',
     icon: iconSparkles,
-    tint: 'rgba(99, 102, 241, 0.15)',
+    stageClass: 'stage-small',
   },
   {
     id: 'peak',
+    shortLabel: '速览',
     title: '速览 Radio',
     desc: '快速邂逅高潮抓耳的风格好歌',
     icon: iconWaveSine,
-    tint: 'rgba(16, 185, 129, 0.15)',
+    stageClass: 'stage-peak',
   },
 ];
 
-const poolOptions: Array<{ id: PersonalFmPoolId; label: string }> = [
-  { id: 0, label: '口味' },
-  { id: 1, label: '风格' },
-  { id: 2, label: '探索' },
+const poolCards: Array<{
+  id: PersonalFmPoolId;
+  label: string;
+  sub: string;
+  icon: typeof iconHeart;
+}> = [
+  { id: 0, label: '口味', sub: '懂你常听', icon: iconHeart },
+  { id: 1, label: '风格', sub: '相近曲风', icon: iconMusic },
+  { id: 2, label: '探索', sub: '发现惊喜', icon: iconCompass },
 ];
+
+const activeModeMeta = computed(() => roamModes.find((m) => m.id === selectedMode.value) || roamModes[0]);
+
+const selectedPoolLabel = computed(() => {
+  return selectedPoolId.value === 1 ? '风格' : selectedPoolId.value === 2 ? '探索' : '口味';
+});
+
+const isPlayingSelectedRoam = computed(
+  () =>
+    player.playMode === 'fm' &&
+    player.fmMode === selectedMode.value &&
+    player.fmPoolId === selectedPoolId.value &&
+    Boolean(player.currentSong),
+);
+
+const isHeroSpinning = computed(() => isPlayingSelectedRoam.value && player.isPlaying);
+
+/** Build up to 3 distinct covers for the EchoMusic-inspired staggered vinyl preview stack. */
+const vinylCovers = computed<string[]>(() => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushCover = (url?: string) => {
+    const clean = String(url || '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  };
+  if (player.playMode === 'fm' && player.currentSong?.coverUrl) {
+    pushCover(player.currentSong.coverUrl);
+    for (let i = player.currentIndex + 1; i < player.queue.length && out.length < 3; i += 1) {
+      pushCover(player.queue[i]?.coverUrl);
+    }
+  } else if (player.currentSong?.coverUrl) {
+    pushCover(player.currentSong.coverUrl);
+  }
+  for (const s of player.recentPlays) {
+    if (out.length >= 3) break;
+    pushCover(s.coverUrl);
+  }
+  return out.slice(0, 3);
+});
+
+const heroBgCover = computed(() => vinylCovers.value[0] || '');
 
 const stationCategories = computed(() => {
   const cats = new Set<string>(['全部']);
@@ -95,22 +162,41 @@ const visibleStations = computed(() => {
   return stations.value.filter((s) => s.category === activeStationCat.value);
 });
 
-const selectedRoamTitle = computed(() => {
-  const found = roamModeCards.find((m) => m.id === selectedMode.value);
-  return found?.title || '红心 Radio';
-});
+const featuredStations = computed(() => stations.value.slice(0, 6));
 
-const selectedPoolLabel = computed(() => {
-  return selectedPoolId.value === 1 ? '风格' : selectedPoolId.value === 2 ? '探索' : '口味';
-});
+function stationVisualFor(cat?: string, idx = 0) {
+  const clean = String(cat || '').trim();
+  if (clean.includes('DJ')) {
+    return { icon: iconDisc, bg: 'linear-gradient(135deg, #f97316 0%, #ef4444 100%)' };
+  }
+  if (clean.includes('语言')) {
+    return { icon: iconWorld, bg: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)' };
+  }
+  if (clean.includes('人群')) {
+    return { icon: iconUsers, bg: 'linear-gradient(135deg, #ec4899 0%, #a855f7 100%)' };
+  }
+  if (clean.includes('风格')) {
+    return { icon: iconMusic, bg: 'linear-gradient(135deg, #10b981 0%, #059669 100%)' };
+  }
+  if (clean.includes('主题')) {
+    return { icon: iconFlame, bg: 'linear-gradient(135deg, #fa2d48 0%, #f59e0b 100%)' };
+  }
+  const fallbacks = [
+    'linear-gradient(135deg, #fa2d48 0%, #f97316 100%)',
+    'linear-gradient(135deg, #3b82f6 0%, #6366f1 100%)',
+    'linear-gradient(135deg, #10b981 0%, #14b8a6 100%)',
+    'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)',
+  ];
+  return { icon: iconRadio, bg: fallbacks[idx % fallbacks.length] };
+}
 
-const isPlayingSelectedRoam = computed(
-  () =>
-    player.playMode === 'fm' &&
-    player.fmMode === selectedMode.value &&
-    player.fmPoolId === selectedPoolId.value &&
-    Boolean(player.currentSong),
-);
+function clearStartSlowTimer() {
+  if (startSlowTimer !== null) {
+    clearTimeout(startSlowTimer);
+    startSlowTimer = null;
+  }
+  startingSlow.value = false;
+}
 
 function selectRoamMode(mode: RoamModeId) {
   echoSystem.haptic('selection');
@@ -126,20 +212,38 @@ function selectRoamPool(poolId: PersonalFmPoolId) {
   player.setPersonalFmPreferences({ mode: selectedMode.value, poolId });
 }
 
+function cancelPendingFmStart() {
+  echoSystem.haptic('light');
+  startOpSeq += 1;
+  clearStartSlowTimer();
+  startingPlayback.value = false;
+}
+
 async function handlePrimaryRoamPlay() {
   echoSystem.haptic('light');
   if (isPlayingSelectedRoam.value) {
     await player.togglePlay();
     return;
   }
+  const op = ++startOpSeq;
   startingPlayback.value = true;
+  clearStartSlowTimer();
+  startSlowTimer = setTimeout(() => {
+    startSlowTimer = null;
+    if (op === startOpSeq && startingPlayback.value) {
+      startingSlow.value = true;
+    }
+  }, 2500);
   try {
     await player.playPersonalFm({
       mode: selectedMode.value as PersonalFmMode,
       poolId: selectedPoolId.value,
     });
   } finally {
-    startingPlayback.value = false;
+    if (op === startOpSeq) {
+      clearStartSlowTimer();
+      startingPlayback.value = false;
+    }
   }
 }
 
@@ -150,43 +254,66 @@ async function handleDislikeSkip() {
 
 async function playStation(st: FmStationItem) {
   echoSystem.haptic('selection');
+  const op = ++startOpSeq;
   startingPlayback.value = true;
+  clearStartSlowTimer();
+  startSlowTimer = setTimeout(() => {
+    startSlowTimer = null;
+    if (op === startOpSeq && startingPlayback.value) {
+      startingSlow.value = true;
+    }
+  }, 2500);
   try {
     await player.playPersonalFm({
       mode: 'radio',
       station: { fmid: st.fmid, fmtype: st.fmtype, name: st.name },
     });
   } finally {
-    startingPlayback.value = false;
+    if (op === startOpSeq) {
+      clearStartSlowTimer();
+      startingPlayback.value = false;
+    }
   }
 }
 
-const STATION_TINTS = [
-  'rgba(250, 45, 72, 0.14)',
-  'rgba(52, 86, 190, 0.14)',
-  'rgba(16, 185, 129, 0.15)',
-  'rgba(245, 158, 11, 0.15)',
-  'rgba(139, 92, 246, 0.15)',
-];
-
-function stationTint(idx: number): string {
-  return STATION_TINTS[idx % STATION_TINTS.length];
-}
-
-onMounted(async () => {
+async function loadStations(force = false) {
+  if (!force && stations.value.length > 0) return;
+  loadingStations.value = true;
+  stationsError.value = false;
   try {
-    stations.value = await kugouApi.getFmStations();
+    const list = await kugouApi.getFmStations();
+    stations.value = list;
+    if (!list.length) stationsError.value = true;
   } catch {
     stations.value = [];
+    stationsError.value = true;
   } finally {
     loadingStations.value = false;
   }
+}
+
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (!ts) return;
+    if (stationsError.value || !stations.value.length) {
+      void loadStations(true);
+    }
+  },
+);
+
+onMounted(() => {
+  void loadStations();
+});
+
+onBeforeUnmount(() => {
+  clearStartSlowTimer();
 });
 </script>
 
 <template>
   <div class="h-full flex flex-col relative bg-[var(--bg-canvas)]" data-personal-fm-page>
-    <!-- Collapsing Sticky Header (Symmetric with DailyRecommendView / RankingsView) -->
+    <!-- Collapsing Sticky Header -->
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="h-11 px-3 flex items-center justify-between gap-2">
         <button
@@ -208,11 +335,11 @@ onMounted(async () => {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <!-- Large Title -->
-      <div class="px-5 pt-[calc(var(--safe-top)+48px)] pb-3" :style="{ opacity: largeTitleOpacity }">
+      <!-- Editorial Title Header -->
+      <div class="px-5 pt-[calc(var(--safe-top)+46px)] pb-3" :style="{ opacity: largeTitleOpacity }">
         <h1 class="text-[30px] font-bold tracking-tight text-[var(--text-primary)] m-0">私人 FM</h1>
         <p class="text-[13px] text-[var(--text-secondary)] mt-1 m-0">
-          自由选择漫游模式与偏好，或探索 {{ stations.length || 44 }} 个风格场景电台
+          实时推送契合口味的音乐，随反馈动态更新专属电台
         </p>
       </div>
 
@@ -221,110 +348,228 @@ onMounted(async () => {
         <SegmentedControl v-model="activeTab" :options="sectionTabs" data-fm-section-tabs />
       </div>
 
-      <!-- ==================== TAB 1: PERSONALIZED ROAM ==================== -->
-      <div v-show="activeTab === 'roam'" class="px-5 space-y-4" data-fm-tab-roam>
-        <!-- Explicit Action Banner (Play ONLY when user taps this button) -->
-        <div class="fm-action-banner rounded-[22px] p-4 text-white shadow-md flex items-center justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <div class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
-              <Icon :icon="iconRadio" class="w-3.5 h-3.5 shrink-0" />
-              <span>{{ isPlayingSelectedRoam && player.isPlaying ? '正在播放' : '已选方案' }}</span>
-            </div>
-            <div class="text-[20px] font-bold tracking-tight truncate mt-1">
-              {{ selectedRoamTitle }} · {{ selectedPoolLabel }}
-            </div>
-            <div class="text-[12px] text-white/75 truncate mt-0.5">
-              {{
-                startingPlayback
-                  ? '正在加载推荐曲目…'
-                  : isPlayingSelectedRoam && player.currentSong
-                    ? `${player.currentSong.title} - ${player.currentSong.artist}`
-                    : '调整下方模式或偏好后，点击右侧按钮开始播放'
-              }}
-            </div>
-          </div>
+      <!-- ==================== TAB 1: IMMERSIVE VINYL RADIO ROAM ==================== -->
+      <div v-show="activeTab === 'roam'" class="px-5 space-y-5" data-fm-tab-roam>
+        <!-- Atmospheric Vinyl Cover Radio Stage (Zero Accidental Auto-Play) -->
+        <section
+          class="fm-vinyl-stage relative rounded-[26px] overflow-hidden shadow-lg text-white"
+          :class="activeModeMeta.stageClass"
+          data-fm-vinyl-stage
+        >
+          <!-- Soft Cover Backdrop Glow -->
+          <img v-if="heroBgCover" :src="heroBgCover" alt="" class="fm-stage-bg-img" />
+          <div class="fm-stage-scrim" />
 
-          <div class="flex items-center gap-2 shrink-0">
-            <button
-              v-if="player.playMode === 'fm' && player.currentSong"
-              type="button"
-              class="w-10 h-10 rounded-full bg-white/16 text-white border-0 flex items-center justify-center am-tap"
-              aria-label="不喜欢并换一首"
-              title="不喜欢并换一首"
-              data-fm-dislike-btn
-              @click="handleDislikeSkip"
-            >
-              <Icon :icon="iconHeartOff" class="w-4.5 h-4.5" />
-            </button>
-            <button
-              type="button"
-              class="h-11 px-4 rounded-full bg-white text-[#12263f] text-[13.5px] font-bold border-0 inline-flex items-center gap-1.5 shadow-md am-tap"
-              data-fm-primary-play-btn
-              @click="handlePrimaryRoamPlay"
-            >
-              <Icon
-                :icon="isPlayingSelectedRoam && player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-                class="w-4 h-4 shrink-0"
-              />
-              <span>{{ isPlayingSelectedRoam && player.isPlaying ? '暂停' : '开始播放' }}</span>
-            </button>
-          </div>
-        </div>
+          <div class="relative z-10 p-4 space-y-4">
+            <!-- Top Row: Frosted Roam Mode Capsules (Select Only, Zero Auto-Play) -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="fm-mode-bar inline-flex items-center gap-1 p-1 rounded-full">
+                <button
+                  v-for="mode in roamModes"
+                  :key="mode.id"
+                  type="button"
+                  class="h-7.5 px-3 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1 am-tap transition-colors"
+                  :class="
+                    selectedMode === mode.id
+                      ? 'bg-white text-[#101828] shadow-xs'
+                      : 'bg-transparent text-white/80'
+                  "
+                  :data-fm-mode="mode.id"
+                  @click="selectRoamMode(mode.id)"
+                >
+                  <Icon :icon="mode.icon" class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ mode.shortLabel }}</span>
+                </button>
+              </div>
 
-        <!-- 3 Roam Mode Cards (Select Only, Zero Auto-Play) -->
-        <div class="space-y-2">
-          <div class="text-[12.5px] font-semibold text-[var(--text-secondary)] px-1">漫游模式</div>
-          <div class="space-y-2">
-            <button
-              v-for="item in roamModeCards"
-              :key="item.id"
-              type="button"
-              class="w-full rounded-[18px] p-3.5 border text-left flex items-center gap-3.5 am-tap transition-colors"
-              :class="selectedMode === item.id ? 'fm-card-selected' : 'bg-[var(--bg-card)] border-transparent shadow-xs'"
-              :data-fm-mode="item.id"
-              @click="selectRoamMode(item.id)"
-            >
-              <div
-                class="w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0"
-                :style="{ background: item.tint }"
-              >
-                <Icon :icon="item.icon" class="w-5 h-5 am-accent-text" />
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight">{{ item.title }}</div>
-                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">{{ item.desc }}</div>
-              </div>
-              <span
-                class="w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0"
-                :class="selectedMode === item.id ? 'border-[var(--accent)]' : 'border-[var(--hairline)]'"
-              >
-                <span v-if="selectedMode === item.id" class="w-2.5 h-2.5 rounded-full am-accent-bg" />
+              <span class="px-2.5 h-6.5 rounded-full bg-white/14 text-[11px] font-semibold text-white/90 inline-flex items-center shrink-0">
+                {{ selectedPoolLabel }}
               </span>
+            </div>
+
+            <!-- Middle Row: EchoMusic-Inspired 3-Disc Staggered Vinyl Showcase + Mode Meta -->
+            <div class="flex items-center gap-4 pt-1">
+              <!-- Staggered 3-Vinyl Stack -->
+              <div class="fm-vinyl-stack shrink-0" aria-hidden="true">
+                <!-- Trailing Disc 3 -->
+                <div class="fm-vinyl-disc is-back-2">
+                  <img v-if="vinylCovers[2]" :src="vinylCovers[2]" alt="" class="fm-vinyl-art" />
+                  <div v-else class="fm-vinyl-placeholder" />
+                  <span class="fm-vinyl-hole" />
+                </div>
+                <!-- Trailing Disc 2 -->
+                <div class="fm-vinyl-disc is-back-1">
+                  <img v-if="vinylCovers[1]" :src="vinylCovers[1]" alt="" class="fm-vinyl-art" />
+                  <div v-else class="fm-vinyl-placeholder" />
+                  <span class="fm-vinyl-hole" />
+                </div>
+                <!-- Main Front Vinyl Disc -->
+                <div class="fm-vinyl-disc is-front" :class="{ 'is-spinning': isHeroSpinning }">
+                  <img v-if="vinylCovers[0]" :src="vinylCovers[0]" alt="" class="fm-vinyl-art" />
+                  <div v-else class="fm-vinyl-placeholder flex items-center justify-center">
+                    <Icon :icon="activeModeMeta.icon" class="w-8 h-8 text-white/75" />
+                  </div>
+                  <span class="fm-vinyl-groove" />
+                  <span class="fm-vinyl-hole" />
+                </div>
+              </div>
+
+              <!-- Title & Live Context -->
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
+                  <span class="fm-wave-bars" :class="{ 'is-live': isHeroSpinning }" aria-hidden="true">
+                    <i /><i /><i /><i />
+                  </span>
+                  <span>{{ isHeroSpinning ? '正在漫游播放' : '准备就绪' }}</span>
+                </div>
+                <div class="text-[22px] font-bold tracking-tight leading-tight truncate">
+                  {{ activeModeMeta.title }}
+                </div>
+                <p class="m-0 text-[12px] text-white/78 leading-snug line-clamp-2">
+                  {{
+                    startingPlayback
+                      ? startingSlow
+                        ? '网络较慢，正在拉取推荐曲目…'
+                        : '正在调频加载推荐曲目…'
+                      : isPlayingSelectedRoam && player.currentSong
+                        ? `${player.currentSong.title} · ${player.currentSong.artist}`
+                        : activeModeMeta.desc
+                  }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Bottom Control Row: Weak-Network Cancel / Dislike / Primary Play Pill -->
+            <div class="flex items-center justify-between gap-2.5 pt-1">
+              <div class="min-w-0 flex-1">
+                <button
+                  v-if="startingPlayback && startingSlow"
+                  type="button"
+                  class="h-8 px-3 rounded-full bg-white/16 text-white text-[11.5px] font-semibold border-0 am-tap"
+                  data-fm-cancel-btn
+                  @click="cancelPendingFmStart"
+                >
+                  取消加载
+                </button>
+                <div v-else class="text-[11px] text-white/65 truncate">
+                  {{
+                    isPlayingSelectedRoam && player.currentSong
+                      ? '随时切换模式，点击播放生效'
+                      : '点选上方模式或下方偏好仅预览，点右侧开播'
+                  }}
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  v-if="player.playMode === 'fm' && player.currentSong"
+                  type="button"
+                  class="w-10.5 h-10.5 rounded-full bg-white/16 text-white border-0 flex items-center justify-center am-tap"
+                  aria-label="不喜欢并换一首"
+                  title="不喜欢并换一首"
+                  data-fm-dislike-btn
+                  @click="handleDislikeSkip"
+                >
+                  <Icon :icon="iconHeartOff" class="w-4.5 h-4.5" />
+                </button>
+                <button
+                  type="button"
+                  class="h-10.5 px-4.5 rounded-full bg-white text-[#101828] text-[13.5px] font-bold border-0 inline-flex items-center gap-1.5 shadow-md am-tap"
+                  data-fm-primary-play-btn
+                  @click="handlePrimaryRoamPlay"
+                >
+                  <Icon
+                    :icon="
+                      startingPlayback
+                        ? iconRefresh
+                        : isPlayingSelectedRoam && player.isPlaying
+                          ? iconPlayerPauseFilled
+                          : iconPlayerPlayFilled
+                    "
+                    class="w-4 h-4 shrink-0"
+                    :class="{ 'animate-spin': startingPlayback }"
+                  />
+                  <span>
+                    {{
+                      startingPlayback
+                        ? '调频中'
+                        : isPlayingSelectedRoam && player.isPlaying
+                          ? '暂停'
+                          : '开始播放'
+                    }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Airy 3-Card Recommendation Pool Selector (Select Only, Zero Auto-Play) -->
+        <section class="space-y-2.5" data-fm-pool-control>
+          <div class="flex items-center justify-between px-1">
+            <span class="text-[13px] font-bold text-[var(--text-primary)]">推荐偏好</span>
+            <span class="text-[11.5px] text-[var(--text-tertiary)]">切换偏好仅预览保存</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2.5">
+            <button
+              v-for="pool in poolCards"
+              :key="pool.id"
+              type="button"
+              class="fm-pool-tile am-tap"
+              :class="{ 'is-active': selectedPoolId === pool.id }"
+              :data-fm-pool-id="pool.id"
+              @click="selectRoamPool(pool.id)"
+            >
+              <span
+                class="w-8 h-8 rounded-[10px] flex items-center justify-center mb-1.5"
+                :class="selectedPoolId === pool.id ? 'am-accent-bg text-white' : 'bg-[var(--bg-subtle)] am-accent-text'"
+              >
+                <Icon :icon="pool.icon" class="w-4 h-4" />
+              </span>
+              <span class="text-[13.5px] font-bold text-[var(--text-primary)] leading-tight">{{ pool.label }}</span>
+              <span class="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate w-full text-center">{{ pool.sub }}</span>
             </button>
           </div>
-        </div>
+        </section>
 
-        <!-- Recommendation Pool Selector (Select Only, Zero Auto-Play) -->
-        <div class="rounded-[20px] bg-[var(--bg-card)] p-4 space-y-2.5 shadow-xs">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[14px] font-bold text-[var(--text-primary)]">推荐偏好</span>
-            <span class="text-[11.5px] text-[var(--text-secondary)]">
-              {{
-                selectedPoolId === 1
-                  ? '偏向相近曲风'
-                  : selectedPoolId === 2
-                    ? '拓展新鲜未知曲目'
-                    : '贴合历史听歌口味'
-              }}
-            </span>
+        <!-- Quick Preview of Official Style Stations right inside Roam View -->
+        <section v-if="featuredStations.length" class="space-y-2.5">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-[13px] font-bold text-[var(--text-primary)]">热门场景电台</span>
+            <button
+              type="button"
+              class="bg-transparent border-0 p-0 text-[12px] font-semibold am-accent-text inline-flex items-center gap-0.5 am-tap"
+              @click="activeTab = 'stations'"
+            >
+              <span>全部 {{ stations.length }} 个</span>
+              <Icon :icon="iconChevronRight" class="w-3.5 h-3.5" />
+            </button>
           </div>
-          <SegmentedControl
-            :model-value="selectedPoolId"
-            :options="poolOptions"
-            data-fm-pool-control
-            @update:model-value="selectRoamPool($event as PersonalFmPoolId)"
-          />
-        </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button
+              v-for="(st, idx) in featuredStations"
+              :key="`feat-${st.fmid}-${st.fmtype}`"
+              type="button"
+              class="fm-station-tile am-tap"
+              :class="{
+                'is-playing':
+                  player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid,
+              }"
+              @click="playStation(st)"
+            >
+              <span
+                class="w-9 h-9 rounded-[11px] flex items-center justify-center text-white shrink-0 shadow-xs"
+                :style="{ background: stationVisualFor(st.category, idx).bg }"
+              >
+                <Icon :icon="stationVisualFor(st.category, idx).icon" class="w-4.5 h-4.5" />
+              </span>
+              <div class="min-w-0 flex-1 text-left">
+                <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ st.name }}</div>
+                <div class="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">{{ st.category || '风格电台' }}</div>
+              </div>
+            </button>
+          </div>
+        </section>
       </div>
 
       <!-- ==================== TAB 2: 44 OFFICIAL STYLE STATIONS ==================== -->
@@ -344,11 +589,22 @@ onMounted(async () => {
         </div>
 
         <div v-if="loadingStations" class="px-5 grid grid-cols-2 gap-2.5">
-          <div v-for="i in 8" :key="i" class="h-18 rounded-[16px] bg-[var(--bg-subtle)] animate-pulse" />
+          <div v-for="i in 8" :key="i" class="h-16 rounded-[16px] bg-[var(--bg-subtle)] animate-pulse" />
         </div>
 
-        <div v-else-if="!visibleStations.length" class="px-5 py-16 text-center text-[13px] text-[var(--text-secondary)]">
-          暂无风格电台数据，请检查网络后重试
+        <div v-else-if="!visibleStations.length" class="px-5 py-16 text-center space-y-3">
+          <div class="text-[13px] text-[var(--text-secondary)]">
+            {{ !network.isOnline ? '当前无网络连接，恢复后将自动重试' : '暂无风格电台数据，网络可能较慢' }}
+          </div>
+          <button
+            type="button"
+            class="h-9 px-4 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 am-tap inline-flex items-center gap-1.5"
+            data-fm-stations-retry-btn
+            @click="loadStations(true)"
+          >
+            <Icon :icon="iconRefresh" class="w-4 h-4" />
+            <span>点击重试</span>
+          </button>
         </div>
 
         <div v-else class="px-5 grid grid-cols-2 gap-2.5">
@@ -356,25 +612,31 @@ onMounted(async () => {
             v-for="(st, idx) in visibleStations"
             :key="`${st.fmid}-${st.fmtype}`"
             type="button"
-            class="rounded-[16px] px-3 py-3 border text-left flex items-center gap-2.5 am-tap transition-colors"
-            :class="
-              player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid
-                ? 'fm-card-selected'
-                : 'bg-[var(--bg-card)] border-transparent shadow-xs'
-            "
+            class="fm-station-tile am-tap"
+            :class="{
+              'is-playing':
+                player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid,
+            }"
             @click="playStation(st)"
           >
-            <div
-              class="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
-              :style="{ background: stationTint(idx) }"
+            <span
+              class="w-9 h-9 rounded-[11px] flex items-center justify-center text-white shrink-0 shadow-xs"
+              :style="{ background: stationVisualFor(st.category, idx).bg }"
             >
-              <Icon :icon="iconRadio" class="w-4.5 h-4.5 am-accent-text" />
-            </div>
-            <div class="min-w-0 flex-1">
+              <Icon :icon="stationVisualFor(st.category, idx).icon" class="w-4.5 h-4.5" />
+            </span>
+            <div class="min-w-0 flex-1 text-left">
               <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ st.name }}</div>
               <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ st.category || '风格电台' }}</div>
             </div>
-            <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+            <span
+              v-if="player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid && player.isPlaying"
+              class="fm-wave-bars is-accent is-live shrink-0"
+              aria-hidden="true"
+            >
+              <i /><i /><i />
+            </span>
+            <Icon v-else :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
           </button>
         </div>
       </div>
@@ -383,16 +645,248 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.fm-action-banner {
-  background: linear-gradient(135deg, #1b5946 0%, #173a5e 58%, #10192b 100%);
+.fm-vinyl-stage {
+  min-height: 212px;
+  isolation: isolate;
 }
 
-.fm-card-selected {
+.fm-vinyl-stage.stage-normal {
+  background: linear-gradient(135deg, #9f1239 0%, #581c4a 52%, #1d1633 100%);
+}
+
+.fm-vinyl-stage.stage-small {
+  background: linear-gradient(135deg, #312e81 0%, #1e3a5f 52%, #0f172a 100%);
+}
+
+.fm-vinyl-stage.stage-peak {
+  background: linear-gradient(135deg, #047857 0%, #0f4c5c 52%, #0f1c2e 100%);
+}
+
+.fm-stage-bg-img {
+  position: absolute;
+  top: -16px;
+  right: -16px;
+  bottom: -16px;
+  left: -16px;
+  width: calc(100% + 32px);
+  height: calc(100% + 32px);
+  object-fit: cover;
+  opacity: 0.36;
+  filter: blur(22px) saturate(140%);
+  pointer-events: none;
+}
+
+.fm-stage-scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(145deg, rgba(10, 14, 24, 0.24) 0%, rgba(10, 14, 24, 0.62) 100%);
+  pointer-events: none;
+}
+
+.fm-mode-bar {
+  background: rgba(255, 255, 255, 0.14);
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+}
+
+/* Staggered 3-Disc Vinyl Cover Showcase */
+.fm-vinyl-stack {
+  position: relative;
+  width: 128px;
+  height: 98px;
+}
+
+.fm-vinyl-disc {
+  position: absolute;
+  top: 50%;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 2.5px solid rgba(12, 15, 24, 0.88);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36);
+  background: #141824;
+}
+
+.fm-vinyl-disc.is-front {
+  left: 0;
+  width: 96px;
+  height: 96px;
+  margin-top: -48px;
+  z-index: 3;
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.fm-vinyl-disc.is-back-1 {
+  left: 26px;
+  width: 82px;
+  height: 82px;
+  margin-top: -41px;
+  z-index: 2;
+  opacity: 0.86;
+}
+
+.fm-vinyl-disc.is-back-2 {
+  left: 50px;
+  width: 68px;
+  height: 68px;
+  margin-top: -34px;
+  z-index: 1;
+  opacity: 0.62;
+}
+
+.fm-vinyl-disc.is-front.is-spinning {
+  animation: fmVinylSpin 16s linear infinite;
+}
+
+@keyframes fmVinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.fm-vinyl-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.fm-vinyl-placeholder {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.22), rgba(15, 23, 42, 0.85));
+}
+
+.fm-vinyl-groove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.fm-vinyl-hole {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  margin-left: -8px;
+  border-radius: 999px;
+  background: rgba(15, 20, 34, 0.88);
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+}
+
+/* Equalizer Rhythm Bars */
+.fm-wave-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.fm-wave-bars i {
+  display: block;
+  width: 2.5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.fm-wave-bars.is-accent i {
+  background: var(--accent);
+}
+
+.fm-wave-bars i:nth-child(2) {
+  height: 9px;
+}
+
+.fm-wave-bars i:nth-child(3) {
+  height: 6px;
+}
+
+.fm-wave-bars i:nth-child(4) {
+  height: 10px;
+}
+
+.fm-wave-bars.is-live i {
+  animation: fmWavePulse 900ms ease-in-out infinite alternate;
+}
+
+.fm-wave-bars.is-live i:nth-child(2) {
+  animation-delay: 180ms;
+}
+
+.fm-wave-bars.is-live i:nth-child(3) {
+  animation-delay: 360ms;
+}
+
+.fm-wave-bars.is-live i:nth-child(4) {
+  animation-delay: 520ms;
+}
+
+@keyframes fmWavePulse {
+  from {
+    height: 3px;
+  }
+  to {
+    height: 12px;
+  }
+}
+
+/* Pool Preference Tiles */
+.fm-pool-tile {
+  border-radius: 18px;
+  padding: 12px 8px;
+  background: var(--bg-card);
+  border: 1.5px solid transparent;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.fm-pool-tile.is-active {
   background: rgba(52, 86, 190, 0.10);
   border-color: rgba(52, 86, 190, 0.42);
 }
 
-.dark .fm-card-selected {
+.dark .fm-pool-tile.is-active {
+  background: rgba(107, 150, 255, 0.15);
+  border-color: rgba(107, 150, 255, 0.48);
+}
+
+/* Station Cards */
+.fm-station-tile {
+  border-radius: 16px;
+  padding: 11px 11px;
+  background: var(--bg-card);
+  border: 1.5px solid transparent;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.fm-station-tile.is-playing {
+  background: rgba(52, 86, 190, 0.10);
+  border-color: rgba(52, 86, 190, 0.42);
+}
+
+.dark .fm-station-tile.is-playing {
   background: rgba(107, 150, 255, 0.14);
   border-color: rgba(107, 150, 255, 0.45);
 }

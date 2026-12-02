@@ -742,6 +742,8 @@ class EchoSystemPlugin : Plugin() {
         pendingOpenNowPlaying = false
         val deepLink = pendingDeepLink
         pendingDeepLink = ""
+        val openPluginId = pendingOpenPluginId
+        pendingOpenPluginId = ""
 
         val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pkgInfo?.longVersionCode?.toInt() ?: BuildConfig.VERSION_CODE
@@ -753,6 +755,7 @@ class EchoSystemPlugin : Plugin() {
             JSObject()
                 .put("openNowPlaying", openNowPlaying)
                 .put("pendingDeepLink", deepLink)
+                .put("pendingOpenPluginId", openPluginId)
                 .put("versionName", pkgInfo?.versionName ?: BuildConfig.VERSION_NAME)
                 .put("versionCode", versionCode),
         )
@@ -2768,6 +2771,9 @@ class EchoSystemPlugin : Plugin() {
         @Volatile
         var pendingDeepLink: String = ""
 
+        @Volatile
+        var pendingOpenPluginId: String = ""
+
         fun isAllowedMeluneDeepLink(uri: String?): Boolean {
             val clean = uri?.trim().orEmpty()
             if (!clean.startsWith("melune://ext/", ignoreCase = true)) return false
@@ -2781,6 +2787,19 @@ class EchoSystemPlugin : Plugin() {
                 plugin.notifyListeners("deepLink", JSObject().put("url", uri))
             } else {
                 pendingDeepLink = uri
+            }
+        }
+
+        fun dispatchOpenPluginIntent(pluginId: String) {
+            val clean = pluginId.trim()
+            if (clean.isEmpty()) return
+            val plugin = instance
+            if (plugin != null && plugin.hasListeners("openPluginIntent")) {
+                plugin.uiHandler.post {
+                    plugin.notifyListeners("openPluginIntent", JSObject().put("pluginId", clean))
+                }
+            } else {
+                pendingOpenPluginId = clean
             }
         }
 

@@ -29,6 +29,7 @@ import {
 import { useSettingsStore } from '@/stores/settings';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
+import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
@@ -43,6 +44,7 @@ import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 const settings = useSettingsStore();
 const player = usePlayerStore();
 const ui = useUiStore();
+const network = useNetworkStore();
 const { t } = useI18n();
 
 type SheetTab = 'songEffect' | 'spatial' | 'engine' | 'eq';
@@ -80,9 +82,34 @@ function selectQuality(q: AudioQuality) {
   settings.quality = q;
 }
 
+const activeTabIndex = computed(() => {
+  const idx = tabOptions.value.findIndex((o) => o.id === activeTab.value);
+  return idx >= 0 ? idx : 0;
+});
+
+const tabUnderlineStyle = computed(() => {
+  const n = Math.max(1, tabOptions.value.length);
+  const idx = activeTabIndex.value;
+  return {
+    width: `${(100 / n).toFixed(4)}%`,
+    left: `${((idx * 100) / n).toFixed(4)}%`,
+  };
+});
+
+function selectSheetTab(id: SheetTab) {
+  if (activeTab.value === id) return;
+  echoSystem.haptic('selection');
+  activeTab.value = id;
+}
+
 async function onSelectSongEffect(id: SongEffectId) {
-  if (player.songEffectSwitching) return;
+  // Always allow immediate preemption so weak-network switches can be superseded or reverted to 原声 immediately
   await player.applySongEffect(id);
+}
+
+function onCancelSongEffectSwitch() {
+  echoSystem.haptic('light');
+  player.cancelSongEffectSwitch();
 }
 
 async function handleResetAllAudio() {
@@ -436,6 +463,16 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
   if (sub === 'headphone') void loadHeadphonePlaza();
   if (sub === 'market') void loadMarketEffects();
 });
+
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (!ts || !ui.audioEffectSheetOpen) return;
+    if (artistError.value) void loadArtistEffects(true);
+    if (headphoneError.value) void loadHeadphonePlaza(true);
+    if (marketError.value) void loadMarketEffects(true);
+  },
+);
 </script>
 
 <template>
@@ -498,12 +535,15 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
               </div>
             </div>
 
-            <!-- Honest Compact Quality Selector Strip (dims & disables unavailable tiers per track) -->
-            <div class="flex items-center gap-2" data-audio-quality-strip>
-              <span class="text-[12px] font-semibold text-[var(--text-secondary)] shrink-0 pl-0.5">
+            <!-- Aligned Standalone Quality Card Strip (clean hierarchy, edge-aligned with content cards below) -->
+            <div
+              class="rounded-[16px] bg-[var(--bg-card)] px-3 py-2 shadow-xs flex items-center gap-2.5"
+              data-audio-quality-strip
+            >
+              <span class="text-[12px] font-bold text-[var(--text-secondary)] shrink-0 pl-0.5">
                 音质
               </span>
-              <div class="flex-1 min-w-0 grid grid-cols-4 gap-1 p-1 rounded-[12px] bg-[var(--bg-subtle)]">
+              <div class="flex-1 min-w-0 grid grid-cols-4 gap-1">
                 <button
                   v-for="opt in qualityOptions"
                   :key="opt.id"
@@ -511,13 +551,13 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
                   :disabled="!isQualityAvailableForCurrentSong(opt.id)"
                   :data-quality-option="opt.id"
                   :data-quality-unavailable="!isQualityAvailableForCurrentSong(opt.id) ? 'true' : undefined"
-                  class="h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-all truncate px-1"
+                  class="h-7.5 rounded-[10px] text-[12px] font-semibold border transition-colors truncate px-1"
                   :class="
                     !isQualityAvailableForCurrentSong(opt.id)
-                      ? 'bg-transparent text-[var(--text-tertiary)] opacity-35 cursor-not-allowed'
+                      ? 'bg-transparent border-transparent text-[var(--text-tertiary)] opacity-35 cursor-not-allowed'
                       : settings.quality === opt.id
-                        ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
-                        : 'bg-transparent text-[var(--text-secondary)] am-tap'
+                        ? 'aes-quality-active'
+                        : 'bg-[var(--bg-subtle)]/75 border-transparent text-[var(--text-secondary)] am-tap'
                   "
                   @click="selectQuality(opt.id)"
                 >
@@ -526,12 +566,28 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
               </div>
             </div>
 
-            <!-- Clean 4-Tab Sound Switcher: Song FX | Spatial | Output | EQ -->
-            <SegmentedControl v-model="activeTab" :options="tabOptions" size="sm" data-audio-effect-tabs />
+            <!-- Apple-Style Underline Text Tab Bar (zero dual-grey-bar clash, isolated paint = zero flicker) -->
+            <div class="aes-underline-tabs am-hairline-b" role="tablist" data-audio-effect-tabs>
+              <button
+                v-for="tab in tabOptions"
+                :key="tab.id"
+                type="button"
+                role="tab"
+                :aria-selected="activeTab === tab.id"
+                class="aes-underline-tab"
+                :class="activeTab === tab.id ? 'is-active' : ''"
+                @click="selectSheetTab(tab.id)"
+              >
+                <span class="truncate">{{ tab.label }}</span>
+              </button>
+              <div class="aes-underline-indicator" :style="tabUnderlineStyle">
+                <div class="aes-underline-bar" />
+              </div>
+            </div>
           </div>
 
-          <!-- Single Unified Scrollable Body (Zero Nested Scroll + v-show Keep-Alive) -->
-          <div class="flex-1 min-h-0 overflow-y-auto am-scroll space-y-3 pb-2">
+          <!-- Single Unified Scrollable Body (Zero Nested Scroll + Paint Containment + v-show Keep-Alive) -->
+          <div class="flex-1 min-h-0 overflow-y-auto am-scroll space-y-3 pb-2 aes-body-stage">
             <!-- ==================== TAB 1: BUILT-IN SONG EFFECTS (ECHOMUSIC STYLE) ==================== -->
             <div
               v-show="activeTab === 'songEffect'"
@@ -546,27 +602,40 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
                   <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
                     {{
                       player.songEffectSwitching
-                        ? '正在切换云端音轨…'
+                        ? !network.isOnline
+                          ? '网络已断开，点击右侧取消或等待重连'
+                          : player.songEffectSlow
+                            ? '网络较慢，正在切换云端音轨（可直接改点或取消）'
+                            : '正在切换云端音轨…'
                         : player.activeSongEffectId !== 'off'
                           ? `当前生效：${player.activeSongEffectLabel}（切歌自动保持）`
                           : '酷狗原厂云端分轨，伴奏 / 人声秒切不卡顿'
                     }}
                   </div>
                 </div>
-                <Icon
-                  v-if="player.songEffectSwitching"
-                  :icon="iconRefresh"
-                  class="w-4 h-4 am-accent-text animate-spin shrink-0"
-                />
+                <div v-if="player.songEffectSwitching" class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    v-if="player.songEffectSlow || !network.isOnline"
+                    type="button"
+                    class="h-6.5 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] border-0 am-tap"
+                    data-song-effect-cancel-btn
+                    @click="onCancelSongEffectSwitch"
+                  >
+                    取消
+                  </button>
+                  <Icon
+                    :icon="iconRefresh"
+                    class="w-4 h-4 am-accent-text animate-spin shrink-0"
+                  />
+                </div>
               </div>
 
-              <!-- EchoMusic 3-Column Song Effect Tile Grid -->
+              <!-- EchoMusic 3-Column Song Effect Tile Grid (never permanently locked while switching) -->
               <div class="grid grid-cols-3 gap-2.5" data-song-effect-grid>
                 <button
                   v-for="fx in SONG_EFFECT_OPTIONS"
                   :key="fx.id"
                   type="button"
-                  :disabled="player.songEffectSwitching"
                   class="aes-tile am-tap"
                   :class="{ 'is-active': settings.songEffectId === fx.id }"
                   :data-song-effect-id="fx.id"
@@ -1309,5 +1378,67 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
 .dark .aes-active-pill {
   background: rgba(107, 150, 255, 0.18);
   color: var(--accent);
+}
+
+.aes-quality-active {
+  background: rgba(52, 86, 190, 0.13);
+  border-color: rgba(52, 86, 190, 0.36);
+  color: var(--accent);
+}
+
+.dark .aes-quality-active {
+  background: rgba(107, 150, 255, 0.18);
+  border-color: rgba(107, 150, 255, 0.42);
+  color: var(--accent);
+}
+
+.aes-underline-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 2px 0 6px;
+  isolation: isolate;
+  contain: layout paint style;
+}
+
+.aes-underline-tab {
+  position: relative;
+  height: 30px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 180ms ease;
+}
+
+.aes-underline-tab.is-active {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.aes-underline-indicator {
+  position: absolute;
+  bottom: 0;
+  height: 2.5px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.aes-underline-bar {
+  width: 24px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.aes-body-stage {
+  contain: layout style;
 }
 </style>

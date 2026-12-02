@@ -11,6 +11,7 @@ import { usePluginsStore } from '@/stores/plugins';
 import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
+import { useNetworkStore } from '@/stores/network';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
 import NowPlayingSheet from '@/components/NowPlayingSheet.vue';
@@ -59,6 +60,7 @@ const plugins = usePluginsStore();
 const player = usePlayerStore();
 const stats = useStatsStore();
 const ui = useUiStore();
+const network = useNetworkStore();
 
 const splashDone = ref(false);
 const complianceReady = ref(false);
@@ -69,6 +71,18 @@ let onlineServicesStarted = false;
 let resolvedAppVersion = FALLBACK_APP_VERSION;
 let pendingOpenNowPlayingOnConsent = false;
 let pendingDeepLinkOnConsent = '';
+let pendingOpenPluginIdOnConsent = '';
+let removeAfterEachHook: (() => void) | null = null;
+
+function openRequestedPluginSurface(pluginId: string) {
+  const cleanId = String(pluginId || '').trim();
+  if (!cleanId) return;
+  if (!plugins.getInstalledPlugin(cleanId)) return;
+  if (ui.nowPlayingOpen) {
+    ui.nowPlayingOpen = false;
+  }
+  plugins.openPlugin(cleanId);
+}
 
 function flushPendingAutoUpdateIfReady() {
   if (!splashDone.value || !complianceReady.value || ui.complianceModalOpen || !pendingAutoUpdate.value) return;
@@ -107,6 +121,13 @@ function startOnlineServicesOnce() {
     setTimeout(() => {
       void plugins.handleDeepLinkUri(uri);
     }, 450);
+  }
+  if (pendingOpenPluginIdOnConsent) {
+    const pid = pendingOpenPluginIdOnConsent;
+    pendingOpenPluginIdOnConsent = '';
+    setTimeout(() => {
+      openRequestedPluginSurface(pid);
+    }, 420);
   }
 
   setTimeout(() => {
@@ -183,11 +204,25 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (!ts) return;
+    player.recoverOnNetworkRestored();
+    void initKugouEngine();
+  },
+);
+
 onUnmounted(() => {
   if (autoUpdatePromptTimer) {
     clearTimeout(autoUpdatePromptTimer);
     autoUpdatePromptTimer = null;
   }
+  if (removeAfterEachHook) {
+    removeAfterEachHook();
+    removeAfterEachHook = null;
+  }
+  network.dispose();
 });
 
 function onSplashDone() {
@@ -200,11 +235,23 @@ function onSplashDone() {
 }
 
 onMounted(async () => {
+  network.init();
   await ui.initSystemInsets();
   const launchFlags = await echoSystem.getLaunchFlags();
   resolvedAppVersion = launchFlags.versionName || FALLBACK_APP_VERSION;
   pendingOpenNowPlayingOnConsent = Boolean(launchFlags.openNowPlaying);
   pendingDeepLinkOnConsent = String(launchFlags.pendingDeepLink || '').trim();
+  pendingOpenPluginIdOnConsent = String(launchFlags.pendingOpenPluginId || '').trim();
+
+  removeAfterEachHook = router.afterEach((to, from) => {
+    if (from.name === 'plugin-page' && to.name !== 'plugin-page' && to.name !== 'playlist') {
+      const restored = plugins.consumePendingReturnToHub();
+      if (restored) {
+        ui.accountSheetTab = restored.tab;
+        ui.accountSheetOpen = true;
+      }
+    }
+  });
 
   // Pure local-sandbox hydration first (zero external network calls)
   await Promise.all([
@@ -248,6 +295,24 @@ onMounted(async () => {
     }
   });
 
+  await echoSystem.onOpenPluginIntent((pluginId) => {
+    if (complianceReady.value) {
+      openRequestedPluginSurface(pluginId);
+    } else {
+      pendingOpenPluginIdOnConsent = pluginId;
+    }
+  });
+
+  await echoSystem.onAudioMatchOrbAction((ev) => {
+    if (ev?.action === 'open_app') {
+      if (complianceReady.value) {
+        openRequestedPluginSurface('melune-audio-match');
+      } else {
+        pendingOpenPluginIdOnConsent = 'melune-audio-match';
+      }
+    }
+  });
+
   // Mandatory compliance disclaimer gate on first launch AND after EVERY version update
   const compliance = await echoSystem.kvGetJson<ComplianceAcceptanceRecord | null>(COMPLIANCE_ACCEPTED_KEY, null);
   if (shouldShowComplianceDisclaimer(compliance, resolvedAppVersion)) {
@@ -284,6 +349,18 @@ onMounted(async () => {
   <UpdateModal v-if="mountedOverlays.update" />
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
+
+  <!-- Lightweight Non-Intrusive Offline Status Pill (ONLY visible while truly offline) -->
+  <Transition name="am-toast">
+    <div
+      v-if="!network.isOnline && complianceReady"
+      data-offline-banner
+      class="fixed top-[calc(var(--safe-top)+8px)] left-1/2 -translate-x-1/2 z-[114] px-3.5 py-1.5 rounded-full bg-[#1c1c1e]/92 text-white text-[11.5px] font-semibold flex items-center gap-2 whitespace-nowrap max-w-[90vw] shadow-md pointer-events-none"
+    >
+      <span class="w-2 h-2 rounded-full bg-[#ff9f0a] shrink-0" />
+      <span class="truncate">当前无网络连接，恢复后将自动重连</span>
+    </div>
+  </Transition>
 
   <!-- iOS 26 Liquid Glass Top-Floating Pill Toast (keeps MiniPlayer, TabBar & Sheet footers clear) -->
   <Transition name="am-toast">

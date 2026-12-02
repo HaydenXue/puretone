@@ -63,29 +63,61 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         }
     }
 
-    private fun ensureServiceBound(onReady: (EchoPlaybackService) -> Unit) {
+    private fun ensureServiceBound(
+        onTimeout: (() -> Unit)? = null,
+        onReady: (EchoPlaybackService) -> Unit,
+    ) {
         EchoPlaybackService.activeService?.let {
             onReady(it)
             return
         }
         mainHandler.post {
+            EchoPlaybackService.activeService?.let {
+                onReady(it)
+                return@post
+            }
             if (controllerFuture == null) {
                 val token = SessionToken(context, ComponentName(context, EchoPlaybackService::class.java))
                 controllerFuture = MediaController.Builder(context, token).buildAsync()
+            }
+            val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun deliver(svc: EchoPlaybackService) {
+                if (settled.compareAndSet(false, true)) {
+                    onReady(svc)
+                }
+            }
+            fun failTimeout() {
+                if (settled.compareAndSet(false, true)) {
+                    onTimeout?.invoke()
+                }
+            }
+            val deadlineMs = android.os.SystemClock.uptimeMillis() + 2400L
+            fun pollUntilReady() {
+                if (settled.get()) return
+                val svc = EchoPlaybackService.activeService
+                if (svc != null) {
+                    deliver(svc)
+                    return
+                }
+                if (android.os.SystemClock.uptimeMillis() >= deadlineMs) {
+                    failTimeout()
+                    return
+                }
+                mainHandler.postDelayed({ pollUntilReady() }, 120L)
             }
             controllerFuture?.addListener(
                 {
                     val svc = EchoPlaybackService.activeService
                     if (svc != null) {
-                        onReady(svc)
+                        deliver(svc)
                     } else {
-                        mainHandler.postDelayed({
-                            EchoPlaybackService.activeService?.let(onReady)
-                        }, 150L)
+                        pollUntilReady()
                     }
                 },
                 ContextCompat.getMainExecutor(context),
             )
+            // Start bounded polling even if controllerFuture stalls so PluginCall NEVER hangs forever
+            mainHandler.postDelayed({ pollUntilReady() }, 180L)
         }
     }
 
@@ -141,7 +173,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
 
         startForegroundPlaybackServiceSafe()
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
             svc.loadTrack(
                 url = url,
                 headers = headers,
@@ -180,7 +212,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
 
         startForegroundPlaybackServiceSafe()
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
             svc.crossfadeToTrack(
                 url = url,
                 headers = headers,
@@ -248,7 +280,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 )
             }
         }
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.syncUpcomingTracks(entries)
             call.resolve()
         }
@@ -265,7 +297,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val metadata = parseMetadata(call.getObject("metadata"))
         val cacheKey = call.getString("cacheKey")?.takeIf { it.isNotBlank() }
         val queueIndex = call.getInt("queueIndex") ?: -1
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.prepareNextTrack(url, headers, metadata, cacheKey, queueIndex)
             call.resolve()
         }
@@ -280,7 +312,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun play(call: PluginCall) {
         startForegroundPlaybackServiceSafe()
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
             svc.play()
             call.resolve()
         }
@@ -386,7 +418,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun setEqPreset(call: PluginCall) {
         val preset = call.getString("preset") ?: "flat"
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setEqPreset(preset)
             call.resolve()
         }
@@ -398,7 +430,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val gains = DoubleArray(10) { idx ->
             if (arr != null && idx < arr.length()) arr.optDouble(idx, 0.0) else 0.0
         }
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setEqBands(gains)
             call.resolve()
         }
@@ -421,7 +453,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         }
         val wetMix = call.getDouble("wetMix") ?: 0.85
         if (id.isEmpty()) {
-            ensureServiceBound { svc ->
+            ensureServiceBound(onTimeout = { call.resolve(JSObject().put("ok", false).put("error", "播放服务未就绪")) }) { svc ->
                 svc.clearSpatialEffect()
                 call.resolve(JSObject().put("ok", true))
             }
@@ -440,7 +472,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                     call.resolve(JSObject().put("ok", false).put("error", "未找到音效文件"))
                     return@execute
                 }
-                ensureServiceBound { svc ->
+                ensureServiceBound(onTimeout = { call.resolve(JSObject().put("ok", false).put("error", "播放服务未就绪")) }) { svc ->
                     svc.applySpatialEffectBytes(id, bytes, wetMix)
                     call.resolve(JSObject().put("ok", true).put("id", SpatialEffectRepository.sanitizeId(id)))
                 }
@@ -453,7 +485,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun setSpatialEffectWetMix(call: PluginCall) {
         val wetMix = call.getDouble("wetMix") ?: 0.85
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setSpatialWetMix(wetMix)
             call.resolve()
         }
@@ -461,7 +493,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     @PluginMethod
     fun clearSpatialEffect(call: PluginCall) {
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.clearSpatialEffect()
             call.resolve()
         }
@@ -546,7 +578,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val lowCutHz = call.getDouble("lowCutHz") ?: 100.0
         val highCutHz = call.getDouble("highCutHz") ?: 7500.0
         val bassBoostDb = call.getDouble("bassBoostDb") ?: 1.5
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setVocalRemovalConfig(enabled, strength, lowCutHz, highCutHz, bassBoostDb)
             call.resolve()
         }
@@ -555,7 +587,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun setOutputGainDb(call: PluginCall) {
         val gainDb = call.getDouble("gainDb") ?: 2.5
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setOutputGainDb(gainDb)
             call.resolve()
         }
@@ -563,7 +595,17 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     @PluginMethod
     fun getTrackVariantStatus(call: PluginCall) {
-        ensureServiceBound { svc ->
+        ensureServiceBound(
+            onTimeout = {
+                call.resolve(
+                    JSObject()
+                        .put("activeVariantId", "")
+                        .put("isVariantActive", false)
+                        .put("audioTrackIndex", -1)
+                        .put("availableAudioTracks", 0),
+                )
+            },
+        ) { svc ->
             mainHandler.post {
                 val snap = svc.getTrackVariantStatusSnapshot()
                 call.resolve(
@@ -587,7 +629,9 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val headers = parseHeaders(call.getObject("headers"))
         val variantId = call.getString("variantId") ?: "accompany"
         val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
-        ensureServiceBound { svc ->
+        ensureServiceBound(
+            onTimeout = { call.resolve(JSObject().put("ok", false).put("error", "Playback service unavailable")) },
+        ) { svc ->
             svc.swapTrackVariantStream(url, headers, variantId, audioTrackIndex) { ok, err ->
                 call.resolve(
                     JSObject()
@@ -602,7 +646,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     fun selectVariantAudioTrack(call: PluginCall) {
         val audioTrackIndex = call.getInt("audioTrackIndex") ?: 0
         val variantId = call.getString("variantId")
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve(JSObject().put("ok", false)) }) { svc ->
             svc.selectVariantAudioTrack(audioTrackIndex, variantId) { ok ->
                 call.resolve(JSObject().put("ok", ok))
             }
@@ -611,7 +655,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     @PluginMethod
     fun restoreOriginalTrackStream(call: PluginCall) {
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve(JSObject().put("ok", false)) }) { svc ->
             svc.restoreOriginalTrackStream { ok ->
                 call.resolve(JSObject().put("ok", ok))
             }
@@ -625,7 +669,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val beatSync = call.getBoolean("beatSync", false) ?: false
         val fadeInEnabled = call.getBoolean("fadeInEnabled", true) ?: true
         val fadeInMs = call.getInt("fadeInMs") ?: 1000
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setTransitionConfig(mode, durationMs, beatSync, fadeInEnabled, fadeInMs)
             call.resolve()
         }
@@ -634,7 +678,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun setTransitionFadeMs(call: PluginCall) {
         val fadeMs = call.getInt("fadeMs") ?: 1500
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setTransitionFadeMs(fadeMs)
             call.resolve()
         }
@@ -644,7 +688,18 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     fun setLoudnessConfig(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
         val targetLufs = call.getDouble("targetLufs") ?: -14.0
-        ensureServiceBound { svc ->
+        ensureServiceBound(
+            onTimeout = {
+                call.resolve(
+                    JSObject()
+                        .put("measuredLufs", -14.0)
+                        .put("targetLufs", targetLufs)
+                        .put("appliedGainDb", 0.0)
+                        .put("integratedLufs", -70.0)
+                        .put("levelingEnabled", enabled),
+                )
+            },
+        ) { svc ->
             svc.setLoudnessConfig(enabled, targetLufs)
             val snap = svc.getLoudnessSnapshot()
             call.resolve(
@@ -716,7 +771,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun setVolumeLeveling(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
-        ensureServiceBound { svc ->
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
             svc.setVolumeLeveling(enabled)
             call.resolve()
         }

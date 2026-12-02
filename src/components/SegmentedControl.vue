@@ -38,10 +38,21 @@ const groupStyle = computed(() => ({
 }));
 
 const thumbStyle = computed(() => {
-  const insetPx = props.variant === 'pill' ? 8 : 6;
+  const insetPx = props.variant === 'pill' ? 4 : 3;
+  const totalInsetPx = insetPx * 2;
+  const n = count.value;
+  const idx = activeIndex.value;
+  const widthPct = (100 / n).toFixed(4);
+  const widthInset = (totalInsetPx / n).toFixed(3);
+  const leftPct = ((idx * 100) / n).toFixed(4);
+  const leftOffset = insetPx - (idx * totalInsetPx) / n;
+  const leftExpr =
+    leftOffset >= 0
+      ? `calc(${leftPct}% + ${leftOffset.toFixed(3)}px)`
+      : `calc(${leftPct}% - ${Math.abs(leftOffset).toFixed(3)}px)`;
   return {
-    width: `calc((100% - ${insetPx}px) / ${count.value})`,
-    transform: `translate3d(${activeIndex.value * 100}%, 0, 0)`,
+    width: `calc(${widthPct}% - ${widthInset}px)`,
+    left: leftExpr,
   };
 });
 
@@ -63,7 +74,7 @@ function selectOption(id: T) {
   >
     <div
       class="pt-seg-thumb"
-      :class="variant === 'pill' ? '!top-1 !bottom-1 !left-1 !rounded-full' : ''"
+      :class="variant === 'pill' ? '!top-1 !bottom-1 !rounded-full' : ''"
       :style="thumbStyle"
     />
     <button

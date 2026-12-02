@@ -5,12 +5,53 @@ import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconMusic from '@iconify/icons-tabler/music';
+import iconRefresh from '@iconify/icons-tabler/refresh';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
+import { useNetworkStore } from '@/stores/network';
 import { echoSystem } from '@/native/echoSystem';
 
 const player = usePlayerStore();
 const ui = useUiStore();
+const network = useNetworkStore();
+
+const isWeakLoading = computed(
+  () =>
+    player.isResolvingSlow ||
+    player.isBufferingSlow ||
+    (!network.isOnline && (player.isResolving || player.isBuffering)),
+);
+
+const subtitleText = computed(() => {
+  if (!network.isOnline && (player.isResolving || player.isBuffering || player.playbackStalledReason === 'offline')) {
+    return '网络已断开，等待重连…';
+  }
+  if (player.playbackStalledReason === 'timeout') {
+    return '网络加载超时，点右侧重试';
+  }
+  if (player.playbackStalledReason === 'error') {
+    return '加载中断，点右侧重试';
+  }
+  if (player.isResolvingSlow || player.isBufferingSlow) {
+    return '网络较慢，正在缓冲…';
+  }
+  if (player.isResolving) {
+    return '正在解析音源…';
+  }
+  if (player.isBuffering) {
+    return '正在缓冲…';
+  }
+  return player.currentSong?.artist || '';
+});
+
+function handlePrimaryPlayOrRetry() {
+  if (player.playbackStalledReason) {
+    echoSystem.haptic('light');
+    void player.retryCurrentPlayback();
+    return;
+  }
+  void player.togglePlay();
+}
 
 const progressPct = computed(() => {
   if (!player.durationMs) return 0;
@@ -120,8 +161,22 @@ function onTouchCancel() {
       <div class="text-[15px] font-semibold truncate leading-tight text-[var(--text-primary)]">
         {{ player.currentSong.title }}
       </div>
-      <div class="text-[12px] truncate leading-tight mt-0.5 text-[var(--text-secondary)]">
-        {{ player.isResolving ? '正在解析音源…' : player.currentSong.artist }}
+      <div
+        class="text-[12px] truncate leading-tight mt-0.5 flex items-center gap-1"
+        :class="
+          player.playbackStalledReason
+            ? 'text-[#ff9500] font-medium'
+            : isWeakLoading
+              ? 'am-accent-text font-medium'
+              : 'text-[var(--text-secondary)]'
+        "
+      >
+        <Icon
+          v-if="player.isResolving || player.isBuffering"
+          :icon="iconRefresh"
+          class="w-3 h-3 animate-spin shrink-0"
+        />
+        <span class="truncate">{{ subtitleText }}</span>
       </div>
     </div>
 
@@ -129,10 +184,20 @@ function onTouchCancel() {
       <button
         type="button"
         class="mini-btn am-tap"
-        :aria-label="player.isPlaying ? '暂停' : '播放'"
-        @click="player.togglePlay()"
+        :aria-label="player.playbackStalledReason ? '重试加载' : player.isPlaying ? '暂停' : '播放'"
+        @click="handlePrimaryPlayOrRetry"
       >
-        <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-[22px] h-[22px]" />
+        <Icon
+          :icon="
+            player.playbackStalledReason
+              ? iconRefresh
+              : player.isPlaying
+                ? iconPlayerPauseFilled
+                : iconPlayerPlayFilled
+          "
+          class="w-[22px] h-[22px]"
+          :class="{ 'am-accent-text': Boolean(player.playbackStalledReason) }"
+        />
       </button>
       <button
         type="button"

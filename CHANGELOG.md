@@ -1,5 +1,27 @@
 # MELUNE 更新日志
 
+## v2.7.2-beta.5
+
+### 分段切换零闪烁 · 音效面板层级重构 · 识曲悬浮球极速一键流 · 弱网防卡死自愈 · 插件中心无缝往返 · 设置与私人 FM 双页重做
+- **彻底消除分段控件切换闪烁与整页闪屏**：
+  - [useDraggableSheet.ts](src/composables/useDraggableSheet.ts) 在弹窗静止归位时移除常驻 `translate3d(0, 0, 0)`，消除 Android WebView 嵌套 GPU 合成表面重分配导致的整页闪帧
+  - [SegmentedControl.vue](src/components/SegmentedControl.vue)、[AccountVipSheet.vue](src/components/AccountVipSheet.vue) 与 [apple-music.css](src/styles/apple-music.css) 为滑块引入纯不透明底色 `--seg-thumb-bg`、绘制边界隔离（`contain: layout paint style; isolation: isolate`）与无层升降级抖动的平滑定位动画
+- **「音效与音质」顶部视觉层级分离 & 解除歌曲音效锁死**：
+  - [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 将「音质」改造为与下方卡片严丝合缝对齐的独立轻质卡片条，下方「歌曲音效 / 空间音效 / 响度与过渡 / 均衡器」升级为清爽 Apple 风格下划线文字导航栏，告别双灰条叠压错位
+  - 移除歌曲音效 8 宫格切换期间的永久禁用锁，支持直接改点其他音效或「原声」即时抢占覆盖，慢加载超 `2.5s` 就地提供取消按钮
+- **识曲悬浮球「返回」彻底修通与「极速一键流」操作逻辑升级（`melune-audio-match@2.0.1`）**：
+  - [AudioMatchOrbManager.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchOrbManager.kt) 与 [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) 实现 `ActivityManager.appTasks.moveToFront()`（`REORDER_TASKS`）+ Android 14+ BAL `PendingIntent` 显式放行 + `REORDER_TO_FRONT` 三重拉回兜底，联动 [MainActivity.kt](android/app/src/main/java/com/xhd2005/puretone/MainActivity.kt) 与 [App.vue](src/App.vue) 切回应用直达听歌识曲面板
+  - 优化交互细节：待机圆球支持单击即刻识曲、双击回应用、长按弹出轻确认气泡（防误关）；识曲胶囊全热区可拖拽；识别结果卡支持点歌名回应用及「收藏 → 已收藏 ✓」即时反馈
+- **彻底根治弱网与切音效永久卡死 + 轻量无打扰弱网自愈**：
+  - [player.ts](src/stores/player.ts) 改用独立 `songEffectOpSeq` 彻底修复 `applySongEffect()` 在切回原声/中途切歌时 `trackSeq` 递增导致 `songEffectSwitching` 永久锁死在「正在切换云端音轨…」的 Bug，补齐 `12s` 单次硬超时与取消机制
+  - [EchoHttpPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoHttpPlugin.kt)、[echoHttp.ts](src/native/echoHttp.ts)、[EchoPlayerPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoPlayerPlugin.kt)、[echoPlayer.ts](src/native/echoPlayer.ts) 与 [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 全链路补齐 `callTimeout`、JS 硬超时看门狗、服务绑定超时必达回调与设备注册快超时兜底
+  - 新增 [network.ts](src/stores/network.ts)，配合 [App.vue](src/App.vue)、[MiniPlayerPill.vue](src/components/MiniPlayerPill.vue)、[NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 与 [HomeView.vue](src/views/HomeView.vue) 提供仅离线极细状态条、慢加载 `>2.5s` 就地提示与一键重试，以及 `online` 联网恢复自动自愈
+- **插件中心无缝往返与滚动位置保持**：
+  - [plugins.ts](src/stores/plugins.ts)、[AccountVipSheet.vue](src/components/AccountVipSheet.vue)、[PluginHubTab.vue](src/components/PluginHubTab.vue) 与 [App.vue](src/App.vue) 支持弹窗型插件叠加在插件中心上方不强退、全屏页插件返回后自动恢复插件中心及原页签与滚动位置
+- **设置页（Apple 原生精致风）与私人 FM（沉浸唱片电台风）双页视觉重做**：
+  - [SettingsTabPanel.vue](src/components/SettingsTabPanel.vue) 升级顶部 3 卡可视化主题预览、2 卡强调色选择、全页统一 `28×28` iOS 语义色圆角图标徽章，并将语言与歌词样式收口为精致折叠摘要行
+  - [PersonalFmView.vue](src/views/PersonalFmView.vue) 重构为动态封面柔光三叠黑胶唱片舞台、轻盈推荐偏好三卡与按分类配色的风格电台网格，严格保持切模式/偏好不自动开播
+
 ## v2.7.2-beta.4
 
 ### 音质真实度与解灰修复 · 内置 EchoMusic 歌曲音效 · 4 标签统一音频工作台 · DSP 防干扰加固 · 常驻可控识曲悬浮球

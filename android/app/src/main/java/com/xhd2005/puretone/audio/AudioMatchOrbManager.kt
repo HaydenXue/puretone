@@ -1,6 +1,9 @@
 package com.xhd2005.puretone.audio
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -34,21 +37,24 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * KuGou-Concept-style persistent controllable floating song-recognition orb.
+ * KuGou-Concept-style persistent controllable floating song-recognition orb (极速一键流).
  *
- * Lifecycle:
- * - While idle: renders a high-visibility glowing 48dp circular accent orb docked to the screen edge
- *   with ZERO microphone usage.
- * - Single tap on idle orb: immediately starts [AudioMatchForegroundService] (microphone FGS) and
- *   expands into an interactive pill with live elapsed seconds, Pause/Stop, and Return-to-App buttons.
- * - Tapping Pause/Stop stops the mic immediately and collapses back into the idle orb (never vanishes).
- * - When a song is matched: expands into a compact result card with Play / Favorite / Retry / Collapse.
- * - Long-pressing the idle orb hides the persistent orb cleanly and notifies the plugin.
+ * Lifecycle & Gesture Model:
+ * - IDLE (docked 48dp glowing orb, ZERO microphone usage):
+ *   - Single tap (230ms double-tap guard): starts [AudioMatchForegroundService] & expands into LISTENING pill.
+ *   - Double tap: brings MELUNE to foreground (3-tier BAL-safe strategy) and opens the Audio Match panel.
+ *   - Long press (550ms): expands compact confirmation pill [MENU] ("返回应用" / "关闭悬浮球" / "✕") to prevent accidental dismissal.
+ * - LISTENING / PROBING (full-pill draggable capsule):
+ *   - Live elapsed seconds + pulsing emerald indicator + "停止" (collapse to IDLE) + "返回" (bring MELUNE to front & open panel).
+ * - MATCHED (compact result card):
+ *   - Tap song title/artist header to bring MELUNE to front & open panel; drag anywhere on header; "✕" collapses to IDLE.
+ *   - Actions: "播放", "收藏" (flips immediately to green "已收藏 ✓"), "再识".
  */
 object AudioMatchOrbManager {
 
     enum class Phase {
         IDLE,
+        MENU,
         LISTENING,
         PROBING,
         MATCHED,
@@ -64,7 +70,12 @@ object AudioMatchOrbManager {
         val artist: String = "",
         val hash: String = "",
         val message: String = "",
+        val favorited: Boolean = false,
     )
+
+    private const val DOUBLE_TAP_WINDOW_MS = 230L
+    private const val LONG_PRESS_TIMEOUT_MS = 550L
+    private const val OPEN_APP_PENDING_INTENT_REQ = 4199
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -83,6 +94,8 @@ object AudioMatchOrbManager {
     private var pulseTick = 0
 
     private var autoCollapseRunnable: Runnable? = null
+    private var pendingSingleTapRunnable: Runnable? = null
+    private var lastIdleTapAtMs: Long = 0L
 
     fun hasOverlayPermission(context: Context): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
@@ -97,6 +110,7 @@ object AudioMatchOrbManager {
             persistentVisible = false
             mainHandler.post {
                 cancelAutoCollapse()
+                cancelPendingSingleTap()
                 detachView()
                 currentState = OrbState(phase = Phase.IDLE)
             }
@@ -129,6 +143,10 @@ object AudioMatchOrbManager {
         mainHandler.post {
             cancelAutoCollapse()
             val prevPhase = currentState.phase
+            val sameMatchedSong = nextPhase == Phase.MATCHED &&
+                prevPhase == Phase.MATCHED &&
+                hash.trim().isNotEmpty() &&
+                hash.trim().equals(currentState.hash, ignoreCase = true)
             currentState = OrbState(
                 phase = nextPhase,
                 durationMs = durationMs.coerceAtLeast(0L),
@@ -137,6 +155,7 @@ object AudioMatchOrbManager {
                 artist = artist.trim(),
                 hash = hash.trim(),
                 message = message.trim(),
+                favorited = if (sameMatchedSong) currentState.favorited else false,
             )
             if (!persistentVisible) return@post
             if (!hasOverlayPermission(ctx)) {
@@ -197,11 +216,16 @@ object AudioMatchOrbManager {
         autoCollapseRunnable = null
     }
 
+    private fun cancelPendingSingleTap() {
+        pendingSingleTapRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSingleTapRunnable = null
+    }
+
     private fun scheduleAutoCollapseToIdle(delayMs: Long) {
         cancelAutoCollapse()
         val r = Runnable {
             autoCollapseRunnable = null
-            if (persistentVisible && (currentState.phase == Phase.EMPTY || currentState.phase == Phase.ERROR)) {
+            if (persistentVisible && (currentState.phase == Phase.EMPTY || currentState.phase == Phase.ERROR || currentState.phase == Phase.MENU)) {
                 currentState = OrbState(phase = Phase.IDLE)
                 rebuildContentForCurrentState()
             }
@@ -217,6 +241,7 @@ object AudioMatchOrbManager {
             "matched" -> Phase.MATCHED
             "empty" -> Phase.EMPTY
             "error" -> Phase.ERROR
+            "menu" -> Phase.MENU
             else -> Phase.IDLE
         }
     }
@@ -292,6 +317,7 @@ object AudioMatchOrbManager {
 
         val content: View = when (currentState.phase) {
             Phase.IDLE -> buildIdleOrbView(ctx)
+            Phase.MENU -> buildQuickMenuPillView(ctx)
             Phase.LISTENING, Phase.PROBING -> buildListeningPillView(ctx)
             Phase.MATCHED -> buildMatchedCardView(ctx)
             Phase.EMPTY, Phase.ERROR -> buildNoticePillView(ctx)
@@ -337,13 +363,89 @@ object AudioMatchOrbManager {
         attachDragAndClickTouchListener(
             target = wrapper,
             snapToEdge = true,
-            onTap = { triggerStartRecognitionFromOrb(ctx) },
-            onLongPress = {
-                setVisible(ctx, false)
-                EchoSystemPlugin.dispatchAudioMatchOrbAction("dismiss")
-            },
+            onTap = { handleIdleOrbTap(ctx) },
+            onLongPress = { openQuickMenuFromOrb() },
         )
         return wrapper
+    }
+
+    private fun handleIdleOrbTap(ctx: Context) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (pendingSingleTapRunnable != null && (now - lastIdleTapAtMs) <= DOUBLE_TAP_WINDOW_MS) {
+            cancelPendingSingleTap()
+            lastIdleTapAtMs = 0L
+            bringAppToFront(ctx, openAudioMatchPanel = true)
+            return
+        }
+        lastIdleTapAtMs = now
+        cancelPendingSingleTap()
+        val task = Runnable {
+            pendingSingleTapRunnable = null
+            lastIdleTapAtMs = 0L
+            if (persistentVisible && currentState.phase == Phase.IDLE) {
+                triggerStartRecognitionFromOrb(ctx)
+            }
+        }
+        pendingSingleTapRunnable = task
+        mainHandler.postDelayed(task, DOUBLE_TAP_WINDOW_MS)
+    }
+
+    private fun openQuickMenuFromOrb() {
+        cancelPendingSingleTap()
+        cancelAutoCollapse()
+        currentState = currentState.copy(phase = Phase.MENU)
+        rebuildContentForCurrentState()
+        scheduleAutoCollapseToIdle(5000L)
+    }
+
+    private fun buildQuickMenuPillView(ctx: Context): View {
+        val pill = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(ctx, 10f), dp(ctx, 8f), dp(ctx, 9f), dp(ctx, 8f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(244, 18, 25, 44))
+                cornerRadius = dp(ctx, 24f).toFloat()
+                setStroke(dp(ctx, 1.3f), Color.parseColor("#5C85FF"))
+            }
+            elevation = dp(ctx, 8f).toFloat()
+        }
+
+        val openAppBtn = createActionChip(
+            ctx = ctx,
+            label = "返回应用",
+            bgColor = Color.parseColor("#4B7BFF"),
+            textColor = Color.WHITE,
+            marginEndDp = 6f,
+        ) {
+            collapseToIdle()
+            bringAppToFront(ctx, openAudioMatchPanel = true)
+        }
+
+        val hideOrbBtn = createActionChip(
+            ctx = ctx,
+            label = "关闭悬浮球",
+            bgColor = Color.parseColor("#E5484D"),
+            textColor = Color.WHITE,
+            marginEndDp = 6f,
+        ) {
+            setVisible(ctx, false)
+            EchoSystemPlugin.dispatchAudioMatchOrbAction("dismiss")
+        }
+
+        val cancelBtn = TextView(ctx).apply {
+            text = "✕"
+            setTextColor(Color.argb(195, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(ctx, 5f), dp(ctx, 3f), dp(ctx, 4f), dp(ctx, 3f))
+            setOnClickListener { collapseToIdle() }
+        }
+
+        pill.addView(openAppBtn)
+        pill.addView(hideOrbBtn)
+        pill.addView(cancelBtn)
+        attachDragAndClickTouchListener(target = pill, snapToEdge = false, onTap = null, onLongPress = null)
+        return pill
     }
 
     private fun buildListeningPillView(ctx: Context): View {
@@ -359,6 +461,12 @@ object AudioMatchOrbManager {
                 setStroke(dp(ctx, 1.5f), Color.parseColor("#5C85FF"))
             }
             elevation = dp(ctx, 8f).toFloat()
+        }
+
+        val dragZone = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(ctx, 2f), dp(ctx, 8f), dp(ctx, 2f))
         }
 
         val dotSize = dp(ctx, 8f)
@@ -379,14 +487,16 @@ object AudioMatchOrbManager {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, dp(ctx, 8f), 0)
         }
         listeningLabelView = statusText
-        attachDragAndClickTouchListener(target = statusText, snapToEdge = false, onTap = null, onLongPress = null)
+        dragZone.addView(dot)
+        dragZone.addView(statusText)
+        attachDragAndClickTouchListener(target = dragZone, snapToEdge = false, onTap = null, onLongPress = null)
+        attachDragAndClickTouchListener(target = pill, snapToEdge = false, onTap = null, onLongPress = null)
 
         val stopBtn = createActionChip(
             ctx = ctx,
-            label = "暂停",
+            label = "停止",
             bgColor = Color.parseColor("#E5484D"),
             textColor = Color.WHITE,
             marginEndDp = 6f,
@@ -397,23 +507,21 @@ object AudioMatchOrbManager {
         val backBtn = createActionChip(
             ctx = ctx,
             label = "返回",
-            bgColor = Color.argb(56, 255, 255, 255),
+            bgColor = Color.argb(66, 255, 255, 255),
             textColor = Color.WHITE,
             marginEndDp = 0f,
         ) {
-            bringAppToFront(ctx)
-            EchoSystemPlugin.dispatchAudioMatchOrbAction("open_app")
+            bringAppToFront(ctx, openAudioMatchPanel = true)
         }
 
-        pill.addView(dot)
-        pill.addView(statusText)
+        pill.addView(dragZone)
         pill.addView(stopBtn)
         pill.addView(backBtn)
         return pill
     }
 
     private fun buildMatchedCardView(ctx: Context): View {
-        val maxW = min(dp(ctx, 276f), (ctx.resources.displayMetrics.widthPixels * 0.82f).roundToInt())
+        val maxW = min(dp(ctx, 286f), (ctx.resources.displayMetrics.widthPixels * 0.84f).roundToInt())
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(maxW, FrameLayout.LayoutParams.WRAP_CONTENT)
@@ -450,15 +558,21 @@ object AudioMatchOrbManager {
             ellipsize = TextUtils.TruncateAt.END
         }
         val artistView = TextView(ctx).apply {
-            text = currentState.artist.ifEmpty { "未知歌手" }
+            val artistStr = currentState.artist.ifEmpty { "未知歌手" }
+            text = "$artistStr · 点此回应用查看"
             setTextColor(Color.argb(185, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         titleCol.addView(songTitle)
         titleCol.addView(artistView)
-        attachDragAndClickTouchListener(target = titleCol, snapToEdge = false, onTap = null, onLongPress = null)
+        attachDragAndClickTouchListener(
+            target = titleCol,
+            snapToEdge = false,
+            onTap = { bringAppToFront(ctx, openAudioMatchPanel = true) },
+            onLongPress = null,
+        )
 
         val collapseBtn = TextView(ctx).apply {
             text = "✕"
@@ -493,14 +607,19 @@ object AudioMatchOrbManager {
             EchoSystemPlugin.dispatchAudioMatchOrbAction("play", matchedHash)
             collapseToIdle()
         }
+        val isFav = currentState.favorited
         val favChip = createActionChip(
             ctx = ctx,
-            label = "收藏",
-            bgColor = Color.argb(56, 255, 255, 255),
+            label = if (isFav) "已收藏 ✓" else "收藏",
+            bgColor = if (isFav) Color.parseColor("#16A34A") else Color.argb(56, 255, 255, 255),
             textColor = Color.WHITE,
             marginEndDp = 6f,
         ) {
-            EchoSystemPlugin.dispatchAudioMatchOrbAction("favorite", matchedHash)
+            if (!currentState.favorited) {
+                currentState = currentState.copy(favorited = true)
+                EchoSystemPlugin.dispatchAudioMatchOrbAction("favorite", matchedHash)
+                rebuildContentForCurrentState()
+            }
         }
         val retryChip = createActionChip(
             ctx = ctx,
@@ -545,6 +664,7 @@ object AudioMatchOrbManager {
             setPadding(0, 0, dp(ctx, 8f), 0)
         }
         attachDragAndClickTouchListener(target = msgText, snapToEdge = false, onTap = null, onLongPress = null)
+        attachDragAndClickTouchListener(target = pill, snapToEdge = false, onTap = null, onLongPress = null)
 
         val retryChip = createActionChip(
             ctx = ctx,
@@ -605,7 +725,7 @@ object AudioMatchOrbManager {
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
-            bringAppToFront(ctx)
+            bringAppToFront(ctx, openAudioMatchPanel = true)
             EchoSystemPlugin.dispatchAudioMatchOrbAction("start")
             return
         }
@@ -637,13 +757,70 @@ object AudioMatchOrbManager {
         rebuildContentForCurrentState()
     }
 
-    private fun bringAppToFront(ctx: Context) {
-        val openIntent = Intent(ctx, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    /**
+     * Bulletproof 3-tier foreground bring-to-front strategy for Android 8-15 & Chinese OEM ROMs
+     * (HyperOS / ColorOS / OriginOS / OneUI) where raw background `startActivity()` is silently dropped:
+     * 1. `ActivityManager.appTasks.moveToFront()` (instant & BAL-exempt for our live task with `REORDER_TASKS`);
+     * 2. `PendingIntent.getActivity(...)` with Android 14+ `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` opt-in;
+     * 3. Fallback `ctx.startActivity(...)` with `REORDER_TO_FRONT | RESET_TASK_IF_NEEDED`.
+     */
+    private fun bringAppToFront(ctx: Context, openAudioMatchPanel: Boolean = true) {
+        if (openAudioMatchPanel) {
+            EchoSystemPlugin.dispatchAudioMatchOrbAction("open_app")
+            EchoSystemPlugin.dispatchOpenPluginIntent("melune-audio-match")
         }
+
+        // Tier 1: Reorder our existing task directly to foreground
         try {
-            ctx.startActivity(openIntent)
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val appTasks = am?.appTasks
+            if (!appTasks.isNullOrEmpty()) {
+                appTasks.first().moveToFront()
+            }
         } catch (_: Exception) {
+        }
+
+        val openIntent = Intent(ctx, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+            )
+            if (openAudioMatchPanel) {
+                putExtra("openPluginId", "melune-audio-match")
+            }
+        }
+
+        // Tier 2: PendingIntent with explicit Android 14+ BAL permission opt-in
+        var launched = false
+        try {
+            val pending = PendingIntent.getActivity(
+                ctx,
+                OPEN_APP_PENDING_INTENT_REQ,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                    )
+                    .toBundle()
+                pending.send(ctx, 0, null, null, null, null, opts)
+            } else {
+                pending.send()
+            }
+            launched = true
+        } catch (_: Exception) {
+        }
+
+        // Tier 3: Direct startActivity fallback
+        if (!launched) {
+            try {
+                ctx.startActivity(openIntent)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -662,7 +839,7 @@ object AudioMatchOrbManager {
             val snapRight = params.x + orbPx / 2 >= screenW / 2
             params.x = if (snapRight) (screenW - orbPx - marginX).coerceAtLeast(marginX) else marginX
         } else {
-            params.x = params.x.coerceIn(marginX, max(marginX, screenW - dp(ctx, 180f)))
+            params.x = params.x.coerceIn(marginX, max(marginX, screenW - dp(ctx, 210f)))
         }
         try {
             wm.updateViewLayout(root, params)
@@ -711,7 +888,7 @@ object AudioMatchOrbManager {
                             }
                         }
                         longPressTask = task
-                        mainHandler.postDelayed(task, 650L)
+                        mainHandler.postDelayed(task, LONG_PRESS_TIMEOUT_MS)
                     }
                     true
                 }

@@ -531,14 +531,17 @@ export async function initKugouEngine(): Promise<DeviceIdentity> {
 
     if (!dfid || dfid === '-') {
       try {
-        const regRes = await callKugouRoute('/register/dev', {}, { skipInit: true, skipAuth: true });
+        const regRes = await Promise.race([
+          callKugouRoute('/register/dev', {}, { skipInit: true, skipAuth: true }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+        ]);
         const returnedDfid = String(regRes?.body?.data?.dfid || '').trim();
         if (returnedDfid) {
           dfid = returnedDfid;
           deviceIdentity.dfid = dfid;
         }
       } catch {
-        // non-fatal, retry lazily on next launch
+        // non-fatal, retry lazily on next launch or network recovery
       }
     }
 
@@ -579,11 +582,14 @@ export async function initStandardDeviceIdentity(): Promise<DeviceIdentity> {
 
     if (!dfid || dfid === '-') {
       try {
-        const regRes = await callKugouRoute(
-          '/register/dev/standard',
-          { guid, mid },
-          { skipInit: true, skipAuth: true, skipVerification: true },
-        );
+        const regRes = await Promise.race([
+          callKugouRoute(
+            '/register/dev/standard',
+            { guid, mid },
+            { skipInit: true, skipAuth: true, skipVerification: true },
+          ),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+        ]);
         const returnedDfid = String(regRes?.body?.data?.dfid || '').trim();
         if (returnedDfid && returnedDfid !== '-') {
           dfid = returnedDfid;

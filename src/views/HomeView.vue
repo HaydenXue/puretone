@@ -24,6 +24,7 @@ import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
+import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import { echoSystem } from '@/native/echoSystem';
@@ -39,6 +40,7 @@ const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
 const plugins = usePluginsStore();
 const ui = useUiStore();
+const network = useNetworkStore();
 const { t, effectiveLocale } = useI18n();
 const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
@@ -47,6 +49,7 @@ const rankCharts = ref<RankChartSummary[]>([]);
 const newSongs = ref<Song[]>([]);
 const playlists = computed(() => playlistsStore.playlists);
 const loadingDiscovery = ref(false);
+const discoveryFailed = ref(false);
 
 const EN_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const todayLabel = computed(() => {
@@ -111,9 +114,10 @@ function openRank(chart: RankChartSummary) {
   });
 }
 
-async function loadPublicDiscovery() {
-  if (rankCharts.value.length > 0 && newSongs.value.length > 0) return;
+async function loadPublicDiscovery(force = false) {
+  if (!force && rankCharts.value.length > 0 && newSongs.value.length > 0) return;
   loadingDiscovery.value = true;
+  discoveryFailed.value = false;
   try {
     const [ranks, fresh] = await Promise.all([
       kugouApi.getRankList().catch(() => []),
@@ -121,6 +125,9 @@ async function loadPublicDiscovery() {
     ]);
     if (ranks.length > 0) rankCharts.value = ranks;
     if (fresh.length > 0) newSongs.value = fresh;
+    if (!rankCharts.value.length && !newSongs.value.length) {
+      discoveryFailed.value = true;
+    }
   } finally {
     loadingDiscovery.value = false;
   }
@@ -180,6 +187,15 @@ async function loadHomeData() {
 
 onMounted(() => void loadHomeData());
 watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
+watch(
+  () => network.lastRecoveredAt,
+  (ts) => {
+    if (!ts) return;
+    if (!rankCharts.value.length || !newSongs.value.length || (accounts.isLoggedIn && !dailySongs.value.length)) {
+      void loadHomeData();
+    }
+  },
+);
 </script>
 
 <template>
@@ -332,6 +348,20 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
             </span>
           </button>
         </div>
+      </section>
+
+      <!-- Lightweight Weak-Network Retry Prompt (only when discovery returned empty after failure) -->
+      <section v-if="discoveryFailed && !loadingDiscovery && !rankCharts.length && !newSongs.length" class="px-5 mt-5">
+        <button
+          type="button"
+          class="w-full rounded-[16px] bg-[var(--bg-card)] px-4 py-3 shadow-xs border-0 flex items-center justify-between gap-2 text-left am-tap"
+          @click="loadPublicDiscovery(true)"
+        >
+          <span class="text-[13px] text-[var(--text-secondary)]">网络较慢，发现页暂未加载完成</span>
+          <span class="px-3 h-7 rounded-full am-accent-bg text-white text-[12px] font-semibold inline-flex items-center shrink-0">
+            点击重试
+          </span>
+        </button>
       </section>
 
       <!-- 2. Official Music Rankings (55 Charts, Available Logged-Out Too!) -->

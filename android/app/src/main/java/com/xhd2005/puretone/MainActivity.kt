@@ -111,6 +111,11 @@ class MainActivity : BridgeActivity() {
             if (isColdStart) EchoSystemPlugin.pendingOpenNowPlaying = true
             else EchoSystemPlugin.dispatchOpenNowPlayingIntent()
         }
+        val pluginId = intent.getStringExtra("openPluginId")?.trim().orEmpty()
+        if (pluginId.isNotEmpty()) {
+            if (isColdStart) EchoSystemPlugin.pendingOpenPluginId = pluginId
+            else EchoSystemPlugin.dispatchOpenPluginIntent(pluginId)
+        }
         val uriStr = intent.dataString?.trim().orEmpty()
         if (EchoSystemPlugin.isAllowedMeluneDeepLink(uriStr)) {
             if (isColdStart) EchoSystemPlugin.pendingDeepLink = uriStr

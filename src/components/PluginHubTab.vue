@@ -39,7 +39,12 @@ const ui = useUiStore();
 const { t } = useI18n();
 
 type HubSubTab = 'installed' | 'store';
-const activeSubTab = ref<HubSubTab>('installed');
+const activeSubTab = computed<HubSubTab>({
+  get: () => plugins.hubSubTab,
+  set: (v) => {
+    plugins.hubSubTab = v;
+  },
+});
 const selectedCategory = ref<'all' | MelunePluginCategory>('all');
 const showMenuPanel = ref(false);
 const sourceInput = ref('');

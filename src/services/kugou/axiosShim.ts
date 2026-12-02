@@ -100,8 +100,10 @@ async function axiosShim<T = any>(
 
   const wantsBinary = config.responseType === 'arraybuffer' || config.responseType === 'blob';
   // WeChat long-polling endpoint needs up to 35s read timeout
-  const defaultTimeout = fullUrl.includes('long.open.weixin.qq.com') ? 35000 : 15000;
+  const isWechatLongPoll = fullUrl.includes('long.open.weixin.qq.com');
+  const defaultTimeout = isWechatLongPoll ? 35000 : 15000;
   const timeout = typeof config.timeout === 'number' && config.timeout > 0 ? config.timeout : defaultTimeout;
+  const callTimeoutMs = isWechatLongPoll ? 42000 : Math.min(45000, Math.max(18000, timeout + 3000));
 
   const nativeRes = await nativeHttpRequest({
     method,
@@ -112,6 +114,7 @@ async function axiosShim<T = any>(
     responseType: wantsBinary ? 'base64' : 'text',
     connectTimeoutMs: Math.min(timeout, 12000),
     readTimeoutMs: timeout,
+    callTimeoutMs,
     followRedirects: config.maxRedirects !== 0,
   });
 

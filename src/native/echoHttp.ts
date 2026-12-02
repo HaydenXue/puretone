@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { notifySlowRequestDelta } from '@/stores/network';
 
 export interface NativeHttpRequestOptions {
   requestId?: string;
@@ -10,8 +11,12 @@ export interface NativeHttpRequestOptions {
   responseType?: 'text' | 'base64';
   connectTimeoutMs?: number;
   readTimeoutMs?: number;
+  callTimeoutMs?: number;
   followRedirects?: boolean;
 }
+
+const SLOW_REQUEST_THRESHOLD_MS = 2500;
+let autoReqSeq = 0;
 
 export interface NativeHttpResponse {
   status: number;
@@ -34,12 +39,51 @@ export function isNativePlatform(): boolean {
 }
 
 export async function nativeHttpRequest(options: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+  const isLongPoll = /long\.open\.weixin\.qq\.com/i.test(options.url || '');
+  const readTimeoutMs = options.readTimeoutMs ?? 15000;
+  const callTimeoutMs = Math.max(
+    3000,
+    Math.min(60000, options.callTimeoutMs ?? Math.max(readTimeoutMs + 3000, 18000)),
+  );
+
+  let markedSlow = false;
+  const slowTimer = isLongPoll
+    ? null
+    : setTimeout(() => {
+        markedSlow = true;
+        notifySlowRequestDelta(1);
+      }, SLOW_REQUEST_THRESHOLD_MS);
+
+  const releaseSlow = () => {
+    if (slowTimer !== null) clearTimeout(slowTimer);
+    if (markedSlow) {
+      markedSlow = false;
+      notifySlowRequestDelta(-1);
+    }
+  };
+
   if (Capacitor.isNativePlatform()) {
-    return EchoHttpNative.request(options);
+    const reqId = options.requestId || `http_${++autoReqSeq}`;
+    const watchdogMs = callTimeoutMs + 3000;
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race<NativeHttpResponse>([
+        EchoHttpNative.request({ ...options, requestId: reqId, callTimeoutMs }),
+        new Promise<NativeHttpResponse>((_, reject) => {
+          watchdogTimer = setTimeout(() => {
+            void EchoHttpNative.cancel({ requestId: reqId }).catch(() => {});
+            reject(new Error('网络请求超时，请稍后重试'));
+          }, watchdogMs);
+        }),
+      ]);
+    } finally {
+      if (watchdogTimer !== null) clearTimeout(watchdogTimer);
+      releaseSlow();
+    }
   }
   // Web browser / Vitest fallback
   const controller = new AbortController();
-  const timeoutMs = options.readTimeoutMs ?? 15000;
+  const timeoutMs = Math.min(callTimeoutMs, readTimeoutMs);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let bodyPayload: BodyInit | undefined;
@@ -94,6 +138,7 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
     };
   } finally {
     clearTimeout(timer);
+    releaseSlow();
   }
 }
 

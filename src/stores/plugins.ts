@@ -105,6 +105,10 @@ export const usePluginsStore = defineStore('plugins', () => {
   const detailPluginId = ref('');
   const detailMode = ref<'panel' | 'manage'>('panel');
   const detailCanReturnToPanel = ref(false);
+  const hubSubTab = ref<'installed' | 'store'>('installed');
+  const hubScrollTop = ref<number>(0);
+  const pendingReturnToHub = ref<boolean>(false);
+  const pendingReturnTab = ref<'profile' | 'plugins' | 'settings'>('plugins');
   const hiddenPlayerShortcutIds = ref<string[]>([]);
   const pendingReview = ref<PluginInstallReview | null>(null);
   const defaultRegistryDismissed = ref(false);
@@ -284,6 +288,7 @@ export const usePluginsStore = defineStore('plugins', () => {
           return false;
         }
         detailPluginId.value = '';
+        clearPendingReturnToHub();
         ui.accountSheetOpen = false;
         const targetStage = stageId === 'mosaic' || stageId === 'coverflow' ? stageId : 'studio';
         ui.openNowPlayingLandscape(targetStage);
@@ -292,6 +297,7 @@ export const usePluginsStore = defineStore('plugins', () => {
       openPortraitCoverWall: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => {
         detailPluginId.value = '';
         detailCanReturnToPanel.value = false;
+        clearPendingReturnToHub();
         ui.accountSheetOpen = false;
         const safeTab =
           tab === 'playlists' || tab === 'albums' || tab === 'artists' || tab === 'queue' ? tab : 'albums';
@@ -308,6 +314,7 @@ export const usePluginsStore = defineStore('plugins', () => {
         const cleanId = String(playlistId || '').trim();
         if (!cleanId) return;
         detailPluginId.value = '';
+        clearPendingReturnToHub();
         detailCanReturnToPanel.value = false;
         ui.accountSheetOpen = false;
         void router.push(`/playlist/${encodeURIComponent(cleanId)}`);
@@ -1051,6 +1058,23 @@ export const usePluginsStore = defineStore('plugins', () => {
     return LEGACY_PAGE_PLUGIN_IDS.has(pluginId) ? 'page' : 'sheet';
   }
 
+  function saveHubScrollTop(top: number) {
+    hubScrollTop.value = Math.max(0, Math.round(Number(top) || 0));
+  }
+
+  function clearPendingReturnToHub() {
+    pendingReturnToHub.value = false;
+  }
+
+  function consumePendingReturnToHub(): { tab: 'profile' | 'plugins' | 'settings'; scrollTop: number } | null {
+    if (!pendingReturnToHub.value) return null;
+    pendingReturnToHub.value = false;
+    return {
+      tab: pendingReturnTab.value,
+      scrollTop: hubScrollTop.value,
+    };
+  }
+
   function openPluginManage(pluginId: string, fromPanel = false) {
     if (!getInstalledPlugin(pluginId)) return;
     detailMode.value = 'manage';
@@ -1060,18 +1084,27 @@ export const usePluginsStore = defineStore('plugins', () => {
 
   function openPlugin(pluginId: string): boolean {
     if (!getInstalledPlugin(pluginId)) return false;
-    useUiStore().accountSheetOpen = false;
+    const ui = useUiStore();
     if (!isPluginActive(pluginId) || !getStatus(pluginId).hasPanel) {
+      // Sheet-stacked management view keeps underlying Plugin Center intact
       openPluginManage(pluginId, false);
       return true;
     }
     activePanelPluginId.value = pluginId;
     if (resolvePluginPresentation(pluginId) === 'page') {
+      if (ui.accountSheetOpen) {
+        pendingReturnToHub.value = true;
+        pendingReturnTab.value = ui.accountSheetTab || 'plugins';
+        ui.accountSheetOpen = false;
+      } else {
+        pendingReturnToHub.value = false;
+      }
       detailPluginId.value = '';
       detailCanReturnToPanel.value = false;
       void router.push(`/plugin/${encodeURIComponent(pluginId)}`);
       return true;
     }
+    // Sheet plugin (z-92) stacks cleanly over AccountVipSheet (z-75) without dismissing Plugin Center!
     detailMode.value = 'panel';
     detailCanReturnToPanel.value = false;
     detailPluginId.value = pluginId;
@@ -1243,6 +1276,13 @@ export const usePluginsStore = defineStore('plugins', () => {
     detailMode,
     detailCanReturnToPanel,
     detailPlugin,
+    hubSubTab,
+    hubScrollTop,
+    pendingReturnToHub,
+    pendingReturnTab,
+    saveHubScrollTop,
+    clearPendingReturnToHub,
+    consumePendingReturnToHub,
     pendingReview,
     defaultRegistryDismissed,
     defaultLoading,

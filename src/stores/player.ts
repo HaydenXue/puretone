@@ -34,6 +34,7 @@ import {
 import { useSettingsStore } from './settings';
 import { useStatsStore } from './stats';
 import { useUiStore } from './ui';
+import { useNetworkStore } from './network';
 
 const RECENT_KEY = 'player.recent.v1';
 const QUEUE_KEY = 'player.queue.v1';
@@ -96,6 +97,9 @@ export const usePlayerStore = defineStore('player', () => {
   const isPlaying = ref(false);
   const isBuffering = ref(false);
   const isResolving = ref(false);
+  const isResolvingSlow = ref(false);
+  const isBufferingSlow = ref(false);
+  const playbackStalledReason = ref<'offline' | 'timeout' | 'error' | ''>('');
   const currentTimeMs = ref(0);
   const durationMs = ref(0);
   const playbackSpeed = ref<number>(1);
@@ -105,6 +109,7 @@ export const usePlayerStore = defineStore('player', () => {
   const activeSongEffectId = ref<SongEffectId>('off');
   const activeSongEffectLabel = ref<string>('');
   const songEffectSwitching = ref<boolean>(false);
+  const songEffectSlow = ref<boolean>(false);
   const songEffectFallbackForCurrent = ref<boolean>(false);
   const palette = ref<CoverPalette>(DEFAULT_APPLE_PALETTE);
 
@@ -143,7 +148,54 @@ export const usePlayerStore = defineStore('player', () => {
   const monotonicNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   let trackSeq = 0;
+  let songEffectOpSeq = 0;
+  let songEffectSlowTimer: ReturnType<typeof setTimeout> | null = null;
+  let resolvingSlowTimer: ReturnType<typeof setTimeout> | null = null;
+  let bufferingSlowTimer: ReturnType<typeof setTimeout> | null = null;
   let listenersBound = false;
+
+  function clearSongEffectTimers() {
+    if (songEffectSlowTimer !== null) {
+      clearTimeout(songEffectSlowTimer);
+      songEffectSlowTimer = null;
+    }
+  }
+
+  function clearResolvingSlowTimer() {
+    if (resolvingSlowTimer !== null) {
+      clearTimeout(resolvingSlowTimer);
+      resolvingSlowTimer = null;
+    }
+    isResolvingSlow.value = false;
+  }
+
+  function armResolvingSlowTimer(expectedSeq: number) {
+    clearResolvingSlowTimer();
+    resolvingSlowTimer = setTimeout(() => {
+      resolvingSlowTimer = null;
+      if (expectedSeq === trackSeq && isResolving.value) {
+        isResolvingSlow.value = true;
+      }
+    }, 2500);
+  }
+
+  function clearBufferingSlowTimer() {
+    if (bufferingSlowTimer !== null) {
+      clearTimeout(bufferingSlowTimer);
+      bufferingSlowTimer = null;
+    }
+    isBufferingSlow.value = false;
+  }
+
+  function armBufferingSlowTimer(expectedSeq: number) {
+    clearBufferingSlowTimer();
+    bufferingSlowTimer = setTimeout(() => {
+      bufferingSlowTimer = null;
+      if (expectedSeq === trackSeq && isBuffering.value && !isResolving.value) {
+        isBufferingSlow.value = true;
+      }
+    }, 2500);
+  }
   let notifPromptedThisSession = false;
   let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   let shuffleNextIndexCache = -1;
@@ -704,6 +756,14 @@ export const usePlayerStore = defineStore('player', () => {
       if (ev.trackSeq !== trackSeq) return;
       isPlaying.value = ev.isPlaying;
       isBuffering.value = ev.isBuffering;
+      if (ev.isBuffering) {
+        armBufferingSlowTimer(ev.trackSeq);
+      } else {
+        clearBufferingSlowTimer();
+        if (ev.isPlaying) {
+          playbackStalledReason.value = '';
+        }
+      }
       if (ev.ended) {
         void handleTrackEnded();
       }
@@ -713,7 +773,9 @@ export const usePlayerStore = defineStore('player', () => {
       if (ev.trackSeq !== trackSeq) return;
       isPlaying.value = false;
       isBuffering.value = false;
+      clearBufferingSlowTimer();
       const ui = useUiStore();
+      const network = useNetworkStore();
       if (currentSong.value) {
         clearCachedResolvedStream(currentSong.value);
       }
@@ -731,6 +793,7 @@ export const usePlayerStore = defineStore('player', () => {
       });
       if (decision.action === 'stop_with_notice') {
         needsRecoveryResumeOnPlay = true;
+        playbackStalledReason.value = !network.isOnline ? 'offline' : 'error';
         ui.showToast(decision.toastMessage);
       }
     });
@@ -795,7 +858,9 @@ export const usePlayerStore = defineStore('player', () => {
           if (decision.action === 'stop_with_notice') {
             isPlaying.value = false;
             isBuffering.value = false;
+            clearBufferingSlowTimer();
             needsRecoveryResumeOnPlay = true;
+            playbackStalledReason.value = !useNetworkStore().isOnline ? 'offline' : 'error';
             ui.showToast(decision.toastMessage);
           }
           return;
@@ -839,6 +904,14 @@ export const usePlayerStore = defineStore('player', () => {
       currentTimeMs.value = 0;
       isPlaying.value = true;
       isBuffering.value = false;
+      clearBufferingSlowTimer();
+      clearResolvingSlowTimer();
+      playbackStalledReason.value = '';
+      // Invalidate any stale in-flight song-effect switch from the previous track
+      songEffectOpSeq += 1;
+      clearSongEffectTimers();
+      songEffectSwitching.value = false;
+      songEffectSlow.value = false;
 
       const song = currentSong.value;
       const advancedMeta = upcomingTrackMeta.get(ev.queueIndex);
@@ -1032,10 +1105,18 @@ export const usePlayerStore = defineStore('player', () => {
     const seq = ++trackSeq;
     lastStatSampleAt = 0;
     needsRecoveryResumeOnPlay = false;
+    playbackStalledReason.value = '';
     isResolving.value = true;
     isBuffering.value = true;
+    clearBufferingSlowTimer();
+    armResolvingSlowTimer(seq);
 
     if (!isRecovery) {
+      // Unconditionally release any stale song-effect switching lock from the previous track
+      songEffectOpSeq += 1;
+      clearSongEffectTimers();
+      songEffectSwitching.value = false;
+      songEffectSlow.value = false;
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
       lastLiveLyricSent = '';
@@ -1202,16 +1283,30 @@ export const usePlayerStore = defineStore('player', () => {
         autoSkipStreak = 0;
         isPlaying.value = false;
         isBuffering.value = false;
-        if (pluginRuntime.hasAudioResolvers()) {
-          ui.showToast(err?.message || '暂无官方直链，已为你打开扩展音源面板');
+        clearBufferingSlowTimer();
+        needsRecoveryResumeOnPlay = true;
+        const msg = String(err?.message || '');
+        const isTimeout = /超时|timeout|abort/i.test(msg);
+        playbackStalledReason.value = !useNetworkStore().isOnline ? 'offline' : isTimeout ? 'timeout' : 'error';
+        if (pluginRuntime.hasAudioResolvers() && !isTimeout && useNetworkStore().isOnline) {
+          ui.showToast(msg || '暂无官方直链，已为你打开扩展音源面板');
           ui.unblockModalSong = song;
         } else {
-          ui.showToast(err?.message || '当前曲目暂无可用官方音源');
+          ui.showToast(
+            !useNetworkStore().isOnline
+              ? '当前无网络连接，联网后可一键重试'
+              : isTimeout
+                ? '网络加载超时，请点击播放条重试'
+                : msg || '当前曲目暂无可用官方音源',
+          );
         }
       }
       return false;
     } finally {
-      if (seq === trackSeq) isResolving.value = false;
+      if (seq === trackSeq) {
+        isResolving.value = false;
+        clearResolvingSlowTimer();
+      }
     }
   }
 
@@ -1625,6 +1720,43 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  function cancelSongEffectSwitch() {
+    songEffectOpSeq += 1;
+    clearSongEffectTimers();
+    songEffectSwitching.value = false;
+    songEffectSlow.value = false;
+    settingsStore.songEffectId = activeSongEffectId.value;
+  }
+
+  async function retryCurrentPlayback(): Promise<boolean> {
+    if (!currentSong.value) return false;
+    needsRecoveryResumeOnPlay = false;
+    playbackStalledReason.value = '';
+    recoveryAttemptsForCurrentTrack = 0;
+    return loadAndPlayCurrent(true, undefined, {
+      startPositionMs: currentTimeMs.value,
+      bypassCache: true,
+      isRecovery: currentTimeMs.value > 0,
+    });
+  }
+
+  function recoverOnNetworkRestored() {
+    // Release any stuck slow/switching states immediately when network returns
+    if (songEffectSwitching.value && songEffectSlow.value) {
+      cancelSongEffectSwitch();
+    }
+    if (isResolvingSlow.value) {
+      clearResolvingSlowTimer();
+    }
+    if (isBufferingSlow.value && !isPlaying.value) {
+      clearBufferingSlowTimer();
+    }
+    // If playback had stopped specifically due to offline/timeout while waiting to resume, auto-retry cleanly
+    if (currentSong.value && needsRecoveryResumeOnPlay && (playbackStalledReason.value === 'offline' || playbackStalledReason.value === 'timeout')) {
+      void retryCurrentPlayback();
+    }
+  }
+
   async function applySongEffect(rawEffectId: SongEffectId): Promise<boolean> {
     const effectId = sanitizeSongEffectId(rawEffectId);
     const ui = useUiStore();
@@ -1633,6 +1765,10 @@ export const usePlayerStore = defineStore('player', () => {
 
     const song = currentSong.value;
     if (!song || trackSeq <= 0) {
+      songEffectOpSeq += 1;
+      clearSongEffectTimers();
+      songEffectSwitching.value = false;
+      songEffectSlow.value = false;
       activeSongEffectId.value = 'off';
       activeSongEffectLabel.value = '';
       activeSongEffectUrl = '';
@@ -1641,6 +1777,10 @@ export const usePlayerStore = defineStore('player', () => {
     }
 
     if (effectId !== 'off' && (!song.hash || isLocalAudioUri(song.resolvedUrl))) {
+      songEffectOpSeq += 1;
+      clearSongEffectTimers();
+      songEffectSwitching.value = false;
+      songEffectSlow.value = false;
       activeSongEffectId.value = 'off';
       activeSongEffectLabel.value = '';
       activeSongEffectUrl = '';
@@ -1649,13 +1789,40 @@ export const usePlayerStore = defineStore('player', () => {
       return false;
     }
 
-    const reqSeq = trackSeq;
+    // Independent monotonic opSeq (decoupled from trackSeq!) so inner loadAndPlayCurrent()
+    // or preemption by a newer user tap can NEVER leave songEffectSwitching stuck at true.
+    const opSeq = ++songEffectOpSeq;
+    const reqSongKey = song.hash || song.id;
+    clearSongEffectTimers();
     songEffectSwitching.value = true;
+    songEffectSlow.value = false;
+    songEffectSlowTimer = setTimeout(() => {
+      songEffectSlowTimer = null;
+      if (opSeq === songEffectOpSeq && songEffectSwitching.value) {
+        songEffectSlow.value = true;
+      }
+    }, 2500);
+
+    const isStale = () => opSeq !== songEffectOpSeq || (currentSong.value?.hash || currentSong.value?.id) !== reqSongKey;
+    const runWithEffectTimeout = <T>(p: Promise<T>, timeoutMs = 12000): Promise<T | null> => {
+      let t: ReturnType<typeof setTimeout> | null = null;
+      return Promise.race<T | null>([
+        p,
+        new Promise<null>((resolve) => {
+          t = setTimeout(() => resolve(null), timeoutMs);
+        }),
+      ]).finally(() => {
+        if (t !== null) clearTimeout(t);
+      });
+    };
+
     try {
       if (effectId === 'off') {
         const hadVariant = activeSongEffectId.value !== 'off';
-        const restored = hadVariant ? await echoPlayer.restoreOriginalTrackStream() : true;
-        if (reqSeq !== trackSeq) return false;
+        const restored = hadVariant
+          ? Boolean(await runWithEffectTimeout(echoPlayer.restoreOriginalTrackStream(), 8000))
+          : true;
+        if (isStale()) return false;
         if (restored) {
           activeSongEffectId.value = 'off';
           activeSongEffectLabel.value = '';
@@ -1666,11 +1833,15 @@ export const usePlayerStore = defineStore('player', () => {
           return true;
         }
         // Track was loaded directly as a variant stream (e.g. after track switch) — reload original in-place
-        return await loadAndPlayCurrent(isPlaying.value, undefined, {
-          startPositionMs: currentTimeMs.value,
-          isRecovery: true,
-          ignoreSongEffect: true,
-        });
+        const reloaded = await runWithEffectTimeout(
+          loadAndPlayCurrent(isPlaying.value, undefined, {
+            startPositionMs: currentTimeMs.value,
+            isRecovery: true,
+            ignoreSongEffect: true,
+          }),
+          12000,
+        );
+        return Boolean(reloaded);
       }
 
       // Fast 0ms in-place MKV track switch between 伴奏 (Track 0) <-> 人声 (Track 1)
@@ -1680,8 +1851,13 @@ export const usePlayerStore = defineStore('player', () => {
         activeSongEffectUrl
       ) {
         const nextIdx = effectId === 'accompany' ? 0 : 1;
-        const ok = await echoPlayer.selectVariantAudioTrack({ audioTrackIndex: nextIdx, variantId: effectId });
-        if (reqSeq !== trackSeq) return false;
+        const ok = Boolean(
+          await runWithEffectTimeout(
+            echoPlayer.selectVariantAudioTrack({ audioTrackIndex: nextIdx, variantId: effectId }),
+            6000,
+          ),
+        );
+        if (isStale()) return false;
         if (ok) {
           const label = getSongEffectLabel(effectId);
           activeSongEffectId.value = effectId;
@@ -1693,20 +1869,29 @@ export const usePlayerStore = defineStore('player', () => {
         }
       }
 
-      const fx = await kugouApi.resolveSongEffectUrl(song, effectId).catch(() => null);
-      if (reqSeq !== trackSeq) return false;
+      const fx = await runWithEffectTimeout(kugouApi.resolveSongEffectUrl(song, effectId).catch(() => null), 12000);
+      if (isStale()) return false;
       if (!fx?.url) {
+        const isOffline = !useNetworkStore().isOnline;
+        if (isOffline) {
+          settingsStore.songEffectId = activeSongEffectId.value;
+          ui.showToast('当前无网络连接，请联网后重试切换音效');
+          return false;
+        }
         songEffectFallbackForCurrent.value = true;
         const label = getSongEffectLabel(effectId);
         if (activeSongEffectId.value !== 'off') {
-          const restored = await echoPlayer.restoreOriginalTrackStream();
-          if (reqSeq !== trackSeq) return false;
+          const restored = Boolean(await runWithEffectTimeout(echoPlayer.restoreOriginalTrackStream(), 8000));
+          if (isStale()) return false;
           if (!restored) {
-            await loadAndPlayCurrent(isPlaying.value, undefined, {
-              startPositionMs: currentTimeMs.value,
-              isRecovery: true,
-              ignoreSongEffect: true,
-            });
+            await runWithEffectTimeout(
+              loadAndPlayCurrent(isPlaying.value, undefined, {
+                startPositionMs: currentTimeMs.value,
+                isRecovery: true,
+                ignoreSongEffect: true,
+              }),
+              12000,
+            );
           } else {
             activeSongEffectId.value = 'off';
             activeSongEffectLabel.value = '';
@@ -1715,17 +1900,20 @@ export const usePlayerStore = defineStore('player', () => {
           }
         }
         scheduleNextTrackPrefetch(trackSeq, 0);
-        ui.showToast(`当前歌曲暂不支持「${label}」，切歌将自动尝试`);
+        ui.showToast(`当前歌曲暂不支持「${label}」或网络超时，已保留原声`);
         return false;
       }
 
-      const swapped = await echoPlayer.swapTrackVariantStream({
-        url: fx.url,
-        variantId: effectId,
-        audioTrackIndex: fx.audioTrackIndex,
-      });
-      if (reqSeq !== trackSeq) return false;
-      if (swapped.ok) {
+      const swapped = await runWithEffectTimeout(
+        echoPlayer.swapTrackVariantStream({
+          url: fx.url,
+          variantId: effectId,
+          audioTrackIndex: fx.audioTrackIndex,
+        }),
+        12000,
+      );
+      if (isStale()) return false;
+      if (swapped?.ok) {
         activeSongEffectId.value = effectId;
         activeSongEffectLabel.value = fx.label;
         activeSongEffectUrl = fx.url;
@@ -1736,13 +1924,19 @@ export const usePlayerStore = defineStore('player', () => {
       }
 
       // Fallback for non-native preview or unavailable swap
-      return await loadAndPlayCurrent(isPlaying.value, undefined, {
-        startPositionMs: currentTimeMs.value,
-        isRecovery: true,
-      });
+      const fallbackOk = await runWithEffectTimeout(
+        loadAndPlayCurrent(isPlaying.value, undefined, {
+          startPositionMs: currentTimeMs.value,
+          isRecovery: true,
+        }),
+        12000,
+      );
+      return Boolean(fallbackOk);
     } finally {
-      if (reqSeq === trackSeq) {
+      if (opSeq === songEffectOpSeq) {
+        clearSongEffectTimers();
         songEffectSwitching.value = false;
+        songEffectSlow.value = false;
       }
     }
   }
@@ -1776,6 +1970,9 @@ export const usePlayerStore = defineStore('player', () => {
     isPlaying,
     isBuffering,
     isResolving,
+    isResolvingSlow,
+    isBufferingSlow,
+    playbackStalledReason,
     currentTimeMs,
     durationMs,
     playbackSpeed,
@@ -1785,6 +1982,7 @@ export const usePlayerStore = defineStore('player', () => {
     activeSongEffectId,
     activeSongEffectLabel,
     songEffectSwitching,
+    songEffectSlow,
     songEffectFallbackForCurrent,
     palette,
     lyrics,
@@ -1821,6 +2019,9 @@ export const usePlayerStore = defineStore('player', () => {
     clearSleepTimer,
     clearRecentPlays,
     applySongEffect,
+    cancelSongEffectSwitch,
+    retryCurrentPlayback,
+    recoverOnNetworkRestored,
     resetAllAudioEffects,
     getInterpolatedTimeMs,
   };

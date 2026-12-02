@@ -87,10 +87,9 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     } else if (offsetY !== 0) {
       style.transform = `translate3d(0, ${offsetY}px, 0)`;
       style.transition = 'transform 340ms var(--spring-ease)';
-    } else {
-      style.transform = 'translate3d(0, 0, 0)';
-      style.transition = 'transform 340ms var(--spring-ease)';
     }
+    // At rest (offsetY === 0 & not dragging), omit transform/transition completely so Android WebView
+    // never wraps the entire sheet in a redundant nested GPU RenderSurface that flashes during inner tab switches.
     return style;
   });
 

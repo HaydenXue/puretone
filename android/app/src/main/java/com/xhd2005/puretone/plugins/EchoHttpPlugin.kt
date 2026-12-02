@@ -26,6 +26,7 @@ class EchoHttpPlugin : Plugin() {
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -51,11 +52,14 @@ class EchoHttpPlugin : Plugin() {
         val responseType = call.getString("responseType") ?: "text"
         val connectTimeoutMs = (call.getInt("connectTimeoutMs") ?: 12000).coerceIn(1000, 60000)
         val readTimeoutMs = (call.getInt("readTimeoutMs") ?: 15000).coerceIn(1000, 120000)
+        val defaultCallTimeoutMs = maxOf(readTimeoutMs + 3000, 18000)
+        val callTimeoutMs = (call.getInt("callTimeoutMs") ?: defaultCallTimeoutMs).coerceIn(3000, 60000)
         val followRedirects = call.getBoolean("followRedirects", true) ?: true
 
         val client = baseClient.newBuilder()
             .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .followRedirects(followRedirects)
             .followSslRedirects(followRedirects)
             .build()

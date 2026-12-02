@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconPlus from '@iconify/icons-tabler/plus';
@@ -55,6 +55,25 @@ const activeTabIndex = computed(() => {
   return idx >= 0 ? idx : 0;
 });
 
+const tabThumbStyle = computed(() => {
+  const idx = activeTabIndex.value;
+  const leftPct = ((idx * 100) / 3).toFixed(4);
+  const leftOffset = 4 - (idx * 8) / 3;
+  const leftExpr =
+    leftOffset >= 0
+      ? `calc(${leftPct}% + ${leftOffset.toFixed(3)}px)`
+      : `calc(${leftPct}% - ${Math.abs(leftOffset).toFixed(3)}px)`;
+  return {
+    width: 'calc(33.3333% - 2.667px)',
+    left: leftExpr,
+  };
+});
+
+function onPluginsScroll(e: Event) {
+  const el = e.target as HTMLElement | null;
+  if (el) plugins.saveHubScrollTop(el.scrollTop);
+}
+
 function switchTab(next: ProfileSectionTab) {
   if (activeTab.value === next) return;
   echoSystem.haptic('selection');
@@ -79,6 +98,13 @@ watch(
       activeTab.value = ui.accountSheetTab || 'profile';
       dragSheet.reset();
       echoSystem.haptic('light');
+      if (activeTab.value === 'plugins' && plugins.hubScrollTop > 0) {
+        void nextTick(() => {
+          if (pluginsScrollRef.value) {
+            pluginsScrollRef.value.scrollTop = plugins.hubScrollTop;
+          }
+        });
+      }
       if (accounts.activeAccount) {
         void accounts.refreshAccountProfile(accounts.activeAccount.userid);
       }
@@ -176,15 +202,12 @@ const kugouListenDurationLabel = computed(() => {
               </button>
             </div>
 
-            <!-- iOS 26 Segmented Navigation Control with Sliding Pill Thumb -->
+            <!-- iOS 26 Segmented Navigation Control with Flicker-Free Sliding Pill Thumb -->
             <div class="px-4 pb-3 am-hairline-b" @touchstart.stop>
               <div class="pt-seg-group grid-cols-3 !p-1 !rounded-[15px]">
                 <div
-                  class="pt-seg-thumb !top-1 !bottom-1 !left-1 !rounded-[11px]"
-                  :style="{
-                    width: 'calc((100% - 8px) / 3)',
-                    transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
-                  }"
+                  class="pt-seg-thumb !top-1 !bottom-1 !rounded-[11px]"
+                  :style="tabThumbStyle"
                 />
                 <button
                   v-for="tab in sectionTabs"
@@ -417,6 +440,7 @@ const kugouListenDurationLabel = computed(() => {
                 class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
                 :class="activeTabIndex === 1 ? 'is-active' : activeTabIndex > 1 ? 'is-before' : 'is-after'"
                 :aria-hidden="activeTabIndex !== 1"
+                @scroll.passive="onPluginsScroll"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
                 @touchmove="dragSheet.onBodyTouchMove"
                 @touchend.passive="dragSheet.onBodyTouchEnd"
