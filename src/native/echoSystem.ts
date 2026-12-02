@@ -150,6 +150,26 @@ export interface AudioMatchCaptureSnapshot {
   active: boolean;
 }
 
+export interface AudioMatchOrbStatePayload {
+  phase: 'idle' | 'listening' | 'probing' | 'matched' | 'empty' | 'error';
+  title?: string;
+  artist?: string;
+  hash?: string;
+  durationMs?: number;
+  message?: string;
+}
+
+export interface AudioMatchOrbActionEvent {
+  action: 'start' | 'stop' | 'play' | 'favorite' | 'open_app' | 'dismiss';
+  hash?: string;
+}
+
+export interface AudioMatchCaptureTickEvent {
+  durationMs: number;
+  level: number;
+  active: boolean;
+}
+
 export interface LocalAudioScanResult {
   granted: boolean;
   tracks: LocalAudioTrackInfo[];
@@ -239,6 +259,8 @@ export interface EchoSystemPluginInterface {
   getAudioMatchSnapshot(options?: { includePcm?: boolean }): Promise<AudioMatchCaptureSnapshot>;
   stopAudioMatchCapture(): Promise<{ stopped: boolean }>;
   notifyAudioMatchResult(options: { title: string; artist?: string }): Promise<{ ok: boolean }>;
+  setAudioMatchOrbVisible(options: { visible: boolean }): Promise<{ ok: boolean; visible: boolean; hasPermission: boolean }>;
+  updateAudioMatchOrbState(options: AudioMatchOrbStatePayload): Promise<{ ok: boolean }>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -250,6 +272,14 @@ export interface EchoSystemPluginInterface {
   addListener(
     eventName: 'audioDownloadProgress',
     listener: (ev: AudioDownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioMatchOrbAction',
+    listener: (ev: AudioMatchOrbActionEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioMatchCaptureTick',
+    listener: (ev: AudioMatchCaptureTickEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -838,6 +868,39 @@ export const echoSystem = {
       artist: artist.trim(),
     }).catch(() => ({ ok: false }));
     return Boolean(res?.ok);
+  },
+
+  async setAudioMatchOrbVisible(visible: boolean): Promise<{ ok: boolean; visible: boolean; hasPermission: boolean }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { ok: false, visible: false, hasPermission: false };
+    }
+    return EchoSystemNative.setAudioMatchOrbVisible({ visible: Boolean(visible) }).catch(() => ({
+      ok: false,
+      visible: false,
+      hasPermission: false,
+    }));
+  },
+
+  async updateAudioMatchOrbState(payload: AudioMatchOrbStatePayload): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.updateAudioMatchOrbState(payload).catch(() => ({ ok: false }));
+    return Boolean(res?.ok);
+  },
+
+  async onAudioMatchOrbAction(cb: (ev: AudioMatchOrbActionEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('audioMatchOrbAction', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onAudioMatchCaptureTick(cb: (ev: AudioMatchCaptureTickEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('audioMatchCaptureTick', cb);
+      return () => void h.remove();
+    }
+    return () => {};
   },
 
   async onInsetsChange(cb: (insets: SafeAreaInsets) => void): Promise<() => void> {

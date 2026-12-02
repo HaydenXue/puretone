@@ -64,6 +64,7 @@ const DEFAULT_LIBRARY_PLUGIN_IDS = new Set([
 // Plugins superseded by built-in features and automatically pruned on upgrade
 const RETIRED_PLUGIN_IDS = new Set([
   'melune-sleep-timer',
+  'melune-karaoke',
 ]);
 
 function isDefaultLibraryPlugin(item: InstalledMelunePlugin): boolean {
@@ -209,6 +210,16 @@ export const usePluginsStore = defineStore('plugins', () => {
       playTracks: async (tracks, startIndex = 0) => {
         if (!tracks.length) return;
         await player.playQueue(tracks, startIndex);
+      },
+      favoriteTrack: async (song) => {
+        if (!song?.hash) return false;
+        const key = song.hash.toLowerCase();
+        if (player.favoriteHashes.has(key)) {
+          ui.showToast('已在“我喜欢”歌单中');
+          return true;
+        }
+        await player.toggleFavorite(song);
+        return player.favoriteHashes.has(key);
       },
       listUserPlaylists: async () => {
         const list = await playlistsStore.fetchPlaylists(false);

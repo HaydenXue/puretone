@@ -272,10 +272,10 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
     }
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.2-beta.3');
+    expect(pkg.version).toBe('2.7.2-beta.4');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 48');
-    expect(gradle).toContain('versionName "2.7.2-beta.3"');
+    expect(gradle).toContain('versionCode 49');
+    expect(gradle).toContain('versionName "2.7.2-beta.4"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.1');
     expect(notes).toContain('melune-karaoke@3.1.0');

@@ -56,7 +56,7 @@ import { extractVersionChangelog } from '@/utils/changelogParser';
 import changelogMd from '../../CHANGELOG.md?raw';
 import PureToneMark from './PureToneMark.vue';
 import SegmentedControl from './SegmentedControl.vue';
-import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
+import { getSongEffectLabel } from '@/constants/songEffects';
 
 const props = defineProps<{
   active: boolean;
@@ -122,6 +122,12 @@ const audioEntryBadge = computed(() => {
     high: t('settings.qualityHigh'),
   } as const;
   const qLabel = qualityMap[settings.quality] || t('settings.qualityFlac');
+  if (settings.songEffectId !== 'off') {
+    return `${qLabel} · ${getSongEffectLabel(settings.songEffectId)}`;
+  }
+  if (settings.spatialEffectId) {
+    return `${qLabel} · ${t('audio.tabSpatial')}`;
+  }
   const eqLabel = t(`settings.eq.${settings.eqPreset}` as any);
   return `${qLabel} · ${eqLabel}`;
 });
@@ -542,7 +548,7 @@ async function handleCopyDiagnostics() {
       </span>
     </div>
     <div class="rounded-[24px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
-      <!-- Single entry to AudioEffectSheet (prevents duplicating EQ & loudness controls here) -->
+      <!-- Single unified entry to AudioEffectSheet (Song FX, Spatial, Loudness & Transitions, EQ) -->
       <button
         type="button"
         class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-tap"
@@ -564,9 +570,6 @@ async function handleCopyDiagnostics() {
           {{ audioEntryBadge }}
         </span>
       </button>
-
-      <!-- Low-frequency playback engine controls (Transition, Output Gain, Volume Protection, Fade-in) -->
-      <AudioEngineSettingsPanel compact />
 
       <!-- Default Landscape Stage Mode (unlocked when landscape plugin active) -->
       <div

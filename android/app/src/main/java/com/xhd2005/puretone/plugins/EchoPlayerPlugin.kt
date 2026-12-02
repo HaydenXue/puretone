@@ -137,10 +137,24 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 ?: 0L
             ).coerceAtLeast(0L)
         val isRecovery = call.getBoolean("isRecovery", false) ?: false
+        val variantId = call.getString("variantId")?.trim().orEmpty()
+        val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
 
         startForegroundPlaybackServiceSafe()
         ensureServiceBound { svc ->
-            svc.loadTrack(url, headers, metadata, autoPlay, trackSeq, cacheKey, queueIndex, startPositionMs, isRecovery)
+            svc.loadTrack(
+                url = url,
+                headers = headers,
+                metadata = metadata,
+                autoPlay = autoPlay,
+                trackSeq = trackSeq,
+                cacheKey = cacheKey,
+                queueIndex = queueIndex,
+                startPositionMs = startPositionMs,
+                isRecovery = isRecovery,
+                variantId = variantId,
+                audioTrackIndex = audioTrackIndex,
+            )
             call.resolve()
         }
     }
@@ -162,6 +176,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             call.getInt("fadeDurationMs")?.toLong()
                 ?: EchoPlaybackService.DEFAULT_MANUAL_CROSSFADE_MS
             ).coerceIn(200L, 4000L)
+        val variantId = call.getString("variantId")?.trim().orEmpty()
+        val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
 
         startForegroundPlaybackServiceSafe()
         ensureServiceBound { svc ->
@@ -174,6 +190,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 cacheKey = cacheKey,
                 queueIndex = queueIndex,
                 fadeDurationMs = fadeDurationMs,
+                variantId = variantId,
+                audioTrackIndex = audioTrackIndex,
             )
             call.resolve()
         }
@@ -210,6 +228,12 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 val cKey = itemObj.optString("cacheKey", "").takeIf { it.isNotBlank() && it != "null" }
                 val mId = itemObj.optString("mediaId", "").takeIf { it.isNotBlank() }
                     ?: "pt_up_${i}_${qIdx}_${meta.title.hashCode()}"
+                val vId = itemObj.optString("variantId", "").trim()
+                val trackIdx = if (itemObj.has("audioTrackIndex") && !itemObj.isNull("audioTrackIndex")) {
+                    itemObj.optInt("audioTrackIndex", -1)
+                } else {
+                    -1
+                }
                 entries.add(
                     QueuedTrackEntry(
                         mediaId = mId,
@@ -218,6 +242,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                         headers = headersMap,
                         metadata = meta,
                         cacheKey = cKey,
+                        variantId = vId,
+                        audioTrackIndex = trackIdx,
                     ),
                 )
             }
@@ -368,7 +394,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     @PluginMethod
     fun setEqBands(call: PluginCall) {
-        val arr = call.getArray("gainsDb")
+        val arr = call.getArray("bands") ?: call.getArray("gainsDb")
         val gains = DoubleArray(10) { idx ->
             if (arr != null && idx < arr.length()) arr.optDouble(idx, 0.0) else 0.0
         }

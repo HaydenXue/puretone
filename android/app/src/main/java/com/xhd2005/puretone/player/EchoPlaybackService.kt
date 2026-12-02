@@ -107,6 +107,8 @@ data class QueuedTrackEntry(
     val headers: Map<String, String>,
     val metadata: TrackMetadataPayload,
     val cacheKey: String?,
+    val variantId: String = "",
+    val audioTrackIndex: Int = -1,
 )
 
 data class NativeLyricLine(
@@ -874,11 +876,20 @@ class EchoPlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
-                if (deckIdx != activeDeckIndex) return
-                if (isTrackVariantActiveForCurrentTrack() &&
-                    (desiredVariantAudioTrackIndex >= 0 || activeVariantId == "accompany" || activeVariantId == "vocal")
+                if (deckIdx == activeDeckIndex) {
+                    if (isTrackVariantActiveForCurrentTrack() &&
+                        (desiredVariantAudioTrackIndex >= 0 || activeVariantId == "accompany" || activeVariantId == "vocal")
+                    ) {
+                        applyDesiredAudioTrackSelection(player, desiredVariantAudioTrackIndex, activeVariantId)
+                    }
+                    return
+                }
+                val deckEntry = decks[deckIdx].currentEntry
+                if (deckEntry != null &&
+                    deckEntry.variantId.isNotBlank() &&
+                    (deckEntry.audioTrackIndex >= 0 || deckEntry.variantId == "accompany" || deckEntry.variantId == "vocal")
                 ) {
-                    applyDesiredAudioTrackSelection(player, desiredVariantAudioTrackIndex)
+                    applyDesiredAudioTrackSelection(player, deckEntry.audioTrackIndex, deckEntry.variantId)
                 }
             }
 
@@ -1674,7 +1685,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelRetry()
         cancelRecoveryFallback()
         cleanupFadingOutDeck()
-        resetTrackVariantStateForNewTrack()
+        resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
         persistActiveIntegratedLoudnessIfReady()
 
         queuedTracks.firstOrNull()?.let { prevEntry ->
@@ -1707,6 +1718,7 @@ class EchoPlaybackService : MediaSessionService() {
 
         val outVol = activeDeckRawVol.coerceIn(0f, 1f)
         activeDeckIndex = incomingIdx
+        applyTrackVariantStateFromEntry(incomingEntry, newSeq, incomingDeck.player)
         applyDspSettingsToDeck(incomingDeck)
         incomingDeck.profile?.measuredLufs?.let { lufs ->
             incomingDeck.dsp.seedKnownTrackLoudness(lufs)
@@ -1759,7 +1771,7 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     private fun commitNativeTransition(matched: QueuedTrackEntry, idx: Int) {
-        resetTrackVariantStateForNewTrack()
+        resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
         persistActiveIntegratedLoudnessIfReady()
         if (idx > 0 && queuedTracks.isNotEmpty()) {
             pushPreviousTrackHistory(previousTracksHistory, queuedTracks[0])
@@ -1799,6 +1811,7 @@ class EchoPlaybackService : MediaSessionService() {
         }
         activeDeck.currentEntry = matched
         activeDeck.profile = null
+        applyTrackVariantStateFromEntry(matched, newSeq, exoPlayer)
         scheduleAcousticProbe(matched, activeDeck)
         rebuildItemHeaderRegistry()
         if (cachedBytes != null) {
@@ -1875,10 +1888,13 @@ class EchoPlaybackService : MediaSessionService() {
         queueIndex: Int = -1,
         startPositionMs: Long = 0L,
         isRecovery: Boolean = false,
+        variantId: String = "",
+        audioTrackIndex: Int = -1,
     ) {
         mainHandler.post {
             if (!isPlayerReady()) return@post
-            resetTrackVariantStateForNewTrack()
+            val cleanVariantId = variantId.trim()
+            resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
@@ -1921,6 +1937,8 @@ class EchoPlaybackService : MediaSessionService() {
                     headers = headers,
                     metadata = metadata,
                     cacheKey = cacheKey,
+                    variantId = cleanVariantId,
+                    audioTrackIndex = audioTrackIndex,
                 )
                 queuedTracks.clear()
                 queuedTracks.add(entry)
@@ -1942,6 +1960,7 @@ class EchoPlaybackService : MediaSessionService() {
                 activeDeck.trackKey = trackKey
                 val cachedProfile = loudnessStore.get(trackKey)
                 activeDeck.profile = cachedProfile
+                applyTrackVariantStateFromEntry(entry, trackSeq, exoPlayer)
                 applyDspSettingsToDeck(activeDeck)
                 activeDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
@@ -1998,8 +2017,11 @@ class EchoPlaybackService : MediaSessionService() {
         cacheKey: String? = null,
         queueIndex: Int = -1,
         fadeDurationMs: Long = DEFAULT_MANUAL_CROSSFADE_MS,
+        variantId: String = "",
+        audioTrackIndex: Int = -1,
     ) {
         mainHandler.post {
+            val cleanVariantId = variantId.trim()
             if (!isPlayerReady() || !autoPlay || transitionMode == "off" ||
                 !activeDeck.player.isPlaying || activeDeck.player.currentMediaItem == null
             ) {
@@ -2013,11 +2035,13 @@ class EchoPlaybackService : MediaSessionService() {
                     queueIndex = queueIndex,
                     startPositionMs = 0L,
                     isRecovery = false,
+                    variantId = cleanVariantId,
+                    audioTrackIndex = audioTrackIndex,
                 )
                 return@post
             }
 
-            resetTrackVariantStateForNewTrack()
+            resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
             cancelFade()
             cancelRetry()
             cancelRecoveryFallback()
@@ -2065,6 +2089,8 @@ class EchoPlaybackService : MediaSessionService() {
                     headers = headers,
                     metadata = metadata,
                     cacheKey = cacheKey,
+                    variantId = cleanVariantId,
+                    audioTrackIndex = audioTrackIndex,
                 )
                 queuedTracks.clear()
                 queuedTracks.add(entry)
@@ -2078,6 +2104,7 @@ class EchoPlaybackService : MediaSessionService() {
                 incomingDeck.trackKey = trackKey
                 val cachedProfile = loudnessStore.get(trackKey)
                 incomingDeck.profile = cachedProfile
+                applyTrackVariantStateFromEntry(entry, trackSeq, incomingDeck.player)
                 applyDspSettingsToDeck(incomingDeck)
                 incomingDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
@@ -2134,9 +2161,19 @@ class EchoPlaybackService : MediaSessionService() {
             }
             val nextEntry = upcoming.first()
             if (fadingOutDeckIndex != standbyDeck.deckIndex) {
-                val alreadyLoaded = standbyDeck.currentEntry?.url == nextEntry.url &&
+                val sameUrlAndIndex = standbyDeck.currentEntry?.url == nextEntry.url &&
                     standbyDeck.currentEntry?.queueIndex == nextEntry.queueIndex
-                if (!alreadyLoaded) {
+                val alreadyLoaded = sameUrlAndIndex &&
+                    standbyDeck.currentEntry?.variantId == nextEntry.variantId &&
+                    standbyDeck.currentEntry?.audioTrackIndex == nextEntry.audioTrackIndex
+                if (sameUrlAndIndex && !alreadyLoaded) {
+                    standbyDeck.currentEntry = nextEntry
+                    if (nextEntry.variantId.isNotBlank()) {
+                        applyDesiredAudioTrackSelection(standbyDeck.player, nextEntry.audioTrackIndex, nextEntry.variantId)
+                    } else {
+                        clearAudioTrackOverrides(standbyDeck.player)
+                    }
+                } else if (!alreadyLoaded) {
                     standbyDeck.currentEntry = nextEntry
                     standbyDeck.profile = null
                     val nextKey = TrackLoudnessStore.buildTrackKey(
@@ -2153,6 +2190,11 @@ class EchoPlaybackService : MediaSessionService() {
                     standbyDeck.player.repeatMode = Player.REPEAT_MODE_OFF
                     standbyDeck.player.playbackParameters = PlaybackParameters(currentBaseSpeed)
                     standbyDeck.player.volume = 0f
+                    if (nextEntry.variantId.isNotBlank()) {
+                        applyDesiredAudioTrackSelection(standbyDeck.player, nextEntry.audioTrackIndex, nextEntry.variantId)
+                    } else {
+                        clearAudioTrackOverrides(standbyDeck.player)
+                    }
                     standbyDeck.player.setMediaItem(nextItem)
                     standbyDeck.player.prepare()
                 }
@@ -2421,7 +2463,20 @@ class EchoPlaybackService : MediaSessionService() {
         return count
     }
 
-    private fun applyDesiredAudioTrackSelection(player: ExoPlayer, trackIndex: Int): Int {
+    private fun clearAudioTrackOverrides(player: ExoPlayer) {
+        val params = player.trackSelectionParameters
+        if (params.overrides.values.any { it.type == C.TRACK_TYPE_AUDIO }) {
+            player.trackSelectionParameters = params.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .build()
+        }
+    }
+
+    private fun applyDesiredAudioTrackSelection(
+        player: ExoPlayer,
+        trackIndex: Int,
+        variantIdOverride: String = activeVariantId,
+    ): Int {
         val audioEntries = mutableListOf<Triple<Tracks.Group, Int, String?>>()
         for (group in player.currentTracks.groups) {
             if (group.type == C.TRACK_TYPE_AUDIO) {
@@ -2440,7 +2495,7 @@ class EchoPlaybackService : MediaSessionService() {
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
         val resolvedIdx = resolvePreferredAudioTrackIndex(
             labels = audioEntries.map { it.third },
-            variantId = activeVariantId,
+            variantId = variantIdOverride,
             fallbackIndex = trackIndex,
         )
         if (resolvedIdx >= 0 && audioEntries.isNotEmpty()) {
@@ -2451,20 +2506,38 @@ class EchoPlaybackService : MediaSessionService() {
         return audioEntries.size
     }
 
-    private fun resetTrackVariantStateForNewTrack() {
+    private fun applyTrackVariantStateFromEntry(
+        entry: QueuedTrackEntry,
+        seq: Int,
+        targetPlayer: ExoPlayer,
+    ) {
+        val cleanVariant = entry.variantId.trim()
+        if (cleanVariant.isNotEmpty()) {
+            activeVariantId = cleanVariant
+            activeVariantTrackSeq = seq
+            activeVariantUrl = entry.url
+            desiredVariantAudioTrackIndex = entry.audioTrackIndex
+            variantOriginalEntry = null
+            applyDesiredAudioTrackSelection(targetPlayer, entry.audioTrackIndex, cleanVariant)
+        } else {
+            activeVariantId = ""
+            activeVariantTrackSeq = -1
+            activeVariantUrl = ""
+            desiredVariantAudioTrackIndex = -1
+            variantOriginalEntry = null
+            clearAudioTrackOverrides(targetPlayer)
+        }
+    }
+
+    private fun resetTrackVariantStateForNewTrack(clearDeckOverrides: Boolean = true) {
         activeVariantId = ""
         activeVariantTrackSeq = -1
         activeVariantUrl = ""
         desiredVariantAudioTrackIndex = -1
         variantOriginalEntry = null
-        if (isPlayerReady()) {
+        if (clearDeckOverrides && isPlayerReady()) {
             for (deck in decks) {
-                val params = deck.player.trackSelectionParameters
-                if (params.overrides.values.any { it.type == C.TRACK_TYPE_AUDIO }) {
-                    deck.player.trackSelectionParameters = params.buildUpon()
-                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                        .build()
-                }
+                clearAudioTrackOverrides(deck.player)
             }
         }
     }
@@ -2971,7 +3044,7 @@ class EchoPlaybackService : MediaSessionService() {
         cancelRetry()
         cancelRecoveryFallback()
         cleanupFadingOutDeck()
-        resetTrackVariantStateForNewTrack()
+        resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
         persistActiveIntegratedLoudnessIfReady()
 
         retriedCurrentError = false
@@ -3009,6 +3082,7 @@ class EchoPlaybackService : MediaSessionService() {
         activeDeck.trackKey = prevKey
         val cachedPrev = loudnessStore.get(prevKey)
         activeDeck.profile = cachedPrev
+        applyTrackVariantStateFromEntry(restoredEntry, newSeq, exoPlayer)
         activeDeck.dsp.seedKnownTrackLoudness(cachedPrev?.measuredLufs)
 
         isExplicitLoading = true
@@ -3901,7 +3975,14 @@ class EchoPlaybackService : MediaSessionService() {
             if (cleanVariant == "accompany") {
                 val matched = labels.indexOfFirst { raw ->
                     val label = raw?.lowercase().orEmpty()
-                    label.contains("伴奏") || label.contains("accompany") || label.contains("inst")
+                    label.contains("伴奏") ||
+                        label.contains("accompany") ||
+                        label.contains("accompaniment") ||
+                        label.contains("instrumental") ||
+                        label.contains("inst") ||
+                        label.contains("karaoke") ||
+                        label.contains("backing") ||
+                        label.contains("music")
                 }
                 if (matched >= 0) return matched
                 return if (fallbackIndex in labels.indices) fallbackIndex else 0
@@ -3909,7 +3990,11 @@ class EchoPlaybackService : MediaSessionService() {
             if (cleanVariant == "vocal") {
                 val matched = labels.indexOfFirst { raw ->
                     val label = raw?.lowercase().orEmpty()
-                    label.contains("人声") || label.contains("vocal")
+                    label.contains("人声") ||
+                        label.contains("vocal") ||
+                        label.contains("voice") ||
+                        label.contains("vox") ||
+                        label.contains("stem")
                 }
                 if (matched >= 0) return matched
                 return if (fallbackIndex in labels.indices) fallbackIndex else minOf(1, labels.lastIndex)

@@ -7,48 +7,40 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.Settings
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.R
+import com.xhd2005.puretone.plugins.EchoSystemPlugin
 
 /**
  * Android Foreground Service (`foregroundServiceType="microphone"`) enabling background
- * song recognition with an ongoing status bar notification and optional floating capsule overlay.
+ * song recognition with an ongoing status bar notification, persistent floating orb progress sync,
+ * and native 500ms capture ticks so JS fingerprint probing stays alive even when WebView is backgrounded.
  */
 class AudioMatchForegroundService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var windowManager: WindowManager? = null
-    private var capsuleView: View? = null
-    private var capsuleLabel: TextView? = null
     private var tickerRunning = false
 
     private val ticker = object : Runnable {
         override fun run() {
             if (!tickerRunning) return
             val snap = sharedRecorder.snapshot(includePcm = false)
+            AudioMatchOrbManager.updateListeningProgress(applicationContext, snap.durationMs.toLong(), snap.level)
+            EchoSystemPlugin.dispatchAudioMatchCaptureTick(
+                durationMs = snap.durationMs.toLong(),
+                level = snap.level,
+                active = snap.isRecording,
+            )
             if (!snap.isRecording) {
                 stopSelfCleanly()
                 return
             }
-            val sec = String.format("%.0fs", snap.durationMs / 1000.0)
-            capsuleLabel?.text = "♪ 识曲中 $sec"
             mainHandler.postDelayed(this, 500L)
         }
     }
@@ -62,7 +54,7 @@ class AudioMatchForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
-                val maxDurationMs = intent.getIntExtra(EXTRA_MAX_DURATION_MS, 15_000)
+                val maxDurationMs = intent.getIntExtra(EXTRA_MAX_DURATION_MS, 16_000)
                 val showCapsule = intent.getBooleanExtra(EXTRA_SHOW_CAPSULE, false)
                 ensureChannels(this)
                 val notif = buildOngoingNotification()
@@ -89,15 +81,16 @@ class AudioMatchForegroundService : Service() {
                     }
                 }
 
-                if (showCapsule) {
-                    mainHandler.post { attachFloatingCapsule() }
-                } else {
-                    mainHandler.post { detachFloatingCapsule() }
+                if (showCapsule && !AudioMatchOrbManager.isPersistentVisible()) {
+                    AudioMatchOrbManager.setVisible(applicationContext, true)
+                }
+                if (AudioMatchOrbManager.isPersistentVisible()) {
+                    AudioMatchOrbManager.updateListeningProgress(applicationContext, 0L, 0.0)
                 }
 
                 if (!tickerRunning) {
                     tickerRunning = true
-                    mainHandler.postDelayed(ticker, 400L)
+                    mainHandler.postDelayed(ticker, 350L)
                 }
             }
         }
@@ -107,15 +100,20 @@ class AudioMatchForegroundService : Service() {
     override fun onDestroy() {
         tickerRunning = false
         mainHandler.removeCallbacks(ticker)
-        detachFloatingCapsule()
         super.onDestroy()
     }
 
     private fun stopSelfCleanly() {
         tickerRunning = false
         mainHandler.removeCallbacks(ticker)
+        val finalSnap = sharedRecorder.snapshot(includePcm = false)
         sharedRecorder.stop()
-        detachFloatingCapsule()
+        AudioMatchOrbManager.onNativeCaptureStopped()
+        EchoSystemPlugin.dispatchAudioMatchCaptureTick(
+            durationMs = finalSnap.durationMs.toLong(),
+            level = 0.0,
+            active = false,
+        )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -147,130 +145,6 @@ class AudioMatchForegroundService : Service() {
             ),
         )
         .build()
-
-    private fun attachFloatingCapsule() {
-        if (capsuleView != null) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            return
-        }
-        try {
-            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            windowManager = wm
-            val density = resources.displayMetrics.density
-            val padH = (14 * density).toInt()
-            val padV = (8 * density).toInt()
-
-            val container = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(padH, padV, padH, padV)
-                background = GradientDrawable().apply {
-                    setColor(Color.argb(226, 20, 24, 34))
-                    cornerRadius = 24f * density
-                    setStroke((1 * density).toInt(), Color.argb(72, 255, 255, 255))
-                }
-            }
-
-            val label = TextView(this).apply {
-                text = "♪ 识曲中…"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(0, 0, (10 * density).toInt(), 0)
-            }
-            capsuleLabel = label
-
-            val closeBtn = TextView(this).apply {
-                text = "✕"
-                setTextColor(Color.argb(200, 255, 255, 255))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding((6 * density).toInt(), 0, 0, 0)
-                setOnClickListener { stopSelfCleanly() }
-            }
-
-            container.addView(label)
-            container.addView(closeBtn)
-
-            val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                layoutType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = (16 * density).toInt()
-                y = (128 * density).toInt()
-            }
-
-            var initialX = 0
-            var initialY = 0
-            var downX = 0f
-            var downY = 0f
-            var moved = false
-            label.setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        downX = event.rawX
-                        downY = event.rawY
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - downX).toInt()
-                        val dy = (event.rawY - downY).toInt()
-                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) moved = true
-                        params.x = initialX - dx
-                        params.y = initialY + dy
-                        try {
-                            wm.updateViewLayout(container, params)
-                        } catch (_: Exception) {
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            val openIntent = Intent(this, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            try {
-                                startActivity(openIntent)
-                            } catch (_: Exception) {
-                            }
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            wm.addView(container, params)
-            capsuleView = container
-        } catch (_: Exception) {
-            capsuleView = null
-            capsuleLabel = null
-        }
-    }
-
-    private fun detachFloatingCapsule() {
-        val view = capsuleView
-        capsuleView = null
-        capsuleLabel = null
-        if (view != null) {
-            try {
-                windowManager?.removeViewImmediate(view)
-            } catch (_: Exception) {
-            }
-        }
-    }
 
     companion object {
         const val ACTION_START = "com.xhd2005.puretone.audio.ACTION_AUDIO_MATCH_START"

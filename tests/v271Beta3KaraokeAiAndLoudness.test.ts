@@ -34,8 +34,8 @@ function createMemoryStorage(): Storage {
 describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () => {
   it('configures Android +2.5dB loudness DSP without removed ONNX Runtime or retired local vocal remover', () => {
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 48');
-    expect(gradle).toContain('versionName "2.7.2-beta.3"');
+    expect(gradle).toContain('versionCode 49');
+    expect(gradle).toContain('versionName "2.7.2-beta.4"');
     expect(gradle).toContain("abiFilters 'arm64-v8a'");
     expect(gradle).not.toContain('com.microsoft.onnxruntime:onnxruntime-android');
 
@@ -111,7 +111,7 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
 
     const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (_song, effectId) =>
       effectId === 'accompany'
-        ? { url: 'https://example.com/accompany.mp3', kind: 'official_accompany', audioTrackIndex: -1, label: '官方伴奏' }
+        ? { url: 'https://example.com/accompany.mkv', kind: 'magic_mkv', audioTrackIndex: 0, label: '伴奏' }
         : null,
     );
 

@@ -50,8 +50,8 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     ).toBe(false);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 48');
-    expect(gradle).toContain('versionName "2.7.2-beta.3"');
+    expect(gradle).toContain('versionCode 49');
+    expect(gradle).toContain('versionName "2.7.2-beta.4"');
     expect(gradle).not.toContain('onnxruntime-android');
 
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
@@ -111,7 +111,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (song, effectId) => {
       if (!cloudAvailable || !song.hash) return null;
       if (effectId === 'accompany') {
-        return { url: 'https://cdn.example.com/accompany_v2.mp3', kind: 'official_accompany', audioTrackIndex: -1, label: '官方伴奏' };
+        return { url: 'https://cdn.example.com/accompany_v2.mkv', kind: 'magic_mkv', audioTrackIndex: 0, label: '伴奏' };
       }
       if (effectId === 'piano') {
         return {
@@ -200,8 +200,9 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     const registryPath = path.resolve(process.cwd(), '../melune-plugins/melune-registry.json');
     if (fs.existsSync(registryPath)) {
       const reg = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-      expect(reg.plugins).toHaveLength(10);
+      expect(reg.plugins).toHaveLength(9);
       expect(reg.plugins.some((p) => p.id === 'melune-sleep-timer')).toBe(false);
+      expect(reg.plugins.some((p) => p.id === 'melune-karaoke')).toBe(false);
     }
 
     vi.stubGlobal('localStorage', createMemoryStorage());
@@ -270,7 +271,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     expect(settingsSrc).toContain("settings.groupLyrics");
     expect(settingsSrc).toContain("settings.groupSystem");
     expect(settingsSrc).toContain("settings.groupUpdate");
-    expect(settingsSrc).toContain('<AudioEngineSettingsPanel');
+    expect(settingsSrc).not.toContain('<AudioEngineSettingsPanel');
     expect(settingsSrc).not.toContain(':global(.dark)');
     expect(settingsSrc).not.toContain('color-mix(');
     expect(settingsSrc).not.toContain('oklch(');

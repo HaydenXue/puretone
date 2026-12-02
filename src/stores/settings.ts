@@ -8,6 +8,10 @@ import {
   type EqPresetId,
 } from '@/constants/audioEq';
 import {
+  sanitizeSongEffectId,
+  type SongEffectId,
+} from '@/constants/songEffects';
+import {
   echoPlayer,
   type OutputGainDb,
   type TransitionModeId,
@@ -29,6 +33,7 @@ export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 
 export type SpatialEffectSource = 'artist' | 'headphone' | 'market' | 'local' | '';
+export type { SongEffectId };
 
 export interface PersistedSettings {
   appearance: AppearanceMode;
@@ -37,6 +42,7 @@ export interface PersistedSettings {
   lyricFontSize: LyricFontSize;
   lyricRenderMode: LyricRenderMode;
   quality: AudioQuality;
+  songEffectId: SongEffectId;
   eqPreset: EqPresetId;
   eqBands: number[];
   spatialEffectId: string;
@@ -82,6 +88,7 @@ const DEFAULTS: PersistedSettings = {
   lyricFontSize: 'standard',
   lyricRenderMode: 'karaoke',
   quality: 'flac',
+  songEffectId: 'off',
   eqPreset: 'flat',
   eqBands: Array.from({ length: EQ_BAND_FREQUENCIES.length }, () => 0),
   spatialEffectId: '',
@@ -250,6 +257,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const lyricFontSize = ref<LyricFontSize>(DEFAULTS.lyricFontSize);
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
   const quality = ref<AudioQuality>(DEFAULTS.quality);
+  const songEffectId = ref<SongEffectId>(DEFAULTS.songEffectId);
   const eqPreset = ref<EqPresetId>(DEFAULTS.eqPreset);
   const eqBands = ref<number[]>([...DEFAULTS.eqBands]);
   const spatialEffectId = ref<string>(DEFAULTS.spatialEffectId);
@@ -474,6 +482,7 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
+    songEffectId.value = sanitizeSongEffectId(saved.songEffectId);
     eqPreset.value = sanitizeEqPreset(saved.eqPreset);
     eqBands.value = sanitizeEqBands(saved.eqBands, eqPreset.value);
     spatialEffectId.value = typeof saved.spatialEffectId === 'string' ? saved.spatialEffectId.trim() : '';
@@ -558,6 +567,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricFontSize,
       lyricRenderMode,
       quality,
+      songEffectId,
       eqPreset,
       eqBands,
       spatialEffectId,
@@ -629,6 +639,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricFontSize: lyricFontSize.value,
       lyricRenderMode: lyricRenderMode.value,
       quality: quality.value,
+      songEffectId: sanitizeSongEffectId(songEffectId.value),
       eqPreset: eqPreset.value,
       eqBands: [...eqBands.value],
       spatialEffectId: spatialEffectId.value,
@@ -673,6 +684,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.lyricFontSize) lyricFontSize.value = saved.lyricFontSize;
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
+    if (saved.songEffectId !== undefined) songEffectId.value = sanitizeSongEffectId(saved.songEffectId);
     if (saved.eqPreset) eqPreset.value = sanitizeEqPreset(saved.eqPreset);
     if (saved.eqBands !== undefined || saved.eqPreset) {
       eqBands.value = sanitizeEqBands(saved.eqBands, eqPreset.value);
@@ -768,6 +780,7 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricFontSize,
     lyricRenderMode,
     quality,
+    songEffectId,
     eqPreset,
     eqBands,
     spatialEffectId,

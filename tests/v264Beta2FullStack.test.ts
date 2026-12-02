@@ -236,7 +236,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     const audioSheet = readRepo('src/components/AudioEffectSheet.vue');
     const settingsPanel = readRepo('src/components/SettingsTabPanel.vue');
     expect(audioSheet).toContain('data-audio-tab-eq');
-    expect(settingsPanel).toContain('AudioEngineSettingsPanel');
+    expect(audioSheet).toContain('AudioEngineSettingsPanel');
     expect(settingsPanel).toContain('data-settings-audio-entry');
 
     const nowPlaying = readRepo('src/components/NowPlayingSheet.vue');

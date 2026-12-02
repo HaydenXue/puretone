@@ -32,24 +32,63 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
+import {
+  getSongEffectLabel,
+  SONG_EFFECT_OPTIONS,
+  type SongEffectId,
+} from '@/constants/songEffects';
 import SegmentedControl from './SegmentedControl.vue';
+import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 
 const settings = useSettingsStore();
 const player = usePlayerStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-type SheetTab = 'eq' | 'spatial';
+type SheetTab = 'songEffect' | 'spatial' | 'engine' | 'eq';
 type SpatialSubTab = 'mine' | 'artist' | 'headphone' | 'market';
 type MarketSortId = 2 | 3 | 1;
 
-const activeTab = ref<SheetTab>('eq');
+const activeTab = ref<SheetTab>('songEffect');
 const spatialSubTab = ref<SpatialSubTab>('artist');
+const showCustomEqSliders = ref(settings.eqPreset === 'custom');
 
 const tabOptions = computed<Array<{ id: SheetTab; label: string }>>(() => [
-  { id: 'eq', label: t('audio.tabEq') },
+  { id: 'songEffect', label: t('audio.tabSongEffect') },
   { id: 'spatial', label: t('audio.tabSpatial') },
+  { id: 'engine', label: t('audio.tabEngine') },
+  { id: 'eq', label: t('audio.tabEq') },
 ]);
+
+const hasAnyAudioEffectActive = computed(
+  () =>
+    settings.songEffectId !== 'off' ||
+    player.activeSongEffectId !== 'off' ||
+    Boolean(settings.spatialEffectId) ||
+    settings.eqPreset !== 'flat',
+);
+
+function isQualityAvailableForCurrentSong(q: AudioQuality): boolean {
+  const avail = player.availableQualities;
+  if (!avail || avail.length === 0) return true;
+  return avail.includes(q);
+}
+
+function selectQuality(q: AudioQuality) {
+  if (!isQualityAvailableForCurrentSong(q)) return;
+  echoSystem.haptic('selection');
+  settings.quality = q;
+}
+
+async function onSelectSongEffect(id: SongEffectId) {
+  if (player.songEffectSwitching) return;
+  await player.applySongEffect(id);
+}
+
+async function handleResetAllAudio() {
+  await player.resetAllAudioEffects();
+  showCustomEqSliders.value = false;
+}
 
 const qualityOptions = computed<Array<{ id: AudioQuality; label: string }>>(() => [
   { id: '128', label: t('settings.quality128') },
@@ -377,6 +416,9 @@ watch(
     if (open) {
       dragSheet.reset();
       showAllBrands.value = false;
+      if (settings.eqPreset === 'custom') {
+        showCustomEqSliders.value = true;
+      }
       void refreshLocalEffects();
       if (activeTab.value === 'spatial') {
         if (spatialSubTab.value === 'artist') void loadArtistEffects();
@@ -409,7 +451,7 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
           :style="dragSheet.sheetStyle.value"
           data-audio-effect-sheet
         >
-          <!-- Pinned Sheet Header + Compact Quality Strip + 2-Tab Switcher -->
+          <!-- Pinned Sheet Header + Honest Quality Strip + 4-Tab Switcher -->
           <div class="shrink-0 space-y-2.5 pb-3">
             <div
               class="flex flex-col items-center touch-none select-none cursor-grab active:cursor-grabbing"
@@ -427,52 +469,155 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
                   </h3>
                   <span
                     v-if="player.sourceTag"
-                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text truncate max-w-[36%]"
+                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text truncate max-w-[34%]"
                   >
                     {{ player.sourceTag }}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center border-0 am-tap shrink-0"
-                  :aria-label="t('common.close')"
-                  @touchstart.stop
-                  @click="close"
-                >
-                  <Icon :icon="iconX" class="w-4 h-4" />
-                </button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    v-if="hasAnyAudioEffectActive"
+                    type="button"
+                    class="h-7.5 px-2.5 rounded-full aes-active-pill text-[11px] font-semibold border-0 am-tap"
+                    data-audio-reset-all-btn
+                    @touchstart.stop
+                    @click="handleResetAllAudio"
+                  >
+                    {{ t('audio.resetAll') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center border-0 am-tap shrink-0"
+                    :aria-label="t('common.close')"
+                    @touchstart.stop
+                    @click="close"
+                  >
+                    <Icon :icon="iconX" class="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
 
-            <!-- Compact Quality Selector Strip -->
+            <!-- Honest Compact Quality Selector Strip (dims & disables unavailable tiers per track) -->
             <div class="flex items-center gap-2" data-audio-quality-strip>
               <span class="text-[12px] font-semibold text-[var(--text-secondary)] shrink-0 pl-0.5">
                 音质
               </span>
-              <div class="flex-1 min-w-0">
-                <SegmentedControl v-model="settings.quality" :options="qualityOptions" size="sm" />
+              <div class="flex-1 min-w-0 grid grid-cols-4 gap-1 p-1 rounded-[12px] bg-[var(--bg-subtle)]">
+                <button
+                  v-for="opt in qualityOptions"
+                  :key="opt.id"
+                  type="button"
+                  :disabled="!isQualityAvailableForCurrentSong(opt.id)"
+                  :data-quality-option="opt.id"
+                  :data-quality-unavailable="!isQualityAvailableForCurrentSong(opt.id) ? 'true' : undefined"
+                  class="h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-all truncate px-1"
+                  :class="
+                    !isQualityAvailableForCurrentSong(opt.id)
+                      ? 'bg-transparent text-[var(--text-tertiary)] opacity-35 cursor-not-allowed'
+                      : settings.quality === opt.id
+                        ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
+                        : 'bg-transparent text-[var(--text-secondary)] am-tap'
+                  "
+                  @click="selectQuality(opt.id)"
+                >
+                  {{ opt.label }}
+                </button>
               </div>
             </div>
 
-            <!-- Clean 2-Tab Sound Switcher: Equalizer | Spatial -->
-            <SegmentedControl v-model="activeTab" :options="tabOptions" data-audio-effect-tabs />
+            <!-- Clean 4-Tab Sound Switcher: Song FX | Spatial | Output | EQ -->
+            <SegmentedControl v-model="activeTab" :options="tabOptions" size="sm" data-audio-effect-tabs />
           </div>
 
           <!-- Single Unified Scrollable Body (Zero Nested Scroll + v-show Keep-Alive) -->
           <div class="flex-1 min-h-0 overflow-y-auto am-scroll space-y-3 pb-2">
-            <!-- ==================== TAB 1: 10-BAND EQ WORKBENCH ==================== -->
+            <!-- ==================== TAB 1: BUILT-IN SONG EFFECTS (ECHOMUSIC STYLE) ==================== -->
+            <div
+              v-show="activeTab === 'songEffect'"
+              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
+              data-audio-tab-song-effect
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-[15px] font-bold text-[var(--text-primary)] truncate">
+                    {{ t('audio.tabSongEffect') }}
+                  </div>
+                  <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{
+                      player.songEffectSwitching
+                        ? '正在切换云端音轨…'
+                        : player.activeSongEffectId !== 'off'
+                          ? `当前生效：${player.activeSongEffectLabel}（切歌自动保持）`
+                          : '酷狗原厂云端分轨，伴奏 / 人声秒切不卡顿'
+                    }}
+                  </div>
+                </div>
+                <Icon
+                  v-if="player.songEffectSwitching"
+                  :icon="iconRefresh"
+                  class="w-4 h-4 am-accent-text animate-spin shrink-0"
+                />
+              </div>
+
+              <!-- EchoMusic 3-Column Song Effect Tile Grid -->
+              <div class="grid grid-cols-3 gap-2.5" data-song-effect-grid>
+                <button
+                  v-for="fx in SONG_EFFECT_OPTIONS"
+                  :key="fx.id"
+                  type="button"
+                  :disabled="player.songEffectSwitching"
+                  class="aes-tile am-tap"
+                  :class="{ 'is-active': settings.songEffectId === fx.id }"
+                  :data-song-effect-id="fx.id"
+                  @click="onSelectSongEffect(fx.id)"
+                >
+                  {{ fx.label }}
+                </button>
+              </div>
+
+              <div
+                v-if="player.songEffectFallbackForCurrent && settings.songEffectId !== 'off'"
+                class="rounded-[12px] bg-[var(--bg-subtle)] px-3 py-2 text-[11.5px] text-[var(--text-secondary)] leading-relaxed"
+                data-song-effect-fallback-hint
+              >
+                当前歌曲暂不支持「{{ getSongEffectLabel(settings.songEffectId) }}」，已保留原声播放；切换到下一首支持曲目时将自动生效。
+              </div>
+              <div
+                v-else
+                class="text-[11px] text-[var(--text-tertiary)] leading-relaxed px-0.5"
+              >
+                伴奏与人声共享云端 MKV 双音轨，互切零缓冲；效果跨曲持久化，无需每首歌重新开启。
+              </div>
+            </div>
+
+            <!-- ==================== TAB 3: LOUDNESS & TRANSITIONS ==================== -->
+            <div
+              v-show="activeTab === 'engine'"
+              class="space-y-3"
+              data-audio-tab-engine
+            >
+              <div class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden shadow-xs">
+                <AudioEngineSettingsPanel />
+              </div>
+              <div class="rounded-[16px] bg-[var(--bg-card)] px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)] leading-relaxed shadow-xs">
+                DSP 防干扰已自动启用：均衡器 512 点精确净空防削波、干声侧链防响度抽吸，夜听护耳模式下自动旁路额外响度增益。
+              </div>
+            </div>
+
+            <!-- ==================== TAB 4: LOW-KEY 10-BAND EQ WORKBENCH ==================== -->
             <div
               v-show="activeTab === 'eq'"
-              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-4 shadow-xs"
+              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
               data-audio-tab-eq
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-[15px] font-bold text-[var(--text-primary)] truncate">
-                    {{ t('audio.eqCustomTitle') }} · {{ t(`settings.eq.${settings.eqPreset}` as any) }}
+                    {{ t('audio.tabEq') }} · {{ t(`settings.eq.${settings.eqPreset}` as any) }}
                   </div>
                   <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                    实时调节频响，与设置页中的输出响度叠加生效
+                    自动计算频响净空防破音，日常一键选用预设即可
                   </div>
                 </div>
                 <button
@@ -485,47 +630,8 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
                 </button>
               </div>
 
-              <!-- 10-Band Vertical Sliders (31Hz .. 16kHz, -12 .. +12 dB) -->
-              <div class="flex items-stretch justify-between gap-1 pt-1 pb-1" data-eq-sliders-row>
-                <div
-                  v-for="(freqLabel, idx) in EQ_BAND_LABELS"
-                  :key="freqLabel"
-                  class="flex-1 min-w-0 flex flex-col items-center gap-1.5"
-                >
-                  <span class="text-[10px] font-medium tabular-nums text-[var(--text-secondary)] h-3.5 leading-none">
-                    {{ fmtBandDb(settings.eqBands[idx] ?? 0) }}
-                  </span>
-                  <div class="relative w-full h-[126px] flex items-center justify-center">
-                    <div class="aes-eq-track">
-                      <div
-                        class="aes-eq-fill"
-                        :style="{ height: `${bandFillPct(settings.eqBands[idx] ?? 0)}%` }"
-                      />
-                      <div
-                        class="aes-eq-thumb"
-                        :style="{ bottom: `calc(${bandFillPct(settings.eqBands[idx] ?? 0)}% - 6px)` }"
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min="-12"
-                      max="12"
-                      step="0.5"
-                      :value="settings.eqBands[idx] ?? 0"
-                      :aria-label="freqLabel"
-                      :data-eq-band-slider="idx"
-                      class="aes-eq-range"
-                      @input="onEqBandInput(idx, $event)"
-                    />
-                  </div>
-                  <span class="text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                    {{ freqLabel }}
-                  </span>
-                </div>
-              </div>
-
-              <!-- 3-Column EQ Preset Tiles -->
-              <div class="grid grid-cols-3 gap-2.5 pt-1" data-eq-presets-grid>
+              <!-- 3-Column EchoMusic-Aligned EQ Preset Tiles (Visible Upfront) -->
+              <div class="grid grid-cols-3 gap-2.5" data-eq-presets-grid>
                 <button
                   v-for="preset in eqPresetOptions"
                   :key="preset.id"
@@ -537,6 +643,67 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
                 >
                   {{ preset.label }}
                 </button>
+              </div>
+
+              <!-- Collapsible 10-Band Vertical Sliders (Low-Key by Default) -->
+              <div class="pt-1 border-t border-[var(--hairline)]">
+                <button
+                  type="button"
+                  class="w-full py-2 bg-transparent border-0 flex items-center justify-between gap-2 text-left am-tap"
+                  data-eq-custom-toggle
+                  @click="echoSystem.haptic('selection'); showCustomEqSliders = !showCustomEqSliders"
+                >
+                  <span class="text-[13px] font-semibold text-[var(--text-secondary)]">
+                    {{ t('audio.eqCustomToggle') }}
+                  </span>
+                  <Icon
+                    :icon="iconChevronDown"
+                    class="w-4 h-4 text-[var(--text-tertiary)] transition-transform"
+                    :class="showCustomEqSliders ? 'rotate-180' : ''"
+                  />
+                </button>
+
+                <div
+                  v-if="showCustomEqSliders"
+                  class="flex items-stretch justify-between gap-1 pt-2 pb-1"
+                  data-eq-sliders-row
+                >
+                  <div
+                    v-for="(freqLabel, idx) in EQ_BAND_LABELS"
+                    :key="freqLabel"
+                    class="flex-1 min-w-0 flex flex-col items-center gap-1.5"
+                  >
+                    <span class="text-[10px] font-medium tabular-nums text-[var(--text-secondary)] h-3.5 leading-none">
+                      {{ fmtBandDb(settings.eqBands[idx] ?? 0) }}
+                    </span>
+                    <div class="relative w-full h-[126px] flex items-center justify-center">
+                      <div class="aes-eq-track">
+                        <div
+                          class="aes-eq-fill"
+                          :style="{ height: `${bandFillPct(settings.eqBands[idx] ?? 0)}%` }"
+                        />
+                        <div
+                          class="aes-eq-thumb"
+                          :style="{ bottom: `calc(${bandFillPct(settings.eqBands[idx] ?? 0)}% - 6px)` }"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min="-12"
+                        max="12"
+                        step="0.5"
+                        :value="settings.eqBands[idx] ?? 0"
+                        :aria-label="freqLabel"
+                        :data-eq-band-slider="idx"
+                        class="aes-eq-range"
+                        @input="onEqBandInput(idx, $event)"
+                      />
+                    </div>
+                    <span class="text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                      {{ freqLabel }}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 

@@ -88,7 +88,12 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
     let restored = 0;
     const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (_song, effectId) =>
       effectId === 'accompany' || effectId === 'piano'
-        ? { url: `https://example.com/${effectId}.mp3`, kind: 'official_accompany', audioTrackIndex: -1, label: effectId }
+        ? {
+            url: `https://example.com/${effectId}.mkv`,
+            kind: effectId === 'accompany' ? 'magic_mkv' : 'magic_stream',
+            audioTrackIndex: effectId === 'accompany' ? 0 : -1,
+            label: effectId,
+          }
         : null,
     );
     pluginRuntime.setHostBridge({

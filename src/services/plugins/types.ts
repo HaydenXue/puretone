@@ -679,6 +679,7 @@ export interface MelunePluginContext {
     isPlaying: () => boolean;
     pause: () => Promise<void>;
     playTracks: (tracks: Song[], startIndex?: number) => Promise<void>;
+    favoriteTrack?: (song: Song) => Promise<boolean>;
     onTrackChange: (handler: (track: PluginTrackSummary | null) => void) => void;
   };
   readonly media: {
@@ -747,6 +748,21 @@ export interface MelunePluginContext {
     notifyResult: (title: string, artist?: string) => Promise<boolean>;
     checkOverlayPermission: () => Promise<boolean>;
     openOverlaySettings: () => Promise<boolean>;
+    setOrbVisible?: (visible: boolean) => Promise<{ ok: boolean; visible: boolean; hasPermission: boolean }>;
+    updateOrbState?: (payload: {
+      phase: 'idle' | 'listening' | 'probing' | 'matched' | 'empty' | 'error';
+      title?: string;
+      artist?: string;
+      hash?: string;
+      durationMs?: number;
+      message?: string;
+    }) => Promise<boolean>;
+    onOrbAction?: (
+      handler: (ev: { action: 'start' | 'stop' | 'play' | 'favorite' | 'open_app' | 'dismiss'; hash?: string }) => void,
+    ) => Promise<() => void>;
+    onCaptureTick?: (
+      handler: (ev: { durationMs: number; level: number; active: boolean }) => void,
+    ) => Promise<() => void>;
   };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;

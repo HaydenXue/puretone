@@ -11,6 +11,7 @@ export interface ResolvedStream {
   isUnblocked: boolean;
   headers?: Record<string, string>;
   cacheKey?: string;
+  availableQualities?: AudioQuality[];
 }
 
 export interface ExtractedQualityHashes {
@@ -99,23 +100,40 @@ function cleanHash(val: unknown): string | undefined {
   return s.length >= 16 ? s : undefined;
 }
 
+export function extractAvailableQualities(hashes: ExtractedQualityHashes): AudioQuality[] {
+  const list: AudioQuality[] = [];
+  if (hashes.mp3128 || hashes.ogg128) list.push('128');
+  if (hashes.mp3320 || hashes.ogg320) list.push('320');
+  if (hashes.flac) list.push('flac');
+  if (hashes.high) list.push('high');
+  return list;
+}
+
 /**
  * Extracts independent per-tier hashes from KuGou `/privilege/lite` (`relate_goods`, `trans_param`,
  * and `quality_vip`) so Hi-Res / FLAC / OGG 320 / MP3 320 / 128 NEVER silently fall back to a
- * 128k hash while mislabeling itself as 320k!
+ * 128k hash while mislabeling itself as 320k/FLAC/Hi-Res!
  */
 export function extractQualityHashesFromPrivilege(
   privBody: any,
   song?: Partial<Pick<Song, 'hash' | 'hash320' | 'hashFlac' | 'hashHigh'>>,
 ): ExtractedQualityHashes {
-  const out: ExtractedQualityHashes = {
-    high: cleanHash(song?.hashHigh),
-    flac: cleanHash(song?.hashFlac),
-    mp3320: cleanHash(song?.hash320),
-    mp3128: cleanHash(song?.hash),
-  };
-
   const firstData = Array.isArray(privBody?.data) ? privBody.data[0] : privBody?.data;
+  const goods = Array.isArray(firstData?.relate_goods) ? firstData.relate_goods : [];
+  const qVipList = Array.isArray(privBody?.quality_vip?.[0]?.qualities) ? privBody.quality_vip[0].qualities : [];
+  const hasAuthoritativeCatalog = goods.length > 0 || qVipList.length > 0;
+
+  const out: ExtractedQualityHashes = hasAuthoritativeCatalog
+    ? {
+        mp3128: cleanHash(song?.hash),
+      }
+    : {
+        high: cleanHash(song?.hashHigh),
+        flac: cleanHash(song?.hashFlac),
+        mp3320: cleanHash(song?.hash320),
+        mp3128: cleanHash(song?.hash),
+      };
+
   const transParam = firstData?.trans_param;
   if (transParam && typeof transParam === 'object') {
     const ogg320 = cleanHash(transParam.ogg_320_hash);
@@ -124,44 +142,59 @@ export function extractQualityHashesFromPrivilege(
     if (ogg128) out.ogg128 = ogg128;
   }
 
-  const goods = firstData?.relate_goods;
-  if (Array.isArray(goods)) {
-    for (const g of goods) {
-      const h = cleanHash(g?.hash);
-      if (!h) continue;
-      const lvl = Number(g?.level ?? 0);
-      const q = String(g?.quality || '').toLowerCase();
-      if (!out.high && (lvl === 6 || q === 'high')) {
-        out.high = h;
-      } else if (!out.flac && (lvl === 5 || q === 'flac')) {
-        out.flac = h;
-      } else if (!out.mp3320 && (lvl === 4 || q === '320')) {
-        out.mp3320 = h;
-      } else if (!out.ogg128 && lvl === 1 && q === '128') {
-        out.ogg128 = h;
-      } else if (!out.mp3128 && (lvl === 2 || q === '128')) {
-        out.mp3128 = h;
-      }
+  for (const g of goods) {
+    const h = cleanHash(g?.hash);
+    if (!h) continue;
+    const size = Number(g?.info?.filesize ?? g?.filesize ?? 1);
+    if (size === 0) continue;
+    const lvl = Number(g?.level ?? 0);
+    const q = String(g?.quality || '').toLowerCase();
+    const ext = String(g?.info?.extname || '').toLowerCase();
+    const br = Number(g?.info?.bitrate ?? 0);
+    if (!out.high && (lvl === 6 || q === 'high') && ext !== 'mp3' && ext !== 'ogg') {
+      out.high = h;
+    } else if (!out.flac && (lvl === 5 || q === 'flac') && ext !== 'mp3' && ext !== 'ogg') {
+      out.flac = h;
+    } else if (!out.mp3320 && (lvl === 4 || q === '320') && (br === 0 || br >= 256)) {
+      out.mp3320 = h;
+    } else if (!out.ogg128 && lvl === 1 && q === '128') {
+      out.ogg128 = h;
+    } else if (!out.mp3128 && (lvl === 2 || q === '128')) {
+      out.mp3128 = h;
     }
   }
 
-  const qVipList = privBody?.quality_vip?.[0]?.qualities;
-  if (Array.isArray(qVipList)) {
-    for (const item of qVipList) {
-      const h = cleanHash(item?.hash);
-      if (!h || item?.exists === false) continue;
-      const q = String(item?.quality || '').toLowerCase();
-      const ext = String(item?.extname || '').toLowerCase();
-      if (q === 'high' && !out.high) out.high = h;
-      else if (q === 'flac' && !out.flac) out.flac = h;
-      else if (q === '320') {
-        if (ext === 'ogg' && !out.ogg320) out.ogg320 = h;
-        else if (!out.mp3320) out.mp3320 = h;
-      } else if (q === '128') {
-        if (ext === 'ogg' && !out.ogg128) out.ogg128 = h;
-        else if (!out.mp3128) out.mp3128 = h;
-      }
+  for (const item of qVipList) {
+    const h = cleanHash(item?.hash);
+    if (!h || item?.exists === false) continue;
+    const q = String(item?.quality || '').toLowerCase();
+    const ext = String(item?.extname || '').toLowerCase();
+    if (q === 'high' && !out.high && ext !== 'mp3' && ext !== 'ogg') out.high = h;
+    else if (q === 'flac' && !out.flac && ext !== 'mp3' && ext !== 'ogg') out.flac = h;
+    else if (q === '320') {
+      if (ext === 'ogg' && !out.ogg320) out.ogg320 = h;
+      else if (!out.mp3320) out.mp3320 = h;
+    } else if (q === '128') {
+      if (ext === 'ogg' && !out.ogg128) out.ogg128 = h;
+      else if (!out.mp3128) out.mp3128 = h;
     }
+  }
+
+  // Never allow duplicated lower-tier hashes to masquerade as higher tiers
+  const low128 = out.mp3128?.toLowerCase();
+  const mid320 = out.mp3320?.toLowerCase();
+  const flacH = out.flac?.toLowerCase();
+  if (out.mp3320 && low128 && out.mp3320.toLowerCase() === low128) out.mp3320 = undefined;
+  if (out.flac && ((low128 && out.flac.toLowerCase() === low128) || (mid320 && out.flac.toLowerCase() === mid320))) {
+    out.flac = undefined;
+  }
+  if (
+    out.high &&
+    ((low128 && out.high.toLowerCase() === low128) ||
+      (mid320 && out.high.toLowerCase() === mid320) ||
+      (flacH && out.high.toLowerCase() === flacH))
+  ) {
+    out.high = undefined;
   }
 
   return out;
@@ -169,12 +202,14 @@ export function extractQualityHashesFromPrivilege(
 
 /**
  * Computes the honest stream quality tier & display badge directly from upstream response metadata
- * (`bitRate`, `extName`, resolved URL extension) instead of trusting the requested quality blindly.
+ * (`bitRate`, `extName`, resolved URL extension, and `fileSize / duration` bitrate inference)
+ * instead of blindly trusting the requested quality.
  */
 export function formatVerifiedQualityTag(
   body: any,
   fallbackQuality: AudioQuality,
   resolvedUrl = '',
+  expectedDurationSec = 0,
 ): { quality: AudioQuality; sourceTag: string } {
   const firstItem = Array.isArray(body?.data) ? body.data[0] : null;
   const rawBitrate = Number(
@@ -186,7 +221,7 @@ export function formatVerifiedQualityTag(
       0,
   );
   // Some KuGou responses report bps (e.g. 320000) instead of kbps (320)
-  const bitRateKbps = rawBitrate > 10000 ? Math.round(rawBitrate / 1000) : Math.round(rawBitrate);
+  let bitRateKbps = rawBitrate > 10000 ? Math.round(rawBitrate / 1000) : Math.round(rawBitrate);
 
   let ext = String(
     body?.extName ??
@@ -204,19 +239,56 @@ export function formatVerifiedQualityTag(
     if (m) ext = m[1].toLowerCase();
   }
 
-  if (bitRateKbps >= 1100 || (fallbackQuality === 'high' && (ext === 'flac' || bitRateKbps >= 950 || bitRateKbps === 0))) {
-    if (bitRateKbps >= 1100 || fallbackQuality === 'high') {
-      return { quality: 'high', sourceTag: 'Hi-Res' };
+  // Infer honest bitrate from fileSize / duration when upstream omits bitRate
+  if (bitRateKbps <= 0) {
+    const fileSize = Number(
+      body?.fileSize ??
+        body?.filesize ??
+        body?.data?.fileSize ??
+        body?.data?.filesize ??
+        firstItem?.info?.filesize ??
+        0,
+    );
+    const rawTimeLen = Number(
+      body?.timeLength ??
+        body?.timelength ??
+        body?.data?.timeLength ??
+        body?.data?.timelength ??
+        firstItem?.info?.duration ??
+        0,
+    );
+    const durSec = rawTimeLen > 1000 ? rawTimeLen / 1000 : rawTimeLen > 0 ? rawTimeLen : expectedDurationSec;
+    if (fileSize > 64_000 && durSec >= 15) {
+      bitRateKbps = Math.round((fileSize * 8) / (durSec * 1000));
     }
   }
-  if (ext === 'flac' || bitRateKbps >= 600) {
+
+  const isLossyExt = ext === 'mp3' || ext === 'ogg' || ext === 'aac' || ext === 'm4a';
+  if (isLossyExt) {
+    if (bitRateKbps >= 256 || (bitRateKbps === 0 && fallbackQuality === '320')) {
+      return { quality: '320', sourceTag: ext === 'ogg' ? 'OGG 320k' : '高品 320k' };
+    }
+    return { quality: '128', sourceTag: ext === 'ogg' ? 'OGG 128k' : '标准 128k' };
+  }
+
+  if (ext === 'flac' || ext === 'wav') {
+    if (bitRateKbps >= 1100 || (bitRateKbps === 0 && fallbackQuality === 'high')) {
+      return { quality: 'high', sourceTag: 'Hi-Res' };
+    }
     return { quality: 'flac', sourceTag: '无损 FLAC' };
   }
-  if (bitRateKbps >= 256 || (bitRateKbps === 0 && fallbackQuality === '320')) {
-    return { quality: '320', sourceTag: ext === 'ogg' ? 'OGG 320k' : '高品 320k' };
+
+  if (bitRateKbps >= 1100) {
+    return { quality: 'high', sourceTag: 'Hi-Res' };
   }
-  if (bitRateKbps > 0 && bitRateKbps < 256) {
-    return { quality: '128', sourceTag: ext === 'ogg' ? 'OGG 128k' : '标准 128k' };
+  if (bitRateKbps >= 500) {
+    return { quality: 'flac', sourceTag: '无损 FLAC' };
+  }
+  if (bitRateKbps >= 256) {
+    return { quality: '320', sourceTag: '高品 320k' };
+  }
+  if (bitRateKbps > 0) {
+    return { quality: '128', sourceTag: '标准 128k' };
   }
 
   switch (fallbackQuality) {
@@ -225,13 +297,18 @@ export function formatVerifiedQualityTag(
     case 'flac':
       return { quality: 'flac', sourceTag: '无损 FLAC' };
     case '320':
-      return { quality: '320', sourceTag: ext === 'ogg' ? 'OGG 320k' : '高品 320k' };
+      return { quality: '320', sourceTag: '高品 320k' };
     default:
-      return { quality: '128', sourceTag: ext === 'ogg' ? 'OGG 128k' : '标准 128k' };
+      return { quality: '128', sourceTag: '标准 128k' };
   }
 }
 
-export function isTrialSnippet(body: any, expectedDurationSec: number, quality: AudioQuality = '128'): boolean {
+export function isTrialSnippet(
+  body: any,
+  expectedDurationSec: number,
+  quality: AudioQuality = '128',
+  resolvedUrl = '',
+): boolean {
   if (
     body?.is_try_listen === 1 ||
     body?.free_part === 1 ||
@@ -258,8 +335,12 @@ export function isTrialSnippet(body: any, expectedDurationSec: number, quality: 
   if (expectedDurationSec >= 90 && actualSec > 0 && actualSec <= 75 && expectedDurationSec - actualSec >= 30) {
     return true;
   }
+  // If upstream explicitly reports a full-length track (>75s), trust it instead of rough byte heuristics
+  if (actualSec > 75) {
+    return false;
+  }
 
-  // Secondary check via byte size + bitrate when upstream spoofs/omits timeLength on 60s previews
+  // Secondary check via byte size + bitrate ONLY when we know the real bitrate (or conservative lossy bitrate)
   const fileSize = Number(
     body?.fileSize ??
       body?.filesize ??
@@ -268,18 +349,31 @@ export function isTrialSnippet(body: any, expectedDurationSec: number, quality: 
       firstItem?.info?.filesize ??
       0,
   );
-  const rawBitrate = Number(body?.bitRate ?? body?.bitrate ?? firstItem?.info?.bitrate ?? 0);
+  const rawBitrate = Number(
+    body?.bitRate ?? body?.bitrate ?? body?.data?.bitRate ?? body?.data?.bitrate ?? firstItem?.info?.bitrate ?? 0,
+  );
   const normalizedBr = rawBitrate > 10000 ? rawBitrate / 1000 : rawBitrate;
+  let ext = String(body?.extName ?? body?.extname ?? firstItem?.info?.extname ?? '')
+    .trim()
+    .toLowerCase();
+  if (!ext && resolvedUrl) {
+    const m = /\.(flac|ogg|mp3|m4a|wav|aac)(?:\?|#|$)/i.exec(resolvedUrl);
+    if (m) ext = m[1].toLowerCase();
+  }
   const bitrateKbps =
     normalizedBr >= 64 && normalizedBr <= 6400
       ? normalizedBr
-      : quality === 'high'
-        ? 1600
-        : quality === 'flac'
-          ? 850
-          : quality === '320'
-            ? 320
-            : 128;
+      : ext === 'mp3' || ext === 'ogg' || ext === 'aac' || ext === 'm4a'
+        ? 128
+        : ext === 'flac'
+          ? 700
+          : quality === 'high'
+            ? 1100
+            : quality === 'flac'
+              ? 700
+              : quality === '320'
+                ? 320
+                : 128;
   if (expectedDurationSec >= 90 && fileSize > 0 && bitrateKbps > 0) {
     const estSec = (fileSize * 8) / (bitrateKbps * 1000);
     if (estSec <= 72 && estSec < expectedDurationSec * 0.62) {
@@ -388,12 +482,55 @@ export async function resolvePlayableStream(
       mp3128: cleanHash(song.hash),
     };
 
+    let privResolved = false;
+    let catalogHash = song.hash;
     try {
-      const priv = await kugouApi.getSongPrivilegeLite(song.hash, song.albumId);
-      hashes = extractQualityHashesFromPrivilege(priv?.body, song);
+      const priv = await kugouApi.getSongPrivilegeLite(catalogHash, song.albumId);
+      if (priv?.body) {
+        const firstRec = Array.isArray(priv.body?.data) ? priv.body.data[0] : priv.body?.data;
+        const goods = Array.isArray(firstRec?.relate_goods) ? firstRec.relate_goods : [];
+        // EchoMusic mediastore _errno=6 re-discovery: probe tracker once with album_audio_id to recover moved hash
+        if (Number(firstRec?._errno) === 6 && goods.length === 0) {
+          try {
+            const probeRes = await kugouApi.getSongUrl(catalogHash, '', {
+              albumId: song.albumId,
+              albumAudioId: song.mixSongId,
+            });
+            const probeUrls = extractUrlsFromPayload(probeRes?.body);
+            const recoveredHash = cleanHash(probeRes?.body?.hash ?? probeRes?.body?.data?.hash);
+            if (recoveredHash && recoveredHash.toLowerCase() !== catalogHash.toLowerCase()) {
+              catalogHash = recoveredHash;
+              const refreshedPriv = await kugouApi.getSongPrivilegeLite(catalogHash, song.albumId);
+              if (refreshedPriv?.body) {
+                hashes = extractQualityHashesFromPrivilege(refreshedPriv.body, { ...song, hash: catalogHash });
+                privResolved = true;
+              }
+            } else if (probeUrls.length > 0 && !isTrialSnippet(probeRes?.body, song.duration, '128', probeUrls[0])) {
+              const verified = formatVerifiedQualityTag(probeRes?.body, '128', probeUrls[0], song.duration);
+              const recoveredStream: ResolvedStream = {
+                url: probeUrls[0],
+                quality: verified.quality,
+                sourceTag: verified.sourceTag,
+                isUnblocked: false,
+                cacheKey: buildAudioCacheKey(song, verified.quality, verified.sourceTag, false),
+                availableQualities: [verified.quality],
+              };
+              setCachedResolvedStream(song, preferredQuality, recoveredStream);
+              return recoveredStream;
+            }
+          } catch {
+            // fall through to normal resolution
+          }
+        }
+        if (!privResolved) {
+          hashes = extractQualityHashesFromPrivilege(priv.body, { ...song, hash: catalogHash });
+          privResolved = true;
+        }
+      }
     } catch {
       // non-fatal
     }
+    const availableQualities = privResolved ? extractAvailableQualities(hashes) : undefined;
 
     const attempts: Array<{ hash: string; quality: string; useNew?: boolean; label: AudioQuality }> = [];
     const seen = new Set<string>();
@@ -405,7 +542,7 @@ export async function resolvePlayableStream(
       attempts.push({ hash, quality, label, useNew });
     };
 
-    // Each quality tier STRICTLY uses its own real hash (never mislabeling 128k as 320k/FLAC!)
+    // Each quality tier STRICTLY uses its own real hash (never mislabeling 128k as 320k/FLAC/Hi-Res!)
     if (preferredQuality === 'high') {
       pushAttempt(hashes.high, 'high', 'high');
       pushAttempt(hashes.flac, 'flac', 'flac');
@@ -424,15 +561,23 @@ export async function resolvePlayableStream(
     pushAttempt(hashes.mp3128 || song.hash, '128', '128');
     pushAttempt(song.hash, '', '128');
 
-    // v6 priv_url fallback using the highest available real hash for the requested tier
-    const bestNewHash =
-      (preferredQuality === 'high' && (hashes.high || hashes.flac || hashes.ogg320 || hashes.mp3320)) ||
-      (preferredQuality === 'flac' && (hashes.flac || hashes.ogg320 || hashes.mp3320)) ||
-      (preferredQuality === '320' && (hashes.ogg320 || hashes.mp3320)) ||
-      hashes.ogg128 ||
-      hashes.mp3128 ||
-      song.hash;
-    pushAttempt(bestNewHash, preferredQuality, preferredQuality, true);
+    // v6 priv_url fallback using the highest available REAL hash & its TRUE tier label
+    let bestNewHash: string | undefined = song.hash;
+    let bestNewTier: AudioQuality = '128';
+    if (preferredQuality === 'high' && hashes.high) {
+      bestNewHash = hashes.high;
+      bestNewTier = 'high';
+    } else if ((preferredQuality === 'high' || preferredQuality === 'flac') && hashes.flac) {
+      bestNewHash = hashes.flac;
+      bestNewTier = 'flac';
+    } else if (preferredQuality !== '128' && (hashes.ogg320 || hashes.mp3320)) {
+      bestNewHash = hashes.ogg320 || hashes.mp3320;
+      bestNewTier = '320';
+    } else if (hashes.ogg128 || hashes.mp3128) {
+      bestNewHash = hashes.ogg128 || hashes.mp3128;
+      bestNewTier = '128';
+    }
+    pushAttempt(bestNewHash, bestNewTier, bestNewTier, true);
 
     const urlMetaOpts = { albumId: song.albumId, albumAudioId: song.mixSongId };
 
@@ -444,14 +589,18 @@ export async function resolvePlayableStream(
         const urls = extractUrlsFromPayload(res?.body);
         if (urls.length === 0) continue;
 
-        const verified = formatVerifiedQualityTag(res?.body, attempt.label, urls[0]);
-        const trial = isTrialSnippet(res?.body, song.duration, verified.quality);
+        const verified = formatVerifiedQualityTag(res?.body, attempt.label, urls[0], song.duration);
+        const trial = isTrialSnippet(res?.body, song.duration, verified.quality, urls[0]);
+        const effectiveAvail = availableQualities?.length
+          ? Array.from(new Set<AudioQuality>([...availableQualities, verified.quality]))
+          : undefined;
         const candidate: ResolvedStream = {
           url: urls[0],
           quality: verified.quality,
           sourceTag: verified.sourceTag,
           isUnblocked: false,
           cacheKey: trial ? undefined : buildAudioCacheKey(song, verified.quality, verified.sourceTag, false),
+          availableQualities: effectiveAvail,
         };
         if (!trial) {
           setCachedResolvedStream(song, preferredQuality, candidate);

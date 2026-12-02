@@ -1102,14 +1102,31 @@ class PureTonePluginUnitTest {
             assertEquals("Bit-perfect flat must match 1:1", bassSine[i], flatOut[i], 0.0f)
         }
 
-        // Apply custom +9 dB boost at 62 Hz (index 1 of 10 ISO bands)
+        // Apply custom +9 dB boost at 62 Hz (index 1 of 10 ISO bands).
+        // With EchoMusic 512-point exact headroom (1 / max|H(f)|), 62 Hz stays unclipped (~1.0x)
+        // while 1 kHz drops proportionally, producing the exact +9 dB (~2.8x) relative bass lift!
+        val midSine = FloatArray(frames * 2) { idx ->
+            val f = idx / 2
+            (0.15 * sin(2.0 * PI * 1000.0 * f / sr)).toFloat()
+        }
         dsp.setCustomEqBands(doubleArrayOf(0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
         // Warm up biquad + cosine transition
         dsp.processFloatSamplesForTest(bassSine, sr, 2)
-        val boostedOut = dsp.processFloatSamplesForTest(bassSine, sr, 2)
-        val inRms = sqrt(bassSine.map { it * it }.average())
-        val outRms = sqrt(boostedOut.map { it * it }.average())
-        assertTrue("Custom 62Hz +9dB boost should raise RMS ($inRms -> $outRms)", outRms > inRms * 1.8)
+        val boostedBassOut = dsp.processFloatSamplesForTest(bassSine, sr, 2)
+        val midDsp = PureToneDspAudioProcessor().apply {
+            setCustomEqBands(doubleArrayOf(0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+            setVolumeLeveling(false)
+            setOutputGainDb(0.0)
+            clearSpatialEffect()
+        }
+        midDsp.processFloatSamplesForTest(midSine, sr, 2)
+        val midOut = midDsp.processFloatSamplesForTest(midSine, sr, 2)
+        val bassRms = sqrt(boostedBassOut.map { it * it }.average())
+        val midRms = sqrt(midOut.map { it * it }.average())
+        assertTrue(
+            "Custom 62Hz +9dB EQ must lift 62Hz over 1kHz by >2.4x while preventing clipping (bass=$bassRms mid=$midRms)",
+            bassRms > midRms * 2.4 && bassRms <= 0.15,
+        )
     }
 
     @Test
@@ -1203,5 +1220,128 @@ class PureTonePluginUnitTest {
         val unlabeled = listOf(null, "")
         assertEquals(0, EchoPlaybackService.resolvePreferredAudioTrackIndex(unlabeled, "accompany", 0))
         assertEquals(1, EchoPlaybackService.resolvePreferredAudioTrackIndex(unlabeled, "vocal", 1))
+
+        // Expanded EchoMusic keywords (instrumental/backing vs vox/stem)
+        val englishMkv = listOf("Backing Track", "Lead Vox")
+        assertEquals(0, EchoPlaybackService.resolvePreferredAudioTrackIndex(englishMkv, "accompany", 0))
+        assertEquals(1, EchoPlaybackService.resolvePreferredAudioTrackIndex(englishMkv, "vocal", 1))
+    }
+
+    @Test
+    fun v272Beta4_dspAntiInterferenceAndTrueStereoConvolver() {
+        val sampleRate = 48_000
+
+        // 1. 512-point exact EQ headroom keeps heavy +6dB custom EQ boosts clean & unclipped
+        val heavyBoost = doubleArrayOf(6.0, 6.0, 4.0, 0.0, 0.0, 0.0, 0.0, 4.0, 6.0, 6.0)
+        val eqFrames = 8192
+        val loudBass = FloatArray(eqFrames * 2) { idx ->
+            val f = idx / 2
+            (0.80 * sin(2.0 * PI * 40.0 * f / sampleRate)).toFloat()
+        }
+        val customEqDsp = PureToneDspAudioProcessor().apply {
+            setCustomEqBands(heavyBoost)
+            setVolumeLeveling(false)
+            setOutputGainDb(0.0)
+        }
+        val eqOut = customEqDsp.processFloatSamplesForTest(loudBass, sampleRate, 2)
+        var eqPeak = 0.0
+        for (i in (eqFrames) until eqOut.size) {
+            val a = kotlin.math.abs(eqOut[i].toDouble())
+            if (a > eqPeak) eqPeak = a
+        }
+        assertTrue("Exact 512-pt EQ headroom must keep +6dB boost unclipped (<0.92, got $eqPeak)", eqPeak in 0.45..0.92)
+
+        // 2. Output loudness gain decouples cleanly from Night Soft protection & caps Standard protection
+        assertEquals(
+            0.0,
+            PureToneDspAudioProcessor.computeEffectiveOutputGainDb(
+                rawOutputGainDb = 6.0,
+                levelingEnabled = true,
+                targetLufs = -18.0,
+            ),
+            1e-6,
+        )
+        assertEquals(
+            2.5,
+            PureToneDspAudioProcessor.computeEffectiveOutputGainDb(
+                rawOutputGainDb = 6.0,
+                levelingEnabled = true,
+                targetLufs = -11.0,
+            ),
+            1e-6,
+        )
+        assertEquals(
+            6.0,
+            PureToneDspAudioProcessor.computeEffectiveOutputGainDb(
+                rawOutputGainDb = 6.0,
+                levelingEnabled = false,
+                targetLufs = -18.0,
+            ),
+            1e-6,
+        )
+
+        // 3. ConvolverDsp trims leading silence (>50ms) and supports 4-channel True-Stereo WAV impulses
+        val padded = DoubleArray(4000) { idx -> if (idx == 3000) 0.9 else 0.0 }
+        val trimRange = ConvolverDsp.trimImpulseRange(listOf(padded), sampleRate)
+        // maxLead = 50ms @ 48kHz = 2400 samples -> start = 3000 - 2400 = 600
+        assertEquals(600, trimRange.first)
+        assertTrue("End bound must contain impulse peak (last=${trimRange.last})", trimRange.last >= 3000)
+
+        // Build a valid 4-channel 32-bit IEEE Float True-Stereo WAV (LL=1, LR=0.15, RL=0.15, RR=1)
+        val irFrames = 256
+        val dataBytes = irFrames * 4 * 4
+        val wav4ch = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        wav4ch.put("RIFF".toByteArray(Charsets.US_ASCII))
+        wav4ch.putInt(36 + dataBytes)
+        wav4ch.put("WAVE".toByteArray(Charsets.US_ASCII))
+        wav4ch.put("fmt ".toByteArray(Charsets.US_ASCII))
+        wav4ch.putInt(16)
+        wav4ch.putShort(3) // IEEE Float
+        wav4ch.putShort(4) // 4-channel True-Stereo
+        wav4ch.putInt(sampleRate)
+        wav4ch.putInt(sampleRate * 16)
+        wav4ch.putShort(16)
+        wav4ch.putShort(32)
+        wav4ch.put("data".toByteArray(Charsets.US_ASCII))
+        wav4ch.putInt(dataBytes)
+        for (i in 0 until irFrames) {
+            if (i == 0) {
+                wav4ch.putFloat(1.0f) // LL
+                wav4ch.putFloat(0.15f) // LR
+                wav4ch.putFloat(0.15f) // RL
+                wav4ch.putFloat(1.0f) // RR
+            } else {
+                wav4ch.putFloat(0.0f)
+                wav4ch.putFloat(0.0f)
+                wav4ch.putFloat(0.0f)
+                wav4ch.putFloat(0.0f)
+            }
+        }
+        val parsed4ch = ConvolverDsp.parseWavImpulse(wav4ch.array())
+        assertTrue("4-channel True-Stereo impulse must parse cleanly", parsed4ch != null)
+        assertTrue("Parsed impulse must populate leftCross & rightCross", parsed4ch!!.leftCross != null && parsed4ch.rightCross != null)
+
+        val convolver = ConvolverDsp()
+        convolver.configureSampleRate(sampleRate.toDouble())
+        assertTrue(convolver.loadImpulseBytes("ts_4ch", wav4ch.array(), 1.0))
+        assertTrue(convolver.isActive())
+        val stereoSignal = FloatArray(2048 * 2) { idx ->
+            val f = idx / 2
+            if (idx % 2 == 0) (0.4 * sin(2.0 * PI * 440.0 * f / sampleRate)).toFloat() else 0.0f
+        }
+        val dsp = PureToneDspAudioProcessor().apply {
+            setPreset("flat")
+            setVolumeLeveling(false)
+            setOutputGainDb(0.0)
+        }
+        assertTrue(dsp.setSpatialImpulse("ts_4ch", wav4ch.array(), 1.0))
+        val out = dsp.processFloatSamplesForTest(stereoSignal, sampleRate, 2)
+        var rightEnergy = 0.0
+        for (f in 512 until 2048) {
+            val r = out[f * 2 + 1].toDouble()
+            assertTrue("Output sample must be finite", r.isFinite())
+            rightEnergy += r * r
+        }
+        assertTrue("4-ch True-Stereo RL cross-feed must produce right-channel output ($rightEnergy)", rightEnergy > 0.05)
     }
 }

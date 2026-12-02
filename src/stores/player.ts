@@ -9,7 +9,19 @@ import {
   type PersonalFmMode,
   type PersonalFmPoolId,
 } from '@/services/kugou/kugouEngine';
-import { clearCachedResolvedStream, buildAudioCacheKey, resolvePlayableStream } from '@/services/playback/urlResolver';
+import {
+  clearCachedResolvedStream,
+  buildAudioCacheKey,
+  extractAvailableQualities,
+  extractQualityHashesFromPrivilege,
+  isLocalAudioUri,
+  resolvePlayableStream,
+} from '@/services/playback/urlResolver';
+import {
+  getSongEffectLabel,
+  sanitizeSongEffectId,
+  type SongEffectId,
+} from '@/constants/songEffects';
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
 import { fetchLyricsForSong } from '@/services/playback/krcParser';
 import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl } from '@/services/playback/coverPalette';
@@ -88,6 +100,12 @@ export const usePlayerStore = defineStore('player', () => {
   const durationMs = ref(0);
   const playbackSpeed = ref<number>(1);
   const sourceTag = ref('');
+  const availableQualities = ref<AudioQuality[]>([]);
+  const activeStreamQuality = ref<AudioQuality | null>(null);
+  const activeSongEffectId = ref<SongEffectId>('off');
+  const activeSongEffectLabel = ref<string>('');
+  const songEffectSwitching = ref<boolean>(false);
+  const songEffectFallbackForCurrent = ref<boolean>(false);
   const palette = ref<CoverPalette>(DEFAULT_APPLE_PALETTE);
 
   const lyrics = ref<ParsedLyrics>({
@@ -134,6 +152,20 @@ export const usePlayerStore = defineStore('player', () => {
   let lastStatSampleAt = 0;
   let activeTrackCacheKey = '';
   let activeTrackIsUnblocked = false;
+  let activeSongEffectUrl = '';
+  let lastOriginalSourceTag = '';
+  const upcomingTrackMeta = new Map<
+    number,
+    {
+      sourceTag: string;
+      quality: AudioQuality;
+      availableQualities?: AudioQuality[];
+      effectId: SongEffectId;
+      effectLabel: string;
+      effectUrl: string;
+      effectFallback: boolean;
+    }
+  >();
   let recoveryAttemptsForCurrentTrack = 0;
   let recoveryInFlight = false;
   let needsRecoveryResumeOnPlay = false;
@@ -237,15 +269,19 @@ export const usePlayerStore = defineStore('player', () => {
       if (!prevQ || nextQ === prevQ) return;
       const song = currentSong.value;
       if (!song || trackSeq <= 0 || isResolving.value) return;
-      clearCachedResolvedStream(song);
-      const resumePos = currentTimeMs.value;
-      const keepPlaying = isPlaying.value;
       const qualityLabels: Record<AudioQuality, string> = {
         high: 'Hi-Res 母带',
         flac: '无损 FLAC',
         '320': '高品 320k',
         '128': '标准 128k',
       };
+      if (activeSongEffectId.value !== 'off') {
+        useUiStore().showToast(`已设为优先${qualityLabels[nextQ]}（切回原声后生效）`);
+        return;
+      }
+      clearCachedResolvedStream(song);
+      const resumePos = currentTimeMs.value;
+      const keepPlaying = isPlaying.value;
       void loadAndPlayCurrent(keepPlaying, undefined, {
         startPositionMs: resumePos,
         bypassCache: true,
@@ -518,9 +554,13 @@ export const usePlayerStore = defineStore('player', () => {
 
     const upcomingIndices = pickUpcomingIndices(8);
     if (!upcomingIndices.length) {
+      upcomingTrackMeta.clear();
       await echoPlayer.clearNext();
       return;
     }
+
+    const desiredEffect = sanitizeSongEffectId(settingsStore.songEffectId);
+    upcomingTrackMeta.clear();
 
     const resolvedTracks: UpcomingNativeTrack[] = [];
     let pushedInitialCount = 0;
@@ -529,17 +569,62 @@ export const usePlayerStore = defineStore('player', () => {
       const nextSong = queue.value[qIdx];
       if (!nextSong) continue;
       try {
-        const resolved = await resolvePlayableStream(nextSong, settingsStore.quality, {
-          enableUnblock: pluginRuntime.hasAudioResolvers(),
+        let upUrl = '';
+        let upHeaders: Record<string, string> | undefined;
+        let upCacheKey: string | undefined;
+        let upVariantId = '';
+        let upAudioTrackIndex = -1;
+        let upSourceTag = '';
+        let upQuality: AudioQuality = settingsStore.quality;
+        let upAvail: AudioQuality[] | undefined;
+        let upEffectId: SongEffectId = 'off';
+        let upEffectLabel = '';
+        let upEffectFallback = false;
+
+        if (desiredEffect !== 'off' && nextSong.hash && !isLocalAudioUri(nextSong.resolvedUrl)) {
+          const fx = await kugouApi.resolveSongEffectUrl(nextSong, desiredEffect).catch(() => null);
+          if (expectedSeq !== trackSeq) return;
+          if (fx?.url) {
+            upUrl = fx.url;
+            upVariantId = desiredEffect;
+            upAudioTrackIndex = fx.audioTrackIndex;
+            upSourceTag = `歌曲音效 · ${fx.label}`;
+            upEffectId = desiredEffect;
+            upEffectLabel = fx.label;
+          } else {
+            upEffectFallback = true;
+          }
+        }
+
+        if (!upUrl) {
+          const resolved = await resolvePlayableStream(nextSong, settingsStore.quality, {
+            enableUnblock: pluginRuntime.hasAudioResolvers(),
+          });
+          if (expectedSeq !== trackSeq) return;
+          upUrl = resolved.url;
+          upHeaders = resolved.headers;
+          upSourceTag = resolved.sourceTag;
+          upQuality = resolved.quality;
+          upAvail = resolved.availableQualities;
+          upCacheKey =
+            resolved.cacheKey ?? buildAudioCacheKey(nextSong, resolved.quality, resolved.sourceTag, resolved.isUnblocked);
+        }
+
+        upcomingTrackMeta.set(qIdx, {
+          sourceTag: upSourceTag,
+          quality: upQuality,
+          availableQualities: upAvail,
+          effectId: upEffectId,
+          effectLabel: upEffectLabel,
+          effectUrl: upEffectId !== 'off' ? upUrl : '',
+          effectFallback: upEffectFallback,
         });
-        if (expectedSeq !== trackSeq) return;
-        const nextCacheKey =
-          resolved.cacheKey ?? buildAudioCacheKey(nextSong, resolved.quality, resolved.sourceTag, resolved.isUnblocked);
+
         resolvedTracks.push({
           mediaId: `pt_${expectedSeq}_${qIdx}_${nextSong.id}`,
           queueIndex: qIdx,
-          url: resolved.url,
-          headers: resolved.headers,
+          url: upUrl,
+          headers: upHeaders,
           metadata: {
             title: nextSong.title,
             artist: nextSong.artist,
@@ -547,7 +632,9 @@ export const usePlayerStore = defineStore('player', () => {
             coverUrl: nextSong.coverUrl,
             durationMs: (nextSong.duration || 0) * 1000,
           },
-          cacheKey: nextCacheKey,
+          cacheKey: upCacheKey,
+          variantId: upVariantId || undefined,
+          audioTrackIndex: upVariantId ? upAudioTrackIndex : undefined,
         });
         // Push incrementally on first track so immediate EOF/skip works with 0ms delay
         if (resolvedTracks.length === 1) {
@@ -754,10 +841,32 @@ export const usePlayerStore = defineStore('player', () => {
       isBuffering.value = false;
 
       const song = currentSong.value;
+      const advancedMeta = upcomingTrackMeta.get(ev.queueIndex);
+      if (advancedMeta) {
+        sourceTag.value = advancedMeta.sourceTag;
+        activeStreamQuality.value = advancedMeta.quality;
+        availableQualities.value = advancedMeta.availableQualities ?? [];
+        activeSongEffectId.value = advancedMeta.effectId;
+        activeSongEffectLabel.value = advancedMeta.effectLabel;
+        activeSongEffectUrl = advancedMeta.effectUrl;
+        songEffectFallbackForCurrent.value = advancedMeta.effectFallback;
+        if (advancedMeta.effectId === 'off') {
+          lastOriginalSourceTag = advancedMeta.sourceTag;
+        }
+      } else {
+        activeSongEffectId.value = 'off';
+        activeSongEffectLabel.value = '';
+        activeSongEffectUrl = '';
+        songEffectFallbackForCurrent.value = false;
+        availableQualities.value = [];
+      }
       if (song) {
         durationMs.value = (song.duration || 0) * 1000;
         void refreshCoverPalette(song.coverUrl);
         void loadLyrics(song);
+        if (availableQualities.value.length === 0 && song.hash && !isLocalAudioUri(song.resolvedUrl)) {
+          void refreshSongAvailableQualities(song, trackSeq);
+        }
         pushRecent(song);
         statsStore.recordSongPlay(song);
         void persistQueue();
@@ -886,6 +995,18 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  async function refreshSongAvailableQualities(song: Song, expectedSeq: number) {
+    if (!song.hash || isLocalAudioUri(song.resolvedUrl)) return;
+    try {
+      const priv = await kugouApi.getSongPrivilegeLite(song.hash, song.albumId);
+      if (expectedSeq !== trackSeq) return;
+      const hashes = extractQualityHashesFromPrivilege(priv?.body, song);
+      availableQualities.value = extractAvailableQualities(hashes);
+    } catch {
+      // non-fatal
+    }
+  }
+
   async function loadAndPlayCurrent(
     autoPlay = true,
     customStream?: { url: string; sourceTag: string; headers?: Record<string, string> },
@@ -897,6 +1018,7 @@ export const usePlayerStore = defineStore('player', () => {
       isRecovery?: boolean;
       manualCrossfade?: boolean;
       autoAdvance?: boolean;
+      ignoreSongEffect?: boolean;
     },
   ): Promise<boolean> {
     const song = currentSong.value;
@@ -923,6 +1045,9 @@ export const usePlayerStore = defineStore('player', () => {
       lastSampleAt.value = monotonicNow();
       durationMs.value = (song.duration || 0) * 1000;
       sourceTag.value = customStream?.sourceTag || '';
+      availableQualities.value = [];
+      activeStreamQuality.value = null;
+      songEffectFallbackForCurrent.value = false;
 
       void ensureNotificationReadyForMedia();
       void refreshCoverPalette(song.coverUrl);
@@ -947,6 +1072,33 @@ export const usePlayerStore = defineStore('player', () => {
       let resolvedQuality = resumeOptions?.overrideQuality || settingsStore.quality;
       let resolvedUnblocked = Boolean(customStream && /解灰|酷狗异版/i.test(customStream.sourceTag || ''));
       let cacheKey: string | undefined;
+      let resolvedVariantId = '';
+      let resolvedAudioTrackIndex = -1;
+      let resolvedEffectId: SongEffectId = 'off';
+      let resolvedEffectLabel = '';
+      let effectFallback = false;
+
+      const desiredEffect = resumeOptions?.ignoreSongEffect
+        ? 'off'
+        : sanitizeSongEffectId(settingsStore.songEffectId);
+
+      if (!playUrl && desiredEffect !== 'off' && !resumeOptions?.forceUnblock && song.hash && !isLocalAudioUri(song.resolvedUrl)) {
+        const fx = await kugouApi.resolveSongEffectUrl(song, desiredEffect).catch(() => null);
+        if (seq !== trackSeq) return false;
+        if (fx?.url) {
+          playUrl = fx.url;
+          tag = `歌曲音效 · ${fx.label}`;
+          resolvedVariantId = desiredEffect;
+          resolvedAudioTrackIndex = fx.audioTrackIndex;
+          resolvedEffectId = desiredEffect;
+          resolvedEffectLabel = fx.label;
+          resolvedUnblocked = false;
+          cacheKey = undefined;
+          void refreshSongAvailableQualities(song, seq);
+        } else {
+          effectFallback = true;
+        }
+      }
 
       if (!playUrl) {
         const resolved = await resolvePlayableStream(song, resolvedQuality, {
@@ -961,13 +1113,20 @@ export const usePlayerStore = defineStore('player', () => {
         resolvedQuality = resolved.quality;
         resolvedUnblocked = resolved.isUnblocked;
         cacheKey = resolved.cacheKey;
+        availableQualities.value = resolved.availableQualities ?? [];
+        activeStreamQuality.value = resolved.quality;
+        lastOriginalSourceTag = resolved.sourceTag;
       }
 
-      if (!cacheKey) {
+      if (!cacheKey && !resolvedVariantId) {
         cacheKey = buildAudioCacheKey(song, resolvedQuality, tag, resolvedUnblocked);
       }
       activeTrackCacheKey = cacheKey || '';
       activeTrackIsUnblocked = resolvedUnblocked;
+      activeSongEffectId.value = resolvedEffectId;
+      activeSongEffectLabel.value = resolvedEffectLabel;
+      activeSongEffectUrl = resolvedEffectId !== 'off' ? playUrl : '';
+      songEffectFallbackForCurrent.value = effectFallback;
       sourceTag.value = tag;
 
       await echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
@@ -994,6 +1153,8 @@ export const usePlayerStore = defineStore('player', () => {
           trackSeq: seq,
           cacheKey,
           queueIndex: currentIndex.value,
+          variantId: resolvedVariantId || undefined,
+          audioTrackIndex: resolvedVariantId ? resolvedAudioTrackIndex : undefined,
         });
       } else {
         await echoPlayer.load({
@@ -1012,6 +1173,8 @@ export const usePlayerStore = defineStore('player', () => {
           queueIndex: currentIndex.value,
           startPositionMs: resumePosMs,
           isRecovery,
+          variantId: resolvedVariantId || undefined,
+          audioTrackIndex: resolvedVariantId ? resolvedAudioTrackIndex : undefined,
         });
       }
       if (seq === trackSeq) {
@@ -1462,6 +1625,138 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  async function applySongEffect(rawEffectId: SongEffectId): Promise<boolean> {
+    const effectId = sanitizeSongEffectId(rawEffectId);
+    const ui = useUiStore();
+    settingsStore.songEffectId = effectId;
+    echoSystem.haptic('selection');
+
+    const song = currentSong.value;
+    if (!song || trackSeq <= 0) {
+      activeSongEffectId.value = 'off';
+      activeSongEffectLabel.value = '';
+      activeSongEffectUrl = '';
+      songEffectFallbackForCurrent.value = false;
+      return true;
+    }
+
+    if (effectId !== 'off' && (!song.hash || isLocalAudioUri(song.resolvedUrl))) {
+      activeSongEffectId.value = 'off';
+      activeSongEffectLabel.value = '';
+      activeSongEffectUrl = '';
+      songEffectFallbackForCurrent.value = true;
+      ui.showToast('本地音频暂不支持云端歌曲音效');
+      return false;
+    }
+
+    const reqSeq = trackSeq;
+    songEffectSwitching.value = true;
+    try {
+      if (effectId === 'off') {
+        const hadVariant = activeSongEffectId.value !== 'off';
+        const restored = hadVariant ? await echoPlayer.restoreOriginalTrackStream() : true;
+        if (reqSeq !== trackSeq) return false;
+        if (restored) {
+          activeSongEffectId.value = 'off';
+          activeSongEffectLabel.value = '';
+          activeSongEffectUrl = '';
+          songEffectFallbackForCurrent.value = false;
+          if (lastOriginalSourceTag) sourceTag.value = lastOriginalSourceTag;
+          scheduleNextTrackPrefetch(trackSeq, 0);
+          return true;
+        }
+        // Track was loaded directly as a variant stream (e.g. after track switch) — reload original in-place
+        return await loadAndPlayCurrent(isPlaying.value, undefined, {
+          startPositionMs: currentTimeMs.value,
+          isRecovery: true,
+          ignoreSongEffect: true,
+        });
+      }
+
+      // Fast 0ms in-place MKV track switch between 伴奏 (Track 0) <-> 人声 (Track 1)
+      if (
+        (effectId === 'accompany' || effectId === 'vocal') &&
+        (activeSongEffectId.value === 'accompany' || activeSongEffectId.value === 'vocal') &&
+        activeSongEffectUrl
+      ) {
+        const nextIdx = effectId === 'accompany' ? 0 : 1;
+        const ok = await echoPlayer.selectVariantAudioTrack({ audioTrackIndex: nextIdx, variantId: effectId });
+        if (reqSeq !== trackSeq) return false;
+        if (ok) {
+          const label = getSongEffectLabel(effectId);
+          activeSongEffectId.value = effectId;
+          activeSongEffectLabel.value = label;
+          songEffectFallbackForCurrent.value = false;
+          sourceTag.value = `歌曲音效 · ${label}`;
+          scheduleNextTrackPrefetch(trackSeq, 0);
+          return true;
+        }
+      }
+
+      const fx = await kugouApi.resolveSongEffectUrl(song, effectId).catch(() => null);
+      if (reqSeq !== trackSeq) return false;
+      if (!fx?.url) {
+        songEffectFallbackForCurrent.value = true;
+        const label = getSongEffectLabel(effectId);
+        if (activeSongEffectId.value !== 'off') {
+          const restored = await echoPlayer.restoreOriginalTrackStream();
+          if (reqSeq !== trackSeq) return false;
+          if (!restored) {
+            await loadAndPlayCurrent(isPlaying.value, undefined, {
+              startPositionMs: currentTimeMs.value,
+              isRecovery: true,
+              ignoreSongEffect: true,
+            });
+          } else {
+            activeSongEffectId.value = 'off';
+            activeSongEffectLabel.value = '';
+            activeSongEffectUrl = '';
+            if (lastOriginalSourceTag) sourceTag.value = lastOriginalSourceTag;
+          }
+        }
+        scheduleNextTrackPrefetch(trackSeq, 0);
+        ui.showToast(`当前歌曲暂不支持「${label}」，切歌将自动尝试`);
+        return false;
+      }
+
+      const swapped = await echoPlayer.swapTrackVariantStream({
+        url: fx.url,
+        variantId: effectId,
+        audioTrackIndex: fx.audioTrackIndex,
+      });
+      if (reqSeq !== trackSeq) return false;
+      if (swapped.ok) {
+        activeSongEffectId.value = effectId;
+        activeSongEffectLabel.value = fx.label;
+        activeSongEffectUrl = fx.url;
+        songEffectFallbackForCurrent.value = false;
+        sourceTag.value = `歌曲音效 · ${fx.label}`;
+        scheduleNextTrackPrefetch(trackSeq, 0);
+        return true;
+      }
+
+      // Fallback for non-native preview or unavailable swap
+      return await loadAndPlayCurrent(isPlaying.value, undefined, {
+        startPositionMs: currentTimeMs.value,
+        isRecovery: true,
+      });
+    } finally {
+      if (reqSeq === trackSeq) {
+        songEffectSwitching.value = false;
+      }
+    }
+  }
+
+  async function resetAllAudioEffects(): Promise<void> {
+    echoSystem.haptic('selection');
+    settingsStore.resetEq();
+    settingsStore.clearSpatialEffectState();
+    if (settingsStore.songEffectId !== 'off' || activeSongEffectId.value !== 'off') {
+      await applySongEffect('off');
+    }
+    useUiStore().showToast('已恢复纯音原声');
+  }
+
   function getInterpolatedTimeMs(): number {
     if (!isPlaying.value || isBuffering.value) return currentTimeMs.value;
     if (lastSampleAt.value <= 0) return currentTimeMs.value;
@@ -1485,6 +1780,12 @@ export const usePlayerStore = defineStore('player', () => {
     durationMs,
     playbackSpeed,
     sourceTag,
+    availableQualities,
+    activeStreamQuality,
+    activeSongEffectId,
+    activeSongEffectLabel,
+    songEffectSwitching,
+    songEffectFallbackForCurrent,
     palette,
     lyrics,
     lyricsLoading,
@@ -1519,6 +1820,8 @@ export const usePlayerStore = defineStore('player', () => {
     setSleepTimer,
     clearSleepTimer,
     clearRecentPlays,
+    applySongEffect,
+    resetAllAudioEffects,
     getInterpolatedTimeMs,
   };
 });

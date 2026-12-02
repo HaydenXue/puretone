@@ -1,5 +1,24 @@
 # MELUNE 更新日志
 
+## v2.7.2-beta.4
+
+### 音质真实度与解灰修复 · 内置 EchoMusic 歌曲音效 · 4 标签统一音频工作台 · DSP 防干扰加固 · 常驻可控识曲悬浮球
+- **修复虚标 Hi-Res / 无损与误触发解灰插件**：
+  - [urlResolver.ts](src/services/playback/urlResolver.ts) 严格依据 `/privilege/lite` 目录去重校验单曲各档音质真实可用性（补充 EchoMusic `_errno=6` `mediastore` 二次探测与 `fileSize / duration` 真实码率验真），杜绝 `128k`/`320k` 误标无损/Hi-Res 及全长官源被误判为 60s 试听片段而误唤解灰插件
+  - 音质条按单曲真实支持情况自动置灰并禁用不可用档位，官方低档顺延始终优先于第三方解灰
+- **内置 EchoMusic 同款 7 大歌曲音效 & 退役 `melune-karaoke` 插件**：
+  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 彻底移除 KTV 翻唱匹配路由 `/audio/accompany/matching`，统一改用酷狗原厂 `magic_*` 云端分轨（优先匹配 `relate_goods` 专用音效哈希，伴奏/人声共享 `magic_acappella` 双音轨 MKV 实现 0ms 原地秒切）
+  - [EchoPlaybackService.kt](android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt) 与 [player.ts](src/stores/player.ts) 将 `variantId` 与 MKV 音轨索引原生并入双轨加载与预加载队列，7 大歌曲音效跨切歌、上一首与息屏自动连播全程无缝保持，零原声闪切；旧 `melune-karaoke` 插件正式退役并在升级时自动清理
+- **4 标签统一音频工作台 & 设置页单入口收口**：
+  - [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 重构为「诚实音质条 + 一键恢复纯音 + 歌曲音效 / 空间音效 / 响度与过渡 / 均衡器」4 标签工作台；将歌曲过渡、输出响度增强、音量防炸保护与播放渐入收纳回「响度与过渡」，并将 10 段均衡器滑杆低调折叠至预设下方按需展开
+  - [SettingsTabPanel.vue](src/components/SettingsTabPanel.vue) 移除重复音频引擎卡片，仅保留单一清晰入口直达音频工作台
+- **DSP 防互相干扰源码级加固**：
+  - [PureToneDspAudioProcessor.kt](android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt) 与 [audioEq.ts](src/constants/audioEq.ts) 对齐 EchoMusic 8 组 EQ 曲线并引入 512 点对数频率扫描精确 EQ 净空衰减、前级干声 BS.1770-4 响度侧链防抽吸、以及夜听模式旁路额外输出增益保护（标准防炸叠加增益上限 `+2.5dB`）；同步修复 `EchoPlayerPlugin.setEqBands` 参数键兼容问题
+  - [ConvolverDsp.kt](android/app/src/main/java/com/xhd2005/puretone/player/ConvolverDsp.kt) 新增 EchoMusic 脉冲静音裁剪（消除梳状滤波与首帧延迟）、FFT 频域峰值共振限幅（`<= +6dB`）与 4 声道 True-Stereo `.irs` 支持
+- **酷狗概念版风格常驻可控识曲悬浮球（`melune-audio-match@2.0.0`）**：
+  - 新增原生 [AudioMatchOrbManager.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchOrbManager.kt)（待机零占麦吸附屏边，高辨识度渐变声波球体支持拖动贴边与长按隐藏；单击立即启停后台识曲，识别成功后浮窗内一键播放、收藏或继续识曲）
+  - [AudioMatchForegroundService.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchForegroundService.kt) 新增原生 500ms 采音心跳唤醒桥接，保障刷短视频等切后台场景声纹比对稳定送达
+
 ## v2.7.2-beta.3
 
 ### 体验精简与布局重做 · 独立私人 FM 页面 · 空间音效减负 · 榜单分类与 Toast 遮挡修复

@@ -51,6 +51,9 @@ export interface VerificationChallenge {
 
 type VerificationHandler = (challenge: VerificationChallenge) => Promise<boolean>;
 
+const SONG_EFFECT_CACHE_TTL_MS = 5 * 60 * 1000;
+const songEffectStreamCache = new Map<string, { url: string; cachedAt: number }>();
+
 export interface SpatialEffectItem {
   id: string;
   name: string;
@@ -2345,97 +2348,97 @@ export const kugouApi = {
     effectId: 'accompany' | 'vocal' | 'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj',
   ): Promise<{
     url: string;
-    kind: 'official_accompany' | 'magic_mkv' | 'magic_stream';
+    kind: 'magic_mkv' | 'magic_stream';
     audioTrackIndex: number;
     label: string;
   } | null> {
     const cleanHash = String(song?.hash || '').trim();
     if (!cleanHash) return null;
 
+    const EFFECT_SPEC: Record<
+      'accompany' | 'vocal' | 'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj',
+      {
+        apiEffect: 'acappella' | 'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj';
+        kind: 'magic_mkv' | 'magic_stream';
+        audioTrackIndex: number;
+        label: string;
+      }
+    > = {
+      accompany: { apiEffect: 'acappella', kind: 'magic_mkv', audioTrackIndex: 0, label: '伴奏' },
+      vocal: { apiEffect: 'acappella', kind: 'magic_mkv', audioTrackIndex: 1, label: '人声' },
+      piano: { apiEffect: 'piano', kind: 'magic_stream', audioTrackIndex: -1, label: '钢琴' },
+      subwoofer: { apiEffect: 'subwoofer', kind: 'magic_stream', audioTrackIndex: -1, label: '骨笛' },
+      ancient: { apiEffect: 'ancient', kind: 'magic_stream', audioTrackIndex: -1, label: '尤克里里' },
+      surnay: { apiEffect: 'surnay', kind: 'magic_stream', audioTrackIndex: -1, label: '唢呐' },
+      dj: { apiEffect: 'dj', kind: 'magic_stream', audioTrackIndex: -1, label: 'DJ' },
+    };
+
+    const spec = EFFECT_SPEC[effectId];
+    if (!spec) return null;
+
+    const cacheKey = `${cleanHash.toLowerCase()}:${spec.apiEffect}`;
+    const cached = songEffectStreamCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < SONG_EFFECT_CACHE_TTL_MS) {
+      return {
+        url: cached.url,
+        kind: spec.kind,
+        audioTrackIndex: spec.audioTrackIndex,
+        label: spec.label,
+      };
+    }
+
     const urlOpts = {
       albumId: song.albumId && song.albumId !== '0' ? song.albumId : undefined,
       albumAudioId: song.mixSongId || undefined,
     };
 
-    if (effectId === 'accompany') {
-      const matched = await this.matchAccompanyTrack(song);
-      if (matched?.hash && matched.hash.toLowerCase() !== cleanHash.toLowerCase()) {
-        for (const q of ['320', '128'] as const) {
-          try {
-            const urlRes = await this.getMagicSongUrl(matched.hash, q);
-            const returnedHash = String(urlRes?.body?.hash || '').trim().toLowerCase();
-            const status = Number(urlRes?.body?.status ?? 1);
-            const url = extractUrlsFromPayload(urlRes?.body)[0];
-            if (url && status === 1 && returnedHash !== cleanHash.toLowerCase()) {
-              return {
-                url,
-                kind: 'official_accompany',
-                audioTrackIndex: -1,
-                label: '伴奏',
-              };
-            }
-          } catch {
-            // try next quality
-          }
+    // EchoMusic strategy: avoid KTV scoring remake matching; use pure cloud magic_* stem tracks.
+    // Check relate_goods for a dedicated effect hash first, then fall back to main hash on magic_*.
+    const candidateHashes: string[] = [];
+    try {
+      const privRes = await this.getSongPrivilegeLite(cleanHash, song.albumId);
+      const firstData = Array.isArray(privRes?.body?.data) ? privRes.body.data[0] : privRes?.body?.data;
+      const goods = Array.isArray(firstData?.relate_goods) ? firstData.relate_goods : [];
+      const targetKey = `magic_${spec.apiEffect}`;
+      for (const g of goods) {
+        const q = String(g?.quality || '').trim().toLowerCase();
+        const h = String(g?.hash || '').trim();
+        const size = Number(g?.info?.filesize ?? g?.filesize ?? 1);
+        if (h.length >= 16 && size !== 0 && (q === targetKey || q === spec.apiEffect)) {
+          candidateHashes.push(h);
+          break;
         }
       }
-      // Secondary cloud fallback: KuGou magic_acappella dual-track MKV (track 0 = 伴奏, track 1 = 人声)
+    } catch {
+      // privilege lookup is best-effort; still query main hash directly
+    }
+    if (!candidateHashes.some((h) => h.toLowerCase() === cleanHash.toLowerCase())) {
+      candidateHashes.push(cleanHash);
+    }
+
+    for (const targetHash of candidateHashes) {
       try {
-        const mkvRes = await this.getMagicSongUrl(cleanHash, 'acappella', urlOpts);
-        const status = Number(mkvRes?.body?.status ?? 1);
-        const url = extractUrlsFromPayload(mkvRes?.body)[0];
+        const res = await this.getMagicSongUrl(targetHash, spec.apiEffect, urlOpts);
+        const status = Number(res?.body?.status ?? 1);
+        const url = extractUrlsFromPayload(res?.body)[0];
         if (url && status === 1) {
+          songEffectStreamCache.set(cacheKey, { url, cachedAt: Date.now() });
+          if (songEffectStreamCache.size > 80) {
+            const oldestKey = songEffectStreamCache.keys().next().value;
+            if (oldestKey) songEffectStreamCache.delete(oldestKey);
+          }
           return {
             url,
-            kind: 'magic_mkv',
-            audioTrackIndex: 0,
-            label: '伴奏',
+            kind: spec.kind,
+            audioTrackIndex: spec.audioTrackIndex,
+            label: spec.label,
           };
         }
       } catch {
-        return null;
-      }
-      return null;
-    }
-
-    if (effectId === 'vocal') {
-      try {
-        const mkvRes = await this.getMagicSongUrl(cleanHash, 'acappella', urlOpts);
-        const status = Number(mkvRes?.body?.status ?? 1);
-        const url = extractUrlsFromPayload(mkvRes?.body)[0];
-        if (!url || status !== 1) return null;
-        return {
-          url,
-          kind: 'magic_mkv',
-          audioTrackIndex: 1,
-          label: '人声',
-        };
-      } catch {
-        return null;
+        // try next candidate hash
       }
     }
-
-    const MAGIC_LABELS: Record<'piano' | 'subwoofer' | 'ancient' | 'surnay' | 'dj', string> = {
-      piano: '钢琴',
-      subwoofer: '骨笛',
-      ancient: '尤克里里',
-      surnay: '唢呐',
-      dj: 'DJ',
-    };
-    try {
-      const fxRes = await this.getMagicSongUrl(cleanHash, effectId, urlOpts);
-      const status = Number(fxRes?.body?.status ?? 1);
-      const url = extractUrlsFromPayload(fxRes?.body)[0];
-      if (!url || status !== 1) return null;
-      return {
-        url,
-        kind: 'magic_stream',
-        audioTrackIndex: -1,
-        label: MAGIC_LABELS[effectId] || effectId,
-      };
-    } catch {
-      return null;
-    }
+    return null;
   },
 
   async matchAudioPcm(pcmBytes: Uint8Array): Promise<AudioMatchResult[]> {

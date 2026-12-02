@@ -81,6 +81,8 @@ export interface UpcomingNativeTrack {
   headers?: Record<string, string>;
   metadata: PlayerTrackMetadata;
   cacheKey?: string;
+  variantId?: string;
+  audioTrackIndex?: number;
 }
 
 export { EQ_BAND_FREQUENCIES, EQ_BAND_LABELS, EQ_PRESET_BANDS, type EqPresetId };
@@ -158,6 +160,8 @@ export interface EchoPlayerPluginInterface {
     queueIndex?: number;
     startPositionMs?: number;
     isRecovery?: boolean;
+    variantId?: string;
+    audioTrackIndex?: number;
   }): Promise<void>;
   crossfadeToTrack(options: {
     url: string;
@@ -168,6 +172,8 @@ export interface EchoPlayerPluginInterface {
     cacheKey?: string;
     queueIndex?: number;
     fadeDurationMs?: number;
+    variantId?: string;
+    audioTrackIndex?: number;
   }): Promise<void>;
   syncUpcomingTracks(options: { tracks: UpcomingNativeTrack[] }): Promise<void>;
   prepareNext(options: {

@@ -309,7 +309,8 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
     expect(pluginDetail).toContain('data-plugin-sheet-mode');
 
     const settingsTab = readRel('src/components/SettingsTabPanel.vue');
-    expect(settingsTab).toContain('<AudioEngineSettingsPanel');
+    expect(audioSheet).toContain('<AudioEngineSettingsPanel');
+    expect(settingsTab).toContain('data-settings-audio-entry');
     expect(settingsTab).toContain('data-lyric-render-mode-setting');
     expect(settingsTab).toContain('<SegmentedControl');
 

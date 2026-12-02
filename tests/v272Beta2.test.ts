@@ -113,13 +113,13 @@ describe('MELUNE v2.7.2-beta.2 Unified Wave A + Wave B Release', () => {
     expect(fmTrack.duration).toBe(270);
   });
 
-  it('loads and executes melune-audio-match@1.0.0 and verifies all 10 official plugins + version alignment', async () => {
+  it('loads and executes melune-audio-match@2.0.0 and verifies all 9 official plugins + version alignment', async () => {
     const registryPath = path.resolve(process.cwd(), '../melune-plugins/melune-registry.json');
     if (fs.existsSync(registryPath)) {
       const registry = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-      expect(registry.plugins).toHaveLength(10);
-      expect(registry.plugins.some((p) => p.id === 'melune-audio-match' && p.version === '1.0.0')).toBe(true);
-      expect(registry.plugins.some((p) => p.id === 'melune-karaoke' && p.version === '3.2.0')).toBe(true);
+      expect(registry.plugins).toHaveLength(9);
+      expect(registry.plugins.some((p) => p.id === 'melune-audio-match' && p.version === '2.0.0')).toBe(true);
+      expect(registry.plugins.some((p) => p.id === 'melune-karaoke')).toBe(false);
       expect(registry.plugins.some((p) => p.id === 'melune-local-music' && p.version === '2.4.0')).toBe(true);
     }
 
@@ -128,13 +128,13 @@ describe('MELUNE v2.7.2-beta.2 Unified Wave A + Wave B Release', () => {
       const manifestRaw = JSON.parse(fs.readFileSync(path.join(matchDir, 'melune-plugin.json'), 'utf8'));
       const code = fs.readFileSync(path.join(matchDir, 'index.js'), 'utf8');
       const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-      expect(manifest.version).toBe('1.0.0');
+      expect(manifest.version).toBe('2.0.0');
 
       vi.stubGlobal('localStorage', createMemoryStorage());
       setActivePinia(createPinia());
       await pluginRuntime.unloadAll();
       pluginRuntime.setHostBridge({
-        getAppVersion: () => '2.7.2-beta.2',
+        getAppVersion: () => '2.7.2-beta.4',
         getActiveAccount: () => null,
         listAccounts: () => [],
         getAuthForUser: () => null,
@@ -154,17 +154,17 @@ describe('MELUNE v2.7.2-beta.2 Unified Wave A + Wave B Release', () => {
       expect(ok).toBe(true);
       const panel = await pluginRuntime.renderPluginPanel('melune-audio-match');
       expect(panel?.displayMode).toBe('sheet');
-      expect(panel?.sections.some((s) => s.title === '后台识曲设置')).toBe(true);
+      expect(panel?.sections.some((s) => s.title === '悬浮球与后台识曲')).toBe(true);
       await pluginRuntime.unloadAll();
       vi.unstubAllGlobals();
     }
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.2-beta.3');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.3');
+    expect(pkg.version).toBe('2.7.2-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.4');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 48');
-    expect(gradle).toContain('versionName "2.7.2-beta.3"');
+    expect(gradle).toContain('versionCode 49');
+    expect(gradle).toContain('versionName "2.7.2-beta.4"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.2');
     expect(notes).toContain('melune-audio-match@1.0.0');

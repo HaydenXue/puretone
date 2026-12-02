@@ -53,12 +53,15 @@ describe('MELUNE v2.7.2-beta.3 UX Refinement, Audio Split & /fm Page', () => {
     expect(enUS['settings.levelingPreset.balanced']).toBe('Standard');
 
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
-    expect(settingsPanel).toContain('<AudioEngineSettingsPanel compact />');
+    expect(settingsPanel).toContain('data-settings-audio-entry');
+    expect(settingsPanel).not.toContain('<AudioEngineSettingsPanel');
 
     const fxSheet = read('src/components/AudioEffectSheet.vue');
-    expect(fxSheet).not.toContain('<AudioEngineSettingsPanel');
+    expect(fxSheet).toContain('<AudioEngineSettingsPanel');
     expect(fxSheet).not.toContain('data-audio-tab-basic');
     expect(fxSheet).toContain('data-audio-quality-strip');
+    expect(fxSheet).toContain('data-audio-tab-song-effect');
+    expect(fxSheet).toContain('data-audio-tab-engine');
     expect(fxSheet).toContain('data-audio-tab-eq');
     expect(fxSheet).toContain('data-audio-tab-spatial');
     expect(fxSheet).toContain('data-headphone-brands-toggle');
@@ -96,11 +99,11 @@ describe('MELUNE v2.7.2-beta.3 UX Refinement, Audio Split & /fm Page', () => {
 
   it('aligns v2.7.2-beta.3 (versionCode 48) across package.json, build.gradle, updateService & CHANGELOG.md', () => {
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.2-beta.3');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.3');
+    expect(pkg.version).toBe('2.7.2-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.4');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 48');
-    expect(gradle).toContain('versionName "2.7.2-beta.3"');
+    expect(gradle).toContain('versionCode 49');
+    expect(gradle).toContain('versionName "2.7.2-beta.4"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.3');
     expect(notes).toContain('PersonalFmView.vue');

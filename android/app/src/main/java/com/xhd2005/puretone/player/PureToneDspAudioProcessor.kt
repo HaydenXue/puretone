@@ -359,14 +359,14 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         }
         computePresetCoeffs("flat", sampleRate.toDouble(), bankCoeffs[1])
         crossfadeRemainingFrames = 0
-        targetMakeupLinear = dbToLinear(presetMakeupGainDb(preset))
+        targetMakeupLinear = computeTargetEqHeadroomLinear(preset, bankCoeffs[0], sampleRate.toDouble())
         currentMakeupLinear = targetMakeupLinear
         startMakeupLinear = targetMakeupLinear
         targetLevelerWet = if (leveling) 1.0 else 0.0
         currentLevelerWet = targetLevelerWet
         targetLiveWidthWet = if (sanitizePreset(preset) == "live") 1.0 else 0.0
         currentLiveWidthWet = targetLiveWidthWet
-        targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
+        targetOutputGainLinear = dbToLinear(computeEffectiveOutputGainDb(desiredOutputGainDb, leveling, currentTargetLufs))
         currentOutputGainLinear = targetOutputGainLinear
         convolver.configureSampleRate(sampleRate.toDouble())
         resetLoudnessState(resetTrackAccumulators = true)
@@ -434,7 +434,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         val nextLeveling = desiredLeveling
         targetLevelerWet = if (nextLeveling) 1.0 else 0.0
         targetLiveWidthWet = if (nextPreset == "live") 1.0 else 0.0
-        targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
+        targetOutputGainLinear = dbToLinear(computeEffectiveOutputGainDb(desiredOutputGainDb, nextLeveling, currentTargetLufs))
 
         if (tVer != appliedTrackResetVersion) {
             appliedTrackResetVersion = tVer
@@ -454,7 +454,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
                 for (ch in channelBanks[incomingBank]) ch.reset()
             }
             startMakeupLinear = currentMakeupLinear
-            targetMakeupLinear = dbToLinear(presetMakeupGainDb(nextPreset))
+            targetMakeupLinear = computeTargetEqHeadroomLinear(nextPreset, bankCoeffs[incomingBank], sampleRateHz)
             currentPreset = nextPreset
             crossfadeRemainingFrames = crossfadeTotalFrames
         }
@@ -632,7 +632,23 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentOutputGainLinear = (currentOutputGainLinear - outGainStep).coerceAtLeast(targetOutputGainLinear)
         }
 
-        // Stage 1: 10-band 64-bit Double biquad EQ (with dual-bank crossfade when switching)
+        // Capture dry pre-EQ / pre-convolver loudness side-chain so EQ & spatial reverb NEVER cause AGC volume pumping
+        var dryKMeanSqSum = 0.0
+        val measureLoudness = currentLevelerWet > 1e-6
+        if (measureLoudness) {
+            val hasKBanks = kWeightBanks.size >= channels
+            for (c in 0 until channels) {
+                val drySample = samples[c]
+                val kSample = if (hasKBanks) {
+                    kWeightBanks[c].processSample(drySample, kWeightCoeffs)
+                } else {
+                    drySample
+                }
+                dryKMeanSqSum += kSample * kSample
+            }
+        }
+
+        // Stage 1: 10-band 64-bit Double biquad EQ (with pre-EQ headroom + dual-bank crossfade when switching)
         if (hasBanks) {
             val activeCoeffs = bankCoeffs[activeIdx]
             val incomingCoeffs = bankCoeffs[incomingIdx]
@@ -673,21 +689,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             samples[1] = convolverFramePair[1]
         }
 
-        // Stage 2: ITU-R BS.1770-4 K-weighted side-chain measurement + bidirectional AGC
+        // Stage 2: ITU-R BS.1770-4 dry-side-chain bidirectional AGC (immune to EQ/Spatial pumping)
         var dynamicGain = 1.0
-        if (currentLevelerWet > 1e-6) {
-            val hasKBanks = kWeightBanks.size >= channels
-            var kMeanSqSum = 0.0
-            for (c in 0 until channels) {
-                val postEqSample = samples[c]
-                val kSample = if (hasKBanks) {
-                    kWeightBanks[c].processSample(postEqSample, kWeightCoeffs)
-                } else {
-                    postEqSample
-                }
-                // Front L/R channel weight = 1.0 in ITU-R BS.1770-4
-                kMeanSqSum += kSample * kSample
-            }
+        if (measureLoudness) {
+            val kMeanSqSum = dryKMeanSqSum
 
             val instantaneousLufs = meanSqToLufs(kMeanSqSum)
             if (instantaneousLufs > NOISE_ACTIVITY_GATE_LUFS) {
@@ -798,6 +803,90 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         fun sanitizeOutputGainDb(raw: Double): Double {
             if (!raw.isFinite()) return 0.0
             return raw.coerceIn(MIN_OUTPUT_GAIN_DB, MAX_OUTPUT_GAIN_DB)
+        }
+
+        /**
+         * Decouples Volume Protection (Loudness Leveler) from Output Loudness Boost so they never fight:
+         * - Night Soft protection (`targetLufs <= -15.0`) bypasses extra output gain (`0 dB`).
+         * - Standard protection caps stacked extra output boost at `+2.5 dB` to preserve headroom.
+         */
+        fun computeEffectiveOutputGainDb(
+            rawOutputGainDb: Double,
+            levelingEnabled: Boolean,
+            targetLufs: Double,
+        ): Double {
+            val clean = sanitizeOutputGainDb(rawOutputGainDb)
+            if (!levelingEnabled) return clean
+            if (sanitizeTargetLufs(targetLufs) <= -15.0) return 0.0
+            return clean.coerceAtMost(2.5)
+        }
+
+        /**
+         * Exact EchoMusic 512-point log-spaced cascaded biquad frequency response sweep.
+         * Computes `1 / max(|H(f)|)` across DC, 512 log points (10 Hz..Nyquist), all 10 band centers,
+         * and Nyquist so multi-band EQ boosts NEVER clip or saturate downstream stages.
+         */
+        internal fun computeEqHeadroomLinear(
+            coeffs: Array<BiquadCoeffs>,
+            sampleRateHz: Double,
+        ): Double {
+            val nyquist = (sampleRateHz.coerceAtLeast(8000.0)) * 0.5
+            val logMin = 10.0.coerceAtMost(nyquist)
+            val logSpan = ln((nyquist / logMin).coerceAtLeast(1.0))
+            var peak = 1.0
+
+            fun observeFreq(freqHz: Double) {
+                val omega = PI * (freqHz / nyquist).coerceIn(0.0, 1.0)
+                val cosW = cos(omega)
+                val sinW = -sin(omega) // e^{-j*omega}
+                val cos2W = cosW * cosW - sinW * sinW
+                val sin2W = 2.0 * cosW * sinW
+
+                var magSq = 1.0
+                for (c in coeffs) {
+                    if (abs(c.b0 - 1.0) < 1e-9 && abs(c.b1) < 1e-9 && abs(c.b2) < 1e-9 && abs(c.a1) < 1e-9 && abs(c.a2) < 1e-9) {
+                        continue
+                    }
+                    val numRe = c.b0 + c.b1 * cosW + c.b2 * cos2W
+                    val numIm = c.b1 * sinW + c.b2 * sin2W
+                    val denRe = 1.0 + c.a1 * cosW + c.a2 * cos2W
+                    val denIm = c.a1 * sinW + c.a2 * sin2W
+                    val denSq = denRe * denRe + denIm * denIm
+                    if (denSq > 1e-18) {
+                        magSq *= (numRe * numRe + numIm * numIm) / denSq
+                    }
+                }
+                val gain = sqrt(magSq.coerceAtLeast(0.0))
+                if (gain.isFinite() && gain > peak) {
+                    peak = gain
+                }
+            }
+
+            observeFreq(0.0)
+            val logPoints = 512
+            for (i in 0 until logPoints) {
+                val frac = i.toDouble() / (logPoints - 1).toDouble()
+                observeFreq(logMin * exp(logSpan * frac))
+            }
+            for (fc in BAND_FREQS_HZ) {
+                if (fc < nyquist) observeFreq(fc)
+            }
+            observeFreq(nyquist)
+            return if (peak <= 1.0) 1.0 else (1.0 / peak).coerceIn(0.22, 1.0)
+        }
+
+        private fun computeTargetEqHeadroomLinear(
+            preset: String,
+            coeffs: Array<BiquadCoeffs>,
+            sampleRateHz: Double,
+        ): Double {
+            val clean = sanitizePreset(preset)
+            if (clean == "flat") return 1.0
+            // Retain legacy compatibility presets' exact tuning curves
+            if (clean == "vocal" || clean == "bass" || clean == "night" || clean == "live") {
+                return dbToLinear(presetMakeupGainDb(clean))
+            }
+            return computeEqHeadroomLinear(coeffs, sampleRateHz)
         }
 
         private const val NOISE_ACTIVITY_GATE_LUFS = -44.0
@@ -912,13 +1001,13 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
          */
         fun presetGainsDb(preset: String): DoubleArray {
             return when (sanitizePreset(preset)) {
-                "pop" -> doubleArrayOf(-1.5, 0.5, 2.5, 3.0, 1.5, -1.0, -1.5, 1.5, 3.0, 2.5)
-                "rock" -> doubleArrayOf(5.0, 4.0, 1.5, -1.0, -2.5, -1.5, 2.0, 3.5, 4.5, 4.0)
-                "classical" -> doubleArrayOf(4.5, 3.5, 2.0, 0.5, -1.0, -0.5, 1.5, 3.0, 4.0, 4.5)
-                "jazz" -> doubleArrayOf(3.0, 2.0, 1.0, 2.0, -1.5, -1.0, 1.0, 2.5, 3.5, 2.0)
-                "electronic" -> doubleArrayOf(5.5, 4.5, 2.0, 0.0, -2.0, 1.0, 2.5, 4.0, 4.5, 5.0)
-                "metal" -> doubleArrayOf(4.0, 5.0, 2.0, -2.0, -3.5, -2.0, 3.0, 4.5, 5.0, 3.5)
-                "folk" -> doubleArrayOf(2.0, 1.5, 0.0, 2.5, 3.0, 1.5, 1.0, 2.0, 2.5, 1.5)
+                "pop" -> doubleArrayOf(3.0, 3.0, 2.3, 0.7, -1.4, -4.0, -4.0, -3.2, -1.2, 3.0)
+                "rock" -> doubleArrayOf(5.0, 5.0, 4.3, 3.4, 0.8, -1.0, -1.0, -0.6, 1.2, 5.0)
+                "classical" -> doubleArrayOf(4.0, 4.0, 3.3, 2.4, 1.3, 0.0, 0.0, 0.4, 1.4, 4.0)
+                "jazz" -> doubleArrayOf(3.0, 3.0, 2.3, 1.4, 1.7, -1.0, -1.0, -0.6, 0.4, 3.0)
+                "electronic" -> doubleArrayOf(6.0, 6.0, 5.3, 1.8, -1.4, -4.0, -1.5, 0.8, 2.8, 6.0)
+                "metal" -> doubleArrayOf(4.0, 4.1, 5.4, 4.7, 1.1, -2.0, -0.7, 0.8, 3.2, 4.0)
+                "folk" -> doubleArrayOf(2.0, 2.0, 1.3, 0.4, 0.7, 2.0, 2.0, 1.6, 0.6, 2.0)
                 // Legacy 5-band compatibility mappings
                 "vocal" -> doubleArrayOf(-3.0, -2.5, -1.5, -0.5, 1.5, 3.6, 4.0, 4.2, 2.0, 1.5)
                 "bass" -> doubleArrayOf(6.8, 6.0, 4.5, 2.5, 0.0, -1.5, -0.5, 0.4, 1.0, 1.2)

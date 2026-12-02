@@ -133,8 +133,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     checkManifest('melune-local-music', '2.4.0', 'page', 'library');
     checkManifest('melune-song-download', '1.1.0', 'page', 'library');
     checkManifest('melune-playlist-import', '2.0.1', 'page');
-    checkManifest('melune-karaoke', '3.2.0', 'sheet', 'none');
-    checkManifest('melune-audio-match', '1.0.0', 'sheet', 'none');
+    checkManifest('melune-audio-match', '2.0.0', 'sheet', 'none');
     checkManifest('melune-smart-unblock', '1.3.0', 'sheet');
     checkManifest('melune-folia', '3.1.0', 'sheet');
 
@@ -199,18 +198,18 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       {
         manifest: validatePluginManifest({
           protocol: MELUNE_EXT_PROTOCOL,
-          id: 'melune-karaoke',
-          name: '伴唱消音',
-          version: '1.0.0',
+          id: 'melune-audio-match',
+          name: '听歌识曲',
+          version: '2.0.0',
           author: 'MELUNE',
-          description: 'karaoke',
+          description: 'match',
           presentation: 'sheet',
           entrySurface: 'none',
           sha256: sha,
           permissions: ['ui.panel'],
         }),
         code: panelBundle,
-        sourceUrl: 'https://example.com/karaoke.js',
+        sourceUrl: 'https://example.com/match.js',
         enabled: true,
         installedAt: Date.now(),
         updatedAt: Date.now(),
@@ -228,13 +227,13 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(store.detailPluginId).toBe('');
 
     // Sheet plugin opens light panel drawer with detailMode='panel'
-    expect(store.openPlugin('melune-karaoke')).toBe(true);
-    expect(store.detailPluginId).toBe('melune-karaoke');
+    expect(store.openPlugin('melune-audio-match')).toBe(true);
+    expect(store.detailPluginId).toBe('melune-audio-match');
     expect(store.detailMode).toBe('panel');
     expect(store.detailCanReturnToPanel).toBe(false);
 
     // Opening manage drawer from panel records return path and isolates manage mode
-    store.openPluginManage('melune-karaoke', true);
+    store.openPluginManage('melune-audio-match', true);
     expect(store.detailMode).toBe('manage');
     expect(store.detailCanReturnToPanel).toBe(true);
 
@@ -248,8 +247,8 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(rehydrated.libraryPanelPlugins.map((p) => p.manifest.id)).not.toContain('melune-local-music');
 
     // Pinning another sheet plugin to library shows it in libraryPanelPlugins
-    expect(await rehydrated.toggleLibraryPinPlugin('melune-karaoke')).toBe(true);
-    expect(rehydrated.libraryPanelPlugins.map((p) => p.manifest.id)).toContain('melune-karaoke');
+    expect(await rehydrated.toggleLibraryPinPlugin('melune-audio-match')).toBe(true);
+    expect(rehydrated.libraryPanelPlugins.map((p) => p.manifest.id)).toContain('melune-audio-match');
 
     await echoSystem.kvDelete('plugins.installed.v1');
     await echoSystem.kvDelete('plugins.meta.v1');
@@ -385,14 +384,14 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     setActivePinia(createPinia());
     const store = usePluginsStore();
     await store.hydrate('2.7.1-beta.2');
-    expect(store.isPlayerShortcutVisible('melune-karaoke')).toBe(true);
-    await store.setPlayerShortcutVisible('melune-karaoke', false);
-    expect(store.isPlayerShortcutVisible('melune-karaoke')).toBe(false);
+    expect(store.isPlayerShortcutVisible('melune-folia')).toBe(true);
+    await store.setPlayerShortcutVisible('melune-folia', false);
+    expect(store.isPlayerShortcutVisible('melune-folia')).toBe(false);
 
     setActivePinia(createPinia());
     const store2 = usePluginsStore();
     await store2.hydrate('2.7.1-beta.2');
-    expect(store2.isPlayerShortcutVisible('melune-karaoke')).toBe(false);
+    expect(store2.isPlayerShortcutVisible('melune-folia')).toBe(false);
 
     const unblockDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-smart-unblock');
     if (fs.existsSync(unblockDir)) {

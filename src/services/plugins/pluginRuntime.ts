@@ -62,6 +62,7 @@ export interface PluginHostBridge {
   isPlaying?: () => boolean;
   pausePlayback?: () => Promise<void>;
   playTracks?: (tracks: Song[], startIndex?: number) => Promise<void>;
+  favoriteTrack?: (song: Song) => Promise<boolean>;
   listUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
   createUserPlaylist?: (name: string, isPrivate?: boolean) => Promise<PluginPlaylistSummary | null>;
   addTracksToUserPlaylist?: (listId: string, tracks: Song[]) => Promise<number>;
@@ -651,6 +652,11 @@ class MelunePluginRuntime {
             await this.host.playTracks(tracks, safeIdx);
           }
         },
+        favoriteTrack: async (song: Song) => {
+          this.assertPermission(id, granted, 'player.control');
+          if (!song?.hash || !this.host.favoriteTrack) return false;
+          return this.host.favoriteTrack(song);
+        },
         onTrackChange: (handler: (track: PluginTrackSummary | null) => void) => {
           this.assertPermission(id, granted, 'player.control');
           if (typeof handler === 'function') {
@@ -781,6 +787,38 @@ class MelunePluginRuntime {
         openOverlaySettings: async () => {
           this.assertPermission(id, granted, 'kugou.api');
           return echoSystem.openLockScreenPermissionSettings();
+        },
+        setOrbVisible: async (visible: boolean) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.setAudioMatchOrbVisible(visible);
+        },
+        updateOrbState: async (payload: {
+          phase: 'idle' | 'listening' | 'probing' | 'matched' | 'empty' | 'error';
+          title?: string;
+          artist?: string;
+          hash?: string;
+          durationMs?: number;
+          message?: string;
+        }) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.updateAudioMatchOrbState(payload);
+        },
+        onOrbAction: async (
+          handler: (ev: {
+            action: 'start' | 'stop' | 'play' | 'favorite' | 'open_app' | 'dismiss';
+            hash?: string;
+          }) => void,
+        ) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          const unsub = await echoSystem.onAudioMatchOrbAction(handler);
+          entry.downloadProgressUnsubs.push(unsub);
+          return unsub;
+        },
+        onCaptureTick: async (handler: (ev: { durationMs: number; level: number; active: boolean }) => void) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          const unsub = await echoSystem.onAudioMatchCaptureTick(handler);
+          entry.downloadProgressUnsubs.push(unsub);
+          return unsub;
         },
       },
       log: (level: PluginLogLevel, message: string) => {

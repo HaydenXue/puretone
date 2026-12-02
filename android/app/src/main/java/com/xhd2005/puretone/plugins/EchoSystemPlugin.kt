@@ -59,6 +59,7 @@ import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.audio.AudioMatchForegroundService
+import com.xhd2005.puretone.audio.AudioMatchOrbManager
 import com.xhd2005.puretone.audio.AudioMatchRecorder
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
@@ -270,6 +271,7 @@ class EchoSystemPlugin : Plugin() {
         }
         orientationCurtainView = null
         audioMatchRecorder.stop()
+        AudioMatchOrbManager.setVisible(context.applicationContext, false)
         updateExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         if (::dbHelper.isInitialized) {
@@ -924,6 +926,40 @@ class EchoSystemPlugin : Plugin() {
             AudioMatchForegroundService.notifyMatchResult(context.applicationContext, title, artist)
         }
         call.resolve(JSObject().put("ok", title.isNotEmpty()))
+    }
+
+    @PluginMethod
+    fun setAudioMatchOrbVisible(call: PluginCall) {
+        val visible = call.getBoolean("visible", false) ?: false
+        val appCtx = context.applicationContext
+        val hasPerm = AudioMatchOrbManager.hasOverlayPermission(appCtx)
+        val ok = AudioMatchOrbManager.setVisible(appCtx, visible)
+        call.resolve(
+            JSObject()
+                .put("ok", ok)
+                .put("visible", AudioMatchOrbManager.isPersistentVisible())
+                .put("hasPermission", hasPerm),
+        )
+    }
+
+    @PluginMethod
+    fun updateAudioMatchOrbState(call: PluginCall) {
+        val phase = call.getString("phase")?.trim().orEmpty().ifEmpty { "idle" }
+        val title = call.getString("title")?.trim().orEmpty()
+        val artist = call.getString("artist")?.trim().orEmpty()
+        val hash = call.getString("hash")?.trim().orEmpty()
+        val durationMs = (call.getInt("durationMs")?.toLong() ?: call.getDouble("durationMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+        val message = call.getString("message")?.trim().orEmpty()
+        AudioMatchOrbManager.updateState(
+            context = context.applicationContext,
+            phaseRaw = phase,
+            title = title,
+            artist = artist,
+            hash = hash,
+            durationMs = durationMs,
+            message = message,
+        )
+        call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
@@ -2761,6 +2797,27 @@ class EchoSystemPlugin : Plugin() {
                 plugin.notifyListeners("openNowPlayingIntent", JSObject())
             } else {
                 pendingOpenNowPlaying = true
+            }
+        }
+
+        fun dispatchAudioMatchOrbAction(action: String, hash: String = "") {
+            val plugin = instance ?: return
+            plugin.uiHandler.post {
+                val payload = JSObject()
+                    .put("action", action)
+                    .put("hash", hash)
+                plugin.notifyListeners("audioMatchOrbAction", payload)
+            }
+        }
+
+        fun dispatchAudioMatchCaptureTick(durationMs: Long, level: Double, active: Boolean) {
+            val plugin = instance ?: return
+            plugin.uiHandler.post {
+                val payload = JSObject()
+                    .put("durationMs", durationMs)
+                    .put("level", level)
+                    .put("active", active)
+                plugin.notifyListeners("audioMatchCaptureTick", payload)
             }
         }
 

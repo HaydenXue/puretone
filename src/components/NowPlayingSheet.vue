@@ -2014,16 +2014,23 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
                   {{ player.sourceTag }}
                 </button>
                 <span
-                  v-if="plugins.hasKaraokeCapability && (plugins.karaokeState?.enabled || plugins.karaokeState?.switching)"
+                  v-if="
+                    player.activeSongEffectId !== 'off' ||
+                    player.songEffectSwitching ||
+                    (plugins.hasKaraokeCapability && (plugins.karaokeState?.enabled || plugins.karaokeState?.switching))
+                  "
                   class="px-2 py-0.5 rounded-[6px] bg-white/22 text-white text-[10px] font-semibold tracking-wide inline-flex items-center gap-0.5 shrink-0 pointer-events-none select-none"
                   data-karaoke-status-pill
                 >
                   <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5 shrink-0" />
                   <span>
                     {{
-                      plugins.karaokeState?.switching
+                      player.songEffectSwitching || plugins.karaokeState?.switching
                         ? t('karaoke.switching')
-                        : plugins.karaokeState?.effectLabel || plugins.karaokeState?.modeLabel || t('karaoke.modeInstrumental')
+                        : player.activeSongEffectLabel ||
+                          plugins.karaokeState?.effectLabel ||
+                          plugins.karaokeState?.modeLabel ||
+                          t('karaoke.modeInstrumental')
                     }}
                   </span>
                 </span>
