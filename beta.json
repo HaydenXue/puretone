@@ -1,14 +1,14 @@
 {
-  "version": "2.7.2-beta.3",
-  "tag": "v2.7.2-beta.3",
+  "version": "2.7.2-beta.4",
+  "tag": "v2.7.2-beta.4",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.2-beta.3 (Beta)",
+  "title": "弥音 · MELUNE v2.7.2-beta.4 (Beta)",
   "publishedAt": "2026-12-02",
-  "releaseNotes": "### 体验精简与布局重做 · 独立私人 FM 页面 · 空间音效减负 · 榜单分类与 Toast 遮挡修复\n- **修复排行榜分类标签乱码与全局 Toast 遮挡播放条**：\n  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 与 [RankingsView.vue](src/views/RankingsView.vue) 改用酷狗官方 `classify` 字段映射中文榜单分组（热门榜 / 地区榜 / 特色榜 / 全球榜 / 曲风榜），彻底消除 `tx6_bj_kmr` 机房名乱码\n  - [App.vue](src/App.vue) 全局 Toast 胶囊上移至顶部安全区悬浮展示，彻底不再遮挡底部 MiniPlayer 播放条与操作栏\n- **理顺「音效与音质」与设置页职责边界 & 空间音效重做**：\n  - [SettingsTabPanel.vue](src/components/SettingsTabPanel.vue) 回归低频播放引擎设置（歌曲过渡 / 输出响度增强 / 音量防炸保护 / 播放渐入），并将防炸保护档位「均衡」更名为「标准」避免与「均衡器」混淆\n  - [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 精简为「顶部紧凑音质条 + 均衡器 / 空间音效」双栏；空间音效去除外层卡片嵌套、未开启时隐藏无效滑块，耳机专属改为顶部搜索 + 单行横滑品牌条（支持一键展开全部 54 品牌）与下方双列型号网格\n- **首页双卡紧凑对称 & 重做独立私人 FM 页面（`/fm`）**：\n  - [HomeView.vue](src/views/HomeView.vue) 恢复顶部双卡紧凑舒适比例（`142px`），去掉私人电台卡片右上角挤占文字的「切模式」按钮，与左卡「每日精选」交互完全对称（点卡片进详情、点右下角播放键直接播）\n  - 新增独立二级页 [PersonalFmView.vue](src/views/PersonalFmView.vue)（替代旧弹窗），清晰分为「个性漫游」与「风格电台」两栏，切换模式和推荐偏好仅更新预览与偏好保存，点击明确「开始播放」按钮或风格电台卡片时才切歌\n- **精简锁屏歌词方案**：\n  - 移除高权限、易受系统限制的自建伪锁屏 Activity 与设置页冗余开关，静默保留零干扰的 `MediaSession` 标准完整歌词元数据上报",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.2-beta.3",
-  "apkFileName": "MELUNE-v2.7.2-beta.3-release.apk",
-  "apkSizeBytes": 7518083,
-  "apkSha256": "e05bc0bba473bffd63503d32d1760581c80bc33922ff855131fd3962e3a6805c",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.2-beta.3/MELUNE-v2.7.2-beta.3-release.apk"
+  "releaseNotes": "### 音质真实度与解灰修复 · 内置 EchoMusic 歌曲音效 · 4 标签统一音频工作台 · DSP 防干扰加固 · 常驻可控识曲悬浮球\n- **修复虚标 Hi-Res / 无损与误触发解灰插件**：\n  - [urlResolver.ts](src/services/playback/urlResolver.ts) 严格依据 `/privilege/lite` 目录去重校验单曲各档音质真实可用性（补充 EchoMusic `_errno=6` `mediastore` 二次探测与 `fileSize / duration` 真实码率验真），杜绝 `128k`/`320k` 误标无损/Hi-Res 及全长官源被误判为 60s 试听片段而误唤解灰插件\n  - 音质条按单曲真实支持情况自动置灰并禁用不可用档位，官方低档顺延始终优先于第三方解灰\n- **内置 EchoMusic 同款 7 大歌曲音效 & 退役 `melune-karaoke` 插件**：\n  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 彻底移除 KTV 翻唱匹配路由 `/audio/accompany/matching`，统一改用酷狗原厂 `magic_*` 云端分轨（优先匹配 `relate_goods` 专用音效哈希，伴奏/人声共享 `magic_acappella` 双音轨 MKV 实现 0ms 原地秒切）\n  - [EchoPlaybackService.kt](android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt) 与 [player.ts](src/stores/player.ts) 将 `variantId` 与 MKV 音轨索引原生并入双轨加载与预加载队列，7 大歌曲音效跨切歌、上一首与息屏自动连播全程无缝保持，零原声闪切；旧 `melune-karaoke` 插件正式退役并在升级时自动清理\n- **4 标签统一音频工作台 & 设置页单入口收口**：\n  - [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 重构为「诚实音质条 + 一键恢复纯音 + 歌曲音效 / 空间音效 / 响度与过渡 / 均衡器」4 标签工作台；将歌曲过渡、输出响度增强、音量防炸保护与播放渐入收纳回「响度与过渡」，并将 10 段均衡器滑杆低调折叠至预设下方按需展开\n  - [SettingsTabPanel.vue](src/components/SettingsTabPanel.vue) 移除重复音频引擎卡片，仅保留单一清晰入口直达音频工作台\n- **DSP 防互相干扰源码级加固**：\n  - [PureToneDspAudioProcessor.kt](android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt) 与 [audioEq.ts](src/constants/audioEq.ts) 对齐 EchoMusic 8 组 EQ 曲线并引入 512 点对数频率扫描精确 EQ 净空衰减、前级干声 BS.1770-4 响度侧链防抽吸、以及夜听模式旁路额外输出增益保护（标准防炸叠加增益上限 `+2.5dB`）；同步修复 `EchoPlayerPlugin.setEqBands` 参数键兼容问题\n  - [ConvolverDsp.kt](android/app/src/main/java/com/xhd2005/puretone/player/ConvolverDsp.kt) 新增 EchoMusic 脉冲静音裁剪（消除梳状滤波与首帧延迟）、FFT 频域峰值共振限幅（`<= +6dB`）与 4 声道 True-Stereo `.irs` 支持\n- **酷狗概念版风格常驻可控识曲悬浮球（`melune-audio-match@2.0.0`）**：\n  - 新增原生 [AudioMatchOrbManager.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchOrbManager.kt)（待机零占麦吸附屏边，高辨识度渐变声波球体支持拖动贴边与长按隐藏；单击立即启停后台识曲，识别成功后浮窗内一键播放、收藏或继续识曲）\n  - [AudioMatchForegroundService.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchForegroundService.kt) 新增原生 500ms 采音心跳唤醒桥接，保障刷短视频等切后台场景声纹比对稳定送达",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.2-beta.4",
+  "apkFileName": "MELUNE-v2.7.2-beta.4-release.apk",
+  "apkSizeBytes": 7539731,
+  "apkSha256": "9a51665a208091bee50d643d234d1b6d7445d2a139bb5c0c852d89976b288dd0",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.2-beta.4/MELUNE-v2.7.2-beta.4-release.apk"
 }
