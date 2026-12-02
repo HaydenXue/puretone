@@ -50,16 +50,16 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     ).toBe(false);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 46');
-    expect(gradle).toContain('versionName "2.7.2-beta.1"');
+    expect(gradle).toContain('versionCode 47');
+    expect(gradle).toContain('versionName "2.7.2-beta.2"');
     expect(gradle).not.toContain('onnxruntime-android');
 
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
     expect(manifestXml).not.toContain('android:largeHeap="true"');
 
-    const removerKt = read('android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt');
-    expect(removerKt).toContain('class TimeDomainVocalRemover');
-    expect(removerKt).toContain('Lr4FilterPair');
+    expect(
+      fs.existsSync(path.resolve(process.cwd(), 'android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt')),
+    ).toBe(false);
 
     const serviceKt = read('android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt');
     expect(serviceKt).toContain('fun swapTrackVariantStream');
@@ -96,7 +96,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.version).toBe('3.2.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -106,7 +106,6 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     let swappedUrl = '';
     let restoredCount = 0;
     let selectedTrackIdx = -1;
-    let localDspEnabled = false;
     let cloudAvailable = true;
 
     const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (song, effectId) => {
@@ -126,7 +125,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     });
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.2-beta.1',
+      getAppVersion: () => '2.7.2-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -136,9 +135,6 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
         trackHash
           ? { id: trackHash, hash: trackHash, title: 'Song', artist: 'Artist', album: '', duration: 210, coverUrl: '' }
           : null,
-      setVocalRemovalConfig: async (cfg) => {
-        localDspEnabled = cfg.enabled;
-      },
       swapTrackVariantStream: async (opts) => {
         swappedUrl = opts.url;
         return { ok: true, count: (opts.audioTrackIndex ?? -1) >= 0 ? 2 : 1 };
@@ -164,10 +160,9 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
       grantedPermissions: [...manifest.permissions],
     });
 
-    // 1. Online accompany swap disables local DSP without reverting the cloud variant
+    // 1. Online accompany swap uses cloud variant cleanly
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'accompany' });
     expect(swappedUrl).toBe('https://cdn.example.com/accompany_v2.mp3');
-    expect(localDspEnabled).toBe(false);
     expect(pluginRuntime.getAudioEffectState()?.engine).toBe('cloud');
 
     // 2. Magic MKV effect (piano) resets cleanly back to 'off' on track change
@@ -190,11 +185,10 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     expect(restoredCount).toBeGreaterThanOrEqual(1);
     expect(selectedTrackIdx).toBe(-1);
 
-    // 3. Offline / unavailable cloud accompany falls back to zero-heat local DSP
+    // 3. Unavailable cloud accompany stays cleanly off (no local vocal removal fallback)
     cloudAvailable = false;
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'accompany' });
-    expect(pluginRuntime.getAudioEffectState()?.engine).toBe('local');
-    expect(localDspEnabled).toBe(true);
+    expect(pluginRuntime.getAudioEffectState()?.effectId).toBe('off');
 
     resolveSpy.mockRestore();
     await echoSystem.kvDelete('ext.data.melune-karaoke:karaoke.v3.state');
@@ -202,11 +196,11 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     vi.unstubAllGlobals();
   });
 
-  it('retires melune-sleep-timer from registry (9 plugins) and prunes legacy installations on hydrate()', async () => {
+  it('retires melune-sleep-timer from registry (10 plugins) and prunes legacy installations on hydrate()', async () => {
     const registryPath = path.resolve(process.cwd(), '../melune-plugins/melune-registry.json');
     if (fs.existsSync(registryPath)) {
       const reg = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-      expect(reg.plugins).toHaveLength(9);
+      expect(reg.plugins).toHaveLength(10);
       expect(reg.plugins.some((p) => p.id === 'melune-sleep-timer')).toBe(false);
     }
 

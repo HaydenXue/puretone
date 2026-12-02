@@ -163,7 +163,7 @@ async function startSession() {
       clearPollTimer();
       return;
     }
-    const snap = await echoSystem.getAudioMatchSnapshot();
+    const snap = await echoSystem.getAudioMatchSnapshot(false);
     if (seq !== sessionSeq) return;
     elapsedMs.value = snap.durationMs;
     audioLevel.value = snap.level;
@@ -172,7 +172,9 @@ async function startSession() {
       if (snap.durationMs >= threshold && !firedThresholds.has(threshold) && !probingInFlight) {
         firedThresholds.add(threshold);
         const isFinal = threshold === PROBE_THRESHOLDS_MS[PROBE_THRESHOLDS_MS.length - 1];
-        void runFingerprintProbe(snap.pcmBase64, seq, isFinal);
+        const fullSnap = await echoSystem.getAudioMatchSnapshot(true);
+        if (seq !== sessionSeq) return;
+        void runFingerprintProbe(fullSnap.pcmBase64, seq, isFinal);
         return;
       }
     }

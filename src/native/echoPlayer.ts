@@ -195,6 +195,7 @@ export interface EchoPlayerPluginInterface {
     offsetMs?: number;
     showTranslation?: boolean;
   }): Promise<void>;
+  setImmersiveLockscreenEnabled(options: { enabled: boolean }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
   setEqBands(options: { bands: number[] }): Promise<void>;
   applySpatialEffect(options: {
@@ -202,6 +203,7 @@ export interface EchoPlayerPluginInterface {
     name: string;
     source: string;
     url?: string;
+    urls?: string[];
     wetMix?: number;
   }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }>;
   setSpatialEffectWetMix(options: { wetMix: number }): Promise<void>;
@@ -516,6 +518,11 @@ export const echoPlayer = {
       return EchoPlayerNative.setDesktopLyricsTimeline({ lines, offsetMs, showTranslation }).catch(() => {});
     }
   },
+  async setImmersiveLockscreenEnabled(enabled: boolean) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setImmersiveLockscreenEnabled({ enabled: Boolean(enabled) }).catch(() => {});
+    }
+  },
   async setEqPreset(preset: EqPresetId) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});
   },
@@ -532,8 +539,9 @@ export const echoPlayer = {
   async applySpatialEffect(options: {
     id: string;
     name: string;
-    source: 'artist' | 'headphone' | 'local';
+    source: 'artist' | 'headphone' | 'market' | 'local';
     url?: string;
+    urls?: string[];
     wetMix?: number;
   }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }> {
     const wetMix = Math.max(0, Math.min(1, Number(options.wetMix ?? 1)));

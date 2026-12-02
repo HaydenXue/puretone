@@ -56,26 +56,46 @@ internal class SpatialEffectRepository(context: Context) {
         }
     }
 
-    fun getOrDownloadBytes(id: String, name: String, source: String, url: String?): ByteArray? {
+    fun getOrDownloadBytes(
+        id: String,
+        name: String,
+        source: String,
+        url: String?,
+        fallbackUrls: List<String> = emptyList(),
+    ): ByteArray? {
         readCachedBytes(id)?.let { return it }
-        val cleanUrl = url?.trim().orEmpty()
-        if (!isAllowedUrl(cleanUrl)) return null
+        val candidates = LinkedHashSet<String>()
+        if (!url.isNullOrBlank()) candidates.add(normalizeUrl(url))
+        for (fb in fallbackUrls) {
+            if (fb.isNotBlank()) candidates.add(normalizeUrl(fb))
+        }
+        val validCandidates = candidates.filter { isAllowedUrl(it) }
+        if (validCandidates.isEmpty()) return null
 
-        val req = Request.Builder().url(cleanUrl).build()
-        val rawBytes = httpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code} 下载音效失败")
-            val body = res.body ?: throw IllegalStateException("音效文件响应为空")
-            val bytes = body.bytes()
-            if (bytes.size > MAX_EFFECT_BYTES) {
-                throw IllegalStateException("音效文件超过 8 MB 限制")
+        var lastError: Exception? = null
+        for (cleanUrl in validCandidates) {
+            try {
+                val req = Request.Builder().url(cleanUrl).build()
+                val rawBytes = httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code} 下载音效失败")
+                    val body = res.body ?: throw IllegalStateException("音效文件响应为空")
+                    val bytes = body.bytes()
+                    if (bytes.size > MAX_EFFECT_BYTES) {
+                        throw IllegalStateException("音效文件超过 8 MB 限制")
+                    }
+                    bytes
+                }
+                if (ConvolverDsp.parseWavImpulse(rawBytes) == null) {
+                    throw IllegalStateException("无效的 .irs / .wav 脉冲音效格式")
+                }
+                saveValidatedEffect(id = id, name = name, source = source, bytes = rawBytes)
+                return rawBytes
+            } catch (e: Exception) {
+                lastError = e
             }
-            bytes
         }
-        if (ConvolverDsp.parseWavImpulse(rawBytes) == null) {
-            throw IllegalStateException("无效的 .irs / .wav 脉冲音效格式")
-        }
-        saveValidatedEffect(id = id, name = name, source = source, bytes = rawBytes)
-        return rawBytes
+        if (lastError != null) throw lastError
+        return null
     }
 
     fun importFromUri(resolver: ContentResolver, uri: Uri, displayName: String?): CachedSpatialEffect {
@@ -190,6 +210,10 @@ internal class SpatialEffectRepository(context: Context) {
 
         fun sanitizeId(raw: String): String {
             return raw.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        }
+
+        fun normalizeUrl(raw: String): String {
+            return raw.trim().replace(Regex("([^:])//+"), "$1/")
         }
 
         private fun isAllowedUrl(url: String): Boolean {

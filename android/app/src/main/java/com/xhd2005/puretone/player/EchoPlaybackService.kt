@@ -74,6 +74,7 @@ import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.R
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
+import com.xhd2005.puretone.ui.LockscreenLyricsActivity
 import com.xhd2005.puretone.widget.PureToneWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,19 @@ data class DesktopLyricsSnapshot(
     val lyricCurrent: String,
     val lyricNext: String,
     val lyricTranslation: String = "",
+)
+
+data class LockscreenLyricsSnapshot(
+    val title: String,
+    val artist: String,
+    val isPlaying: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val artworkBitmap: Bitmap?,
+    val accentColor: Int,
+    val timeline: List<NativeLyricLine>,
+    val offsetMs: Long,
+    val showTranslation: Boolean,
 )
 
 interface DesktopLyricsStateListener {
@@ -477,6 +491,8 @@ class EchoPlaybackService : MediaSessionService() {
     private var desktopLyricTimeline: List<NativeLyricLine> = emptyList()
     private var desktopLyricOffsetMs: Long = 0L
     private var desktopLyricShowTranslation: Boolean = true
+    @Volatile
+    private var immersiveLockscreenEnabled: Boolean = false
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
@@ -499,11 +515,6 @@ class EchoPlaybackService : MediaSessionService() {
     private var spatialEffectId: String = ""
     private var spatialEffectBytes: ByteArray? = null
     private var spatialWetMix: Double = 0.85
-    private var vocalRemovalEnabled: Boolean = false
-    private var vocalRemovalStrength: Double = 1.0
-    private var vocalRemovalLowCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_LOW_CUT_HZ
-    private var vocalRemovalHighCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_HIGH_CUT_HZ
-    private var vocalRemovalBassBoostDb: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_BASS_BOOST_DB
 
     // Cloud Track Variant Hot-Swap & Multi-Track MKV Audio Selection State
     private var variantOriginalEntry: QueuedTrackEntry? = null
@@ -832,6 +843,12 @@ class EchoPlaybackService : MediaSessionService() {
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            this,
+            screenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         mainHandler.postDelayed(timeTicker, 250L)
         DesktopLyricsOverlayManager.attach(applicationContext)
@@ -849,13 +866,6 @@ class EchoPlaybackService : MediaSessionService() {
             setVolumeLeveling(volumeLevelingEnabled)
             setTargetLufs(volumeTargetLufs)
             setOutputGainDb(outputGainDb)
-            setVocalRemovalConfig(
-                enabled = vocalRemovalEnabled,
-                strength = vocalRemovalStrength,
-                lowCutHz = vocalRemovalLowCutHz,
-                highCutHz = vocalRemovalHighCutHz,
-                bassBoostDb = vocalRemovalBassBoostDb,
-            )
         }
         val deckMediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(ResilientAudioLoadErrorPolicy())
@@ -901,19 +911,23 @@ class EchoPlaybackService : MediaSessionService() {
                     ?: queuedTracks.getOrNull(idx)
                     ?: return
 
-                // Guard against truncated stream / truncated cache / sneaky 60s trial hitting EOF early
+                    // Guard against truncated stream / truncated cache / sneaky 60s trial hitting EOF early
                 val prevEntryForCheck = queuedTracks.firstOrNull()
+                val effectiveAutoTransitionPosMs = computeEffectiveEndPositionMs(
+                    lastPlayingPositionMs,
+                    player.currentPosition,
+                )
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     !isLocalAudioUri(prevEntryForCheck?.url) &&
                     shouldTriggerPrematureEndRecovery(
-                        lastPositionMs = lastPlayingPositionMs,
+                        lastPositionMs = effectiveAutoTransitionPosMs,
                         knownStreamDurationMs = lastKnownStreamDurationMs,
                         catalogDurationMs = originalCatalogDurationMs,
                         alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
                     )
                 ) {
                     val prevEntry = queuedTracks.firstOrNull()
-                    val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
+                    val resumePos = effectiveAutoTransitionPosMs.coerceAtLeast(0L)
                     val expectedSeq = currentTrackSeq
                     recoveredPrematureEofForSeq = expectedSeq
                     removeAudioCacheKey(applicationContext, prevEntry?.cacheKey)
@@ -929,7 +943,7 @@ class EchoPlaybackService : MediaSessionService() {
                         message = "音频流提前中断，正在原地续播",
                         trackSeq = expectedSeq,
                     )
-                    // Deep-sleep safety net: NEVER auto-skip mid-song! Try 1 native reload on Track A (index 0)
+                    // Deep-sleep safety net: try 1 native reload on Track A, then advance if recovery fails while screen-off
                     val fallback = Runnable {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady() || deckIdx != activeDeckIndex) return@Runnable
                         if (!retriedCurrentError && player.mediaItemCount > 0) {
@@ -943,6 +957,9 @@ class EchoPlaybackService : MediaSessionService() {
                             } finally {
                                 isExplicitLoading = false
                             }
+                            return@Runnable
+                        }
+                        if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = false)) {
                             return@Runnable
                         }
                         player.pause()
@@ -994,16 +1011,20 @@ class EchoPlaybackService : MediaSessionService() {
                 if (ended) {
                     val curEndIdx = player.currentMediaItemIndex.coerceAtLeast(0)
                     val activeEndEntry = queuedTracks.getOrNull(curEndIdx) ?: queuedTracks.firstOrNull()
+                    val effectiveEndPosMs = computeEffectiveEndPositionMs(
+                        lastPlayingPositionMs,
+                        player.currentPosition,
+                    )
                     if (!isLocalAudioUri(activeEndEntry?.url) &&
                         shouldTriggerPrematureEndRecovery(
-                            lastPositionMs = lastPlayingPositionMs,
+                            lastPositionMs = effectiveEndPosMs,
                             knownStreamDurationMs = lastKnownStreamDurationMs,
                             catalogDurationMs = originalCatalogDurationMs,
                             alreadyRecovered = recoveredPrematureEofForSeq == currentTrackSeq,
                         )
                     ) {
                         val activeEntry = activeEndEntry
-                        val resumePos = lastPlayingPositionMs.coerceAtLeast(0L)
+                        val resumePos = effectiveEndPosMs.coerceAtLeast(0L)
                         val expectedSeq = currentTrackSeq
                         recoveredPrematureEofForSeq = expectedSeq
                         removeAudioCacheKey(applicationContext, activeEntry?.cacheKey)
@@ -1018,6 +1039,9 @@ class EchoPlaybackService : MediaSessionService() {
                         )
                         val fallback = Runnable {
                             if (expectedSeq != currentTrackSeq || !isPlayerReady() || deckIdx != activeDeckIndex) return@Runnable
+                            if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = false)) {
+                                return@Runnable
+                            }
                             bridgeListener?.onError("PREMATURE_EOF", "音频流提前中断，已暂停在当前进度", expectedSeq)
                             syncWidgetState()
                         }
@@ -1094,7 +1118,9 @@ class EchoPlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (deckIdx != activeDeckIndex) {
-                    // Isolated standby/fading deck error NEVER touches the active playing track!
+                    // Isolated standby/fading deck error NEVER touches the active playing track,
+                    // AND evicts the dead upcoming track so standbyDeck immediately prepares the next valid song!
+                    val failedEntry = decks[deckIdx].currentEntry
                     try {
                         player.stop()
                         player.clearMediaItems()
@@ -1105,6 +1131,24 @@ class EchoPlaybackService : MediaSessionService() {
                     } else {
                         decks[deckIdx].currentEntry = null
                         decks[deckIdx].profile = null
+                        if (failedEntry != null) {
+                            removeAudioCacheKey(applicationContext, failedEntry.cacheKey)
+                            val dropIdx = queuedTracks.indexOfFirst { idxEntry ->
+                                idxEntry.mediaId == failedEntry.mediaId && idxEntry !== queuedTracks.firstOrNull()
+                            }
+                            if (dropIdx > 0) {
+                                queuedTracks.removeAt(dropIdx)
+                                rebuildItemHeaderRegistry()
+                                applyUpcomingQueuePlan()
+                            }
+                            bridgeListener?.onPlaybackRecoveryNeeded(
+                                reason = "upcoming_dropped",
+                                positionMs = lastPlayingPositionMs.coerceAtLeast(0L),
+                                errorCode = error.errorCodeName,
+                                message = error.message ?: "预加载曲目不可用，已自动顺延",
+                                trackSeq = currentTrackSeq,
+                            )
+                        }
                     }
                     return
                 }
@@ -1271,6 +1315,10 @@ class EchoPlaybackService : MediaSessionService() {
         mainHandler.removeCallbacks(timeTicker)
         try {
             unregisterReceiver(noisyReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            unregisterReceiver(screenOffReceiver)
         } catch (_: Exception) {
         }
         serviceScope.cancel()
@@ -2463,13 +2511,6 @@ class EchoPlaybackService : MediaSessionService() {
         deck.dsp.setVolumeLeveling(volumeLevelingEnabled)
         deck.dsp.setTargetLufs(volumeTargetLufs)
         deck.dsp.setOutputGainDb(outputGainDb)
-        deck.dsp.setVocalRemovalConfig(
-            enabled = vocalRemovalEnabled && !playingVariant,
-            strength = vocalRemovalStrength,
-            lowCutHz = vocalRemovalLowCutHz,
-            highCutHz = vocalRemovalHighCutHz,
-            bassBoostDb = vocalRemovalBassBoostDb,
-        )
     }
 
     fun setOutputGainDb(gainDb: Double) = mainHandler.post {
@@ -2541,31 +2582,15 @@ class EchoPlaybackService : MediaSessionService() {
         }
     }
 
+    /** Legacy no-op shim retained for cached melune-karaoke <3.2.0 plugin safety (local vocal removal removed). */
     fun setVocalRemovalConfig(
-        enabled: Boolean,
-        strength: Double,
-        lowCutHz: Double,
-        highCutHz: Double,
-        bassBoostDb: Double,
-    ) = mainHandler.post {
-        vocalRemovalEnabled = enabled
-        vocalRemovalStrength = PureToneDspAudioProcessor.sanitizeVocalStrength(strength)
-        vocalRemovalLowCutHz = PureToneDspAudioProcessor.sanitizeVocalLowCutHz(lowCutHz)
-        vocalRemovalHighCutHz = PureToneDspAudioProcessor.sanitizeVocalHighCutHz(highCutHz)
-        vocalRemovalBassBoostDb = PureToneDspAudioProcessor.sanitizeVocalBassBoostDb(bassBoostDb)
-        val playingVariant = isTrackVariantActiveForCurrentTrack()
-        if (isPlayerReady()) {
-            for (deck in decks) {
-                val bypassForVariant = playingVariant && deck === activeDeck
-                deck.dsp.setVocalRemovalConfig(
-                    enabled = vocalRemovalEnabled && !bypassForVariant,
-                    strength = vocalRemovalStrength,
-                    lowCutHz = vocalRemovalLowCutHz,
-                    highCutHz = vocalRemovalHighCutHz,
-                    bassBoostDb = vocalRemovalBassBoostDb,
-                )
-            }
-        }
+        @Suppress("UNUSED_PARAMETER") enabled: Boolean,
+        @Suppress("UNUSED_PARAMETER") strength: Double,
+        @Suppress("UNUSED_PARAMETER") lowCutHz: Double,
+        @Suppress("UNUSED_PARAMETER") highCutHz: Double,
+        @Suppress("UNUSED_PARAMETER") bassBoostDb: Double,
+    ) {
+        // Local time-domain vocal removal has been retired in favor of cloud multi-track stems.
     }
 
     private fun resolveCurrentTrackKeyInternal(): String {
@@ -2791,6 +2816,56 @@ class EchoPlaybackService : MediaSessionService() {
         desktopLyricShowTranslation = showTranslation
         val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
         syncDesktopLyricFromTimeline(pos, forceNotify = true)
+        currentMetadata?.let { meta ->
+            applyMetadataToActiveItem(meta, currentArtworkBytes)
+        }
+    }
+
+    fun setImmersiveLockscreenEnabled(enabled: Boolean) {
+        immersiveLockscreenEnabled = enabled
+    }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+            if (!immersiveLockscreenEnabled) return
+            mainHandler.post {
+                if (!immersiveLockscreenEnabled || !effectiveIsPlaying()) return@post
+                try {
+                    val launch = Intent(this@EchoPlaybackService, LockscreenLyricsActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                                Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                        )
+                    }
+                    startActivity(launch)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    fun buildLockscreenLyricsSnapshot(): LockscreenLyricsSnapshot {
+        val meta = currentMetadata
+        val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
+        val dur = if (isPlayerReady()) {
+            exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: (meta?.durationMs ?: 0L)
+        } else {
+            meta?.durationMs ?: 0L
+        }
+        return LockscreenLyricsSnapshot(
+            title = meta?.title.orEmpty(),
+            artist = meta?.artist.orEmpty(),
+            isPlaying = effectiveIsPlaying(),
+            positionMs = pos,
+            durationMs = dur,
+            artworkBitmap = currentArtworkBitmap,
+            accentColor = currentAccentColor,
+            timeline = desktopLyricTimeline,
+            offsetMs = desktopLyricOffsetMs,
+            showTranslation = desktopLyricShowTranslation,
+        )
     }
 
     private fun syncDesktopLyricFromTimeline(posMs: Long, forceNotify: Boolean = false) {
@@ -2908,17 +2983,20 @@ class EchoPlaybackService : MediaSessionService() {
      */
     private fun advanceToQueuedNextNative(preferCrossfade: Boolean): Boolean {
         if (!isPlayerReady() || queuedTracks.size < 2) return false
-        val nextEntry = queuedTracks[1]
-        if (nextEntry.url.isBlank()) return false
+        val nextValidIdx = pickNextValidQueuedIndex(queuedTracks)
+        if (nextValidIdx < 1 || nextValidIdx >= queuedTracks.size) return false
+        val nextEntry = queuedTracks[nextValidIdx]
 
         val standbyEntry = standbyDeck.currentEntry
         if (preferCrossfade &&
+            nextValidIdx == 1 &&
             isDualDeckOverlapMode() &&
             fadeRunnable == null &&
             fadingOutDeckIndex < 0 &&
             standbyEntry != null &&
             standbyEntry.mediaId == nextEntry.mediaId &&
-            standbyDeck.player.currentMediaItem != null
+            standbyDeck.player.currentMediaItem != null &&
+            standbyDeck.player.playbackState == Player.STATE_READY
         ) {
             val manualDur = resolveManualCrossfadeDurationMs(transitionMode)
             val quickPlan = AutoTransitionPlan(
@@ -2932,10 +3010,14 @@ class EchoPlaybackService : MediaSessionService() {
             return true
         }
 
-        val poppedCurrent = queuedTracks.removeAt(0)
+        val poppedCurrent = queuedTracks.first()
         pushPreviousTrackHistory(previousTracksHistory, poppedCurrent)
-        val remaining = queuedTracks.toList()
-        commitNativeDirectEntry(targetEntry = nextEntry, trailingEntries = remaining.drop(1))
+        val trailingEntries = if (nextValidIdx + 1 < queuedTracks.size) {
+            queuedTracks.subList(nextValidIdx + 1, queuedTracks.size).toList()
+        } else {
+            emptyList()
+        }
+        commitNativeDirectEntry(targetEntry = nextEntry, trailingEntries = trailingEntries)
         return true
     }
 
@@ -3102,6 +3184,7 @@ class EchoPlaybackService : MediaSessionService() {
         } else {
             meta.artist
         }
+        val lrcWhole = formatTimelineToLrc(desktopLyricTimeline, desktopLyricOffsetMs)
         return MediaMetadata.Builder()
             .setTitle(meta.title)
             .setDisplayTitle(meta.title)
@@ -3115,6 +3198,22 @@ class EchoPlaybackService : MediaSessionService() {
                 }
                 if (artworkBytes != null && artworkBytes.isNotEmpty()) {
                     setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+                if (lrcWhole.isNotBlank()) {
+                    val extras = Bundle().apply {
+                        putString("android.media.metadata.LYRIC", lrcWhole)
+                        putString("ucar.media.metadata.LYRICS_WHOLE", lrcWhole)
+                        val lyricJson = org.json.JSONObject()
+                            .put("songName", meta.title)
+                            .put("artist", meta.artist)
+                            .put("songId", currentTrackSeq.toString())
+                            .put("lyricType", 0)
+                            .put("lyric", lrcWhole)
+                            .put("noLyric", false)
+                            .toString()
+                        putString("lyricInfo", lyricJson)
+                    }
+                    setExtras(extras)
                 }
             }
             .build()
@@ -3165,22 +3264,41 @@ class EchoPlaybackService : MediaSessionService() {
         if (hdUrl.isEmpty()) return null
         artworkMemoryCache.get(hdUrl)?.let { return it }
         return try {
-            val req = Request.Builder().url(hdUrl).build()
-            okHttpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
-                val bytes = res.body?.bytes() ?: return null
-                if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
-                val bmp = try {
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                } catch (_: Exception) {
-                    null
+            val localFile = resolveLocalArtworkFile(hdUrl)
+            val bytes = if (localFile != null && localFile.isFile) {
+                localFile.readBytes().takeIf { it.isNotEmpty() && it.size <= 4 * 1024 * 1024 }
+            } else {
+                val req = Request.Builder().url(hdUrl).build()
+                okHttpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) null
+                    else res.body?.bytes()?.takeIf { it.isNotEmpty() && it.size <= 4 * 1024 * 1024 }
                 }
-                val accent = bmp?.let { extractAccentColorFromBitmap(it) } ?: DEFAULT_NOTIFICATION_ACCENT
-                CachedArtwork(bytes, bmp, accent).also { artworkMemoryCache.put(hdUrl, it) }
+            } ?: return null
+
+            val bmp = try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) {
+                null
             }
+            val accent = bmp?.let { extractAccentColorFromBitmap(it) } ?: DEFAULT_NOTIFICATION_ACCENT
+            CachedArtwork(bytes, bmp, accent).also { artworkMemoryCache.put(hdUrl, it) }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun resolveLocalArtworkFile(url: String): File? {
+        if (url.startsWith("/")) return File(url)
+        if (url.startsWith("file://", ignoreCase = true)) {
+            return File(Uri.parse(url).path ?: return null)
+        }
+        val capMarker = "/_capacitor_file_"
+        val capIdx = url.indexOf(capMarker)
+        if (capIdx >= 0) {
+            val path = Uri.decode(url.substring(capIdx + capMarker.length))
+            if (path.startsWith("/")) return File(path)
+        }
+        return null
     }
 
     private fun prewarmUpcomingArtworks(entries: List<QueuedTrackEntry>) {
@@ -3283,6 +3401,24 @@ class EchoPlaybackService : MediaSessionService() {
 
         fun removeDesktopLyricsListener(listener: DesktopLyricsStateListener) {
             desktopLyricsListeners.remove(listener)
+        }
+
+        fun formatTimelineToLrc(
+            lines: List<NativeLyricLine>,
+            offsetMs: Long = 0L,
+        ): String {
+            if (lines.isEmpty()) return ""
+            val sb = StringBuilder(lines.size * 32)
+            for (line in lines) {
+                val text = line.text.trim()
+                if (text.isEmpty()) continue
+                val t = (line.startMs - offsetMs).coerceAtLeast(0L)
+                val min = t / 60_000L
+                val sec = (t % 60_000L) / 1000L
+                val cs = (t % 1000L) / 10L
+                sb.append(String.format(java.util.Locale.US, "[%02d:%02d.%02d]%s\n", min, sec, cs, text))
+            }
+            return sb.toString().trimEnd()
         }
 
         fun resolveDesktopLyricsFromTimeline(
@@ -3449,6 +3585,24 @@ class EchoPlaybackService : MediaSessionService() {
             val diffMs = catalogDurationMs - actualStreamDurationMs
             val ratio = actualStreamDurationMs.toDouble() / catalogDurationMs.toDouble()
             return actualStreamDurationMs <= 75_000L && diffMs >= 30_000L && ratio < 0.70
+        }
+
+        fun computeEffectiveEndPositionMs(
+            lastPlayingPosMs: Long,
+            playerCurrentPosMs: Long,
+        ): Long {
+            val safeLast = lastPlayingPosMs.coerceAtLeast(0L)
+            val safeCur = playerCurrentPosMs.coerceAtLeast(0L)
+            return maxOf(safeLast, safeCur)
+        }
+
+        fun pickNextValidQueuedIndex(entries: List<QueuedTrackEntry>): Int {
+            for (idx in 1 until entries.size) {
+                if (entries[idx].url.isNotBlank()) {
+                    return idx
+                }
+            }
+            return -1
         }
 
         /**

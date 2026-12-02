@@ -2,13 +2,15 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
-import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
-import iconRadio from '@iconify/icons-tabler/radio';
+import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconMusic from '@iconify/icons-tabler/music';
+import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
+import iconRadio from '@iconify/icons-tabler/radio';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
+import iconTrophy from '@iconify/icons-tabler/trophy';
 import type { PlaylistSummary, Song } from '@/types/music';
-import { kugouApi } from '@/services/kugou/kugouEngine';
+import { kugouApi, type RankChartSummary } from '@/services/kugou/kugouEngine';
 import {
   backfillMissingPlaylistCovers,
   getPlaylistCacheKey,
@@ -29,6 +31,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import type { MelunePanelBadge } from '@/services/plugins/types';
 import AvatarButton from '@/components/AvatarButton.vue';
+import PersonalFmSheet from '@/components/PersonalFmSheet.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import PureToneMark from '@/components/PureToneMark.vue';
 
@@ -42,8 +45,11 @@ const { t, effectiveLocale } = useI18n();
 const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
 const dailySongs = ref<Song[]>([]);
+const rankCharts = ref<RankChartSummary[]>([]);
+const newSongs = ref<Song[]>([]);
 const playlists = computed(() => playlistsStore.playlists);
-const loading = ref(false);
+const loadingDiscovery = ref(false);
+const fmSheetOpen = ref(false);
 
 const EN_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const todayLabel = computed(() => {
@@ -73,9 +79,9 @@ function pluginBadgeClass(tone?: MelunePanelBadge['tone']): string {
   return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
 
-const dailyHeroCover = computed(() => dailySongs.value[0]?.coverUrl || '');
+const dailyHeroCover = computed(() => dailySongs.value[0]?.coverUrl || newSongs.value[0]?.coverUrl || '');
 const fmHeroCover = computed(
-  () => dailySongs.value[1]?.coverUrl || player.recentPlays[0]?.coverUrl || dailySongs.value[2]?.coverUrl || '',
+  () => dailySongs.value[1]?.coverUrl || player.recentPlays[0]?.coverUrl || newSongs.value[1]?.coverUrl || '',
 );
 
 function openPlaylist(pl: PlaylistSummary) {
@@ -95,7 +101,37 @@ function openPlaylist(pl: PlaylistSummary) {
   });
 }
 
+function openRank(chart: RankChartSummary) {
+  echoSystem.haptic('light');
+  void router.push({
+    path: `/rank/${chart.rankId}`,
+    query: {
+      name: chart.name,
+      cover: chart.coverUrl,
+      intro: chart.intro,
+      freq: chart.updateFrequency,
+    },
+  });
+}
+
+async function loadPublicDiscovery() {
+  if (rankCharts.value.length > 0 && newSongs.value.length > 0) return;
+  loadingDiscovery.value = true;
+  try {
+    const [ranks, fresh] = await Promise.all([
+      kugouApi.getRankList().catch(() => []),
+      kugouApi.getNewSongs(1, 20).catch(() => []),
+    ]);
+    if (ranks.length > 0) rankCharts.value = ranks;
+    if (fresh.length > 0) newSongs.value = fresh;
+  } finally {
+    loadingDiscovery.value = false;
+  }
+}
+
 async function loadHomeData() {
+  void loadPublicDiscovery();
+
   if (!accounts.isLoggedIn) {
     dailySongs.value = [];
     playlistsStore.reset();
@@ -103,15 +139,12 @@ async function loadHomeData() {
   }
   const uid = accounts.activeAccount?.userid || '';
 
-  // 1. Instant 0ms local hydration for today's Daily Mix & cached playlists (zero skeleton wait!)
   if (uid) {
     const cachedDaily = await readDailyRecommendSnapshot(uid);
     if (cachedDaily?.length) {
       dailySongs.value = cachedDaily;
     }
   }
-  const hadDaily = dailySongs.value.length > 0;
-  if (!hadDaily) loading.value = true;
 
   try {
     const [daily, pls] = await Promise.all([
@@ -143,8 +176,8 @@ async function loadHomeData() {
           .catch(() => {});
       }
     }
-  } finally {
-    loading.value = false;
+  } catch {
+    // non-fatal
   }
 }
 
@@ -178,24 +211,23 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </h1>
       </div>
 
-      <!-- Logged-out welcome card -->
-      <div v-if="!accounts.isLoggedIn" class="px-5 mt-2">
-        <div class="rounded-[22px] p-5 bg-[var(--bg-grouped)]">
-          <div class="flex items-center gap-3 mb-2.5">
-            <PureToneMark :size="40" />
-            <div>
-              <div class="text-[19px] font-bold tracking-tight text-[var(--text-primary)]">
-                {{ t('app.fullName') }}
+      <!-- Compact Guest Login Banner (Discovery Rankings & New Songs still load right below!) -->
+      <div v-if="!accounts.isLoggedIn" class="px-5 mt-2 mb-3">
+        <div class="rounded-[20px] p-4 bg-[var(--bg-grouped)] flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <PureToneMark :size="36" />
+            <div class="min-w-0">
+              <div class="text-[15.5px] font-bold tracking-tight text-[var(--text-primary)] truncate">
+                {{ t('home.loginCardTitle') }}
               </div>
-              <div class="text-[12px] text-[var(--text-secondary)]">{{ t('home.loginCardTitle') }}</div>
+              <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                登录同步每日推荐与我的歌单
+              </div>
             </div>
           </div>
-          <p class="text-[14px] text-[var(--text-secondary)] leading-relaxed">
-            {{ t('home.loginCardDesc') }}
-          </p>
           <button
             type="button"
-            class="mt-4 px-5 h-10 rounded-full am-accent-bg text-white text-[15px] font-semibold border-0 am-tap"
+            class="px-4 h-9 rounded-full am-accent-bg text-white text-[13.5px] font-semibold border-0 shrink-0 am-tap"
             @click="ui.loginModalOpen = true"
           >
             {{ t('home.loginNow') }}
@@ -203,14 +235,15 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </div>
       </div>
 
-      <!-- 1. Apple Music 2-Column Editorial Poster Duo -->
-      <section class="px-5 mt-3">
+      <!-- 1. Apple Music 2-Column Editorial Poster Duo (Daily Mix + Personal FM with Mode Switcher) -->
+      <section class="px-5 mt-2">
         <div class="grid grid-cols-2 gap-3.5">
-          <!-- Poster A: Daily Mix -->
+          <!-- Poster A: Daily Mix (Single Unified Entry — no redundant expanded list below) -->
           <div
             class="editorial-poster poster-daily am-tap"
             role="button"
             tabindex="0"
+            data-home-daily-poster
             @click="router.push('/daily')"
           >
             <img v-if="dailyHeroCover" :src="dailyHeroCover" alt="" class="poster-bg-img" />
@@ -239,24 +272,36 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
             </div>
           </div>
 
-          <!-- Poster B: Personal FM Station -->
+          <!-- Poster B: Personal FM Station with Quick Mode/Style Switcher -->
           <div
             class="editorial-poster poster-fm am-tap"
             role="button"
             tabindex="0"
+            data-home-fm-poster
             @click="player.playPersonalFm()"
           >
             <img v-if="fmHeroCover" :src="fmHeroCover" alt="" class="poster-bg-img" />
             <div class="poster-scrim scrim-fm" />
             <div class="poster-body">
-              <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
-                <Icon :icon="iconRadio" class="w-3 h-3 shrink-0" />
-                <span class="truncate">{{ t('home.fmLabel') }}</span>
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 min-w-0">
+                  <Icon :icon="iconRadio" class="w-3 h-3 shrink-0" />
+                  <span class="truncate">{{ t('home.fmLabel') }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="px-2 h-6 rounded-full bg-white/18 text-white text-[10.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                  data-home-fm-mode-btn
+                  @click.stop="echoSystem.haptic('light'); fmSheetOpen = true"
+                >
+                  <Icon :icon="iconAdjustmentsHorizontal" class="w-3 h-3" />
+                  <span>切模式</span>
+                </button>
               </div>
               <div class="mt-auto">
                 <div class="text-[18px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.fmTitle') }}</div>
                 <div class="flex items-center justify-between gap-2 mt-1.5">
-                  <span class="text-[12px] text-white/75 truncate">{{ t('home.fmSubtitle') }}</span>
+                  <span class="text-[12px] text-white/80 truncate">{{ player.fmSummaryLabel }}</span>
                   <div class="poster-play-btn lg-fluid-btn shrink-0">
                     <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[1px] text-white" />
                   </div>
@@ -267,7 +312,7 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </div>
       </section>
 
-      <!-- 1.5 Pinned Extension Quick-Launch Capsules (zero footprint when none pinned) -->
+      <!-- 1.5 Pinned Extension Quick-Launch Capsules -->
       <section v-if="plugins.pinnedPanelPlugins.length" class="mt-4" data-home-pinned-plugins>
         <div class="am-hscroll flex items-center gap-2.5 px-5 pb-0.5">
           <button
@@ -297,42 +342,104 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </div>
       </section>
 
-      <!-- 2. Daily Picks Horizontal Carousel -->
-      <section v-if="dailySongs.length || loading" class="mt-7">
+      <!-- 2. Official Music Rankings (55 Charts, Available Logged-Out Too!) -->
+      <section v-if="rankCharts.length || loadingDiscovery" class="mt-7" data-home-rankings>
         <div class="px-5 flex items-center justify-between mb-3">
           <button
             type="button"
             class="flex items-center gap-1 bg-transparent border-0 p-0 text-[21px] font-bold tracking-tight text-[var(--text-primary)] am-tap"
-            @click="router.push('/daily')"
+            @click="router.push('/rankings')"
           >
-            <span>{{ t('home.dailyTitle') }}</span>
+            <span>排行榜</span>
             <Icon :icon="iconChevronRight" class="w-5 h-5 text-[var(--text-tertiary)]" />
           </button>
           <button
-            v-if="dailySongs.length"
             type="button"
-            class="text-[14px] font-semibold am-accent-text bg-transparent border-0 p-0 am-tap"
-            @click="player.playQueue(dailySongs, 0)"
+            class="text-[13.5px] font-semibold am-accent-text bg-transparent border-0 p-0 am-tap"
+            @click="router.push('/rankings')"
+          >
+            全部 {{ rankCharts.length || 55 }} 榜
+          </button>
+        </div>
+
+        <div v-if="loadingDiscovery && !rankCharts.length" class="px-5 flex gap-3.5 overflow-hidden">
+          <div v-for="i in 3" :key="i" class="w-[248px] h-[112px] rounded-[18px] bg-[var(--bg-subtle)] shrink-0 animate-pulse" />
+        </div>
+
+        <div v-else class="am-hscroll flex gap-3 px-5">
+          <button
+            v-for="chart in rankCharts.slice(0, 10)"
+            :key="chart.rankId"
+            type="button"
+            class="w-[264px] shrink-0 rounded-[18px] bg-[var(--bg-card)] p-3 border-0 shadow-xs flex items-center gap-3 text-left am-tap"
+            @click="openRank(chart)"
+          >
+            <div class="w-[74px] h-[74px] rounded-[12px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center">
+              <img
+                v-if="chart.coverUrl"
+                :src="chart.coverUrl"
+                :alt="chart.name"
+                loading="lazy"
+                class="w-full h-full object-cover"
+              />
+              <Icon v-else :icon="iconTrophy" class="w-7 h-7 am-accent-text" />
+            </div>
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="text-[14.5px] font-bold text-[var(--text-primary)] truncate">{{ chart.name }}</div>
+              <div v-if="chart.previewSongs.length" class="space-y-0.5">
+                <div
+                  v-for="(s, sIdx) in chart.previewSongs.slice(0, 3)"
+                  :key="sIdx"
+                  class="text-[11.5px] text-[var(--text-secondary)] truncate"
+                >
+                  <span class="font-semibold text-[var(--text-primary)] mr-1">{{ sIdx + 1 }}</span>
+                  <span>{{ s.title }}</span>
+                </div>
+              </div>
+              <div v-else class="text-[11.5px] text-[var(--text-secondary)] truncate">
+                {{ chart.updateFrequency || '官方实时榜' }}
+              </div>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. New Song Express -->
+      <section v-if="newSongs.length || loadingDiscovery" class="mt-7" data-home-new-songs>
+        <div class="px-5 flex items-center justify-between mb-3">
+          <button
+            type="button"
+            class="flex items-center gap-1 bg-transparent border-0 p-0 text-[21px] font-bold tracking-tight text-[var(--text-primary)] am-tap"
+            @click="router.push('/new-songs')"
+          >
+            <span>新歌速递</span>
+            <Icon :icon="iconChevronRight" class="w-5 h-5 text-[var(--text-tertiary)]" />
+          </button>
+          <button
+            v-if="newSongs.length"
+            type="button"
+            class="text-[13.5px] font-semibold am-accent-text bg-transparent border-0 p-0 am-tap"
+            @click="player.playQueue(newSongs, 0)"
           >
             {{ t('common.playAll') }}
           </button>
         </div>
 
-        <div v-if="loading && !dailySongs.length" class="px-5 flex gap-3.5 overflow-hidden">
-          <div v-for="i in 3" :key="i" class="w-[148px] shrink-0">
-            <div class="w-[148px] h-[148px] rounded-[14px] bg-[var(--bg-subtle)] animate-pulse" />
-            <div class="h-3.5 w-28 rounded bg-[var(--bg-subtle)] mt-2 animate-pulse" />
+        <div v-if="loadingDiscovery && !newSongs.length" class="px-5 flex gap-3.5 overflow-hidden">
+          <div v-for="i in 3" :key="i" class="w-[140px] shrink-0">
+            <div class="w-[140px] h-[140px] rounded-[14px] bg-[var(--bg-subtle)] animate-pulse" />
+            <div class="h-3.5 w-24 rounded bg-[var(--bg-subtle)] mt-2 animate-pulse" />
           </div>
         </div>
 
         <div v-else class="am-hscroll flex gap-3.5 px-5">
           <div
-            v-for="(song, idx) in dailySongs.slice(0, 12)"
+            v-for="(song, idx) in newSongs.slice(0, 14)"
             :key="song.id"
-            class="w-[148px] shrink-0 cursor-pointer am-tap"
-            @click="player.playQueue(dailySongs, idx)"
+            class="w-[140px] shrink-0 cursor-pointer am-tap"
+            @click="player.playQueue(newSongs, idx)"
           >
-            <div class="w-[148px] h-[148px] rounded-[14px] overflow-hidden bg-[var(--bg-subtle)] shadow-sm">
+            <div class="w-[140px] h-[140px] rounded-[14px] overflow-hidden bg-[var(--bg-subtle)] shadow-sm">
               <img
                 v-if="song.coverUrl"
                 :src="song.coverUrl"
@@ -341,20 +448,20 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
                 class="w-full h-full object-cover"
               />
               <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-                <Icon :icon="iconMusic" class="w-9 h-9" />
+                <Icon :icon="iconMusic" class="w-8 h-8" />
               </div>
             </div>
             <div class="text-[14px] font-medium text-[var(--text-primary)] truncate mt-2 leading-snug">
               {{ song.title }}
             </div>
-            <div class="text-[13px] text-[var(--text-secondary)] truncate leading-snug">
+            <div class="text-[12.5px] text-[var(--text-secondary)] truncate leading-snug">
               {{ song.artist }}
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 3. Recently Played (Title navigates to /recent full list!) -->
+      <!-- 4. Recently Played -->
       <section v-if="player.recentPlays.length" class="mt-7">
         <div class="px-5 flex items-center justify-between mb-3">
           <button
@@ -386,7 +493,7 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </div>
       </section>
 
-      <!-- 4. Your Playlists (with 2x2 Apple Music Collage Cover Backfill!) -->
+      <!-- 5. Your Playlists -->
       <section v-if="playlists.length" class="mt-7">
         <div class="px-5 flex items-center justify-between mb-3">
           <button
@@ -419,13 +526,15 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </div>
       </section>
     </div>
+
+    <PersonalFmSheet :open="fmSheetOpen" @close="fmSheetOpen = false" />
   </div>
 </template>
 
 <style scoped>
 .editorial-poster {
   position: relative;
-  aspect-ratio: 1 / 1.06;
+  height: 178px;
   border-radius: 22px;
   overflow: hidden;
   cursor: pointer;
@@ -441,12 +550,15 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
 }
 
 .poster-fm {
-  background: linear-gradient(150deg, #27375c 0%, #172038 56%, #0c101c 100%);
+  background: linear-gradient(150deg, #1b4d3e 0%, #153554 56%, #0c101c 100%);
 }
 
 .poster-bg-img {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -456,7 +568,10 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
 
 .poster-scrim {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
 }
 
 .scrim-daily {
@@ -471,7 +586,7 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
 .scrim-fm {
   background: linear-gradient(
     180deg,
-    rgba(30, 58, 110, 0.34) 0%,
+    rgba(22, 86, 68, 0.34) 0%,
     rgba(12, 16, 28, 0.30) 45%,
     rgba(10, 13, 22, 0.86) 100%
   );

@@ -152,7 +152,7 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
 
     const searchSrc = read('src/views/SearchView.vue');
     expect(searchSrc).toContain('data-audio-match-btn');
-    expect(searchSrc).toContain('AudioMatchModal');
+    expect(searchSrc).toContain('melune-audio-match');
 
     const matchSrc = read('src/components/AudioMatchModal.vue');
     expect(matchSrc).toContain('startAudioMatchCapture');
@@ -161,21 +161,21 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
     expect(matchSrc).toContain('onUnmounted');
   });
 
-  it('registers melune-karaoke@3.1.0 footer action + 3-column tile-grid and enforces max-2 footer action cap', async () => {
+  it('registers melune-karaoke@3.2.0 footer action + 3-column tile-grid and enforces max-2 footer action cap', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
-    expect(manifest.minAppVersion).toBe('2.7.2-beta.1');
+    expect(manifest.version).toBe('3.2.0');
+    expect(manifest.minAppVersion).toBe('2.7.2-beta.2');
 
     const registryRaw = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), '../melune-plugins/melune-registry.json'), 'utf8'),
     );
     const registry = validateRegistryIndex(registryRaw);
-    expect(registry.plugins.some((p) => p.id === 'melune-karaoke' && p.version === '3.1.0')).toBe(true);
+    expect(registry.plugins.some((p) => p.id === 'melune-karaoke' && p.version === '3.2.0')).toBe(true);
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -183,7 +183,7 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
 
     let openedPanelId = '';
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.2-beta.1',
+      getAppVersion: () => '2.7.2-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -272,10 +272,10 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
     }
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.2-beta.1');
+    expect(pkg.version).toBe('2.7.2-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 46');
-    expect(gradle).toContain('versionName "2.7.2-beta.1"');
+    expect(gradle).toContain('versionCode 47');
+    expect(gradle).toContain('versionName "2.7.2-beta.2"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.1');
     expect(notes).toContain('melune-karaoke@3.1.0');

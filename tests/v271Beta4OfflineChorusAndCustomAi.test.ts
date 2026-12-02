@@ -121,14 +121,14 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.version).toBe('3.2.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
     await pluginRuntime.unloadAll();
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.2-beta.1',
+      getAppVersion: () => '2.7.2-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,

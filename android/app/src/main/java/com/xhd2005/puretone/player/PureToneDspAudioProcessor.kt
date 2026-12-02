@@ -126,21 +126,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var appliedCustomBandsVersion = -1
 
     @Volatile
-    private var desiredVocalRemovalEnabled: Boolean = false
-
-    @Volatile
-    private var desiredVocalRemovalStrength: Double = 1.0
-
-    @Volatile
-    private var desiredVocalRemovalLowCutHz: Double = DEFAULT_VOCAL_LOW_CUT_HZ
-
-    @Volatile
-    private var desiredVocalRemovalHighCutHz: Double = DEFAULT_VOCAL_HIGH_CUT_HZ
-
-    @Volatile
-    private var desiredVocalRemovalBassBoostDb: Double = DEFAULT_VOCAL_BASS_BOOST_DB
-
-    @Volatile
     private var desiredLeveling: Boolean = false
 
     @Volatile
@@ -203,16 +188,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var currentOutputGainLinear: Double = 1.0
     private var targetOutputGainLinear: Double = 1.0
 
-    // Zero-FFT 3-band Linkwitz-Riley 4th-order time-domain vocal remover (0ms delay, ultra-low CPU)
-    private var currentVocalWet: Double = 0.0
-    private var targetVocalWet: Double = 0.0
-    private var currentVocalStrength: Double = 1.0
-    private var currentVocalLowCutHz: Double = -1.0
-    private var currentVocalHighCutHz: Double = -1.0
-    private var currentVocalBassBoostDb: Double = -1.0
-    private val vocalRemover = TimeDomainVocalRemover()
-    private val vocalFramePair = DoubleArray(2)
-
     // Uniformly partitioned overlap-add FFT stereo spatial convolver (.irs / .wav)
     private val convolver = ConvolverDsp()
     private val convolverFramePair = DoubleArray(2)
@@ -266,32 +241,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     fun clearSpatialEffect() {
         convolver.clearImpulse()
         configVersion.incrementAndGet()
-    }
-
-    fun setVocalRemovalConfig(
-        enabled: Boolean,
-        strength: Double = 1.0,
-        lowCutHz: Double = DEFAULT_VOCAL_LOW_CUT_HZ,
-        highCutHz: Double = DEFAULT_VOCAL_HIGH_CUT_HZ,
-        bassBoostDb: Double = DEFAULT_VOCAL_BASS_BOOST_DB,
-    ) {
-        val cleanStrength = sanitizeVocalStrength(strength)
-        val cleanLow = sanitizeVocalLowCutHz(lowCutHz)
-        val cleanHigh = sanitizeVocalHighCutHz(highCutHz)
-        val cleanBass = sanitizeVocalBassBoostDb(bassBoostDb)
-        if (desiredVocalRemovalEnabled != enabled ||
-            abs(desiredVocalRemovalStrength - cleanStrength) > 1e-4 ||
-            abs(desiredVocalRemovalLowCutHz - cleanLow) > 1e-2 ||
-            abs(desiredVocalRemovalHighCutHz - cleanHigh) > 1e-2 ||
-            abs(desiredVocalRemovalBassBoostDb - cleanBass) > 1e-4
-        ) {
-            desiredVocalRemovalEnabled = enabled
-            desiredVocalRemovalStrength = cleanStrength
-            desiredVocalRemovalLowCutHz = cleanLow
-            desiredVocalRemovalHighCutHz = cleanHigh
-            desiredVocalRemovalBassBoostDb = cleanBass
-            configVersion.incrementAndGet()
-        }
     }
 
     fun setVolumeLeveling(enabled: Boolean) {
@@ -420,7 +369,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
         currentOutputGainLinear = targetOutputGainLinear
         convolver.configureSampleRate(sampleRate.toDouble())
-        syncVocalRemovalState(sampleRate.toDouble(), immediate = true)
         resetLoudnessState(resetTrackAccumulators = true)
         appliedVersion = configVersion.get()
         appliedCustomBandsVersion = customBandsVersion.get()
@@ -456,62 +404,18 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         }
         for (ch in kWeightBanks) ch.reset()
         convolver.reset()
-        resetVocalRemovalFilters()
         crossfadeRemainingFrames = 0
         currentMakeupLinear = targetMakeupLinear
         currentLevelerWet = targetLevelerWet
         currentLiveWidthWet = targetLiveWidthWet
         currentOutputGainLinear = targetOutputGainLinear
-        currentVocalWet = targetVocalWet
         resetLoudnessState(resetTrackAccumulators = false)
-    }
-
-    private fun resetVocalRemovalFilters() {
-        vocalRemover.reset()
-    }
-
-    private fun syncVocalRemovalState(sampleRateHz: Double, immediate: Boolean) {
-        val wasOff = currentVocalWet <= 1e-6 && targetVocalWet <= 1e-6
-        val nextEnabled = desiredVocalRemovalEnabled
-        val nextStrength = sanitizeVocalStrength(desiredVocalRemovalStrength)
-        val nextLow = sanitizeVocalLowCutHz(desiredVocalRemovalLowCutHz).coerceAtMost(sampleRateHz * 0.25)
-        val nextHigh = sanitizeVocalHighCutHz(desiredVocalRemovalHighCutHz).coerceAtMost(sampleRateHz * 0.44)
-        val nextBass = sanitizeVocalBassBoostDb(desiredVocalRemovalBassBoostDb)
-
-        targetVocalWet = if (nextEnabled && nextStrength > 1e-4) 1.0 else 0.0
-        currentVocalStrength = nextStrength
-
-        if (abs(currentVocalLowCutHz - nextLow) > 0.5 ||
-            abs(currentVocalHighCutHz - nextHigh) > 0.5 ||
-            abs(currentVocalBassBoostDb - nextBass) > 0.05
-        ) {
-            currentVocalLowCutHz = nextLow
-            currentVocalHighCutHz = nextHigh
-            currentVocalBassBoostDb = nextBass
-            vocalRemover.configure(
-                sampleRateHz = sampleRateHz,
-                lowCutHz = nextLow,
-                highCutHz = nextHigh,
-                bassBoostDb = nextBass,
-            )
-        }
-        if (wasOff && targetVocalWet > 0.0) {
-            resetVocalRemovalFilters()
-        }
-        if (immediate) {
-            currentVocalWet = targetVocalWet
-            resetVocalRemovalFilters()
-        }
     }
 
     override fun onReset() {
         channelBanks = emptyArray()
         kWeightBanks = emptyArray()
         convolver.reset()
-        resetVocalRemovalFilters()
-        currentVocalLowCutHz = -1.0
-        currentVocalHighCutHz = -1.0
-        currentVocalBassBoostDb = -1.0
         crossfadeRemainingFrames = 0
         appliedVersion = -1
         appliedCustomBandsVersion = -1
@@ -531,7 +435,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         targetLevelerWet = if (nextLeveling) 1.0 else 0.0
         targetLiveWidthWet = if (nextPreset == "live") 1.0 else 0.0
         targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
-        syncVocalRemovalState(sampleRateHz, immediate = false)
 
         if (tVer != appliedTrackResetVersion) {
             appliedTrackResetVersion = tVer
@@ -577,7 +480,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
         val out = replaceOutputBuffer(remaining)
 
-        // True Bit-Perfect Passthrough when flat EQ + spatial OFF + leveling OFF + 0dB output gain + vocal removal OFF + no active transitions
+        // True Bit-Perfect Passthrough when flat EQ + spatial OFF + leveling OFF + 0dB output gain + no active transitions
         val isBitPerfect = currentPreset == "flat" &&
             !convolver.isActive() &&
             crossfadeRemainingFrames == 0 &&
@@ -585,8 +488,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentLevelerWet == 0.0 &&
             targetLiveWidthWet == 0.0 &&
             currentLiveWidthWet == 0.0 &&
-            targetVocalWet == 0.0 &&
-            currentVocalWet == 0.0 &&
             abs(targetOutputGainLinear - 1.0) < 1e-6 &&
             abs(currentOutputGainLinear - 1.0) < 1e-6 &&
             abs(currentMakeupLinear - 1.0) < 1e-6
@@ -716,13 +617,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentLevelerWet = (currentLevelerWet - levelerWetStep).coerceAtLeast(targetLevelerWet)
         }
 
-        // Advance vocal-removal wet ramp smoothly (zero pop when toggling karaoke mode)
-        if (currentVocalWet < targetVocalWet) {
-            currentVocalWet = (currentVocalWet + levelerWetStep).coerceAtMost(targetVocalWet)
-        } else if (currentVocalWet > targetVocalWet) {
-            currentVocalWet = (currentVocalWet - levelerWetStep).coerceAtLeast(targetVocalWet)
-        }
-
         // Advance Live stereo stage width ramp smoothly
         if (currentLiveWidthWet < targetLiveWidthWet) {
             currentLiveWidthWet = (currentLiveWidthWet + levelerWetStep).coerceAtMost(targetLiveWidthWet)
@@ -764,8 +658,8 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        // Gentle M/S stereo width enhancement for "live" preset (skipped while vocal removal already expands side)
-        if (channels == 2 && currentLiveWidthWet > 1e-6 && currentVocalWet <= 1e-6) {
+        // Gentle M/S stereo width enhancement for "live" preset
+        if (channels == 2 && currentLiveWidthWet > 1e-6) {
             val mid = 0.5 * (samples[0] + samples[1])
             val side = 0.5 * (samples[0] - samples[1]) * (1.0 + 0.22 * currentLiveWidthWet)
             samples[0] = mid + side
@@ -777,19 +671,6 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             convolver.processStereoSample(samples[0], samples[1], convolverFramePair)
             samples[0] = convolverFramePair[0]
             samples[1] = convolverFramePair[1]
-        }
-
-        // Stage 1.8: Zero-FFT 3-band LR4 Time-Domain Vocal Removal (stereo only)
-        if (channels == 2 && currentVocalWet > 1e-6) {
-            vocalRemover.processSample(
-                inL = samples[0],
-                inR = samples[1],
-                strength = currentVocalStrength,
-                wet = currentVocalWet,
-                outPair = vocalFramePair,
-            )
-            samples[0] = vocalFramePair[0]
-            samples[1] = vocalFramePair[1]
         }
 
         // Stage 2: ITU-R BS.1770-4 K-weighted side-chain measurement + bidirectional AGC
@@ -913,59 +794,12 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         const val MIN_GAIN_DB = -18.0
         const val MAX_GAIN_DB = 7.5
         const val NOISE_FLOOR_LUFS = -58.0
-        const val DEFAULT_VOCAL_LOW_CUT_HZ = 100.0
-        const val DEFAULT_VOCAL_HIGH_CUT_HZ = 7500.0
-        const val DEFAULT_VOCAL_BASS_BOOST_DB = 1.5
-        private const val BUTTERWORTH_Q = 0.7071067811865476
 
         fun sanitizeOutputGainDb(raw: Double): Double {
             if (!raw.isFinite()) return 0.0
             return raw.coerceIn(MIN_OUTPUT_GAIN_DB, MAX_OUTPUT_GAIN_DB)
         }
 
-        fun sanitizeVocalStrength(raw: Double): Double {
-            if (!raw.isFinite()) return 1.0
-            return raw.coerceIn(0.0, 1.0)
-        }
-
-        fun sanitizeVocalLowCutHz(raw: Double): Double {
-            if (!raw.isFinite()) return DEFAULT_VOCAL_LOW_CUT_HZ
-            return raw.coerceIn(70.0, 400.0)
-        }
-
-        fun sanitizeVocalHighCutHz(raw: Double): Double {
-            if (!raw.isFinite()) return DEFAULT_VOCAL_HIGH_CUT_HZ
-            return raw.coerceIn(2200.0, 10000.0)
-        }
-
-        fun sanitizeVocalBassBoostDb(raw: Double): Double {
-            if (!raw.isFinite()) return DEFAULT_VOCAL_BASS_BOOST_DB
-            return raw.coerceIn(0.0, 6.0)
-        }
-
-        internal fun designButterworthLowPass(fc: Double, fs: Double, out: BiquadCoeffs) {
-            val w0 = 2.0 * PI * fc.coerceIn(20.0, fs * 0.45) / fs
-            val cosW0 = cos(w0)
-            val alpha = sin(w0) / (2.0 * BUTTERWORTH_Q)
-            val a0 = 1.0 + alpha
-            out.b0 = ((1.0 - cosW0) * 0.5) / a0
-            out.b1 = (1.0 - cosW0) / a0
-            out.b2 = ((1.0 - cosW0) * 0.5) / a0
-            out.a1 = (-2.0 * cosW0) / a0
-            out.a2 = (1.0 - alpha) / a0
-        }
-
-        internal fun designButterworthHighPass(fc: Double, fs: Double, out: BiquadCoeffs) {
-            val w0 = 2.0 * PI * fc.coerceIn(20.0, fs * 0.45) / fs
-            val cosW0 = cos(w0)
-            val alpha = sin(w0) / (2.0 * BUTTERWORTH_Q)
-            val a0 = 1.0 + alpha
-            out.b0 = ((1.0 + cosW0) * 0.5) / a0
-            out.b1 = (-(1.0 + cosW0)) / a0
-            out.b2 = ((1.0 + cosW0) * 0.5) / a0
-            out.a1 = (-2.0 * cosW0) / a0
-            out.a2 = (1.0 - alpha) / a0
-        }
         private const val NOISE_ACTIVITY_GATE_LUFS = -44.0
         private const val INTEGRATED_GATE_LUFS = -65.0
         private const val LEVELER_ATTACK_SECONDS = 0.022         // 22ms fast downward protection against blasts

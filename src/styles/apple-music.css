@@ -237,12 +237,11 @@ html.np-dark-backdrop body {
   border: 0.5px solid var(--glass-border);
 }
 
-/* iOS 26 Liquid Glass Sheet Panel (GPU-fast surface: zero costly 92vh backdrop-filter drag jank) */
+/* iOS 26 Liquid Glass Sheet Panel (GPU-fast surface without permanent double will-change layer flicker) */
 .lg-sheet-panel {
   background: var(--lg-sheet-bg);
   box-shadow: var(--lg-specular), 0 -12px 44px rgba(0, 0, 0, 0.16);
   border-top: 0.75px solid var(--glass-border);
-  will-change: transform;
 }
 
 /* Dedicated outer slide wrapper so Vue <Transition> enter/leave NEVER clashes with inner drag transform */
@@ -251,7 +250,6 @@ html.np-dark-backdrop body {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  will-change: transform;
 }
 
 /* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker over NowPlaying!) */

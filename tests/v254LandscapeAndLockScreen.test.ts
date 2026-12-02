@@ -139,7 +139,6 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
     expect(svc).toContain('SLOT_BACK_SECONDARY');
     expect(svc).toContain('SLOT_FORWARD_SECONDARY');
     expect(svc).toContain('previousTracksHistory');
-    expect(svc).not.toContain('ACTION_SCREEN_OFF');
     expect(svc).not.toContain('setLockScreenLyrics');
     expect(svc).not.toContain('MeluneLockScreenActivity');
 

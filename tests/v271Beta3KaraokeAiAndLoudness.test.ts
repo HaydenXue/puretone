@@ -32,21 +32,23 @@ function createMemoryStorage(): Storage {
 }
 
 describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () => {
-  it('configures Android TimeDomainVocalRemover & +2.5dB loudness DSP without removed ONNX Runtime', () => {
+  it('configures Android +2.5dB loudness DSP without removed ONNX Runtime or retired local vocal remover', () => {
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 46');
-    expect(gradle).toContain('versionName "2.7.2-beta.1"');
+    expect(gradle).toContain('versionCode 47');
+    expect(gradle).toContain('versionName "2.7.2-beta.2"');
     expect(gradle).toContain("abiFilters 'arm64-v8a'");
     expect(gradle).not.toContain('com.microsoft.onnxruntime:onnxruntime-android');
 
-    const timeDomainKt = read('android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt');
-    expect(timeDomainKt).toContain('class TimeDomainVocalRemover');
-    expect(timeDomainKt).toContain('Lr4FilterPair');
+    const timeDomainPath = path.resolve(
+      process.cwd(),
+      'android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt',
+    );
+    expect(fs.existsSync(timeDomainPath)).toBe(false);
 
     const dspKt = read('android/app/src/main/java/com/xhd2005/puretone/player/PureToneDspAudioProcessor.kt');
     expect(dspKt).toContain('fun setOutputGainDb');
     expect(dspKt).toContain('DEFAULT_TARGET_LUFS = -11.0');
-    expect(dspKt).toContain('TimeDomainVocalRemover');
+    expect(dspKt).not.toContain('TimeDomainVocalRemover');
     expect(dspKt).toContain('SOFT_LIMIT_CEILING = 0.977');
   });
 
@@ -97,8 +99,8 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
-    expect(manifest.minAppVersion).toBe('2.7.2-beta.1');
+    expect(manifest.version).toBe('3.2.0');
+    expect(manifest.minAppVersion).toBe('2.7.2-beta.2');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -106,7 +108,6 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
 
     let swapCalls = 0;
     let restoreCalls = 0;
-    let localCalls = 0;
 
     const resolveSpy = vi.spyOn(kugouApi, 'resolveSongEffectUrl').mockImplementation(async (_song, effectId) =>
       effectId === 'accompany'
@@ -115,16 +116,13 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
     );
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.2-beta.1',
+      getAppVersion: () => '2.7.2-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
       refreshAccount: async () => {},
       showToast: () => {},
       getCurrentTrack: () => ({ id: 's1', hash: 'h123', title: 'Test', artist: 'Singer', album: '', duration: 200, coverUrl: '' }),
-      setVocalRemovalConfig: async () => {
-        localCalls += 1;
-      },
       swapTrackVariantStream: async () => {
         swapCalls += 1;
         return { ok: true, count: 1 };
@@ -153,7 +151,6 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
 
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'off' });
     expect(restoreCalls).toBe(1);
-    expect(localCalls).toBeGreaterThanOrEqual(1);
 
     const store = usePluginsStore();
     expect(typeof store.setKaraokeStrength).toBe('function');

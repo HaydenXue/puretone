@@ -78,6 +78,8 @@ export interface LocalAudioTrackInfo {
   mimeType: string;
   format: string;
   dateAdded: number;
+  coverFilePath?: string;
+  coverUrl?: string;
 }
 
 export interface LocalAudioFolderInfo {
@@ -223,14 +225,20 @@ export interface EchoSystemPluginInterface {
   saveImageToGallery(options: { base64Image: string; fileName?: string }): Promise<{ saved: boolean }>;
   shareImage(options: { base64Image: string; title?: string }): Promise<{ launched: boolean; message?: string }>;
   shareQrToWeChat(options: { base64Image: string }): Promise<{ launched: boolean; message?: string }>;
-  startAudioMatchCapture(options?: { maxDurationMs?: number }): Promise<{
+  startAudioMatchCapture(options?: {
+    maxDurationMs?: number;
+    background?: boolean;
+    floatingCapsule?: boolean;
+  }): Promise<{
     granted: boolean;
     started?: boolean;
     sampleRate?: number;
+    backgroundActive?: boolean;
     error?: string;
   }>;
-  getAudioMatchSnapshot(): Promise<AudioMatchCaptureSnapshot>;
+  getAudioMatchSnapshot(options?: { includePcm?: boolean }): Promise<AudioMatchCaptureSnapshot>;
   stopAudioMatchCapture(): Promise<{ stopped: boolean }>;
+  notifyAudioMatchResult(options: { title: string; artist?: string }): Promise<{ ok: boolean }>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -548,10 +556,15 @@ export const echoSystem = {
         total: 0,
         folders: [],
       }));
+      const rawTracks = Array.isArray(res?.tracks) ? res.tracks : [];
+      const tracks = rawTracks.map((t: LocalAudioTrackInfo) => ({
+        ...t,
+        coverUrl: t.coverUrl || (t.coverFilePath ? Capacitor.convertFileSrc(t.coverFilePath) : ''),
+      }));
       return {
         granted: Boolean(res?.granted),
-        tracks: Array.isArray(res?.tracks) ? res.tracks : [],
-        total: Number(res?.total || 0),
+        tracks,
+        total: Number(res?.total || tracks.length || 0),
         folders: Array.isArray(res?.folders) ? res.folders : [],
       };
     }
@@ -755,33 +768,60 @@ export const echoSystem = {
     return EchoSystemNative.shareQrToWeChat({ base64Image });
   },
 
-  async startAudioMatchCapture(maxDurationMs = 12000): Promise<{
+  async startAudioMatchCapture(
+    options: number | { maxDurationMs?: number; background?: boolean; floatingCapsule?: boolean } = 12000,
+  ): Promise<{
     granted: boolean;
     started?: boolean;
     sampleRate?: number;
+    backgroundActive?: boolean;
     error?: string;
   }> {
     if (!Capacitor.isNativePlatform()) {
       return { granted: false, started: false, error: '仅支持在 Android 真机进行听歌识曲录音' };
     }
-    return EchoSystemNative.startAudioMatchCapture({ maxDurationMs }).catch((err: any) => ({
-      granted: false,
-      started: false,
-      error: err?.message || '无法启动麦克风录音',
-    }));
+    const payload =
+      typeof options === 'number'
+        ? { maxDurationMs: options, background: false, floatingCapsule: false }
+        : {
+            maxDurationMs: options.maxDurationMs ?? 12000,
+            background: Boolean(options.background),
+            floatingCapsule: Boolean(options.floatingCapsule),
+          };
+    return EchoSystemNative.startAudioMatchCapture(payload)
+      .then((res: any) => ({
+        granted: Boolean(res?.granted ?? res?.permissionGranted),
+        started: Boolean(res?.started),
+        sampleRate: Number(res?.sampleRate || 8000),
+        backgroundActive: Boolean(res?.backgroundActive),
+        error: res?.error,
+      }))
+      .catch((err: any) => ({
+        granted: false,
+        started: false,
+        error: err?.message || '无法启动麦克风录音',
+      }));
   },
 
-  async getAudioMatchSnapshot(): Promise<AudioMatchCaptureSnapshot> {
+  async getAudioMatchSnapshot(includePcm = true): Promise<AudioMatchCaptureSnapshot> {
     if (!Capacitor.isNativePlatform()) {
       return { bytesCount: 0, durationMs: 0, level: 0, pcmBase64: '', active: false };
     }
-    return EchoSystemNative.getAudioMatchSnapshot().catch(() => ({
-      bytesCount: 0,
-      durationMs: 0,
-      level: 0,
-      pcmBase64: '',
-      active: false,
-    }));
+    return EchoSystemNative.getAudioMatchSnapshot({ includePcm })
+      .then((res: any) => ({
+        bytesCount: Number(res?.bytesCount || 0),
+        durationMs: Number(res?.durationMs || 0),
+        level: Number(res?.level || 0),
+        pcmBase64: String(res?.pcmBase64 || ''),
+        active: Boolean(res?.active ?? res?.isRecording),
+      }))
+      .catch(() => ({
+        bytesCount: 0,
+        durationMs: 0,
+        level: 0,
+        pcmBase64: '',
+        active: false,
+      }));
   },
 
   async stopAudioMatchCapture(): Promise<{ stopped: boolean }> {
@@ -789,6 +829,15 @@ export const echoSystem = {
       return { stopped: true };
     }
     return EchoSystemNative.stopAudioMatchCapture().catch(() => ({ stopped: true }));
+  },
+
+  async notifyAudioMatchResult(title: string, artist = ''): Promise<boolean> {
+    if (!Capacitor.isNativePlatform() || !title.trim()) return false;
+    const res = await EchoSystemNative.notifyAudioMatchResult({
+      title: title.trim(),
+      artist: artist.trim(),
+    }).catch(() => ({ ok: false }));
+    return Boolean(res?.ok);
   },
 
   async onInsetsChange(cb: (insets: SafeAreaInsets) => void): Promise<() => void> {

@@ -396,12 +396,17 @@ watch(
   },
 );
 
-// ---- Dual-Mode Drag Reordering for Up Next Queue (Instant ≡ Grip Handle + Touch/Mouse Long-Press) ----
+// ---- Direct-DOM Zero-Flicker Drag Reordering for Up Next Queue (Instant ≡ Grip Handle + Touch Long-Press) ----
 const queueScrollRef = ref<HTMLElement | null>(null);
 const draggingQueueIndex = ref(-1);
-const dragOverQueueIndex = ref(-1);
-const dragRowTranslateY = ref(0);
+const queueCommitting = ref(false);
 
+const queueRowEls = new Map<number, HTMLElement>();
+let dragOverQueueIdx = -1;
+let dragRowTranslateY = 0;
+let queueDragPaintRaf = 0;
+let queueCommitRaf1 = 0;
+let queueCommitRaf2 = 0;
 let queueTouchId: number | null = null;
 let queueMouseActive = false;
 let queueHoldTimer: ReturnType<typeof setTimeout> | null = null;
@@ -412,6 +417,61 @@ let queueDragCurrentClientY = 0;
 let queueRowPitch = 64;
 let queueSuppressClickUntil = 0;
 let queueAutoScrollRaf = 0;
+
+function setQueueRowEl(rowIndex: number, el: unknown) {
+  if (el instanceof HTMLElement) {
+    queueRowEls.set(rowIndex, el);
+  } else {
+    queueRowEls.delete(rowIndex);
+  }
+}
+
+function clearQueueRowDomTransforms() {
+  if (queueDragPaintRaf) {
+    cancelAnimationFrame(queueDragPaintRaf);
+    queueDragPaintRaf = 0;
+  }
+  queueRowEls.forEach((el) => {
+    el.style.transform = '';
+    el.style.transition = '';
+    el.style.zIndex = '';
+    el.style.position = '';
+  });
+}
+
+function paintQueueDragFrame() {
+  queueDragPaintRaf = 0;
+  const from = draggingQueueIndex.value;
+  if (from < 0) return;
+  const to = dragOverQueueIdx;
+  const dy = dragRowTranslateY;
+
+  queueRowEls.forEach((el, rowIndex) => {
+    if (rowIndex === from) {
+      el.style.position = 'relative';
+      el.style.zIndex = '30';
+      el.style.transition = 'none';
+      el.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.02)`;
+      return;
+    }
+    let shiftY = 0;
+    if (from < to && rowIndex > from && rowIndex <= to) {
+      shiftY = -queueRowPitch;
+    } else if (from > to && rowIndex >= to && rowIndex < from) {
+      shiftY = queueRowPitch;
+    }
+    el.style.position = '';
+    el.style.zIndex = '';
+    el.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
+    el.style.transform = shiftY !== 0 ? `translate3d(0, ${shiftY}px, 0)` : 'translate3d(0, 0, 0)';
+  });
+}
+
+function scheduleQueueDragPaint() {
+  if (!queueDragPaintRaf) {
+    queueDragPaintRaf = requestAnimationFrame(paintQueueDragFrame);
+  }
+}
 
 function stopQueueAutoScroll() {
   if (queueAutoScrollRaf) {
@@ -425,7 +485,7 @@ function updateQueueDragTarget(clientY: number) {
   const scrollEl = queueScrollRef.value;
   const scrollDelta = scrollEl ? scrollEl.scrollTop - queueDragStartScrollTop : 0;
   const dy = (clientY - queueDragStartY) + scrollDelta;
-  dragRowTranslateY.value = dy;
+  dragRowTranslateY = dy;
 
   const fromIdx = draggingQueueIndex.value;
   if (fromIdx < 0) return;
@@ -434,10 +494,11 @@ function updateQueueDragTarget(clientY: number) {
   const maxIdx = Math.max(minIdx, win.end - 1);
   const offsetSlots = Math.round(dy / Math.max(44, queueRowPitch));
   const nextTarget = Math.max(minIdx, Math.min(maxIdx, fromIdx + offsetSlots));
-  if (nextTarget !== dragOverQueueIndex.value) {
-    dragOverQueueIndex.value = nextTarget;
+  if (nextTarget !== dragOverQueueIdx) {
+    dragOverQueueIdx = nextTarget;
     echoSystem.haptic('selection');
   }
+  scheduleQueueDragPaint();
 }
 
 function stepQueueAutoScroll() {
@@ -478,14 +539,14 @@ function cancelQueueDrag() {
   }
   stopQueueAutoScroll();
   detachQueueWindowListeners();
+  clearQueueRowDomTransforms();
   const scroller = queueScrollRef.value;
   if (scroller) {
-    scroller.style.overflowY = '';
     scroller.style.touchAction = '';
   }
   draggingQueueIndex.value = -1;
-  dragOverQueueIndex.value = -1;
-  dragRowTranslateY.value = 0;
+  dragOverQueueIdx = -1;
+  dragRowTranslateY = 0;
   queueTouchId = null;
   queueMouseActive = false;
 }
@@ -496,20 +557,25 @@ function beginActiveQueueDrag(rowIndex: number) {
     queueHoldTimer = null;
   }
   draggingQueueIndex.value = rowIndex;
-  dragOverQueueIndex.value = rowIndex;
-  dragRowTranslateY.value = 0;
+  dragOverQueueIdx = rowIndex;
+  dragRowTranslateY = 0;
   const scroller = queueScrollRef.value;
   if (scroller) {
-    scroller.style.overflowY = 'hidden';
+    // Keep overflowY untouched so Chromium's composited scroll layer never tears down & flashes!
     scroller.style.touchAction = 'none';
   }
+  scheduleQueueDragPaint();
   echoSystem.haptic('medium');
 }
 
 function commitAndFinishQueueDrag() {
   const fromIdx = draggingQueueIndex.value;
-  const toIdx = dragOverQueueIndex.value;
-  cancelQueueDrag();
+  const toIdx = dragOverQueueIdx;
+  if (queueCommitRaf1) cancelAnimationFrame(queueCommitRaf1);
+  if (queueCommitRaf2) cancelAnimationFrame(queueCommitRaf2);
+
+  // Suppress CSS transitions across the atomic DOM reorder commit so rows never snap-flash
+  queueCommitting.value = true;
   if (fromIdx >= 0) {
     queueSuppressClickUntil = performance.now() + 280;
     if (toIdx >= 0 && toIdx !== fromIdx) {
@@ -517,6 +583,14 @@ function commitAndFinishQueueDrag() {
       echoSystem.haptic('light');
     }
   }
+  cancelQueueDrag();
+  queueCommitRaf1 = requestAnimationFrame(() => {
+    queueCommitRaf1 = 0;
+    queueCommitRaf2 = requestAnimationFrame(() => {
+      queueCommitRaf2 = 0;
+      queueCommitting.value = false;
+    });
+  });
 }
 
 function findTrackedTouch(touches: TouchList): Touch | null {
@@ -640,30 +714,6 @@ function onQueueRowTouchStart(e: TouchEvent, rowIndex: number) {
 function handleQueueRowClick(rowIndex: number) {
   if (performance.now() < queueSuppressClickUntil || draggingQueueIndex.value >= 0) return;
   void player.playQueue(player.queue, rowIndex);
-}
-
-function getQueueRowStyle(rowIndex: number): Record<string, string> {
-  const from = draggingQueueIndex.value;
-  const to = dragOverQueueIndex.value;
-  if (from < 0) return {};
-  if (rowIndex === from) {
-    return {
-      transform: `translate3d(0, ${dragRowTranslateY.value.toFixed(1)}px, 0) scale(1.02)`,
-      transition: 'none',
-      zIndex: '30',
-      position: 'relative',
-    };
-  }
-  let shiftY = 0;
-  if (from < to && rowIndex > from && rowIndex <= to) {
-    shiftY = -queueRowPitch;
-  } else if (from > to && rowIndex >= to && rowIndex < from) {
-    shiftY = queueRowPitch;
-  }
-  return {
-    transform: shiftY !== 0 ? `translate3d(0, ${shiftY}px, 0)` : 'translate3d(0, 0, 0)',
-    transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-  };
 }
 
 // ==================== DIRECT-DOM 3-SLOT RING CAROUSEL & HERO MORPH ====================
@@ -1840,7 +1890,11 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
               </div>
             </div>
 
-            <div ref="queueScrollRef" class="flex-1 am-scroll -mx-2 px-2 space-y-1">
+            <div
+              ref="queueScrollRef"
+              class="flex-1 am-scroll -mx-2 px-2 space-y-1"
+              :class="{ 'is-queue-committing': queueCommitting }"
+            >
               <button
                 v-if="queueWindow.hasPrev"
                 type="button"
@@ -1853,12 +1907,12 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
               <div
                 v-for="row in visibleQueueItems"
                 :key="row.item.id || `${row.item.hash}-${row.index}`"
+                :ref="(el) => setQueueRowEl(row.index, el)"
                 class="np-queue-row flex items-center p-2 rounded-xl select-none"
                 :class="[
                   row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10',
                   row.index === draggingQueueIndex ? 'is-dragging bg-white/24 shadow-lg' : '',
                 ]"
-                :style="getQueueRowStyle(row.index)"
                 @touchstart.passive="onQueueRowTouchStart($event, row.index)"
                 @contextmenu.prevent
                 @click="handleQueueRowClick(row.index)"
@@ -2577,5 +2631,9 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
 .np-queue-row.is-dragging {
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
   outline: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.is-queue-committing .np-queue-row {
+  transition: none !important;
 }
 </style>

@@ -17,7 +17,7 @@ const accounts = useAccountsStore();
           <Icon :icon="iconShieldCheck" class="w-6 h-6" />
         </div>
         <h3 class="text-[18px] font-bold text-center text-[var(--text-primary)]">酷狗安全验证</h3>
-        <p class="text-[13px] text-[var(--text-secondary)] text-center mt-1.5 leading-relaxed">
+        <p class="text-[13px] text-[var(--text-secondary)] text-center mt-1.5 leading-relaxed break-all">
           酷狗风控返回验证事件（{{ accounts.pendingChallenge.eventId }}）。请在酷狗概念版完成一次安全校验后点击「已验证并重试」。
         </p>
 

@@ -59,7 +59,9 @@ export interface SpatialEffectItem {
   irsUrl: string;
   irsUrls: string[];
   iconUrl?: string;
-  source: 'artist' | 'headphone';
+  intro?: string;
+  tags?: string[];
+  source: 'artist' | 'headphone' | 'market';
 }
 
 export interface HeadphoneBrandItem {
@@ -91,6 +93,33 @@ export interface AudioMatchResult {
   dist: number;
 }
 
+export type PersonalFmMode = 'normal' | 'small' | 'peak' | 'radio';
+export type PersonalFmPoolId = 0 | 1 | 2;
+
+export interface FmStationItem {
+  fmid: string;
+  fmtype: number;
+  name: string;
+  category: string;
+  coverUrl?: string;
+}
+
+export interface RankChartPreviewSong {
+  title: string;
+  artist: string;
+  coverUrl?: string;
+}
+
+export interface RankChartSummary {
+  rankId: number;
+  name: string;
+  intro: string;
+  zone: string;
+  updateFrequency: string;
+  coverUrl: string;
+  previewSongs: RankChartPreviewSong[];
+}
+
 const STANDARD_ANDROID_APPID = 1005;
 const STANDARD_ANDROID_CLIENTVER = 11430;
 const STANDARD_SIGN_KEY_SALT = '57ae12eb6890223e355ccfcb74edf70d';
@@ -114,9 +143,104 @@ function signStandardAndroidParams(params: Record<string, unknown>, data = ''): 
 }
 
 const DEVICE_STORAGE_KEY = 'kugou.device.identity.v1';
+const STANDARD_DEVICE_STORAGE_KEY = 'kugou.device.std.v1';
 
 const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | KugouModuleFn>> = {
   '/register/dev': () => import('@kugou/module/register_dev.js'),
+  '/register/dev/standard': async () => ({
+    default: async (params, useAxios) => {
+      const cryptoMod = (await import('@kugou/util/crypto.js')) as Record<string, any>;
+      const cryptoUtil = cryptoMod.default || cryptoMod;
+      const cookie = ((params?.cookie as Record<string, string>) || {}) as Record<string, string>;
+      const guid = String(params?.guid || cookie.KUGOU_API_GUID || randomHex(32));
+      const mid = String(params?.mid || cookie.KUGOU_API_MID || randomHex(32));
+      const dataMap = {
+        availableRamSize: 4983533568,
+        availableRomSize: 48114719,
+        availableSDSize: 48114717,
+        basebandVer: '',
+        batteryLevel: 100,
+        batteryStatus: 3,
+        brand: 'Redmi',
+        buildSerial: 'unknown',
+        device: 'marble',
+        imei: guid,
+        imsi: '',
+        manufacturer: 'Xiaomi',
+        uuid: guid,
+        accelerometer: false,
+        accelerometerValue: '',
+        gravity: false,
+        gravityValue: '',
+        gyroscope: false,
+        gyroscopeValue: '',
+        light: false,
+        lightValue: '',
+        magnetic: false,
+        magneticValue: '',
+        orientation: false,
+        orientationValue: '',
+        pressure: false,
+        pressureValue: '',
+        step_counter: false,
+        step_counterValue: '',
+        temperature: false,
+        temperatureValue: '',
+      };
+      const aesEncrypt = cryptoUtil.playlistAesEncrypt(dataMap);
+      const forgeMod = await import('node-forge');
+      const forge = forgeMod.default ?? forgeMod;
+      const pPayloadBytes = Buffer.from(JSON.stringify({ aes: aesEncrypt.key, uid: 0, token: '' }), 'utf8');
+      let pBinary = '';
+      for (let i = 0; i < pPayloadBytes.length; i += 1) {
+        pBinary += String.fromCharCode(pPayloadBytes[i]);
+      }
+      const stdRsaPubKey = forge.pki.publicKeyFromPem(String(cryptoUtil.publicRasKey || ''));
+      const p = forge.util.bytesToHex(stdRsaPubKey.encrypt(pBinary, 'RSAES-PKCS1-V1_5'));
+      const clienttime = Math.floor(Date.now() / 1000);
+      const reqParams: Record<string, unknown> = {
+        dfid: '-',
+        mid,
+        uuid: '-',
+        appid: STANDARD_ANDROID_APPID,
+        clientver: STANDARD_ANDROID_CLIENTVER,
+        clienttime,
+        part: 1,
+        platid: 1,
+        p,
+      };
+      reqParams.signature = signStandardAndroidParams(reqParams, aesEncrypt.str);
+
+      const res = await useAxios({
+        baseURL: 'https://userservice.kugou.com',
+        url: '/risk/v3/r_register_dev',
+        method: 'POST',
+        data: aesEncrypt.str,
+        params: reqParams,
+        encryptType: 'android',
+        notSign: true,
+        notSignature: true,
+        clearDefaultParams: true,
+        cookie: { ...cookie, KUGOU_API_GUID: guid, KUGOU_API_MID: mid, dfid: '-' },
+        responseType: 'arraybuffer',
+      });
+      const rawBuf = res.body as any;
+      const b64 =
+        typeof rawBuf === 'string'
+          ? rawBuf
+          : rawBuf instanceof ArrayBuffer
+            ? Buffer.from(new Uint8Array(rawBuf)).toString('base64')
+            : ArrayBuffer.isView(rawBuf)
+              ? Buffer.from(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength).toString('base64')
+              : rawBuf && typeof rawBuf.toString === 'function'
+                ? String(rawBuf.toString('base64'))
+                : '';
+      if (b64) {
+        res.body = cryptoUtil.playlistAesDecrypt({ str: b64, key: aesEncrypt.key });
+      }
+      return res;
+    },
+  }),
   '/captcha/sent': () => import('@kugou/module/captcha_sent.js'),
   '/login/cellphone': () => import('@kugou/module/login_cellphone.js'),
   '/login': () => import('@kugou/module/login.js'),
@@ -200,12 +324,11 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
       const rawQuality = String(params.quality || '');
       const quality = magicSet.has(rawQuality) ? `magic_${rawQuality}` : params.quality || 128;
       const cookie = ((params?.cookie as Record<string, string>) || {}) as Record<string, string>;
-      const dfid = cookie.dfid && cookie.dfid !== '-' ? cookie.dfid : randomHex(24);
-      const mid = String(cookie.KUGOU_API_MID || cookie.mid || '');
+      const dfid = String(params._stdDfid || (cookie.dfid && cookie.dfid !== '-' ? cookie.dfid : randomHex(24)));
+      const mid = String(params._stdMid || cookie.KUGOU_API_MID || cookie.mid || '');
       const clienttime = Math.floor(Date.now() / 1000);
-      const token = cookie.token || (params.token ? String(params.token) : '');
-      const userid = cookie.userid || (params.userid ? String(params.userid) : '');
 
+      // Standard Android appid=1005 anonymous request (NEVER mix lite appid=3116 token/userid -> avoids SSA risk challenge)
       const dataMap: Record<string, unknown> = {
         dfid,
         mid,
@@ -230,9 +353,7 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
         cdnBackup: 1,
         module: '',
       };
-      if (token) dataMap.token = token;
-      if (userid && userid !== '0') dataMap.userid = userid;
-      dataMap.key = signStandardKey(dataMap.hash, mid, userid, STANDARD_ANDROID_APPID);
+      dataMap.key = signStandardKey(dataMap.hash, mid, 0, STANDARD_ANDROID_APPID);
       dataMap.signature = signStandardAndroidParams(dataMap);
 
       return useAxios({
@@ -245,7 +366,7 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
         notSign: true,
         notSignature: true,
         clearDefaultParams: true,
-        cookie: { ...cookie, dfid },
+        cookie: { KUGOU_API_MID: mid, dfid },
       });
     },
   }),
@@ -307,7 +428,32 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   '/effects/match': () => import('@kugou/module/effects_match.js'),
   '/effects/brand': () => import('@kugou/module/effects_brand.js'),
   '/effects/brand/detail': () => import('@kugou/module/effects_brand_detail.js'),
+  '/effects/market': async () => ({
+    default: (params, useAxios) =>
+      useAxios({
+        baseURL: 'http://mobilecdngz.kugou.com',
+        url: '/api/v3/sound/list',
+        method: 'GET',
+        params: {
+          plat: 2,
+          version: 12460,
+          apiver: 2,
+          classify: Number(params?.classify ?? 3),
+          sort: Number(params?.sort ?? 2),
+          page: Number(params?.page ?? 1),
+          pagesize: Number(params?.pagesize ?? 30),
+        },
+        encryptType: 'android',
+        clearDefaultParams: true,
+        cookie: (params?.cookie as Record<string, unknown>) || {},
+      }),
+  }),
   '/song/climax': () => import('@kugou/module/song_climax.js'),
+  '/rank/list': () => import('@kugou/module/rank_list.js'),
+  '/rank/audio': () => import('@kugou/module/rank_audio.js'),
+  '/top/song': () => import('@kugou/module/top_song.js'),
+  '/fm/recommend': () => import('@kugou/module/fm_recommend.js'),
+  '/fm/songs': () => import('@kugou/module/fm_songs.js'),
   '/team/period/info': () => import('@kugou/module/team_period_info.js'),
   '/team/my/info': () => import('@kugou/module/team_my_info.js'),
   '/team/my': () => import('@kugou/module/team_my.js'),
@@ -321,6 +467,8 @@ const moduleCache = new Map<string, KugouModuleFn>();
 let createRequestFn: ((cfg: Record<string, unknown>) => Promise<KugouApiResponse>) | null = null;
 let deviceIdentity: DeviceIdentity | null = null;
 let initPromise: Promise<DeviceIdentity> | null = null;
+let standardDeviceIdentity: DeviceIdentity | null = null;
+let standardInitPromise: Promise<DeviceIdentity> | null = null;
 let activeAuth: { token: string; userid: string; t1?: string } | null = null;
 let verificationHandler: VerificationHandler | null = null;
 
@@ -404,6 +552,54 @@ export async function initKugouEngine(): Promise<DeviceIdentity> {
 
 export function getDeviceIdentity(): DeviceIdentity | null {
   return deviceIdentity;
+}
+
+export async function initStandardDeviceIdentity(): Promise<DeviceIdentity> {
+  if (standardDeviceIdentity && standardDeviceIdentity.dfid && standardDeviceIdentity.dfid !== '-') {
+    return standardDeviceIdentity;
+  }
+  if (standardInitPromise) return standardInitPromise;
+
+  standardInitPromise = (async () => {
+    const utilMod = (await import('@kugou/util/util.js')) as Record<string, any>;
+    const util = utilMod.default || utilMod;
+
+    const saved = await echoSystem.kvGetJson<Partial<DeviceIdentity> | null>(STANDARD_DEVICE_STORAGE_KEY, null);
+    const guid = saved?.guid || (typeof util.generateGuid === 'function' ? util.generateGuid() : randomHex(32));
+    const mid = saved?.mid || (typeof util.calculateMid === 'function' ? String(util.calculateMid(guid)) : randomHex(32));
+    const webglHash = saved?.webglHash || randomHex(32);
+    const mac = saved?.mac || generateMac();
+    const dev = saved?.dev || 'PureToneStd';
+    let dfid = saved?.dfid || '';
+
+    standardDeviceIdentity = { guid, mid, dfid: dfid || '-', webglHash, mac, dev };
+
+    if (!dfid || dfid === '-') {
+      try {
+        const regRes = await callKugouRoute(
+          '/register/dev/standard',
+          { guid, mid },
+          { skipInit: true, skipAuth: true, skipVerification: true },
+        );
+        const returnedDfid = String(regRes?.body?.data?.dfid || '').trim();
+        if (returnedDfid && returnedDfid !== '-') {
+          dfid = returnedDfid;
+          standardDeviceIdentity.dfid = dfid;
+        }
+      } catch {
+        // non-fatal, fallback gracefully
+      }
+    }
+
+    await echoSystem.kvSetJson(STANDARD_DEVICE_STORAGE_KEY, standardDeviceIdentity);
+    return standardDeviceIdentity;
+  })();
+
+  try {
+    return await standardInitPromise;
+  } finally {
+    standardInitPromise = null;
+  }
 }
 
 export interface KugouCallOptions {
@@ -538,12 +734,30 @@ export function stripAudioExtension(raw?: string): string {
   return String(raw || '').trim().replace(AUDIO_EXT_RE, '').trim();
 }
 
+function normalizeSpatialUrl(raw: string): string {
+  return raw.trim().replace(/([^:])\/\/+/g, '$1/');
+}
+
+function isBrokenKugouImageHost(url: string): boolean {
+  return /mobileservice\.bssdl\.kugou\.com/i.test(url);
+}
+
+function pickSafeSpatialIcon(...candidates: unknown[]): string | undefined {
+  for (const cand of candidates) {
+    const raw = String(cand || '').trim();
+    if (!raw || isBrokenKugouImageHost(raw)) continue;
+    const fixed = fixCoverUrl(raw, 240);
+    if (fixed && !isBrokenKugouImageHost(fixed)) return fixed;
+  }
+  return undefined;
+}
+
 function collectSoundUrls(soundBk?: unknown, primary?: unknown): string[] {
   const candidates: string[] = [];
-  if (typeof primary === 'string' && primary.trim()) candidates.push(primary.trim());
+  if (typeof primary === 'string' && primary.trim()) candidates.push(normalizeSpatialUrl(primary));
   if (Array.isArray(soundBk)) {
     for (const u of soundBk) {
-      if (typeof u === 'string' && u.trim()) candidates.push(u.trim());
+      if (typeof u === 'string' && u.trim()) candidates.push(normalizeSpatialUrl(u));
     }
   }
   const seen = new Set<string>();
@@ -713,7 +927,7 @@ export function normalizeSong(raw: Record<string, any>): Song {
     raw.hash_320 ?? raw.HQFileHash ?? raw['320hash'] ?? raw.HQ?.Hash ?? raw.audio_info?.hash_320 ?? '',
   ).trim();
   const hashFlac = String(
-    raw.hash_flac ?? raw.SQFileHash ?? raw.sqhash ?? raw.SQ?.Hash ?? raw.audio_info?.hash_flac ?? '',
+    raw.hash_flac ?? raw.hashflac ?? raw.SQFileHash ?? raw.sqhash ?? raw.SQ?.Hash ?? raw.audio_info?.hash_flac ?? '',
   ).trim();
   const hashHigh = String(
     raw.hash_high ?? raw.HiResFileHash ?? raw.high_hash ?? raw.audio_info?.hash_high ?? '',
@@ -744,6 +958,10 @@ export function normalizeSong(raw: Record<string, any>): Song {
   const rawDur = Number(
     raw.time_length ??
       raw.timelength ??
+      raw.timelength_128 ??
+      raw.timelength_320 ??
+      raw.time ??
+      raw['320time'] ??
       raw.duration ??
       raw.Duration ??
       raw.audio_info?.duration ??
@@ -1076,10 +1294,130 @@ export const kugouApi = {
     return Array.isArray(list) ? list.map(normalizeSong) : [];
   },
 
-  async getPersonalFm(): Promise<Song[]> {
-    const res = await callKugouRoute('/personal/fm', { action: 'play', mode: 'normal' });
+  async getPersonalFm(options?: {
+    mode?: 'normal' | 'small' | 'peak';
+    songPoolId?: PersonalFmPoolId;
+    action?: 'play' | 'garbage';
+    hash?: string;
+    songid?: string;
+  }): Promise<Song[]> {
+    const mode = options?.mode || 'normal';
+    const songPoolId = Number(options?.songPoolId ?? 0);
+    const params: Record<string, unknown> = {
+      action: options?.action || 'play',
+      mode,
+      song_pool_id: songPoolId,
+    };
+    if (options?.hash) params.hash = options.hash;
+    if (options?.songid) params.songid = options.songid;
+    const res = await callKugouRoute('/personal/fm', params);
     const list = res?.body?.data?.song_list ?? res?.body?.data?.list ?? res?.body?.data ?? [];
-    return Array.isArray(list) ? list.map(normalizeSong) : [];
+    return Array.isArray(list) ? list.map(normalizeSong).filter((s) => Boolean(s.hash)) : [];
+  },
+
+  async getFmStations(): Promise<FmStationItem[]> {
+    const res = await callKugouRoute('/fm/recommend', {}, { skipAuth: true });
+    const raw = Array.isArray(res?.body?.data)
+      ? res.body.data
+      : Array.isArray(res?.body?.data?.info)
+        ? res.body.data.info
+        : [];
+    const seen = new Set<string>();
+    const out: FmStationItem[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const fmid = String(item.fmid || '').trim();
+      const name = String(item.fmname || '').trim();
+      if (!fmid || !name || seen.has(fmid)) continue;
+      seen.add(fmid);
+      out.push({
+        fmid,
+        fmtype: Number(item.fmtype || 2) || 2,
+        name,
+        category: String(item.classname || '精选').trim() || '精选',
+        coverUrl: fixCoverUrl(String(item.imgurl || item.imgUrl || item.banner || ''), 240) || undefined,
+      });
+    }
+    return out;
+  },
+
+  async getFmStationSongs(fmid: string, fmtype = 2, size = 20): Promise<Song[]> {
+    if (!fmid) return [];
+    const res = await callKugouRoute(
+      '/fm/songs',
+      { fmid: String(fmid), fmtype: String(fmtype || 2), size },
+      { skipAuth: true },
+    );
+    const groups = Array.isArray(res?.body?.data) ? res.body.data : [];
+    const rawSongs = Array.isArray(groups[0]?.songs) ? groups[0].songs : [];
+    return rawSongs.map(normalizeSong).filter((s: Song) => Boolean(s.hash));
+  },
+
+  async getRankList(): Promise<RankChartSummary[]> {
+    const res = await callKugouRoute('/rank/list', { withsong: 1 }, { skipAuth: true });
+    const rows = Array.isArray(res?.body?.data?.info) ? res.body.data.info : [];
+    const out: RankChartSummary[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const rankId = Number(row.rankid || row.id || 0);
+      const name = String(row.rankname || '').trim();
+      if (!rankId || !name) continue;
+      const rawSongs = Array.isArray(row.songinfo) ? row.songinfo : [];
+      const previewSongs: RankChartPreviewSong[] = rawSongs.slice(0, 3).map((s: any) => {
+        const cleaned = cleanSongTitleAndArtist(
+          String(s?.name || s?.songname || ''),
+          String(s?.author || ''),
+        );
+        return {
+          title: cleaned.title,
+          artist: cleaned.artist,
+          coverUrl: fixCoverUrl(String(s?.trans_param?.union_cover || ''), 240) || undefined,
+        };
+      });
+      const coverRaw =
+        row.album_img_9 ||
+        row.img_9 ||
+        row.imgurl ||
+        row.banner_9 ||
+        row.banner7url ||
+        previewSongs[0]?.coverUrl ||
+        '';
+      out.push({
+        rankId,
+        name,
+        intro: String(row.intro || '').trim(),
+        zone: String(row.zone || '官方榜').trim() || '官方榜',
+        updateFrequency: String(row.update_frequency || '').trim(),
+        coverUrl: fixCoverUrl(String(coverRaw), 400),
+        previewSongs,
+      });
+    }
+    return out;
+  },
+
+  async getRankSongs(rankId: number | string, page = 1, pagesize = 30): Promise<{ songs: Song[]; total: number }> {
+    const res = await callKugouRoute(
+      '/rank/audio',
+      { rankid: Number(rankId), page, pagesize },
+      { skipAuth: true },
+    );
+    const data = res?.body?.data || {};
+    const list = Array.isArray(data.songlist) ? data.songlist : Array.isArray(data.info) ? data.info : [];
+    const songs = list.map(normalizeSong).filter((s: Song) => Boolean(s.hash));
+    const total = Number(data.total || songs.length || 0);
+    return { songs, total };
+  },
+
+  async getNewSongs(page = 1, pagesize = 30, type = 21608): Promise<Song[]> {
+    const res = await callKugouRoute('/top/song', { type, page, pagesize }, { skipAuth: true });
+    const raw = Array.isArray(res?.body?.data)
+      ? res.body.data
+      : Array.isArray(res?.body?.data?.list)
+        ? res.body.data.list
+        : Array.isArray(res?.body?.data?.info)
+          ? res.body.data.info
+          : [];
+    return raw.map(normalizeSong).filter((s: Song) => Boolean(s.hash));
   },
 
   async searchSongs(keywords: string, page = 1, pagesize = 30): Promise<{ songs: Song[]; total: number }> {
@@ -1970,12 +2308,17 @@ export const kugouApi = {
     quality = '',
     options?: { freePart?: boolean; albumId?: string | number; albumAudioId?: number },
   ) {
-    const params: Record<string, unknown> = { hash };
+    const stdDev = await initStandardDeviceIdentity();
+    const params: Record<string, unknown> = {
+      hash,
+      _stdDfid: stdDev.dfid,
+      _stdMid: stdDev.mid,
+    };
     if (quality) params.quality = quality;
     if (options?.freePart) params.free_part = 1;
     if (options?.albumId) params.album_id = options.albumId;
     if (options?.albumAudioId) params.album_audio_id = options.albumAudioId;
-    return callKugouRoute('/song/url/magic', params);
+    return callKugouRoute('/song/url/magic', params, { skipAuth: true, skipVerification: true });
   },
 
   async resolveSongEffectUrl(
@@ -2113,7 +2456,7 @@ export const kugouApi = {
     return out;
   },
 
-  async getArtistSpatialEffects(page = 1, pagesize = 30): Promise<SpatialEffectItem[]> {
+  async getArtistSpatialEffects(page = 1, pagesize = 40): Promise<SpatialEffectItem[]> {
     const res = await callKugouRoute('/effects/artist', { page, pagesize });
     const rows = Array.isArray(res?.body?.data) ? res.body.data : [];
     const out: SpatialEffectItem[] = [];
@@ -2124,15 +2467,51 @@ export const kugouApi = {
       out.push({
         id: `artist_${String(row.id)}`,
         name: String(row.name || '歌手音效').trim(),
-        creator: '官方调音',
+        creator: String(row.singername || row.author || '官方调音').trim() || '官方调音',
         userCount: Number(row.user_count || 0),
         irsUrl: urls[0],
         irsUrls: urls,
-        iconUrl: fixCoverUrl(String(row.playlist_v20_icon || ''), 240) || undefined,
+        iconUrl: pickSafeSpatialIcon(row.icon_url, row.author_header, row.playlist_v20_icon),
+        intro: String(row.intro || '').trim() || undefined,
         source: 'artist',
       });
     }
     return out;
+  },
+
+  async getMarketplaceSpatialEffects(options?: {
+    sort?: 1 | 2 | 3;
+    page?: number;
+    pagesize?: number;
+  }): Promise<{ items: SpatialEffectItem[]; total: number }> {
+    const sort = options?.sort ?? 2; // 2=推荐, 3=最热, 1=最新
+    const page = options?.page ?? 1;
+    const pagesize = options?.pagesize ?? 30;
+    const res = await callKugouRoute('/effects/market', { classify: 3, sort, page, pagesize });
+    const rows = Array.isArray(res?.body?.data) ? res.body.data : [];
+    const total = Number(res?.body?.total || rows.length || 0);
+    const items: SpatialEffectItem[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const urls = collectSoundUrls(row.sound_bk, row.sound);
+      if (!urls.length || !row.id) continue;
+      const tags = Array.isArray(row.label)
+        ? row.label.map((t: unknown) => String(t || '').trim()).filter(Boolean).slice(0, 3)
+        : [];
+      items.push({
+        id: `market_${String(row.id)}`,
+        name: String(row.name || '空间音效').trim(),
+        creator: String(row.author || '调音创作者').trim() || '调音创作者',
+        userCount: Number(row.user_count || 0),
+        irsUrl: urls[0],
+        irsUrls: urls,
+        iconUrl: pickSafeSpatialIcon(row.author_header, row.icon_url),
+        intro: String(row.intro || '').trim() || undefined,
+        tags,
+        source: 'market',
+      });
+    }
+    return { items, total };
   },
 
   async getCommonHeadphoneEffect(): Promise<SpatialEffectItem | null> {
@@ -2148,12 +2527,12 @@ export const kugouApi = {
       userCount: Number(sound.vpf || 0),
       irsUrl: urls[0],
       irsUrls: urls,
-      iconUrl: fixCoverUrl(String(sound.playlist_on_icon || ''), 240) || undefined,
+      iconUrl: pickSafeSpatialIcon(sound.icon_url, sound.playlist_on_icon),
       source: 'headphone',
     };
   },
 
-  async getHeadphoneBrands(page = 1, pagesize = 30): Promise<HeadphoneBrandItem[]> {
+  async getHeadphoneBrands(page = 1, pagesize = 100): Promise<HeadphoneBrandItem[]> {
     const res = await callKugouRoute('/effects/brand', { page, pagesize });
     const rows = Array.isArray(res?.body?.data?.list) ? res.body.data.list : [];
     return rows
@@ -2162,7 +2541,7 @@ export const kugouApi = {
         brandId: Number(r.brand_id),
         brand: String(r.brand || '').trim(),
         modelCount: Number(r.model_count || 0),
-        logo: fixCoverUrl(String(r.logo || ''), 240),
+        logo: pickSafeSpatialIcon(r.logo) || '',
       }));
   },
 

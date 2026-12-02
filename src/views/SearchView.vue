@@ -14,10 +14,10 @@ import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { echoSystem } from '@/native/echoSystem';
 import { usePlayerStore } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import AvatarButton from '@/components/AvatarButton.vue';
-import AudioMatchModal from '@/components/AudioMatchModal.vue';
 import SongRow from '@/components/SongRow.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 
@@ -25,12 +25,17 @@ type SearchTab = 'song' | 'artist' | 'album' | 'playlist';
 
 const router = useRouter();
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const { t, effectiveLocale } = useI18n();
 const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
 const HISTORY_KEY = 'search.history.v1';
 
-const audioMatchOpen = ref(false);
+const audioMatchPluginReady = computed(() => plugins.isPluginActive('melune-audio-match'));
+function openAudioMatchPlugin() {
+  echoSystem.haptic('light');
+  plugins.openPluginPanel('melune-audio-match');
+}
 const query = ref('');
 const submittedQuery = ref('');
 const activeTab = ref<SearchTab>('song');
@@ -187,11 +192,12 @@ function openAlbum(al: AlbumSummary) {
             <Icon :icon="iconX" class="w-3 h-3" />
           </button>
           <button
+            v-if="audioMatchPluginReady"
             type="button"
             class="w-7 h-7 rounded-full bg-transparent text-[var(--text-secondary)] border-0 flex items-center justify-center shrink-0 am-tap"
             :aria-label="t('audioMatch.title')"
             data-audio-match-btn
-            @click="echoSystem.haptic('light'); audioMatchOpen = true"
+            @click="openAudioMatchPlugin"
           >
             <Icon :icon="iconWaveSine" class="w-4.5 h-4.5" />
           </button>
@@ -456,8 +462,6 @@ function openAlbum(al: AlbumSummary) {
         </section>
       </div>
     </div>
-
-    <AudioMatchModal :open="audioMatchOpen" @close="audioMatchOpen = false" />
   </div>
 </template>
 

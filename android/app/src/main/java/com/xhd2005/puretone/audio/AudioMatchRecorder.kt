@@ -11,12 +11,14 @@ import kotlin.math.sqrt
 
 /**
  * Lightweight 8 kHz Mono 16-bit PCM microphone capture helper for KuGou Audio Recognition (/audio/match).
- * Supports progressive snapshot reads (e.g. 3s / 6s / 10s) without interrupting active capture.
+ * Supports progressive snapshot reads (e.g. 3s / 6s / 10s) without interrupting active capture,
+ * and avoids unnecessary Base64 encoding when only polling live volume level (`includePcm = false`).
  */
 internal class AudioMatchRecorder {
 
     data class CaptureSnapshot(
         val pcmBase64: String,
+        val bytesCount: Int,
         val durationMs: Int,
         val level: Double,
         val isRecording: Boolean,
@@ -34,9 +36,16 @@ internal class AudioMatchRecorder {
     @Volatile
     private var startedAtMs: Long = 0L
 
+    @Volatile
+    private var maxCaptureBytes: Int = DEFAULT_MAX_CAPTURE_BYTES
+
     @SuppressLint("MissingPermission")
-    fun start(): Boolean {
+    fun start(maxDurationMs: Int = DEFAULT_MAX_DURATION_MS): Boolean {
         stop()
+        val clampedDurationMs = maxDurationMs.coerceIn(4_000, 30_000)
+        val computedMaxBytes = ((clampedDurationMs.toLong() * BYTES_PER_SECOND) / 1000L).toInt()
+        maxCaptureBytes = computedMaxBytes
+
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -63,7 +72,7 @@ internal class AudioMatchRecorder {
         }
 
         synchronized(bufferLock) {
-            pcmBuffer = ByteArrayOutputStream(MAX_CAPTURE_BYTES)
+            pcmBuffer = ByteArrayOutputStream(computedMaxBytes)
         }
         currentLevel = 0.0
         startedAtMs = System.currentTimeMillis()
@@ -105,7 +114,7 @@ internal class AudioMatchRecorder {
                 currentLevel = (rms * 4.5).coerceIn(0.0, 1.0)
 
                 synchronized(bufferLock) {
-                    val remaining = MAX_CAPTURE_BYTES - pcmBuffer.size()
+                    val remaining = maxCaptureBytes - pcmBuffer.size()
                     if (remaining > 0) {
                         pcmBuffer.write(chunk, 0, readCount.coerceAtMost(remaining))
                     } else {
@@ -121,20 +130,28 @@ internal class AudioMatchRecorder {
         return true
     }
 
-    fun snapshot(): CaptureSnapshot {
-        val bytes: ByteArray
+    fun snapshot(includePcm: Boolean = true): CaptureSnapshot {
+        val bytesCount: Int
+        val encoded: String
         synchronized(bufferLock) {
-            bytes = pcmBuffer.toByteArray()
+            bytesCount = pcmBuffer.size()
+            encoded = if (includePcm && bytesCount > 0) {
+                Base64.encodeToString(pcmBuffer.toByteArray(), Base64.NO_WRAP)
+            } else {
+                ""
+            }
         }
-        val durationMs = ((bytes.size.toLong() * 1000L) / BYTES_PER_SECOND).toInt()
-        val encoded = if (bytes.isNotEmpty()) Base64.encodeToString(bytes, Base64.NO_WRAP) else ""
+        val durationMs = ((bytesCount.toLong() * 1000L) / BYTES_PER_SECOND).toInt()
         return CaptureSnapshot(
             pcmBase64 = encoded,
+            bytesCount = bytesCount,
             durationMs = durationMs,
             level = currentLevel,
             isRecording = recording.get(),
         )
     }
+
+    fun isActive(): Boolean = recording.get()
 
     fun stop() {
         recording.set(false)
@@ -163,9 +180,11 @@ internal class AudioMatchRecorder {
     }
 
     companion object {
-        const val SAMPLE_RATE = 8000
-        private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
-        private const val READ_CHUNK_BYTES = 1280 // 80ms @ 8kHz mono 16-bit
-        private const val MAX_CAPTURE_BYTES = BYTES_PER_SECOND * 12 // 12 seconds cap (~192 KB)
+        const val SAMPLE_RATE = 8_000
+        private const val BYTES_PER_SAMPLE = 2
+        private const val BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE
+        private const val READ_CHUNK_BYTES = 1_600 // 100 ms chunks
+        private const val DEFAULT_MAX_DURATION_MS = 12_000
+        private const val DEFAULT_MAX_CAPTURE_BYTES = BYTES_PER_SECOND * 12 // 192 KB max (~12s)
     }
 }

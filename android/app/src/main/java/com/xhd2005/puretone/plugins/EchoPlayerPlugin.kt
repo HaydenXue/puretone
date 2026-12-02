@@ -384,6 +384,15 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val name = call.getString("name")?.trim().orEmpty().ifEmpty { id }
         val source = call.getString("source")?.trim().orEmpty().ifEmpty { "artist" }
         val url = call.getString("url")?.trim()
+        val urlsArr = call.getArray("urls")
+        val fallbackUrls = buildList {
+            if (urlsArr != null) {
+                for (i in 0 until urlsArr.length()) {
+                    val u = urlsArr.optString(i)?.trim().orEmpty()
+                    if (u.isNotEmpty()) add(u)
+                }
+            }
+        }
         val wetMix = call.getDouble("wetMix") ?: 0.85
         if (id.isEmpty()) {
             ensureServiceBound { svc ->
@@ -394,7 +403,13 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         }
         ioExecutor.execute {
             try {
-                val bytes = spatialRepo.getOrDownloadBytes(id = id, name = name, source = source, url = url)
+                val bytes = spatialRepo.getOrDownloadBytes(
+                    id = id,
+                    name = name,
+                    source = source,
+                    url = url,
+                    fallbackUrls = fallbackUrls,
+                )
                 if (bytes == null || bytes.isEmpty()) {
                     call.resolve(JSObject().put("ok", false).put("error", "未找到音效文件"))
                     return@execute
@@ -574,6 +589,15 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             svc.restoreOriginalTrackStream { ok ->
                 call.resolve(JSObject().put("ok", ok))
             }
+        }
+    }
+
+    @PluginMethod
+    fun setImmersiveLockscreenEnabled(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        ensureServiceBound { svc ->
+            svc.setImmersiveLockscreenEnabled(enabled)
+            call.resolve()
         }
     }
 

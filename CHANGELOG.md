@@ -1,5 +1,24 @@
 # MELUNE 更新日志
 
+## v2.7.2-beta.2
+
+### 自动连播修复 · 主页榜单与新歌 · 私人 FM 模式切换 · 双轨锁屏多行歌词 · 空间音效与后台听歌识曲
+- **修复「播完一首歌后经常无法自动播放下一首」（GitHub #1）与待播队列拖动闪烁**：
+  - [EchoPlaybackService.kt](android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt) 修复息屏 Doze 场景 `premature_eof` 误判与恢复超时死锁、副解码器预加载失败自动顺延剔除坏歌，并在 [player.ts](src/stores/player.ts) 改为切歌/自动前进后同步即时补齐 8 首原生预加载队列及坏歌自动跳过保护
+  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 待播清单拖动重构为 Direct-DOM rAF 位移 + 2 帧原子提交，彻底消除 120Hz 重绘与回流闪烁
+- **主页去重 + 新增 55 个官方排行榜与新歌速递（GitHub #2 / #3），私人 FM 升级 4 模式 + 44 风格电台**：
+  - [HomeView.vue](src/views/HomeView.vue) 保留顶部双海报大卡并移除下方重复每日推荐横滑列表，新增「排行榜」与「新歌速递」分区（未登录也可直接浏览），配套 [RankingsView.vue](src/views/RankingsView.vue)、[RankDetailView.vue](src/views/RankDetailView.vue) 与 [NewSongsView.vue](src/views/NewSongsView.vue)
+  - 新增 [PersonalFmSheet.vue](src/components/PersonalFmSheet.vue)，复用 EchoMusic 交互规范支持「红心 / 小众 / 速览 / 电台」4 模式、「口味 / 风格 / 探索」3 推荐池、44 个风格/场景电台及「不喜欢」切歌
+- **伴唱风控修复与纯云端精简（`melune-karaoke@3.2.0`）**：
+  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 为伴奏与魔法音轨注册独立匿名标准设备身份（`kugou.device.std.v1`），彻底消除 `bj_tx_event` 安全验证弹窗；修复 [VerificationModal.vue](src/components/VerificationModal.vue) 长事件 ID 文本溢出
+  - 彻底移除原生 `TimeDomainVocalRemover.kt` 本地消音模块，升级 `melune-karaoke@3.2.0` 为纯云端伴奏/多轨音效体验
+- **空间音效 4 分区零闪烁重做 & 听歌识曲后台插件化（`melune-audio-match@1.0.0`）**：
+  - 重构 [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 为固定 `78vh` 单滚动零闪烁面板，修复歌手音效头像失效域名，补全全部 54 个耳机品牌检索与 1200+ 创作者「音效市场」（推荐/最热/最新/搜索/分页 + [SpatialEffectRepository.kt](android/app/src/main/java/com/xhd2005/puretone/player/SpatialEffectRepository.kt) 多地址回退下载）
+  - 修复听歌识曲权限键名错误，新增 Android 麦克风前台服务 [AudioMatchForegroundService.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchForegroundService.kt)（通知栏常驻 + 可选悬浮胶囊 + 结果推送），并重构为按需启用的官方插件 `melune-audio-match@1.0.0`
+- **本地音乐内嵌专辑封面（`melune-local-music@2.4.0`）与双轨锁屏多行歌词**：
+  - [EchoSystemPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt) 扫描本地音频时自动提取并缓存 FLAC/MP3/M4A 内嵌专辑封面（同步支持通知栏与桌面组件展示），升级 `melune-local-music@2.4.0`
+  - 推出双轨锁屏歌词：自动通过 `MediaSession` 上报完整 LRC 协议字段（`lyricInfo` / `LYRICS_WHOLE`），并在 [SettingsTabPanel.vue](src/components/SettingsTabPanel.vue) 新增可选原生毛玻璃多行锁屏歌词页 [LockscreenLyricsActivity.kt](android/app/src/main/java/com/xhd2005/puretone/ui/LockscreenLyricsActivity.kt)
+
 ## v2.7.2-beta.1
 
 ### 云伴奏音轨修复 · 播放页重构 · 10 段均衡器与空间音效 · 听歌识曲

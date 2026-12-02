@@ -17,7 +17,10 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.ColorDrawable
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -31,6 +34,7 @@ import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -54,6 +58,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
+import com.xhd2005.puretone.audio.AudioMatchForegroundService
 import com.xhd2005.puretone.audio.AudioMatchRecorder
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
@@ -195,7 +200,8 @@ class EchoSystemPlugin : Plugin() {
 
     private lateinit var dbHelper: PureToneKvDbHelper
     private val uiHandler = Handler(Looper.getMainLooper())
-    private val audioMatchRecorder by lazy { AudioMatchRecorder() }
+    private val audioMatchRecorder: AudioMatchRecorder
+        get() = AudioMatchForegroundService.sharedRecorder
     private val orientationTransitionSeq = AtomicInteger(0)
     private var orientationCurtainView: FluidTransitionCurtainView? = null
     private var curtainAutoDismissRunnable: Runnable? = null
@@ -842,12 +848,7 @@ class EchoSystemPlugin : Plugin() {
             requestPermissionForAlias("microphone", call, "audioMatchMicPermissionCallback")
             return
         }
-        val ok = audioMatchRecorder.start()
-        call.resolve(
-            JSObject()
-                .put("started", ok)
-                .put("permissionGranted", true),
-        )
+        startAudioMatchCaptureInternal(call)
     }
 
     @PermissionCallback
@@ -856,35 +857,73 @@ class EchoSystemPlugin : Plugin() {
         if (!granted) {
             call.resolve(
                 JSObject()
+                    .put("granted", false)
+                    .put("permissionGranted", false)
                     .put("started", false)
-                    .put("permissionGranted", false),
+                    .put("error", "未获得麦克风录音权限"),
             )
             return
         }
-        val ok = audioMatchRecorder.start()
+        startAudioMatchCaptureInternal(call)
+    }
+
+    private fun startAudioMatchCaptureInternal(call: PluginCall) {
+        val maxDurationMs = call.getInt("maxDurationMs") ?: 12_000
+        val background = call.getBoolean("background", false) ?: false
+        val floatingCapsule = call.getBoolean("floatingCapsule", false) ?: false
+        val ok = audioMatchRecorder.start(maxDurationMs)
+        var backgroundStarted = false
+        if (ok && background) {
+            try {
+                AudioMatchForegroundService.startForegroundCapture(
+                    context = context.applicationContext,
+                    maxDurationMs = maxDurationMs,
+                    showCapsule = floatingCapsule,
+                )
+                backgroundStarted = true
+            } catch (_: Exception) {
+                backgroundStarted = false
+            }
+        }
         call.resolve(
             JSObject()
+                .put("granted", true)
+                .put("permissionGranted", true)
                 .put("started", ok)
-                .put("permissionGranted", true),
+                .put("sampleRate", AudioMatchRecorder.SAMPLE_RATE)
+                .put("backgroundActive", backgroundStarted),
         )
     }
 
     @PluginMethod
     fun getAudioMatchSnapshot(call: PluginCall) {
-        val snap = audioMatchRecorder.snapshot()
+        val includePcm = call.getBoolean("includePcm", true) ?: true
+        val snap = audioMatchRecorder.snapshot(includePcm = includePcm)
         call.resolve(
             JSObject()
                 .put("pcmBase64", snap.pcmBase64)
+                .put("bytesCount", snap.bytesCount)
                 .put("durationMs", snap.durationMs)
                 .put("level", snap.level)
+                .put("active", snap.isRecording)
                 .put("isRecording", snap.isRecording),
         )
     }
 
     @PluginMethod
     fun stopAudioMatchCapture(call: PluginCall) {
-        audioMatchRecorder.stop()
+        AudioMatchForegroundService.stopCapture(context.applicationContext)
         call.resolve(JSObject().put("stopped", true))
+    }
+
+    @PluginMethod
+    fun notifyAudioMatchResult(call: PluginCall) {
+        val title = call.getString("title")?.trim().orEmpty()
+        val artist = call.getString("artist")?.trim().orEmpty()
+        if (title.isNotEmpty()) {
+            AudioMatchForegroundService.notifyMatchResult(context.applicationContext, title, artist)
+        }
+        call.resolve(JSObject().put("ok", title.isNotEmpty()))
     }
 
     @PluginMethod
@@ -1036,6 +1075,10 @@ class EchoSystemPlugin : Plugin() {
                         val ringIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE) else -1
                         val recIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
 
+                        val coverDir = File(context.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
+                        val coverExtractDeadline = android.os.SystemClock.elapsedRealtime() + 2800L
+                        var coverFreshExtracted = 0
+
                         while (cursor.moveToNext()) {
                             val id = cursor.getLong(idIdx)
                             val durationMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
@@ -1096,25 +1139,34 @@ class EchoSystemPlugin : Plugin() {
                             val album = if (rawAlbum.isEmpty() || rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
                             val format = inferAudioFormatLabel(displayName, mimeType)
                             val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
+                            val (coverFilePath, didExtractFresh) = resolveLocalAudioCoverFile(
+                                contentUri = contentUri,
+                                sizeBytes = sizeBytes,
+                                coverDir = coverDir,
+                                allowFreshExtract = coverFreshExtracted < 160 && android.os.SystemClock.elapsedRealtime() < coverExtractDeadline,
+                            )
+                            if (didExtractFresh) coverFreshExtracted += 1
 
                             seenDedupeKeys.add(buildLocalAudioDedupeKey(relPath, displayName, sizeBytes))
-                            tracks.put(
-                                JSObject()
-                                    .put("id", "local_$id")
-                                    .put("mediaStoreId", id)
-                                    .put("contentUri", contentUri)
-                                    .put("title", title)
-                                    .put("artist", artist)
-                                    .put("album", album)
-                                    .put("duration", (durationMs / 1000L).toInt())
-                                    .put("sizeBytes", sizeBytes)
-                                    .put("fileName", displayName)
-                                    .put("folder", folder)
-                                    .put("relativePath", relPath)
-                                    .put("mimeType", mimeType)
-                                    .put("format", format)
-                                    .put("dateAdded", dateAdded),
-                            )
+                            val trackObj = JSObject()
+                                .put("id", "local_$id")
+                                .put("mediaStoreId", id)
+                                .put("contentUri", contentUri)
+                                .put("title", title)
+                                .put("artist", artist)
+                                .put("album", album)
+                                .put("duration", (durationMs / 1000L).toInt())
+                                .put("sizeBytes", sizeBytes)
+                                .put("fileName", displayName)
+                                .put("folder", folder)
+                                .put("relativePath", relPath)
+                                .put("mimeType", mimeType)
+                                .put("format", format)
+                                .put("dateAdded", dateAdded)
+                            if (coverFilePath.isNotEmpty()) {
+                                trackObj.put("coverFilePath", coverFilePath)
+                            }
+                            tracks.put(trackObj)
                             count += 1
                         }
                     }
@@ -1264,23 +1316,32 @@ class EchoSystemPlugin : Plugin() {
                             val artist = inferredArtist.ifEmpty { "未知歌手" }
                             val format = inferAudioFormatLabel(displayName, mimeType)
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId).toString()
-
-                            tracks.put(
-                                JSObject()
-                                    .put("id", "saf_${dedupeKey.hashCode()}")
-                                    .put("contentUri", docUri)
-                                    .put("title", title)
-                                    .put("artist", artist)
-                                    .put("album", folderDisplay)
-                                    .put("duration", 0)
-                                    .put("sizeBytes", sizeBytes)
-                                    .put("fileName", displayName)
-                                    .put("folder", folderDisplay)
-                                    .put("relativePath", curRelPath)
-                                    .put("mimeType", mimeType)
-                                    .put("format", format)
-                                    .put("dateAdded", lastMod / 1000L),
+                            val safCoverDir = File(context.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
+                            val (safCoverPath, _) = resolveLocalAudioCoverFile(
+                                contentUri = docUri,
+                                sizeBytes = sizeBytes,
+                                coverDir = safCoverDir,
+                                allowFreshExtract = safAdded < 120 && android.os.SystemClock.elapsedRealtime() < deadlineMs,
                             )
+
+                            val safTrackObj = JSObject()
+                                .put("id", "saf_${dedupeKey.hashCode()}")
+                                .put("contentUri", docUri)
+                                .put("title", title)
+                                .put("artist", artist)
+                                .put("album", folderDisplay)
+                                .put("duration", 0)
+                                .put("sizeBytes", sizeBytes)
+                                .put("fileName", displayName)
+                                .put("folder", folderDisplay)
+                                .put("relativePath", curRelPath)
+                                .put("mimeType", mimeType)
+                                .put("format", format)
+                                .put("dateAdded", lastMod / 1000L)
+                            if (safCoverPath.isNotEmpty()) {
+                                safTrackObj.put("coverFilePath", safCoverPath)
+                            }
+                            tracks.put(safTrackObj)
                             count += 1
                             safAdded += 1
                         }
@@ -1290,6 +1351,102 @@ class EchoSystemPlugin : Plugin() {
             }
         }
         return count
+    }
+
+    private fun resolveLocalAudioCoverFile(
+        contentUri: String,
+        sizeBytes: Long,
+        coverDir: File,
+        allowFreshExtract: Boolean,
+    ): Pair<String, Boolean> {
+        if (contentUri.isBlank()) return Pair("", false)
+        val key = sha256Hex("${contentUri}_${sizeBytes}".toByteArray(Charsets.UTF_8)).take(20)
+        val imgFile = File(coverDir, "$key.jpg")
+        if (imgFile.isFile && imgFile.length() > 128L) {
+            return Pair(imgFile.absolutePath, false)
+        }
+        val missFile = File(coverDir, "$key.none")
+        if (missFile.isFile) {
+            return Pair("", false)
+        }
+        if (!allowFreshExtract) {
+            return Pair("", false)
+        }
+
+        val uri = try {
+            Uri.parse(contentUri)
+        } catch (_: Exception) {
+            return Pair("", false)
+        }
+
+        var bmp: Bitmap? = null
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context.applicationContext, uri)
+            val embedded = retriever.embeddedPicture
+            if (embedded != null && embedded.size > 64) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(embedded, 0, embedded.size, bounds)
+                var sample = 1
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxDim / sample > 480) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                bmp = BitmapFactory.decodeByteArray(embedded, 0, embedded.size, decodeOpts)
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        if (bmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                bmp = context.applicationContext.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+            } catch (_: Exception) {
+            }
+        }
+
+        if (bmp == null) {
+            try {
+                missFile.createNewFile()
+            } catch (_: Exception) {
+            }
+            return Pair("", true)
+        }
+
+        return try {
+            val scaled = if (bmp.width > 320 || bmp.height > 320) {
+                val ratio = 320f / maxOf(bmp.width, bmp.height).toFloat()
+                val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
+                val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(bmp, w, h, true).also {
+                    if (it !== bmp) bmp.recycle()
+                }
+            } else {
+                bmp
+            }
+            val tmpFile = File(coverDir, "$key.tmp")
+            FileOutputStream(tmpFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+            }
+            scaled.recycle()
+            if (imgFile.exists()) imgFile.delete()
+            if (!tmpFile.renameTo(imgFile)) {
+                tmpFile.copyTo(imgFile, overwrite = true)
+                tmpFile.delete()
+            }
+            Pair(imgFile.absolutePath, true)
+        } catch (_: Exception) {
+            try {
+                bmp.recycle()
+            } catch (_: Exception) {
+            }
+            Pair("", true)
+        }
     }
 
     @PluginMethod

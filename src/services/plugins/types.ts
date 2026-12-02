@@ -710,6 +710,44 @@ export interface MelunePluginContext {
     restoreOriginalTrack?: () => Promise<boolean>;
     getTrackVariantStatus?: () => Promise<TrackVariantStatus>;
   };
+  readonly audioMatch?: {
+    startCapture: (options?: {
+      maxDurationMs?: number;
+      background?: boolean;
+      floatingCapsule?: boolean;
+    }) => Promise<{
+      granted: boolean;
+      started?: boolean;
+      backgroundActive?: boolean;
+      error?: string;
+    }>;
+    getSnapshot: (includePcm?: boolean) => Promise<{
+      bytesCount: number;
+      durationMs: number;
+      level: number;
+      pcmBase64: string;
+      active: boolean;
+    }>;
+    stopCapture: () => Promise<{ stopped: boolean }>;
+    matchPcmBase64: (pcmBase64: string) => Promise<
+      Array<{
+        title: string;
+        artist: string;
+        album: string;
+        albumId: string;
+        hash: string;
+        hash128: string;
+        hash320: string;
+        mixSongId: number;
+        coverUrl: string;
+        durationMs: number;
+        dist: number;
+      }>
+    >;
+    notifyResult: (title: string, artist?: string) => Promise<boolean>;
+    checkOverlayPermission: () => Promise<boolean>;
+    openOverlaySettings: () => Promise<boolean>;
+  };
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;
   readonly registerAudioEffect?: (handler: MeluneAudioEffectHandler) => void;

@@ -7,7 +7,6 @@ import com.xhd2005.puretone.player.ConvolverDsp
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
-import com.xhd2005.puretone.player.TimeDomainVocalRemover
 import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.TrackAcousticProbe
 import com.xhd2005.puretone.player.TrackAcousticProfile
@@ -849,69 +848,52 @@ class PureTonePluginUnitTest {
     }
 
     @Test
-    fun vocalRemovalDsp_attenuatesCenterVocalPreservesBassAndSideAndPassthrough() {
-        val sampleRate = 48_000
-        val frames = 16_384
-        fun rmsOf(samples: FloatArray, startFrame: Int = frames / 2): Double {
-            var sum = 0.0
-            var count = 0
-            for (f in startFrame until frames) {
-                val l = samples[f * 2].toDouble()
-                val r = samples[f * 2 + 1].toDouble()
-                sum += 0.5 * (l * l + r * r)
-                count += 1
-            }
-            return sqrt(sum / count.coerceAtLeast(1))
-        }
+    fun v272Beta2_autoNextHelpers_preventStaleDozePrematureEofAndSkipBlankEntries() {
+        // When Doze delays timeTicker (lastPlayingPos=190s) while ExoPlayer reached real EOF (240s),
+        // computeEffectiveEndPositionMs uses max(last, current) so premature_eof does NOT falsely fire!
+        val effectivePos = EchoPlaybackService.computeEffectiveEndPositionMs(190_000L, 240_000L)
+        assertEquals(240_000L, effectivePos)
+        assertFalse(
+            EchoPlaybackService.shouldTriggerPrematureEndRecovery(
+                lastPositionMs = effectivePos,
+                knownStreamDurationMs = 240_000L,
+                catalogDurationMs = 240_000L,
+                alreadyRecovered = false,
+            ),
+        )
 
-        // 1. Center 1000 Hz stereo sine (simulating centered lead vocal) -> attenuated > 85%
-        val centerVocal = FloatArray(frames * 2)
-        for (f in 0 until frames) {
-            val s = (0.4 * sin(2.0 * PI * 1000.0 * f / sampleRate)).toFloat()
-            centerVocal[f * 2] = s
-            centerVocal[f * 2 + 1] = s
-        }
-        val dsp = PureToneDspAudioProcessor()
-        val passthroughOut = dsp.processFloatSamplesForTest(centerVocal.copyOf(), sampleRate, 2)
-        var maxDiff = 0.0
-        for (i in centerVocal.indices) {
-            maxDiff = maxOf(maxDiff, abs(centerVocal[i] - passthroughOut[i]).toDouble())
-        }
-        assertTrue("Expected bit-perfect passthrough when vocal removal is off, maxDiff=$maxDiff", maxDiff < 1e-6)
-
-        dsp.setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 170.0, highCutHz = 5200.0, bassBoostDb = 0.0)
-        val removedVocal = dsp.processFloatSamplesForTest(centerVocal.copyOf(), sampleRate, 2)
-        val inRms = rmsOf(centerVocal)
-        val outRms = rmsOf(removedVocal)
-        assertTrue("Expected >85% attenuation of center 1kHz vocal: in=$inRms out=$outRms", outRms < inRms * 0.15)
-
-        // 2. Center 80 Hz sub-bass / kick -> preserved >= 90%
-        val bassWave = FloatArray(frames * 2)
-        for (f in 0 until frames) {
-            val s = (0.4 * sin(2.0 * PI * 80.0 * f / sampleRate)).toFloat()
-            bassWave[f * 2] = s
-            bassWave[f * 2 + 1] = s
-        }
-        val bassDsp = PureToneDspAudioProcessor()
-        bassDsp.setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 170.0, highCutHz = 5200.0, bassBoostDb = 0.0)
-        val keptBass = bassDsp.processFloatSamplesForTest(bassWave.copyOf(), sampleRate, 2)
-        assertTrue("Expected 80Hz kick/bass preserved >= 90%", rmsOf(keptBass) >= rmsOf(bassWave) * 0.90)
-
-        // 3. Anti-phase stereo Side accompaniment (L = +s, R = -s) -> preserved >= 95%
-        val sideWave = FloatArray(frames * 2)
-        for (f in 0 until frames) {
-            val s = (0.3 * sin(2.0 * PI * 1000.0 * f / sampleRate)).toFloat()
-            sideWave[f * 2] = s
-            sideWave[f * 2 + 1] = -s
-        }
-        val sideDsp = PureToneDspAudioProcessor()
-        sideDsp.setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 170.0, highCutHz = 5200.0, bassBoostDb = 2.0)
-        val keptSide = sideDsp.processFloatSamplesForTest(sideWave.copyOf(), sampleRate, 2)
-        assertTrue("Expected stereo Side accompaniment preserved >= 95%", rmsOf(keptSide) >= rmsOf(sideWave) * 0.95)
+        // pickNextValidQueuedIndex skips blank-URL placeholders and returns first playable upcoming track
+        val meta = TrackMetadataPayload(title = "T", artist = "A", album = "", coverUrl = null, durationMs = 180_000L)
+        val entries = listOf(
+            QueuedTrackEntry("m0", 0, "https://cdn.example/0.mp3", emptyMap(), meta, null),
+            QueuedTrackEntry("m1", 1, "   ", emptyMap(), meta, null),
+            QueuedTrackEntry("m2", 2, "https://cdn.example/2.mp3", emptyMap(), meta, null),
+        )
+        assertEquals(2, EchoPlaybackService.pickNextValidQueuedIndex(entries))
+        assertEquals(-1, EchoPlaybackService.pickNextValidQueuedIndex(listOf(entries[0], entries[1])))
     }
 
     @Test
-    fun pureToneDspAudioProcessor_pcm16EqCurvesLiveWidthAndWideVocalRemoval() {
+    fun v272Beta2_lockscreenLrcProtocolAndSpatialUrlNormalization() {
+        val lines = listOf(
+            NativeLyricLine(startMs = 12_340L, text = "人挤人的咖啡店", translation = ""),
+            NativeLyricLine(startMs = 65_080L, text = "找一个能想你舒服的角落", translation = ""),
+        )
+        val lrc = EchoPlaybackService.formatTimelineToLrc(lines, offsetMs = 0L)
+        assertTrue(lrc.contains("[00:12.34]人挤人的咖啡店"))
+        assertTrue(lrc.contains("[01:05.08]找一个能想你舒服的角落"))
+
+        assertEquals(
+            "https://soundbssdlbigretry.yun.kugou.com/75251e3af74a7fb86b3106a73f74506a.wav",
+            com.xhd2005.puretone.player.SpatialEffectRepository.normalizeUrl(
+                "https://soundbssdlbigretry.yun.kugou.com//75251e3af74a7fb86b3106a73f74506a.wav",
+            ),
+        )
+        assertEquals("01:46", com.xhd2005.puretone.ui.LockscreenLyricsActivity.formatMmSs(106_000L))
+    }
+
+    @Test
+    fun pureToneDspAudioProcessor_pcm16EqCurvesAndLiveWidth() {
         val sampleRate = 48_000
         val frames = 16_384
 
@@ -972,76 +954,6 @@ class PureTonePluginUnitTest {
             "Expected live preset stereo side widening: out=${pcmRms(liveOut)} vs raw=${pcmRms(wideSignal)}",
             pcmRms(liveOut) > pcmRms(wideSignal) * 1.12,
         )
-
-        // 4. Wide-band karaoke (100-9000Hz) attenuates 6kHz center sibilance as well as 1kHz vocal
-        val sibilance = makeStereoTone(6000.0, 0.45)
-        val karaokeDsp = PureToneDspAudioProcessor().apply {
-            setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 100.0, highCutHz = 9000.0, bassBoostDb = 2.5)
-        }
-        val killedSibilance = karaokeDsp.processPcm16SamplesForTest(sibilance.copyOf(), sampleRate, 2)
-        assertTrue(
-            "Expected wide karaoke to suppress 6kHz center sibilance: in=${pcmRms(sibilance)} out=${pcmRms(killedSibilance)}",
-            pcmRms(killedSibilance) < pcmRms(sibilance) * 0.25,
-        )
-    }
-
-    @Test
-    fun timeDomainVocalRemover_cancelsCenteredVocalPreservesSubBassSideAndRejectsNaN() {
-        val sampleRate = 44_100
-        val frames = 16_384
-        val remover = TimeDomainVocalRemover()
-        remover.configure(sampleRate.toDouble(), lowCutHz = 110.0, highCutHz = 7500.0, bassBoostDb = 0.0)
-        val outPair = DoubleArray(2)
-
-        // 1. Centered 1000 Hz mono vocal must drop >= 24 dB while stereo side retains full energy
-        var vocalInSq = 0.0
-        var vocalOutSq = 0.0
-        var sideInSq = 0.0
-        var sideOutSq = 0.0
-        for (f in 0 until frames) {
-            val vocal = 0.4 * sin(2.0 * PI * 1000.0 * f / sampleRate)
-            val inst = 0.25 * sin(2.0 * PI * 1800.0 * f / sampleRate)
-            val inL = vocal + inst
-            val inR = vocal - inst
-            remover.processSample(inL, inR, strength = 1.0, wet = 1.0, outPair = outPair)
-            assertFalse("Output must never be NaN", outPair[0].isNaN() || outPair[1].isNaN())
-            if (f >= frames / 2) {
-                val midIn = 0.5 * (inL + inR)
-                val midOut = 0.5 * (outPair[0] + outPair[1])
-                val sideIn = 0.5 * (inL - inR)
-                val sideOut = 0.5 * (outPair[0] - outPair[1])
-                vocalInSq += midIn * midIn
-                vocalOutSq += midOut * midOut
-                sideInSq += sideIn * sideIn
-                sideOutSq += sideOut * sideOut
-            }
-        }
-        val vocalRatio = sqrt(vocalOutSq / vocalInSq.coerceAtLeast(1e-12))
-        val sideRatio = sqrt(sideOutSq / sideInSq.coerceAtLeast(1e-12))
-        assertTrue("Expected centered 1 kHz vocal attenuation >= 24dB (ratio <= 0.063), got $vocalRatio", vocalRatio <= 0.063)
-        assertTrue("Expected stereo side retention >= 1.0, got $sideRatio", sideRatio >= 1.0)
-
-        // 2. Sub-bass 60 Hz centered kick/bass must remain preserved intact
-        remover.reset()
-        var bassInSq = 0.0
-        var bassOutSq = 0.0
-        for (f in 0 until frames) {
-            val bass = 0.5 * sin(2.0 * PI * 60.0 * f / sampleRate)
-            remover.processSample(bass, bass, strength = 1.0, wet = 1.0, outPair = outPair)
-            if (f >= frames / 2) {
-                bassInSq += bass * bass
-                val midOut = 0.5 * (outPair[0] + outPair[1])
-                bassOutSq += midOut * midOut
-            }
-        }
-        val bassRatio = sqrt(bassOutSq / bassInSq.coerceAtLeast(1e-12))
-        assertTrue("Expected 60 Hz sub-bass preservation >= 0.85, got $bassRatio", bassRatio >= 0.85)
-
-        // 3. NaN/Infinite guard produces finite output without poisoning biquad state
-        remover.processSample(Double.NaN, Double.POSITIVE_INFINITY, strength = 1.0, wet = 1.0, outPair = outPair)
-        assertTrue("Output must stay finite on NaN/Inf input", outPair[0].isFinite() && outPair[1].isFinite())
-        remover.processSample(0.2, 0.2, strength = 1.0, wet = 1.0, outPair = outPair)
-        assertTrue("Filter state must stay finite after NaN/Inf", outPair[0].isFinite() && outPair[1].isFinite())
     }
 
     @Test
@@ -1119,13 +1031,12 @@ class PureTonePluginUnitTest {
     }
 
     @Test
-    fun beta5_24bitHiResDsp_cancelsCenteredVocalCleanly() {
-        // 24-bit PCM FLAC path must be accepted cleanly & suppress centered vocals >= 24 dB without overflow/NaN
+    fun beta5_24bitHiResDsp_processesOutputGainAndEqCleanly() {
+        // 24-bit PCM FLAC path must be accepted cleanly & apply +3 dB output gain without overflow/NaN
         val dsp24 = PureToneDspAudioProcessor().apply {
             setPreset("flat")
             setVolumeLeveling(false)
-            setOutputGainDb(0.0)
-            setVocalRemovalConfig(enabled = true, strength = 1.0, lowCutHz = 110.0, highCutHz = 7500.0, bassBoostDb = 0.0)
+            setOutputGainDb(3.0)
         }
         val fmt24 = androidx.media3.common.audio.AudioProcessor.AudioFormat(
             44_100,
@@ -1140,7 +1051,7 @@ class PureTonePluginUnitTest {
         val inBuf24 = java.nio.ByteBuffer.allocate(frames * 2 * 3).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val sr = 44_100
         for (f in 0 until frames) {
-            val v = (0.35 * sin(2.0 * PI * 700.0 * f / sr) * 8388607.0).toInt().coerceIn(-8388608, 8388607)
+            val v = (0.30 * sin(2.0 * PI * 700.0 * f / sr) * 8388607.0).toInt().coerceIn(-8388608, 8388607)
             for (ch in 0 until 2) {
                 inBuf24.put((v and 0xFF).toByte())
                 inBuf24.put(((v ushr 8) and 0xFF).toByte())
@@ -1151,7 +1062,6 @@ class PureTonePluginUnitTest {
         dsp24.queueInput(inBuf24)
         val outBuf24 = dsp24.output
         assertEquals(frames * 6, outBuf24.remaining())
-        // Skip first half warm-up, measure centered vocal RMS on second half
         outBuf24.position((frames / 2) * 6)
         var outSq24 = 0.0
         var n24 = 0
@@ -1169,7 +1079,8 @@ class PureTonePluginUnitTest {
             n24++
         }
         val midRms24 = sqrt(outSq24 / n24.coerceAtLeast(1))
-        assertTrue("Expected 24-bit Hi-Res FLAC centered vocal to drop >= 24 dB, got midRms=$midRms24", midRms24 < 0.025)
+        val rawRms24 = 0.30 * 0.7071
+        assertTrue("Expected 24-bit Hi-Res +3dB lift: raw=$rawRms24 out=$midRms24", midRms24 > rawRms24 * 1.32 && midRms24 < 0.50)
     }
 
     @Test

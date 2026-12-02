@@ -68,17 +68,17 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
     expect(dspKt).toContain('C.ENCODING_PCM_32BIT');
     expect(dspKt).toContain('processPcm24');
     expect(dspKt).toContain('processPcm32');
-    expect(dspKt).toContain('TimeDomainVocalRemover');
+    expect(dspKt).toContain('ConvolverDsp');
   });
 
-  it('validates melune-karaoke@3.1.0 cloud/local switching & 3-column tile-grid panel', async () => {
+  it('validates melune-karaoke@3.2.0 cloud switching & 3-column tile-grid panel', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.version).toBe('3.2.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -92,7 +92,7 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
         : null,
     );
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.2-beta.1',
+      getAppVersion: () => '2.7.2-beta.2',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,

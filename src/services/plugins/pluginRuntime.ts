@@ -743,6 +743,46 @@ class MelunePluginRuntime {
           return fn();
         },
       },
+      audioMatch: {
+        startCapture: async (options?: {
+          maxDurationMs?: number;
+          background?: boolean;
+          floatingCapsule?: boolean;
+        }) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.startAudioMatchCapture(options || { maxDurationMs: 12000 });
+        },
+        getSnapshot: async (includePcm = true) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.getAudioMatchSnapshot(includePcm);
+        },
+        stopCapture: async () => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.stopAudioMatchCapture();
+        },
+        matchPcmBase64: async (pcmBase64: string) => {
+          this.assertPermission(id, granted, 'kugou.api');
+          if (!pcmBase64) return [];
+          const bin = atob(pcmBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          return kugouApi.matchAudioPcm(bytes);
+        },
+        notifyResult: async (title: string, artist = '') => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.notifyAudioMatchResult(title, artist);
+        },
+        checkOverlayPermission: async () => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.checkLockScreenOverlayPermission();
+        },
+        openOverlaySettings: async () => {
+          this.assertPermission(id, granted, 'kugou.api');
+          return echoSystem.openLockScreenPermissionSettings();
+        },
+      },
       log: (level: PluginLogLevel, message: string) => {
         const safeLevel: PluginLogLevel = level === 'error' || level === 'warn' ? level : 'info';
         this.appendLog(id, safeLevel, message);

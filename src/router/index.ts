@@ -38,6 +38,24 @@ const router = createRouter({
       meta: { tab: 'home', depth: 1, title: 'Daily' },
     },
     {
+      path: '/rankings',
+      name: 'rankings',
+      component: () => import('@/views/RankingsView.vue'),
+      meta: { tab: 'home', depth: 1, title: 'Rankings' },
+    },
+    {
+      path: '/rank/:id',
+      name: 'rank-detail',
+      component: () => import('@/views/RankDetailView.vue'),
+      meta: { tab: 'home', depth: 2, title: 'Rank' },
+    },
+    {
+      path: '/new-songs',
+      name: 'new-songs',
+      component: () => import('@/views/NewSongsView.vue'),
+      meta: { tab: 'home', depth: 1, title: 'NewSongs' },
+    },
+    {
       path: '/recent',
       name: 'recent',
       component: () => import('@/views/RecentPlaysView.vue'),

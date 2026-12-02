@@ -28,7 +28,7 @@ export type DesktopLyricsStyle = 'glass' | 'clean';
 export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 
-export type SpatialEffectSource = 'artist' | 'headphone' | 'local' | '';
+export type SpatialEffectSource = 'artist' | 'headphone' | 'market' | 'local' | '';
 
 export interface PersistedSettings {
   appearance: AppearanceMode;
@@ -58,6 +58,7 @@ export interface PersistedSettings {
   showTranslation: boolean;
   showCoverLyricsPreview: boolean;
   showLockScreenLyrics: boolean;
+  immersiveLockscreenLyrics: boolean;
   desktopLyricsEnabled: boolean;
   desktopLyricsDualLine: boolean;
   desktopLyricsFontSize: LyricFontSize;
@@ -103,6 +104,7 @@ const DEFAULTS: PersistedSettings = {
   showTranslation: true,
   showCoverLyricsPreview: true,
   showLockScreenLyrics: false,
+  immersiveLockscreenLyrics: false,
   desktopLyricsEnabled: false,
   desktopLyricsDualLine: true,
   desktopLyricsFontSize: 'standard',
@@ -233,7 +235,7 @@ export function sanitizeEqBands(raw: unknown, fallbackPreset: EqPresetId = 'flat
 }
 
 export function sanitizeSpatialSource(raw: unknown): SpatialEffectSource {
-  if (raw === 'artist' || raw === 'headphone' || raw === 'local') return raw;
+  if (raw === 'artist' || raw === 'headphone' || raw === 'market' || raw === 'local') return raw;
   return '';
 }
 
@@ -271,6 +273,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
+  const immersiveLockscreenLyrics = ref<boolean>(DEFAULTS.immersiveLockscreenLyrics);
   const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
   const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
   const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
@@ -372,7 +375,7 @@ export const useSettingsStore = defineStore('settings', () => {
   function setSpatialEffectState(payload: {
     id: string;
     name: string;
-    source: 'artist' | 'headphone' | 'local';
+    source: 'artist' | 'headphone' | 'market' | 'local';
     url?: string;
   }) {
     spatialEffectId.value = payload.id;
@@ -420,6 +423,9 @@ export const useSettingsStore = defineStore('settings', () => {
   });
   watch(showLockScreenLyrics, (enabled) => {
     if (!enabled) void echoPlayer.setLiveLyric('');
+  });
+  watch(immersiveLockscreenLyrics, (enabled) => {
+    void echoPlayer.setImmersiveLockscreenEnabled?.(enabled);
   });
   watch(
     hapticsEnabled,
@@ -504,6 +510,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
+    immersiveLockscreenLyrics.value = saved.immersiveLockscreenLyrics ?? DEFAULTS.immersiveLockscreenLyrics;
     desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
     desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
     desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
@@ -535,6 +542,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
+    void echoPlayer.setImmersiveLockscreenEnabled?.(immersiveLockscreenLyrics.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
       dualLine: desktopLyricsDualLine.value,
@@ -579,6 +587,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation,
       showCoverLyricsPreview,
       showLockScreenLyrics,
+      immersiveLockscreenLyrics,
       desktopLyricsEnabled,
       desktopLyricsDualLine,
       desktopLyricsFontSize,
@@ -650,6 +659,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation: showTranslation.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
+      immersiveLockscreenLyrics: immersiveLockscreenLyrics.value,
       desktopLyricsEnabled: desktopLyricsEnabled.value,
       desktopLyricsDualLine: desktopLyricsDualLine.value,
       desktopLyricsFontSize: desktopLyricsFontSize.value,
@@ -706,6 +716,9 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
+    if (typeof saved.immersiveLockscreenLyrics === 'boolean') {
+      immersiveLockscreenLyrics.value = saved.immersiveLockscreenLyrics;
+    }
     if (typeof saved.desktopLyricsEnabled === 'boolean') desktopLyricsEnabled.value = saved.desktopLyricsEnabled;
     if (typeof saved.desktopLyricsDualLine === 'boolean') desktopLyricsDualLine.value = saved.desktopLyricsDualLine;
     if (saved.desktopLyricsFontSize !== undefined) {
@@ -750,6 +763,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
+    void echoPlayer.setImmersiveLockscreenEnabled?.(immersiveLockscreenLyrics.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
       dualLine: desktopLyricsDualLine.value,
@@ -797,6 +811,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation,
     showCoverLyricsPreview,
     showLockScreenLyrics,
+    immersiveLockscreenLyrics,
     desktopLyricsEnabled,
     desktopLyricsDualLine,
     desktopLyricsFontSize,

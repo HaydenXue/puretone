@@ -3,7 +3,12 @@ import { computed, ref, watch } from 'vue';
 import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, UnblockCandidate } from '@/types/music';
 import { echoPlayer, type LoudnessStatsEvent, type UpcomingNativeTrack } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
-import { cleanSongTitleAndArtist, kugouApi } from '@/services/kugou/kugouEngine';
+import {
+  cleanSongTitleAndArtist,
+  kugouApi,
+  type PersonalFmMode,
+  type PersonalFmPoolId,
+} from '@/services/kugou/kugouEngine';
 import { clearCachedResolvedStream, buildAudioCacheKey, resolvePlayableStream } from '@/services/playback/urlResolver';
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
 import { fetchLyricsForSong } from '@/services/playback/krcParser';
@@ -20,6 +25,19 @@ import { useUiStore } from './ui';
 
 const RECENT_KEY = 'player.recent.v1';
 const QUEUE_KEY = 'player.queue.v1';
+const FM_CONFIG_KEY = 'player.fm.config.v1';
+
+export interface FmStationSelection {
+  fmid: string;
+  fmtype: number;
+  name: string;
+}
+
+interface PersistedFmConfig {
+  mode: PersonalFmMode;
+  poolId: PersonalFmPoolId;
+  station: FmStationSelection | null;
+}
 
 interface PersistedQueue {
   queue: Song[];
@@ -60,6 +78,9 @@ export const usePlayerStore = defineStore('player', () => {
   const queue = ref<Song[]>([]);
   const currentIndex = ref<number>(-1);
   const playMode = ref<PlayMode>('sequence');
+  const fmMode = ref<PersonalFmMode>('normal');
+  const fmPoolId = ref<PersonalFmPoolId>(0);
+  const fmStation = ref<FmStationSelection | null>(null);
   const isPlaying = ref(false);
   const isBuffering = ref(false);
   const isResolving = ref(false);
@@ -118,6 +139,9 @@ export const usePlayerStore = defineStore('player', () => {
   let needsRecoveryResumeOnPlay = false;
   let pendingSeekTargetMs = -1;
   let pendingSeekGuardUntil = 0;
+  let lastHandledEndedSeq = -1;
+  let autoSkipStreak = 0;
+  const MAX_AUTO_SKIP_STREAK = 5;
 
   const settingsStore = useSettingsStore();
   const statsStore = useStatsStore();
@@ -126,6 +150,40 @@ export const usePlayerStore = defineStore('player', () => {
     if (currentIndex.value < 0 || currentIndex.value >= queue.value.length) return null;
     return queue.value[currentIndex.value] || null;
   });
+
+  const fmSummaryLabel = computed(() => {
+    if (fmMode.value === 'radio') {
+      return fmStation.value?.name || '风格电台';
+    }
+    const modeName =
+      fmMode.value === 'small' ? '小众 Radio' : fmMode.value === 'peak' ? '速览 Radio' : '红心 Radio';
+    const poolName = fmPoolId.value === 1 ? '风格' : fmPoolId.value === 2 ? '探索' : '口味';
+    return `${modeName} · ${poolName}`;
+  });
+
+  async function persistFmConfig() {
+    await echoSystem.kvSetJson(FM_CONFIG_KEY, {
+      mode: fmMode.value,
+      poolId: fmPoolId.value,
+      station: fmStation.value,
+    });
+  }
+
+  async function fetchFmBatch(action: 'play' | 'garbage' = 'play'): Promise<Song[]> {
+    if (fmMode.value === 'radio' && fmStation.value?.fmid) {
+      return kugouApi.getFmStationSongs(fmStation.value.fmid, fmStation.value.fmtype || 2, 20);
+    }
+    const apiMode: 'normal' | 'small' | 'peak' =
+      fmMode.value === 'small' ? 'small' : fmMode.value === 'peak' ? 'peak' : 'normal';
+    const cur = currentSong.value;
+    return kugouApi.getPersonalFm({
+      mode: apiMode,
+      songPoolId: fmPoolId.value,
+      action,
+      hash: action === 'garbage' ? cur?.hash : undefined,
+      songid: action === 'garbage' && cur?.mixSongId ? String(cur.mixSongId) : undefined,
+    });
+  }
 
   const isCurrentFavorite = computed(() => {
     const h = currentSong.value?.hash?.toLowerCase();
@@ -424,76 +482,89 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Resolves up to 3 upcoming tracks and pushes them into ExoPlayer's NATIVE playlist queue.
-   * Ensures uninterrupted screen-off playback (e.g., cycling in pocket) and instant 0ms Bluetooth skipping!
+   * Resolves up to 8 upcoming tracks and pushes them into ExoPlayer's NATIVE playlist queue.
+   * When delayMs <= 0, starts immediately without setTimeout so screen-off WebView freezing
+   * cannot starve the native lookahead buffer!
    */
-  function scheduleNextTrackPrefetch(expectedSeq: number, delayMs = 1200) {
-    if (prefetchTimer) clearTimeout(prefetchTimer);
-    prefetchTimer = setTimeout(async () => {
+  async function runUpcomingPrefetch(expectedSeq: number) {
+    if (expectedSeq !== trackSeq) return;
+    if (playMode.value === 'repeat-one') {
+      await echoPlayer.clearNext();
+      return;
+    }
+
+    // If FM queue is near the end, fetch more tracks proactively before screen sleeps
+    if (playMode.value === 'fm' && queue.value.length - currentIndex.value <= 4) {
+      try {
+        const more = await fetchFmBatch('play');
+        if (expectedSeq === trackSeq && more.length > 0) {
+          queue.value.push(...more);
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const upcomingIndices = pickUpcomingIndices(8);
+    if (!upcomingIndices.length) {
+      await echoPlayer.clearNext();
+      return;
+    }
+
+    const resolvedTracks: UpcomingNativeTrack[] = [];
+    let pushedInitialCount = 0;
+    for (const qIdx of upcomingIndices) {
       if (expectedSeq !== trackSeq) return;
-      if (playMode.value === 'repeat-one') {
-        await echoPlayer.clearNext();
-        return;
-      }
-
-      // If FM queue is near the end, fetch more tracks proactively before screen sleeps
-      if (playMode.value === 'fm' && queue.value.length - currentIndex.value <= 2) {
-        try {
-          const more = await kugouApi.getPersonalFm();
-          if (expectedSeq === trackSeq && more.length > 0) {
-            queue.value.push(...more);
-          }
-        } catch {
-          // non-fatal
-        }
-      }
-
-      const upcomingIndices = pickUpcomingIndices(5);
-      if (!upcomingIndices.length) {
-        await echoPlayer.clearNext();
-        return;
-      }
-
-      const resolvedTracks: UpcomingNativeTrack[] = [];
-      let pushedInitialCount = 0;
-      for (const qIdx of upcomingIndices) {
+      const nextSong = queue.value[qIdx];
+      if (!nextSong) continue;
+      try {
+        const resolved = await resolvePlayableStream(nextSong, settingsStore.quality, {
+          enableUnblock: pluginRuntime.hasAudioResolvers(),
+        });
         if (expectedSeq !== trackSeq) return;
-        const nextSong = queue.value[qIdx];
-        if (!nextSong) continue;
-        try {
-          const resolved = await resolvePlayableStream(nextSong, settingsStore.quality, {
-            enableUnblock: pluginRuntime.hasAudioResolvers(),
-          });
-          if (expectedSeq !== trackSeq) return;
-          const nextCacheKey =
-            resolved.cacheKey ?? buildAudioCacheKey(nextSong, resolved.quality, resolved.sourceTag, resolved.isUnblocked);
-          resolvedTracks.push({
-            mediaId: `pt_${expectedSeq}_${qIdx}_${nextSong.id}`,
-            queueIndex: qIdx,
-            url: resolved.url,
-            headers: resolved.headers,
-            metadata: {
-              title: nextSong.title,
-              artist: nextSong.artist,
-              album: nextSong.album,
-              coverUrl: nextSong.coverUrl,
-              durationMs: (nextSong.duration || 0) * 1000,
-            },
-            cacheKey: nextCacheKey,
-          });
-          // Push incrementally on first track so quick skips work immediately, then batch push remaining lookahead
-          if (resolvedTracks.length === 1) {
-            pushedInitialCount = 1;
-            await echoPlayer.syncUpcomingTracks([...resolvedTracks]);
-          }
-        } catch {
-          // Skip unresolvable track gracefully so remaining lookahead still loads
+        const nextCacheKey =
+          resolved.cacheKey ?? buildAudioCacheKey(nextSong, resolved.quality, resolved.sourceTag, resolved.isUnblocked);
+        resolvedTracks.push({
+          mediaId: `pt_${expectedSeq}_${qIdx}_${nextSong.id}`,
+          queueIndex: qIdx,
+          url: resolved.url,
+          headers: resolved.headers,
+          metadata: {
+            title: nextSong.title,
+            artist: nextSong.artist,
+            album: nextSong.album,
+            coverUrl: nextSong.coverUrl,
+            durationMs: (nextSong.duration || 0) * 1000,
+          },
+          cacheKey: nextCacheKey,
+        });
+        // Push incrementally on first track so immediate EOF/skip works with 0ms delay
+        if (resolvedTracks.length === 1) {
+          pushedInitialCount = 1;
+          await echoPlayer.syncUpcomingTracks([...resolvedTracks]);
         }
+      } catch {
+        // Skip unresolvable track gracefully so remaining lookahead still loads
       }
+    }
 
-      if (expectedSeq === trackSeq && resolvedTracks.length > pushedInitialCount) {
-        await echoPlayer.syncUpcomingTracks(resolvedTracks);
-      }
+    if (expectedSeq === trackSeq && resolvedTracks.length > pushedInitialCount) {
+      await echoPlayer.syncUpcomingTracks(resolvedTracks);
+    }
+  }
+
+  function scheduleNextTrackPrefetch(expectedSeq: number, delayMs = 0) {
+    if (prefetchTimer) {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = null;
+    }
+    if (delayMs <= 0) {
+      void runUpcomingPrefetch(expectedSeq);
+      return;
+    }
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = null;
+      void runUpcomingPrefetch(expectedSeq);
     }, delayMs);
   }
 
@@ -689,14 +760,15 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
 
-      // Immediately top up the next 5 upcoming tracks in ExoPlayer
-      scheduleNextTrackPrefetch(trackSeq, 600);
+      // Immediately top up the next 8 upcoming tracks in ExoPlayer without setTimeout freeze risk
+      autoSkipStreak = 0;
+      scheduleNextTrackPrefetch(trackSeq, 0);
     });
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && isPlaying.value && currentSong.value) {
-          scheduleNextTrackPrefetch(trackSeq, 160);
+          scheduleNextTrackPrefetch(trackSeq, 0);
         }
       });
     }
@@ -704,10 +776,22 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function hydrate() {
     await bindNativeListeners();
-    const [savedRecent, savedQueue] = await Promise.all([
+    const [savedRecent, savedQueue, savedFm] = await Promise.all([
       echoSystem.kvGetJson<Song[]>(RECENT_KEY, []),
       echoSystem.kvGetJson<PersistedQueue>(QUEUE_KEY, { queue: [], currentIndex: -1, playMode: 'sequence' }),
+      echoSystem.kvGetJson<PersistedFmConfig | null>(FM_CONFIG_KEY, null),
     ]);
+    if (savedFm && typeof savedFm === 'object') {
+      if (savedFm.mode === 'normal' || savedFm.mode === 'small' || savedFm.mode === 'peak' || savedFm.mode === 'radio') {
+        fmMode.value = savedFm.mode;
+      }
+      if (savedFm.poolId === 0 || savedFm.poolId === 1 || savedFm.poolId === 2) {
+        fmPoolId.value = savedFm.poolId;
+      }
+      if (savedFm.station && savedFm.station.fmid) {
+        fmStation.value = savedFm.station;
+      }
+    }
     const cleanSong = (s: Song): Song => {
       const cleaned = cleanSongTitleAndArtist(s.title, s.artist);
       return {
@@ -743,7 +827,6 @@ export const usePlayerStore = defineStore('player', () => {
   );
 
   function pushDesktopLyricsTimeline() {
-    if (!settingsStore.desktopLyricsEnabled) return;
     const song = currentSong.value;
     const offsetKey = song ? (song.hash ? song.hash.toLowerCase() : song.id) : '';
     const offsetMs = offsetKey ? settingsStore.getLyricOffset(offsetKey) : 0;
@@ -802,6 +885,7 @@ export const usePlayerStore = defineStore('player', () => {
       overrideQuality?: AudioQuality;
       isRecovery?: boolean;
       manualCrossfade?: boolean;
+      autoAdvance?: boolean;
     },
   ): Promise<boolean> {
     const song = currentSong.value;
@@ -923,13 +1007,25 @@ export const usePlayerStore = defineStore('player', () => {
         if (playbackSpeed.value !== 1) {
           void echoPlayer.setSpeed(playbackSpeed.value);
         }
+        autoSkipStreak = 0;
         isPlaying.value = autoPlay;
-        scheduleNextTrackPrefetch(seq);
+        scheduleNextTrackPrefetch(seq, 0);
       }
       return true;
     } catch (err: any) {
       if (seq !== trackSeq) return false;
       if (!isRecovery) {
+        const canAutoSkip =
+          Boolean(resumeOptions?.autoAdvance) &&
+          queue.value.length > 1 &&
+          autoSkipStreak < Math.min(MAX_AUTO_SKIP_STREAK, queue.value.length - 1);
+        if (canAutoSkip) {
+          autoSkipStreak += 1;
+          ui.showToast(`「${song.title}」暂无可用音源，已自动切下一首`);
+          await next({ autoAdvance: true });
+          return false;
+        }
+        autoSkipStreak = 0;
         isPlaying.value = false;
         isBuffering.value = false;
         if (pluginRuntime.hasAudioResolvers()) {
@@ -975,19 +1071,47 @@ export const usePlayerStore = defineStore('player', () => {
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
-  async function playPersonalFm() {
+  async function playPersonalFm(override?: {
+    mode?: PersonalFmMode;
+    poolId?: PersonalFmPoolId;
+    station?: FmStationSelection | null;
+  }) {
     echoSystem.haptic('medium');
     const ui = useUiStore();
+    if (override) {
+      if (override.mode) fmMode.value = override.mode;
+      if (override.poolId !== undefined) fmPoolId.value = override.poolId;
+      if (override.station !== undefined) fmStation.value = override.station;
+      void persistFmConfig();
+    }
     try {
-      const tracks = await kugouApi.getPersonalFm();
+      const tracks = await fetchFmBatch('play');
       if (!tracks.length) {
-        ui.showToast('私人 FM 暂无推荐歌曲，请先登录');
+        ui.showToast('私人 FM 暂无推荐歌曲，请稍后重试');
         return;
       }
       await playQueue(tracks, 0, 'fm');
+      ui.showToast(`已切换：${fmSummaryLabel.value}`);
     } catch {
       ui.showToast('加载私人 FM 失败');
     }
+  }
+
+  async function dislikeCurrentFmTrack() {
+    if (playMode.value !== 'fm') {
+      await next();
+      return;
+    }
+    echoSystem.haptic('light');
+    try {
+      const more = await fetchFmBatch('garbage');
+      if (more.length > 0) {
+        queue.value.splice(currentIndex.value + 1, 0, ...more);
+      }
+    } catch {
+      // non-fatal, still skip current track
+    }
+    await next();
   }
 
   async function togglePlay(forceState?: boolean) {
@@ -1018,6 +1142,8 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function handleTrackEnded() {
+    if (lastHandledEndedSeq === trackSeq) return;
+    lastHandledEndedSeq = trackSeq;
     if (sleepTimerMode.value === 'track') {
       clearSleepTimer();
       isPlaying.value = false;
@@ -1029,34 +1155,50 @@ export const usePlayerStore = defineStore('player', () => {
       await echoPlayer.play();
       return;
     }
-    await next();
+    await next({ autoAdvance: true });
   }
 
-  async function next() {
+  async function next(options?: { autoAdvance?: boolean }) {
     if (!queue.value.length) return;
-    echoSystem.haptic('light');
+    const isAutoAdvance = Boolean(options?.autoAdvance);
+    if (!isAutoAdvance) {
+      autoSkipStreak = 0;
+      echoSystem.haptic('light');
+    }
     if (playMode.value === 'shuffle' && queue.value.length > 1) {
       const nextIdx = pickUpcomingIndex();
       currentIndex.value = nextIdx >= 0 ? nextIdx : 0;
       shuffleNextIndexCache = -1;
-      await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
+      await loadAndPlayCurrent(true, undefined, {
+        manualCrossfade: !isAutoAdvance,
+        autoAdvance: isAutoAdvance,
+      });
       return;
     }
 
     if (currentIndex.value + 1 < queue.value.length) {
       currentIndex.value += 1;
-      await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
+      await loadAndPlayCurrent(true, undefined, {
+        manualCrossfade: !isAutoAdvance,
+        autoAdvance: isAutoAdvance,
+      });
     } else if (playMode.value === 'fm') {
-      const more = await kugouApi.getPersonalFm().catch(() => []);
+      const more = await fetchFmBatch('play').catch(() => []);
       if (more.length > 0) {
         const nextIdx = queue.value.length;
         queue.value.push(...more);
         currentIndex.value = nextIdx;
-        await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
+        await loadAndPlayCurrent(true, undefined, {
+          manualCrossfade: !isAutoAdvance,
+          autoAdvance: isAutoAdvance,
+        });
       }
     } else {
       currentIndex.value = 0;
-      await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
+      await loadAndPlayCurrent(true, undefined, {
+        manualCrossfade: !isAutoAdvance,
+        autoAdvance: isAutoAdvance,
+      });
     }
   }
 
@@ -1321,6 +1463,10 @@ export const usePlayerStore = defineStore('player', () => {
     currentIndex,
     currentSong,
     playMode,
+    fmMode,
+    fmPoolId,
+    fmStation,
+    fmSummaryLabel,
     isPlaying,
     isBuffering,
     isResolving,
@@ -1343,6 +1489,7 @@ export const usePlayerStore = defineStore('player', () => {
     playSong,
     playQueue,
     playPersonalFm,
+    dislikeCurrentFmTrack,
     togglePlay,
     next,
     previous,
