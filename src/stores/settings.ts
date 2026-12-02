@@ -58,7 +58,6 @@ export interface PersistedSettings {
   showTranslation: boolean;
   showCoverLyricsPreview: boolean;
   showLockScreenLyrics: boolean;
-  immersiveLockscreenLyrics: boolean;
   desktopLyricsEnabled: boolean;
   desktopLyricsDualLine: boolean;
   desktopLyricsFontSize: LyricFontSize;
@@ -104,7 +103,6 @@ const DEFAULTS: PersistedSettings = {
   showTranslation: true,
   showCoverLyricsPreview: true,
   showLockScreenLyrics: false,
-  immersiveLockscreenLyrics: false,
   desktopLyricsEnabled: false,
   desktopLyricsDualLine: true,
   desktopLyricsFontSize: 'standard',
@@ -273,7 +271,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
-  const immersiveLockscreenLyrics = ref<boolean>(DEFAULTS.immersiveLockscreenLyrics);
   const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
   const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
   const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
@@ -424,9 +421,6 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(showLockScreenLyrics, (enabled) => {
     if (!enabled) void echoPlayer.setLiveLyric('');
   });
-  watch(immersiveLockscreenLyrics, (enabled) => {
-    void echoPlayer.setImmersiveLockscreenEnabled?.(enabled);
-  });
   watch(
     hapticsEnabled,
     (enabled) => {
@@ -510,7 +504,6 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
-    immersiveLockscreenLyrics.value = saved.immersiveLockscreenLyrics ?? DEFAULTS.immersiveLockscreenLyrics;
     desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
     desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
     desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
@@ -542,7 +535,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
-    void echoPlayer.setImmersiveLockscreenEnabled?.(immersiveLockscreenLyrics.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
       dualLine: desktopLyricsDualLine.value,
@@ -587,7 +579,6 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation,
       showCoverLyricsPreview,
       showLockScreenLyrics,
-      immersiveLockscreenLyrics,
       desktopLyricsEnabled,
       desktopLyricsDualLine,
       desktopLyricsFontSize,
@@ -659,7 +650,6 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation: showTranslation.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
-      immersiveLockscreenLyrics: immersiveLockscreenLyrics.value,
       desktopLyricsEnabled: desktopLyricsEnabled.value,
       desktopLyricsDualLine: desktopLyricsDualLine.value,
       desktopLyricsFontSize: desktopLyricsFontSize.value,
@@ -716,9 +706,6 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
-    if (typeof saved.immersiveLockscreenLyrics === 'boolean') {
-      immersiveLockscreenLyrics.value = saved.immersiveLockscreenLyrics;
-    }
     if (typeof saved.desktopLyricsEnabled === 'boolean') desktopLyricsEnabled.value = saved.desktopLyricsEnabled;
     if (typeof saved.desktopLyricsDualLine === 'boolean') desktopLyricsDualLine.value = saved.desktopLyricsDualLine;
     if (saved.desktopLyricsFontSize !== undefined) {
@@ -763,7 +750,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
-    void echoPlayer.setImmersiveLockscreenEnabled?.(immersiveLockscreenLyrics.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
       dualLine: desktopLyricsDualLine.value,
@@ -811,7 +797,6 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation,
     showCoverLyricsPreview,
     showLockScreenLyrics,
-    immersiveLockscreenLyrics,
     desktopLyricsEnabled,
     desktopLyricsDualLine,
     desktopLyricsFontSize,

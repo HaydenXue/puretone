@@ -301,7 +301,6 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
     expect(audioSheet).toContain('useDraggableSheet');
     expect(audioEnginePanel).toContain('ios-switch');
     expect(audioSheet).toContain('<SegmentedControl');
-    expect(audioSheet).toContain('<AudioEngineSettingsPanel');
     expect(audioSheet).not.toContain('name="lg-sheet"');
     expect(audioSheet).not.toContain('ae-switch');
 
@@ -310,6 +309,7 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
     expect(pluginDetail).toContain('data-plugin-sheet-mode');
 
     const settingsTab = readRel('src/components/SettingsTabPanel.vue');
+    expect(settingsTab).toContain('<AudioEngineSettingsPanel');
     expect(settingsTab).toContain('data-lyric-render-mode-setting');
     expect(settingsTab).toContain('<SegmentedControl');
 

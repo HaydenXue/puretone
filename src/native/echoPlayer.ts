@@ -195,7 +195,6 @@ export interface EchoPlayerPluginInterface {
     offsetMs?: number;
     showTranslation?: boolean;
   }): Promise<void>;
-  setImmersiveLockscreenEnabled(options: { enabled: boolean }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
   setEqBands(options: { bands: number[] }): Promise<void>;
   applySpatialEffect(options: {
@@ -516,11 +515,6 @@ export const echoPlayer = {
   ) {
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setDesktopLyricsTimeline({ lines, offsetMs, showTranslation }).catch(() => {});
-    }
-  },
-  async setImmersiveLockscreenEnabled(enabled: boolean) {
-    if (Capacitor.isNativePlatform()) {
-      return EchoPlayerNative.setImmersiveLockscreenEnabled({ enabled: Boolean(enabled) }).catch(() => {});
     }
   },
   async setEqPreset(preset: EqPresetId) {

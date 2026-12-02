@@ -56,15 +56,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ui.LockscreenLyricsActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleInstance"
-            android:screenOrientation="portrait"
-            android:showWhenLocked="true"
-            android:theme="@style/AppTheme.NoActionBar" />
-
         <activity-alias
             android:name="com.xhd2005.puretone.MeluneLauncher"
             android:enabled="true"

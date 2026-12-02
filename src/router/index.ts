@@ -38,6 +38,12 @@ const router = createRouter({
       meta: { tab: 'home', depth: 1, title: 'Daily' },
     },
     {
+      path: '/fm',
+      name: 'fm',
+      component: () => import('@/views/PersonalFmView.vue'),
+      meta: { tab: 'home', depth: 1, title: 'PersonalFm' },
+    },
+    {
       path: '/rankings',
       name: 'rankings',
       component: () => import('@/views/RankingsView.vue'),

@@ -18,12 +18,18 @@ const charts = ref<RankChartSummary[]>([]);
 const loading = ref(true);
 const activeZone = ref('全部');
 
+const ZONE_ORDER = ['热门榜', '地区榜', '特色榜', '全球榜', '曲风榜', '其他'];
+
 const zones = computed(() => {
-  const set = new Set<string>(['全部']);
+  const present = new Set<string>();
   for (const c of charts.value) {
-    if (c.zone) set.add(c.zone);
+    if (c.zone) present.add(c.zone);
   }
-  return Array.from(set);
+  const ordered = ZONE_ORDER.filter((z) => present.has(z));
+  for (const z of present) {
+    if (!ordered.includes(z)) ordered.push(z);
+  }
+  return ['全部', ...ordered];
 });
 
 const visibleCharts = computed(() => {
@@ -85,13 +91,13 @@ onMounted(async () => {
         </p>
       </div>
 
-      <!-- Zone Filter Chips -->
-      <div v-if="zones.length > 1" class="px-5 pb-3 flex flex-wrap gap-1.5">
+      <!-- Zone Filter Chips (Single-Row Horizontal Scroll) -->
+      <div v-if="zones.length > 1" class="px-5 pb-3 am-hscroll flex items-center gap-1.5">
         <button
           v-for="z in zones"
           :key="z"
           type="button"
-          class="px-3 h-7.5 rounded-full text-[12px] font-semibold border-0 am-tap"
+          class="px-3.5 h-8 rounded-full text-[12.5px] font-semibold border-0 shrink-0 am-tap"
           :class="activeZone === z ? 'am-accent-bg text-white' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
           @click="activeZone = z"
         >

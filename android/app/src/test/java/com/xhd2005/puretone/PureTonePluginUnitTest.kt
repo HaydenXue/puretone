@@ -889,7 +889,6 @@ class PureTonePluginUnitTest {
                 "https://soundbssdlbigretry.yun.kugou.com//75251e3af74a7fb86b3106a73f74506a.wav",
             ),
         )
-        assertEquals("01:46", com.xhd2005.puretone.ui.LockscreenLyricsActivity.formatMmSs(106_000L))
     }
 
     @Test

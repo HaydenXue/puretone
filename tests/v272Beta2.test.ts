@@ -37,7 +37,7 @@ describe('MELUNE v2.7.2-beta.2 Unified Wave A + Wave B Release', () => {
       'src/views/RankingsView.vue',
       'src/views/RankDetailView.vue',
       'src/views/NewSongsView.vue',
-      'src/components/PersonalFmSheet.vue',
+      'src/views/PersonalFmView.vue',
       'src/components/AudioEffectSheet.vue',
       'src/components/VerificationModal.vue',
       'src/components/SettingsTabPanel.vue',
@@ -61,11 +61,7 @@ describe('MELUNE v2.7.2-beta.2 Unified Wave A + Wave B Release', () => {
     expect(serviceKt).toContain('fun pickNextValidQueuedIndex');
     expect(serviceKt).toContain('fun formatTimelineToLrc');
     expect(serviceKt).toContain('ucar.media.metadata.LYRICS_WHOLE');
-    expect(serviceKt).toContain('LockscreenLyricsActivity');
-
-    const lockscreenKt = read('android/app/src/main/java/com/xhd2005/puretone/ui/LockscreenLyricsActivity.kt');
-    expect(lockscreenKt).toContain('setShowWhenLocked(true)');
-    expect(lockscreenKt).toContain('LockscreenLyricsWallView');
+    expect(serviceKt).not.toContain('LockscreenLyricsActivity');
 
     const playerTs = read('src/stores/player.ts');
     expect(playerTs).toContain('MAX_AUTO_SKIP_STREAK');
@@ -164,11 +160,11 @@ describe('MELUNE v2.7.2-beta.2 Unified Wave A + Wave B Release', () => {
     }
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.2-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.2');
+    expect(pkg.version).toBe('2.7.2-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.2-beta.3');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 47');
-    expect(gradle).toContain('versionName "2.7.2-beta.2"');
+    expect(gradle).toContain('versionCode 48');
+    expect(gradle).toContain('versionName "2.7.2-beta.3"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.2');
     expect(notes).toContain('melune-audio-match@1.0.0');

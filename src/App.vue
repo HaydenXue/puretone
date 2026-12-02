@@ -285,12 +285,12 @@ onMounted(async () => {
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
 
-  <!-- iOS 26 Liquid Glass Bottom-Floating Pill Toast (keeps dynamic island & Cover Wall header clear) -->
+  <!-- iOS 26 Liquid Glass Top-Floating Pill Toast (keeps MiniPlayer, TabBar & Sheet footers clear) -->
   <Transition name="am-toast">
     <div
       v-if="ui.toastMessage"
       data-app-toast-pill
-      class="fixed bottom-[calc(var(--safe-bottom)+92px)] left-1/2 -translate-x-1/2 z-[115] px-4 py-2 rounded-full lg-capsule text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap max-w-[88vw] truncate pointer-events-none"
+      class="fixed top-[calc(var(--safe-top)+12px)] left-1/2 -translate-x-1/2 z-[115] px-4 py-2 rounded-full lg-capsule text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap max-w-[88vw] truncate pointer-events-none shadow-md"
     >
       {{ ui.toastMessage }}
     </div>

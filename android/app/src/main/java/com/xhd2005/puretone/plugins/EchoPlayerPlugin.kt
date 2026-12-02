@@ -593,15 +593,6 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
-    fun setImmersiveLockscreenEnabled(call: PluginCall) {
-        val enabled = call.getBoolean("enabled", false) ?: false
-        ensureServiceBound { svc ->
-            svc.setImmersiveLockscreenEnabled(enabled)
-            call.resolve()
-        }
-    }
-
-    @PluginMethod
     fun setTransitionConfig(call: PluginCall) {
         val mode = call.getString("mode") ?: "rhythm"
         val durationMs = call.getInt("durationMs") ?: 4500

@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
-import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -31,7 +30,6 @@ import { echoSystem } from '@/native/echoSystem';
 import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import type { MelunePanelBadge } from '@/services/plugins/types';
 import AvatarButton from '@/components/AvatarButton.vue';
-import PersonalFmSheet from '@/components/PersonalFmSheet.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import PureToneMark from '@/components/PureToneMark.vue';
 
@@ -49,7 +47,6 @@ const rankCharts = ref<RankChartSummary[]>([]);
 const newSongs = ref<Song[]>([]);
 const playlists = computed(() => playlistsStore.playlists);
 const loadingDiscovery = ref(false);
-const fmSheetOpen = ref(false);
 
 const EN_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const todayLabel = computed(() => {
@@ -254,7 +251,7 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
                 <span class="truncate">{{ todayLabel }}</span>
               </div>
               <div class="mt-auto">
-                <div class="text-[18px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.dailyCurated') }}</div>
+                <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.dailyCurated') }}</div>
                 <div class="flex items-center justify-between gap-2 mt-1.5">
                   <span class="text-[12px] text-white/75 truncate">
                     {{ dailySongs.length ? t('common.songsCount', { count: dailySongs.length }) : t('home.dailySubtitle') }}
@@ -272,39 +269,34 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
             </div>
           </div>
 
-          <!-- Poster B: Personal FM Station with Quick Mode/Style Switcher -->
+          <!-- Poster B: Personal FM Station (Symmetric with Daily Mix: tap card -> /fm, tap play -> start FM) -->
           <div
             class="editorial-poster poster-fm am-tap"
             role="button"
             tabindex="0"
             data-home-fm-poster
-            @click="player.playPersonalFm()"
+            @click="router.push('/fm')"
           >
             <img v-if="fmHeroCover" :src="fmHeroCover" alt="" class="poster-bg-img" />
             <div class="poster-scrim scrim-fm" />
             <div class="poster-body">
-              <div class="flex items-center justify-between gap-1.5">
-                <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 min-w-0">
-                  <Icon :icon="iconRadio" class="w-3 h-3 shrink-0" />
-                  <span class="truncate">{{ t('home.fmLabel') }}</span>
-                </div>
-                <button
-                  type="button"
-                  class="px-2 h-6 rounded-full bg-white/18 text-white text-[10.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
-                  data-home-fm-mode-btn
-                  @click.stop="echoSystem.haptic('light'); fmSheetOpen = true"
-                >
-                  <Icon :icon="iconAdjustmentsHorizontal" class="w-3 h-3" />
-                  <span>切模式</span>
-                </button>
+              <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
+                <Icon :icon="iconRadio" class="w-3 h-3 shrink-0" />
+                <span class="truncate">{{ t('home.fmLabel') }}</span>
               </div>
               <div class="mt-auto">
-                <div class="text-[18px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.fmTitle') }}</div>
+                <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.fmTitle') }}</div>
                 <div class="flex items-center justify-between gap-2 mt-1.5">
                   <span class="text-[12px] text-white/80 truncate">{{ player.fmSummaryLabel }}</span>
-                  <div class="poster-play-btn lg-fluid-btn shrink-0">
+                  <button
+                    type="button"
+                    class="poster-play-btn lg-fluid-btn am-tap shrink-0 border-0"
+                    :aria-label="t('common.play')"
+                    data-home-fm-play-btn
+                    @click.stop="player.playPersonalFm()"
+                  >
                     <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[1px] text-white" />
-                  </div>
+                  </button>
                 </div>
               </div>
             </div>
@@ -526,19 +518,17 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
         </div>
       </section>
     </div>
-
-    <PersonalFmSheet :open="fmSheetOpen" @close="fmSheetOpen = false" />
   </div>
 </template>
 
 <style scoped>
 .editorial-poster {
   position: relative;
-  height: 178px;
-  border-radius: 22px;
+  height: 142px;
+  border-radius: 20px;
   overflow: hidden;
   cursor: pointer;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .dark .editorial-poster {
@@ -596,7 +586,7 @@ watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
   position: relative;
   z-index: 1;
   height: 100%;
-  padding: 14px;
+  padding: 12px 13px;
   display: flex;
   flex-direction: column;
 }

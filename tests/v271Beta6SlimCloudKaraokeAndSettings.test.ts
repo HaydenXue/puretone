@@ -50,8 +50,8 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     ).toBe(false);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 47');
-    expect(gradle).toContain('versionName "2.7.2-beta.2"');
+    expect(gradle).toContain('versionCode 48');
+    expect(gradle).toContain('versionName "2.7.2-beta.3"');
     expect(gradle).not.toContain('onnxruntime-android');
 
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
@@ -270,7 +270,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     expect(settingsSrc).toContain("settings.groupLyrics");
     expect(settingsSrc).toContain("settings.groupSystem");
     expect(settingsSrc).toContain("settings.groupUpdate");
-    expect(settingsSrc).not.toContain('AudioEngineSettingsPanel');
+    expect(settingsSrc).toContain('<AudioEngineSettingsPanel');
     expect(settingsSrc).not.toContain(':global(.dark)');
     expect(settingsSrc).not.toContain('color-mix(');
     expect(settingsSrc).not.toContain('oklch(');

@@ -56,6 +56,7 @@ import { extractVersionChangelog } from '@/utils/changelogParser';
 import changelogMd from '../../CHANGELOG.md?raw';
 import PureToneMark from './PureToneMark.vue';
 import SegmentedControl from './SegmentedControl.vue';
+import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 
 const props = defineProps<{
   active: boolean;
@@ -564,6 +565,9 @@ async function handleCopyDiagnostics() {
         </span>
       </button>
 
+      <!-- Low-frequency playback engine controls (Transition, Output Gain, Volume Protection, Fade-in) -->
+      <AudioEngineSettingsPanel compact />
+
       <!-- Default Landscape Stage Mode (unlocked when landscape plugin active) -->
       <div
         v-if="landscapeDefaultModeOptions.length > 0"
@@ -626,31 +630,6 @@ async function handleCopyDiagnostics() {
         </div>
         <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
       </label>
-
-      <!-- Dual-Track Immersive Fullscreen Multi-Line Lockscreen Lyrics -->
-      <div class="px-4 py-3 space-y-2.5" data-immersive-lockscreen-card>
-        <label class="flex items-center justify-between gap-3 cursor-pointer">
-          <div class="min-w-0">
-            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">沉浸式锁屏多行歌词</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
-              播放时息屏显示毛玻璃封面与多行滚动歌词，免 Root 全安卓通用
-            </div>
-          </div>
-          <input v-model="settings.immersiveLockscreenLyrics" type="checkbox" class="ios-switch shrink-0" />
-        </label>
-        <div v-if="settings.immersiveLockscreenLyrics" class="flex items-center justify-between gap-2 pt-0.5">
-          <span class="text-[11px] text-[var(--text-secondary)] leading-snug">
-            若息屏后未弹出，请在系统权限中允许“锁屏显示”
-          </span>
-          <button
-            type="button"
-            class="h-7.5 px-2.5 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold border-0 shrink-0 am-tap"
-            @click="handleOpenLockScreenPerm"
-          >
-            权限设置
-          </button>
-        </div>
-      </div>
 
       <!-- Native Desktop Floating Lyrics -->
       <div class="px-4 py-3 space-y-3" data-desktop-lyrics-card>

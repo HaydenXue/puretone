@@ -1,5 +1,20 @@
 # MELUNE 更新日志
 
+## v2.7.2-beta.3
+
+### 体验精简与布局重做 · 独立私人 FM 页面 · 空间音效减负 · 榜单分类与 Toast 遮挡修复
+- **修复排行榜分类标签乱码与全局 Toast 遮挡播放条**：
+  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 与 [RankingsView.vue](src/views/RankingsView.vue) 改用酷狗官方 `classify` 字段映射中文榜单分组（热门榜 / 地区榜 / 特色榜 / 全球榜 / 曲风榜），彻底消除 `tx6_bj_kmr` 机房名乱码
+  - [App.vue](src/App.vue) 全局 Toast 胶囊上移至顶部安全区悬浮展示，彻底不再遮挡底部 MiniPlayer 播放条与操作栏
+- **理顺「音效与音质」与设置页职责边界 & 空间音效重做**：
+  - [SettingsTabPanel.vue](src/components/SettingsTabPanel.vue) 回归低频播放引擎设置（歌曲过渡 / 输出响度增强 / 音量防炸保护 / 播放渐入），并将防炸保护档位「均衡」更名为「标准」避免与「均衡器」混淆
+  - [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 精简为「顶部紧凑音质条 + 均衡器 / 空间音效」双栏；空间音效去除外层卡片嵌套、未开启时隐藏无效滑块，耳机专属改为顶部搜索 + 单行横滑品牌条（支持一键展开全部 54 品牌）与下方双列型号网格
+- **首页双卡紧凑对称 & 重做独立私人 FM 页面（`/fm`）**：
+  - [HomeView.vue](src/views/HomeView.vue) 恢复顶部双卡紧凑舒适比例（`142px`），去掉私人电台卡片右上角挤占文字的「切模式」按钮，与左卡「每日精选」交互完全对称（点卡片进详情、点右下角播放键直接播）
+  - 新增独立二级页 [PersonalFmView.vue](src/views/PersonalFmView.vue)（替代旧弹窗），清晰分为「个性漫游」与「风格电台」两栏，切换模式和推荐偏好仅更新预览与偏好保存，点击明确「开始播放」按钮或风格电台卡片时才切歌
+- **精简锁屏歌词方案**：
+  - 移除高权限、易受系统限制的自建伪锁屏 Activity 与设置页冗余开关，静默保留零干扰的 `MediaSession` 标准完整歌词元数据上报
+
 ## v2.7.2-beta.2
 
 ### 自动连播修复 · 主页榜单与新歌 · 私人 FM 模式切换 · 双轨锁屏多行歌词 · 空间音效与后台听歌识曲

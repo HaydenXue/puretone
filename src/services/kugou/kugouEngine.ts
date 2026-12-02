@@ -1382,11 +1382,24 @@ export const kugouApi = {
         row.banner7url ||
         previewSongs[0]?.coverUrl ||
         '';
+      const classifyNum = Number(row.classify || 0);
+      const zoneLabel =
+        classifyNum === 1
+          ? '热门榜'
+          : classifyNum === 2
+            ? '地区榜'
+            : classifyNum === 3
+              ? '特色榜'
+              : classifyNum === 4
+                ? '全球榜'
+                : classifyNum === 5
+                  ? '曲风榜'
+                  : '其他';
       out.push({
         rankId,
         name,
         intro: String(row.intro || '').trim(),
-        zone: String(row.zone || '官方榜').trim() || '官方榜',
+        zone: zoneLabel,
         updateFrequency: String(row.update_frequency || '').trim(),
         coverUrl: fixCoverUrl(String(coverRaw), 400),
         previewSongs,

@@ -169,6 +169,17 @@ export const usePlayerStore = defineStore('player', () => {
     });
   }
 
+  function setPersonalFmPreferences(partial: {
+    mode?: PersonalFmMode;
+    poolId?: PersonalFmPoolId;
+    station?: PersistedFmConfig['station'];
+  }) {
+    if (partial.mode) fmMode.value = partial.mode;
+    if (partial.poolId !== undefined) fmPoolId.value = partial.poolId;
+    if (partial.station !== undefined) fmStation.value = partial.station;
+    void persistFmConfig();
+  }
+
   async function fetchFmBatch(action: 'play' | 'garbage' = 'play'): Promise<Song[]> {
     if (fmMode.value === 'radio' && fmStation.value?.fmid) {
       return kugouApi.getFmStationSongs(fmStation.value.fmid, fmStation.value.fmtype || 2, 20);
@@ -1489,6 +1500,7 @@ export const usePlayerStore = defineStore('player', () => {
     playSong,
     playQueue,
     playPersonalFm,
+    setPersonalFmPreferences,
     dislikeCurrentFmTrack,
     togglePlay,
     next,

@@ -74,7 +74,6 @@ import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.R
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
-import com.xhd2005.puretone.ui.LockscreenLyricsActivity
 import com.xhd2005.puretone.widget.PureToneWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,19 +123,6 @@ data class DesktopLyricsSnapshot(
     val lyricCurrent: String,
     val lyricNext: String,
     val lyricTranslation: String = "",
-)
-
-data class LockscreenLyricsSnapshot(
-    val title: String,
-    val artist: String,
-    val isPlaying: Boolean,
-    val positionMs: Long,
-    val durationMs: Long,
-    val artworkBitmap: Bitmap?,
-    val accentColor: Int,
-    val timeline: List<NativeLyricLine>,
-    val offsetMs: Long,
-    val showTranslation: Boolean,
 )
 
 interface DesktopLyricsStateListener {
@@ -491,8 +477,6 @@ class EchoPlaybackService : MediaSessionService() {
     private var desktopLyricTimeline: List<NativeLyricLine> = emptyList()
     private var desktopLyricOffsetMs: Long = 0L
     private var desktopLyricShowTranslation: Boolean = true
-    @Volatile
-    private var immersiveLockscreenEnabled: Boolean = false
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
@@ -841,12 +825,6 @@ class EchoPlaybackService : MediaSessionService() {
             this,
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        ContextCompat.registerReceiver(
-            this,
-            screenOffReceiver,
-            IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
@@ -1315,10 +1293,6 @@ class EchoPlaybackService : MediaSessionService() {
         mainHandler.removeCallbacks(timeTicker)
         try {
             unregisterReceiver(noisyReceiver)
-        } catch (_: Exception) {
-        }
-        try {
-            unregisterReceiver(screenOffReceiver)
         } catch (_: Exception) {
         }
         serviceScope.cancel()
@@ -2819,53 +2793,6 @@ class EchoPlaybackService : MediaSessionService() {
         currentMetadata?.let { meta ->
             applyMetadataToActiveItem(meta, currentArtworkBytes)
         }
-    }
-
-    fun setImmersiveLockscreenEnabled(enabled: Boolean) {
-        immersiveLockscreenEnabled = enabled
-    }
-
-    private val screenOffReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != Intent.ACTION_SCREEN_OFF) return
-            if (!immersiveLockscreenEnabled) return
-            mainHandler.post {
-                if (!immersiveLockscreenEnabled || !effectiveIsPlaying()) return@post
-                try {
-                    val launch = Intent(this@EchoPlaybackService, LockscreenLyricsActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
-                                Intent.FLAG_ACTIVITY_NO_ANIMATION,
-                        )
-                    }
-                    startActivity(launch)
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
-    fun buildLockscreenLyricsSnapshot(): LockscreenLyricsSnapshot {
-        val meta = currentMetadata
-        val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
-        val dur = if (isPlayerReady()) {
-            exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: (meta?.durationMs ?: 0L)
-        } else {
-            meta?.durationMs ?: 0L
-        }
-        return LockscreenLyricsSnapshot(
-            title = meta?.title.orEmpty(),
-            artist = meta?.artist.orEmpty(),
-            isPlaying = effectiveIsPlaying(),
-            positionMs = pos,
-            durationMs = dur,
-            artworkBitmap = currentArtworkBitmap,
-            accentColor = currentAccentColor,
-            timeline = desktopLyricTimeline,
-            offsetMs = desktopLyricOffsetMs,
-            showTranslation = desktopLyricShowTranslation,
-        )
     }
 
     private fun syncDesktopLyricFromTimeline(posMs: Long, forceNotify: Boolean = false) {

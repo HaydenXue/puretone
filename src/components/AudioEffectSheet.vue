@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconCheck from '@iconify/icons-tabler/check';
+import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconHeadphones from '@iconify/icons-tabler/headphones';
 import iconMusic from '@iconify/icons-tabler/music';
@@ -32,22 +33,20 @@ import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
 import SegmentedControl from './SegmentedControl.vue';
-import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 
 const settings = useSettingsStore();
 const player = usePlayerStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-type SheetTab = 'basic' | 'eq' | 'spatial';
+type SheetTab = 'eq' | 'spatial';
 type SpatialSubTab = 'mine' | 'artist' | 'headphone' | 'market';
 type MarketSortId = 2 | 3 | 1;
 
-const activeTab = ref<SheetTab>('basic');
-const spatialSubTab = ref<SpatialSubTab>('mine');
+const activeTab = ref<SheetTab>('eq');
+const spatialSubTab = ref<SpatialSubTab>('artist');
 
 const tabOptions = computed<Array<{ id: SheetTab; label: string }>>(() => [
-  { id: 'basic', label: t('audio.tabBasic') },
   { id: 'eq', label: t('audio.tabEq') },
   { id: 'spatial', label: t('audio.tabSpatial') },
 ]);
@@ -92,6 +91,7 @@ const headphoneBrands = ref<HeadphoneBrandItem[]>([]);
 const selectedBrandId = ref<number>(0);
 const headphoneModels = ref<HeadphoneModelItem[]>([]);
 const headphoneQuery = ref('');
+const showAllBrands = ref(false);
 
 const marketSort = ref<MarketSortId>(2);
 const marketEffects = ref<SpatialEffectItem[]>([]);
@@ -110,10 +110,17 @@ const loadingModels = ref(false);
 const applyingEffectId = ref('');
 const brokenImageIds = ref<Set<string>>(new Set());
 
+const localEffectIdSet = computed(() => new Set(localEffects.value.map((x) => x.id)));
+
 const filteredBrands = computed(() => {
   const q = headphoneQuery.value.trim().toLowerCase();
   if (!q) return headphoneBrands.value;
   return headphoneBrands.value.filter((b) => b.brand.toLowerCase().includes(q));
+});
+
+const selectedBrandName = computed(() => {
+  const found = headphoneBrands.value.find((b) => b.brandId === selectedBrandId.value);
+  return found?.brand || '';
 });
 
 const filteredModels = computed(() => {
@@ -194,8 +201,9 @@ async function loadArtistEffects(force = false) {
   }
 }
 
-async function selectBrand(brandId: number) {
+async function selectBrand(brandId: number, autoCollapse = false) {
   selectedBrandId.value = brandId;
+  if (autoCollapse) showAllBrands.value = false;
   loadingModels.value = true;
   try {
     headphoneModels.value = await kugouApi.getHeadphoneModels(brandId, 1, 60);
@@ -368,7 +376,13 @@ watch(
   (open) => {
     if (open) {
       dragSheet.reset();
+      showAllBrands.value = false;
       void refreshLocalEffects();
+      if (activeTab.value === 'spatial') {
+        if (spatialSubTab.value === 'artist') void loadArtistEffects();
+        if (spatialSubTab.value === 'headphone') void loadHeadphonePlaza();
+        if (spatialSubTab.value === 'market') void loadMarketEffects();
+      }
     }
   },
 );
@@ -391,12 +405,12 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel w-full h-[78vh] max-h-[84vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)] shadow-2xl"
+          class="lg-sheet-panel w-full h-[80vh] max-h-[86vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)] shadow-2xl"
           :style="dragSheet.sheetStyle.value"
           data-audio-effect-sheet
         >
-          <!-- Pinned Sheet Header + Top Tab Switcher (Fixed Height = Zero Flicker) -->
-          <div class="shrink-0 space-y-3 pb-3">
+          <!-- Pinned Sheet Header + Compact Quality Strip + 2-Tab Switcher -->
+          <div class="shrink-0 space-y-2.5 pb-3">
             <div
               class="flex flex-col items-center touch-none select-none cursor-grab active:cursor-grabbing"
               @touchstart="dragSheet.onHandleTouchStart"
@@ -404,18 +418,19 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
               @touchend="dragSheet.onHandleTouchEnd"
               @touchcancel="dragSheet.onHandleTouchEnd"
             >
-              <div class="w-10 h-1 rounded-full bg-[var(--text-tertiary)] opacity-45 mb-2.5" />
-              <div class="w-full flex items-center justify-between gap-2 px-1">
-                <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-10 h-1 rounded-full bg-[var(--text-tertiary)] opacity-45 mb-2" />
+              <div class="w-full flex items-center justify-between gap-2 px-0.5">
+                <div class="flex items-center gap-2 min-w-0">
                   <Icon :icon="iconAdjustments" class="w-5 h-5 am-accent-text shrink-0" />
-                  <div class="min-w-0">
-                    <h3 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0">
-                      {{ t('audio.sheetTitle') }}
-                    </h3>
-                    <p class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 m-0">
-                      {{ t('audio.sheetSub') }}
-                    </p>
-                  </div>
+                  <h3 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0">
+                    {{ t('audio.sheetTitle') }}
+                  </h3>
+                  <span
+                    v-if="player.sourceTag"
+                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text truncate max-w-[36%]"
+                  >
+                    {{ player.sourceTag }}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -429,37 +444,23 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
               </div>
             </div>
 
+            <!-- Compact Quality Selector Strip -->
+            <div class="flex items-center gap-2" data-audio-quality-strip>
+              <span class="text-[12px] font-semibold text-[var(--text-secondary)] shrink-0 pl-0.5">
+                音质
+              </span>
+              <div class="flex-1 min-w-0">
+                <SegmentedControl v-model="settings.quality" :options="qualityOptions" size="sm" />
+              </div>
+            </div>
+
+            <!-- Clean 2-Tab Sound Switcher: Equalizer | Spatial -->
             <SegmentedControl v-model="activeTab" :options="tabOptions" data-audio-effect-tabs />
           </div>
 
           <!-- Single Unified Scrollable Body (Zero Nested Scroll + v-show Keep-Alive) -->
           <div class="flex-1 min-h-0 overflow-y-auto am-scroll space-y-3 pb-2">
-            <!-- ==================== TAB 1: BASIC QUALITY & ENGINE ==================== -->
-            <div
-              v-show="activeTab === 'basic'"
-              class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs"
-              data-audio-tab-basic
-            >
-              <div class="px-4 py-3.5 space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--text-primary)]">
-                    <Icon :icon="iconSparkles" class="w-4 h-4 am-accent-text shrink-0" />
-                    <span>{{ t('settings.quality') }}</span>
-                  </div>
-                  <span
-                    v-if="player.sourceTag"
-                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text truncate max-w-[48%]"
-                  >
-                    {{ player.sourceTag }}
-                  </span>
-                </div>
-                <SegmentedControl v-model="settings.quality" :options="qualityOptions" />
-              </div>
-
-              <AudioEngineSettingsPanel compact />
-            </div>
-
-            <!-- ==================== TAB 2: 10-BAND EQ WORKBENCH ==================== -->
+            <!-- ==================== TAB 1: 10-BAND EQ WORKBENCH ==================== -->
             <div
               v-show="activeTab === 'eq'"
               class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-4 shadow-xs"
@@ -468,10 +469,10 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-[15px] font-bold text-[var(--text-primary)] truncate">
-                    {{ t('audio.eqCustomTitle') }}
+                    {{ t('audio.eqCustomTitle') }} · {{ t(`settings.eq.${settings.eqPreset}` as any) }}
                   </div>
-                  <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                    {{ t(`settings.eq.${settings.eqPreset}` as any) }}
+                  <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                    实时调节频响，与设置页中的输出响度叠加生效
                   </div>
                 </div>
                 <button
@@ -539,416 +540,498 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
               </div>
             </div>
 
-            <!-- ==================== TAB 3: SPATIAL EFFECTS & IRS CONVOLVER ==================== -->
+            <!-- ==================== TAB 2: REDESIGNED SPATIAL EFFECTS ==================== -->
             <div v-show="activeTab === 'spatial'" class="space-y-3" data-audio-tab-spatial>
-              <!-- Compact Active Status + Strength Card -->
-              <div class="rounded-[20px] bg-[var(--bg-card)] px-4 py-3.5 space-y-3 shadow-xs">
-                <div class="flex items-center justify-between gap-3">
-                  <div class="min-w-0">
-                    <div class="text-[11.5px] text-[var(--text-secondary)]">{{ t('audio.spatialTitle') }}</div>
-                    <div class="text-[15px] font-bold text-[var(--text-primary)] truncate mt-0.5">
-                      {{ settings.spatialEffectId ? settings.spatialEffectName : t('audio.spatialOriginal') }}
-                    </div>
-                  </div>
-                  <button
-                    v-if="settings.spatialEffectId"
-                    type="button"
-                    class="h-8 px-3 rounded-[10px] aes-active-pill text-[12px] font-semibold border-0 shrink-0 am-tap"
-                    data-spatial-restore-btn
-                    @click="handleRestoreOriginalSpatial"
-                  >
-                    {{ t('audio.spatialRestore') }}
-                  </button>
-                </div>
-
-                <div class="space-y-1.5 pt-1 border-t border-[var(--hairline)]">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[13px] font-semibold text-[var(--text-primary)]">{{ t('audio.spatialStrength') }}</span>
-                    <span class="text-[11.5px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                      {{ settings.spatialEffectId ? `${wetMixPct}%` : t('audio.spatialStrengthHint') }}
+              <!-- Ultra-Compact Single-Row Active Bar (Slider expands ONLY when active!) -->
+              <div class="rounded-[18px] bg-[var(--bg-card)] px-3.5 py-2.5 space-y-2.5 shadow-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span
+                      class="w-2 h-2 rounded-full shrink-0"
+                      :class="settings.spatialEffectId ? 'am-accent-bg' : 'bg-[var(--text-tertiary)] opacity-45'"
+                    />
+                    <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                      {{ settings.spatialEffectId ? settings.spatialEffectName : `${t('audio.spatialOriginal')}（未开启）` }}
                     </span>
                   </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button
+                      v-if="settings.spatialEffectId"
+                      type="button"
+                      class="h-7 px-2.5 rounded-full aes-active-pill text-[11.5px] font-semibold border-0 am-tap"
+                      data-spatial-restore-btn
+                      @click="handleRestoreOriginalSpatial"
+                    >
+                      {{ t('audio.spatialRestore') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="h-7 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 am-tap"
+                      data-spatial-import-btn
+                      @click="handleImportLocal"
+                    >
+                      <Icon :icon="iconUpload" class="w-3.5 h-3.5 am-accent-text" />
+                      <span>导入</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Strength Slider only takes space when spatial effect is turned ON -->
+                <div
+                  v-if="settings.spatialEffectId"
+                  class="flex items-center gap-2.5 pt-2 border-t border-[var(--hairline)]"
+                >
+                  <span class="text-[11.5px] font-semibold text-[var(--text-secondary)] shrink-0">
+                    {{ t('audio.spatialStrength') }}
+                  </span>
                   <input
                     type="range"
                     min="0"
                     max="100"
                     step="5"
                     :value="wetMixPct"
-                    :disabled="!settings.spatialEffectId"
                     :aria-label="t('audio.spatialStrength')"
                     data-spatial-wetmix-slider
-                    class="w-full h-1.5 accent-[var(--accent)] cursor-pointer disabled:opacity-45"
+                    class="flex-1 h-1.5 accent-[var(--accent)] cursor-pointer"
                     @input="onWetMixInput"
                   />
+                  <span class="text-[11.5px] font-semibold tabular-nums am-accent-text w-9 text-right shrink-0">
+                    {{ wetMixPct }}%
+                  </span>
                 </div>
               </div>
 
-              <!-- 4-Section Spatial Library Card -->
-              <div class="rounded-[20px] bg-[var(--bg-card)] px-3.5 py-3.5 space-y-3 shadow-xs">
-                <SegmentedControl v-model="spatialSubTab" :options="spatialSubOptions" size="sm" />
+              <!-- Flat 4-Section Spatial Category Strip (No Nested Card-in-Card!) -->
+              <div class="flex items-center gap-1.5 px-0.5" data-spatial-category-tabs>
+                <button
+                  v-for="sub in spatialSubOptions"
+                  :key="sub.id"
+                  type="button"
+                  class="flex-1 h-8.5 rounded-[12px] text-[12.5px] font-semibold border-0 am-tap transition-colors"
+                  :class="
+                    spatialSubTab === sub.id
+                      ? 'am-accent-bg text-white shadow-xs'
+                      : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                  "
+                  @click="echoSystem.haptic('selection'); spatialSubTab = sub.id"
+                >
+                  {{ sub.label }}
+                  <span v-if="sub.id === 'mine' && localEffects.length" class="ml-0.5 opacity-80">
+                    ({{ localEffects.length }})
+                  </span>
+                </button>
+              </div>
 
-                <!-- Sub-Tab 1: My Cached / Imported Effects -->
-                <div v-show="spatialSubTab === 'mine'" class="space-y-2.5" data-spatial-panel-mine>
-                  <button
-                    type="button"
-                    class="w-full h-10 rounded-[14px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
-                    data-spatial-import-btn
-                    @click="handleImportLocal"
-                  >
-                    <Icon :icon="iconUpload" class="w-4 h-4 am-accent-text shrink-0" />
-                    <span>{{ t('audio.spatialImport') }}</span>
-                  </button>
-
-                  <div
-                    v-if="!localEffects.length"
-                    class="rounded-[14px] bg-[var(--bg-subtle)]/55 px-3 py-5 text-center text-[12px] text-[var(--text-secondary)] leading-relaxed"
-                  >
+              <!-- Sub-Tab 1: Saved / Imported Effects -->
+              <div v-show="spatialSubTab === 'mine'" class="space-y-2" data-spatial-panel-mine>
+                <div
+                  v-if="!localEffects.length"
+                  class="rounded-[18px] bg-[var(--bg-card)] px-4 py-8 text-center space-y-2"
+                >
+                  <div class="text-[13px] font-medium text-[var(--text-secondary)]">
                     {{ t('audio.spatialEmptyMine') }}
                   </div>
-
-                  <div v-else class="space-y-2">
-                    <div
-                      v-for="item in localEffects"
-                      :key="item.id"
-                      class="rounded-[14px] px-3 py-2.5 flex items-center justify-between gap-2.5"
-                      :class="settings.spatialEffectId === item.id ? 'aes-row-active' : 'bg-[var(--bg-subtle)]/55'"
-                    >
-                      <button
-                        type="button"
-                        class="flex-1 min-w-0 bg-transparent border-0 text-left flex items-center gap-2.5 am-tap p-0"
-                        @click="applyRemoteOrLocalSpatial({ id: item.id, name: item.name, source: 'local' })"
-                      >
-                        <Icon :icon="iconMusic" class="w-4 h-4 am-accent-text shrink-0" />
-                        <div class="min-w-0 flex-1">
-                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ item.name }}</div>
-                          <div class="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                            {{ Math.max(1, Math.round(item.sizeBytes / 1024)) }} KB
-                          </div>
-                        </div>
-                        <Icon
-                          v-if="settings.spatialEffectId === item.id"
-                          :icon="iconCheck"
-                          class="w-4 h-4 am-accent-text shrink-0"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        class="w-8 h-8 rounded-full bg-transparent border-0 text-[var(--text-tertiary)] flex items-center justify-center shrink-0 am-tap"
-                        :aria-label="t('audio.spatialDelete')"
-                        @click="handleDeleteLocal(item.id)"
-                      >
-                        <Icon :icon="iconTrash" class="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    class="px-4 h-8.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
+                    @click="handleImportLocal"
+                  >
+                    <Icon :icon="iconUpload" class="w-3.5 h-3.5 am-accent-text" />
+                    <span>{{ t('audio.spatialImport') }}</span>
+                  </button>
                 </div>
 
-                <!-- Sub-Tab 2: Online Artist Effects (Fixed Portraits) -->
-                <div v-show="spatialSubTab === 'artist'" class="space-y-2" data-spatial-panel-artist>
-                  <div v-if="loadingArtist" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
-                    {{ t('audio.spatialLoading') }}
-                  </div>
-                  <button
-                    v-else-if="artistError"
-                    type="button"
-                    class="w-full py-8 rounded-[14px] bg-[var(--bg-subtle)]/55 text-[12.5px] text-[var(--text-secondary)] border-0 am-tap"
-                    @click="loadArtistEffects(true)"
+                <div v-else class="space-y-2">
+                  <div
+                    v-for="item in localEffects"
+                    :key="item.id"
+                    class="rounded-[16px] px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-xs"
+                    :class="settings.spatialEffectId === item.id ? 'aes-row-active' : 'bg-[var(--bg-card)]'"
                   >
-                    {{ t('audio.spatialLoadFail') }}
-                  </button>
-                  <div v-else class="space-y-2">
                     <button
-                      v-for="fx in artistEffects"
-                      :key="fx.id"
                       type="button"
-                      class="w-full rounded-[14px] px-3 py-2.5 border-0 flex items-center justify-between gap-2.5 text-left am-tap"
-                      :class="settings.spatialEffectId === fx.id ? 'aes-row-active' : 'bg-[var(--bg-subtle)]/55'"
-                      @click="
-                        applyRemoteOrLocalSpatial({
-                          id: fx.id,
-                          name: fx.name,
-                          source: 'artist',
-                          url: fx.irsUrl,
-                          urls: fx.irsUrls,
-                        })
-                      "
+                      class="flex-1 min-w-0 bg-transparent border-0 text-left flex items-center gap-3 am-tap p-0"
+                      @click="applyRemoteOrLocalSpatial({ id: item.id, name: item.name, source: 'local' })"
                     >
-                      <div class="w-10 h-10 rounded-[11px] bg-[var(--bg-card)] overflow-hidden flex items-center justify-center shrink-0">
-                        <img
-                          v-if="fx.iconUrl && !brokenImageIds.has(fx.id)"
-                          :src="fx.iconUrl"
-                          :alt="fx.name"
-                          loading="lazy"
-                          decoding="async"
-                          class="w-full h-full object-cover"
-                          @error="markImageBroken(fx.id)"
-                        />
-                        <Icon v-else :icon="iconSparkles" class="w-4 h-4 am-accent-text" />
+                      <div class="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+                        <Icon :icon="iconMusic" class="w-4 h-4 am-accent-text" />
                       </div>
                       <div class="min-w-0 flex-1">
-                        <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ fx.name }}</div>
-                        <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                          {{ fx.userCount > 0 ? `${fx.userCount.toLocaleString()} 人在用` : fx.creator }}
+                        <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ item.name }}</div>
+                        <div class="text-[11px] text-[var(--text-secondary)] tabular-nums mt-0.5">
+                          {{ Math.max(1, Math.round(item.sizeBytes / 1024)) }} KB · 本地已缓存
                         </div>
                       </div>
                       <Icon
-                        v-if="applyingEffectId === fx.id"
-                        :icon="iconRefresh"
-                        class="w-4 h-4 am-accent-text animate-spin shrink-0"
-                      />
-                      <Icon
-                        v-else-if="settings.spatialEffectId === fx.id"
+                        v-if="settings.spatialEffectId === item.id"
                         :icon="iconCheck"
-                        class="w-4 h-4 am-accent-text shrink-0"
+                        class="w-4.5 h-4.5 am-accent-text shrink-0"
                       />
-                      <Icon v-else :icon="iconDownload" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+                    </button>
+                    <button
+                      type="button"
+                      class="w-8 h-8 rounded-full bg-transparent border-0 text-[var(--text-tertiary)] flex items-center justify-center shrink-0 am-tap"
+                      :aria-label="t('audio.spatialDelete')"
+                      @click="handleDeleteLocal(item.id)"
+                    >
+                      <Icon :icon="iconTrash" class="w-4 h-4" />
                     </button>
                   </div>
                 </div>
+              </div>
 
-                <!-- Sub-Tab 3: Headphone Profiles (All 54 Brands + Search) -->
-                <div v-show="spatialSubTab === 'headphone'" class="space-y-2.5" data-spatial-panel-headphone>
-                  <div v-if="loadingHeadphone" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
-                    {{ t('audio.spatialLoading') }}
-                  </div>
+              <!-- Sub-Tab 2: Online Artist Effects -->
+              <div v-show="spatialSubTab === 'artist'" class="space-y-2" data-spatial-panel-artist>
+                <div v-if="loadingArtist" class="py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
+                  {{ t('audio.spatialLoading') }}
+                </div>
+                <button
+                  v-else-if="artistError"
+                  type="button"
+                  class="w-full py-10 rounded-[16px] bg-[var(--bg-card)] text-[12.5px] text-[var(--text-secondary)] border-0 am-tap"
+                  @click="loadArtistEffects(true)"
+                >
+                  {{ t('audio.spatialLoadFail') }}
+                </button>
+                <div v-else class="space-y-2">
                   <button
-                    v-else-if="headphoneError"
+                    v-for="fx in artistEffects"
+                    :key="fx.id"
                     type="button"
-                    class="w-full py-8 rounded-[14px] bg-[var(--bg-subtle)]/55 text-[12.5px] text-[var(--text-secondary)] border-0 am-tap"
-                    @click="loadHeadphonePlaza(true)"
+                    class="w-full rounded-[16px] px-3 py-2.5 border-0 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+                    :class="settings.spatialEffectId === fx.id ? 'aes-row-active' : 'bg-[var(--bg-card)]'"
+                    @click="
+                      applyRemoteOrLocalSpatial({
+                        id: fx.id,
+                        name: fx.name,
+                        source: 'artist',
+                        url: fx.irsUrl,
+                        urls: fx.irsUrls,
+                      })
+                    "
                   >
-                    {{ t('audio.spatialLoadFail') }}
-                  </button>
-                  <template v-else>
-                    <button
-                      v-if="commonHeadphone"
-                      type="button"
-                      class="w-full rounded-[14px] px-3 py-2.5 border-0 flex items-center justify-between gap-2.5 text-left am-tap"
-                      :class="settings.spatialEffectId === commonHeadphone.id ? 'aes-row-active' : 'bg-[var(--bg-subtle)]/55'"
-                      @click="
-                        applyRemoteOrLocalSpatial({
-                          id: commonHeadphone.id,
-                          name: commonHeadphone.name,
-                          source: 'headphone',
-                          url: commonHeadphone.irsUrl,
-                          urls: commonHeadphone.irsUrls,
-                        })
-                      "
-                    >
-                      <Icon :icon="iconHeadphones" class="w-4.5 h-4.5 am-accent-text shrink-0" />
-                      <div class="min-w-0 flex-1">
-                        <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
-                          {{ commonHeadphone.name }}
-                        </div>
-                        <div class="text-[11px] text-[var(--text-secondary)]">{{ t('audio.spatialCommonHp') }}</div>
+                    <div class="w-10 h-10 rounded-[11px] bg-[var(--bg-subtle)] overflow-hidden flex items-center justify-center shrink-0">
+                      <img
+                        v-if="fx.iconUrl && !brokenImageIds.has(fx.id)"
+                        :src="fx.iconUrl"
+                        :alt="fx.name"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                        @error="markImageBroken(fx.id)"
+                      />
+                      <Icon v-else :icon="iconSparkles" class="w-4.5 h-4.5 am-accent-text" />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ fx.name }}</div>
+                      <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                        {{ fx.userCount > 0 ? `${fx.userCount.toLocaleString()} 人在用` : fx.creator }}
                       </div>
-                      <Icon
-                        :icon="settings.spatialEffectId === commonHeadphone.id ? iconCheck : iconDownload"
-                        class="w-4 h-4 am-accent-text shrink-0"
-                      />
-                    </button>
+                    </div>
+                    <Icon
+                      v-if="applyingEffectId === fx.id"
+                      :icon="iconRefresh"
+                      class="w-4 h-4 am-accent-text animate-spin shrink-0"
+                    />
+                    <span
+                      v-else-if="settings.spatialEffectId === fx.id"
+                      class="px-2.5 h-7 rounded-full aes-active-pill text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Icon :icon="iconCheck" class="w-3.5 h-3.5" />
+                      <span>使用中</span>
+                    </span>
+                    <span
+                      v-else-if="localEffectIdSet.has(fx.id)"
+                      class="px-2.5 h-7 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-semibold inline-flex items-center shrink-0"
+                    >
+                      已下载
+                    </span>
+                    <Icon v-else :icon="iconDownload" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0 mr-1" />
+                  </button>
+                </div>
+              </div>
 
-                    <!-- Brand / Model Search -->
-                    <div class="relative flex items-center">
-                      <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] absolute left-3 pointer-events-none" />
-                      <input
-                        v-model="headphoneQuery"
-                        type="text"
-                        :placeholder="t('audio.spatialBrandSearch')"
-                        class="w-full h-9 pl-9 pr-8 rounded-[12px] bg-[var(--bg-subtle)] text-[13px] text-[var(--text-primary)] border-0 outline-none"
-                      />
+              <!-- Sub-Tab 3: Headphone Profiles (Search + Single-Row Brand Rail + Expandable 54 Brands) -->
+              <div v-show="spatialSubTab === 'headphone'" class="space-y-2.5" data-spatial-panel-headphone>
+                <div v-if="loadingHeadphone" class="py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
+                  {{ t('audio.spatialLoading') }}
+                </div>
+                <button
+                  v-else-if="headphoneError"
+                  type="button"
+                  class="w-full py-10 rounded-[16px] bg-[var(--bg-card)] text-[12.5px] text-[var(--text-secondary)] border-0 am-tap"
+                  @click="loadHeadphonePlaza(true)"
+                >
+                  {{ t('audio.spatialLoadFail') }}
+                </button>
+                <template v-else>
+                  <!-- Search Bar -->
+                  <div class="relative flex items-center">
+                    <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] absolute left-3 pointer-events-none" />
+                    <input
+                      v-model="headphoneQuery"
+                      type="text"
+                      :placeholder="t('audio.spatialBrandSearch')"
+                      class="w-full h-9.5 pl-9 pr-8 rounded-[14px] bg-[var(--bg-card)] text-[13px] text-[var(--text-primary)] border-0 outline-none shadow-xs"
+                    />
+                    <button
+                      v-if="headphoneQuery"
+                      type="button"
+                      class="w-6 h-6 rounded-full bg-transparent border-0 text-[var(--text-tertiary)] absolute right-2 flex items-center justify-center"
+                      @click="headphoneQuery = ''"
+                    >
+                      <Icon :icon="iconX" class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <!-- Brand Strip Header + Expand Toggle (Keeps 54 brands out of the way by default) -->
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2 px-0.5">
+                      <span class="text-[12px] font-semibold text-[var(--text-secondary)]">
+                        品牌 · {{ selectedBrandName || '热门' }}
+                      </span>
                       <button
-                        v-if="headphoneQuery"
+                        v-if="!headphoneQuery && headphoneBrands.length > 8"
                         type="button"
-                        class="w-6 h-6 rounded-full bg-transparent border-0 text-[var(--text-tertiary)] absolute right-2 flex items-center justify-center"
-                        @click="headphoneQuery = ''"
+                        class="inline-flex items-center gap-1 px-2.5 h-6.5 rounded-full bg-[var(--bg-card)] text-[11.5px] font-semibold am-accent-text border-0 am-tap"
+                        data-headphone-brands-toggle
+                        @click="showAllBrands = !showAllBrands"
                       >
-                        <Icon :icon="iconX" class="w-3.5 h-3.5" />
+                        <span>{{ showAllBrands ? '收起品牌' : `全部 ${headphoneBrands.length} 品牌` }}</span>
+                        <Icon
+                          :icon="iconChevronDown"
+                          class="w-3.5 h-3.5 transition-transform"
+                          :class="showAllBrands ? 'rotate-180' : ''"
+                        />
                       </button>
                     </div>
 
-                    <div class="text-[11px] font-medium text-[var(--text-secondary)] px-0.5">
-                      全部品牌（{{ filteredBrands.length }}/{{ headphoneBrands.length }}）
-                    </div>
-
-                    <!-- Horizontal Scrollable All 54 Brand Chips with Logos -->
-                    <div v-if="filteredBrands.length" class="flex flex-wrap gap-1.5" data-headphone-brands>
+                    <!-- Default: Single-row Horizontal Rail; Expanded or Searching: Full Grid -->
+                    <div
+                      v-if="filteredBrands.length"
+                      :class="
+                        showAllBrands || headphoneQuery
+                          ? 'flex flex-wrap gap-1.5 rounded-[16px] bg-[var(--bg-card)] p-2.5 shadow-xs'
+                          : 'am-hscroll flex items-center gap-1.5 pb-0.5'
+                      "
+                      data-headphone-brands
+                    >
                       <button
                         v-for="b in filteredBrands"
                         :key="b.brandId"
                         type="button"
-                        class="px-2.5 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
+                        class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 shrink-0 am-tap"
                         :class="
                           selectedBrandId === b.brandId
-                            ? 'am-accent-bg text-white'
-                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                            ? 'am-accent-bg text-white shadow-xs'
+                            : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                         "
-                        @click="selectBrand(b.brandId)"
+                        @click="selectBrand(b.brandId, showAllBrands)"
                       >
                         <img
                           v-if="b.logo && !brokenImageIds.has(`brand_${b.brandId}`)"
                           :src="b.logo"
                           alt=""
                           loading="lazy"
-                          class="w-4 h-4 rounded-full object-contain bg-white/90 p-0.5 shrink-0"
+                          class="w-4 h-4 rounded-full object-contain bg-white/95 p-0.5 shrink-0"
                           @error="markImageBroken(`brand_${b.brandId}`)"
                         />
                         <span>{{ b.brand }}</span>
                       </button>
                     </div>
-
-                    <!-- Selected Brand Models -->
-                    <div v-if="loadingModels" class="py-4 text-center text-[12px] text-[var(--text-secondary)]">
-                      {{ t('audio.spatialLoading') }}
-                    </div>
-                    <div v-else-if="filteredModels.length" class="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        v-for="m in filteredModels"
-                        :key="m.modelId"
-                        type="button"
-                        :disabled="!m.effect"
-                        class="aes-tile am-tap text-left px-3 justify-between"
-                        :class="{ 'is-active': m.effect && settings.spatialEffectId === m.effect.id }"
-                        @click="
-                          m.effect &&
-                          applyRemoteOrLocalSpatial({
-                            id: m.effect.id,
-                            name: `${m.brandName} ${m.model}`.trim(),
-                            source: 'headphone',
-                            url: m.effect.irsUrl,
-                            urls: m.effect.irsUrls,
-                          })
-                        "
-                      >
-                        <span class="truncate">{{ m.model }}</span>
-                        <Icon
-                          v-if="m.effect && applyingEffectId === m.effect.id"
-                          :icon="iconRefresh"
-                          class="w-3.5 h-3.5 animate-spin shrink-0 ml-1"
-                        />
-                        <Icon
-                          v-else-if="m.effect && settings.spatialEffectId === m.effect.id"
-                          :icon="iconCheck"
-                          class="w-3.5 h-3.5 shrink-0 ml-1"
-                        />
-                      </button>
-                    </div>
-                  </template>
-                </div>
-
-                <!-- Sub-Tab 4: Creator Effects Marketplace (1200+ Community Effects) -->
-                <div v-show="spatialSubTab === 'market'" class="space-y-2.5" data-spatial-panel-market>
-                  <!-- Sort Pills + Total Count -->
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5">
-                      <button
-                        v-for="opt in marketSortOptions"
-                        :key="opt.id"
-                        type="button"
-                        class="px-3 h-7.5 rounded-full text-[12px] font-semibold border-0 am-tap"
-                        :class="
-                          marketSort === opt.id
-                            ? 'am-accent-bg text-white'
-                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                        "
-                        @click="selectMarketSort(opt.id)"
-                      >
-                        {{ opt.label }}
-                      </button>
-                    </div>
-                    <span v-if="marketTotal > 0" class="text-[11px] font-medium tabular-nums text-[var(--text-tertiary)] shrink-0">
-                      {{ marketTotal }} 个音效
-                    </span>
                   </div>
 
-                  <!-- Keyword Filter -->
-                  <div class="relative flex items-center">
-                    <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] absolute left-3 pointer-events-none" />
-                    <input
-                      v-model="marketQuery"
-                      type="text"
-                      :placeholder="t('audio.spatialMarketSearch')"
-                      class="w-full h-9 pl-9 pr-8 rounded-[12px] bg-[var(--bg-subtle)] text-[13px] text-[var(--text-primary)] border-0 outline-none"
+                  <!-- Universal Headphone Profile -->
+                  <button
+                    v-if="commonHeadphone && !headphoneQuery"
+                    type="button"
+                    class="w-full rounded-[16px] px-3.5 py-2.5 border-0 flex items-center justify-between gap-2.5 text-left shadow-xs am-tap"
+                    :class="settings.spatialEffectId === commonHeadphone.id ? 'aes-row-active' : 'bg-[var(--bg-card)]'"
+                    @click="
+                      applyRemoteOrLocalSpatial({
+                        id: commonHeadphone.id,
+                        name: commonHeadphone.name,
+                        source: 'headphone',
+                        url: commonHeadphone.irsUrl,
+                        urls: commonHeadphone.irsUrls,
+                      })
+                    "
+                  >
+                    <div class="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+                      <Icon :icon="iconHeadphones" class="w-4.5 h-4.5 am-accent-text" />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                        {{ commonHeadphone.name }}
+                      </div>
+                      <div class="text-[11px] text-[var(--text-secondary)]">{{ t('audio.spatialCommonHp') }}</div>
+                    </div>
+                    <Icon
+                      :icon="settings.spatialEffectId === commonHeadphone.id ? iconCheck : iconDownload"
+                      class="w-4 h-4 am-accent-text shrink-0"
                     />
-                    <button
-                      v-if="marketQuery"
-                      type="button"
-                      class="w-6 h-6 rounded-full bg-transparent border-0 text-[var(--text-tertiary)] absolute right-2 flex items-center justify-center"
-                      @click="marketQuery = ''"
-                    >
-                      <Icon :icon="iconX" class="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  </button>
 
-                  <div v-if="loadingMarket" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
+                  <!-- Selected Brand Models Grid (Immediately visible without scrolling past 54 brands!) -->
+                  <div v-if="loadingModels" class="py-6 text-center text-[12px] text-[var(--text-secondary)]">
                     {{ t('audio.spatialLoading') }}
                   </div>
-                  <button
-                    v-else-if="marketError"
-                    type="button"
-                    class="w-full py-8 rounded-[14px] bg-[var(--bg-subtle)]/55 text-[12.5px] text-[var(--text-secondary)] border-0 am-tap"
-                    @click="loadMarketEffects(true)"
-                  >
-                    {{ t('audio.spatialLoadFail') }}
-                  </button>
-                  <div v-else class="space-y-2">
+                  <div v-else-if="filteredModels.length" class="grid grid-cols-2 gap-2">
                     <button
-                      v-for="fx in filteredMarketEffects"
-                      :key="fx.id"
+                      v-for="m in filteredModels"
+                      :key="m.modelId"
                       type="button"
-                      class="w-full rounded-[14px] px-3 py-2.5 border-0 flex items-center justify-between gap-2.5 text-left am-tap"
-                      :class="settings.spatialEffectId === fx.id ? 'aes-row-active' : 'bg-[var(--bg-subtle)]/55'"
+                      :disabled="!m.effect"
+                      class="aes-model-tile am-tap text-left px-3 justify-between shadow-xs"
+                      :class="{ 'is-active': m.effect && settings.spatialEffectId === m.effect.id }"
                       @click="
+                        m.effect &&
                         applyRemoteOrLocalSpatial({
-                          id: fx.id,
-                          name: fx.name,
-                          source: 'market',
-                          url: fx.irsUrl,
-                          urls: fx.irsUrls,
+                          id: m.effect.id,
+                          name: `${m.brandName} ${m.model}`.trim(),
+                          source: 'headphone',
+                          url: m.effect.irsUrl,
+                          urls: m.effect.irsUrls,
                         })
                       "
                     >
-                      <div class="w-10 h-10 rounded-[11px] bg-[var(--bg-card)] overflow-hidden flex items-center justify-center shrink-0">
-                        <img
-                          v-if="fx.iconUrl && !brokenImageIds.has(fx.id)"
-                          :src="fx.iconUrl"
-                          :alt="fx.name"
-                          loading="lazy"
-                          decoding="async"
-                          class="w-full h-full object-cover"
-                          @error="markImageBroken(fx.id)"
-                        />
-                        <Icon v-else :icon="iconMusic" class="w-4 h-4 am-accent-text" />
-                      </div>
-                      <div class="min-w-0 flex-1">
-                        <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ fx.name }}</div>
-                        <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                          {{ fx.creator }} · {{ fx.userCount.toLocaleString() }} 人在用
-                        </div>
-                      </div>
+                      <span class="truncate">{{ m.model }}</span>
                       <Icon
-                        v-if="applyingEffectId === fx.id"
+                        v-if="m.effect && applyingEffectId === m.effect.id"
                         :icon="iconRefresh"
-                        class="w-4 h-4 am-accent-text animate-spin shrink-0"
+                        class="w-3.5 h-3.5 animate-spin shrink-0 ml-1"
                       />
                       <Icon
-                        v-else-if="settings.spatialEffectId === fx.id"
+                        v-else-if="m.effect && settings.spatialEffectId === m.effect.id"
                         :icon="iconCheck"
-                        class="w-4 h-4 am-accent-text shrink-0"
+                        class="w-3.5 h-3.5 shrink-0 ml-1"
                       />
-                      <Icon v-else :icon="iconDownload" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-                    </button>
-
-                    <button
-                      v-if="hasMoreMarket && !marketQuery"
-                      type="button"
-                      :disabled="loadingMoreMarket"
-                      class="w-full h-9 rounded-[12px] bg-[var(--bg-subtle)] text-[12.5px] font-semibold text-[var(--text-secondary)] border-0 am-tap"
-                      @click="loadMoreMarketEffects"
-                    >
-                      {{ loadingMoreMarket ? t('audio.spatialLoading') : t('common.loadMore') }}
                     </button>
                   </div>
+                  <div v-else class="py-6 text-center text-[12px] text-[var(--text-secondary)]">
+                    当前筛选下暂无对应耳机型号
+                  </div>
+                </template>
+              </div>
+
+              <!-- Sub-Tab 4: Creator Effects Marketplace (1200+ Community Effects) -->
+              <div v-show="spatialSubTab === 'market'" class="space-y-2.5" data-spatial-panel-market>
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      v-for="opt in marketSortOptions"
+                      :key="opt.id"
+                      type="button"
+                      class="px-3 h-7.5 rounded-full text-[12px] font-semibold border-0 am-tap"
+                      :class="
+                        marketSort === opt.id
+                          ? 'am-accent-bg text-white'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                      "
+                      @click="selectMarketSort(opt.id)"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                  <span v-if="marketTotal > 0" class="text-[11px] font-medium tabular-nums text-[var(--text-tertiary)] shrink-0">
+                    {{ marketTotal }} 个音效
+                  </span>
+                </div>
+
+                <div class="relative flex items-center">
+                  <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] absolute left-3 pointer-events-none" />
+                  <input
+                    v-model="marketQuery"
+                    type="text"
+                    :placeholder="t('audio.spatialMarketSearch')"
+                    class="w-full h-9.5 pl-9 pr-8 rounded-[14px] bg-[var(--bg-card)] text-[13px] text-[var(--text-primary)] border-0 outline-none shadow-xs"
+                  />
+                  <button
+                    v-if="marketQuery"
+                    type="button"
+                    class="w-6 h-6 rounded-full bg-transparent border-0 text-[var(--text-tertiary)] absolute right-2 flex items-center justify-center"
+                    @click="marketQuery = ''"
+                  >
+                    <Icon :icon="iconX" class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div v-if="loadingMarket" class="py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
+                  {{ t('audio.spatialLoading') }}
+                </div>
+                <button
+                  v-else-if="marketError"
+                  type="button"
+                  class="w-full py-10 rounded-[16px] bg-[var(--bg-card)] text-[12.5px] text-[var(--text-secondary)] border-0 am-tap"
+                  @click="loadMarketEffects(true)"
+                >
+                  {{ t('audio.spatialLoadFail') }}
+                </button>
+                <div v-else class="space-y-2">
+                  <button
+                    v-for="fx in filteredMarketEffects"
+                    :key="fx.id"
+                    type="button"
+                    class="w-full rounded-[16px] px-3 py-2.5 border-0 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+                    :class="settings.spatialEffectId === fx.id ? 'aes-row-active' : 'bg-[var(--bg-card)]'"
+                    @click="
+                      applyRemoteOrLocalSpatial({
+                        id: fx.id,
+                        name: fx.name,
+                        source: 'market',
+                        url: fx.irsUrl,
+                        urls: fx.irsUrls,
+                      })
+                    "
+                  >
+                    <div class="w-10 h-10 rounded-[11px] bg-[var(--bg-subtle)] overflow-hidden flex items-center justify-center shrink-0">
+                      <img
+                        v-if="fx.iconUrl && !brokenImageIds.has(fx.id)"
+                        :src="fx.iconUrl"
+                        :alt="fx.name"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                        @error="markImageBroken(fx.id)"
+                      />
+                      <Icon v-else :icon="iconMusic" class="w-4.5 h-4.5 am-accent-text" />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ fx.name }}</div>
+                      <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                        {{ fx.creator }} · {{ fx.userCount.toLocaleString() }} 人在用
+                      </div>
+                    </div>
+                    <Icon
+                      v-if="applyingEffectId === fx.id"
+                      :icon="iconRefresh"
+                      class="w-4 h-4 am-accent-text animate-spin shrink-0"
+                    />
+                    <span
+                      v-else-if="settings.spatialEffectId === fx.id"
+                      class="px-2.5 h-7 rounded-full aes-active-pill text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Icon :icon="iconCheck" class="w-3.5 h-3.5" />
+                      <span>使用中</span>
+                    </span>
+                    <span
+                      v-else-if="localEffectIdSet.has(fx.id)"
+                      class="px-2.5 h-7 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-semibold inline-flex items-center shrink-0"
+                    >
+                      已下载
+                    </span>
+                    <Icon v-else :icon="iconDownload" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0 mr-1" />
+                  </button>
+
+                  <button
+                    v-if="hasMoreMarket && !marketQuery"
+                    type="button"
+                    :disabled="loadingMoreMarket"
+                    class="w-full h-9.5 rounded-[14px] bg-[var(--bg-card)] text-[12.5px] font-semibold text-[var(--text-secondary)] border-0 shadow-xs am-tap"
+                    @click="loadMoreMarketEffects"
+                  >
+                    {{ loadingMoreMarket ? t('audio.spatialLoading') : t('common.loadMore') }}
+                  </button>
                 </div>
               </div>
             </div>
@@ -1000,9 +1083,9 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
 }
 
 .aes-tile {
-  height: 44px;
+  height: 42px;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: 13px;
   background: var(--bg-subtle);
   color: var(--text-primary);
   border: 1px solid transparent;
@@ -1015,13 +1098,29 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
   cursor: pointer;
 }
 
-.aes-tile.is-active {
+.aes-model-tile {
+  height: 44px;
+  border-radius: 14px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.aes-tile.is-active,
+.aes-model-tile.is-active {
   background: rgba(52, 86, 190, 0.14);
   color: var(--accent);
   border-color: rgba(52, 86, 190, 0.42);
 }
 
-.dark .aes-tile.is-active {
+.dark .aes-tile.is-active,
+.dark .aes-model-tile.is-active {
   background: rgba(107, 150, 255, 0.18);
   color: var(--accent);
   border-color: rgba(107, 150, 255, 0.45);

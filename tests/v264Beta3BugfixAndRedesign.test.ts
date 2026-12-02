@@ -108,8 +108,8 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
 
     const app = readRepo('src/App.vue');
     expect(app).toContain('data-app-toast-pill');
-    expect(app).toContain('bottom-[calc(var(--safe-bottom)+92px)]');
-    expect(app).not.toContain('top-[calc(var(--safe-top)+14px)]');
+    expect(app).toContain('top-[calc(var(--safe-top)+12px)]');
+    expect(app).not.toContain('bottom-[calc(var(--safe-bottom)+92px)]');
   });
 
   it('expands landscape 3D CoverFlow deck cleanly across wide viewports with layered overlap', () => {
