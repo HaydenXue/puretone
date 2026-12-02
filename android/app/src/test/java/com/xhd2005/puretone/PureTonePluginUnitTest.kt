@@ -3,6 +3,7 @@ package com.xhd2005.puretone
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
+import com.xhd2005.puretone.player.ConvolverDsp
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PureToneDspAudioProcessor
@@ -1169,5 +1170,128 @@ class PureTonePluginUnitTest {
         }
         val midRms24 = sqrt(outSq24 / n24.coerceAtLeast(1))
         assertTrue("Expected 24-bit Hi-Res FLAC centered vocal to drop >= 24 dB, got midRms=$midRms24", midRms24 < 0.025)
+    }
+
+    @Test
+    fun v272Beta1_tenBandEqAndCustomCurve_respectsBitPerfectAndGains() {
+        val sr = 48_000
+        val frames = 2400
+        val bassSine = FloatArray(frames * 2) { idx ->
+            val f = idx / 2
+            (0.15 * sin(2.0 * PI * 62.0 * f / sr)).toFloat()
+        }
+
+        val dsp = PureToneDspAudioProcessor().apply {
+            setPreset("flat")
+            setVolumeLeveling(false)
+            setOutputGainDb(0.0)
+            clearSpatialEffect()
+        }
+        val flatOut = dsp.processFloatSamplesForTest(bassSine, sr, 2)
+        for (i in bassSine.indices) {
+            assertEquals("Bit-perfect flat must match 1:1", bassSine[i], flatOut[i], 0.0f)
+        }
+
+        // Apply custom +9 dB boost at 62 Hz (index 1 of 10 ISO bands)
+        dsp.setCustomEqBands(doubleArrayOf(0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+        // Warm up biquad + cosine transition
+        dsp.processFloatSamplesForTest(bassSine, sr, 2)
+        val boostedOut = dsp.processFloatSamplesForTest(bassSine, sr, 2)
+        val inRms = sqrt(bassSine.map { it * it }.average())
+        val outRms = sqrt(boostedOut.map { it * it }.average())
+        assertTrue("Custom 62Hz +9dB boost should raise RMS ($inRms -> $outRms)", outRms > inRms * 1.8)
+    }
+
+    @Test
+    fun v272Beta1_convolverDsp_parsesWavFormatsAndDiracPassthrough() {
+        // 1. Build 16-bit stereo RIFF WAVE with Dirac delta at sample 0
+        val wavFrames = 256
+        val pcmDataBytes = wavFrames * 2 * 2
+        val wav16 = java.nio.ByteBuffer.allocate(44 + pcmDataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        wav16.put("RIFF".toByteArray(Charsets.US_ASCII))
+        wav16.putInt(36 + pcmDataBytes)
+        wav16.put("WAVE".toByteArray(Charsets.US_ASCII))
+        wav16.put("fmt ".toByteArray(Charsets.US_ASCII))
+        wav16.putInt(16)
+        wav16.putShort(1) // PCM
+        wav16.putShort(2) // stereo
+        wav16.putInt(48_000)
+        wav16.putInt(48_000 * 4)
+        wav16.putShort(4)
+        wav16.putShort(16)
+        wav16.put("data".toByteArray(Charsets.US_ASCII))
+        wav16.putInt(pcmDataBytes)
+        wav16.putShort(16384) // L delta
+        wav16.putShort(16384) // R delta
+        repeat((wavFrames - 1) * 2) { wav16.putShort(0) }
+
+        val parsed16 = ConvolverDsp.parseWavImpulse(wav16.array())
+        assertTrue("16-bit WAV impulse must parse cleanly", parsed16 != null)
+        assertEquals(48_000, parsed16!!.sampleRateHz)
+        assertEquals(wavFrames, parsed16.left.size)
+
+        // 2. Build 32-bit IEEE Float mono RIFF WAVE
+        val fDataBytes = wavFrames * 4
+        val wavFloat = java.nio.ByteBuffer.allocate(44 + fDataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        wavFloat.put("RIFF".toByteArray(Charsets.US_ASCII))
+        wavFloat.putInt(36 + fDataBytes)
+        wavFloat.put("WAVE".toByteArray(Charsets.US_ASCII))
+        wavFloat.put("fmt ".toByteArray(Charsets.US_ASCII))
+        wavFloat.putInt(16)
+        wavFloat.putShort(3) // IEEE Float
+        wavFloat.putShort(1) // mono
+        wavFloat.putInt(48_000)
+        wavFloat.putInt(48_000 * 4)
+        wavFloat.putShort(4)
+        wavFloat.putShort(32)
+        wavFloat.put("data".toByteArray(Charsets.US_ASCII))
+        wavFloat.putInt(fDataBytes)
+        wavFloat.putFloat(1.0f)
+        repeat(wavFrames - 1) { wavFloat.putFloat(0.0f) }
+
+        val parsedFloat = ConvolverDsp.parseWavImpulse(wavFloat.array())
+        assertTrue("32-bit IEEE Float WAV impulse must parse cleanly", parsedFloat != null)
+        assertEquals(1.0, parsedFloat!!.left[0], 1e-4)
+
+        // 3. ConvolverDsp processing preserves energy & respects wetMix = 0.0 bypass
+        val dsp = PureToneDspAudioProcessor().apply {
+            setPreset("flat")
+            setVolumeLeveling(false)
+            setOutputGainDb(0.0)
+        }
+        assertTrue(dsp.setSpatialImpulse("dirac_test", wavFloat.array(), wetMix = 1.0))
+        val sr = 48_000
+        val testFrames = 4096
+        val signal = FloatArray(testFrames * 2) { idx ->
+            val f = idx / 2
+            (0.35 * sin(2.0 * PI * 440.0 * f / sr)).toFloat()
+        }
+        val wetOut = dsp.processFloatSamplesForTest(signal, sr, 2)
+        val tailRms = sqrt(wetOut.slice((testFrames * 2 - 2048) until wetOut.size).map { it * it }.average())
+        assertTrue("Dirac delta spatial convolver must pass audio clearly (tailRms=$tailRms)", tailRms > 0.15)
+
+        dsp.clearSpatialEffect()
+        val dryOut = dsp.processFloatSamplesForTest(signal, sr, 2)
+        for (i in signal.indices) {
+            assertEquals("Cleared spatial effect restores bit-perfect dry output", signal[i], dryOut[i], 0.0f)
+        }
+    }
+
+    @Test
+    fun v272Beta1_resolvePreferredAudioTrackIndex_matchesMkvLabelsAndFallbacks() {
+        // Standard KuGou magic_acappella layout: Track 0 = 伴奏, Track 1 = 人声
+        val standardMkv = listOf("伴奏", "人声")
+        assertEquals(0, EchoPlaybackService.resolvePreferredAudioTrackIndex(standardMkv, "accompany", 0))
+        assertEquals(1, EchoPlaybackService.resolvePreferredAudioTrackIndex(standardMkv, "vocal", 1))
+
+        // Swapped labels must still follow Format.label rather than blind index
+        val swappedMkv = listOf("人声", "伴奏")
+        assertEquals(1, EchoPlaybackService.resolvePreferredAudioTrackIndex(swappedMkv, "accompany", 0))
+        assertEquals(0, EchoPlaybackService.resolvePreferredAudioTrackIndex(swappedMkv, "vocal", 1))
+
+        // Unlabeled fallback respects explicit indices
+        val unlabeled = listOf(null, "")
+        assertEquals(0, EchoPlaybackService.resolvePreferredAudioTrackIndex(unlabeled, "accompany", 0))
+        assertEquals(1, EchoPlaybackService.resolvePreferredAudioTrackIndex(unlabeled, "vocal", 1))
     }
 }

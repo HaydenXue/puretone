@@ -1,4 +1,10 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import {
+  EQ_BAND_FREQUENCIES,
+  EQ_BAND_LABELS,
+  EQ_PRESET_BANDS,
+  type EqPresetId,
+} from '@/constants/audioEq';
 
 export interface PlayerTrackMetadata {
   title: string;
@@ -77,7 +83,27 @@ export interface UpcomingNativeTrack {
   cacheKey?: string;
 }
 
-export type EqPresetId = 'flat' | 'vocal' | 'bass' | 'night' | 'live';
+export { EQ_BAND_FREQUENCIES, EQ_BAND_LABELS, EQ_PRESET_BANDS, type EqPresetId };
+
+export interface LocalSpatialEffectItem {
+  id: string;
+  name: string;
+  source: string;
+  sizeBytes: number;
+  addedAt: number;
+}
+
+export interface ImportedSpatialEffectResult {
+  ok: boolean;
+  cancelled?: boolean;
+  id?: string;
+  name?: string;
+  source?: string;
+  sizeBytes?: number;
+  addedAt?: number;
+  error?: string;
+}
+
 export type TransitionModeId = 'rhythm' | 'natural' | 'fade' | 'gapless' | 'off';
 export type OutputGainDb = 0 | 2.5 | 4.5 | 6;
 
@@ -170,6 +196,19 @@ export interface EchoPlayerPluginInterface {
     showTranslation?: boolean;
   }): Promise<void>;
   setEqPreset(options: { preset: EqPresetId }): Promise<void>;
+  setEqBands(options: { bands: number[] }): Promise<void>;
+  applySpatialEffect(options: {
+    id: string;
+    name: string;
+    source: string;
+    url?: string;
+    wetMix?: number;
+  }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }>;
+  setSpatialEffectWetMix(options: { wetMix: number }): Promise<void>;
+  clearSpatialEffect(): Promise<void>;
+  listLocalSpatialEffects(): Promise<{ items: LocalSpatialEffectItem[] }>;
+  deleteLocalSpatialEffect(options: { id: string }): Promise<{ ok: boolean }>;
+  importLocalSpatialEffect(): Promise<ImportedSpatialEffectResult>;
   setOutputGainDb(options: { gainDb: number }): Promise<void>;
   setVocalRemovalConfig(options: VocalRemovalConfigPayload): Promise<void>;
   getTrackVariantStatus(): Promise<TrackVariantStatus>;
@@ -479,6 +518,68 @@ export const echoPlayer = {
   },
   async setEqPreset(preset: EqPresetId) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});
+  },
+  async setEqBands(bands: number[]) {
+    const clean = Array.from({ length: EQ_BAND_FREQUENCIES.length }, (_, idx) => {
+      const val = Number(bands?.[idx] ?? 0);
+      if (!Number.isFinite(val)) return 0;
+      return Math.max(-12, Math.min(12, Math.round(val * 10) / 10));
+    });
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setEqBands({ bands: clean }).catch(() => {});
+    }
+  },
+  async applySpatialEffect(options: {
+    id: string;
+    name: string;
+    source: 'artist' | 'headphone' | 'local';
+    url?: string;
+    wetMix?: number;
+  }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }> {
+    const wetMix = Math.max(0, Math.min(1, Number(options.wetMix ?? 1)));
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.applySpatialEffect({ ...options, wetMix }).catch((err: any) => ({
+        ok: false,
+        error: err?.message || '空间音效加载失败',
+      }));
+    }
+    return { ok: true, id: options.id, name: options.name };
+  },
+  async setSpatialEffectWetMix(wetMix: number) {
+    const clean = Math.max(0, Math.min(1, Number(wetMix ?? 1)));
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setSpatialEffectWetMix({ wetMix: clean }).catch(() => {});
+    }
+  },
+  async clearSpatialEffect() {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.clearSpatialEffect().catch(() => {});
+    }
+  },
+  async listLocalSpatialEffects(): Promise<LocalSpatialEffectItem[]> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.listLocalSpatialEffects().catch(() => ({ items: [] }));
+      return Array.isArray(res?.items) ? res.items : [];
+    }
+    return [];
+  },
+  async deleteLocalSpatialEffect(id: string): Promise<boolean> {
+    if (!id) return false;
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.deleteLocalSpatialEffect({ id }).catch(() => ({ ok: false }));
+      return Boolean(res?.ok);
+    }
+    return true;
+  },
+  async importLocalSpatialEffect(): Promise<ImportedSpatialEffectResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.importLocalSpatialEffect().catch((err: any) => ({
+        ok: false,
+        cancelled: false,
+        error: err?.message || '导入失败',
+      }));
+    }
+    return { ok: false, cancelled: false, error: '仅 Android 客户端支持本地导入 .irs/.wav 脉冲文件' };
   },
   async setVocalRemovalConfig(options: VocalRemovalConfigPayload) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVocalRemovalConfig(options).catch(() => {});

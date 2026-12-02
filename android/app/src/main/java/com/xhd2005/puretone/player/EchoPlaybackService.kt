@@ -495,6 +495,10 @@ class EchoPlaybackService : MediaSessionService() {
     private var volumeTargetLufs: Double = PureToneDspAudioProcessor.DEFAULT_TARGET_LUFS
     private var outputGainDb: Double = 2.5
     private var eqPresetName: String = "flat"
+    private var customEqBands: DoubleArray? = null
+    private var spatialEffectId: String = ""
+    private var spatialEffectBytes: ByteArray? = null
+    private var spatialWetMix: Double = 0.85
     private var vocalRemovalEnabled: Boolean = false
     private var vocalRemovalStrength: Double = 1.0
     private var vocalRemovalLowCutHz: Double = PureToneDspAudioProcessor.DEFAULT_VOCAL_LOW_CUT_HZ
@@ -883,7 +887,9 @@ class EchoPlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 if (deckIdx != activeDeckIndex) return
-                if (desiredVariantAudioTrackIndex >= 0 && isTrackVariantActiveForCurrentTrack()) {
+                if (isTrackVariantActiveForCurrentTrack() &&
+                    (desiredVariantAudioTrackIndex >= 0 || activeVariantId == "accompany" || activeVariantId == "vocal")
+                ) {
                     applyDesiredAudioTrackSelection(player, desiredVariantAudioTrackIndex)
                 }
             }
@@ -2394,20 +2400,29 @@ class EchoPlaybackService : MediaSessionService() {
     }
 
     private fun applyDesiredAudioTrackSelection(player: ExoPlayer, trackIndex: Int): Int {
-        val audioEntries = mutableListOf<Pair<Tracks.Group, Int>>()
+        val audioEntries = mutableListOf<Triple<Tracks.Group, Int, String?>>()
         for (group in player.currentTracks.groups) {
             if (group.type == C.TRACK_TYPE_AUDIO) {
                 for (i in 0 until group.length) {
-                    audioEntries.add(group to i)
+                    val label = try {
+                        group.getTrackFormat(i).label
+                    } catch (_: Exception) {
+                        null
+                    }
+                    audioEntries.add(Triple(group, i, label))
                 }
             }
         }
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-        if (trackIndex >= 0 && audioEntries.isNotEmpty()) {
-            val clamped = trackIndex.coerceIn(0, audioEntries.size - 1)
-            val (targetGroup, inGroupIdx) = audioEntries[clamped]
+        val resolvedIdx = resolvePreferredAudioTrackIndex(
+            labels = audioEntries.map { it.third },
+            variantId = activeVariantId,
+            fallbackIndex = trackIndex,
+        )
+        if (resolvedIdx >= 0 && audioEntries.isNotEmpty()) {
+            val (targetGroup, inGroupIdx, _) = audioEntries[resolvedIdx]
             builder.addOverride(TrackSelectionOverride(targetGroup.mediaTrackGroup, listOf(inGroupIdx)))
         }
         player.trackSelectionParameters = builder.build()
@@ -2434,7 +2449,17 @@ class EchoPlaybackService : MediaSessionService() {
 
     private fun applyDspSettingsToDeck(deck: PlaybackDeck) {
         val playingVariant = isTrackVariantActiveForCurrentTrack() && deck === activeDeck
-        deck.dsp.setPreset(eqPresetName)
+        val customBands = customEqBands
+        if (eqPresetName == "custom" && customBands != null) {
+            deck.dsp.setCustomEqBands(customBands)
+        } else {
+            deck.dsp.setPreset(eqPresetName)
+        }
+        if (spatialEffectId.isNotEmpty() && spatialEffectBytes != null) {
+            deck.dsp.setSpatialImpulse(spatialEffectId, spatialEffectBytes, spatialWetMix)
+        } else {
+            deck.dsp.clearSpatialEffect()
+        }
         deck.dsp.setVolumeLeveling(volumeLevelingEnabled)
         deck.dsp.setTargetLufs(volumeTargetLufs)
         deck.dsp.setOutputGainDb(outputGainDb)
@@ -2462,9 +2487,56 @@ class EchoPlaybackService : MediaSessionService() {
      */
     fun setEqPreset(preset: String) = mainHandler.post {
         eqPresetName = preset
+        customEqBands = if (preset == "custom") customEqBands else null
         if (isPlayerReady()) {
             for (deck in decks) {
                 deck.dsp.setPreset(preset)
+            }
+        }
+    }
+
+    fun setEqBands(gainsDb: DoubleArray) = mainHandler.post {
+        val copy = gainsDb.copyOf()
+        customEqBands = copy
+        eqPresetName = if (copy.all { kotlin.math.abs(it) < 0.05 }) "flat" else "custom"
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.setCustomEqBands(copy)
+            }
+        }
+    }
+
+    fun applySpatialEffectBytes(effectId: String, wavBytes: ByteArray?, wetMix: Double): Boolean {
+        spatialEffectId = effectId
+        spatialEffectBytes = wavBytes
+        spatialWetMix = if (wetMix.isFinite()) wetMix.coerceIn(0.0, 1.0) else 0.85
+        var loaded = true
+        mainHandler.post {
+            if (isPlayerReady()) {
+                for (deck in decks) {
+                    val ok = deck.dsp.setSpatialImpulse(spatialEffectId, spatialEffectBytes, spatialWetMix)
+                    if (!ok) loaded = false
+                }
+            }
+        }
+        return loaded
+    }
+
+    fun setSpatialWetMix(wetMix: Double) = mainHandler.post {
+        spatialWetMix = if (wetMix.isFinite()) wetMix.coerceIn(0.0, 1.0) else 0.85
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.setSpatialWetMix(spatialWetMix)
+            }
+        }
+    }
+
+    fun clearSpatialEffect() = mainHandler.post {
+        spatialEffectId = ""
+        spatialEffectBytes = null
+        if (isPlayerReady()) {
+            for (deck in decks) {
+                deck.dsp.clearSpatialEffect()
             }
         }
     }
@@ -3731,6 +3803,40 @@ class EchoPlaybackService : MediaSessionService() {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        /**
+         * Resolves the desired audio track inside a multi-track Matroska container
+         * (KuGou `magic_acappella` sets Track 0 = "伴奏", Track 1 = "人声").
+         * Prefers ExoPlayer `Format.label` matching before falling back to explicit track indices.
+         */
+        fun resolvePreferredAudioTrackIndex(
+            labels: List<String?>,
+            variantId: String,
+            fallbackIndex: Int,
+        ): Int {
+            if (labels.isEmpty()) return -1
+            val cleanVariant = variantId.trim().lowercase()
+            if (cleanVariant == "accompany") {
+                val matched = labels.indexOfFirst { raw ->
+                    val label = raw?.lowercase().orEmpty()
+                    label.contains("伴奏") || label.contains("accompany") || label.contains("inst")
+                }
+                if (matched >= 0) return matched
+                return if (fallbackIndex in labels.indices) fallbackIndex else 0
+            }
+            if (cleanVariant == "vocal") {
+                val matched = labels.indexOfFirst { raw ->
+                    val label = raw?.lowercase().orEmpty()
+                    label.contains("人声") || label.contains("vocal")
+                }
+                if (matched >= 0) return matched
+                return if (fallbackIndex in labels.indices) fallbackIndex else minOf(1, labels.lastIndex)
+            }
+            if (fallbackIndex >= 0) {
+                return fallbackIndex.coerceIn(0, labels.lastIndex)
+            }
+            return -1
         }
 
         private fun computeDirSize(file: File): Long {

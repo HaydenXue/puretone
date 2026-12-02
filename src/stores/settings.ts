@@ -2,7 +2,16 @@ import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import type { AudioQuality } from '@/types/music';
 import { echoSystem } from '@/native/echoSystem';
-import { echoPlayer, type EqPresetId, type OutputGainDb, type TransitionModeId } from '@/native/echoPlayer';
+import {
+  EQ_BAND_FREQUENCIES,
+  EQ_PRESET_BANDS,
+  type EqPresetId,
+} from '@/constants/audioEq';
+import {
+  echoPlayer,
+  type OutputGainDb,
+  type TransitionModeId,
+} from '@/native/echoPlayer';
 import { applyLocaleToDocument, resolveEffectiveLocale } from '@/i18n';
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
@@ -19,6 +28,8 @@ export type DesktopLyricsStyle = 'glass' | 'clean';
 export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 
+export type SpatialEffectSource = 'artist' | 'headphone' | 'local' | '';
+
 export interface PersistedSettings {
   appearance: AppearanceMode;
   accentMode: AccentThemeMode;
@@ -27,6 +38,12 @@ export interface PersistedSettings {
   lyricRenderMode: LyricRenderMode;
   quality: AudioQuality;
   eqPreset: EqPresetId;
+  eqBands: number[];
+  spatialEffectId: string;
+  spatialEffectName: string;
+  spatialEffectSource: SpatialEffectSource;
+  spatialEffectUrl: string;
+  spatialEffectWetMix: number;
   transitionFadeMs: TrackTransitionFadeMs;
   transitionMode: TransitionModeId;
   transitionDurationMs: number;
@@ -66,6 +83,12 @@ const DEFAULTS: PersistedSettings = {
   lyricRenderMode: 'karaoke',
   quality: 'flac',
   eqPreset: 'flat',
+  eqBands: Array.from({ length: EQ_BAND_FREQUENCIES.length }, () => 0),
+  spatialEffectId: '',
+  spatialEffectName: '',
+  spatialEffectSource: '',
+  spatialEffectUrl: '',
+  spatialEffectWetMix: 1,
   transitionFadeMs: 1500,
   transitionMode: 'rhythm',
   transitionDurationMs: 4500,
@@ -176,6 +199,50 @@ export function sanitizeAudioCacheLimitMb(raw: unknown): AudioCacheLimitMb {
   return DEFAULTS.audioCacheMaxMb;
 }
 
+const VALID_EQ_PRESETS = new Set<string>([
+  'flat',
+  'pop',
+  'rock',
+  'classical',
+  'jazz',
+  'electronic',
+  'metal',
+  'folk',
+  'vocal',
+  'bass',
+  'night',
+  'live',
+  'custom',
+]);
+
+export function sanitizeEqPreset(raw: unknown): EqPresetId {
+  const s = String(raw || '').trim().toLowerCase();
+  return (VALID_EQ_PRESETS.has(s) ? s : DEFAULTS.eqPreset) as EqPresetId;
+}
+
+export function sanitizeEqBands(raw: unknown, fallbackPreset: EqPresetId = 'flat'): number[] {
+  if (Array.isArray(raw) && raw.length === EQ_BAND_FREQUENCIES.length) {
+    return raw.map((v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 0;
+      return Math.max(-12, Math.min(12, Math.round(n * 10) / 10));
+    });
+  }
+  const base = fallbackPreset === 'custom' ? EQ_PRESET_BANDS.flat : EQ_PRESET_BANDS[fallbackPreset] || EQ_PRESET_BANDS.flat;
+  return [...base];
+}
+
+export function sanitizeSpatialSource(raw: unknown): SpatialEffectSource {
+  if (raw === 'artist' || raw === 'headphone' || raw === 'local') return raw;
+  return '';
+}
+
+export function sanitizeWetMix(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULTS.spatialEffectWetMix;
+  return Math.max(0, Math.min(1, Math.round(n * 100) / 100));
+}
+
 export const useSettingsStore = defineStore('settings', () => {
   const appearance = ref<AppearanceMode>(DEFAULTS.appearance);
   const accentMode = ref<AccentThemeMode>(DEFAULTS.accentMode);
@@ -184,6 +251,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
   const quality = ref<AudioQuality>(DEFAULTS.quality);
   const eqPreset = ref<EqPresetId>(DEFAULTS.eqPreset);
+  const eqBands = ref<number[]>([...DEFAULTS.eqBands]);
+  const spatialEffectId = ref<string>(DEFAULTS.spatialEffectId);
+  const spatialEffectName = ref<string>(DEFAULTS.spatialEffectName);
+  const spatialEffectSource = ref<SpatialEffectSource>(DEFAULTS.spatialEffectSource);
+  const spatialEffectUrl = ref<string>(DEFAULTS.spatialEffectUrl);
+  const spatialEffectWetMix = ref<number>(DEFAULTS.spatialEffectWetMix);
   const transitionFadeMs = ref<TrackTransitionFadeMs>(DEFAULTS.transitionFadeMs);
   const transitionMode = ref<TransitionModeId>(DEFAULTS.transitionMode);
   const transitionDurationMs = ref<number>(DEFAULTS.transitionDurationMs);
@@ -268,8 +341,65 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function syncEqToNative() {
+    if (eqPreset.value === 'custom') {
+      void echoPlayer.setEqBands?.(eqBands.value);
+    } else {
+      void echoPlayer.setEqPreset(eqPreset.value);
+    }
+  }
+
+  function applyEqPreset(preset: Exclude<EqPresetId, 'custom'>) {
+    const clean = sanitizeEqPreset(preset) as Exclude<EqPresetId, 'custom'>;
+    eqPreset.value = clean;
+    eqBands.value = [...(EQ_PRESET_BANDS[clean] || EQ_PRESET_BANDS.flat)];
+  }
+
+  function setEqBandGain(index: number, gainDb: number) {
+    if (index < 0 || index >= EQ_BAND_FREQUENCIES.length) return;
+    const clamped = Math.max(-12, Math.min(12, Math.round(Number(gainDb) * 10) / 10));
+    const next = [...eqBands.value];
+    next[index] = Number.isFinite(clamped) ? clamped : 0;
+    eqBands.value = next;
+    eqPreset.value = 'custom';
+    void echoPlayer.setEqBands?.(next);
+  }
+
+  function resetEq() {
+    applyEqPreset('flat');
+  }
+
+  function setSpatialEffectState(payload: {
+    id: string;
+    name: string;
+    source: 'artist' | 'headphone' | 'local';
+    url?: string;
+  }) {
+    spatialEffectId.value = payload.id;
+    spatialEffectName.value = payload.name;
+    spatialEffectSource.value = payload.source;
+    spatialEffectUrl.value = payload.url || '';
+  }
+
+  function clearSpatialEffectState() {
+    spatialEffectId.value = '';
+    spatialEffectName.value = '';
+    spatialEffectSource.value = '';
+    spatialEffectUrl.value = '';
+    void echoPlayer.clearSpatialEffect?.();
+  }
+
   watch(eqPreset, (preset) => {
-    void echoPlayer.setEqPreset(preset);
+    if (preset === 'custom') {
+      void echoPlayer.setEqBands?.(eqBands.value);
+    } else {
+      eqBands.value = [...(EQ_PRESET_BANDS[preset] || EQ_PRESET_BANDS.flat)];
+      void echoPlayer.setEqPreset(preset);
+    }
+  });
+  watch(spatialEffectWetMix, (wetMix) => {
+    if (!hydrated || !spatialEffectId.value) return;
+    void echoPlayer.setSpatialEffectWetMix?.(sanitizeWetMix(wetMix));
   });
   watch(transitionFadeMs, (ms) => {
     if (ms === 0 && transitionMode.value !== 'off') {
@@ -344,7 +474,13 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
-    eqPreset.value = saved.eqPreset ?? DEFAULTS.eqPreset;
+    eqPreset.value = sanitizeEqPreset(saved.eqPreset);
+    eqBands.value = sanitizeEqBands(saved.eqBands, eqPreset.value);
+    spatialEffectId.value = typeof saved.spatialEffectId === 'string' ? saved.spatialEffectId.trim() : '';
+    spatialEffectName.value = typeof saved.spatialEffectName === 'string' ? saved.spatialEffectName.trim() : '';
+    spatialEffectSource.value = sanitizeSpatialSource(saved.spatialEffectSource);
+    spatialEffectUrl.value = typeof saved.spatialEffectUrl === 'string' ? saved.spatialEffectUrl.trim() : '';
+    spatialEffectWetMix.value = sanitizeWetMix(saved.spatialEffectWetMix);
     transitionFadeMs.value = sanitizeFadeMs(saved.transitionFadeMs);
     if (saved.transitionMode !== undefined) {
       transitionMode.value = sanitizeTransitionMode(saved.transitionMode);
@@ -385,7 +521,16 @@ export const useSettingsStore = defineStore('settings', () => {
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
-    void echoPlayer.setEqPreset(eqPreset.value);
+    syncEqToNative();
+    if (spatialEffectId.value && spatialEffectSource.value) {
+      void echoPlayer.applySpatialEffect?.({
+        id: spatialEffectId.value,
+        name: spatialEffectName.value || spatialEffectId.value,
+        source: spatialEffectSource.value,
+        url: spatialEffectUrl.value || undefined,
+        wetMix: spatialEffectWetMix.value,
+      });
+    }
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
@@ -414,6 +559,12 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricRenderMode,
       quality,
       eqPreset,
+      eqBands,
+      spatialEffectId,
+      spatialEffectName,
+      spatialEffectSource,
+      spatialEffectUrl,
+      spatialEffectWetMix,
       transitionFadeMs,
       transitionMode,
       transitionDurationMs,
@@ -479,6 +630,12 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricRenderMode: lyricRenderMode.value,
       quality: quality.value,
       eqPreset: eqPreset.value,
+      eqBands: [...eqBands.value],
+      spatialEffectId: spatialEffectId.value,
+      spatialEffectName: spatialEffectName.value,
+      spatialEffectSource: spatialEffectSource.value,
+      spatialEffectUrl: spatialEffectUrl.value,
+      spatialEffectWetMix: sanitizeWetMix(spatialEffectWetMix.value),
       transitionFadeMs: transitionFadeMs.value,
       transitionMode: transitionMode.value,
       transitionDurationMs: sanitizeTransitionDurationMs(transitionDurationMs.value),
@@ -516,7 +673,17 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.lyricFontSize) lyricFontSize.value = saved.lyricFontSize;
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
-    if (saved.eqPreset) eqPreset.value = saved.eqPreset;
+    if (saved.eqPreset) eqPreset.value = sanitizeEqPreset(saved.eqPreset);
+    if (saved.eqBands !== undefined || saved.eqPreset) {
+      eqBands.value = sanitizeEqBands(saved.eqBands, eqPreset.value);
+    }
+    if (typeof saved.spatialEffectId === 'string') spatialEffectId.value = saved.spatialEffectId.trim();
+    if (typeof saved.spatialEffectName === 'string') spatialEffectName.value = saved.spatialEffectName.trim();
+    if (saved.spatialEffectSource !== undefined) {
+      spatialEffectSource.value = sanitizeSpatialSource(saved.spatialEffectSource);
+    }
+    if (typeof saved.spatialEffectUrl === 'string') spatialEffectUrl.value = saved.spatialEffectUrl.trim();
+    if (saved.spatialEffectWetMix !== undefined) spatialEffectWetMix.value = sanitizeWetMix(saved.spatialEffectWetMix);
     if (saved.transitionFadeMs !== undefined) transitionFadeMs.value = sanitizeFadeMs(saved.transitionFadeMs);
     if (saved.transitionMode !== undefined) {
       transitionMode.value = sanitizeTransitionMode(saved.transitionMode);
@@ -567,7 +734,18 @@ export const useSettingsStore = defineStore('settings', () => {
     applyThemeClass();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
-    void echoPlayer.setEqPreset(eqPreset.value);
+    syncEqToNative();
+    if (spatialEffectId.value && spatialEffectSource.value) {
+      void echoPlayer.applySpatialEffect?.({
+        id: spatialEffectId.value,
+        name: spatialEffectName.value || spatialEffectId.value,
+        source: spatialEffectSource.value,
+        url: spatialEffectUrl.value || undefined,
+        wetMix: spatialEffectWetMix.value,
+      });
+    } else {
+      void echoPlayer.clearSpatialEffect?.();
+    }
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
@@ -591,6 +769,18 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricRenderMode,
     quality,
     eqPreset,
+    eqBands,
+    spatialEffectId,
+    spatialEffectName,
+    spatialEffectSource,
+    spatialEffectUrl,
+    spatialEffectWetMix,
+    applyEqPreset,
+    setEqBandGain,
+    resetEq,
+    syncEqToNative,
+    setSpatialEffectState,
+    clearSpatialEffectState,
     transitionFadeMs,
     transitionMode,
     transitionDurationMs,

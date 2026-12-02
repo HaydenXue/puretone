@@ -837,7 +837,7 @@ export const usePlayerStore = defineStore('player', () => {
       void persistQueue();
       void echoPlayer.setFavoriteState(isCurrentFavorite.value);
       void echoPlayer.setPlayModeState(playMode.value);
-      void echoPlayer.setEqPreset(settingsStore.eqPreset);
+      settingsStore.syncEqToNative?.();
     } else {
       currentTimeMs.value = resumePosMs;
       lastSampleTimeMs.value = resumePosMs;

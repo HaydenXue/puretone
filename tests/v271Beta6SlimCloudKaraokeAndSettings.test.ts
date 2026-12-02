@@ -50,8 +50,8 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     ).toBe(false);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 45');
-    expect(gradle).toContain('versionName "2.7.1-beta.6"');
+    expect(gradle).toContain('versionCode 46');
+    expect(gradle).toContain('versionName "2.7.2-beta.1"');
     expect(gradle).not.toContain('onnxruntime-android');
 
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
@@ -89,14 +89,14 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     expect(typeof echoPlayer.swapTrackVariantStream).toBe('function');
   });
 
-  it('runs melune-karaoke@3.0.0 cloud accompany, MKV track flip, local fallback & track-change reset', async () => {
+  it('runs melune-karaoke@3.1.0 cloud accompany, MKV track flip, local fallback & track-change reset', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.version).toBe('3.1.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -126,7 +126,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     });
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.6',
+      getAppVersion: () => '2.7.2-beta.1',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,

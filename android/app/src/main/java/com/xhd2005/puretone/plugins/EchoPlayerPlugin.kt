@@ -1,26 +1,33 @@
 package com.xhd2005.puretone.plugins
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import androidx.activity.result.ActivityResult
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.common.util.concurrent.ListenableFuture
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PlayerBridgeListener
 import com.xhd2005.puretone.player.QueuedTrackEntry
+import com.xhd2005.puretone.player.SpatialEffectRepository
 import com.xhd2005.puretone.player.TrackMetadataPayload
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
 @CapacitorPlugin(name = "EchoPlayer")
@@ -28,6 +35,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val spatialRepo by lazy { SpatialEffectRepository(context) }
 
     override fun load() {
         super.load()
@@ -39,6 +48,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         if (EchoPlaybackService.bridgeListener === this) {
             EchoPlaybackService.bridgeListener = null
         }
+        ioExecutor.shutdownNow()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         super.handleOnDestroy()
@@ -353,6 +363,138 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         ensureServiceBound { svc ->
             svc.setEqPreset(preset)
             call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun setEqBands(call: PluginCall) {
+        val arr = call.getArray("gainsDb")
+        val gains = DoubleArray(10) { idx ->
+            if (arr != null && idx < arr.length()) arr.optDouble(idx, 0.0) else 0.0
+        }
+        ensureServiceBound { svc ->
+            svc.setEqBands(gains)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun applySpatialEffect(call: PluginCall) {
+        val id = call.getString("id")?.trim().orEmpty()
+        val name = call.getString("name")?.trim().orEmpty().ifEmpty { id }
+        val source = call.getString("source")?.trim().orEmpty().ifEmpty { "artist" }
+        val url = call.getString("url")?.trim()
+        val wetMix = call.getDouble("wetMix") ?: 0.85
+        if (id.isEmpty()) {
+            ensureServiceBound { svc ->
+                svc.clearSpatialEffect()
+                call.resolve(JSObject().put("ok", true))
+            }
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val bytes = spatialRepo.getOrDownloadBytes(id = id, name = name, source = source, url = url)
+                if (bytes == null || bytes.isEmpty()) {
+                    call.resolve(JSObject().put("ok", false).put("error", "未找到音效文件"))
+                    return@execute
+                }
+                ensureServiceBound { svc ->
+                    svc.applySpatialEffectBytes(id, bytes, wetMix)
+                    call.resolve(JSObject().put("ok", true).put("id", SpatialEffectRepository.sanitizeId(id)))
+                }
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("ok", false).put("error", e.message ?: "音效加载失败"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun setSpatialEffectWetMix(call: PluginCall) {
+        val wetMix = call.getDouble("wetMix") ?: 0.85
+        ensureServiceBound { svc ->
+            svc.setSpatialWetMix(wetMix)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun clearSpatialEffect(call: PluginCall) {
+        ensureServiceBound { svc ->
+            svc.clearSpatialEffect()
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun listLocalSpatialEffects(call: PluginCall) {
+        ioExecutor.execute {
+            val items = spatialRepo.listCached()
+            val arr = JSArray()
+            for (item in items) {
+                arr.put(
+                    JSObject()
+                        .put("id", item.id)
+                        .put("name", item.name)
+                        .put("source", item.source)
+                        .put("sizeBytes", item.sizeBytes)
+                        .put("addedAt", item.addedAt),
+                )
+            }
+            call.resolve(JSObject().put("items", arr))
+        }
+    }
+
+    @PluginMethod
+    fun deleteLocalSpatialEffect(call: PluginCall) {
+        val id = call.getString("id")?.trim().orEmpty()
+        ioExecutor.execute {
+            val ok = spatialRepo.deleteCached(id)
+            call.resolve(JSObject().put("ok", ok))
+        }
+    }
+
+    @PluginMethod
+    fun importLocalSpatialEffect(call: PluginCall) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/wav", "audio/x-wav", "application/octet-stream", "audio/*"))
+            }
+            startActivityForResult(call, intent, "onSpatialEffectPicked")
+        } catch (e: Exception) {
+            call.resolve(JSObject().put("ok", false).put("error", e.message ?: "无法打开文件选择器"))
+        }
+    }
+
+    @ActivityCallback
+    private fun onSpatialEffectPicked(call: PluginCall, result: ActivityResult) {
+        if (result.resultCode != Activity.RESULT_OK || result.data?.data == null) {
+            call.resolve(JSObject().put("ok", false).put("cancelled", true))
+            return
+        }
+        val uri = result.data!!.data!!
+        ioExecutor.execute {
+            try {
+                var displayName: String? = null
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) displayName = c.getString(0)
+                }
+                val saved = spatialRepo.importFromUri(context.contentResolver, uri, displayName)
+                call.resolve(
+                    JSObject()
+                        .put("ok", true)
+                        .put("cancelled", false)
+                        .put("id", saved.id)
+                        .put("name", saved.name)
+                        .put("source", saved.source)
+                        .put("sizeBytes", saved.sizeBytes)
+                        .put("addedAt", saved.addedAt),
+                )
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("ok", false).put("cancelled", false).put("error", e.message ?: "导入失败"))
+            }
         }
     }
 

@@ -196,7 +196,7 @@ async function handleUninstall() {
     >
       <div class="lg-sheet-slide items-center" @click.stop>
         <div
-          class="lg-sheet-panel w-full max-w-2xl rounded-t-[30px] shadow-2xl flex flex-col overflow-hidden"
+          class="lg-sheet-panel w-full max-w-2xl rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
           :data-plugin-sheet-mode="plugins.detailMode"
           data-plugin-detail-sheet

@@ -120,6 +120,12 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var desiredPreset: String = "flat"
 
     @Volatile
+    private var desiredCustomBands: DoubleArray = DoubleArray(BAND_FREQS_HZ.size) { 0.0 }
+
+    private val customBandsVersion = AtomicInteger(0)
+    private var appliedCustomBandsVersion = -1
+
+    @Volatile
     private var desiredVocalRemovalEnabled: Boolean = false
 
     @Volatile
@@ -207,6 +213,10 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private val vocalRemover = TimeDomainVocalRemover()
     private val vocalFramePair = DoubleArray(2)
 
+    // Uniformly partitioned overlap-add FFT stereo spatial convolver (.irs / .wav)
+    private val convolver = ConvolverDsp()
+    private val convolverFramePair = DoubleArray(2)
+
     // BS.1770 K-weighted momentary power envelope + asymmetric bidirectional AGC
     private var kPowerEnvelope: Double = lufsToKMeanSqSum(DEFAULT_TARGET_LUFS)
     private var smoothedLevelerGain: Double = 1.0
@@ -226,10 +236,36 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
     fun setPreset(preset: String) {
         val clean = sanitizePreset(preset)
-        if (desiredPreset != clean) {
-            desiredPreset = clean
-            configVersion.incrementAndGet()
+        desiredPreset = clean
+        desiredCustomBands = presetGainsDb(clean)
+        configVersion.incrementAndGet()
+    }
+
+    fun setCustomEqBands(gainsDb: DoubleArray) {
+        val clean = DoubleArray(BAND_FREQS_HZ.size) { idx ->
+            val v = if (idx < gainsDb.size) gainsDb[idx] else 0.0
+            if (v.isFinite()) v.coerceIn(-12.0, 12.0) else 0.0
         }
+        desiredCustomBands = clean
+        desiredPreset = if (clean.all { abs(it) < 0.05 }) "flat" else "custom"
+        customBandsVersion.incrementAndGet()
+        configVersion.incrementAndGet()
+    }
+
+    fun setSpatialImpulse(effectId: String, wavBytes: ByteArray?, wetMix: Double): Boolean {
+        val ok = convolver.loadImpulseBytes(effectId, wavBytes, wetMix)
+        configVersion.incrementAndGet()
+        return ok
+    }
+
+    fun setSpatialWetMix(wetMix: Double) {
+        convolver.setWetMix(wetMix)
+        configVersion.incrementAndGet()
+    }
+
+    fun clearSpatialEffect() {
+        convolver.clearImpulse()
+        configVersion.incrementAndGet()
     }
 
     fun setVocalRemovalConfig(
@@ -367,7 +403,11 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         currentTargetLufs = desiredTargetLufs
         currentPreset = preset
         activeBankIndex = 0
-        computePresetCoeffs(preset, sampleRate.toDouble(), bankCoeffs[0])
+        if (preset == "custom") {
+            computeBandsCoeffs(desiredCustomBands, sampleRate.toDouble(), bankCoeffs[0])
+        } else {
+            computePresetCoeffs(preset, sampleRate.toDouble(), bankCoeffs[0])
+        }
         computePresetCoeffs("flat", sampleRate.toDouble(), bankCoeffs[1])
         crossfadeRemainingFrames = 0
         targetMakeupLinear = dbToLinear(presetMakeupGainDb(preset))
@@ -379,9 +419,11 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         currentLiveWidthWet = targetLiveWidthWet
         targetOutputGainLinear = dbToLinear(sanitizeOutputGainDb(desiredOutputGainDb))
         currentOutputGainLinear = targetOutputGainLinear
+        convolver.configureSampleRate(sampleRate.toDouble())
         syncVocalRemovalState(sampleRate.toDouble(), immediate = true)
         resetLoudnessState(resetTrackAccumulators = true)
         appliedVersion = configVersion.get()
+        appliedCustomBandsVersion = customBandsVersion.get()
         appliedTrackResetVersion = trackResetVersion.get()
 
         return inputAudioFormat
@@ -413,6 +455,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             for (ch in bank) ch.reset()
         }
         for (ch in kWeightBanks) ch.reset()
+        convolver.reset()
         resetVocalRemovalFilters()
         crossfadeRemainingFrames = 0
         currentMakeupLinear = targetMakeupLinear
@@ -464,19 +507,22 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     override fun onReset() {
         channelBanks = emptyArray()
         kWeightBanks = emptyArray()
+        convolver.reset()
         resetVocalRemovalFilters()
         currentVocalLowCutHz = -1.0
         currentVocalHighCutHz = -1.0
         currentVocalBassBoostDb = -1.0
         crossfadeRemainingFrames = 0
         appliedVersion = -1
+        appliedCustomBandsVersion = -1
         appliedTrackResetVersion = -1
     }
 
     private fun syncPendingConfig(sampleRateHz: Double) {
         val tVer = trackResetVersion.get()
+        val cVer = customBandsVersion.get()
         val ver = configVersion.get()
-        if (ver == appliedVersion && tVer == appliedTrackResetVersion) return
+        if (ver == appliedVersion && cVer == appliedCustomBandsVersion && tVer == appliedTrackResetVersion) return
         appliedVersion = ver
 
         currentTargetLufs = desiredTargetLufs
@@ -492,9 +538,15 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             resetLoudnessState(resetTrackAccumulators = true)
         }
 
-        if (nextPreset != currentPreset) {
+        val customChanged = cVer != appliedCustomBandsVersion
+        appliedCustomBandsVersion = cVer
+        if (nextPreset != currentPreset || (nextPreset == "custom" && customChanged)) {
             val incomingBank = 1 - activeBankIndex
-            computePresetCoeffs(nextPreset, sampleRateHz, bankCoeffs[incomingBank])
+            if (nextPreset == "custom") {
+                computeBandsCoeffs(desiredCustomBands, sampleRateHz, bankCoeffs[incomingBank])
+            } else {
+                computePresetCoeffs(nextPreset, sampleRateHz, bankCoeffs[incomingBank])
+            }
             if (channelBanks.size == 2) {
                 for (ch in channelBanks[incomingBank]) ch.reset()
             }
@@ -525,8 +577,9 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
 
         val out = replaceOutputBuffer(remaining)
 
-        // True Bit-Perfect Passthrough when flat EQ + leveling OFF + 0dB output gain + vocal removal OFF + no active transitions
+        // True Bit-Perfect Passthrough when flat EQ + spatial OFF + leveling OFF + 0dB output gain + vocal removal OFF + no active transitions
         val isBitPerfect = currentPreset == "flat" &&
+            !convolver.isActive() &&
             crossfadeRemainingFrames == 0 &&
             targetLevelerWet == 0.0 &&
             currentLevelerWet == 0.0 &&
@@ -685,20 +738,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             currentOutputGainLinear = (currentOutputGainLinear - outGainStep).coerceAtLeast(targetOutputGainLinear)
         }
 
-        // Stage 0: Zero-FFT 3-band LR4 Time-Domain Vocal Removal (stereo only)
-        if (channels == 2 && currentVocalWet > 1e-6) {
-            vocalRemover.processSample(
-                inL = samples[0],
-                inR = samples[1],
-                strength = currentVocalStrength,
-                wet = currentVocalWet,
-                outPair = vocalFramePair,
-            )
-            samples[0] = vocalFramePair[0]
-            samples[1] = vocalFramePair[1]
-        }
-
-        // Stage 1: 5-band 64-bit Double biquad EQ (with dual-bank crossfade when switching)
+        // Stage 1: 10-band 64-bit Double biquad EQ (with dual-bank crossfade when switching)
         if (hasBanks) {
             val activeCoeffs = bankCoeffs[activeIdx]
             val incomingCoeffs = bankCoeffs[incomingIdx]
@@ -730,6 +770,26 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             val side = 0.5 * (samples[0] - samples[1]) * (1.0 + 0.22 * currentLiveWidthWet)
             samples[0] = mid + side
             samples[1] = mid - side
+        }
+
+        // Stage 1.5: Partitioned FFT spatial convolution (.irs / .wav impulse)
+        if (channels == 2 && convolver.isActive()) {
+            convolver.processStereoSample(samples[0], samples[1], convolverFramePair)
+            samples[0] = convolverFramePair[0]
+            samples[1] = convolverFramePair[1]
+        }
+
+        // Stage 1.8: Zero-FFT 3-band LR4 Time-Domain Vocal Removal (stereo only)
+        if (channels == 2 && currentVocalWet > 1e-6) {
+            vocalRemover.processSample(
+                inL = samples[0],
+                inR = samples[1],
+                strength = currentVocalStrength,
+                wet = currentVocalWet,
+                outPair = vocalFramePair,
+            )
+            samples[0] = vocalFramePair[0]
+            samples[1] = vocalFramePair[1]
         }
 
         // Stage 2: ITU-R BS.1770-4 K-weighted side-chain measurement + bidirectional AGC
@@ -980,27 +1040,57 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             return stage1 to stage2
         }
 
-        // 5-band studio centers: LowShelf, Low-Mid Peak, Mid Peak, Presence Peak, HighShelf
-        val BAND_FREQS_HZ = doubleArrayOf(60.0, 230.0, 1000.0, 3600.0, 11000.0)
+        // 10-band studio ISO centers: LowShelf(31), 8 Peaking bands(62..8k), HighShelf(16k)
+        val BAND_FREQS_HZ = doubleArrayOf(
+            31.0,
+            62.0,
+            125.0,
+            250.0,
+            500.0,
+            1000.0,
+            2000.0,
+            4000.0,
+            8000.0,
+            16000.0,
+        )
 
         fun sanitizePreset(preset: String): String {
             return when (preset.trim().lowercase()) {
-                "vocal", "bass", "night", "live" -> preset.trim().lowercase()
+                "pop",
+                "rock",
+                "classical",
+                "jazz",
+                "electronic",
+                "metal",
+                "folk",
+                "vocal",
+                "bass",
+                "night",
+                "live",
+                "custom",
+                -> preset.trim().lowercase()
                 else -> "flat"
             }
         }
 
         /**
-         * Returns 5-band dB gains `[60Hz, 230Hz, 1kHz, 3.6kHz, 11kHz]` tuned for 32-bit Float headroom
-         * with transparent soft-knee limiting (rich tonal character without -4 dB loudness drop).
+         * Returns 10-band dB gains `[31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k]` (in [-12, +12] dB).
          */
         fun presetGainsDb(preset: String): DoubleArray {
             return when (sanitizePreset(preset)) {
-                "vocal" -> doubleArrayOf(-3.2, -1.5, 3.6, 4.4, 1.8)
-                "bass" -> doubleArrayOf(6.8, 3.8, -1.6, 0.4, 1.2)
-                "night" -> doubleArrayOf(2.0, 0.8, -1.2, -4.5, -6.8)
-                "live" -> doubleArrayOf(4.2, -2.6, 0.8, 3.6, 5.2)
-                else -> doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0)
+                "pop" -> doubleArrayOf(-1.5, 0.5, 2.5, 3.0, 1.5, -1.0, -1.5, 1.5, 3.0, 2.5)
+                "rock" -> doubleArrayOf(5.0, 4.0, 1.5, -1.0, -2.5, -1.5, 2.0, 3.5, 4.5, 4.0)
+                "classical" -> doubleArrayOf(4.5, 3.5, 2.0, 0.5, -1.0, -0.5, 1.5, 3.0, 4.0, 4.5)
+                "jazz" -> doubleArrayOf(3.0, 2.0, 1.0, 2.0, -1.5, -1.0, 1.0, 2.5, 3.5, 2.0)
+                "electronic" -> doubleArrayOf(5.5, 4.5, 2.0, 0.0, -2.0, 1.0, 2.5, 4.0, 4.5, 5.0)
+                "metal" -> doubleArrayOf(4.0, 5.0, 2.0, -2.0, -3.5, -2.0, 3.0, 4.5, 5.0, 3.5)
+                "folk" -> doubleArrayOf(2.0, 1.5, 0.0, 2.5, 3.0, 1.5, 1.0, 2.0, 2.5, 1.5)
+                // Legacy 5-band compatibility mappings
+                "vocal" -> doubleArrayOf(-3.0, -2.5, -1.5, -0.5, 1.5, 3.6, 4.0, 4.2, 2.0, 1.5)
+                "bass" -> doubleArrayOf(6.8, 6.0, 4.5, 2.5, 0.0, -1.5, -0.5, 0.4, 1.0, 1.2)
+                "night" -> doubleArrayOf(1.5, 2.0, 1.5, 0.5, -0.5, -1.2, -3.2, -5.5, -9.5, -11.5)
+                "live" -> doubleArrayOf(4.0, 3.5, 1.0, -2.0, -2.0, 0.8, 2.0, 3.6, 4.5, 5.0)
+                else -> DoubleArray(BAND_FREQS_HZ.size) { 0.0 }
             }
         }
 
@@ -1009,10 +1099,9 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
          */
         fun presetMakeupGainDb(preset: String): Double {
             return when (sanitizePreset(preset)) {
-                "vocal" -> 0.6
-                "bass" -> 0.0
+                "vocal" -> 0.5
                 "night" -> 0.8
-                "live" -> 0.4
+                "live" -> 0.3
                 else -> 0.0
             }
         }
@@ -1033,9 +1122,12 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
         }
 
         private fun computePresetCoeffs(preset: String, sampleRate: Double, out: Array<BiquadCoeffs>) {
-            val gains = presetGainsDb(preset)
+            computeBandsCoeffs(presetGainsDb(preset), sampleRate, out)
+        }
+
+        private fun computeBandsCoeffs(gains: DoubleArray, sampleRate: Double, out: Array<BiquadCoeffs>) {
             for (i in BAND_FREQS_HZ.indices) {
-                val gainDb = gains[i]
+                val gainDb = (if (i < gains.size) gains[i] else 0.0).coerceIn(-12.0, 12.0)
                 if (abs(gainDb) < 0.01) {
                     out[i].setIdentity()
                     continue
@@ -1044,7 +1136,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
                 when (i) {
                     0 -> designLowShelf(fc, sampleRate, gainDb, 0.85, out[i])
                     BAND_FREQS_HZ.lastIndex -> designHighShelf(fc, sampleRate, gainDb, 0.85, out[i])
-                    else -> designPeaking(fc, sampleRate, gainDb, if (i == 3) 1.1 else 1.0, out[i])
+                    else -> designPeaking(fc, sampleRate, gainDb, 1.414, out[i])
                 }
             }
         }

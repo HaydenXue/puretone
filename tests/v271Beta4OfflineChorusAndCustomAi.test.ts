@@ -114,21 +114,21 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     expect(storeKt).toContain('climaxEndMs');
   });
 
-  it('keeps offline acoustic probe fallback & melune-karaoke@3.0.0 cloud/local fallback after removing ONNX training scaffold', async () => {
+  it('keeps offline acoustic probe fallback & melune-karaoke@3.1.0 cloud/local fallback after removing ONNX training scaffold', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.version).toBe('3.1.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
     await pluginRuntime.unloadAll();
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.6',
+      getAppVersion: () => '2.7.2-beta.1',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,

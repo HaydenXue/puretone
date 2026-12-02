@@ -54,6 +54,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.xhd2005.puretone.BuildConfig
+import com.xhd2005.puretone.audio.AudioMatchRecorder
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
@@ -187,12 +188,14 @@ private object SensitiveKvCipher {
         Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
         Permission(strings = [Manifest.permission.READ_MEDIA_AUDIO], alias = "audioMedia"),
         Permission(strings = [Manifest.permission.READ_EXTERNAL_STORAGE], alias = "legacyStorage"),
+        Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
     ],
 )
 class EchoSystemPlugin : Plugin() {
 
     private lateinit var dbHelper: PureToneKvDbHelper
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val audioMatchRecorder by lazy { AudioMatchRecorder() }
     private val orientationTransitionSeq = AtomicInteger(0)
     private var orientationCurtainView: FluidTransitionCurtainView? = null
     private var curtainAutoDismissRunnable: Runnable? = null
@@ -260,6 +263,7 @@ class EchoSystemPlugin : Plugin() {
             (v.parent as? ViewGroup)?.removeView(v)
         }
         orientationCurtainView = null
+        audioMatchRecorder.stop()
         updateExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         if (::dbHelper.isInitialized) {
@@ -823,6 +827,64 @@ class EchoSystemPlugin : Plugin() {
     @PermissionCallback
     private fun localAudioPermissionCallback(call: PluginCall) {
         call.resolve(JSObject().put("granted", isLocalAudioPermissionGranted()))
+    }
+
+    private fun isMicrophonePermissionGranted(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @PluginMethod
+    fun startAudioMatchCapture(call: PluginCall) {
+        if (!isMicrophonePermissionGranted()) {
+            requestPermissionForAlias("microphone", call, "audioMatchMicPermissionCallback")
+            return
+        }
+        val ok = audioMatchRecorder.start()
+        call.resolve(
+            JSObject()
+                .put("started", ok)
+                .put("permissionGranted", true),
+        )
+    }
+
+    @PermissionCallback
+    private fun audioMatchMicPermissionCallback(call: PluginCall) {
+        val granted = isMicrophonePermissionGranted()
+        if (!granted) {
+            call.resolve(
+                JSObject()
+                    .put("started", false)
+                    .put("permissionGranted", false),
+            )
+            return
+        }
+        val ok = audioMatchRecorder.start()
+        call.resolve(
+            JSObject()
+                .put("started", ok)
+                .put("permissionGranted", true),
+        )
+    }
+
+    @PluginMethod
+    fun getAudioMatchSnapshot(call: PluginCall) {
+        val snap = audioMatchRecorder.snapshot()
+        call.resolve(
+            JSObject()
+                .put("pcmBase64", snap.pcmBase64)
+                .put("durationMs", snap.durationMs)
+                .put("level", snap.level)
+                .put("isRecording", snap.isRecording),
+        )
+    }
+
+    @PluginMethod
+    fun stopAudioMatchCapture(call: PluginCall) {
+        audioMatchRecorder.stop()
+        call.resolve(JSObject().put("stopped", true))
     }
 
     @PluginMethod

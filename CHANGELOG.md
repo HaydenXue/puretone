@@ -1,5 +1,19 @@
 # MELUNE 更新日志
 
+## v2.7.2-beta.1
+
+### 云伴奏音轨修复 · 播放页重构 · 10 段均衡器与空间音效 · 听歌识曲
+- **修复酷狗伴奏/人声/魔法音轨失效与音轨映射错误**：
+  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 新增标准 Android `/song/url/magic` 签名路由，解决伴奏、人声分离及钢琴/骨笛/尤克里里/唢呐/DJ 音色因平台签名差异被拒绝的问题；修正 `magic_acappella` 双音轨顺序（Track 0 为「伴奏」、Track 1 为「人声」），并在 [EchoPlaybackService.kt](android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt) 按音轨 `Format.label` 精确匹配选轨
+- **统一播放页插件入口与无打扰视觉呈现（`melune-karaoke@3.1.0`）**：
+  - 移除 [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 底部横条，将「无损」旁的状态微标设为仅在开启时展示的不可点击只读提示，并与底部栏对齐扩展插件单色图标注册协议（最多 2 枚图标，激活时底部呈现极简白点）
+  - 升级 `melune-karaoke@3.1.0` 为三列直达圆角方格面板并移除技术术语，保留本地消音兜底微调
+- **全新三标签声音工作台：10 段均衡器 + `.irs/.wav` 空间卷积音效**：
+  - 重构 [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 为「基础 / 均衡器 / 空间音效」三标签页，去除重复伴唱卡片
+  - 均衡器升级至 10 频段（31Hz～16kHz）独立滑块 + 8 款风格预设；新增 [ConvolverDsp.kt](android/app/src/main/java/com/xhd2005/puretone/player/ConvolverDsp.kt) 与 [SpatialEffectRepository.kt](android/app/src/main/java/com/xhd2005/puretone/player/SpatialEffectRepository.kt)，支持歌手音效、耳机专属匹配、本地 `.irs/.wav` 导入及 0%–100% 强度平滑调节
+- **搜索栏听歌识曲**：
+  - 在 [SearchView.vue](src/views/SearchView.vue) 搜索栏右侧新增听歌识曲波形入口，配合 [AudioMatchModal.vue](src/components/AudioMatchModal.vue) 与原生 8kHz 录音采集 [AudioMatchRecorder.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchRecorder.kt) 自动分档识别周边音乐并支持一键试听与收藏
+
 ## v2.7.1-beta.6
 
 ### 减负瘦身 · 云伴奏重构 · 设置精简

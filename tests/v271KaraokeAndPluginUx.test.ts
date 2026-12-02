@@ -32,7 +32,7 @@ function createMemoryStorage(): Storage {
 }
 
 describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
-  it('loads real melune-karaoke v3.0.0, drives cloud/time-domain DSP config, supports strength slider, resets on unload & enforces audio.dsp permission', async () => {
+  it('loads real melune-karaoke v3.1.0, drives cloud/time-domain DSP config, supports strength slider, resets on unload & enforces audio.dsp permission', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
@@ -41,7 +41,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
     expect(manifest.id).toBe('melune-karaoke');
-    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.version).toBe('3.1.0');
     expect(manifest.presentation).toBe('sheet');
     expect(manifest.entrySurface).toBe('none');
     expect(manifest.permissions).toContain('audio.dsp');
@@ -56,7 +56,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     let shortcutVisible = true;
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.6',
+      getAppVersion: () => '2.7.2-beta.1',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -104,12 +104,8 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       strength: 0.65,
     });
 
-    // Bass boost fine tuning + shortcut toggle via panel action
-    await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_bass', { value: '3' });
-    expect(dspCalls[dspCalls.length - 1]).toMatchObject({
-      enabled: true,
-      bassBoostDb: 3,
-    });
+    // Footer action registration + shortcut toggle via panel action
+    expect(pluginRuntime.getRegisteredPlayerActions().some((a) => a.pluginId === 'melune-karaoke')).toBe(true);
 
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'toggle_player_shortcut');
     expect(shortcutVisible).toBe(false);
@@ -156,7 +152,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     checkManifest('melune-local-music', '2.3.1', 'page', 'library');
     checkManifest('melune-song-download', '1.1.0', 'page', 'library');
     checkManifest('melune-playlist-import', '2.0.1', 'page');
-    checkManifest('melune-karaoke', '3.0.0', 'sheet', 'none');
+    checkManifest('melune-karaoke', '3.1.0', 'sheet', 'none');
     checkManifest('melune-smart-unblock', '1.3.0', 'sheet');
     checkManifest('melune-folia', '3.1.0', 'sheet');
 
@@ -313,12 +309,14 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
 
     const npSheet = read('src/components/NowPlayingSheet.vue');
     expect(npSheet).not.toContain('data-karaoke-quick-pill');
-    expect(npSheet).toContain('data-karaoke-meta-btn');
+    expect(npSheet).toContain('data-karaoke-status-pill');
+    expect(npSheet).toContain('data-plugin-footer-action');
     expect(npSheet).toContain('hasKaraokeCapability');
 
     const fxSheet = read('src/components/AudioEffectSheet.vue');
-    expect(fxSheet).toContain('data-karaoke-effect-card');
-    expect(fxSheet).toContain('data-karaoke-fine-tune-btn');
+    expect(fxSheet).not.toContain('data-karaoke-effect-card');
+    expect(fxSheet).toContain('data-audio-tab-eq');
+    expect(fxSheet).toContain('data-audio-tab-spatial');
 
     const requiredKeys = [
       'plugins.pinLibraryLabel',
@@ -379,9 +377,10 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(fluidBg).toContain('vmin');
     const npSheet = read('src/components/NowPlayingSheet.vue');
     expect(npSheet).toContain(':static-mode="renderedLandscape"');
-    expect(npSheet).toContain("isPlayerShortcutVisible('melune-karaoke')");
-    expect(npSheet).toContain("isPlayerShortcutVisible('melune-smart-unblock')");
+    expect(npSheet).toContain('plugins.playerFooterActions');
     expect(npSheet).toContain("isPlayerShortcutVisible('melune-folia')");
+    const pluginsStoreSrc = read('src/stores/plugins.ts');
+    expect(pluginsStoreSrc).toContain("isPlayerShortcutVisible('melune-smart-unblock')");
     const studioStage = read('src/components/LandscapeStudioStage.vue');
     expect(studioStage).toContain('scaleX(');
     const cfStage = read('src/components/CoverFlowStage.vue');

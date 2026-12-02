@@ -807,6 +807,35 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <!-- Structured 2/3-Column Tile Grid -->
+            <div v-else-if="blk.type === 'tile-grid'" class="space-y-2.5" data-plugin-tile-grid>
+              <div v-if="blk.title" class="text-[13px] font-medium text-[var(--text-secondary)]">
+                {{ blk.title }}
+              </div>
+              <div
+                class="grid gap-2.5"
+                :class="blk.columns === 2 ? 'grid-cols-2' : 'grid-cols-3'"
+              >
+                <button
+                  v-for="item in blk.items"
+                  :key="item.id"
+                  type="button"
+                  class="pr-tile am-tap"
+                  :class="{ 'is-active': Boolean(item.active) }"
+                  :disabled="Boolean(item.disabled)"
+                  :data-tile-id="item.id"
+                  @click="runAction(item.action, item.payload, `tile:${item.id}`, true)"
+                >
+                  <Icon
+                    v-if="item.loading"
+                    :icon="iconRefresh"
+                    class="w-3.5 h-3.5 animate-spin shrink-0 mr-1"
+                  />
+                  <span class="truncate">{{ item.label }}</span>
+                </button>
+              </div>
+            </div>
+
             <!-- Progress Bar Block (Live Import / Scan / Match Progress) -->
             <div v-else-if="blk.type === 'progress'" class="space-y-2" data-plugin-progress>
               <div class="flex items-center justify-between gap-2 text-[12.5px]">
@@ -1336,5 +1365,39 @@ onUnmounted(() => {
 .pr-step-node.is-done .pr-step-dot {
   background: rgba(52, 199, 89, 0.16);
   color: #239941;
+}
+
+.pr-tile {
+  height: 46px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.pr-tile.is-active {
+  background: rgba(52, 86, 190, 0.14);
+  color: var(--accent);
+  border-color: rgba(52, 86, 190, 0.42);
+}
+
+.dark .pr-tile.is-active {
+  background: rgba(107, 150, 255, 0.18);
+  color: var(--accent);
+  border-color: rgba(107, 150, 255, 0.45);
+}
+
+.pr-tile:disabled {
+  opacity: 0.48;
+  cursor: default;
 }
 </style>

@@ -51,6 +51,68 @@ export interface VerificationChallenge {
 
 type VerificationHandler = (challenge: VerificationChallenge) => Promise<boolean>;
 
+export interface SpatialEffectItem {
+  id: string;
+  name: string;
+  creator: string;
+  userCount: number;
+  irsUrl: string;
+  irsUrls: string[];
+  iconUrl?: string;
+  source: 'artist' | 'headphone';
+}
+
+export interface HeadphoneBrandItem {
+  brandId: number;
+  brand: string;
+  modelCount: number;
+  logo: string;
+}
+
+export interface HeadphoneModelItem {
+  modelId: number;
+  brandName: string;
+  model: string;
+  modelIcon: string;
+  effect: SpatialEffectItem | null;
+}
+
+export interface AudioMatchResult {
+  title: string;
+  artist: string;
+  album: string;
+  albumId: string;
+  hash: string;
+  hash128: string;
+  hash320: string;
+  mixSongId: number;
+  coverUrl: string;
+  durationMs: number;
+  dist: number;
+}
+
+const STANDARD_ANDROID_APPID = 1005;
+const STANDARD_ANDROID_CLIENTVER = 11430;
+const STANDARD_SIGN_KEY_SALT = '57ae12eb6890223e355ccfcb74edf70d';
+const STANDARD_SIGNATURE_SALT = 'OIlwieks28dk2k092lksi2UIkp';
+
+function signStandardKey(hash: unknown, mid: unknown, userid: unknown, appid: number): string {
+  return CryptoJS.MD5(
+    `${String(hash || '')}${STANDARD_SIGN_KEY_SALT}${appid}${String(mid || '')}${String(userid || 0)}`,
+  ).toString();
+}
+
+function signStandardAndroidParams(params: Record<string, unknown>, data = ''): string {
+  const joined = Object.keys(params)
+    .sort()
+    .map((key) => {
+      const val = params[key];
+      return `${key}=${typeof val === 'object' ? JSON.stringify(val) : String(val)}`;
+    })
+    .join('');
+  return CryptoJS.MD5(`${STANDARD_SIGNATURE_SALT}${joined}${data}${STANDARD_SIGNATURE_SALT}`).toString();
+}
+
 const DEVICE_STORAGE_KEY = 'kugou.device.identity.v1';
 
 const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | KugouModuleFn>> = {
@@ -132,6 +194,61 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   '/privilege/lite': () => import('@kugou/module/privilege_lite.js'),
   '/song/url': () => import('@kugou/module/song_url.js'),
   '/song/url/new': () => import('@kugou/module/song_url_new.js'),
+  '/song/url/magic': async () => ({
+    default: (params, useAxios) => {
+      const magicSet = new Set(['piano', 'acappella', 'subwoofer', 'ancient', 'dj', 'surnay']);
+      const rawQuality = String(params.quality || '');
+      const quality = magicSet.has(rawQuality) ? `magic_${rawQuality}` : params.quality || 128;
+      const cookie = ((params?.cookie as Record<string, string>) || {}) as Record<string, string>;
+      const dfid = cookie.dfid && cookie.dfid !== '-' ? cookie.dfid : randomHex(24);
+      const mid = String(cookie.KUGOU_API_MID || cookie.mid || '');
+      const clienttime = Math.floor(Date.now() / 1000);
+      const token = cookie.token || (params.token ? String(params.token) : '');
+      const userid = cookie.userid || (params.userid ? String(params.userid) : '');
+
+      const dataMap: Record<string, unknown> = {
+        dfid,
+        mid,
+        uuid: '-',
+        appid: STANDARD_ANDROID_APPID,
+        clientver: STANDARD_ANDROID_CLIENTVER,
+        clienttime,
+        album_id: Number(params.album_id ?? 0),
+        area_code: 1,
+        hash: String(params?.hash || '').toLowerCase(),
+        ssa_flag: 'is_fromtrack',
+        version: STANDARD_ANDROID_CLIENTVER,
+        page_id: 151369488,
+        quality,
+        album_audio_id: Number(params.album_audio_id ?? 0),
+        behavior: 'play',
+        pid: 2,
+        cmd: 26,
+        pidversion: 3001,
+        IsFreePart: params?.free_part ? 1 : 0,
+        ppage_id: '463467626,350369493,788954147',
+        cdnBackup: 1,
+        module: '',
+      };
+      if (token) dataMap.token = token;
+      if (userid && userid !== '0') dataMap.userid = userid;
+      dataMap.key = signStandardKey(dataMap.hash, mid, userid, STANDARD_ANDROID_APPID);
+      dataMap.signature = signStandardAndroidParams(dataMap);
+
+      return useAxios({
+        url: '/v5/url',
+        method: 'GET',
+        params: dataMap,
+        encryptType: 'android',
+        headers: { 'x-router': 'trackercdn.kugou.com' },
+        encryptKey: false,
+        notSign: true,
+        notSignature: true,
+        clearDefaultParams: true,
+        cookie: { ...cookie, dfid },
+      });
+    },
+  }),
   '/search/lyric': () => import('@kugou/module/search_lyric.js'),
   '/lyric': () => import('@kugou/module/lyric.js'),
   '/comment/music': () => import('@kugou/module/comment_music.js'),
@@ -185,6 +302,11 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   '/album/detail': () => import('@kugou/module/album_detail.js'),
   '/album/songs': () => import('@kugou/module/album_songs.js'),
   '/audio/accompany/matching': () => import('@kugou/module/audio_accompany_matching.js'),
+  '/audio/match': () => import('@kugou/module/audio_match.js'),
+  '/effects/artist': () => import('@kugou/module/effects_artist.js'),
+  '/effects/match': () => import('@kugou/module/effects_match.js'),
+  '/effects/brand': () => import('@kugou/module/effects_brand.js'),
+  '/effects/brand/detail': () => import('@kugou/module/effects_brand_detail.js'),
   '/song/climax': () => import('@kugou/module/song_climax.js'),
   '/team/period/info': () => import('@kugou/module/team_period_info.js'),
   '/team/my/info': () => import('@kugou/module/team_my_info.js'),
@@ -414,6 +536,24 @@ const AUDIO_EXT_RE = /\.(mp3|flac|m4a|wav|ape|ogg|aac|wma)$/i;
 
 export function stripAudioExtension(raw?: string): string {
   return String(raw || '').trim().replace(AUDIO_EXT_RE, '').trim();
+}
+
+function collectSoundUrls(soundBk?: unknown, primary?: unknown): string[] {
+  const candidates: string[] = [];
+  if (typeof primary === 'string' && primary.trim()) candidates.push(primary.trim());
+  if (Array.isArray(soundBk)) {
+    for (const u of soundBk) {
+      if (typeof u === 'string' && u.trim()) candidates.push(u.trim());
+    }
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of candidates) {
+    if (!/^https?:\/\//i.test(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    out.push(raw);
+  }
+  return out;
 }
 
 /**
@@ -1825,6 +1965,19 @@ export const kugouApi = {
     }
   },
 
+  async getMagicSongUrl(
+    hash: string,
+    quality = '',
+    options?: { freePart?: boolean; albumId?: string | number; albumAudioId?: number },
+  ) {
+    const params: Record<string, unknown> = { hash };
+    if (quality) params.quality = quality;
+    if (options?.freePart) params.free_part = 1;
+    if (options?.albumId) params.album_id = options.albumId;
+    if (options?.albumAudioId) params.album_audio_id = options.albumAudioId;
+    return callKugouRoute('/song/url/magic', params);
+  },
+
   async resolveSongEffectUrl(
     song: {
       hash?: string;
@@ -1850,17 +2003,19 @@ export const kugouApi = {
 
     if (effectId === 'accompany') {
       const matched = await this.matchAccompanyTrack(song);
-      if (matched?.hash) {
+      if (matched?.hash && matched.hash.toLowerCase() !== cleanHash.toLowerCase()) {
         for (const q of ['320', '128'] as const) {
           try {
-            const urlRes = await this.getSongUrl(matched.hash, q);
+            const urlRes = await this.getMagicSongUrl(matched.hash, q);
+            const returnedHash = String(urlRes?.body?.hash || '').trim().toLowerCase();
+            const status = Number(urlRes?.body?.status ?? 1);
             const url = extractUrlsFromPayload(urlRes?.body)[0];
-            if (url) {
+            if (url && status === 1 && returnedHash !== cleanHash.toLowerCase()) {
               return {
                 url,
                 kind: 'official_accompany',
                 audioTrackIndex: -1,
-                label: '官方伴奏',
+                label: '伴奏',
               };
             }
           } catch {
@@ -1868,16 +2023,17 @@ export const kugouApi = {
           }
         }
       }
-      // Secondary cloud fallback: KuGou magic_acappella dual-track MKV (track 0 = vocals, track 1 = accompaniment)
+      // Secondary cloud fallback: KuGou magic_acappella dual-track MKV (track 0 = 伴奏, track 1 = 人声)
       try {
-        const mkvRes = await this.getSongUrl(cleanHash, 'acappella', urlOpts);
+        const mkvRes = await this.getMagicSongUrl(cleanHash, 'acappella', urlOpts);
+        const status = Number(mkvRes?.body?.status ?? 1);
         const url = extractUrlsFromPayload(mkvRes?.body)[0];
-        if (url) {
+        if (url && status === 1) {
           return {
             url,
             kind: 'magic_mkv',
-            audioTrackIndex: 1,
-            label: '魔法伴奏',
+            audioTrackIndex: 0,
+            label: '伴奏',
           };
         }
       } catch {
@@ -1888,13 +2044,14 @@ export const kugouApi = {
 
     if (effectId === 'vocal') {
       try {
-        const mkvRes = await this.getSongUrl(cleanHash, 'acappella', urlOpts);
+        const mkvRes = await this.getMagicSongUrl(cleanHash, 'acappella', urlOpts);
+        const status = Number(mkvRes?.body?.status ?? 1);
         const url = extractUrlsFromPayload(mkvRes?.body)[0];
-        if (!url) return null;
+        if (!url || status !== 1) return null;
         return {
           url,
           kind: 'magic_mkv',
-          audioTrackIndex: 0,
+          audioTrackIndex: 1,
           label: '人声',
         };
       } catch {
@@ -1910,9 +2067,10 @@ export const kugouApi = {
       dj: 'DJ',
     };
     try {
-      const fxRes = await this.getSongUrl(cleanHash, effectId, urlOpts);
+      const fxRes = await this.getMagicSongUrl(cleanHash, effectId, urlOpts);
+      const status = Number(fxRes?.body?.status ?? 1);
       const url = extractUrlsFromPayload(fxRes?.body)[0];
-      if (!url) return null;
+      if (!url || status !== 1) return null;
       return {
         url,
         kind: 'magic_stream',
@@ -1922,6 +2080,119 @@ export const kugouApi = {
     } catch {
       return null;
     }
+  },
+
+  async matchAudioPcm(pcmBytes: Uint8Array): Promise<AudioMatchResult[]> {
+    if (!pcmBytes || pcmBytes.byteLength < 1024) return [];
+    const buf = Buffer.from(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+    const res = await callKugouRoute('/audio/match', { data: buf });
+    const rawList = Array.isArray(res?.body?.data) ? res.body.data : [];
+    const out: AudioMatchResult[] = [];
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const hash = String(item.hash || item.hash_128 || item.hash_320 || '').trim();
+      const title = String(item.songname || '').trim();
+      if (!hash || !title) continue;
+      const suffix = String(item.songNameSuffix || '').trim();
+      const albumArr = Array.isArray(item.album) ? item.album : [];
+      const firstAlbum = albumArr[0] || {};
+      out.push({
+        title: suffix ? `${title}${suffix}` : title,
+        artist: String(item.singername || '').trim() || '未知歌手',
+        album: String(firstAlbum.albumname || '').trim(),
+        albumId: String(firstAlbum.album_id || '0'),
+        hash,
+        hash128: String(item.hash_128 || '').trim(),
+        hash320: String(item.hash_320 || '').trim(),
+        mixSongId: Number(item.mixsongid || 0),
+        coverUrl: fixCoverUrl(String(item.union_cover || ''), 480),
+        durationMs: Number(item.timelength_128 || 0),
+        dist: Number(item.dist || 0),
+      });
+    }
+    return out;
+  },
+
+  async getArtistSpatialEffects(page = 1, pagesize = 30): Promise<SpatialEffectItem[]> {
+    const res = await callKugouRoute('/effects/artist', { page, pagesize });
+    const rows = Array.isArray(res?.body?.data) ? res.body.data : [];
+    const out: SpatialEffectItem[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const urls = collectSoundUrls(row.sound_bk, row.sound);
+      if (!urls.length || !row.id) continue;
+      out.push({
+        id: `artist_${String(row.id)}`,
+        name: String(row.name || '歌手音效').trim(),
+        creator: '官方调音',
+        userCount: Number(row.user_count || 0),
+        irsUrl: urls[0],
+        irsUrls: urls,
+        iconUrl: fixCoverUrl(String(row.playlist_v20_icon || ''), 240) || undefined,
+        source: 'artist',
+      });
+    }
+    return out;
+  },
+
+  async getCommonHeadphoneEffect(): Promise<SpatialEffectItem | null> {
+    const res = await callKugouRoute('/effects/match', {});
+    const sound = res?.body?.data?.common?.sound;
+    if (!sound || !sound.id) return null;
+    const urls = collectSoundUrls(sound.sound_bk, sound.sound);
+    if (!urls.length) return null;
+    return {
+      id: `hp_common_${String(sound.id)}`,
+      name: String(sound.name || '通用耳机增强').trim(),
+      creator: '通用适配',
+      userCount: Number(sound.vpf || 0),
+      irsUrl: urls[0],
+      irsUrls: urls,
+      iconUrl: fixCoverUrl(String(sound.playlist_on_icon || ''), 240) || undefined,
+      source: 'headphone',
+    };
+  },
+
+  async getHeadphoneBrands(page = 1, pagesize = 30): Promise<HeadphoneBrandItem[]> {
+    const res = await callKugouRoute('/effects/brand', { page, pagesize });
+    const rows = Array.isArray(res?.body?.data?.list) ? res.body.data.list : [];
+    return rows
+      .filter((r: any) => r && Number(r.brand_id) > 0)
+      .map((r: any) => ({
+        brandId: Number(r.brand_id),
+        brand: String(r.brand || '').trim(),
+        modelCount: Number(r.model_count || 0),
+        logo: fixCoverUrl(String(r.logo || ''), 240),
+      }));
+  },
+
+  async getHeadphoneModels(brandId: number, page = 1, pagesize = 30): Promise<HeadphoneModelItem[]> {
+    const res = await callKugouRoute('/effects/brand/detail', { brand_id: brandId, page, pagesize });
+    const rows = Array.isArray(res?.body?.data?.list) ? res.body.data.list : [];
+    return rows
+      .filter((r: any) => r && Number(r.model_id) > 0)
+      .map((r: any) => {
+        const sound = r.sound;
+        const urls = sound ? collectSoundUrls(sound.sound_bk, sound.sound) : [];
+        return {
+          modelId: Number(r.model_id),
+          brandName: String(r.brand_name || '').trim(),
+          model: String(r.model || '').trim(),
+          modelIcon: fixCoverUrl(String(r.model_icon || ''), 240),
+          effect:
+            sound && urls.length
+              ? {
+                  id: `hp_${String(r.model_id)}_${String(sound.id || '0')}`,
+                  name: String(sound.name || `${r.brand_name || ''} ${r.model || ''}`).trim(),
+                  creator: String(r.brand_name || '耳机定制').trim(),
+                  userCount: Number(sound.vpf || 0),
+                  irsUrl: urls[0],
+                  irsUrls: urls,
+                  source: 'headphone' as const,
+                }
+              : null,
+        };
+      });
   },
 
   async searchLyric(keyword: string, hash: string, durationMs?: number) {

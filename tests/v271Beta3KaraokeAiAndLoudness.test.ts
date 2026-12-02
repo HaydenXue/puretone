@@ -34,8 +34,8 @@ function createMemoryStorage(): Storage {
 describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () => {
   it('configures Android TimeDomainVocalRemover & +2.5dB loudness DSP without removed ONNX Runtime', () => {
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 45');
-    expect(gradle).toContain('versionName "2.7.1-beta.6"');
+    expect(gradle).toContain('versionCode 46');
+    expect(gradle).toContain('versionName "2.7.2-beta.1"');
     expect(gradle).toContain("abiFilters 'arm64-v8a'");
     expect(gradle).not.toContain('com.microsoft.onnxruntime:onnxruntime-android');
 
@@ -71,12 +71,12 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
     vi.unstubAllGlobals();
   });
 
-  it('uses Apple Music Sing monochrome footer icon + floating slider/cloud bar and removes redundant guide vocal mode', () => {
+  it('uses clean monochrome footer icon, non-clickable karaoke status pill, and unified AudioEffectSheet tabs', () => {
     const npSheet = read('src/components/NowPlayingSheet.vue');
     expect(npSheet).not.toContain('data-karaoke-quick-pill');
-    expect(npSheet).toContain('data-karaoke-meta-btn');
-    expect(npSheet).toContain('data-karaoke-sing-bar');
-    expect(npSheet).toContain('data-karaoke-strength-slider');
+    expect(npSheet).not.toContain('data-karaoke-sing-bar');
+    expect(npSheet).toContain('data-karaoke-status-pill');
+    expect(npSheet).toContain('data-plugin-footer-action');
     expect(npSheet).not.toContain('data-karaoke-ai-btn');
     expect(npSheet).not.toContain(':global(.dark)');
     expect(npSheet).not.toContain('color-mix(');
@@ -85,18 +85,20 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
 
     const fxSheet = read('src/components/AudioEffectSheet.vue');
     expect(fxSheet).not.toContain('karaoke.modeGuide');
-    expect(fxSheet).toContain('karaoke.engineCloud');
+    expect(fxSheet).not.toContain('data-karaoke-effect-card');
+    expect(fxSheet).toContain('data-audio-tab-eq');
+    expect(fxSheet).toContain('data-audio-tab-spatial');
   });
 
-  it('loads real melune-karaoke v3.0.0 with cloud track variant & zero-heat local DSP actions', async () => {
+  it('loads real melune-karaoke v3.1.0 with cloud track variant & zero-heat local DSP actions', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.0.0');
-    expect(manifest.minAppVersion).toBe('2.7.1-beta.6');
+    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.minAppVersion).toBe('2.7.2-beta.1');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -113,7 +115,7 @@ describe('v2.7.1-beta.3+ Karaoke DSP, Loudness Boost & Apple Music Sing UI', () 
     );
 
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.6',
+      getAppVersion: () => '2.7.2-beta.1',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,

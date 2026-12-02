@@ -480,6 +480,21 @@ export type MelunePanelBlock =
       summary?: string;
       defaultOpen?: boolean;
       blocks: MelunePanelBlock[];
+    }
+  | {
+      type: 'tile-grid';
+      id: string;
+      title?: string;
+      columns?: 2 | 3;
+      items: Array<{
+        id: string;
+        label: string;
+        active?: boolean;
+        disabled?: boolean;
+        loading?: boolean;
+        action: string;
+        payload?: Record<string, unknown>;
+      }>;
     };
 
 export interface MelunePanelBadge {
@@ -564,6 +579,17 @@ export interface MeluneAudioEffectHandler {
   cycleMode: () => Promise<void> | void;
 }
 
+export type MelunePlayerFooterIcon = 'microphone' | 'sparkles' | 'wand' | 'music' | 'sliders';
+
+export interface MelunePlayerFooterAction {
+  id: string;
+  pluginId: string;
+  icon: MelunePlayerFooterIcon;
+  label: string;
+  isActive?: () => boolean;
+  onTap: () => void | Promise<void>;
+}
+
 export interface PluginResolvedDownload {
   url: string;
   quality: AudioQuality;
@@ -644,6 +670,7 @@ export interface MelunePluginContext {
     previewLandscapeStage?: (stageId: string) => void;
     openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
+    openSelfPanel?: () => void;
     getPlayerShortcutVisible?: () => boolean;
     setPlayerShortcutVisible?: (visible: boolean) => void;
   };
@@ -691,6 +718,7 @@ export interface MelunePluginContext {
   readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;
   readonly clearLandscapeStages?: () => void;
   readonly registerMediaDownloader?: (handler: MeluneMediaDownloader) => void;
+  readonly registerPlayerAction?: (action: Omit<MelunePlayerFooterAction, 'pluginId'>) => void;
   readonly registerPanel: (provider: MelunePanelProvider) => void;
   readonly onAppLaunch: (handler: () => Promise<void> | void) => void;
   readonly onAuthLogin: (handler: (userid: string) => Promise<void> | void) => void;

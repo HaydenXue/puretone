@@ -28,6 +28,7 @@ import {
   type MeluneAudioEffectState,
   type MeluneKaraokeMode,
   type MelunePanelBadge,
+  type MelunePlayerFooterIcon,
   type MelunePluginManifest,
   type MelunePluginPresentation,
   type SavedPluginRegistry,
@@ -300,6 +301,10 @@ export const usePluginsStore = defineStore('plugins', () => {
         ui.accountSheetOpen = false;
         void router.push(`/playlist/${encodeURIComponent(cleanId)}`);
       },
+      openPluginPanel: (pluginId: string) => {
+        if (!pluginId) return;
+        openPlugin(pluginId);
+      },
       getPlayerShortcutVisible: (pluginId: string) => isPlayerShortcutVisible(pluginId),
       setPlayerShortcutVisible: (pluginId: string, visible: boolean) => {
         void setPlayerShortcutVisible(pluginId, visible);
@@ -423,6 +428,55 @@ export const usePluginsStore = defineStore('plugins', () => {
     const ok = await pluginRuntime.cycleAudioEffectMode();
     runtimeTick.value += 1;
     return ok;
+  }
+
+  const MAX_FOOTER_PLUGIN_ACTIONS = 2;
+
+  interface ResolvedPlayerFooterAction {
+    id: string;
+    pluginId: string;
+    icon: MelunePlayerFooterIcon;
+    label: string;
+    active: boolean;
+    synthetic?: boolean;
+  }
+
+  const playerFooterActions = computed<ResolvedPlayerFooterAction[]>(() => {
+    void runtimeTick.value;
+    if (safeMode.value) return [];
+    const list: ResolvedPlayerFooterAction[] = [];
+    for (const item of pluginRuntime.getRegisteredPlayerActions()) {
+      if (!isPlayerShortcutVisible(item.pluginId)) continue;
+      list.push(item);
+    }
+    if (
+      hasAudioResolverPlugin.value &&
+      isPlayerShortcutVisible('melune-smart-unblock') &&
+      !list.some((item) => item.pluginId === 'melune-smart-unblock')
+    ) {
+      list.push({
+        id: 'unblock',
+        pluginId: 'melune-smart-unblock',
+        icon: 'sparkles',
+        label: '音源匹配',
+        active: false,
+        synthetic: true,
+      });
+    }
+    return list.slice(0, MAX_FOOTER_PLUGIN_ACTIONS);
+  });
+
+  async function triggerPlayerFooterAction(act: ResolvedPlayerFooterAction): Promise<void> {
+    if (!act) return;
+    if (act.synthetic && act.pluginId === 'melune-smart-unblock') {
+      const song = usePlayerStore().currentSong;
+      if (song) {
+        useUiStore().unblockModalSong = song;
+      }
+      return;
+    }
+    await pluginRuntime.invokePlayerAction(act.pluginId, act.id);
+    runtimeTick.value += 1;
   }
 
   const registeredLyricStyles = computed(() => {
@@ -1206,6 +1260,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     setKaraokeEffect,
     setKaraokeStrength,
     cycleKaraokeMode,
+    playerFooterActions,
+    triggerPlayerFooterAction,
     registeredLyricStyles,
     hasLandscapeStagePreset,
     hasLyricStylePreset,

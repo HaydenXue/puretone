@@ -140,6 +140,14 @@ export interface AudioDownloadProgressEvent {
   stage: 'downloading' | 'tagging';
 }
 
+export interface AudioMatchCaptureSnapshot {
+  bytesCount: number;
+  durationMs: number;
+  level: number;
+  pcmBase64: string;
+  active: boolean;
+}
+
 export interface LocalAudioScanResult {
   granted: boolean;
   tracks: LocalAudioTrackInfo[];
@@ -215,6 +223,14 @@ export interface EchoSystemPluginInterface {
   saveImageToGallery(options: { base64Image: string; fileName?: string }): Promise<{ saved: boolean }>;
   shareImage(options: { base64Image: string; title?: string }): Promise<{ launched: boolean; message?: string }>;
   shareQrToWeChat(options: { base64Image: string }): Promise<{ launched: boolean; message?: string }>;
+  startAudioMatchCapture(options?: { maxDurationMs?: number }): Promise<{
+    granted: boolean;
+    started?: boolean;
+    sampleRate?: number;
+    error?: string;
+  }>;
+  getAudioMatchSnapshot(): Promise<AudioMatchCaptureSnapshot>;
+  stopAudioMatchCapture(): Promise<{ stopped: boolean }>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -737,6 +753,42 @@ export const echoSystem = {
       return { launched: false, message: '仅支持在 Android 真机分享至微信' };
     }
     return EchoSystemNative.shareQrToWeChat({ base64Image });
+  },
+
+  async startAudioMatchCapture(maxDurationMs = 12000): Promise<{
+    granted: boolean;
+    started?: boolean;
+    sampleRate?: number;
+    error?: string;
+  }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { granted: false, started: false, error: '仅支持在 Android 真机进行听歌识曲录音' };
+    }
+    return EchoSystemNative.startAudioMatchCapture({ maxDurationMs }).catch((err: any) => ({
+      granted: false,
+      started: false,
+      error: err?.message || '无法启动麦克风录音',
+    }));
+  },
+
+  async getAudioMatchSnapshot(): Promise<AudioMatchCaptureSnapshot> {
+    if (!Capacitor.isNativePlatform()) {
+      return { bytesCount: 0, durationMs: 0, level: 0, pcmBase64: '', active: false };
+    }
+    return EchoSystemNative.getAudioMatchSnapshot().catch(() => ({
+      bytesCount: 0,
+      durationMs: 0,
+      level: 0,
+      pcmBase64: '',
+      active: false,
+    }));
+  },
+
+  async stopAudioMatchCapture(): Promise<{ stopped: boolean }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { stopped: true };
+    }
+    return EchoSystemNative.stopAudioMatchCapture().catch(() => ({ stopped: true }));
   },
 
   async onInsetsChange(cb: (insets: SafeAreaInsets) => void): Promise<() => void> {

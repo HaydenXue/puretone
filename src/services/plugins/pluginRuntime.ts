@@ -28,6 +28,8 @@ import type {
   MelunePanelProvider,
   MelunePanelView,
   MelunePermission,
+  MelunePlayerFooterAction,
+  MelunePlayerFooterIcon,
   MelunePluginContext,
   MelunePluginDefinition,
   MeluneVocalRemovalConfig,
@@ -95,6 +97,7 @@ export interface PluginHostBridge {
   previewLandscapeStage?: (stageId: string) => boolean | void;
   openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => boolean | void;
   openPlaylist?: (playlistId: string) => void;
+  openPluginPanel?: (pluginId: string) => void;
   getPlayerShortcutVisible?: (pluginId: string) => boolean;
   setPlayerShortcutVisible?: (pluginId: string, visible: boolean) => void;
 }
@@ -220,6 +223,7 @@ interface LoadedPluginEntry {
   panelProvider: MelunePanelProvider | null;
   mediaDownloader: MeluneMediaDownloader | null;
   audioEffectHandler: MeluneAudioEffectHandler | null;
+  playerActions: MelunePlayerFooterAction[];
   downloadProgressUnsubs: Array<() => void>;
   launchHooks: Array<() => Promise<void> | void>;
   authLoginHooks: Array<(userid: string) => Promise<void> | void>;
@@ -369,6 +373,7 @@ class MelunePluginRuntime {
       panelProvider: null,
       mediaDownloader: null,
       audioEffectHandler: null,
+      playerActions: [],
       downloadProgressUnsubs: [],
       launchHooks: [],
       authLoginHooks: [],
@@ -610,6 +615,10 @@ class MelunePluginRuntime {
             this.host.openPlaylist?.(cleanId);
           }
         },
+        openSelfPanel: () => {
+          this.assertPermission(id, granted, 'ui.panel');
+          this.host.openPluginPanel?.(id);
+        },
         getPlayerShortcutVisible: () => {
           return this.host.getPlayerShortcutVisible ? Boolean(this.host.getPlayerShortcutVisible(id)) : true;
         },
@@ -787,6 +796,26 @@ class MelunePluginRuntime {
           this.emitStatusChange();
         }
       },
+      registerPlayerAction: (action: Omit<MelunePlayerFooterAction, 'pluginId'>) => {
+        this.assertPermission(id, granted, 'ui.panel');
+        if (!action || !action.id || typeof action.onTap !== 'function') return;
+        const cleanId = String(action.id).trim();
+        const normalized: MelunePlayerFooterAction = {
+          id: cleanId,
+          pluginId: id,
+          icon: action.icon || 'sparkles',
+          label: String(action.label || '').trim() || id,
+          isActive: action.isActive,
+          onTap: action.onTap,
+        };
+        const existingIdx = entry.playerActions.findIndex((a) => a.id === cleanId);
+        if (existingIdx >= 0) {
+          entry.playerActions[existingIdx] = normalized;
+        } else {
+          entry.playerActions.push(normalized);
+        }
+        this.emitStatusChange();
+      },
       registerPanel: (provider: MelunePanelProvider) => {
         this.assertPermission(id, granted, 'ui.panel');
         entry.panelProvider = provider;
@@ -858,6 +887,7 @@ class MelunePluginRuntime {
       panelProvider: null,
       mediaDownloader: null,
       audioEffectHandler: null,
+      playerActions: [],
       downloadProgressUnsubs: [],
       launchHooks: [],
       authLoginHooks: [],
@@ -1223,6 +1253,53 @@ class MelunePluginRuntime {
       return true;
     }
     return false;
+  }
+
+  getRegisteredPlayerActions(): Array<{
+    id: string;
+    pluginId: string;
+    icon: MelunePlayerFooterIcon;
+    label: string;
+    active: boolean;
+  }> {
+    if (this.safeMode) return [];
+    const out: Array<{
+      id: string;
+      pluginId: string;
+      icon: MelunePlayerFooterIcon;
+      label: string;
+      active: boolean;
+    }> = [];
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.playerActions.length) continue;
+      for (const act of entry.playerActions) {
+        let active = false;
+        try {
+          active = Boolean(act.isActive?.());
+        } catch {
+          active = false;
+        }
+        out.push({
+          id: act.id,
+          pluginId: entry.id,
+          icon: act.icon,
+          label: act.label,
+          active,
+        });
+      }
+    }
+    return out;
+  }
+
+  async invokePlayerAction(pluginId: string, actionId: string): Promise<boolean> {
+    if (this.safeMode) return false;
+    const entry = this.loaded.get(pluginId);
+    if (!entry || entry.lastError) return false;
+    const target = entry.playerActions.find((a) => a.id === actionId);
+    if (!target) return false;
+    await target.onTap();
+    this.emitStatusChange();
+    return true;
   }
 
   // ---- Declarative UI Panel Host Hooks ----

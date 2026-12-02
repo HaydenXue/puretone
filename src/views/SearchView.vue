@@ -8,6 +8,7 @@ import iconFlame from '@iconify/icons-tabler/flame';
 import iconUser from '@iconify/icons-tabler/user';
 import iconDisc from '@iconify/icons-tabler/disc';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
+import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import type { AlbumSummary, ArtistSummary, HotSearchTab, PlaylistSummary, Song } from '@/types/music';
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
@@ -16,6 +17,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import AvatarButton from '@/components/AvatarButton.vue';
+import AudioMatchModal from '@/components/AudioMatchModal.vue';
 import SongRow from '@/components/SongRow.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 
@@ -28,6 +30,7 @@ const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = 
 
 const HISTORY_KEY = 'search.history.v1';
 
+const audioMatchOpen = ref(false);
 const query = ref('');
 const submittedQuery = ref('');
 const activeTab = ref<SearchTab>('song');
@@ -182,6 +185,15 @@ function openAlbum(al: AlbumSummary) {
             @click="clearSearch"
           >
             <Icon :icon="iconX" class="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            class="w-7 h-7 rounded-full bg-transparent text-[var(--text-secondary)] border-0 flex items-center justify-center shrink-0 am-tap"
+            :aria-label="t('audioMatch.title')"
+            data-audio-match-btn
+            @click="echoSystem.haptic('light'); audioMatchOpen = true"
+          >
+            <Icon :icon="iconWaveSine" class="w-4.5 h-4.5" />
           </button>
         </form>
       </div>
@@ -444,6 +456,8 @@ function openAlbum(al: AlbumSummary) {
         </section>
       </div>
     </div>
+
+    <AudioMatchModal :open="audioMatchOpen" @close="audioMatchOpen = false" />
   </div>
 </template>
 

@@ -30,19 +30,18 @@ function createMemoryStorage(): Storage {
 }
 
 describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-Overlap Karaoke UI', () => {
-  it('places karaoke micro-pill next to sourceTag and mounts sing bar cleanly in bottom footer slot without overlap', () => {
+  it('places non-clickable karaoke status pill next to sourceTag and mounts monochrome plugin action in bottom footer bar', () => {
     const npSrc = read('src/components/NowPlayingSheet.vue');
-    expect(npSrc).toContain('data-karaoke-meta-btn');
+    expect(npSrc).toContain('data-karaoke-status-pill');
+    expect(npSrc).toContain('pointer-events-none select-none');
+    expect(npSrc).toContain('data-plugin-footer-action');
+    expect(npSrc).not.toContain('data-karaoke-meta-btn');
+    expect(npSrc).not.toContain('data-karaoke-sing-bar');
     expect(npSrc).not.toContain('data-karaoke-footer-btn');
-    expect(npSrc).toContain('data-karaoke-toggle-btn');
-    expect(npSrc).toContain('data-karaoke-settings-btn');
-    expect(npSrc).toContain('data-karaoke-close-btn');
-    // Footer slot toggles cleanly between sing bar and footer bar
-    const singIdx = npSrc.indexOf('data-karaoke-sing-bar');
+    // Footer slot stays cleanly below transport row
     const transportIdx = npSrc.indexOf('class="np-transport"');
     const footerIdx = npSrc.indexOf('class="np-footer-bar"');
-    expect(singIdx).toBeGreaterThan(transportIdx);
-    expect(footerIdx).toBeGreaterThan(singIdx);
+    expect(footerIdx).toBeGreaterThan(transportIdx);
 
     // Chromium 80+ CSS safety & template syntax verification
     expect(npSrc).not.toContain(':global(.dark)');
@@ -72,14 +71,14 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
     expect(dspKt).toContain('TimeDomainVocalRemover');
   });
 
-  it('validates melune-karaoke@3.0.0 cloud/local switching & collapsible fine-tune controls', async () => {
+  it('validates melune-karaoke@3.1.0 cloud/local switching & 3-column tile-grid panel', async () => {
     const pluginDir = path.resolve(process.cwd(), '../melune-plugins/plugins/melune-karaoke');
     if (!fs.existsSync(pluginDir)) return;
 
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.version).toBe('3.1.0');
 
     vi.stubGlobal('localStorage', createMemoryStorage());
     setActivePinia(createPinia());
@@ -93,7 +92,7 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
         : null,
     );
     pluginRuntime.setHostBridge({
-      getAppVersion: () => '2.7.1-beta.6',
+      getAppVersion: () => '2.7.2-beta.1',
       getActiveAccount: () => null,
       listAccounts: () => [],
       getAuthForUser: () => null,
@@ -124,10 +123,10 @@ describe('v2.7.1-beta.5 Hard-Null 24-bit STFT, Anti-Crash Streaming ONNX & Zero-
 
     const panel = await pluginRuntime.renderPluginPanel('melune-karaoke');
     expect(panel?.sections.length).toBe(2);
-    const chips = panel?.sections[0]?.blocks[0];
-    expect(chips?.type === 'filter-chips' ? chips.items.map((o) => o.id) : []).toContain('fx_accompany');
-    const advCollapsible = panel?.sections[1]?.blocks[0];
-    expect(advCollapsible?.type).toBe('collapsible');
+    const grid = panel?.sections[0]?.blocks[0];
+    expect(grid?.type === 'tile-grid' ? grid.items.map((o) => o.id) : []).toContain('accompany');
+    const shortcutToggle = panel?.sections[1]?.blocks[0];
+    expect(shortcutToggle?.type).toBe('toggle');
 
     await pluginRuntime.dispatchPluginAction('melune-karaoke', 'set_effect', { effectId: 'accompany' });
     expect(cloudSwapped).toBe(true);
