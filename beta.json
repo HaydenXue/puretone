@@ -1,14 +1,14 @@
 {
-  "version": "2.7.1-beta.6",
-  "tag": "v2.7.1-beta.6",
+  "version": "2.7.2-beta.1",
+  "tag": "v2.7.2-beta.1",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.1-beta.6 (Beta)",
-  "publishedAt": "2026-12-01",
-  "releaseNotes": "### 减负瘦身 · 云伴奏重构 · 设置精简\n- **移除端侧 ONNX 模型链路，安装包瘦身 & 零发热**：\n  - 彻底移除 `onnxruntime-android:1.32.0`、`OnnxVocalSeparator.kt`、`MixedRadixFft.kt`、`SpectralVocalRemover.kt`、`android:largeHeap=\"true\"` 与 `ai-training/`，杜绝后台分离耗时与手机发烫\n  - 新增零 FFT、零分配 3 频段 Linkwitz-Riley 4 阶（LR4）时域实时消音引擎 [TimeDomainVocalRemover.kt](android/app/src/main/java/com/xhd2005/puretone/player/TimeDomainVocalRemover.kt)，作为离线/无官方伴奏源曲目的轻量兜底\n- **`melune-karaoke@3.0.0` 官方云伴奏 + 魔法音色重构**：\n  - 对接酷狗官方伴奏匹配接口（`/audio/accompany/matching`）与魔法音色接口（`/song/url`，支持双轨 `acappella` 原唱/伴奏瞬切、钢琴、骨笛、尤克里里、唢呐、DJ），通过 Media3 `TrackSelectionOverride` 与无缝音轨切换实现纯正官方伴奏\n  - 更新播放页 `NowPlayingSheet` 与音效面板 `AudioEffectSheet`，直接展示云伴奏/本地 DSP 实时状态\n- **精简插件生态 & 设置页 4 分组重构**：\n  - 下线与软件本体功能重叠的 `melune-sleep-timer`（`melune-registry.json` 精简至 9 个插件），并在 `usePluginsStore().hydrate()` 中自动清理历史残留安装\n  - 拆分 `SettingsTabPanel.vue` 为「外观与体验」「播放与歌词」「存储与系统」「更新与关于」4 组，去掉重复音效设置改以单一入口直达 `AudioEffectSheet`\n  - 修复 `outputGain` 等分段按钮文本溢出与切换闪烁（`SegmentedControl` 文本截断、移除常驻 `will-change` 与跳高提示文本），同步精简 `messages.ts` 三语设置文案\n- **资料库「我喜欢的」快捷播放顺序修复**：\n  - [LibraryView.vue](src/views/LibraryView.vue) `playFavoritesQuick()` 改为校验快照新鲜度并在全量拉取后统一按 `'newest'`（最近收藏优先）排序从第 1 首起播，与歌单详情页顺序完全一致",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.1-beta.6",
-  "apkFileName": "MELUNE-v2.7.1-beta.6-release.apk",
-  "apkSizeBytes": 7453804,
-  "apkSha256": "a34bf6989a69e81a1e418634bc4368089cbd4c3c20f9a090b48cd81b1664836d",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.1-beta.6/MELUNE-v2.7.1-beta.6-release.apk"
+  "title": "弥音 · MELUNE v2.7.2-beta.1 (Beta)",
+  "publishedAt": "2026-12-02",
+  "releaseNotes": "### 云伴奏音轨修复 · 播放页重构 · 10 段均衡器与空间音效 · 听歌识曲\n- **修复酷狗伴奏/人声/魔法音轨失效与音轨映射错误**：\n  - [kugouEngine.ts](src/services/kugou/kugouEngine.ts) 新增标准 Android `/song/url/magic` 签名路由，解决伴奏、人声分离及钢琴/骨笛/尤克里里/唢呐/DJ 音色因平台签名差异被拒绝的问题；修正 `magic_acappella` 双音轨顺序（Track 0 为「伴奏」、Track 1 为「人声」），并在 [EchoPlaybackService.kt](android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt) 按音轨 `Format.label` 精确匹配选轨\n- **统一播放页插件入口与无打扰视觉呈现（`melune-karaoke@3.1.0`）**：\n  - 移除 [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 底部横条，将「无损」旁的状态微标设为仅在开启时展示的不可点击只读提示，并与底部栏对齐扩展插件单色图标注册协议（最多 2 枚图标，激活时底部呈现极简白点）\n  - 升级 `melune-karaoke@3.1.0` 为三列直达圆角方格面板并移除技术术语，保留本地消音兜底微调\n- **全新三标签声音工作台：10 段均衡器 + `.irs/.wav` 空间卷积音效**：\n  - 重构 [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 为「基础 / 均衡器 / 空间音效」三标签页，去除重复伴唱卡片\n  - 均衡器升级至 10 频段（31Hz～16kHz）独立滑块 + 8 款风格预设；新增 [ConvolverDsp.kt](android/app/src/main/java/com/xhd2005/puretone/player/ConvolverDsp.kt) 与 [SpatialEffectRepository.kt](android/app/src/main/java/com/xhd2005/puretone/player/SpatialEffectRepository.kt)，支持歌手音效、耳机专属匹配、本地 `.irs/.wav` 导入及 0%–100% 强度平滑调节\n- **搜索栏听歌识曲**：\n  - 在 [SearchView.vue](src/views/SearchView.vue) 搜索栏右侧新增听歌识曲波形入口，配合 [AudioMatchModal.vue](src/components/AudioMatchModal.vue) 与原生 8kHz 录音采集 [AudioMatchRecorder.kt](android/app/src/main/java/com/xhd2005/puretone/audio/AudioMatchRecorder.kt) 自动分档识别周边音乐并支持一键试听与收藏",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.2-beta.1",
+  "apkFileName": "MELUNE-v2.7.2-beta.1-release.apk",
+  "apkSizeBytes": 7490531,
+  "apkSha256": "90f7333d078559ed27d42b35a6cb530bf0aec6c8be68b67cf6af1b3db83a03ed",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.2-beta.1/MELUNE-v2.7.2-beta.1-release.apk"
 }
