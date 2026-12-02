@@ -2395,8 +2395,14 @@ export const kugouApi = {
     // EchoMusic strategy: avoid KTV scoring remake matching; use pure cloud magic_* stem tracks.
     // Check relate_goods for a dedicated effect hash first, then fall back to main hash on magic_*.
     const candidateHashes: string[] = [];
+    let privTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const privRes = await this.getSongPrivilegeLite(cleanHash, song.albumId);
+      const privRes = await Promise.race([
+        this.getSongPrivilegeLite(cleanHash, song.albumId),
+        new Promise<null>((resolve) => {
+          privTimer = setTimeout(() => resolve(null), 2500);
+        }),
+      ]);
       const firstData = Array.isArray(privRes?.body?.data) ? privRes.body.data[0] : privRes?.body?.data;
       const goods = Array.isArray(firstData?.relate_goods) ? firstData.relate_goods : [];
       const targetKey = `magic_${spec.apiEffect}`;
@@ -2411,6 +2417,8 @@ export const kugouApi = {
       }
     } catch {
       // privilege lookup is best-effort; still query main hash directly
+    } finally {
+      if (privTimer) clearTimeout(privTimer);
     }
     if (!candidateHashes.some((h) => h.toLowerCase() === cleanHash.toLowerCase())) {
       candidateHashes.push(cleanHash);

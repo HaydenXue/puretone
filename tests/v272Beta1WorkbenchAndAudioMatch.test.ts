@@ -47,8 +47,11 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
     expect(typeof kugouApi.matchAudioPcm).toBe('function');
     expect(typeof kugouApi.getArtistSpatialEffects).toBe('function');
 
-    // Verify Track 0 = accompany, Track 1 = vocal in resolveSongEffectUrl when official accompany match is absent
-    const matchSpy = vi.spyOn(kugouApi, 'matchAccompanyTrack').mockResolvedValue(null);
+    // Verify Track 0 = accompany, Track 1 = vocal in resolveSongEffectUrl with mocked privilege + magic URL
+    const privSpy = vi.spyOn(kugouApi, 'getSongPrivilegeLite').mockResolvedValue({
+      status: 200,
+      body: { data: [{ relate_goods: [] }] },
+    } as any);
     const magicSpy = vi.spyOn(kugouApi, 'getMagicSongUrl').mockResolvedValue({
       status: 200,
       body: {
@@ -68,7 +71,7 @@ describe('v2.7.2-beta.1 Cloud Magic Track Fix, Footer Plugin Actions, 10-Band EQ
     expect(voc?.label).toBe('人声');
 
     expect(typeof callKugouRoute).toBe('function');
-    matchSpy.mockRestore();
+    privSpy.mockRestore();
     magicSpy.mockRestore();
   });
 
