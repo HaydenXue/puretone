@@ -1,5 +1,21 @@
 # MELUNE 更新日志
 
+## v2.7.3-beta.2
+
+### 抽屉闪烁终极根治与松手防闪回 · 白色模式 5 大页面浅彩玻璃重构 · 旧手机插件图标修复 · 完整平板横竖屏适配
+- **彻底根治底部抽屉拖动闪烁 & 修复松手关闭回弹闪一帧**：
+  - [useDraggableSheet.ts](src/composables/useDraggableSheet.ts) 全面确立「固定舒适高度 + 纯下拉关闭」防闪烁铁律，废除评论（`78vh`）、个人中心（`88vh`）、插件详情（`80vh`）、加入歌单（`78vh`）、歌词海报（`88vh`）等全部抽屉的 120Hz 手拉改高度重排，彻底消灭评论页上拉闪烁
+  - 修复松手触发关闭前调用 `clearInlineDragStyles()` 导致面板先弹回原尺寸闪一帧的缺陷，关闭时锁定当前拖拽位移直接平滑滑出屏幕底部
+- **修复部分旧版 WebView 手机插件商店不显示图标**：
+  - [legacyWebViewCssPlugin.ts](scripts/legacyWebViewCssPlugin.ts) 新增 `stripGradientColorInterpolation()`，在构建期全局剥离 Tailwind CSS v4 渐变中的 `in oklab` / `in oklch` 插值空间语法（解决 Chromium < 111 丢弃渐变背景导致白色图标在白色模式下“白贴白”隐身的问题）
+  - [pluginUiMeta.ts](src/services/plugins/pluginUiMeta.ts) 与全站 6 处插件图标入口双保险绑定 Chromium 80+ 标准内联渐变与纯色底色兜底
+- **白色模式“大黑块”全面重构（5 大页面统一日/夜双态浅彩玻璃）**：
+  - [apple-music.css](src/styles/apple-music.css) 新增 `--ml-hero-*` 日/夜双态编辑头图语义令牌，白色模式采用通透浅彩渐变与深炭墨色字体，深色模式保留暗夜氛围
+  - 一次性重构 **档案统计**（[AccountVipSheet.vue](src/components/AccountVipSheet.vue)）、**最近播放**（[RecentPlaysView.vue](src/views/RecentPlaysView.vue)）、**私人 FM**（[PersonalFmView.vue](src/views/PersonalFmView.vue)）、**每日推荐**（[DailyRecommendView.vue](src/views/DailyRecommendView.vue)）与 **新歌速递**（[NewSongsView.vue](src/views/NewSongsView.vue)），并精修听歌统计 Bento 卡片层次
+- **完整 Apple Music 风格平板与折叠屏适配**：
+  - 原生层解除 [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) 竖屏锁死，新增 [TabletOrientationPolicy.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/TabletOrientationPolicy.kt)：手机（`sw < 600dp`）保持默认竖屏防误转，平板与折叠屏展开态（`sw >= 600dp`）默认自由横竖屏旋转且退出横屏舞台不强行掰回竖屏
+  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 新增平板横屏双栏播放舞台（左大封面与完整控台，右常驻 120Hz 逐字歌词 / 待播队列同屏切换）；同步升级平板左侧快速直达边栏、居中限宽底部抽屉与宽屏多列栅格
+
 ## v2.7.3-beta.1
 
 ### 抽屉上下拖动零闪烁重构 · 档案统计 Apple Music Replay 美学升级 · 本地音乐录音全链路强过滤（`melune-local-music@2.5.0`）

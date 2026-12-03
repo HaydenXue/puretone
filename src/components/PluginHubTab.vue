@@ -19,7 +19,7 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { parseMeluneExtensionDeepLink } from '@/services/plugins/deepLink';
-import { PLUGIN_CATEGORIES, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { PLUGIN_CATEGORIES, pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import {
   DEFAULT_PLUGIN_REGISTRY_REPO,
   type MelunePanelBadge,
@@ -466,10 +466,10 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             class="px-4 py-3.5 flex items-center gap-3.5 cursor-pointer active:bg-[var(--bg-subtle)]/45 transition-colors"
             @click="echoSystem.haptic('light'); plugins.openPlugin(item.manifest.id)"
           >
-            <!-- Unified Gradient Icon -->
+            <!-- Unified Gradient Icon (Chromium 80+ safe inline gradient + solid fallback) -->
             <div
-              class="w-11 h-11 rounded-[14px] bg-gradient-to-br flex items-center justify-center text-white shadow-xs shrink-0"
-              :class="resolvePluginVisual(item.manifest).gradientClass"
+              class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
+              :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
             >
               <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
             </div>
@@ -579,8 +579,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           <div
             v-for="item in featuredCatalog"
             :key="`feat-${item.manifest.id}`"
-            class="w-[244px] shrink-0 rounded-[24px] p-4 bg-gradient-to-br text-white shadow-sm flex flex-col justify-between min-h-[138px] relative overflow-hidden"
-            :class="resolvePluginVisual(item.manifest).gradientClass"
+            class="w-[244px] shrink-0 rounded-[24px] p-4 text-white shadow-sm flex flex-col justify-between min-h-[138px] relative overflow-hidden"
+            :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
           >
             <div class="flex items-start justify-between gap-2">
               <div class="w-10 h-10 rounded-[13px] bg-white/20 flex items-center justify-center shrink-0">
@@ -673,8 +673,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           class="px-4 py-3.5 flex items-center gap-3.5"
         >
           <div
-            class="w-11 h-11 rounded-[14px] bg-gradient-to-br flex items-center justify-center text-white shadow-xs shrink-0"
-            :class="resolvePluginVisual(item.manifest).gradientClass"
+            class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
+            :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
           >
             <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
           </div>

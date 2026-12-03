@@ -272,12 +272,37 @@ export function downlevelLayoutAndTransforms(css: string): string {
 }
 
 /**
+ * Strips CSS Color 4 gradient color-interpolation clauses (`in oklab`, `in oklch`, `in srgb`, etc.)
+ * emitted by Tailwind CSS v4 (`--tw-gradient-position: to bottom right in oklab;`).
+ * Android WebView < Chromium 111 treats `in oklab` inside `linear-gradient(...)` as a syntax error
+ * and drops the entire background-image (making white plugin icons invisible on light cards!).
+ */
+export function stripGradientColorInterpolation(css: string): string {
+  const colorSpacePattern =
+    /\s+in\s+(?:oklab|oklch|srgb(?:-linear)?|lab|lch|hsl|hwb|xyz(?:-d50|-d65)?)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?/gi;
+
+  // 1. Strip from `--tw-gradient-position: ...;` declarations
+  let out = css.replace(/(--tw-gradient-position\s*:\s*)([^;{}]+)(?=[;}])/gi, (_m, prefix: string, val: string) => {
+    return `${prefix}${val.replace(colorSpacePattern, '').trim()}`;
+  });
+
+  // 2. Strip directly inside `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`
+  out = out.replace(
+    /((?:repeating-)?(?:linear|radial|conic)-gradient\(\s*[^,()]+?)(\s+in\s+(?:oklab|oklch|srgb(?:-linear)?|lab|lch|hsl|hwb|xyz(?:-d50|-d65)?)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?)(?=\s*,)/gi,
+    '$1',
+  );
+
+  return out;
+}
+
+/**
  * Complete build-time CSS compatibility pipeline targeting Android 8-17 WebView (Chromium 80+).
  */
 export function transformCssForLegacyWebView(css: string): string {
   let out = unwrapCssLayers(css);
   out = unwrapWhereSelectors(out);
   out = convertOkColorsToSrgb(out);
+  out = stripGradientColorInterpolation(out);
   out = downlevelLayoutAndTransforms(out);
   return out;
 }

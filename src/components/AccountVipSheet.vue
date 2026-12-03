@@ -12,7 +12,7 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
-import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import ListeningStatsChart from './ListeningStatsChart.vue';
 import PluginHubTab from './PluginHubTab.vue';
 import SettingsTabPanel from './SettingsTabPanel.vue';
@@ -36,8 +36,6 @@ const activeScrollRef = computed(() => {
 const showAccountSwitcher = ref(false);
 
 const dragSheet = useDraggableSheet({
-  detents: [0.60, 0.92],
-  initialDetentIndex: 1,
   scrollElRef: activeScrollRef,
   onDismiss: () => {
     ui.accountSheetOpen = false;
@@ -177,7 +175,7 @@ const kugouListenDurationLabel = computed(() => {
       <div class="lg-sheet-slide" @click.stop>
         <div
           :ref="dragSheet.setSheetEl"
-          class="lg-sheet-panel rounded-t-[28px] flex flex-col overflow-hidden"
+          class="lg-sheet-panel lg-sheet-wide w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
         >
           <!-- 120fps GPU-Draggable Handle, Header & iOS 3-Segment Tabs -->
@@ -241,7 +239,7 @@ const kugouListenDurationLabel = computed(() => {
                 @touchend.passive="dragSheet.onBodyTouchEnd"
                 @touchcancel.passive="dragSheet.onBodyTouchEnd"
               >
-              <!-- Apple Music Replay Editorial Profile Hero Card -->
+              <!-- Apple Music Replay Editorial Profile Hero Card (Light/Dark Dual-Mode Airy Frosted Glass) -->
               <section class="profile-hero-card" data-profile-hero-card>
                 <img
                   v-if="accounts.isLoggedIn && activeAcc?.avatar"
@@ -253,18 +251,18 @@ const kugouListenDurationLabel = computed(() => {
                 <div class="profile-hero-scrim" aria-hidden="true" />
 
                 <div v-if="!accounts.isLoggedIn" class="relative z-[1] p-5 text-center space-y-3">
-                  <div class="w-14 h-14 rounded-2xl bg-white/14 border border-white/18 mx-auto flex items-center justify-center text-white">
+                  <div class="w-14 h-14 rounded-2xl profile-hero-pill mx-auto flex items-center justify-center">
                     <Icon :icon="iconCrown" class="w-7 h-7" />
                   </div>
                   <div>
-                    <div class="text-[18px] font-bold text-white tracking-tight">{{ t('home.loginCardTitle') }}</div>
-                    <p class="text-[12.5px] text-white/74 mt-1 m-0 leading-relaxed">
+                    <div class="text-[18px] font-bold profile-hero-title tracking-tight">{{ t('home.loginCardTitle') }}</div>
+                    <p class="text-[12.5px] profile-hero-sub mt-1 m-0 leading-relaxed">
                       {{ t('home.loginCardDesc') }}
                     </p>
                   </div>
                   <button
                     type="button"
-                    class="w-full h-11 rounded-[14px] bg-white text-[#121628] text-[14.5px] font-bold border-0 am-tap shadow-sm"
+                    class="w-full h-11 rounded-[14px] profile-hero-primary-btn text-[14.5px] font-bold border-0 am-tap shadow-sm"
                     @click="ui.loginModalOpen = true"
                   >
                     {{ t('home.loginNow') }}
@@ -274,37 +272,38 @@ const kugouListenDurationLabel = computed(() => {
                 <div v-else-if="activeAcc" class="relative z-[1] p-4 space-y-4">
                   <!-- Identity Header -->
                   <div class="flex items-center gap-3.5">
-                    <div class="w-15 h-15 rounded-full overflow-hidden bg-white/14 shrink-0 border-2 border-white/30 shadow-md">
+                    <div class="w-15 h-15 rounded-full overflow-hidden profile-hero-avatar shrink-0 shadow-md">
                       <img v-if="activeAcc.avatar" :src="activeAcc.avatar" class="w-full h-full object-cover" alt="" />
-                      <div v-else class="w-full h-full flex items-center justify-center text-[20px] font-bold text-white">
+                      <div v-else class="w-full h-full flex items-center justify-center text-[20px] font-bold profile-hero-title">
                         {{ activeAcc.nickname.slice(0, 1) }}
                       </div>
                     </div>
 
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1.5 min-w-0">
-                        <span class="text-[19px] font-extrabold text-white tracking-tight truncate">{{ activeAcc.nickname }}</span>
+                        <span class="text-[19px] font-extrabold profile-hero-title tracking-tight truncate">{{ activeAcc.nickname }}</span>
                         <span
                           v-if="activeAcc.isVip || activeAcc.tvipEndTime"
-                          class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-gradient-to-r from-[#ff453a] to-[#ff9f0a] text-white shrink-0 leading-none shadow-xs"
+                          class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold text-white shrink-0 leading-none shadow-xs"
+                          style="background: linear-gradient(90deg, #ff453a 0%, #ff9f0a 100%);"
                         >
                           VIP
                         </span>
                       </div>
 
                       <div class="mt-1 flex items-center flex-wrap gap-1.5">
-                        <span class="px-2 py-0.5 rounded-full bg-white/12 text-[10.5px] font-semibold text-white/85 tabular-nums">
+                        <span class="px-2 py-0.5 rounded-full profile-hero-pill text-[10.5px] font-semibold tabular-nums">
                           UID {{ activeAcc.userid }}
                         </span>
                         <span
                           v-if="shortRegionTag"
-                          class="px-2 py-0.5 rounded-full bg-white/12 text-[10.5px] font-medium text-white/82"
+                          class="px-2 py-0.5 rounded-full profile-hero-pill text-[10.5px] font-medium"
                         >
                           {{ genderLabel }} · {{ regionLabel }}
                         </span>
                         <span
                           v-if="activeAcc.tvipEndTime"
-                          class="text-[10.5px] text-white/62 tabular-nums"
+                          class="text-[10.5px] profile-hero-muted tabular-nums"
                         >
                           至 {{ activeAcc.tvipEndTime.slice(0, 10) }}
                         </span>
@@ -313,7 +312,7 @@ const kugouListenDurationLabel = computed(() => {
 
                     <button
                       type="button"
-                      class="px-2.5 h-8 rounded-full bg-white/14 border border-white/18 text-[12px] font-semibold text-white inline-flex items-center gap-0.5 am-tap shrink-0"
+                      class="px-2.5 h-8 rounded-full profile-hero-sec-btn text-[12px] font-semibold inline-flex items-center gap-0.5 am-tap shrink-0"
                       @click="showAccountSwitcher = !showAccountSwitcher"
                     >
                       <span>{{ t('profile.switch') }}</span>
@@ -326,26 +325,26 @@ const kugouListenDurationLabel = computed(() => {
                   </div>
 
                   <!-- Multi-Account Switcher Drawer -->
-                  <div v-if="showAccountSwitcher" class="rounded-[18px] bg-black/32 border border-white/14 divide-y divide-white/10 overflow-hidden">
+                  <div v-if="showAccountSwitcher" class="rounded-[18px] profile-hero-drawer overflow-hidden">
                     <div
                       v-for="acc in accounts.accounts"
                       :key="acc.userid"
-                      class="flex items-center gap-2.5 px-3 py-2.5 cursor-pointer"
+                      class="flex items-center gap-2.5 px-3 py-2.5 cursor-pointer profile-hero-drawer-row"
                       @click="echoSystem.haptic('selection'); accounts.switchAccount(acc.userid); showAccountSwitcher = false"
                     >
-                      <div class="w-8 h-8 rounded-full overflow-hidden bg-white/14 shrink-0">
+                      <div class="w-8 h-8 rounded-full overflow-hidden profile-hero-pill shrink-0">
                         <img v-if="acc.avatar" :src="acc.avatar" class="w-full h-full object-cover" alt="" />
                       </div>
                       <div class="min-w-0 flex-1">
-                        <div class="text-[13.5px] font-semibold text-white truncate">{{ acc.nickname }}</div>
-                        <div class="text-[11px] text-white/65 truncate">
+                        <div class="text-[13.5px] font-semibold profile-hero-title truncate">{{ acc.nickname }}</div>
+                        <div class="text-[11px] profile-hero-muted truncate">
                           {{ acc.tvipEndTime ? `VIP ${acc.tvipEndTime.slice(0, 10)}` : `UID ${acc.userid}` }}
                         </div>
                       </div>
-                      <Icon v-if="acc.userid === activeAcc.userid" :icon="iconCheck" class="w-4 h-4 text-[#7aa8ff] shrink-0" />
+                      <Icon v-if="acc.userid === activeAcc.userid" :icon="iconCheck" class="w-4 h-4 am-accent-text shrink-0" />
                       <button
                         type="button"
-                        class="w-7 h-7 rounded-full bg-transparent border-0 flex items-center justify-center text-white/55"
+                        class="w-7 h-7 rounded-full bg-transparent border-0 flex items-center justify-center profile-hero-muted"
                         @click.stop="accounts.removeAccount(acc.userid)"
                       >
                         <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
@@ -353,7 +352,7 @@ const kugouListenDurationLabel = computed(() => {
                     </div>
                     <button
                       type="button"
-                      class="w-full h-10 px-3 flex items-center justify-center gap-1.5 bg-transparent border-0 text-[13px] font-semibold text-[#8bb4ff] am-tap"
+                      class="w-full h-10 px-3 flex items-center justify-center gap-1.5 bg-transparent border-0 text-[13px] font-semibold am-accent-text am-tap"
                       @click="ui.loginModalOpen = true"
                     >
                       <Icon :icon="iconPlus" class="w-4 h-4" />
@@ -363,43 +362,43 @@ const kugouListenDurationLabel = computed(() => {
 
                   <!-- Primary 3-Column Music Highlights -->
                   <div class="grid grid-cols-3 gap-2">
-                    <div class="rounded-[16px] bg-white/10 border border-white/12 px-2.5 py-2.5 text-center min-w-0">
-                      <div class="text-[15px] font-extrabold text-white tabular-nums truncate">
+                    <div class="rounded-[16px] profile-hero-tile px-2.5 py-2.5 text-center min-w-0">
+                      <div class="text-[15px] font-extrabold profile-hero-title tabular-nums truncate">
                         {{ kugouListenDurationLabel }}
                       </div>
-                      <div class="text-[10.5px] text-white/68 mt-0.5 truncate">{{ t('profile.accountListen') }}</div>
+                      <div class="text-[10.5px] profile-hero-sub mt-0.5 truncate">{{ t('profile.accountListen') }}</div>
                     </div>
-                    <div class="rounded-[16px] bg-white/10 border border-white/12 px-2.5 py-2.5 text-center min-w-0">
-                      <div class="text-[15px] font-extrabold text-white tabular-nums truncate">
+                    <div class="rounded-[16px] profile-hero-tile px-2.5 py-2.5 text-center min-w-0">
+                      <div class="text-[15px] font-extrabold profile-hero-title tabular-nums truncate">
                         {{ musicAgeLabel }}
                       </div>
-                      <div class="text-[10.5px] text-white/68 mt-0.5 truncate">{{ t('profile.musicAge') }}</div>
+                      <div class="text-[10.5px] profile-hero-sub mt-0.5 truncate">{{ t('profile.musicAge') }}</div>
                     </div>
-                    <div class="rounded-[16px] bg-white/10 border border-white/12 px-2.5 py-2.5 text-center min-w-0">
-                      <div class="text-[15px] font-extrabold text-white tabular-nums truncate">
+                    <div class="rounded-[16px] profile-hero-tile px-2.5 py-2.5 text-center min-w-0">
+                      <div class="text-[15px] font-extrabold profile-hero-title tabular-nums truncate">
                         Lv.{{ activeAcc.pGrade ?? '--' }}
                       </div>
-                      <div class="text-[10.5px] text-white/68 mt-0.5 truncate">{{ t('profile.level') }}</div>
+                      <div class="text-[10.5px] profile-hero-sub mt-0.5 truncate">{{ t('profile.level') }}</div>
                     </div>
                   </div>
 
                   <!-- Airy 4-Column Social Footer -->
-                  <div class="grid grid-cols-4 divide-x divide-white/14 pt-1 text-center">
+                  <div class="grid grid-cols-4 profile-hero-social pt-1 text-center">
                     <div>
-                      <div class="text-[13.5px] font-bold text-white/95 tabular-nums">{{ activeAcc.friends ?? '--' }}</div>
-                      <div class="text-[10px] text-white/62 mt-0.5">{{ t('profile.friends') }}</div>
+                      <div class="text-[13.5px] font-bold profile-hero-title tabular-nums">{{ activeAcc.friends ?? '--' }}</div>
+                      <div class="text-[10px] profile-hero-muted mt-0.5">{{ t('profile.friends') }}</div>
                     </div>
                     <div>
-                      <div class="text-[13.5px] font-bold text-white/95 tabular-nums">{{ activeAcc.follows ?? '--' }}</div>
-                      <div class="text-[10px] text-white/62 mt-0.5">{{ t('profile.follows') }}</div>
+                      <div class="text-[13.5px] font-bold profile-hero-title tabular-nums">{{ activeAcc.follows ?? '--' }}</div>
+                      <div class="text-[10px] profile-hero-muted mt-0.5">{{ t('profile.follows') }}</div>
                     </div>
                     <div>
-                      <div class="text-[13.5px] font-bold text-white/95 tabular-nums">{{ activeAcc.fans ?? '--' }}</div>
-                      <div class="text-[10px] text-white/62 mt-0.5">{{ t('profile.fans') }}</div>
+                      <div class="text-[13.5px] font-bold profile-hero-title tabular-nums">{{ activeAcc.fans ?? '--' }}</div>
+                      <div class="text-[10px] profile-hero-muted mt-0.5">{{ t('profile.fans') }}</div>
                     </div>
                     <div>
-                      <div class="text-[13.5px] font-bold text-white/95 tabular-nums">{{ activeAcc.visitors ?? '--' }}</div>
-                      <div class="text-[10px] text-white/62 mt-0.5">{{ t('profile.visitors') }}</div>
+                      <div class="text-[13.5px] font-bold profile-hero-title tabular-nums">{{ activeAcc.visitors ?? '--' }}</div>
+                      <div class="text-[10px] profile-hero-muted mt-0.5">{{ t('profile.visitors') }}</div>
                     </div>
                   </div>
                 </div>
@@ -419,8 +418,8 @@ const kugouListenDurationLabel = computed(() => {
                     @click="echoSystem.haptic('light'); plugins.openPluginDetail(item.manifest.id)"
                   >
                     <span
-                      class="w-6.5 h-6.5 rounded-full bg-gradient-to-br flex items-center justify-center text-white shrink-0"
-                      :class="resolvePluginVisual(item.manifest).gradientClass"
+                      class="w-6.5 h-6.5 rounded-full flex items-center justify-center text-white shrink-0"
+                      :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
                     >
                       <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-3.5 h-3.5" />
                     </span>
@@ -490,8 +489,9 @@ const kugouListenDurationLabel = computed(() => {
   position: relative;
   overflow: hidden;
   border-radius: 24px;
-  background: linear-gradient(148deg, #1d2f6e 0%, #141a34 56%, #0e111d 100%);
-  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+  background: var(--ml-hero-blue-bg);
+  border: 1px solid var(--ml-hero-border);
+  box-shadow: var(--ml-hero-shadow);
 }
 
 .profile-hero-blur {
@@ -501,8 +501,8 @@ const kugouListenDurationLabel = computed(() => {
   width: 140%;
   height: 152%;
   object-fit: cover;
-  opacity: 0.36;
-  filter: blur(36px) saturate(1.5);
+  opacity: var(--ml-hero-blur-opacity);
+  filter: blur(36px) saturate(1.45);
   pointer-events: none;
 }
 
@@ -512,7 +512,59 @@ const kugouListenDurationLabel = computed(() => {
   right: 0;
   bottom: 0;
   left: 0;
-  background: linear-gradient(165deg, rgba(20, 29, 64, 0.38) 0%, rgba(11, 14, 24, 0.78) 100%);
+  background: var(--ml-hero-scrim);
   pointer-events: none;
+}
+
+.profile-hero-title {
+  color: var(--ml-hero-title);
+}
+
+.profile-hero-sub {
+  color: var(--ml-hero-sub);
+}
+
+.profile-hero-muted {
+  color: var(--ml-hero-muted);
+}
+
+.profile-hero-pill {
+  background: var(--ml-hero-pill-bg);
+  color: var(--ml-hero-pill-fg);
+}
+
+.profile-hero-avatar {
+  background: var(--ml-hero-pill-bg);
+  border: 2px solid var(--ml-hero-cover-border);
+}
+
+.profile-hero-primary-btn {
+  background: var(--ml-hero-btn-primary-bg);
+  color: var(--ml-hero-btn-primary-fg);
+}
+
+.profile-hero-sec-btn {
+  background: var(--ml-hero-btn-sec-bg);
+  color: var(--ml-hero-btn-sec-fg);
+  border: 1px solid var(--ml-hero-btn-sec-border);
+}
+
+.profile-hero-tile {
+  background: var(--ml-hero-tile-bg);
+  border: 1px solid var(--ml-hero-tile-border);
+}
+
+.profile-hero-drawer {
+  background: var(--ml-hero-drawer-bg);
+  border: 1px solid var(--ml-hero-border);
+}
+
+.profile-hero-drawer-row + .profile-hero-drawer-row,
+.profile-hero-drawer > button {
+  border-top: 0.5px solid var(--ml-hero-divider);
+}
+
+.profile-hero-social > div + div {
+  border-left: 0.5px solid var(--ml-hero-divider);
 }
 </style>

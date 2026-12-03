@@ -7,7 +7,7 @@ import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import { usePluginsStore } from '@/stores/plugins';
 import { useI18n } from '@/i18n';
-import { PLUGIN_PERMISSION_META, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { PLUGIN_PERMISSION_META, pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 
 const plugins = usePluginsStore();
 const { t } = useI18n();
@@ -40,8 +40,8 @@ watch(
       >
         <div class="flex items-center gap-3.5">
           <div
-            class="w-12 h-12 rounded-[16px] bg-gradient-to-br flex items-center justify-center text-white shadow-sm shrink-0"
-            :class="visual?.gradientClass || 'from-[#3456be] to-[#5d82ff]'"
+            class="w-12 h-12 rounded-[16px] flex items-center justify-center text-white shadow-sm shrink-0"
+            :style="pluginVisualSurfaceStyle(visual)"
           >
             <Icon :icon="visual?.icon || iconPuzzle" class="w-6 h-6" />
           </div>

@@ -54,6 +54,7 @@ import {
   type OrientationTransitionPhase,
 } from '@/utils/orientationTransition';
 import { useDecodedCover } from '@/composables/useDecodedCover';
+import { useResponsiveViewport } from '@/composables/useResponsiveViewport';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
@@ -92,6 +93,25 @@ const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() 
 
 // Double-buffered pre-decoded cover URL: zero empty gray flash on track switch!
 const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl || '');
+
+// Tablet & unfolded foldable horizontal dual-column NowPlaying (Apple Music iPadOS layout)
+const { isTabletLandscapeSplit } = useResponsiveViewport();
+const tabletRightTab = ref<'lyrics' | 'queue'>('lyrics');
+
+function onTabletCoverTap() {
+  const now = Date.now();
+  if (now - lastCoverTapAt < 290 && player.currentSong) {
+    lastCoverTapAt = 0;
+    void player.toggleFavorite(player.currentSong);
+    heartBurst.value = true;
+    if (heartBurstTimer) clearTimeout(heartBurstTimer);
+    heartBurstTimer = setTimeout(() => {
+      heartBurst.value = false;
+    }, 650);
+  } else {
+    lastCoverTapAt = now;
+  }
+}
 
 // Native fluid curtain + bidirectional render-ready orientation handshake:
 // Native DecorView curtain (110ms fade-in + VSync) -> OS Crossfade rotation -> viewport flip ->
@@ -302,8 +322,8 @@ function handleViewportResize() {
   }
 }
 
-watch(renderedLandscape, (next) => {
-  if (!next && ui.nowPlayingOpen) {
+watch([renderedLandscape, isTabletLandscapeSplit], ([nextLand, nextSplit]) => {
+  if (!nextLand && !nextSplit && ui.nowPlayingOpen) {
     artworkReadyForTransition.value = false;
     void nextTick(() => {
       measureArtworkSlots();
@@ -1555,7 +1575,7 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
       <FluidCoverBackground
         :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
-        :static-mode="renderedLandscape"
+        :static-mode="renderedLandscape || isTabletLandscapeSplit"
       />
 
       <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
@@ -1576,7 +1596,7 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
         />
 
         <!-- ==================== PORTRAIT STAGE (Direct-DOM 3-Slot Ring + Hero Morph) ==================== -->
-        <div v-else class="np-content">
+        <div v-else-if="!isTabletLandscapeSplit" class="np-content">
         <div
           class="np-handle-area"
           @click="ui.nowPlayingOpen = false"
@@ -2103,6 +2123,376 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
           </div>
         </div>
         </div>
+
+        <!-- ==================== TABLET LANDSCAPE APPLE MUSIC DUAL-COLUMN STAGE ==================== -->
+        <div v-else class="np-tablet-split" data-tablet-split-stage>
+          <!-- Top Dismiss Handle & Optional Folia Shortcuts -->
+          <div
+            class="np-handle-area"
+            @click="ui.nowPlayingOpen = false"
+            @touchstart.passive="onHandleTouchStart"
+            @touchmove.passive="onHandleTouchMove"
+            @touchend.passive="onHandleTouchEnd"
+          >
+            <button
+              v-if="plugins.hasPortraitCoverWall && plugins.isPlayerShortcutVisible('melune-folia')"
+              type="button"
+              class="np-portrait-wall-trigger np-glass-chip am-tap"
+              aria-label="竖版封面视界"
+              @click.stop="ui.openPortraitCoverWall('queue')"
+            >
+              <Icon :icon="iconLayoutGrid" class="w-4 h-4 text-white/92" />
+            </button>
+            <div class="np-handle" />
+            <button
+              v-if="plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
+              type="button"
+              class="np-landscape-trigger np-glass-chip am-tap"
+              :aria-label="t('np.enterLandscape')"
+              data-enter-landscape-btn
+              @click.stop="enterLandscapeMode"
+            >
+              <Icon :icon="iconDeviceMobileRotated" class="w-4 h-4 text-white/92" />
+            </button>
+          </div>
+
+          <div class="np-tablet-body">
+            <!-- LEFT COLUMN: Artwork + Track Meta + Scrubber + Transport + Actions -->
+            <div class="np-tablet-left">
+              <!-- Intrinsic 1:1 Cover Artwork (Chromium 80+ safe padding-top square, zero aspect-ratio) -->
+              <div class="np-tablet-art-shell" @click="onTabletCoverTap">
+                <div class="np-tablet-art-box">
+                  <img
+                    v-if="displayedCoverUrl"
+                    :src="displayedCoverUrl"
+                    decoding="async"
+                    :alt="player.currentSong.title"
+                    class="art-layer w-full h-full object-cover"
+                  />
+                  <div
+                    v-else
+                    class="art-layer w-full h-full flex items-center justify-center bg-white/10 text-white/40"
+                  >
+                    <Icon :icon="iconMusic" class="w-16 h-16" />
+                  </div>
+                  <Transition name="heart-pop">
+                    <div v-if="heartBurst" class="heart-burst-overlay">
+                      <Icon :icon="iconHeartFilled" class="w-16 h-16 text-[#ff375f] drop-shadow-2xl" />
+                    </div>
+                  </Transition>
+                </div>
+              </div>
+
+              <!-- Optional Weak-Network Pill -->
+              <button
+                v-if="weakNetworkPill"
+                type="button"
+                class="mx-auto px-3 h-7 rounded-full np-glass-chip text-[11.5px] font-semibold text-white/92 inline-flex items-center gap-1.5 border-0 am-tap"
+                @click.stop="weakNetworkPill.canRetry ? player.retryCurrentPlayback() : undefined"
+              >
+                <Icon
+                  :icon="iconRefresh"
+                  class="w-3.5 h-3.5 shrink-0"
+                  :class="{ 'animate-spin': !weakNetworkPill.canRetry }"
+                />
+                <span>{{ weakNetworkPill.text }}</span>
+              </button>
+
+              <!-- Title / Artist / Quick Buttons -->
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <h1 class="text-[20px] font-bold text-white truncate tracking-tight leading-snug m-0">
+                    {{ player.currentSong.title }}
+                  </h1>
+                  <button
+                    type="button"
+                    class="mt-0.5 max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[15px] text-white/70 active:text-white transition-colors text-left"
+                    @click.stop="openCurrentArtist"
+                  >
+                    <span class="truncate">{{ player.currentSong.artist }}</span>
+                    <Icon :icon="iconChevronRight" class="w-4 h-4 opacity-60 shrink-0" />
+                  </button>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    class="np-circle-btn np-glass-chip am-tap"
+                    :class="player.playMode !== 'sequence' ? 'am-accent-text' : 'text-white/90'"
+                    :aria-label="playModeLabel"
+                    @click.stop="handlePortraitCyclePlayMode"
+                  >
+                    <Icon :icon="playModeIcon" class="w-[18px] h-[18px]" />
+                  </button>
+                  <button
+                    type="button"
+                    class="np-circle-btn np-glass-chip am-tap"
+                    aria-label="收藏到我喜欢"
+                    @click="player.toggleFavorite(player.currentSong)"
+                  >
+                    <Icon
+                      :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+                      class="w-[20px] h-[20px]"
+                      :class="player.isCurrentFavorite ? 'text-[#ff375f]' : 'text-white/95'"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    class="np-circle-btn np-glass-chip am-tap"
+                    aria-label="更多选项"
+                    @click="ui.openSongActions(player.currentSong)"
+                  >
+                    <Icon :icon="iconDots" class="w-[20px] h-[20px] text-white/95" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- Scrubber -->
+              <div class="w-full">
+                <div
+                  class="scrub-hit"
+                  @pointerdown="onScrubPointerDown"
+                  @pointermove="onScrubPointerMove"
+                  @pointerup="finishScrub($event, true)"
+                  @pointercancel="finishScrub($event, false)"
+                >
+                  <div class="scrub-track" :class="{ 'is-scrubbing': scrubbing }">
+                    <div v-if="climaxBarStyle" class="scrub-climax" :style="climaxBarStyle" />
+                    <div class="scrub-fill" :style="{ width: `${progressRatio * 100}%` }" />
+                  </div>
+                </div>
+                <div
+                  class="flex items-center justify-between text-[11px] font-medium tabular-nums mt-0.5 gap-2"
+                  :class="scrubbing ? 'text-white' : 'text-white/58'"
+                >
+                  <span>{{ fmtTime(displayElapsedMs) }}</span>
+                  <div class="flex items-center justify-center gap-1.5 min-w-0">
+                    <button
+                      v-if="player.sourceTag"
+                      type="button"
+                      class="px-2 py-0.5 rounded-[6px] bg-white/14 text-white/90 text-[10px] font-semibold tracking-wide border-0 truncate am-tap"
+                      @click.stop="openAudioEffectSheet"
+                    >
+                      {{ player.sourceTag }}
+                    </button>
+                    <button
+                      v-if="showChorusJump"
+                      type="button"
+                      class="px-2 py-0.5 rounded-[6px] bg-white/18 text-white/95 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0"
+                      @click.stop="jumpToChorus"
+                    >
+                      <Icon :icon="iconSparkles" class="w-2.5 h-2.5" />
+                      <span>{{ t('np.chorusJump') }}</span>
+                    </button>
+                  </div>
+                  <span>-{{ fmtTime(displayRemainingMs) }}</span>
+                </div>
+              </div>
+
+              <!-- Transport Controls -->
+              <div class="np-transport !my-1">
+                <button type="button" class="np-skip-btn am-tap" aria-label="上一首" @click="player.previous()">
+                  <Icon :icon="iconPlayerTrackPrevFilled" class="w-8 h-8" />
+                </button>
+                <button
+                  type="button"
+                  class="np-play-btn am-tap"
+                  :aria-label="player.isPlaying ? '暂停' : '播放'"
+                  @click="player.togglePlay()"
+                >
+                  <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-11 h-11" />
+                </button>
+                <button type="button" class="np-skip-btn am-tap" aria-label="下一首" @click="player.next()">
+                  <Icon :icon="iconPlayerTrackNextFilled" class="w-8 h-8" />
+                </button>
+              </div>
+
+              <!-- Tablet Footer Tools -->
+              <div class="np-footer-bar">
+                <button
+                  type="button"
+                  class="np-tool-btn am-tap"
+                  :class="{ 'is-on': tabletRightTab === 'lyrics' }"
+                  aria-label="Lyrics"
+                  @click="echoSystem.haptic('selection'); tabletRightTab = 'lyrics'"
+                >
+                  <Icon :icon="iconMessageQuote" class="w-5.5 h-5.5" />
+                </button>
+                <button
+                  type="button"
+                  class="np-tool-btn am-tap"
+                  :aria-label="t('np.comments')"
+                  @click="ui.openSongComments(player.currentSong, 'comments')"
+                >
+                  <Icon :icon="iconMessageCircle" class="w-5.5 h-5.5" />
+                </button>
+                <button
+                  type="button"
+                  class="np-tool-btn relative am-tap"
+                  :aria-label="t('audio.sheetTitle')"
+                  @click="openAudioEffectSheet"
+                >
+                  <Icon :icon="iconAdjustments" class="w-5.5 h-5.5" />
+                </button>
+                <button
+                  v-for="act in plugins.playerFooterActions"
+                  :key="`tab-${act.pluginId}:${act.id}`"
+                  type="button"
+                  class="np-tool-btn relative am-tap"
+                  :aria-label="act.label"
+                  @click="onTapPluginFooterAction(act)"
+                >
+                  <Icon :icon="pluginFooterIconFor(act.icon)" class="w-5.5 h-5.5" />
+                  <span v-if="act.active" class="absolute bottom-0.5 w-1 h-1 rounded-full bg-white" />
+                </button>
+                <button
+                  type="button"
+                  class="np-tool-btn am-tap"
+                  :class="{ 'is-on': tabletRightTab === 'queue' }"
+                  aria-label="Up Next"
+                  @click="echoSystem.haptic('selection'); tabletRightTab = 'queue'"
+                >
+                  <Icon :icon="iconPlaylist" class="w-5.5 h-5.5" />
+                </button>
+              </div>
+            </div>
+
+            <!-- RIGHT COLUMN: Persistent Live 120Hz Lyrics / Up Next Queue Stage -->
+            <div class="np-tablet-right">
+              <div class="flex items-center justify-between gap-3 px-4 pt-3 pb-2 shrink-0">
+                <div class="inline-flex items-center gap-1 p-1 rounded-full bg-white/12 border border-white/14">
+                  <button
+                    type="button"
+                    class="h-7.5 px-3.5 rounded-full text-[12.5px] font-semibold border-0 transition-colors am-tap"
+                    :class="tabletRightTab === 'lyrics' ? 'bg-white text-[#101420] shadow-xs' : 'bg-transparent text-white/75'"
+                    @click="echoSystem.haptic('selection'); tabletRightTab = 'lyrics'"
+                  >
+                    歌词
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7.5 px-3.5 rounded-full text-[12.5px] font-semibold border-0 transition-colors am-tap"
+                    :class="tabletRightTab === 'queue' ? 'bg-white text-[#101420] shadow-xs' : 'bg-transparent text-white/75'"
+                    @click="echoSystem.haptic('selection'); tabletRightTab = 'queue'"
+                  >
+                    {{ t('np.upNext') }} ({{ player.queue.length }})
+                  </button>
+                </div>
+
+                <div v-if="tabletRightTab === 'lyrics'" class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    class="np-circle-btn np-glass-chip am-tap"
+                    :aria-label="t('song.poster')"
+                    @click="ui.lyricPosterSong = player.currentSong"
+                  >
+                    <Icon :icon="iconPhoto" class="w-4.5 h-4.5" />
+                  </button>
+                  <button
+                    v-if="player.lyrics.hasTranslation"
+                    type="button"
+                    class="np-circle-btn np-glass-chip am-tap"
+                    :class="{ '!bg-white/30 !text-white': settings.showTranslation }"
+                    aria-label="Toggle translation"
+                    @click="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
+                  >
+                    <Icon :icon="iconLanguage" class="w-4.5 h-4.5" />
+                  </button>
+                </div>
+
+                <div v-else class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    class="np-glass-chip px-3 py-1.5 rounded-full text-white text-[12px] font-medium flex items-center gap-1.5 am-tap"
+                    @click="player.cyclePlayMode()"
+                  >
+                    <Icon :icon="playModeIcon" class="w-4 h-4" />
+                    <span>{{ playModeLabel }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="np-glass-chip w-8 h-8 rounded-full text-white/80 flex items-center justify-center am-tap"
+                    :aria-label="t('np.clearQueue')"
+                    @click="handleClearQueue"
+                  >
+                    <Icon :icon="iconTrash" class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex-1 min-h-0 relative overflow-hidden">
+                <KrcLyricsView
+                  v-if="tabletRightTab === 'lyrics'"
+                  :active="ui.nowPlayingOpen && !isLandscape && isTabletLandscapeSplit && tabletRightTab === 'lyrics'"
+                />
+
+                <div v-else class="h-full am-scroll px-4 pb-4 space-y-1">
+                  <button
+                    v-if="queueWindow.hasPrev"
+                    type="button"
+                    class="w-full py-2 mb-1 rounded-xl bg-white/10 text-white/80 text-[12px] font-semibold border-0 am-tap"
+                    @click="expandQueuePrev"
+                  >
+                    ↑ {{ t('common.loadMore') }} ({{ queueWindow.prevCount }})
+                  </button>
+
+                  <div
+                    v-for="row in visibleQueueItems"
+                    :key="`tab-q-${row.item.id || row.item.hash}-${row.index}`"
+                    class="np-queue-row flex items-center p-2 rounded-xl select-none cursor-pointer"
+                    :class="row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10'"
+                    @click="handleQueueRowClick(row.index)"
+                  >
+                    <div class="w-11 h-11 rounded-[9px] overflow-hidden shrink-0 bg-white/10">
+                      <img
+                        v-if="row.item.coverUrl"
+                        :src="row.item.coverUrl"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover pointer-events-none"
+                        alt=""
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1 ml-2.5 mr-1">
+                      <div
+                        class="text-[15px] font-medium truncate"
+                        :class="row.index === player.currentIndex ? 'text-white' : 'text-white/90'"
+                      >
+                        {{ row.item.title }}
+                      </div>
+                      <div class="text-[13px] text-white/55 truncate">{{ row.item.artist }}</div>
+                    </div>
+                    <button
+                      v-if="row.index !== player.currentIndex && row.index !== player.currentIndex + 1"
+                      type="button"
+                      class="w-8 h-8 rounded-full flex items-center justify-center text-white/65 bg-transparent border-0 am-tap shrink-0"
+                      :aria-label="t('np.pinNext')"
+                      @click.stop="player.moveQueueItemNext(row.index)"
+                    >
+                      <Icon :icon="iconPlayerTrackNext" class="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      class="w-8 h-8 rounded-full flex items-center justify-center text-white/50 bg-transparent border-0 am-tap shrink-0"
+                      aria-label="Remove"
+                      @click.stop="player.removeFromQueue(row.index)"
+                    >
+                      <Icon :icon="iconX" class="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    v-if="queueWindow.hasNext"
+                    type="button"
+                    class="w-full py-2 mt-1 rounded-xl bg-white/10 text-white/80 text-[12px] font-semibold border-0 am-tap"
+                    @click="expandQueueNext"
+                  >
+                    ↓ {{ t('common.loadMore') }} ({{ queueWindow.nextCount }})
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </Transition>
@@ -2607,5 +2997,68 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
 
 .is-queue-committing .np-queue-row {
   transition: none !important;
+}
+
+/* ==================== TABLET LANDSCAPE APPLE MUSIC DUAL-COLUMN STAGE ==================== */
+.np-tablet-split {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: calc(var(--safe-top) + 6px);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+.np-tablet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 32px;
+  padding: 8px 36px calc(var(--safe-bottom) + 22px);
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.np-tablet-left {
+  width: 42%;
+  max-width: 410px;
+  min-width: 290px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.np-tablet-art-shell {
+  width: min(100%, 40vh);
+  margin: 0 auto;
+  cursor: pointer;
+}
+
+.np-tablet-art-box {
+  position: relative;
+  width: 100%;
+  padding-top: 100%;
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.44), 0 6px 16px rgba(0, 0, 0, 0.26);
+}
+
+.np-tablet-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
 }
 </style>

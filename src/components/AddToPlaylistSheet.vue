@@ -34,8 +34,6 @@ const isOpen = computed(() => songs.value.length > 0);
 const primarySong = computed(() => songs.value[0] || null);
 
 const dragSheet = useDraggableSheet({
-  detents: [0.78, 0.90],
-  initialDetentIndex: 0,
   scrollElRef: scrollRef,
   onDismiss: close,
 });
@@ -120,7 +118,7 @@ async function handleCreateAndAdd() {
       <div class="lg-sheet-slide" @click.stop>
         <div
           :ref="dragSheet.setSheetEl"
-          class="lg-sheet-panel rounded-t-[28px] flex flex-col overflow-hidden"
+          class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] rounded-t-[28px] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
         >
           <!-- Draggable Header -->

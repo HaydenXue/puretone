@@ -1,6 +1,7 @@
 package com.xhd2005.puretone
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -15,6 +16,7 @@ import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoPlayerPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
+import com.xhd2005.puretone.plugins.TabletOrientationPolicy
 
 class MainActivity : BridgeActivity() {
 
@@ -38,6 +40,7 @@ class MainActivity : BridgeActivity() {
             window.attributes = lp
         }
         requestHighRefreshRate()
+        applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
 
         handleLaunchIntent(intent, isColdStart = true)
 
@@ -53,7 +56,21 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         requestHighRefreshRate()
+        applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
         DesktopLyricsOverlayManager.onAppResume(applicationContext)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyAdaptiveOrientationPolicy(newConfig.smallestScreenWidthDp)
+    }
+
+    private fun applyAdaptiveOrientationPolicy(smallestScreenWidthDp: Int) {
+        if (EchoSystemPlugin.isLandscapeStageActive) return
+        val desired = TabletOrientationPolicy.defaultOrientationFor(smallestScreenWidthDp)
+        if (requestedOrientation != desired) {
+            requestedOrientation = desired
+        }
     }
 
     /**

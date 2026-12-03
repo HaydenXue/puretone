@@ -17,7 +17,35 @@ import type { MelunePermission, MelunePluginManifest } from './types';
 export interface PluginVisualIdentity {
   icon: IconifyIcon;
   gradientClass: string;
+  /** Chromium 80+ rock-solid inline linear-gradient (never depends on Tailwind v4 `in oklab`) */
+  gradientStyle: string;
+  /** Solid hex fallback guaranteeing white foreground icon contrast on any Android WebView */
+  fallbackBg: string;
   categoryLabel: string;
+}
+
+export function pluginVisualSurfaceStyle(visual?: Pick<PluginVisualIdentity, 'gradientStyle' | 'fallbackBg'> | null): Record<string, string> {
+  const bg = visual?.fallbackBg || '#3456be';
+  const grad = visual?.gradientStyle || 'linear-gradient(135deg, #3456be 0%, #5d82ff 100%)';
+  return {
+    backgroundColor: bg,
+    backgroundImage: grad,
+  };
+}
+
+function makeVisual(
+  icon: IconifyIcon,
+  fromHex: string,
+  toHex: string,
+  categoryLabel: string,
+): PluginVisualIdentity {
+  return {
+    icon,
+    gradientClass: `from-[${fromHex}] to-[${toHex}]`,
+    gradientStyle: `linear-gradient(135deg, ${fromHex} 0%, ${toHex} 100%)`,
+    fallbackBg: fromHex,
+    categoryLabel,
+  };
 }
 
 export function resolvePluginVisual(manifest: Pick<MelunePluginManifest, 'icon' | 'category'>): PluginVisualIdentity {
@@ -25,80 +53,41 @@ export function resolvePluginVisual(manifest: Pick<MelunePluginManifest, 'icon' 
   const cat = manifest.category || 'utility';
 
   if (iconKey === 'layout-grid' || iconKey === 'mosaic') {
-    return {
-      icon: iconLayoutGrid,
-      gradientClass: 'from-[#6366f1] to-[#ec4899]',
-      categoryLabel: '视觉舞台',
-    };
+    return makeVisual(iconLayoutGrid, '#6366f1', '#ec4899', '视觉舞台');
   }
   if (iconKey === 'calendar-check') {
-    return {
-      icon: iconCalendarCheck,
-      gradientClass: 'from-[#3456be] to-[#5d82ff]',
-      categoryLabel: '账号工具',
-    };
+    return makeVisual(iconCalendarCheck, '#3456be', '#5d82ff', '账号工具');
   }
   if (iconKey === 'users-group') {
-    return {
-      icon: iconUsersGroup,
-      gradientClass: 'from-[#ff6b4a] to-[#ff375f]',
-      categoryLabel: '账号工具',
-    };
+    return makeVisual(iconUsersGroup, '#ff6b4a', '#ff375f', '账号工具');
   }
   if (iconKey === 'microphone' || iconKey === 'karaoke') {
-    return {
-      icon: iconMicrophone2,
-      gradientClass: 'from-[#f43f5e] to-[#fb7185]',
-      categoryLabel: '音频伴唱',
-    };
+    return makeVisual(iconMicrophone2, '#f43f5e', '#fb7185', '音频伴唱');
   }
   if (iconKey === 'download') {
-    return {
-      icon: iconDownload,
-      gradientClass: 'from-[#0ea5e9] to-[#6366f1]',
-      categoryLabel: '实用工具',
-    };
+    return makeVisual(iconDownload, '#0ea5e9', '#6366f1', '实用工具');
   }
   if (iconKey === 'playlist-add') {
-    return {
-      icon: iconPlaylistAdd,
-      gradientClass: 'from-[#fa243c] to-[#ff6b4a]',
-      categoryLabel: '实用工具',
-    };
+    return makeVisual(iconPlaylistAdd, '#fa243c', '#ff6b4a', '实用工具');
   }
   if (iconKey === 'moon') {
-    return {
-      icon: iconMoon,
-      gradientClass: 'from-[#312e81] to-[#6366f1]',
-      categoryLabel: '实用工具',
-    };
+    return makeVisual(iconMoon, '#312e81', '#6366f1', '实用工具');
   }
   if (iconKey === 'wand' || cat === 'lyrics') {
-    return {
-      icon: iconKey === 'wand' ? iconWand : iconSparkles,
-      gradientClass: 'from-[#8b5cf6] to-[#ec4899]',
-      categoryLabel: '歌词增强',
-    };
+    return makeVisual(iconKey === 'wand' ? iconWand : iconSparkles, '#8b5cf6', '#ec4899', '歌词增强');
   }
   if (iconKey === 'sparkles' || iconKey === 'wave-sine' || iconKey === 'music' || cat === 'audio') {
-    return {
-      icon: iconKey === 'wave-sine' ? iconWaveSine : iconKey === 'music' ? iconMusic : iconSparkles,
-      gradientClass: 'from-[#0ea5e9] to-[#3456be]',
-      categoryLabel: '音频扩展',
-    };
+    return makeVisual(
+      iconKey === 'wave-sine' ? iconWaveSine : iconKey === 'music' ? iconMusic : iconSparkles,
+      '#0ea5e9',
+      '#3456be',
+      '音频扩展',
+    );
   }
   if (cat === 'account') {
-    return {
-      icon: iconUsersGroup,
-      gradientClass: 'from-[#3456be] to-[#6366f1]',
-      categoryLabel: '账号工具',
-    };
+    return makeVisual(iconUsersGroup, '#3456be', '#6366f1', '账号工具');
   }
-  return {
-    icon: iconKey === 'tool' ? iconTool : iconPuzzle,
-    gradientClass: 'from-[#10b981] to-[#0d9488]',
-    categoryLabel: '实用工具',
-  };
+  return makeVisual(iconKey === 'tool' ? iconTool : iconPuzzle, '#10b981', '#0d9488', '实用工具');
 }
 
 export const PLUGIN_CATEGORIES = [

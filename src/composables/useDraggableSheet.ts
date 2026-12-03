@@ -92,18 +92,15 @@ export function computeZeroFlickerSheetFrame(
 
 /**
  * Direct-DOM rAF zero-flicker bottom sheet drag controller.
- * - ZERO reactive Vue re-renders during 120Hz touchmove dragging
- * - ZERO `transform: none <-> translate3d(...)` GPU RenderSurface promotion/demotion flashes
- * - Always wraps the panel inside `.lg-sheet-slide` handled by Vue `<Transition name="lg-modal" appear>`.
+ * - Permanent Android WebView anti-flicker architecture:
+ *   1. ZERO reactive Vue re-renders during 120Hz touchmove dragging
+ *   2. ZERO `transform: none <-> translate3d(...)` GPU RenderSurface promotion/demotion flashes
+ *   3. ZERO 120Hz live `height` reflow (fixed-height sheets ONLY, upward pull strictly clamped to 0)
+ *   4. ZERO dismiss snap-back flash (keeps dragged `marginBottom` frozen while `<Transition name="lg-modal">`
+ *      slides `.lg-sheet-slide` smoothly off-screen, never resetting inline styles before `onDismiss()`)
  */
 export function useDraggableSheet(options: DraggableSheetOptions) {
-  const detents = options.detents && options.detents.length ? [...options.detents].sort((a, b) => a - b) : [];
-  const defaultIdx = Math.min(
-    Math.max(0, options.initialDetentIndex ?? Math.max(0, detents.length - 1)),
-    Math.max(0, detents.length - 1),
-  );
-
-  const detentIndex = ref(defaultIdx);
+  const detentIndex = ref(0);
   const isDragging = ref(false);
 
   let sheetEl: HTMLElement | null = null;
@@ -115,10 +112,6 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
   let active = false;
   let paintRaf = 0;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function getViewportH(): number {
-    return typeof window !== 'undefined' ? Math.max(480, window.innerHeight) : 840;
-  }
 
   function cancelPendingPaint() {
     if (paintRaf && typeof cancelAnimationFrame === 'function') {
@@ -150,12 +143,10 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     paintRaf = 0;
     const el = sheetEl;
     if (!el || !active) return;
-    const frame = computeZeroFlickerSheetFrame(detents, detentIndex.value, getViewportH(), dragDeltaY);
+    // Fixed-height zero-flicker downward dismiss ONLY: never mutate `height` or `transform` during drag!
+    const offsetDown = dragDeltaY > 0 ? Math.round(dragDeltaY) : 0;
     el.style.transition = 'none';
-    if (frame.heightPx !== null) {
-      el.style.height = `${frame.heightPx}px`;
-    }
-    el.style.marginBottom = frame.marginBottomPx !== 0 ? `${frame.marginBottomPx}px` : '';
+    el.style.marginBottom = offsetDown > 0 ? `${-offsetDown}px` : '';
   }
 
   function scheduleDirectDragFrame() {
@@ -172,21 +163,12 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     if (!el) return;
     el.style.transition = '';
     el.style.marginBottom = '';
-    if (detents.length > 0) {
-      el.style.height = `${Math.round(detents[detentIndex.value] * getViewportH())}px`;
-    } else {
-      el.style.height = '';
-    }
   }
 
   function animateBackToRest() {
     const el = sheetEl;
     if (!el) return;
-    const targetH = detents.length > 0 ? Math.round(detents[detentIndex.value] * getViewportH()) : null;
-    el.style.transition = 'height 260ms var(--spring-ease), margin-bottom 260ms var(--spring-ease)';
-    if (targetH !== null) {
-      el.style.height = `${targetH}px`;
-    }
+    el.style.transition = 'margin-bottom 260ms var(--spring-ease)';
     el.style.marginBottom = '0px';
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = setTimeout(() => {
@@ -200,21 +182,15 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
 
   function reset() {
     cancelPendingPaint();
-    detentIndex.value = defaultIdx;
+    detentIndex.value = 0;
     isDragging.value = false;
     dragDeltaY = 0;
     active = false;
     clearInlineDragStyles();
   }
 
-  // Resting sheet style ONLY emits static detent height — ZERO transform / ZERO transition / ZERO dragDeltaY dependency!
-  const sheetStyle = computed((): Record<string, string> => {
-    if (!detents.length) return {};
-    const vh = getViewportH();
-    return {
-      height: `${Math.round(detents[detentIndex.value] * vh)}px`,
-    };
-  });
+  // Resting sheet style stays completely static — ZERO transform / ZERO dynamic height / ZERO dragDeltaY dependency!
+  const sheetStyle = computed((): Record<string, string> => ({}));
 
   function beginDrag(clientY: number) {
     cancelPendingPaint();
@@ -248,40 +224,16 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     const vy = velocityY;
     dragDeltaY = 0;
 
-    if (detents.length > 0) {
-      const vh = getViewportH();
-      const basePx = detents[detentIndex.value] * vh;
-      const projectedH = basePx - dy - vy * 140;
-      const minPx = detents[0] * vh;
-
-      if ((vy > 0.72 && detentIndex.value === 0) || projectedH < minPx - 115 || (vy > 1.2 && dy > 85)) {
-        echoSystem.haptic('light');
-        clearInlineDragStyles();
-        options.onDismiss();
-        return;
-      }
-
-      let bestIdx = 0;
-      let bestDist = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < detents.length; i += 1) {
-        const dist = Math.abs(projectedH - detents[i] * vh);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = i;
-        }
-      }
-      if (bestIdx !== detentIndex.value) {
-        detentIndex.value = bestIdx;
-        echoSystem.haptic('selection');
-      }
-      animateBackToRest();
-      return;
-    }
-
-    // Fixed-height sheet dismiss check (only downward drags)
+    // Fixed-height downward dismiss: NEVER reset inline drag styles before onDismiss()!
+    // Freezing marginBottom at the exact released offset prevents the 1-frame snap-back flash
+    // while Vue's <Transition name="lg-modal"> smoothly glides .lg-sheet-slide out the bottom.
     if (dy > 96 || (vy > 0.62 && dy > 38)) {
+      const el = sheetEl;
+      if (el) {
+        el.style.transition = 'none';
+        el.style.marginBottom = `${-Math.round(Math.max(0, dy))}px`;
+      }
       echoSystem.haptic('light');
-      clearInlineDragStyles();
       options.onDismiss();
       return;
     }

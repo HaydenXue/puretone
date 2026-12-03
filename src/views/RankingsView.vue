@@ -167,7 +167,7 @@ watch(
             <h2 class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] m-0">官方精选榜</h2>
             <span class="text-[11.5px] font-semibold text-[var(--text-tertiary)]">实时热度</span>
           </div>
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
             <button
               v-for="chart in featuredCharts"
               :key="`feat-${chart.rankId}`"
@@ -183,7 +183,11 @@ watch(
                   loading="lazy"
                   class="rk-poster-img"
                 />
-                <div v-else class="rk-poster-img flex items-center justify-center bg-gradient-to-br from-[#27408b] to-[#111526] text-white/90">
+                <div
+                  v-else
+                  class="rk-poster-img flex items-center justify-center text-white/90"
+                  style="background: linear-gradient(135deg, #27408b 0%, #111526 100%);"
+                >
                   <Icon :icon="iconTrophy" class="w-10 h-10" />
                 </div>
                 <div class="rk-poster-scrim" />
@@ -212,7 +216,7 @@ watch(
               {{ listCharts.length }} 个榜单
             </span>
           </div>
-          <div class="space-y-2.5">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
             <button
               v-for="chart in listCharts"
               :key="chart.rankId"

@@ -59,6 +59,44 @@
   --ml-about-copy: #36415c;
   --ml-about-vision: #57637f;
 
+  /* Unified Editorial Hero Surfaces — Light Mode (Airy Frosted Pastel Glass, ZERO dark slabs!) */
+  --ml-hero-blue-bg: linear-gradient(156deg, #e9efff 0%, #f4f7ff 52%, #ffffff 100%);
+  --ml-hero-slate-bg: linear-gradient(156deg, #edf2fa 0%, #f6f8fc 54%, #ffffff 100%);
+  --ml-hero-rose-bg: linear-gradient(156deg, #ffeff4 0%, #fff7f9 54%, #ffffff 100%);
+  --ml-hero-indigo-bg: linear-gradient(156deg, #eef0ff 0%, #f6f7ff 54%, #ffffff 100%);
+  --ml-hero-emerald-bg: linear-gradient(156deg, #eafaf4 0%, #f4fdf9 54%, #ffffff 100%);
+  --ml-hero-border: rgba(52, 86, 190, 0.13);
+  --ml-hero-shadow: 0 10px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  --ml-hero-blur-opacity: 0.16;
+  --ml-hero-scrim: linear-gradient(160deg, rgba(255, 255, 255, 0.54) 0%, rgba(248, 250, 255, 0.84) 100%);
+  --ml-hero-title: #141b30;
+  --ml-hero-sub: #47536e;
+  --ml-hero-muted: #6c7792;
+  --ml-hero-pill-bg: rgba(52, 86, 190, 0.09);
+  --ml-hero-pill-fg: #2b4cb2;
+  --ml-hero-pill-border: rgba(52, 86, 190, 0.15);
+  --ml-hero-rose-pill-bg: rgba(225, 29, 72, 0.10);
+  --ml-hero-rose-pill-fg: #be123c;
+  --ml-hero-mode-bar-bg: rgba(15, 23, 42, 0.06);
+  --ml-hero-mode-bar-border: rgba(15, 23, 42, 0.07);
+  --ml-hero-mode-active-bg: #ffffff;
+  --ml-hero-mode-active-fg: #141b30;
+  --ml-hero-mode-idle-fg: #53607c;
+  --ml-hero-tile-bg: rgba(255, 255, 255, 0.78);
+  --ml-hero-tile-border: rgba(52, 86, 190, 0.11);
+  --ml-hero-drawer-bg: rgba(255, 255, 255, 0.86);
+  --ml-hero-btn-primary-bg: var(--accent);
+  --ml-hero-btn-primary-fg: #ffffff;
+  --ml-hero-btn-sec-bg: rgba(52, 86, 190, 0.09);
+  --ml-hero-btn-sec-fg: #2744a2;
+  --ml-hero-btn-sec-border: rgba(52, 86, 190, 0.14);
+  --ml-hero-divider: rgba(52, 86, 190, 0.12);
+  --ml-hero-cover-border: rgba(255, 255, 255, 0.92);
+  --ml-hero-cover-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  --ml-hero-vinyl-rim: rgba(255, 255, 255, 0.92);
+  --ml-hero-vinyl-hole-bg: #eef2fa;
+  --ml-hero-vinyl-hole-border: rgba(52, 86, 190, 0.28);
+
   --spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --spring-bounce: cubic-bezier(0.32, 1.22, 0.42, 1);
   --ios-curve: cubic-bezier(0.28, 0.84, 0.42, 1);
@@ -110,6 +148,44 @@
   --ml-about-char-fg: #ffffff;
   --ml-about-copy: rgba(226, 238, 255, 0.88);
   --ml-about-vision: rgba(207, 224, 255, 0.80);
+
+  /* Unified Editorial Hero Surfaces — Dark Mode (Atmospheric Obsidian Glow) */
+  --ml-hero-blue-bg: linear-gradient(150deg, #1d2f6e 0%, #141b38 56%, #0e111d 100%);
+  --ml-hero-slate-bg: linear-gradient(150deg, #202c54 0%, #151a30 58%, #10131e 100%);
+  --ml-hero-rose-bg: linear-gradient(145deg, #6e1634 0%, #3a1632 54%, #151324 100%);
+  --ml-hero-indigo-bg: linear-gradient(145deg, #2d2b78 0%, #1a2d54 54%, #0f1628 100%);
+  --ml-hero-emerald-bg: linear-gradient(145deg, #0b634b 0%, #0f3f4e 54%, #0e1928 100%);
+  --ml-hero-border: rgba(255, 255, 255, 0.11);
+  --ml-hero-shadow: 0 16px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --ml-hero-blur-opacity: 0.38;
+  --ml-hero-scrim: linear-gradient(165deg, rgba(14, 18, 34, 0.34) 0%, rgba(10, 12, 22, 0.76) 100%);
+  --ml-hero-title: #ffffff;
+  --ml-hero-sub: rgba(255, 255, 255, 0.78);
+  --ml-hero-muted: rgba(255, 255, 255, 0.60);
+  --ml-hero-pill-bg: rgba(255, 255, 255, 0.13);
+  --ml-hero-pill-fg: rgba(255, 255, 255, 0.90);
+  --ml-hero-pill-border: rgba(255, 255, 255, 0.16);
+  --ml-hero-rose-pill-bg: rgba(255, 94, 98, 0.26);
+  --ml-hero-rose-pill-fg: #ffd5d0;
+  --ml-hero-mode-bar-bg: rgba(255, 255, 255, 0.14);
+  --ml-hero-mode-bar-border: rgba(255, 255, 255, 0.18);
+  --ml-hero-mode-active-bg: #ffffff;
+  --ml-hero-mode-active-fg: #101828;
+  --ml-hero-mode-idle-fg: rgba(255, 255, 255, 0.80);
+  --ml-hero-tile-bg: rgba(255, 255, 255, 0.10);
+  --ml-hero-tile-border: rgba(255, 255, 255, 0.12);
+  --ml-hero-drawer-bg: rgba(0, 0, 0, 0.32);
+  --ml-hero-btn-primary-bg: #ffffff;
+  --ml-hero-btn-primary-fg: #111524;
+  --ml-hero-btn-sec-bg: rgba(255, 255, 255, 0.15);
+  --ml-hero-btn-sec-fg: #ffffff;
+  --ml-hero-btn-sec-border: rgba(255, 255, 255, 0.18);
+  --ml-hero-divider: rgba(255, 255, 255, 0.14);
+  --ml-hero-cover-border: rgba(255, 255, 255, 0.24);
+  --ml-hero-cover-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+  --ml-hero-vinyl-rim: rgba(12, 15, 24, 0.88);
+  --ml-hero-vinyl-hole-bg: rgba(15, 20, 34, 0.88);
+  --ml-hero-vinyl-hole-border: rgba(255, 255, 255, 0.45);
 }
 
 * {
@@ -258,6 +334,24 @@ html.np-dark-backdrop body {
   justify-content: flex-end;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+}
+
+/* Tablet / Large Foldable Adaptation: center floating bottom sheets instead of stretching 1200px full width */
+@media (min-width: 768px) {
+  .lg-sheet-slide {
+    align-items: center;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .lg-sheet-slide > .lg-sheet-panel {
+    width: 100%;
+    max-width: 560px;
+  }
+
+  .lg-sheet-slide > .lg-sheet-panel.lg-sheet-wide {
+    max-width: 640px;
+  }
 }
 
 /* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker; clips negative-margin dismiss slide) */

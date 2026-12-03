@@ -142,22 +142,22 @@ function playTopStatSong(key: string) {
     </div>
 
     <!-- iOS Bento 3-KPI Highlight Cards -->
-    <div class="grid grid-cols-3 gap-2" data-stats-bento-kpis>
-      <div class="rounded-[16px] bg-[var(--bg-subtle)]/60 border border-[var(--hairline)] p-2.5 min-w-0 space-y-1">
-        <span class="w-6 h-6 rounded-[7px] bg-[#ff375f]/14 text-[#ff375f] inline-flex items-center justify-center">
+    <div class="grid grid-cols-3 gap-2.5" data-stats-bento-kpis>
+      <div class="rounded-[18px] bg-[var(--bg-subtle)]/55 p-3 min-w-0 space-y-1.5">
+        <span class="w-6.5 h-6.5 rounded-[8px] bg-[#ff375f]/12 text-[#ff375f] inline-flex items-center justify-center">
           <Icon :icon="iconFlame" class="w-3.5 h-3.5" />
         </span>
-        <div class="text-[14.5px] font-extrabold text-[var(--text-primary)] tabular-nums truncate leading-tight">
+        <div class="text-[15px] font-extrabold text-[var(--text-primary)] tabular-nums truncate leading-tight">
           {{ stats.todayPlays }} {{ t('stats.songUnit') }}
         </div>
         <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ t('stats.todayPlays') }}</div>
       </div>
 
-      <div class="rounded-[16px] bg-[var(--bg-subtle)]/60 border border-[var(--hairline)] p-2.5 min-w-0 space-y-1">
-        <span class="w-6 h-6 rounded-[7px] bg-[#0ea5e9]/14 text-[#0284c7] inline-flex items-center justify-center">
+      <div class="rounded-[18px] bg-[var(--bg-subtle)]/55 p-3 min-w-0 space-y-1.5">
+        <span class="w-6.5 h-6.5 rounded-[8px] bg-[#0ea5e9]/12 text-[#0284c7] inline-flex items-center justify-center">
           <Icon :icon="iconClock" class="w-3.5 h-3.5" />
         </span>
-        <div class="text-[14.5px] font-extrabold text-[var(--text-primary)] tabular-nums truncate leading-tight">
+        <div class="text-[15px] font-extrabold text-[var(--text-primary)] tabular-nums truncate leading-tight">
           {{ totalDurationLocalized }}
         </div>
         <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
@@ -165,11 +165,11 @@ function playTopStatSong(key: string) {
         </div>
       </div>
 
-      <div class="rounded-[16px] bg-[var(--bg-subtle)]/60 border border-[var(--hairline)] p-2.5 min-w-0 space-y-1">
-        <span class="w-6 h-6 rounded-[7px] bg-[#f59e0b]/15 text-[#d97706] inline-flex items-center justify-center">
+      <div class="rounded-[18px] bg-[var(--bg-subtle)]/55 p-3 min-w-0 space-y-1.5">
+        <span class="w-6.5 h-6.5 rounded-[8px] bg-[#f59e0b]/12 text-[#d97706] inline-flex items-center justify-center">
           <Icon :icon="iconUser" class="w-3.5 h-3.5" />
         </span>
-        <div class="text-[14.5px] font-extrabold text-[var(--text-primary)] truncate leading-tight">
+        <div class="text-[15px] font-extrabold text-[var(--text-primary)] truncate leading-tight">
           {{ stats.topArtist?.name || '--' }}
         </div>
         <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ t('stats.topArtist') }}</div>

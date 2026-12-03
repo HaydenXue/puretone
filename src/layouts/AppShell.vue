@@ -5,6 +5,12 @@ import { Icon } from '@iconify/vue';
 import iconHome from '@iconify/icons-tabler/home';
 import iconPlaylist from '@iconify/icons-tabler/books';
 import iconSearch from '@iconify/icons-tabler/search';
+import iconSparkles from '@iconify/icons-tabler/sparkles';
+import iconRadio from '@iconify/icons-tabler/radio';
+import iconTrophy from '@iconify/icons-tabler/trophy';
+import iconClock from '@iconify/icons-tabler/clock';
+import iconPuzzle from '@iconify/icons-tabler/puzzle';
+import iconSettings from '@iconify/icons-tabler/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -45,6 +51,13 @@ const tabs = computed(() => [
   { id: 'search', path: '/search', label: t('nav.search'), icon: iconSearch },
 ]);
 
+const tabletShortcuts = computed(() => [
+  { id: 'daily', path: '/daily', label: t('daily.title'), icon: iconSparkles },
+  { id: 'fm', path: '/fm', label: t('home.fmTitle'), icon: iconRadio },
+  { id: 'rankings', path: '/rankings', label: '排行榜', icon: iconTrophy },
+  { id: 'recent', path: '/recent', label: t('recent.title'), icon: iconClock },
+]);
+
 const activeTabIndex = computed(() => {
   const idx = tabs.value.findIndex((tItem) => tItem.id === activeTab.value);
   return idx >= 0 ? idx : 0;
@@ -54,38 +67,82 @@ function goTab(path: string) {
   echoSystem.haptic('selection');
   if (route.path !== path) void router.push(path);
 }
+
+function openAccountSection(section: 'plugins' | 'settings') {
+  echoSystem.haptic('selection');
+  ui.openAccountSheet(section);
+}
 </script>
 
 <template>
   <div class="shell-stage">
     <div class="shell-root">
       <!-- Tablet / Landscape iPadOS-style Liquid Glass Sidebar (>= 768px) -->
-      <aside class="tablet-sidebar am-glass hidden md:flex flex-col">
+      <aside class="tablet-sidebar am-glass hidden md:flex flex-col" data-tablet-sidebar>
         <div class="pt-[calc(var(--safe-top)+18px)] px-4 pb-4 flex items-center justify-between">
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
             <PureToneMark :size="30" />
-            <span class="text-[19px] font-bold tracking-tight text-[var(--text-primary)]">{{ t('app.name') }}</span>
+            <span class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] truncate">{{ t('app.name') }}</span>
           </div>
           <AvatarButton />
         </div>
 
-        <nav class="px-3 space-y-1 flex-1">
+        <nav class="px-3 space-y-1 flex-1 am-scroll pb-4">
           <button
             v-for="tab in tabs"
             :key="tab.id"
             type="button"
             class="w-full h-11 px-3 rounded-2xl flex items-center gap-3 border-0 text-[15px] font-semibold transition-all am-tap"
             :class="
-              activeTab === tab.id
+              route.path === tab.path || (activeTab === tab.id && Number(route.meta?.depth ?? 0) === 0)
                 ? 'bg-[var(--bg-subtle)] am-accent-text'
                 : 'bg-transparent text-[var(--text-primary)]'
             "
             @click="goTab(tab.path)"
           >
-            <Icon :icon="tab.icon" class="w-5 h-5" />
-            <span>{{ tab.label }}</span>
+            <Icon :icon="tab.icon" class="w-5 h-5 shrink-0" />
+            <span class="truncate">{{ tab.label }}</span>
+          </button>
+
+          <div class="pt-4 pb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+            快速直达
+          </div>
+
+          <button
+            v-for="item in tabletShortcuts"
+            :key="item.id"
+            type="button"
+            class="w-full h-10 px-3 rounded-2xl flex items-center gap-3 border-0 text-[14px] font-medium transition-all am-tap"
+            :class="
+              route.path === item.path
+                ? 'bg-[var(--bg-subtle)] am-accent-text font-semibold'
+                : 'bg-transparent text-[var(--text-secondary)]'
+            "
+            @click="goTab(item.path)"
+          >
+            <Icon :icon="item.icon" class="w-4.5 h-4.5 shrink-0" />
+            <span class="truncate">{{ item.label }}</span>
           </button>
         </nav>
+
+        <div class="px-3 pt-2 pb-[calc(var(--safe-bottom)+14px)] am-hairline-t space-y-1">
+          <button
+            type="button"
+            class="w-full h-10 px-3 rounded-2xl flex items-center gap-3 border-0 bg-transparent text-[13.5px] font-medium text-[var(--text-secondary)] am-tap"
+            @click="openAccountSection('plugins')"
+          >
+            <Icon :icon="iconPuzzle" class="w-4.5 h-4.5 shrink-0" />
+            <span class="truncate">{{ t('profile.tab.plugins') }}</span>
+          </button>
+          <button
+            type="button"
+            class="w-full h-10 px-3 rounded-2xl flex items-center gap-3 border-0 bg-transparent text-[13.5px] font-medium text-[var(--text-secondary)] am-tap"
+            @click="openAccountSection('settings')"
+          >
+            <Icon :icon="iconSettings" class="w-4.5 h-4.5 shrink-0" />
+            <span class="truncate">{{ t('profile.tab.settings') }}</span>
+          </button>
+        </div>
       </aside>
 
       <!-- Main Viewport with Directional iOS 26 Transitions -->
@@ -163,7 +220,8 @@ function goTab(path: string) {
 }
 
 .tablet-sidebar {
-  width: 240px;
+  width: calc(240px + var(--safe-left));
+  padding-left: var(--safe-left);
   height: 100%;
   flex-shrink: 0;
   border-right: 0.5px solid var(--hairline);

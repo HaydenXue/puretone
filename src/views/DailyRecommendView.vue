@@ -113,8 +113,9 @@ function shufflePlay() {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <!-- Apple Music Editorial Atmosphere Hero Card -->
-      <div class="px-4 pt-[calc(var(--safe-top)+52px)] pb-4">
+      <div class="max-w-4xl mx-auto">
+      <!-- Apple Music Editorial Atmosphere Hero Card (Light/Dark Dual-Mode Airy Glass) -->
+      <div class="px-4 md:px-6 pt-[calc(var(--safe-top)+52px)] pb-4">
         <section class="daily-hero-stage" data-daily-hero>
           <img
             v-if="heroCovers[0]"
@@ -129,19 +130,19 @@ function shufflePlay() {
             <div class="flex items-start justify-between gap-3">
               <!-- Editorial Date + Title -->
               <div class="min-w-0 flex-1 space-y-2">
-                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full bg-white/14 text-white/92 text-[11px] font-semibold tracking-wide">
+                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full daily-hero-pill text-[11px] font-semibold tracking-wide">
                   <Icon :icon="iconSparkles" class="w-3.5 h-3.5" />
                   <span>DAILY MIX · {{ todayMonthLabel }} {{ todayWeekday }}</span>
                 </div>
                 <div class="flex items-baseline gap-2.5">
-                  <span class="text-[42px] font-extrabold leading-none tracking-tight text-white tabular-nums">
+                  <span class="text-[42px] font-extrabold leading-none tracking-tight am-accent-text tabular-nums">
                     {{ todayDay }}
                   </span>
                   <div class="min-w-0">
-                    <h1 class="text-[22px] font-bold tracking-tight text-white leading-tight m-0 truncate">
+                    <h1 class="text-[22px] font-bold tracking-tight daily-hero-title leading-tight m-0 truncate">
                       {{ t('daily.title') }}
                     </h1>
-                    <p class="text-[12px] text-white/74 mt-1 m-0 truncate">
+                    <p class="text-[12px] daily-hero-sub mt-1 m-0 truncate">
                       {{ t('daily.subtitle') }} · {{ t('common.songsCount', { count: songs.length }) }}
                     </p>
                   </div>
@@ -158,17 +159,17 @@ function shufflePlay() {
                 </div>
                 <div class="daily-stack-item is-front">
                   <img v-if="heroCovers[0]" :src="heroCovers[0]" class="w-full h-full object-cover" alt="" />
-                  <div v-else class="w-full h-full flex items-center justify-center bg-white/14 text-white/85">
+                  <div v-else class="w-full h-full flex items-center justify-center daily-hero-pill">
                     <Icon :icon="iconMusic" class="w-7 h-7" />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5">
+            <div class="grid grid-cols-2 gap-2.5 max-w-md">
               <button
                 type="button"
-                class="h-11 rounded-[14px] bg-white text-[#11131d] text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
+                class="h-11 rounded-[14px] daily-btn-primary text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
                 :disabled="!songs.length"
                 @click="player.playQueue(songs, 0)"
               >
@@ -177,7 +178,7 @@ function shufflePlay() {
               </button>
               <button
                 type="button"
-                class="h-11 rounded-[14px] bg-white/16 text-white text-[14.5px] font-semibold border border-white/18 flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
+                class="h-11 rounded-[14px] daily-btn-secondary text-[14.5px] font-semibold flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
                 :disabled="!songs.length"
                 @click="shufflePlay"
               >
@@ -189,7 +190,7 @@ function shufflePlay() {
         </section>
       </div>
 
-      <div v-if="loading" class="px-4 space-y-2.5">
+      <div v-if="loading" class="px-4 md:px-6 space-y-2.5">
         <div v-for="i in 8" :key="i" class="h-14 rounded-2xl bg-[var(--bg-subtle)] animate-pulse" />
       </div>
 
@@ -205,7 +206,7 @@ function shufflePlay() {
         </button>
       </div>
 
-      <div v-else class="px-2">
+      <div v-else class="px-2 md:px-4">
         <SongRow
           v-for="(song, idx) in songs"
           :key="song.id"
@@ -214,6 +215,7 @@ function shufflePlay() {
           :active="player.currentSong?.hash === song.hash"
           @play="player.playQueue(songs, idx)"
         />
+      </div>
       </div>
     </div>
   </div>
@@ -225,8 +227,9 @@ function shufflePlay() {
   overflow: hidden;
   border-radius: 26px;
   padding: 20px 18px 18px;
-  background: linear-gradient(145deg, #213478 0%, #151c3b 58%, #101322 100%);
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+  background: var(--ml-hero-blue-bg);
+  border: 1px solid var(--ml-hero-border);
+  box-shadow: var(--ml-hero-shadow);
 }
 
 .daily-hero-blur {
@@ -236,8 +239,8 @@ function shufflePlay() {
   width: 136%;
   height: 144%;
   object-fit: cover;
-  opacity: 0.42;
-  filter: blur(34px) saturate(1.55);
+  opacity: var(--ml-hero-blur-opacity);
+  filter: blur(34px) saturate(1.45);
   pointer-events: none;
 }
 
@@ -247,8 +250,32 @@ function shufflePlay() {
   right: 0;
   bottom: 0;
   left: 0;
-  background: linear-gradient(165deg, rgba(16, 22, 46, 0.34) 0%, rgba(12, 15, 28, 0.72) 100%);
+  background: var(--ml-hero-scrim);
   pointer-events: none;
+}
+
+.daily-hero-title {
+  color: var(--ml-hero-title);
+}
+
+.daily-hero-sub {
+  color: var(--ml-hero-sub);
+}
+
+.daily-hero-pill {
+  background: var(--ml-hero-pill-bg);
+  color: var(--ml-hero-pill-fg);
+}
+
+.daily-btn-primary {
+  background: var(--ml-hero-btn-primary-bg);
+  color: var(--ml-hero-btn-primary-fg);
+}
+
+.daily-btn-secondary {
+  background: var(--ml-hero-btn-sec-bg);
+  color: var(--ml-hero-btn-sec-fg);
+  border: 1px solid var(--ml-hero-btn-sec-border);
 }
 
 .daily-cover-stack {
@@ -263,8 +290,8 @@ function shufflePlay() {
   height: 72px;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+  border: 1.5px solid var(--ml-hero-cover-border);
+  box-shadow: var(--ml-hero-cover-shadow);
 }
 
 .daily-stack-item.is-front {

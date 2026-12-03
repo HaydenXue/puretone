@@ -20,7 +20,7 @@ import {
   shouldSyncPlaylistSnapshot,
   writePlaylistSnapshot,
 } from '@/services/playback/playlistSnapshotCache';
-import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
@@ -339,8 +339,8 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             @click="echoSystem.haptic('light'); pluginsStore.openPlugin(item.manifest.id)"
           >
             <span
-              class="w-7.5 h-7.5 rounded-full bg-gradient-to-br flex items-center justify-center text-white shrink-0"
-              :class="resolvePluginVisual(item.manifest).gradientClass"
+              class="w-7.5 h-7.5 rounded-full flex items-center justify-center text-white shrink-0"
+              :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
             >
               <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-4 h-4" />
             </span>

@@ -41,8 +41,6 @@ const song = computed(() => ui.lyricPosterSong);
 const hasAnyTranslation = computed(() => lines.value.some((l) => Boolean(l.translation?.trim())));
 
 const dragSheet = useDraggableSheet({
-  detents: [0.76, 0.94],
-  initialDetentIndex: 1,
   scrollElRef: scrollRef,
   onDismiss: () => {
     ui.lyricPosterSong = null;
@@ -278,7 +276,8 @@ async function handleSharePoster() {
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel rounded-t-[28px] flex flex-col overflow-hidden"
+          :ref="dragSheet.setSheetEl"
+          class="lg-sheet-panel w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
         >
           <!-- Draggable Header -->

@@ -142,7 +142,8 @@ function handleClearAll() {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-4 pt-[calc(var(--safe-top)+52px)] pb-4">
+      <div class="max-w-4xl mx-auto">
+      <div class="px-4 md:px-6 pt-[calc(var(--safe-top)+52px)] pb-4">
         <section class="rp-hero-stage" data-recent-hero :style="{ opacity: Math.max(0.25, largeTitleOpacity) }">
           <img
             v-if="heroCovers[0]"
@@ -156,14 +157,14 @@ function handleClearAll() {
           <div class="relative z-[1] space-y-5">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 flex-1 space-y-2">
-                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full bg-white/14 text-white/90 text-[11px] font-semibold tracking-wide">
+                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full rp-hero-pill text-[11px] font-semibold tracking-wide">
                   <Icon :icon="iconClock" class="w-3.5 h-3.5" />
                   <span>RECENTLY PLAYED</span>
                 </div>
-                <h1 class="text-[26px] font-extrabold tracking-[-0.025em] leading-tight text-white m-0">
+                <h1 class="text-[26px] font-extrabold tracking-[-0.025em] leading-tight rp-hero-title m-0">
                   {{ t('recent.title') }}
                 </h1>
-                <p class="text-[12.5px] text-white/75 m-0 tabular-nums">
+                <p class="text-[12.5px] rp-hero-sub m-0 tabular-nums">
                   {{ t('common.totalSongs', { count: player.recentPlays.length }) }}
                 </p>
               </div>
@@ -178,17 +179,17 @@ function handleClearAll() {
                 </div>
                 <div class="rp-stack-item is-front">
                   <img v-if="heroCovers[0]" :src="heroCovers[0]" class="w-full h-full object-cover" alt="" />
-                  <div v-else class="w-full h-full flex items-center justify-center bg-white/14 text-white/80">
+                  <div v-else class="w-full h-full flex items-center justify-center rp-hero-pill">
                     <Icon :icon="iconClock" class="w-7 h-7" />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div v-if="filteredSongs.length" class="grid grid-cols-2 gap-2.5">
+            <div v-if="filteredSongs.length" class="grid grid-cols-2 gap-2.5 max-w-md">
               <button
                 type="button"
-                class="h-11 rounded-[14px] bg-white text-[#101420] text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
+                class="h-11 rounded-[14px] rp-btn-primary text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
                 @click="player.playQueue(filteredSongs, 0)"
               >
                 <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
@@ -196,7 +197,7 @@ function handleClearAll() {
               </button>
               <button
                 type="button"
-                class="h-11 rounded-[14px] bg-white/16 text-white text-[14.5px] font-semibold border border-white/18 flex items-center justify-center gap-1.5 am-tap"
+                class="h-11 rounded-[14px] rp-btn-secondary text-[14.5px] font-semibold flex items-center justify-center gap-1.5 am-tap"
                 @click="shufflePlay"
               >
                 <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
@@ -219,13 +220,14 @@ function handleClearAll() {
         {{ t('playlist.notFound', { query: searchQuery }) }}
       </div>
 
-      <div v-else>
+      <div v-else class="md:px-2">
         <SongRow
           v-for="song in filteredSongs"
           :key="song.hash || song.id"
           :song="song"
           @play="playTrack(song)"
         />
+      </div>
       </div>
     </div>
   </div>
@@ -237,8 +239,9 @@ function handleClearAll() {
   overflow: hidden;
   border-radius: 26px;
   padding: 20px 18px 18px;
-  background: linear-gradient(145deg, #212c56 0%, #151a30 58%, #10131e 100%);
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+  background: var(--ml-hero-slate-bg);
+  border: 1px solid var(--ml-hero-border);
+  box-shadow: var(--ml-hero-shadow);
 }
 
 .rp-hero-blur {
@@ -248,7 +251,7 @@ function handleClearAll() {
   width: 136%;
   height: 144%;
   object-fit: cover;
-  opacity: 0.4;
+  opacity: var(--ml-hero-blur-opacity);
   filter: blur(34px) saturate(1.45);
   pointer-events: none;
 }
@@ -259,8 +262,32 @@ function handleClearAll() {
   right: 0;
   bottom: 0;
   left: 0;
-  background: linear-gradient(165deg, rgba(16, 22, 42, 0.36) 0%, rgba(12, 14, 24, 0.74) 100%);
+  background: var(--ml-hero-scrim);
   pointer-events: none;
+}
+
+.rp-hero-title {
+  color: var(--ml-hero-title);
+}
+
+.rp-hero-sub {
+  color: var(--ml-hero-sub);
+}
+
+.rp-hero-pill {
+  background: var(--ml-hero-pill-bg);
+  color: var(--ml-hero-pill-fg);
+}
+
+.rp-btn-primary {
+  background: var(--ml-hero-btn-primary-bg);
+  color: var(--ml-hero-btn-primary-fg);
+}
+
+.rp-btn-secondary {
+  background: var(--ml-hero-btn-sec-bg);
+  color: var(--ml-hero-btn-sec-fg);
+  border: 1px solid var(--ml-hero-btn-sec-border);
 }
 
 .rp-cover-stack {
@@ -275,8 +302,8 @@ function handleClearAll() {
   height: 72px;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+  border: 1.5px solid var(--ml-hero-cover-border);
+  box-shadow: var(--ml-hero-cover-shadow);
 }
 
 .rp-stack-item.is-front {

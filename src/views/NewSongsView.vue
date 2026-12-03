@@ -89,8 +89,9 @@ watch(
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <!-- Apple Music Editorial New Releases Stage -->
-      <div class="px-4 pt-[calc(var(--safe-top)+52px)] pb-4">
+      <div class="max-w-4xl mx-auto">
+      <!-- Apple Music Editorial New Releases Stage (Light/Dark Dual-Mode Airy Glass) -->
+      <div class="px-4 md:px-6 pt-[calc(var(--safe-top)+52px)] pb-4">
         <section class="ns-hero-stage" data-newsongs-hero>
           <img
             v-if="heroCovers[0]"
@@ -104,14 +105,14 @@ watch(
           <div class="relative z-[1] space-y-5">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 flex-1 space-y-2">
-                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full bg-[#ff5e62]/28 text-[#ffd5d0] text-[11px] font-semibold tracking-wide">
+                <div class="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full ns-hero-pill text-[11px] font-semibold tracking-wide">
                   <Icon :icon="iconFlame" class="w-3.5 h-3.5" />
                   <span>NEW RELEASES</span>
                 </div>
-                <h1 class="text-[26px] font-extrabold tracking-tight text-white leading-tight m-0">
+                <h1 class="text-[26px] font-extrabold tracking-tight ns-hero-title leading-tight m-0">
                   新歌速递
                 </h1>
-                <p class="text-[12.5px] text-white/75 m-0">
+                <p class="text-[12.5px] ns-hero-sub m-0">
                   最新上架华语与全球新歌 · {{ t('common.songsCount', { count: songs.length }) }}
                 </p>
               </div>
@@ -126,17 +127,21 @@ watch(
                 </div>
                 <div class="ns-stack-item is-front">
                   <img v-if="heroCovers[0]" :src="heroCovers[0]" class="w-full h-full object-cover" alt="" />
-                  <div v-else class="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#ff5e62] to-[#ff9966] text-white">
+                  <div
+                    v-else
+                    class="w-full h-full flex items-center justify-center text-white"
+                    style="background: linear-gradient(135deg, #ff5e62 0%, #ff9966 100%);"
+                  >
                     <Icon :icon="iconFlame" class="w-8 h-8" />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5">
+            <div class="grid grid-cols-2 gap-2.5 max-w-md">
               <button
                 type="button"
-                class="h-11 rounded-[14px] bg-white text-[#1a1218] text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
+                class="h-11 rounded-[14px] ns-btn-primary text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
                 :disabled="!songs.length"
                 @click="player.playQueue(songs, 0)"
               >
@@ -145,7 +150,7 @@ watch(
               </button>
               <button
                 type="button"
-                class="h-11 rounded-[14px] bg-white/16 text-white text-[14.5px] font-semibold border border-white/18 flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
+                class="h-11 rounded-[14px] ns-btn-secondary text-[14.5px] font-semibold flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
                 :disabled="!songs.length"
                 @click="shufflePlay"
               >
@@ -157,7 +162,7 @@ watch(
         </section>
       </div>
 
-      <div v-if="loading" class="px-4 space-y-2.5">
+      <div v-if="loading" class="px-4 md:px-6 space-y-2.5">
         <div v-for="i in 8" :key="i" class="h-14 rounded-2xl bg-[var(--bg-subtle)] animate-pulse" />
       </div>
 
@@ -173,7 +178,7 @@ watch(
         </button>
       </div>
 
-      <div v-else class="divide-y divide-[var(--hairline)] px-2">
+      <div v-else class="divide-y divide-[var(--hairline)] px-2 md:px-4">
         <SongRow
           v-for="(song, idx) in songs"
           :key="song.id"
@@ -182,6 +187,7 @@ watch(
           :active="player.currentSong?.hash === song.hash"
           @play="player.playQueue(songs, idx)"
         />
+      </div>
       </div>
     </div>
   </div>
@@ -193,8 +199,9 @@ watch(
   overflow: hidden;
   border-radius: 26px;
   padding: 20px 18px 18px;
-  background: linear-gradient(145deg, #4b1d28 0%, #241326 56%, #12121a 100%);
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+  background: var(--ml-hero-rose-bg);
+  border: 1px solid var(--ml-hero-border);
+  box-shadow: var(--ml-hero-shadow);
 }
 
 .ns-hero-blur {
@@ -204,8 +211,8 @@ watch(
   width: 136%;
   height: 144%;
   object-fit: cover;
-  opacity: 0.42;
-  filter: blur(34px) saturate(1.55);
+  opacity: var(--ml-hero-blur-opacity);
+  filter: blur(34px) saturate(1.45);
   pointer-events: none;
 }
 
@@ -215,8 +222,32 @@ watch(
   right: 0;
   bottom: 0;
   left: 0;
-  background: linear-gradient(165deg, rgba(48, 16, 26, 0.36) 0%, rgba(16, 12, 20, 0.76) 100%);
+  background: var(--ml-hero-scrim);
   pointer-events: none;
+}
+
+.ns-hero-title {
+  color: var(--ml-hero-title);
+}
+
+.ns-hero-sub {
+  color: var(--ml-hero-sub);
+}
+
+.ns-hero-pill {
+  background: var(--ml-hero-rose-pill-bg);
+  color: var(--ml-hero-rose-pill-fg);
+}
+
+.ns-btn-primary {
+  background: var(--ml-hero-btn-primary-bg);
+  color: var(--ml-hero-btn-primary-fg);
+}
+
+.ns-btn-secondary {
+  background: var(--ml-hero-btn-sec-bg);
+  color: var(--ml-hero-btn-sec-fg);
+  border: 1px solid var(--ml-hero-btn-sec-border);
 }
 
 .ns-cover-stack {
@@ -231,8 +262,8 @@ watch(
   height: 72px;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+  border: 1.5px solid var(--ml-hero-cover-border);
+  box-shadow: var(--ml-hero-cover-shadow);
 }
 
 .ns-stack-item.is-front {

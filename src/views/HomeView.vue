@@ -28,7 +28,7 @@ import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import { echoSystem } from '@/native/echoSystem';
-import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import type { MelunePanelBadge } from '@/services/plugins/types';
 import AvatarButton from '@/components/AvatarButton.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
@@ -250,7 +250,7 @@ watch(
 
       <!-- 1. Apple Music 2-Column Editorial Poster Duo (Daily Mix + Personal FM with Mode Switcher) -->
       <section class="px-5 mt-2">
-        <div class="grid grid-cols-2 gap-3.5">
+        <div class="grid grid-cols-2 gap-3.5 max-w-3xl">
           <!-- Poster A: Daily Mix (Single Unified Entry — no redundant expanded list below) -->
           <div
             class="editorial-poster poster-daily am-tap"
@@ -331,8 +331,8 @@ watch(
             @click="echoSystem.haptic('light'); plugins.openPlugin(item.manifest.id)"
           >
             <span
-              class="w-7 h-7 rounded-full bg-gradient-to-br flex items-center justify-center text-white shrink-0"
-              :class="resolvePluginVisual(item.manifest).gradientClass"
+              class="w-7 h-7 rounded-full flex items-center justify-center text-white shrink-0"
+              :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
             >
               <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-3.5 h-3.5" />
             </span>
@@ -559,6 +559,12 @@ watch(
   overflow: hidden;
   cursor: pointer;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+@media (min-width: 768px) {
+  .editorial-poster {
+    height: 164px;
+  }
 }
 
 .dark .editorial-poster {

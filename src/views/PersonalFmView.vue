@@ -335,8 +335,9 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
+      <div class="max-w-4xl mx-auto">
       <!-- Editorial Title Header -->
-      <div class="px-5 pt-[calc(var(--safe-top)+46px)] pb-3" :style="{ opacity: largeTitleOpacity }">
+      <div class="px-5 md:px-6 pt-[calc(var(--safe-top)+46px)] pb-3" :style="{ opacity: largeTitleOpacity }">
         <h1 class="text-[30px] font-bold tracking-tight text-[var(--text-primary)] m-0">私人 FM</h1>
         <p class="text-[13px] text-[var(--text-secondary)] mt-1 m-0">
           实时推送契合口味的音乐，随反馈动态更新专属电台
@@ -344,15 +345,15 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Clean 2-Tab Section Switcher: Roam | Stations -->
-      <div class="px-5 pb-4">
+      <div class="px-5 md:px-6 pb-4 max-w-md">
         <SegmentedControl v-model="activeTab" :options="sectionTabs" data-fm-section-tabs />
       </div>
 
       <!-- ==================== TAB 1: IMMERSIVE VINYL RADIO ROAM ==================== -->
-      <div v-show="activeTab === 'roam'" class="px-5 space-y-5" data-fm-tab-roam>
-        <!-- Atmospheric Vinyl Cover Radio Stage (Zero Accidental Auto-Play) -->
+      <div v-show="activeTab === 'roam'" class="px-5 md:px-6 space-y-5" data-fm-tab-roam>
+        <!-- Light/Dark Dual-Mode Airy Vinyl Radio Stage (Zero Light-Mode Black Slab, Zero Accidental Auto-Play) -->
         <section
-          class="fm-vinyl-stage relative rounded-[26px] overflow-hidden shadow-lg text-white"
+          class="fm-vinyl-stage relative rounded-[26px] overflow-hidden"
           :class="activeModeMeta.stageClass"
           data-fm-vinyl-stage
         >
@@ -360,7 +361,7 @@ onBeforeUnmount(() => {
           <img v-if="heroBgCover" :src="heroBgCover" alt="" class="fm-stage-bg-img" />
           <div class="fm-stage-scrim" />
 
-          <div class="relative z-10 p-4 space-y-4">
+          <div class="relative z-10 p-4 md:p-5 space-y-4">
             <!-- Top Row: Frosted Roam Mode Capsules (Select Only, Zero Auto-Play) -->
             <div class="flex items-center justify-between gap-2">
               <div class="fm-mode-bar inline-flex items-center gap-1 p-1 rounded-full">
@@ -371,8 +372,8 @@ onBeforeUnmount(() => {
                   class="h-7.5 px-3 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1 am-tap transition-colors"
                   :class="
                     selectedMode === mode.id
-                      ? 'bg-white text-[#101828] shadow-xs'
-                      : 'bg-transparent text-white/80'
+                      ? 'fm-mode-pill-active shadow-xs'
+                      : 'bg-transparent fm-mode-pill-idle'
                   "
                   :data-fm-mode="mode.id"
                   @click="selectRoamMode(mode.id)"
@@ -382,7 +383,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <span class="px-2.5 h-6.5 rounded-full bg-white/14 text-[11px] font-semibold text-white/90 inline-flex items-center shrink-0">
+              <span class="px-2.5 h-6.5 rounded-full fm-stage-pill text-[11px] font-semibold inline-flex items-center shrink-0">
                 {{ selectedPoolLabel }}
               </span>
             </div>
@@ -407,7 +408,7 @@ onBeforeUnmount(() => {
                 <div class="fm-vinyl-disc is-front" :class="{ 'is-spinning': isHeroSpinning }">
                   <img v-if="vinylCovers[0]" :src="vinylCovers[0]" alt="" class="fm-vinyl-art" />
                   <div v-else class="fm-vinyl-placeholder flex items-center justify-center">
-                    <Icon :icon="activeModeMeta.icon" class="w-8 h-8 text-white/75" />
+                    <Icon :icon="activeModeMeta.icon" class="w-8 h-8 fm-stage-pill-icon" />
                   </div>
                   <span class="fm-vinyl-groove" />
                   <span class="fm-vinyl-hole" />
@@ -416,16 +417,16 @@ onBeforeUnmount(() => {
 
               <!-- Title & Live Context -->
               <div class="min-w-0 flex-1 space-y-1">
-                <div class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
-                  <span class="fm-wave-bars" :class="{ 'is-live': isHeroSpinning }" aria-hidden="true">
+                <div class="inline-flex items-center gap-1.5 text-[11px] font-semibold fm-stage-sub">
+                  <span class="fm-wave-bars is-accent" :class="{ 'is-live': isHeroSpinning }" aria-hidden="true">
                     <i /><i /><i /><i />
                   </span>
                   <span>{{ isHeroSpinning ? '正在漫游播放' : '准备就绪' }}</span>
                 </div>
-                <div class="text-[22px] font-bold tracking-tight leading-tight truncate">
+                <div class="text-[22px] font-extrabold tracking-tight leading-tight truncate fm-stage-title">
                   {{ activeModeMeta.title }}
                 </div>
-                <p class="m-0 text-[12px] text-white/78 leading-snug line-clamp-2">
+                <p class="m-0 text-[12px] fm-stage-sub leading-snug line-clamp-2">
                   {{
                     startingPlayback
                       ? startingSlow
@@ -445,13 +446,13 @@ onBeforeUnmount(() => {
                 <button
                   v-if="startingPlayback && startingSlow"
                   type="button"
-                  class="h-8 px-3 rounded-full bg-white/16 text-white text-[11.5px] font-semibold border-0 am-tap"
+                  class="h-8 px-3 rounded-full fm-stage-sec-btn text-[11.5px] font-semibold am-tap"
                   data-fm-cancel-btn
                   @click="cancelPendingFmStart"
                 >
                   取消加载
                 </button>
-                <div v-else class="text-[11px] text-white/65 truncate">
+                <div v-else class="text-[11px] fm-stage-muted truncate">
                   {{
                     isPlayingSelectedRoam && player.currentSong
                       ? '随时切换模式，点击播放生效'
@@ -464,7 +465,7 @@ onBeforeUnmount(() => {
                 <button
                   v-if="player.playMode === 'fm' && player.currentSong"
                   type="button"
-                  class="w-10.5 h-10.5 rounded-full bg-white/16 text-white border-0 flex items-center justify-center am-tap"
+                  class="w-10.5 h-10.5 rounded-full fm-stage-sec-btn flex items-center justify-center am-tap"
                   aria-label="不喜欢并换一首"
                   title="不喜欢并换一首"
                   data-fm-dislike-btn
@@ -474,7 +475,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="h-10.5 px-4.5 rounded-full bg-white text-[#101828] text-[13.5px] font-bold border-0 inline-flex items-center gap-1.5 shadow-md am-tap"
+                  class="h-10.5 px-4.5 rounded-full fm-stage-primary-btn text-[13.5px] font-bold border-0 inline-flex items-center gap-1.5 shadow-sm am-tap"
                   data-fm-primary-play-btn
                   @click="handlePrimaryRoamPlay"
                 >
@@ -545,7 +546,7 @@ onBeforeUnmount(() => {
               <Icon :icon="iconChevronRight" class="w-3.5 h-3.5" />
             </button>
           </div>
-          <div class="grid grid-cols-2 gap-2.5">
+          <div class="grid grid-cols-2 md:grid-cols-3 gap-2.5">
             <button
               v-for="(st, idx) in featuredStations"
               :key="`feat-${st.fmid}-${st.fmtype}`"
@@ -575,7 +576,7 @@ onBeforeUnmount(() => {
       <!-- ==================== TAB 2: 44 OFFICIAL STYLE STATIONS ==================== -->
       <div v-show="activeTab === 'stations'" class="space-y-3" data-fm-tab-stations>
         <!-- Single-Row Horizontal Category Chips -->
-        <div v-if="stationCategories.length > 1" class="px-5 am-hscroll flex items-center gap-1.5">
+        <div v-if="stationCategories.length > 1" class="px-5 md:px-6 am-hscroll flex items-center gap-1.5">
           <button
             v-for="cat in stationCategories"
             :key="cat"
@@ -588,7 +589,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-if="loadingStations" class="px-5 grid grid-cols-2 gap-2.5">
+        <div v-if="loadingStations" class="px-5 md:px-6 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
           <div v-for="i in 8" :key="i" class="h-16 rounded-[16px] bg-[var(--bg-subtle)] animate-pulse" />
         </div>
 
@@ -607,7 +608,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-else class="px-5 grid grid-cols-2 gap-2.5">
+        <div v-else class="px-5 md:px-6 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
           <button
             v-for="(st, idx) in visibleStations"
             :key="`${st.fmid}-${st.fmtype}`"
@@ -640,6 +641,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+      </div>
     </div>
   </div>
 </template>
@@ -648,18 +650,20 @@ onBeforeUnmount(() => {
 .fm-vinyl-stage {
   min-height: 212px;
   isolation: isolate;
+  border: 1px solid var(--ml-hero-border);
+  box-shadow: var(--ml-hero-shadow);
 }
 
 .fm-vinyl-stage.stage-normal {
-  background: linear-gradient(135deg, #9f1239 0%, #581c4a 52%, #1d1633 100%);
+  background: var(--ml-hero-rose-bg);
 }
 
 .fm-vinyl-stage.stage-small {
-  background: linear-gradient(135deg, #312e81 0%, #1e3a5f 52%, #0f172a 100%);
+  background: var(--ml-hero-indigo-bg);
 }
 
 .fm-vinyl-stage.stage-peak {
-  background: linear-gradient(135deg, #047857 0%, #0f4c5c 52%, #0f1c2e 100%);
+  background: var(--ml-hero-emerald-bg);
 }
 
 .fm-stage-bg-img {
@@ -671,8 +675,8 @@ onBeforeUnmount(() => {
   width: calc(100% + 32px);
   height: calc(100% + 32px);
   object-fit: cover;
-  opacity: 0.36;
-  filter: blur(22px) saturate(140%);
+  opacity: var(--ml-hero-blur-opacity);
+  filter: blur(24px) saturate(135%);
   pointer-events: none;
 }
 
@@ -682,13 +686,54 @@ onBeforeUnmount(() => {
   right: 0;
   bottom: 0;
   left: 0;
-  background: linear-gradient(145deg, rgba(10, 14, 24, 0.24) 0%, rgba(10, 14, 24, 0.62) 100%);
+  background: var(--ml-hero-scrim);
   pointer-events: none;
 }
 
 .fm-mode-bar {
-  background: rgba(255, 255, 255, 0.14);
-  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: var(--ml-hero-mode-bar-bg);
+  border: 0.5px solid var(--ml-hero-mode-bar-border);
+}
+
+.fm-mode-pill-active {
+  background: var(--ml-hero-mode-active-bg);
+  color: var(--ml-hero-mode-active-fg);
+}
+
+.fm-mode-pill-idle {
+  color: var(--ml-hero-mode-idle-fg);
+}
+
+.fm-stage-title {
+  color: var(--ml-hero-title);
+}
+
+.fm-stage-sub {
+  color: var(--ml-hero-sub);
+}
+
+.fm-stage-muted {
+  color: var(--ml-hero-muted);
+}
+
+.fm-stage-pill {
+  background: var(--ml-hero-pill-bg);
+  color: var(--ml-hero-pill-fg);
+}
+
+.fm-stage-pill-icon {
+  color: var(--ml-hero-pill-fg);
+}
+
+.fm-stage-primary-btn {
+  background: var(--ml-hero-btn-primary-bg);
+  color: var(--ml-hero-btn-primary-fg);
+}
+
+.fm-stage-sec-btn {
+  background: var(--ml-hero-btn-sec-bg);
+  color: var(--ml-hero-btn-sec-fg);
+  border: 1px solid var(--ml-hero-btn-sec-border);
 }
 
 /* Staggered 3-Disc Vinyl Cover Showcase */
@@ -703,9 +748,9 @@ onBeforeUnmount(() => {
   top: 50%;
   border-radius: 999px;
   overflow: hidden;
-  border: 2.5px solid rgba(12, 15, 24, 0.88);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36);
-  background: #141824;
+  border: 2.5px solid var(--ml-hero-vinyl-rim);
+  box-shadow: var(--ml-hero-cover-shadow);
+  background: var(--ml-hero-tile-bg);
 }
 
 .fm-vinyl-disc.is-front {
@@ -714,7 +759,7 @@ onBeforeUnmount(() => {
   height: 96px;
   margin-top: -48px;
   z-index: 3;
-  border-color: rgba(255, 255, 255, 0.26);
+  border-color: var(--ml-hero-cover-border);
 }
 
 .fm-vinyl-disc.is-back-1 {
@@ -723,7 +768,7 @@ onBeforeUnmount(() => {
   height: 82px;
   margin-top: -41px;
   z-index: 2;
-  opacity: 0.86;
+  opacity: 0.88;
 }
 
 .fm-vinyl-disc.is-back-2 {
@@ -732,7 +777,7 @@ onBeforeUnmount(() => {
   height: 68px;
   margin-top: -34px;
   z-index: 1;
-  opacity: 0.62;
+  opacity: 0.65;
 }
 
 .fm-vinyl-disc.is-front.is-spinning {
@@ -758,7 +803,7 @@ onBeforeUnmount(() => {
 .fm-vinyl-placeholder {
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.22), rgba(15, 23, 42, 0.85));
+  background: var(--ml-hero-pill-bg);
 }
 
 .fm-vinyl-groove {
@@ -768,7 +813,7 @@ onBeforeUnmount(() => {
   bottom: 6px;
   left: 6px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   pointer-events: none;
 }
 
@@ -781,8 +826,8 @@ onBeforeUnmount(() => {
   margin-top: -8px;
   margin-left: -8px;
   border-radius: 999px;
-  background: rgba(15, 20, 34, 0.88);
-  border: 2px solid rgba(255, 255, 255, 0.45);
+  background: var(--ml-hero-vinyl-hole-bg);
+  border: 2px solid var(--ml-hero-vinyl-hole-border);
   pointer-events: none;
 }
 

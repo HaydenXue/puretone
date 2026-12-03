@@ -274,8 +274,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(pluginPage).not.toContain('<h1');
 
     const detailSheet = read('src/components/PluginDetailSheet.vue');
-    expect(detailSheet).toContain('detents: [0.62, 0.90]');
-    expect(detailSheet).toContain('initialDetentIndex: 0');
+    expect(detailSheet).toContain('h-[80vh] max-h-[80vh]');
     expect(detailSheet).toContain('data-plugin-sheet-mode');
     expect(detailSheet).toContain('data-plugin-sheet-manage-btn');
     expect(detailSheet).toContain('data-plugin-pin-library-switch');
@@ -357,7 +356,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     expect(fluidBg).toContain('data-fluid-static');
     expect(fluidBg).toContain('vmin');
     const npSheet = read('src/components/NowPlayingSheet.vue');
-    expect(npSheet).toContain(':static-mode="renderedLandscape"');
+    expect(npSheet).toContain(':static-mode="renderedLandscape || isTabletLandscapeSplit"');
     expect(npSheet).toContain('plugins.playerFooterActions');
     expect(npSheet).toContain("isPlayerShortcutVisible('melune-folia')");
     const pluginsStoreSrc = read('src/stores/plugins.ts');

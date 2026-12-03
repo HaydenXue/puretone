@@ -190,8 +190,6 @@ const albumPreviewTracks = computed<Song[]>(() => {
 });
 
 const dragSheet = useDraggableSheet({
-  detents: [0.78, 0.90],
-  initialDetentIndex: 0,
   scrollElRef: activeScrollRef,
   onDismiss: () => {
     ui.commentsSheetSong = null;
@@ -727,7 +725,7 @@ watch(
       <div class="lg-sheet-slide" @click.stop>
         <div
           :ref="dragSheet.setSheetEl"
-          class="lg-sheet-panel rounded-t-[28px] flex flex-col overflow-hidden"
+          class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] rounded-t-[28px] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
           data-song-comments-sheet
         >

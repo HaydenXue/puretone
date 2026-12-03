@@ -121,10 +121,10 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.3-beta.1');
+    expect(pkg.version).toBe('2.7.3-beta.2');
     expect(FALLBACK_APP_VERSION).toBe(pkg.version);
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 53');
+    expect(gradle).toContain('versionCode 54');
     expect(gradle).toContain(`versionName "${pkg.version}"`);
   });
 

@@ -47,15 +47,13 @@ describe('MELUNE v2.7.3-beta.1 Zero-Flicker Direct-DOM Drag, Replay Profile & Lo
       marginBottomPx: -60,
     });
 
-    // Resting sheetStyle emits ZERO transform & ZERO transition
+    // Resting sheetStyle emits ZERO transform, ZERO transition & ZERO dynamic height reflow
     const sheet = useDraggableSheet({
-      detents: [0.78, 0.90],
-      initialDetentIndex: 0,
       onDismiss: () => {},
     });
     expect(sheet.sheetStyle.value.transform).toBeUndefined();
     expect(sheet.sheetStyle.value.transition).toBeUndefined();
-    expect(sheet.sheetStyle.value.height).toBeTruthy();
+    expect(sheet.sheetStyle.value.height).toBeUndefined();
 
     const dragSrc = read('src/composables/useDraggableSheet.ts');
     expect(dragSrc).toContain('requestAnimationFrame');
@@ -282,12 +280,10 @@ describe('MELUNE v2.7.3-beta.1 Zero-Flicker Direct-DOM Drag, Replay Profile & Lo
     expect(sysKt).toContain('excludeRecordings: Boolean');
 
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.7.3-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.3-beta.1');
+    expect(pkg.version).toBe(FALLBACK_APP_VERSION);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 53');
-    expect(gradle).toContain('versionName "2.7.3-beta.1"');
+    expect(gradle).toContain(`versionName "${pkg.version}"`);
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.3-beta.1');
     expect(notes).toContain('useDraggableSheet.ts');

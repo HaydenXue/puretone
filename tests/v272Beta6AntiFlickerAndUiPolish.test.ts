@@ -94,8 +94,7 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
 
   it('unifies all NowPlaying drawer sheets to the 78vh Apple Music baseline & upgrades SongCommentsSheet + ComplianceDisclaimerModal', () => {
     const commentsVue = read('src/components/SongCommentsSheet.vue');
-    expect(commentsVue).toContain('detents: [0.78, 0.90]');
-    expect(commentsVue).toContain('initialDetentIndex: 0');
+    expect(commentsVue).toContain('h-[78vh] max-h-[78vh]');
     expect(commentsVue).toContain('data-comments-main-tabs');
     expect(commentsVue).toContain('data-comments-submode-bar');
     expect(commentsVue).toContain('network.lastRecoveredAt');
@@ -105,8 +104,7 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
     expect(audioVue).toContain('h-[78vh] max-h-[78vh]');
 
     const addPlVue = read('src/components/AddToPlaylistSheet.vue');
-    expect(addPlVue).toContain('detents: [0.78, 0.90]');
-    expect(addPlVue).toContain('initialDetentIndex: 0');
+    expect(addPlVue).toContain('h-[78vh] max-h-[78vh]');
 
     const unblockVue = read('src/components/UnblockSourceSheet.vue');
     expect(unblockVue).toContain('h-[78vh] max-h-[78vh]');
@@ -202,12 +200,12 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
 
   it('aligns version metadata & CHANGELOG notes to stable 2.7.2 (versionCode 52)', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.7.3-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.3-beta.1');
+    expect(pkg.version).toBe('2.7.3-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.3-beta.2');
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 53');
-    expect(gradle).toContain('versionName "2.7.3-beta.1"');
+    expect(gradle).toContain('versionCode 54');
+    expect(gradle).toContain('versionName "2.7.3-beta.2"');
 
     const stableNotes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2');
     expect(stableNotes).toContain('78vh');

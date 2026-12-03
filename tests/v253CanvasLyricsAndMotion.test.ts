@@ -260,17 +260,22 @@ describe('v2.5.3 Explicit Portrait Lock, Landscape Back-Priority & Lyric Style S
 });
 
 describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () => {
-  it('enforces global portrait lock in AndroidManifest & native orientation bridge in Kotlin', () => {
+  it('enforces adaptive phone portrait lock & tablet free rotation in AndroidManifest + Kotlin policy', () => {
     const manifest = readRel('android/app/src/main/AndroidManifest.xml');
-    expect(manifest).toContain('android:screenOrientation="portrait"');
+    expect(manifest).toContain('android:screenOrientation="unspecified"');
 
     const mainAct = readRel('android/app/src/main/java/com/xhd2005/puretone/MainActivity.kt');
     expect(mainAct).toContain('LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES');
+    expect(mainAct).toContain('TabletOrientationPolicy.defaultOrientationFor');
+
+    const policyKt = readRel('android/app/src/main/java/com/xhd2005/puretone/plugins/TabletOrientationPolicy.kt');
+    expect(policyKt).toContain('SCREEN_ORIENTATION_PORTRAIT');
+    expect(policyKt).toContain('SCREEN_ORIENTATION_FULL_USER');
 
     const sysPlugin = readRel('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
     expect(sysPlugin).toContain('fun setScreenOrientation');
     expect(sysPlugin).toContain('SCREEN_ORIENTATION_SENSOR_LANDSCAPE');
-    expect(sysPlugin).toContain('SCREEN_ORIENTATION_PORTRAIT');
+    expect(sysPlugin).toContain('TabletOrientationPolicy.exitLandscapeStageOrientationFor');
     expect(sysPlugin).toContain('WindowInsetsControllerCompat');
   });
 

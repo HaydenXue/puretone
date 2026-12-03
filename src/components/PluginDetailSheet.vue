@@ -17,7 +17,7 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
-import { PLUGIN_PERMISSION_META, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { PLUGIN_PERMISSION_META, pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import PluginPanelRenderer from './PluginPanelRenderer.vue';
 
 const plugins = usePluginsStore();
@@ -78,8 +78,6 @@ const capabilitySummary = computed(() => {
 });
 
 const dragSheet = useDraggableSheet({
-  detents: [0.62, 0.90],
-  initialDetentIndex: 0,
   scrollElRef: bodyScrollRef,
   onDismiss: () => {
     plugins.closePluginDetail();
@@ -196,7 +194,8 @@ async function handleUninstall() {
     >
       <div class="lg-sheet-slide items-center" @click.stop>
         <div
-          class="lg-sheet-panel w-full max-w-2xl rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden"
+          :ref="dragSheet.setSheetEl"
+          class="lg-sheet-panel lg-sheet-wide w-full h-[80vh] max-h-[80vh] rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
           :data-plugin-sheet-mode="plugins.detailMode"
           data-plugin-detail-sheet
@@ -228,8 +227,8 @@ async function handleUninstall() {
               </button>
 
               <div
-                class="w-10 h-10 rounded-[14px] bg-gradient-to-br flex items-center justify-center text-white shadow-sm shrink-0"
-                :class="visual.gradientClass"
+                class="w-10 h-10 rounded-[14px] flex items-center justify-center text-white shadow-sm shrink-0"
+                :style="pluginVisualSurfaceStyle(visual)"
               >
                 <Icon :icon="visual.icon" class="w-5 h-5" />
               </div>

@@ -452,6 +452,7 @@ class EchoSystemPlugin : Plugin() {
             window.setBackgroundDrawable(ColorDrawable(FluidTransitionCurtainView.BASE_DARK_COLOR))
             bridge?.webView?.setBackgroundColor(FluidTransitionCurtainView.BASE_DARK_COLOR)
 
+            val swDp = act.resources.configuration.smallestScreenWidthDp
             val applyNativeOrientation = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val lp = window.attributes
@@ -460,14 +461,16 @@ class EchoSystemPlugin : Plugin() {
                 }
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 if (targetLandscape) {
+                    isLandscapeStageActive = true
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
+                    isLandscapeStageActive = false
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    act.requestedOrientation = TabletOrientationPolicy.exitLandscapeStageOrientationFor(swDp)
                     controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
                     controller.show(WindowInsetsCompat.Type.systemBars())
                 }
@@ -476,12 +479,17 @@ class EchoSystemPlugin : Plugin() {
 
             val currentIsLandscape =
                 act.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val willChangeOrientation = TabletOrientationPolicy.willRotationChange(
+                currentIsLandscape = currentIsLandscape,
+                targetLandscape = targetLandscape,
+                smallestScreenWidthDp = swDp,
+            )
             val decor = window.decorView as? ViewGroup
 
-            // Skip unnecessary curtain fade when already in target orientation with no active curtain
-            if (!useCurtain || decor == null || (currentIsLandscape == targetLandscape && orientationCurtainView == null)) {
+            // Skip unnecessary curtain fade when no physical rotation will occur (e.g., tablet already free-rotated)
+            if (!useCurtain || decor == null || (!willChangeOrientation && orientationCurtainView == null)) {
                 applyNativeOrientation()
-                resolveOnce(currentIsLandscape != targetLandscape, 0)
+                resolveOnce(willChangeOrientation, 0)
                 return@runOnUiThread
             }
 
@@ -2832,6 +2840,9 @@ class EchoSystemPlugin : Plugin() {
 
         @Volatile
         var pendingOpenPluginId: String = ""
+
+        @Volatile
+        var isLandscapeStageActive: Boolean = false
 
         fun isAllowedMeluneDeepLink(uri: String?): Boolean {
             val clean = uri?.trim().orEmpty()
