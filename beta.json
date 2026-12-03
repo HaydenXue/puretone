@@ -1,14 +1,14 @@
 {
-  "version": "2.7.2",
-  "tag": "v2.7.2",
-  "channel": "stable",
-  "prerelease": false,
-  "title": "弥音 · MELUNE v2.7.2",
-  "publishedAt": "2026-12-02",
-  "releaseNotes": "### 全新 4 标签音频工作台 · 内置 7 大云端歌曲音效与空间卷积 · 常驻听歌识曲悬浮球 · 弱网自愈与连播修复 · 全仓防闪烁架构治理 · 全站 Apple Music 视觉重构\n- **4 标签统一音频工作台 & 内置 7 大歌曲音效（原声 / 伴奏 / 人声 / 钢琴 / 骨笛 / 尤克里里 / 唢呐 / DJ）**：\n  - 全新 [AudioEffectSheet.vue](src/components/AudioEffectSheet.vue) 整合「诚实音质校验条 + 歌曲音效 / 空间音效 / 响度与过渡 / 10 段均衡器」，严格校验 Hi-Res / 无损真实可用性，杜绝虚标音质与误唤解灰插件\n  - 内置酷狗原厂云端分轨与双轨 MKV 原地零缓冲秒切（原 `melune-karaoke` 插件正式退役），支持跨切歌、上一首与息屏连播无缝保持；补齐 512 点对数扫频 EQ 净空保护、干声侧链防炸与脉冲静音裁剪，彻底杜绝多项音效叠加互相干扰\n  - 新增 10 段均衡器 + `.irs/.wav` 空间卷积引擎（覆盖歌手音效、54 品牌耳机专属与 1200+ 创作者音效市场）\n- **常驻可控后台听歌识曲悬浮球（`melune-audio-match@2.0.1`）**：\n  - 支持待机零占麦吸附屏边，单击即刻启停后台识曲、双击直达应用识曲面板、长按轻确认防误关，内置三重 Android 14+ 前台拉回兜底，刷短视频识曲一气呵成\n- **自动连播修复 & 弱网防卡死自愈体系**：\n  - 修复息屏 Doze 场景自动切歌卡死（GitHub #1）及音效切换期间状态永久锁死问题，全链路补齐 OkHttp / JS / 原生服务绑定超时看门狗\n  - 新增轻量无打扰离线胶囊、慢加载就地重试以及网络恢复后播放页、首页、排行榜、新歌、每日推荐、评论与热搜自动自愈\n- **全仓架构级根治 Android WebView 闪烁 & 永久 CI 防护门禁**：\n  - 原生 Window 与 WebView 底层画布色动态跟随明暗主题与播放页状态，消除浅色模式深蓝闪底；保留流光背景 GPU 纹理不销毁并空闲预热播放页抽屉，消除点击「音效与音质」「评论」瞬间的闪屏\n  - 对齐全局弹窗/抽屉过渡时长、清除动画期间临时 `will-change` 装拆、移除居中弹窗 `scale3d` 缩放、补齐全站弹窗 `appear` 并清零全仓 `translate3d` 滑块，同时引入自动化 CI 防闪烁门禁测试\n  - 开源与免责声明弹窗在设置页查阅时升级为柔和「完成」关闭体验（首次安装或版本更新仍保留强制同意与退出门禁）\n- **播放页 78vh 抽屉统一 & 歌词顶栏减法 & 全应用 Apple Music 视觉重构**：\n  - 播放页五大抽屉（评论详情 / 音效与音质 / 加入歌单 / 智能解灰 / 更多菜单）全面对齐 Apple Music `78vh` 基准线；歌词顶栏移除「词轴」按钮并收纳至「更多」菜单底部，插件中心支持弹窗叠加不强退与返回自动还原浏览位置\n  - 首页新增 55 个官方排行榜与新歌速递（GitHub #2 / #3），重做独立私人 FM 电台页（4 模式 + 44 风格电台）、Apple 原生风设置页，并全面升级每日推荐、新歌速递、最近播放、排行榜、评论、搜索与音乐库页面视觉质感",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.2",
-  "apkFileName": "MELUNE-v2.7.2-release.apk",
-  "apkSizeBytes": 7567767,
-  "apkSha256": "8c6b621ff0ad52ea68037863df0afce93b7b8b0af3662866cde52cacc6b68e95",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.2/MELUNE-v2.7.2-release.apk"
+  "version": "2.7.3-beta.1",
+  "tag": "v2.7.3-beta.1",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.7.3-beta.1 (Beta)",
+  "publishedAt": "2026-12-03",
+  "releaseNotes": "### 抽屉上下拖动零闪烁重构 · 档案统计 Apple Music Replay 美学升级 · 本地音乐录音全链路强过滤（`melune-local-music@2.5.0`）\n- **根治「音效与音质」「评论」「个人中心」上下拖动抽屉 100% 闪烁**：\n  - [useDraggableSheet.ts](src/composables/useDraggableSheet.ts) 彻底重构为 Direct-DOM `requestAnimationFrame` 零重渲染拖拽引擎（拖动全程 0 次 Vue 重渲染）；多档位抽屉（评论 `78vh ↔ 90vh`、个人中心 `60vh ↔ 92vh`、加入歌单）改为真实 `height` 切档，固定高度抽屉（音效与音质、更多菜单、智能解灰）锁死上拉防露黑边并以 `margin-bottom` 丝滑下拉关闭，彻底消除 Android WebView 上 `transform: none ↔ translate3d` 导致的 GPU 表面升降级黑闪，同时顺带修复评论页 `78vh` 态底部输入框被平移截断的问题\n  - [apple-music.css](src/styles/apple-music.css) 移除 `.pt-pane.is-active` 静止态的冗余嵌套 `translate3d(0, 0, 0)` 并为 `.lg-scrim` 增加 `overflow: hidden`，全站 6 大高频抽屉全部直连 `setSheetEl`\n- **个人中心「档案统计」Apple Music Replay 旗舰升级**：\n  - [AccountVipSheet.vue](src/components/AccountVipSheet.vue) 顶部重做为头像柔光渐变「个人音乐名片」大气头卡，重排核心听歌时长 / 乐龄 / 等级三栏高对比指标与舒展社交底栏\n  - [ListeningStatsChart.vue](src/components/ListeningStatsChart.vue) 新增顶部 Bento 概览三卡、渐变高光柱状图，以及带前三名奖牌徽标与播放占比进度条的热歌 Top 5 榜单\n- **全链路修通本地音乐录音文件过滤（`melune-local-music@2.5.0`）**：\n  - [EchoSystemPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt) 全面补齐国产主流 ROM（ColorOS / HyperOS / OriginOS / HarmonyOS）录音目录（`Record`、`call_rec`、`Music/Recordings`、`通话`/`语音` 等）与包含式文件名规则（`标准录音`、`新录音`、`会议录音`、纯时间戳录音及 `MediaStore.IS_MUSIC` 辅助判别）；修复「仅扫指定目录」与 SAF 文件管理器目录跳过 `excludeRecordings` 的漏洞\n  - 升级官方插件 `melune-local-music@2.5.0`：新增前端缓存/展示层即时双保险过滤、全模式常显排除录音开关、「按文件夹」自动隐藏已屏蔽录音目录，并在目录详情内新增「一键屏蔽此目录」操作",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.3-beta.1",
+  "apkFileName": "MELUNE-v2.7.3-beta.1-release.apk",
+  "apkSizeBytes": 7573135,
+  "apkSha256": "10a97f96ba92505f3b8a0bc5ad91e562e02081d9b9f58b735b24c36db9666444",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.3-beta.1/MELUNE-v2.7.3-beta.1-release.apk"
 }
