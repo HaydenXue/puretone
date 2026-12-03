@@ -1,5 +1,22 @@
 # MELUNE 更新日志
 
+## v2.7.3
+
+### 全站抽屉零闪烁终极架构 · 白色模式 5 大页面浅彩玻璃重构 · 完整平板横竖屏适配 · 旧机插件图标修复 · 本地音乐录音全链路过滤
+- **彻底根治底部抽屉上下拖动闪烁 & 松手关闭闪回原尺寸**：
+  - [useDraggableSheet.ts](src/composables/useDraggableSheet.ts) 全面重构为 Direct-DOM `requestAnimationFrame`「固定舒适高度 + 纯下拉关闭」防闪烁引擎，废除评论（`78vh`）、个人中心（`88vh`）、插件详情（`80vh`）、加入歌单（`78vh`）、歌词海报（`88vh`）等全部抽屉的 120Hz 手拉改高度重排，彻底消除 Android WebView 闪烁
+  - 修复松手触发关闭前重置内联样式导致面板先弹回原尺寸闪一帧的缺陷，关闭时锁定当前拖拽位移直接平滑滑出屏幕底部；移除 `.pt-pane.is-active` 静止态冗余 `translate3d(0, 0, 0)`，并落地自动化防闪烁 CI 永久红线守卫
+- **白色模式“大黑块”全面重构（5 大页面统一日/夜双态浅彩玻璃）**：
+  - [apple-music.css](src/styles/apple-music.css) 新增 `--ml-hero-*` 日/夜双态编辑头图语义令牌，白色模式采用通透浅彩渐变与深炭墨色字体，深色模式保持暗夜氛围
+  - 一次性重构 **档案统计**（[AccountVipSheet.vue](src/components/AccountVipSheet.vue) + [ListeningStatsChart.vue](src/components/ListeningStatsChart.vue) Bento 三卡与热歌排行）、**最近播放**（[RecentPlaysView.vue](src/views/RecentPlaysView.vue)）、**私人 FM**（[PersonalFmView.vue](src/views/PersonalFmView.vue) 三态浅彩黑胶舞台）、**每日推荐**（[DailyRecommendView.vue](src/views/DailyRecommendView.vue)）与 **新歌速递**（[NewSongsView.vue](src/views/NewSongsView.vue)）
+- **完整 Apple Music 风格 Android 平板与折叠屏适配**：
+  - 原生层解除 [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) 竖屏锁死，新增 [TabletOrientationPolicy.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/TabletOrientationPolicy.kt)：手机（`sw < 600dp`）保持默认竖屏防误转，平板与折叠屏展开态（`sw >= 600dp`）默认自由横竖屏旋转且退出横屏舞台不强行掰回竖屏
+  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 新增平板横屏双栏播放舞台（左大封面与完整控台，右常驻 120Hz 逐字歌词 / 待播队列同屏切换）；同步升级平板左侧快速直达边栏、居中限宽底部抽屉与宽屏多列栅格
+- **修复部分旧版 Android WebView 手机插件商店图标隐身**：
+  - [legacyWebViewCssPlugin.ts](scripts/legacyWebViewCssPlugin.ts) 构建期全局剥离 Tailwind CSS v4 渐变中的 `in oklab` / `in oklch` 插值语法，配合 [pluginUiMeta.ts](src/services/plugins/pluginUiMeta.ts) Chromium 80+ 内联渐变与纯色底色双保险，确保全机型插件商店与精选卡图标清晰可见
+- **全链路修通本地音乐录音文件过滤（配套 `melune-local-music@2.5.0`）**：
+  - [EchoSystemPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt) 全面补齐国产主流 ROM（ColorOS / HyperOS / OriginOS / HarmonyOS）录音目录、中文命名、时间戳命名与 `MediaStore.IS_MUSIC` 判别，并修复「仅扫指定目录」与 SAF 目录跳过排除录音开关的漏洞
+
 ## v2.7.3-beta.2
 
 ### 抽屉闪烁终极根治与松手防闪回 · 白色模式 5 大页面浅彩玻璃重构 · 旧手机插件图标修复 · 完整平板横竖屏适配

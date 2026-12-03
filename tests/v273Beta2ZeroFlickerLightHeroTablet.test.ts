@@ -249,18 +249,22 @@ describe('MELUNE v2.7.3-beta.2 Zero-Flicker Iron Law, Legacy WebView Plugin Icon
     expect(npTpl.errors).toEqual([]);
   });
 
-  it('aligns v2.7.3-beta.2 version metadata and changelog cleanly', () => {
+  it('aligns v2.7.3 stable version metadata and changelog cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.7.3-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.3-beta.2');
+    expect(pkg.version).toBe('2.7.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.3');
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 54');
-    expect(gradle).toContain('versionName "2.7.3-beta.2"');
+    expect(gradle).toContain('versionCode 55');
+    expect(gradle).toContain('versionName "2.7.3"');
 
-    const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.3-beta.2');
-    expect(notes).toContain('useDraggableSheet.ts');
-    expect(notes).toContain('TabletOrientationPolicy.kt');
-    expect(notes).toContain('in oklab');
+    const stableNotes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.3');
+    expect(stableNotes).toContain('useDraggableSheet.ts');
+    expect(stableNotes).toContain('TabletOrientationPolicy.kt');
+    expect(stableNotes).toContain('in oklab');
+    expect(stableNotes).toContain('melune-local-music@2.5.0');
+
+    const beta2Notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.3-beta.2');
+    expect(beta2Notes).toContain('TabletOrientationPolicy.kt');
   });
 });
