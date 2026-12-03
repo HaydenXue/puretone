@@ -4,6 +4,9 @@ import { Icon } from '@iconify/vue';
 import iconChartBar from '@iconify/icons-tabler/chart-bar';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconMusic from '@iconify/icons-tabler/music';
+import iconFlame from '@iconify/icons-tabler/flame';
+import iconClock from '@iconify/icons-tabler/clock';
+import iconUser from '@iconify/icons-tabler/user';
 import { buildLast7DaysSeries, useStatsStore } from '@/stores/stats';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
@@ -61,6 +64,15 @@ const avgLineBottomPct = computed(() => {
   return Math.min(92, Math.max(8, Math.round((s.avgMinutes / s.maxMinutes) * 100)));
 });
 
+const topSongsSlice = computed(() => stats.topSongs.slice(0, 5));
+const maxTopSongPlays = computed(() =>
+  Math.max(1, ...topSongsSlice.value.map((item) => Number(item.count || 0))),
+);
+
+function topSongBarPct(count: number): number {
+  return Math.max(14, Math.min(100, Math.round((count / maxTopSongPlays.value) * 100)));
+}
+
 function selectDay(idx: number) {
   echoSystem.haptic('selection');
   selectedDayIdx.value = idx;
@@ -81,20 +93,33 @@ function playTopStatSong(key: string) {
 </script>
 
 <template>
-  <section class="rounded-[22px] bg-[var(--bg-card)] p-4 shadow-xs space-y-4">
-    <!-- Top Header + Segmented Toggle (iOS Screen Time Style) -->
+  <section
+    class="rounded-[24px] bg-[var(--bg-card)] border border-[var(--hairline)] p-4 shadow-xs space-y-4"
+    data-listening-stats-card
+  >
+    <!-- Apple Music Replay Header + Mode Toggle -->
     <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5 text-[15px] font-bold text-[var(--text-primary)]">
-        <Icon :icon="iconChartBar" class="w-4.5 h-4.5 am-accent-text" />
-        <span>{{ t('stats.title') }}</span>
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-7 h-7 rounded-[9px] bg-[#3456be]/12 am-accent-text inline-flex items-center justify-center shrink-0">
+          <Icon :icon="iconChartBar" class="w-4 h-4" />
+        </span>
+        <div class="min-w-0">
+          <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate">
+            {{ t('stats.title') }}
+          </div>
+          <div class="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+            REPLAY INSIGHTS
+          </div>
+        </div>
       </div>
-      <div class="flex p-0.5 rounded-xl bg-[var(--bg-subtle)]">
+
+      <div class="flex p-0.5 rounded-xl bg-[var(--bg-subtle)] shrink-0">
         <button
           type="button"
-          class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-all"
+          class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
           :class="
             mode === '7d'
-              ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
+              ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
               : 'bg-transparent text-[var(--text-secondary)]'
           "
           @click="mode = '7d'"
@@ -103,10 +128,10 @@ function playTopStatSong(key: string) {
         </button>
         <button
           type="button"
-          class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-all"
+          class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
           :class="
             mode === '24h'
-              ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
+              ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
               : 'bg-transparent text-[var(--text-secondary)]'
           "
           @click="mode = '24h'"
@@ -116,25 +141,59 @@ function playTopStatSong(key: string) {
       </div>
     </div>
 
-    <!-- Primary Metric & Selected Bar Callout -->
-    <div class="flex items-end justify-between gap-2">
+    <!-- iOS Bento 3-KPI Highlight Cards -->
+    <div class="grid grid-cols-3 gap-2" data-stats-bento-kpis>
+      <div class="rounded-[16px] bg-[var(--bg-subtle)]/60 border border-[var(--hairline)] p-2.5 min-w-0 space-y-1">
+        <span class="w-6 h-6 rounded-[7px] bg-[#ff375f]/14 text-[#ff375f] inline-flex items-center justify-center">
+          <Icon :icon="iconFlame" class="w-3.5 h-3.5" />
+        </span>
+        <div class="text-[14.5px] font-extrabold text-[var(--text-primary)] tabular-nums truncate leading-tight">
+          {{ stats.todayPlays }} {{ t('stats.songUnit') }}
+        </div>
+        <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ t('stats.todayPlays') }}</div>
+      </div>
+
+      <div class="rounded-[16px] bg-[var(--bg-subtle)]/60 border border-[var(--hairline)] p-2.5 min-w-0 space-y-1">
+        <span class="w-6 h-6 rounded-[7px] bg-[#0ea5e9]/14 text-[#0284c7] inline-flex items-center justify-center">
+          <Icon :icon="iconClock" class="w-3.5 h-3.5" />
+        </span>
+        <div class="text-[14.5px] font-extrabold text-[var(--text-primary)] tabular-nums truncate leading-tight">
+          {{ totalDurationLocalized }}
+        </div>
+        <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
+          {{ t('stats.totalPlaysSub', { count: stats.totalPlays }) }}
+        </div>
+      </div>
+
+      <div class="rounded-[16px] bg-[var(--bg-subtle)]/60 border border-[var(--hairline)] p-2.5 min-w-0 space-y-1">
+        <span class="w-6 h-6 rounded-[7px] bg-[#f59e0b]/15 text-[#d97706] inline-flex items-center justify-center">
+          <Icon :icon="iconUser" class="w-3.5 h-3.5" />
+        </span>
+        <div class="text-[14.5px] font-extrabold text-[var(--text-primary)] truncate leading-tight">
+          {{ stats.topArtist?.name || '--' }}
+        </div>
+        <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ t('stats.topArtist') }}</div>
+      </div>
+    </div>
+
+    <!-- Primary Metric & Active Bar Callout -->
+    <div class="flex items-end justify-between gap-2 pt-0.5">
       <div v-if="mode === '7d'">
         <div class="text-[11px] font-medium text-[var(--text-secondary)]">{{ t('stats.avg7dLabel') }}</div>
-        <div class="text-[26px] font-bold tracking-tight text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
+        <div class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
           {{ formatMinutesPretty(weekSeries.avgMinutes) }}
         </div>
       </div>
       <div v-else>
         <div class="text-[11px] font-medium text-[var(--text-secondary)]">{{ t('stats.todayTotalLabel') }}</div>
-        <div class="text-[26px] font-bold tracking-tight text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
+        <div class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
           {{ formatMinutesPretty(hourSeries.totalMinutes) }}
         </div>
       </div>
 
-      <!-- Tap-selected bar pill -->
       <div
         v-if="mode === '7d' && activeDay"
-        class="px-2.5 py-1.5 rounded-xl bg-[var(--bg-subtle)]/75 text-right"
+        class="px-3 py-1.5 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] text-right"
       >
         <div class="text-[10px] text-[var(--text-secondary)] font-medium">{{ activeDay.fullLabel }}</div>
         <div class="text-[12px] font-bold am-accent-text tabular-nums">
@@ -143,7 +202,7 @@ function playTopStatSong(key: string) {
       </div>
       <div
         v-else-if="mode === '24h' && activeHour"
-        class="px-2.5 py-1.5 rounded-xl bg-[var(--bg-subtle)]/75 text-right"
+        class="px-3 py-1.5 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] text-right"
       >
         <div class="text-[10px] text-[var(--text-secondary)] font-medium">
           {{ activeHour.label }} – {{ String((activeHour.hour + 1) % 24).padStart(2, '0') }}:00
@@ -154,10 +213,9 @@ function playTopStatSong(key: string) {
       </div>
     </div>
 
-    <!-- MODE 1: 7-Day Vertical Bar Chart with Dashed Daily Average Reference Line -->
-    <div v-if="mode === '7d'" class="pt-2">
+    <!-- MODE 1: 7-Day Vertical Bar Chart with Dashed Daily Average Line -->
+    <div v-if="mode === '7d'" class="pt-1.5">
       <div class="relative h-[132px] pr-11">
-        <!-- Dashed Y-axis gridlines -->
         <div class="absolute inset-x-0 top-0 border-t border-dashed border-[var(--hairline)] flex justify-end">
           <span class="text-[10px] text-[var(--text-tertiary)] tabular-nums -mt-2 pl-1 whitespace-nowrap">{{ weekSeries.maxMinutes }}{{ t('stats.minShort') }}</span>
         </div>
@@ -166,7 +224,6 @@ function playTopStatSong(key: string) {
         </div>
         <div class="absolute inset-x-0 bottom-0 border-t border-[var(--hairline)]" />
 
-        <!-- iOS Screen Time Dashed Average Line -->
         <div
           v-if="weekSeries.avgMinutes > 0"
           class="absolute inset-x-0 z-10 pointer-events-none flex justify-end items-center"
@@ -176,22 +233,21 @@ function playTopStatSong(key: string) {
           <span class="text-[10px] font-semibold text-[#2fb350] pl-1 shrink-0 whitespace-nowrap">{{ t('stats.avgLine') }}</span>
         </div>
 
-        <!-- 7 Interactive Bars -->
         <div class="relative z-20 h-full grid grid-cols-7 gap-2 items-end pt-1">
           <button
             v-for="(day, idx) in weekSeries.days"
             :key="day.dateKey"
             type="button"
-            class="h-full flex flex-col justify-end items-center bg-transparent border-0 p-0 cursor-pointer group"
+            class="h-full flex flex-col justify-end items-center bg-transparent border-0 p-0 cursor-pointer"
             :aria-label="`${day.fullLabel} ${day.minutes}${t('stats.minShort')}`"
             @click="selectDay(idx)"
           >
             <div class="w-full max-w-[26px] h-full flex items-end justify-center">
               <div
-                class="w-full rounded-t-[8px] rounded-b-[4px] transition-all duration-300"
+                class="w-full rounded-t-[9px] rounded-b-[4px] transition-all duration-300"
                 :class="
                   selectedDayIdx === idx
-                    ? 'bar-active shadow-sm'
+                    ? 'bar-active shadow-xs'
                     : day.isToday
                       ? 'bar-today'
                       : 'bar-muted'
@@ -205,7 +261,6 @@ function playTopStatSong(key: string) {
         </div>
       </div>
 
-      <!-- X-Axis Weekday Labels -->
       <div class="grid grid-cols-7 gap-2 pr-11 mt-1.5 text-center">
         <button
           v-for="(day, idx) in weekSeries.days"
@@ -221,7 +276,7 @@ function playTopStatSong(key: string) {
     </div>
 
     <!-- MODE 2: Today 24-Hour Activity Bar Chart -->
-    <div v-else class="pt-2">
+    <div v-else class="pt-1.5">
       <div class="relative h-[132px] pr-11">
         <div class="absolute inset-x-0 top-0 border-t border-dashed border-[var(--hairline)] flex justify-end">
           <span class="text-[10px] text-[var(--text-tertiary)] tabular-nums -mt-2 pl-1 whitespace-nowrap">{{ hourSeries.maxMinutes }}{{ t('stats.minShort') }}</span>
@@ -251,7 +306,6 @@ function playTopStatSong(key: string) {
         </div>
       </div>
 
-      <!-- 24h Time Axis Ticks -->
       <div class="flex items-center justify-between pr-11 mt-1.5 text-[10px] text-[var(--text-tertiary)] tabular-nums">
         <span>0{{ t('stats.hourShort') }}</span>
         <span>6{{ t('stats.hourShort') }}</span>
@@ -261,51 +315,56 @@ function playTopStatSong(key: string) {
       </div>
     </div>
 
-    <!-- Compact Summary Strip -->
-    <div class="grid grid-cols-3 gap-2 pt-1 text-center">
-      <div class="rounded-2xl bg-[var(--bg-subtle)]/55 py-2.5 px-1.5 min-w-0">
-        <div class="text-[14px] font-bold text-[var(--text-primary)] tabular-nums truncate">{{ stats.todayPlays }} {{ t('stats.songUnit') }}</div>
-        <div class="text-[10.5px] text-[var(--text-secondary)] mt-0.5 truncate">{{ t('stats.todayPlays') }}</div>
-      </div>
-      <div class="rounded-2xl bg-[var(--bg-subtle)]/55 py-2.5 px-1.5 min-w-0">
-        <div class="text-[14px] font-bold text-[var(--text-primary)] tabular-nums truncate">
-          {{ totalDurationLocalized }}
-        </div>
-        <div class="text-[10.5px] text-[var(--text-secondary)] mt-0.5 truncate">{{ t('stats.totalPlaysSub', { count: stats.totalPlays }) }}</div>
-      </div>
-      <div class="rounded-2xl bg-[var(--bg-subtle)]/55 py-2.5 px-1.5 min-w-0">
-        <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
-          {{ stats.topArtist?.name || '--' }}
-        </div>
-        <div class="text-[10.5px] text-[var(--text-secondary)] mt-0.5 truncate">{{ t('stats.topArtist') }}</div>
-      </div>
-    </div>
-
-    <!-- Top Played Songs -->
-    <div v-if="stats.topSongs.length" class="pt-3 am-hairline-t space-y-1.5">
-      <div class="flex items-center justify-between mb-1">
-        <span class="text-[12px] font-semibold text-[var(--text-secondary)]">{{ t('stats.topSongs', { count: Math.min(5, stats.topSongs.length) }) }}</span>
+    <!-- Top Played Songs with Podium Medals & Proportional Play Bars -->
+    <div v-if="topSongsSlice.length" class="pt-3 am-hairline-t space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="text-[12.5px] font-bold text-[var(--text-primary)]">
+          {{ t('stats.topSongs', { count: topSongsSlice.length }) }}
+        </span>
         <span class="text-[11px] text-[var(--text-tertiary)]">{{ t('stats.tapToPlay') }}</span>
       </div>
-      <div
-        v-for="(item, idx) in stats.topSongs.slice(0, 5)"
-        :key="item.key"
-        class="flex items-center gap-2.5 py-1.5 cursor-pointer am-tap"
-        @click="playTopStatSong(item.key)"
-      >
-        <span class="w-4 text-[12px] font-bold tabular-nums am-accent-text text-center">{{ idx + 1 }}</span>
-        <div class="w-9 h-9 rounded-[8px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center">
-          <img v-if="item.coverUrl" :src="item.coverUrl" class="w-full h-full object-cover" alt="" />
-          <Icon v-else :icon="iconMusic" class="w-4 h-4 text-[var(--text-tertiary)]" />
+      <div class="space-y-1.5">
+        <div
+          v-for="(item, idx) in topSongsSlice"
+          :key="item.key"
+          class="flex items-center gap-2.5 p-2 rounded-[14px] bg-[var(--bg-subtle)]/42 cursor-pointer am-tap"
+          @click="playTopStatSong(item.key)"
+        >
+          <span
+            class="w-6 h-6 rounded-[7px] inline-flex items-center justify-center text-[11.5px] font-extrabold tabular-nums shrink-0"
+            :class="
+              idx === 0
+                ? 'bg-[#ff3b30]/14 text-[#ff3b30]'
+                : idx === 1
+                  ? 'bg-[#ff9500]/14 text-[#e08200]'
+                  : idx === 2
+                    ? 'bg-[#f59e0b]/14 text-[#d97706]'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+            "
+          >
+            {{ idx + 1 }}
+          </span>
+          <div class="w-10 h-10 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 flex items-center justify-center">
+            <img v-if="item.coverUrl" :src="item.coverUrl" class="w-full h-full object-cover" alt="" />
+            <Icon v-else :icon="iconMusic" class="w-4 h-4 text-[var(--text-tertiary)]" />
+          </div>
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[13px] font-bold text-[var(--text-primary)] truncate">{{ item.title }}</div>
+              <span class="text-[11px] font-semibold am-accent-text tabular-nums shrink-0">
+                {{ t('stats.playCount', { count: item.count }) }}
+              </span>
+            </div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate leading-none">{{ item.artist }}</div>
+            <div class="h-1 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+              <div
+                class="h-full rounded-full stats-rank-fill"
+                :style="{ width: `${topSongBarPct(item.count)}%` }"
+              />
+            </div>
+          </div>
+          <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
         </div>
-        <div class="min-w-0 flex-1">
-          <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ item.title }}</div>
-          <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ item.artist }}</div>
-        </div>
-        <span class="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
-          {{ t('stats.playCount', { count: item.count }) }}
-        </span>
-        <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
       </div>
     </div>
   </section>
@@ -317,7 +376,7 @@ function playTopStatSong(key: string) {
 }
 
 .bar-active {
-  background: var(--accent);
+  background: linear-gradient(180deg, var(--accent) 0%, rgba(52, 86, 190, 0.72) 100%);
 }
 
 .bar-today {
@@ -332,5 +391,10 @@ function playTopStatSong(key: string) {
 
 .bar-empty {
   background: var(--bg-subtle);
+}
+
+.stats-rank-fill {
+  background: var(--accent);
+  opacity: 0.65;
 }
 </style>

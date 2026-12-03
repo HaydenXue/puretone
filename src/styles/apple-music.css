@@ -260,9 +260,10 @@ html.np-dark-backdrop body {
   -webkit-backface-visibility: hidden;
 }
 
-/* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker over NowPlaying!) */
+/* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker; clips negative-margin dismiss slide) */
 .lg-scrim {
   background-color: var(--lg-scrim);
+  overflow: hidden;
 }
 
 /* Liquid Glass Pill Button on Dark/Fluid Backgrounds */
@@ -506,11 +507,11 @@ html.np-dark-backdrop body {
   opacity: 1;
   pointer-events: auto;
   visibility: visible;
-  transform: translate3d(0, 0, 0);
+  transform: none;
   z-index: 2;
   transition:
-    transform 300ms var(--spring-ease),
-    opacity 210ms ease,
+    transform 260ms var(--spring-ease),
+    opacity 200ms ease,
     visibility 0s linear 0s;
 }
 

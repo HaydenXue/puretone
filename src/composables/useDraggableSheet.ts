@@ -1,8 +1,8 @@
-import { computed, ref, type Ref } from 'vue';
+import { computed, getCurrentInstance, onUnmounted, ref, type Ref } from 'vue';
 import { echoSystem } from '@/native/echoSystem';
 
 export interface DraggableSheetOptions {
-  /** Height detents as viewport height ratios (ascending), e.g. [0.60, 0.92] */
+  /** Height detents as viewport height ratios (ascending), e.g. [0.78, 0.90] */
   detents?: number[];
   /** Index into detents when sheet opens */
   initialDetentIndex?: number;
@@ -12,10 +12,15 @@ export interface DraggableSheetOptions {
   onDismiss: () => void;
 }
 
+export interface ZeroFlickerSheetFrame {
+  /** Explicit pixel height for multi-detent sheets, or null for fixed-height CSS sheets */
+  heightPx: number | null;
+  /** Non-positive bottom margin (<= 0) for downward dismiss slide without GPU transform toggles */
+  marginBottomPx: number;
+}
+
 /**
- * Pure GPU offset calculator (zero CSS height reflows!):
- * Keeps the sheet at fixed max detent height and expresses intermediate detents & drags
- * purely via Y-axis translate3d(0, offsetPx, 0) with gentle upward rubber-banding.
+ * Legacy pure offset calculator preserved for backward-compatible unit tests.
  */
 export function computeDetentOffsetPx(
   detents: number[],
@@ -33,16 +38,63 @@ export function computeDetentOffsetPx(
   const baseOffset = Math.max(0, maxPx - sorted[clampedIdx] * vh);
   const raw = baseOffset + dragDeltaY;
   if (raw < 0) {
-    // Subtle rubber-band resistance above max detent
     return Math.round(raw * 0.16);
   }
   return Math.round(raw);
 }
 
 /**
- * 120fps GPU-composited iOS bottom sheet drag controller.
- * IMPORTANT: Always wrap the panel inside an outer `.lg-sheet-slide` handled by Vue
- * `<Transition name="lg-modal">` so enter/leave slide-up animations are NEVER overridden!
+ * Zero-flicker sheet geometry calculator for Android Chromium WebView:
+ * - Multi-detent sheets adjust real `height` between min/max detents (so sticky bottom bars like
+ *   SongCommentsSheet's composer stay 100% visible at 78vh AND zero `translate3d` layer toggles occur!)
+ * - Fixed-height sheets clamp upward pull strictly to 0 (never exposing a dark bottom gap) and slide
+ *   downward via negative `margin-bottom` inside the `overflow: hidden` flex-end scrim (zero GPU
+ *   RenderSurface promotion/demotion flash!).
+ */
+export function computeZeroFlickerSheetFrame(
+  detents: number[],
+  detentIndex: number,
+  viewportH: number,
+  dragDeltaY: number,
+): ZeroFlickerSheetFrame {
+  const vh = Math.max(400, Number.isFinite(viewportH) ? viewportH : 840);
+  if (!detents.length) {
+    return {
+      heightPx: null,
+      marginBottomPx: dragDeltaY > 0 ? -Math.round(dragDeltaY) : 0,
+    };
+  }
+  const sorted = [...detents].sort((a, b) => a - b);
+  const clampedIdx = Math.min(Math.max(0, detentIndex), sorted.length - 1);
+  const minPx = Math.round(sorted[0] * vh);
+  const maxPx = Math.round(sorted[sorted.length - 1] * vh);
+  const basePx = Math.round(sorted[clampedIdx] * vh);
+  const targetH = basePx - dragDeltaY;
+
+  if (targetH > maxPx) {
+    const resistancePx = Math.min(20, (targetH - maxPx) * 0.12);
+    return {
+      heightPx: Math.round(maxPx + resistancePx),
+      marginBottomPx: 0,
+    };
+  }
+  if (targetH >= minPx) {
+    return {
+      heightPx: Math.round(targetH),
+      marginBottomPx: 0,
+    };
+  }
+  return {
+    heightPx: minPx,
+    marginBottomPx: -Math.round(minPx - targetH),
+  };
+}
+
+/**
+ * Direct-DOM rAF zero-flicker bottom sheet drag controller.
+ * - ZERO reactive Vue re-renders during 120Hz touchmove dragging
+ * - ZERO `transform: none <-> translate3d(...)` GPU RenderSurface promotion/demotion flashes
+ * - Always wraps the panel inside `.lg-sheet-slide` handled by Vue `<Transition name="lg-modal" appear>`.
  */
 export function useDraggableSheet(options: DraggableSheetOptions) {
   const detents = options.detents && options.detents.length ? [...options.detents].sort((a, b) => a - b) : [];
@@ -53,54 +105,126 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
 
   const detentIndex = ref(defaultIdx);
   const isDragging = ref(false);
-  const dragDeltaY = ref(0);
 
+  let sheetEl: HTMLElement | null = null;
+  let dragDeltaY = 0;
   let startY = 0;
   let lastY = 0;
   let lastAt = 0;
   let velocityY = 0; // px/ms
   let active = false;
-
-  function reset() {
-    detentIndex.value = defaultIdx;
-    isDragging.value = false;
-    dragDeltaY.value = 0;
-    active = false;
-  }
+  let paintRaf = 0;
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
   function getViewportH(): number {
     return typeof window !== 'undefined' ? Math.max(480, window.innerHeight) : 840;
   }
 
-  const sheetStyle = computed((): Record<string, string> => {
-    const vh = getViewportH();
-    const maxDetent = detents.length ? detents[detents.length - 1] : 0;
-    const offsetY = computeDetentOffsetPx(detents, detentIndex.value, vh, isDragging.value ? dragDeltaY.value : 0);
+  function cancelPendingPaint() {
+    if (paintRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(paintRaf);
+      paintRaf = 0;
+    }
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+  }
 
-    const style: Record<string, string> = {};
-    if (maxDetent > 0) {
-      style.height = `${Math.round(maxDetent * vh)}px`;
+  function setSheetEl(el: unknown) {
+    if (el instanceof HTMLElement) {
+      sheetEl = el;
+    } else if (el === null) {
+      sheetEl = null;
     }
-    if (isDragging.value) {
-      style.transform = `translate3d(0, ${offsetY}px, 0)`;
-      style.transition = 'none';
-    } else if (offsetY !== 0) {
-      style.transform = `translate3d(0, ${offsetY}px, 0)`;
-      style.transition = 'transform 340ms var(--spring-ease)';
+  }
+
+  function captureSheetElFromEvent(e: TouchEvent) {
+    if (sheetEl && sheetEl.isConnected) return;
+    const cur = e.currentTarget as HTMLElement | null;
+    const found = cur?.closest?.('.lg-sheet-panel') as HTMLElement | null;
+    if (found) sheetEl = found;
+  }
+
+  function applyDirectDragFrame() {
+    paintRaf = 0;
+    const el = sheetEl;
+    if (!el || !active) return;
+    const frame = computeZeroFlickerSheetFrame(detents, detentIndex.value, getViewportH(), dragDeltaY);
+    el.style.transition = 'none';
+    if (frame.heightPx !== null) {
+      el.style.height = `${frame.heightPx}px`;
     }
-    // At rest (offsetY === 0 & not dragging), omit transform/transition completely so Android WebView
-    // never wraps the entire sheet in a redundant nested GPU RenderSurface that flashes during inner tab switches.
-    return style;
+    el.style.marginBottom = frame.marginBottomPx !== 0 ? `${frame.marginBottomPx}px` : '';
+  }
+
+  function scheduleDirectDragFrame() {
+    if (paintRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      paintRaf = requestAnimationFrame(applyDirectDragFrame);
+    } else {
+      applyDirectDragFrame();
+    }
+  }
+
+  function clearInlineDragStyles() {
+    const el = sheetEl;
+    if (!el) return;
+    el.style.transition = '';
+    el.style.marginBottom = '';
+    if (detents.length > 0) {
+      el.style.height = `${Math.round(detents[detentIndex.value] * getViewportH())}px`;
+    } else {
+      el.style.height = '';
+    }
+  }
+
+  function animateBackToRest() {
+    const el = sheetEl;
+    if (!el) return;
+    const targetH = detents.length > 0 ? Math.round(detents[detentIndex.value] * getViewportH()) : null;
+    el.style.transition = 'height 260ms var(--spring-ease), margin-bottom 260ms var(--spring-ease)';
+    if (targetH !== null) {
+      el.style.height = `${targetH}px`;
+    }
+    el.style.marginBottom = '0px';
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (!active && sheetEl === el) {
+        el.style.transition = '';
+        el.style.marginBottom = '';
+      }
+    }, 280);
+  }
+
+  function reset() {
+    cancelPendingPaint();
+    detentIndex.value = defaultIdx;
+    isDragging.value = false;
+    dragDeltaY = 0;
+    active = false;
+    clearInlineDragStyles();
+  }
+
+  // Resting sheet style ONLY emits static detent height — ZERO transform / ZERO transition / ZERO dragDeltaY dependency!
+  const sheetStyle = computed((): Record<string, string> => {
+    if (!detents.length) return {};
+    const vh = getViewportH();
+    return {
+      height: `${Math.round(detents[detentIndex.value] * vh)}px`,
+    };
   });
 
   function beginDrag(clientY: number) {
+    cancelPendingPaint();
     active = true;
     isDragging.value = true;
     startY = clientY;
     lastY = clientY;
     lastAt = performance.now();
     velocityY = 0;
-    dragDeltaY.value = 0;
+    dragDeltaY = 0;
   }
 
   function updateDrag(clientY: number) {
@@ -110,17 +234,19 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     velocityY = (clientY - lastY) / dt;
     lastY = clientY;
     lastAt = now;
-    dragDeltaY.value = clientY - startY;
+    dragDeltaY = clientY - startY;
+    scheduleDirectDragFrame();
   }
 
   function endDrag() {
     if (!active) return;
+    cancelPendingPaint();
     active = false;
     isDragging.value = false;
 
-    const dy = dragDeltaY.value;
+    const dy = dragDeltaY;
     const vy = velocityY;
-    dragDeltaY.value = 0;
+    dragDeltaY = 0;
 
     if (detents.length > 0) {
       const vh = getViewportH();
@@ -128,14 +254,13 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
       const projectedH = basePx - dy - vy * 140;
       const minPx = detents[0] * vh;
 
-      // Fast downward flick or pulled clearly below lowest detent -> dismiss
       if ((vy > 0.72 && detentIndex.value === 0) || projectedH < minPx - 115 || (vy > 1.2 && dy > 85)) {
         echoSystem.haptic('light');
+        clearInlineDragStyles();
         options.onDismiss();
         return;
       }
 
-      // Snap to closest detent
       let bestIdx = 0;
       let bestDist = Number.POSITIVE_INFINITY;
       for (let i = 0; i < detents.length; i += 1) {
@@ -149,18 +274,22 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
         detentIndex.value = bestIdx;
         echoSystem.haptic('selection');
       }
+      animateBackToRest();
       return;
     }
 
-    // Single-detent sheet dismiss check
+    // Fixed-height sheet dismiss check (only downward drags)
     if (dy > 96 || (vy > 0.62 && dy > 38)) {
       echoSystem.haptic('light');
+      clearInlineDragStyles();
       options.onDismiss();
+      return;
     }
+    animateBackToRest();
   }
 
-  // Handle/Header direct touch handlers
   function onHandleTouchStart(e: TouchEvent) {
+    captureSheetElFromEvent(e);
     const t = e.touches[0];
     if (!t) return;
     beginDrag(t.clientY);
@@ -178,11 +307,11 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     endDrag();
   }
 
-  // Scroll-container top-chaining (pull down smoothly when scrolled to very top)
   let bodyStartY = 0;
   let bodyTracking = false;
 
   function onBodyTouchStart(e: TouchEvent) {
+    captureSheetElFromEvent(e);
     const scroller = options.scrollElRef?.value;
     if (!scroller || scroller.scrollTop > 2) {
       bodyTracking = false;
@@ -216,10 +345,18 @@ export function useDraggableSheet(options: DraggableSheetOptions) {
     if (active) endDrag();
   }
 
+  if (getCurrentInstance()) {
+    onUnmounted(() => {
+      cancelPendingPaint();
+      sheetEl = null;
+    });
+  }
+
   return {
     detentIndex,
     isDragging,
     sheetStyle,
+    setSheetEl,
     reset,
     onHandleTouchStart,
     onHandleTouchMove,

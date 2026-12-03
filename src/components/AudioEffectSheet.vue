@@ -484,7 +484,8 @@ watch(
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
-          class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)] shadow-2xl"
+          :ref="dragSheet.setSheetEl"
+          class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)]"
           :style="dragSheet.sheetStyle.value"
           data-audio-effect-sheet
         >

@@ -726,6 +726,7 @@ watch(
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
+          :ref="dragSheet.setSheetEl"
           class="lg-sheet-panel rounded-t-[28px] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
           data-song-comments-sheet

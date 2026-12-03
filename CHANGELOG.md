@@ -1,5 +1,18 @@
 # MELUNE 更新日志
 
+## v2.7.3-beta.1
+
+### 抽屉上下拖动零闪烁重构 · 档案统计 Apple Music Replay 美学升级 · 本地音乐录音全链路强过滤（`melune-local-music@2.5.0`）
+- **根治「音效与音质」「评论」「个人中心」上下拖动抽屉 100% 闪烁**：
+  - [useDraggableSheet.ts](src/composables/useDraggableSheet.ts) 彻底重构为 Direct-DOM `requestAnimationFrame` 零重渲染拖拽引擎（拖动全程 0 次 Vue 重渲染）；多档位抽屉（评论 `78vh ↔ 90vh`、个人中心 `60vh ↔ 92vh`、加入歌单）改为真实 `height` 切档，固定高度抽屉（音效与音质、更多菜单、智能解灰）锁死上拉防露黑边并以 `margin-bottom` 丝滑下拉关闭，彻底消除 Android WebView 上 `transform: none ↔ translate3d` 导致的 GPU 表面升降级黑闪，同时顺带修复评论页 `78vh` 态底部输入框被平移截断的问题
+  - [apple-music.css](src/styles/apple-music.css) 移除 `.pt-pane.is-active` 静止态的冗余嵌套 `translate3d(0, 0, 0)` 并为 `.lg-scrim` 增加 `overflow: hidden`，全站 6 大高频抽屉全部直连 `setSheetEl`
+- **个人中心「档案统计」Apple Music Replay 旗舰升级**：
+  - [AccountVipSheet.vue](src/components/AccountVipSheet.vue) 顶部重做为头像柔光渐变「个人音乐名片」大气头卡，重排核心听歌时长 / 乐龄 / 等级三栏高对比指标与舒展社交底栏
+  - [ListeningStatsChart.vue](src/components/ListeningStatsChart.vue) 新增顶部 Bento 概览三卡、渐变高光柱状图，以及带前三名奖牌徽标与播放占比进度条的热歌 Top 5 榜单
+- **全链路修通本地音乐录音文件过滤（`melune-local-music@2.5.0`）**：
+  - [EchoSystemPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt) 全面补齐国产主流 ROM（ColorOS / HyperOS / OriginOS / HarmonyOS）录音目录（`Record`、`call_rec`、`Music/Recordings`、`通话`/`语音` 等）与包含式文件名规则（`标准录音`、`新录音`、`会议录音`、纯时间戳录音及 `MediaStore.IS_MUSIC` 辅助判别）；修复「仅扫指定目录」与 SAF 文件管理器目录跳过 `excludeRecordings` 的漏洞
+  - 升级官方插件 `melune-local-music@2.5.0`：新增前端缓存/展示层即时双保险过滤、全模式常显排除录音开关、「按文件夹」自动隐藏已屏蔽录音目录，并在目录详情内新增「一键屏蔽此目录」操作
+
 ## v2.7.2
 
 ### 全新 4 标签音频工作台 · 内置 7 大云端歌曲音效与空间卷积 · 常驻听歌识曲悬浮球 · 弱网自愈与连播修复 · 全仓防闪烁架构治理 · 全站 Apple Music 视觉重构

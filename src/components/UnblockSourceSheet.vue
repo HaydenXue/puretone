@@ -104,6 +104,7 @@ function platformBadge(cand: UnblockCandidate): string {
     >
       <div class="lg-sheet-slide" @click.stop>
         <div
+          :ref="dragSheet.setSheetEl"
           class="lg-sheet-panel rounded-t-[28px] h-[78vh] max-h-[78vh] flex flex-col pb-[calc(var(--safe-bottom)+14px)]"
           :style="dragSheet.sheetStyle.value"
         >

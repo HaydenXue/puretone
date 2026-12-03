@@ -213,6 +213,7 @@ async function copyTitle() {
     <div v-if="song" class="fixed inset-0 z-[80] flex flex-col justify-end lg-scrim" @click="close">
       <div class="lg-sheet-slide" @click.stop>
         <div
+          :ref="dragSheet.setSheetEl"
           class="lg-sheet-panel rounded-t-[28px] px-4 pt-2 pb-[calc(var(--safe-bottom)+18px)] space-y-3 max-h-[78vh] flex flex-col overflow-hidden"
           :style="dragSheet.sheetStyle.value"
           data-song-action-sheet
