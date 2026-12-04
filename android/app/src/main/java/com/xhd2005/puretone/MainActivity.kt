@@ -12,15 +12,39 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import com.getcapacitor.BridgeActivity
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
+import com.xhd2005.puretone.overlay.DynamicIslandOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoPlayerPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
 import com.xhd2005.puretone.plugins.TabletOrientationPolicy
+import java.lang.ref.WeakReference
 
 class MainActivity : BridgeActivity() {
 
+    companion object {
+        @Volatile
+        private var activeActivityRef: WeakReference<MainActivity>? = null
+
+        /**
+         * Gently nudges WebView timers & JS task queue back awake when EchoPlaybackService
+         * emits a critical track-transition or recovery event while backgrounded.
+         */
+        fun ensureWebViewAwakeForPlayback() {
+            val act = activeActivityRef?.get() ?: return
+            if (act.isFinishing || act.isDestroyed) return
+            act.runOnUiThread {
+                try {
+                    act.bridge?.webView?.onResume()
+                    act.bridge?.webView?.resumeTimers()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        activeActivityRef = WeakReference(this)
         // Strictly allow WebView remote debugging in Debug builds only (never leak tokens in Release)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         registerPlugin(EchoHttpPlugin::class.java)
@@ -55,9 +79,11 @@ class MainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        activeActivityRef = WeakReference(this)
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
         DesktopLyricsOverlayManager.onAppResume(applicationContext)
+        DynamicIslandOverlayManager.setAppInForeground(applicationContext, true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -106,14 +132,37 @@ class MainActivity : BridgeActivity() {
     override fun onPause() {
         super.onPause()
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
-        // Keep lightweight WebView JS timers alive while music is actively playing in background
-        // (e.g. screen-off pocket playback during cycling) so upcoming tracks keep pre-resolving.
+        DynamicIslandOverlayManager.setAppInForeground(applicationContext, false)
+        // Capacitor's BridgeActivity.onPause() pauses WebView timers & renderer tasks;
+        // re-resume while music is actively playing so background OEM ROMs (ColorOS/OriginOS/HyperOS)
+        // don't immediately starve track-switch & FM replenishment callbacks.
         if (EchoPlaybackService.isActivelyPlaying()) {
             try {
+                bridge?.webView?.onResume()
                 bridge?.webView?.resumeTimers()
             } catch (_: Exception) {
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
+        DynamicIslandOverlayManager.setAppInForeground(applicationContext, false)
+        if (EchoPlaybackService.isActivelyPlaying()) {
+            try {
+                bridge?.webView?.onResume()
+                bridge?.webView?.resumeTimers()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (activeActivityRef?.get() === this) {
+            activeActivityRef = null
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

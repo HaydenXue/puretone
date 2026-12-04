@@ -17,18 +17,35 @@ import { echoSystem } from '@/native/echoSystem';
 import MiniPlayerPill from '@/components/MiniPlayerPill.vue';
 import AvatarButton from '@/components/AvatarButton.vue';
 import PureToneMark from '@/components/PureToneMark.vue';
+import { useEdgeSwipeBack } from '@/composables/useEdgeSwipeBack';
 
 const route = useRoute();
 const router = useRouter();
 const ui = useUiStore();
 const { t } = useI18n();
 
+const mainViewportRef = ref<HTMLElement | null>(null);
 const activeTab = computed(() => String(route.meta?.tab || 'home'));
-const transitionName = ref<'ios-push' | 'ios-pop' | 'ios-tab'>('ios-tab');
+const transitionName = ref<'ios-push' | 'ios-pop' | 'ios-tab' | 'ios-instant'>('ios-tab');
+let suppressNextPopTransition = false;
+
+const { onEdgeTouchStart, onEdgeTouchMove, onEdgeTouchEnd, onEdgeTouchCancel } = useEdgeSwipeBack({
+  containerRef: mainViewportRef,
+  canGoBack: () => Number(route.meta?.depth ?? 0) > 0 && !ui.nowPlayingOpen,
+  onCommitBack: () => {
+    suppressNextPopTransition = true;
+    router.back();
+  },
+});
 
 const removeBeforeEach = router.beforeEach((to, from) => {
   if (to.fullPath !== from.fullPath && ui.batchDockActive) {
     ui.setBatchDock(false);
+  }
+  if (suppressNextPopTransition) {
+    suppressNextPopTransition = false;
+    transitionName.value = 'ios-instant';
+    return;
   }
   const toDepth = Number(to.meta?.depth ?? 0);
   const fromDepth = Number(from.meta?.depth ?? 0);
@@ -145,8 +162,15 @@ function openAccountSection(section: 'plugins' | 'settings') {
         </div>
       </aside>
 
-      <!-- Main Viewport with Directional iOS 26 Transitions -->
-      <main class="flex-1 min-w-0 h-full relative overflow-hidden bg-[var(--bg-canvas)]">
+      <!-- Main Viewport with Directional iOS 26 Transitions & Interactive Left-Edge Swipe Back -->
+      <main
+        ref="mainViewportRef"
+        class="flex-1 min-w-0 h-full relative overflow-hidden bg-[var(--bg-canvas)]"
+        @touchstart.passive="onEdgeTouchStart"
+        @touchmove="onEdgeTouchMove"
+        @touchend.passive="onEdgeTouchEnd"
+        @touchcancel.passive="onEdgeTouchCancel"
+      >
         <router-view v-slot="{ Component, route: currentRoute }">
           <Transition :name="transitionName">
             <KeepAlive include="HomeView,LibraryView,SearchView">

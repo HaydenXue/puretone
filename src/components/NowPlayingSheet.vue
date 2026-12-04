@@ -1651,7 +1651,10 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
             :key="slotId"
             :ref="(el) => setSlotEl(slotId, el)"
             class="np-shared-artwork"
-            :class="{ 'is-center-slot': slotId === centerSlotId }"
+            :class="{
+              'is-center-slot': slotId === centerSlotId,
+              'is-paused-depth': slotId === centerSlotId && !player.isPlaying,
+            }"
             :style="getSlotIdleStyle(slotId)"
             @click="onSharedArtworkClick(slotId)"
             @touchstart.passive="onCoverTouchStart"
@@ -2630,11 +2633,18 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   overflow: hidden;
   background: rgba(255, 255, 255, 0.08);
   transform-origin: center center;
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.44), 0 6px 16px rgba(0, 0, 0, 0.26);
-  transition: transform 390ms var(--spring-ease), opacity 220ms ease;
+  box-shadow: 0 24px 58px rgba(0, 0, 0, 0.48), 0 8px 20px rgba(0, 0, 0, 0.28);
+  transition:
+    transform 390ms var(--spring-ease),
+    opacity 220ms ease,
+    box-shadow 360ms var(--spring-ease);
   will-change: transform, opacity;
   backface-visibility: hidden;
   cursor: pointer;
+}
+
+.np-shared-artwork.is-paused-depth {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
 .np-mini-header {

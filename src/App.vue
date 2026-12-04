@@ -108,9 +108,13 @@ function startOnlineServicesOnce() {
   onlineServicesStarted = true;
   complianceReady.value = true;
 
-  void initKugouEngine();
+  void initKugouEngine().then(() => {
+    player.syncNativeContextAndCatalog(true);
+  });
   if (accounts.activeAccount) {
-    void accounts.refreshAccountProfile(accounts.activeAccount.userid);
+    void accounts.refreshAccountProfile(accounts.activeAccount.userid).finally(() => {
+      player.syncNativeContextAndCatalog(true);
+    });
   }
   if (pendingOpenNowPlayingOnConsent && player.currentSong) {
     pendingOpenNowPlayingOnConsent = false;
@@ -226,7 +230,16 @@ watch(
   (ts) => {
     if (!ts) return;
     player.recoverOnNetworkRestored();
-    void initKugouEngine();
+    void initKugouEngine().then(() => {
+      player.syncNativeContextAndCatalog(true);
+    });
+  },
+);
+
+watch(
+  () => [accounts.activeAccount?.userid || '', accounts.activeAccount?.token || '', accounts.activeAccount?.vipType || 0],
+  () => {
+    player.syncNativeContextAndCatalog(false);
   },
 );
 

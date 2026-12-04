@@ -8,13 +8,16 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.net.SocketException
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -23,10 +26,12 @@ import java.util.concurrent.TimeUnit
 class EchoHttpPlugin : Plugin() {
 
     private val baseClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(4, 25, TimeUnit.SECONDS))
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .callTimeout(18, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -103,13 +108,44 @@ class EchoHttpPlugin : Plugin() {
             return
         }
 
-        val okCall = client.newCall(reqBuilder.build())
+        val builtRequest = reqBuilder.build()
+        enqueueWithStaleSocketRetry(client, builtRequest, call, requestId, responseType, attempt = 0)
+    }
+
+    private fun isTransientStaleSocketError(e: IOException): Boolean {
+        if (e is EOFException || e is SocketException) return true
+        val msg = e.message?.lowercase().orEmpty()
+        return msg.contains("unexpected end of stream") ||
+            msg.contains("connection reset") ||
+            msg.contains("broken pipe") ||
+            msg.contains("software caused connection abort")
+    }
+
+    private fun enqueueWithStaleSocketRetry(
+        client: OkHttpClient,
+        request: Request,
+        call: PluginCall,
+        requestId: String?,
+        responseType: String,
+        attempt: Int,
+    ) {
+        val okCall = client.newCall(request)
         if (!requestId.isNullOrEmpty()) {
             activeCalls[requestId] = okCall
         }
 
         okCall.enqueue(object : okhttp3.Callback {
             override fun onFailure(c: Call, e: IOException) {
+                if (!c.isCanceled() && attempt == 0 && isTransientStaleSocketError(e)) {
+                    // OEM background socket cleanup (e.g. ColorOS/OriginOS NAT reset):
+                    // evict dead pooled connections and retry once transparently on a fresh socket.
+                    try {
+                        baseClient.connectionPool.evictAll()
+                    } catch (_: Exception) {
+                    }
+                    enqueueWithStaleSocketRetry(client, request, call, requestId, responseType, attempt = 1)
+                    return
+                }
                 if (!requestId.isNullOrEmpty()) activeCalls.remove(requestId)
                 call.reject(e.message ?: "Network request failed", e)
             }

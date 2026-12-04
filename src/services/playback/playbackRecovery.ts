@@ -1,7 +1,9 @@
 export const MAX_STREAM_RECOVERY_ATTEMPTS = 3;
+export const START_OF_TRACK_THRESHOLD_MS = 5_000;
 
 export type PlaybackRecoveryReason =
   | 'upcoming_dropped'
+  | 'upcoming_refresh'
   | 'stream_error'
   | 'premature_eof'
   | 'short_trial_stream';
@@ -11,6 +13,7 @@ export type RecoveryDecision =
   | { action: 'reload_same_source'; positionMs: number; attempt: number }
   | { action: 'reload_force_unblock'; positionMs: number; attempt: number }
   | { action: 'reload_stable_quality'; positionMs: number; attempt: number }
+  | { action: 'skip_next'; toastMessage: string }
   | { action: 'stop_with_notice'; toastMessage: string };
 
 export interface PlaybackRecoveryInput {
@@ -21,6 +24,8 @@ export interface PlaybackRecoveryInput {
   alreadyUnblocked: boolean;
   songTitle: string;
   errorMessage?: string;
+  /** True when playlist/FM has another track AND consecutive auto-skip limit isn't reached */
+  canAutoSkip?: boolean;
 }
 
 function summarizeReasonLabel(reason: PlaybackRecoveryReason, errorMessage?: string): string {
@@ -36,18 +41,20 @@ function summarizeReasonLabel(reason: PlaybackRecoveryReason, errorMessage?: str
 }
 
 /**
- * Zero-auto-skip recovery policy:
- * NEVER skips mid-song to the next track. Exhausts up to 3 in-place recovery tiers
- * (fresh URL -> full-length unblock fallback -> ultra-stable 128k fallback) at exact timestamp;
- * if still unrecoverable (e.g. offline), pauses cleanly at current position with a clear toast.
+ * Smart Dual-Policy Recovery:
+ * - Mid-song (>= 5s): NEVER skips unexpectedly. Exhausts 3 in-place recovery tiers at exact
+ *   timestamp, then pauses cleanly in-place with notice (and auto-resumes on network restore).
+ * - Start-of-track (< 5s): Exhausts 3 recovery tiers first; if still unplayable AND `canAutoSkip`
+ *   is true, auto-skips to the next track so background playlists & Personal FM never stall dead!
  */
 export function decidePlaybackRecovery(input: PlaybackRecoveryInput): RecoveryDecision {
-  if (input.reason === 'upcoming_dropped') {
+  if (input.reason === 'upcoming_dropped' || input.reason === 'upcoming_refresh') {
     return { action: 'refresh_upcoming' };
   }
 
   const safePos = Math.max(0, Math.round(Number(input.positionMs) || 0));
   const attempts = Math.max(0, Math.floor(Number(input.attemptsSoFar) || 0));
+  const isStartOfTrack = safePos < START_OF_TRACK_THRESHOLD_MS;
 
   // Trial snippet detected at STATE_READY: immediately switch to full-length unblocked track
   if (input.reason === 'short_trial_stream') {
@@ -100,6 +107,12 @@ export function decidePlaybackRecovery(input: PlaybackRecoveryInput): RecoveryDe
   const title = String(input.songTitle || '当前歌曲').trim() || '当前歌曲';
   const shortTitle = title.length > 14 ? `${title.slice(0, 14)}…` : title;
   const reasonLabel = summarizeReasonLabel(input.reason, input.errorMessage);
+  if (isStartOfTrack && input.canAutoSkip) {
+    return {
+      action: 'skip_next',
+      toastMessage: `「${shortTitle}」${reasonLabel}，已自动切下一首`,
+    };
+  }
   return {
     action: 'stop_with_notice',
     toastMessage: `「${shortTitle}」${reasonLabel}，已暂停在当前进度（点播放续播或换源）`,

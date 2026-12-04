@@ -20,7 +20,10 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.common.util.concurrent.ListenableFuture
+import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.NativeCatalogTrack
+import com.xhd2005.puretone.player.NativeKugouSession
 import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.PlayerBridgeListener
 import com.xhd2005.puretone.player.QueuedTrackEntry
@@ -171,6 +174,15 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         val isRecovery = call.getBoolean("isRecovery", false) ?: false
         val variantId = call.getString("variantId")?.trim().orEmpty()
         val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
+        val resolvedAtMs = call.getDouble("resolvedAtMs")?.toLong()
+            ?: call.getInt("resolvedAtMs")?.toLong()
+            ?: System.currentTimeMillis()
+        val songId = call.getString("songId")?.trim().orEmpty()
+        val hash = call.getString("hash")?.trim().orEmpty()
+        val albumId = call.getString("albumId")?.trim().orEmpty()
+        val mixSongId = call.getDouble("mixSongId")?.toLong()
+            ?: call.getInt("mixSongId")?.toLong()
+            ?: 0L
 
         startForegroundPlaybackServiceSafe()
         ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
@@ -186,6 +198,11 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 isRecovery = isRecovery,
                 variantId = variantId,
                 audioTrackIndex = audioTrackIndex,
+                resolvedAtMs = resolvedAtMs,
+                songId = songId,
+                hash = hash,
+                albumId = albumId,
+                mixSongId = mixSongId,
             )
             call.resolve()
         }
@@ -210,6 +227,15 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             ).coerceIn(200L, 4000L)
         val variantId = call.getString("variantId")?.trim().orEmpty()
         val audioTrackIndex = call.getInt("audioTrackIndex") ?: -1
+        val resolvedAtMs = call.getDouble("resolvedAtMs")?.toLong()
+            ?: call.getInt("resolvedAtMs")?.toLong()
+            ?: System.currentTimeMillis()
+        val songId = call.getString("songId")?.trim().orEmpty()
+        val hash = call.getString("hash")?.trim().orEmpty()
+        val albumId = call.getString("albumId")?.trim().orEmpty()
+        val mixSongId = call.getDouble("mixSongId")?.toLong()
+            ?: call.getInt("mixSongId")?.toLong()
+            ?: 0L
 
         startForegroundPlaybackServiceSafe()
         ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
@@ -224,6 +250,11 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 fadeDurationMs = fadeDurationMs,
                 variantId = variantId,
                 audioTrackIndex = audioTrackIndex,
+                resolvedAtMs = resolvedAtMs,
+                songId = songId,
+                hash = hash,
+                albumId = albumId,
+                mixSongId = mixSongId,
             )
             call.resolve()
         }
@@ -266,6 +297,11 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 } else {
                     -1
                 }
+                val resAt = itemObj.optLong("resolvedAtMs", System.currentTimeMillis())
+                val sId = itemObj.optString("songId", "").trim()
+                val hStr = itemObj.optString("hash", "").trim()
+                val albId = itemObj.optString("albumId", "").trim()
+                val mixId = itemObj.optLong("mixSongId", 0L)
                 entries.add(
                     QueuedTrackEntry(
                         mediaId = mId,
@@ -276,6 +312,11 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                         cacheKey = cKey,
                         variantId = vId,
                         audioTrackIndex = trackIdx,
+                        resolvedAtMs = resAt,
+                        songId = sId,
+                        hash = hStr,
+                        albumId = albId,
+                        mixSongId = mixId,
                     ),
                 )
             }
@@ -842,6 +883,94 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun syncNativePlaybackContext(call: PluginCall) {
+        val session = NativeKugouSession(
+            dfid = call.getString("dfid")?.trim().orEmpty().ifEmpty { "-" },
+            mid = call.getString("mid")?.trim().orEmpty(),
+            userid = call.getString("userid")?.trim().orEmpty(),
+            token = call.getString("token")?.trim().orEmpty(),
+            vipType = call.getInt("vipType") ?: 0,
+            quality = call.getString("quality")?.trim().orEmpty().ifEmpty { "320" },
+            fmMode = call.getString("fmMode")?.trim().orEmpty().ifEmpty { "normal" },
+            fmPoolId = call.getInt("fmPoolId") ?: 0,
+            fmStationId = call.getString("fmStationId")?.trim().orEmpty(),
+            fmStationType = call.getInt("fmStationType") ?: 2,
+        )
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
+            svc.syncNativePlaybackContext(session)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun syncFullQueueCatalog(call: PluginCall) {
+        val rawArr = call.getArray("tracks")
+        val currentIndex = call.getInt("currentIndex") ?: -1
+        val catalog = ArrayList<NativeCatalogTrack>(rawArr?.length() ?: 0)
+        if (rawArr != null) {
+            for (i in 0 until rawArr.length()) {
+                val obj = rawArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val hash = obj.optString("hash", "").trim()
+                val resolvedUrl = obj.optString("resolvedUrl", "").trim()
+                if (id.isEmpty() && hash.isEmpty() && resolvedUrl.isEmpty()) continue
+                catalog.add(
+                    NativeCatalogTrack(
+                        id = id.ifEmpty { hash },
+                        hash = hash,
+                        hash320 = obj.optString("hash320", "").trim(),
+                        hashFlac = obj.optString("hashFlac", "").trim(),
+                        hashHigh = obj.optString("hashHigh", "").trim(),
+                        title = obj.optString("title", "未知歌曲").trim(),
+                        artist = obj.optString("artist", "未知歌手").trim(),
+                        album = obj.optString("album", "").trim(),
+                        coverUrl = obj.optString("coverUrl", "").takeIf { it.isNotBlank() && it != "null" },
+                        durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
+                        albumId = obj.optString("albumId", "").trim(),
+                        mixSongId = obj.optLong("mixSongId", 0L).coerceAtLeast(0L),
+                        resolvedUrl = resolvedUrl,
+                    ),
+                )
+            }
+        }
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
+            svc.syncFullQueueCatalog(catalog, currentIndex)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun drainNativeAppendedFmTracks(call: PluginCall) {
+        val svc = EchoPlaybackService.activeService
+        if (svc == null) {
+            call.resolve(JSObject().put("tracks", JSArray()))
+            return
+        }
+        mainHandler.post {
+            val drained = svc.drainNativeAppendedFmTracks()
+            val arr = JSArray()
+            for (t in drained) {
+                arr.put(
+                    JSObject()
+                        .put("id", t.id)
+                        .put("hash", t.hash)
+                        .put("hash320", t.hash320)
+                        .put("hashFlac", t.hashFlac)
+                        .put("hashHigh", t.hashHigh)
+                        .put("title", t.title)
+                        .put("artist", t.artist)
+                        .put("album", t.album)
+                        .put("coverUrl", t.coverUrl ?: "")
+                        .put("durationMs", t.durationMs)
+                        .put("albumId", t.albumId)
+                        .put("mixSongId", t.mixSongId),
+                )
+            }
+            call.resolve(JSObject().put("tracks", arr))
+        }
+    }
+
+    @PluginMethod
     fun getState(call: PluginCall) {
         val svc = EchoPlaybackService.activeService
         if (svc == null) {
@@ -854,7 +983,10 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                     .put("volume", 1.0)
                     .put("speed", 1.0)
                     .put("repeatOne", false)
-                    .put("trackSeq", 0),
+                    .put("trackSeq", 0)
+                    .put("currentQueueIndex", -1)
+                    .put("currentSongId", "")
+                    .put("hasNativeAppendedFmTracks", false),
             )
             return
         }
@@ -879,6 +1011,9 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     override fun onStateChange(isPlaying: Boolean, isBuffering: Boolean, ended: Boolean, trackSeq: Int) {
+        if (ended) {
+            MainActivity.ensureWebViewAwakeForPlayback()
+        }
         notifyListeners(
             "stateChange",
             JSObject()
@@ -906,6 +1041,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     override fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int) {
+        MainActivity.ensureWebViewAwakeForPlayback()
         notifyListeners(
             "trackAutoAdvanced",
             JSObject()
@@ -921,6 +1057,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         message: String,
         trackSeq: Int,
     ) {
+        MainActivity.ensureWebViewAwakeForPlayback()
         notifyListeners(
             "playbackRecovery",
             JSObject()

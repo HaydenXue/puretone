@@ -77,8 +77,10 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
+                <action android:name="com.vivo.musicwidgetmix.support.service" />
             </intent-filter>
         </service>
 
@@ -112,6 +114,16 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.xhd2005.puretone.ACTION_UNLOCK_DESKTOP_LYRICS" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".player.LiveIslandActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.xhd2005.puretone.ACTION_ISLAND_PREV" />
+                <action android:name="com.xhd2005.puretone.ACTION_ISLAND_TOGGLE" />
+                <action android:name="com.xhd2005.puretone.ACTION_ISLAND_NEXT" />
             </intent-filter>
         </receiver>
 

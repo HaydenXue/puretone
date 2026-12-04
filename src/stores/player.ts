@@ -1,10 +1,16 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, UnblockCandidate } from '@/types/music';
-import { echoPlayer, type LoudnessStatsEvent, type UpcomingNativeTrack } from '@/native/echoPlayer';
+import {
+  echoPlayer,
+  type LoudnessStatsEvent,
+  type NativeCatalogTrackPayload,
+  type UpcomingNativeTrack,
+} from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import {
   cleanSongTitleAndArtist,
+  getActiveKugouSessionSnapshot,
   kugouApi,
   type PersonalFmMode,
   type PersonalFmPoolId,
@@ -35,6 +41,7 @@ import { useSettingsStore } from './settings';
 import { useStatsStore } from './stats';
 import { useUiStore } from './ui';
 import { useNetworkStore } from './network';
+import { useAccountsStore } from './accounts';
 
 const RECENT_KEY = 'player.recent.v1';
 const QUEUE_KEY = 'player.queue.v1';
@@ -226,9 +233,12 @@ export const usePlayerStore = defineStore('player', () => {
   let lastHandledEndedSeq = -1;
   let autoSkipStreak = 0;
   const MAX_AUTO_SKIP_STREAK = 5;
+  let reconcileInFlight = false;
+  let nativeCatalogSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   const settingsStore = useSettingsStore();
   const statsStore = useStatsStore();
+  const accountsStore = useAccountsStore();
 
   const currentSong = computed<Song | null>(() => {
     if (currentIndex.value < 0 || currentIndex.value >= queue.value.length) return null;
@@ -280,6 +290,170 @@ export const usePlayerStore = defineStore('player', () => {
     });
   }
 
+  async function fetchFmBatchResilient(action: 'play' | 'garbage' = 'play', maxRetries = 2): Promise<Song[]> {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        const list = await fetchFmBatch(action);
+        if (list.length > 0) return list;
+      } catch {
+        // retry with backoff below
+      }
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+      }
+    }
+    return [];
+  }
+
+  function songToNativeCatalogTrack(song: Song): NativeCatalogTrackPayload {
+    return {
+      id: song.id,
+      hash: song.hash || '',
+      hash320: song.hash320 || '',
+      hashFlac: song.hashFlac || '',
+      hashHigh: song.hashHigh || '',
+      title: song.title || '未知歌曲',
+      artist: song.artist || '未知歌手',
+      album: song.album || '',
+      coverUrl: song.coverUrl || '',
+      durationMs: Math.max(0, Math.round((song.duration || 0) * 1000)),
+      albumId: song.albumId || '',
+      mixSongId: song.mixSongId || 0,
+      resolvedUrl: song.resolvedUrl || '',
+    };
+  }
+
+  function nativeCatalogTrackToSong(raw: NativeCatalogTrackPayload): Song {
+    const cleaned = cleanSongTitleAndArtist(raw.title || '未知歌曲', raw.artist || '未知歌手');
+    return {
+      id: raw.id || raw.hash,
+      hash: raw.hash || '',
+      hash320: raw.hash320 || undefined,
+      hashFlac: raw.hashFlac || undefined,
+      hashHigh: raw.hashHigh || undefined,
+      title: cleaned.title,
+      artist: cleaned.artist,
+      album: raw.album || '',
+      coverUrl: raw.coverUrl || '',
+      duration: Math.max(0, Math.round((raw.durationMs || 0) / 1000)),
+      albumId: raw.albumId || undefined,
+      mixSongId: raw.mixSongId || undefined,
+    };
+  }
+
+  function syncNativeContextAndCatalog(immediate = false) {
+    const pushNow = () => {
+      nativeCatalogSyncTimer = null;
+      const sess = getActiveKugouSessionSnapshot();
+      const activeAcc = accountsStore.activeAccount;
+      void echoPlayer.syncNativePlaybackContext({
+        dfid: sess.dfid,
+        mid: sess.mid,
+        userid: sess.userid || activeAcc?.userid || '',
+        token: sess.token || activeAcc?.token || '',
+        vipType: activeAcc?.vipType || 0,
+        quality: settingsStore.quality,
+        fmMode: fmMode.value,
+        fmPoolId: fmPoolId.value,
+        fmStationId: fmStation.value?.fmid || '',
+        fmStationType: fmStation.value?.fmtype || 2,
+      });
+      const catalog = queue.value.slice(0, 500).map(songToNativeCatalogTrack);
+      void echoPlayer.syncFullQueueCatalog(catalog, currentIndex.value);
+    };
+    if (nativeCatalogSyncTimer !== null) {
+      clearTimeout(nativeCatalogSyncTimer);
+      nativeCatalogSyncTimer = null;
+    }
+    if (immediate) {
+      pushNow();
+    } else {
+      nativeCatalogSyncTimer = setTimeout(pushNow, 150);
+    }
+  }
+
+  async function reconcileNativeStateFromService(forcePrefetch = false) {
+    if (reconcileInFlight) return;
+    reconcileInFlight = true;
+    try {
+      const snap = await echoPlayer.getState().catch(() => null);
+      if (!snap) return;
+
+      if (snap.hasNativeAppendedFmTracks) {
+        const appended = await echoPlayer.drainNativeAppendedFmTracks();
+        if (appended.length > 0) {
+          const existingIds = new Set(queue.value.map((s) => s.id));
+          const freshSongs = appended
+            .map(nativeCatalogTrackToSong)
+            .filter((s) => s.id && !existingIds.has(s.id));
+          if (freshSongs.length > 0) {
+            queue.value.push(...freshSongs);
+            void persistQueue();
+          }
+        }
+      }
+
+      if (snap.trackSeq > trackSeq) {
+        trackSeq = snap.trackSeq;
+        let matchedIdx = -1;
+        if (snap.currentSongId) {
+          matchedIdx = queue.value.findIndex((s) => s.id === snap.currentSongId);
+        }
+        if (
+          matchedIdx < 0 &&
+          typeof snap.currentQueueIndex === 'number' &&
+          snap.currentQueueIndex >= 0 &&
+          snap.currentQueueIndex < queue.value.length
+        ) {
+          matchedIdx = snap.currentQueueIndex;
+        }
+        if (matchedIdx >= 0 && matchedIdx !== currentIndex.value) {
+          currentIndex.value = matchedIdx;
+        }
+        isPlaying.value = snap.isPlaying;
+        isBuffering.value = snap.isBuffering;
+        currentTimeMs.value = snap.currentTimeMs;
+        if (snap.durationMs > 0) durationMs.value = snap.durationMs;
+        lastSampleTimeMs.value = snap.currentTimeMs;
+        lastSampleAt.value = monotonicNow();
+        recoveryAttemptsForCurrentTrack = 0;
+        needsRecoveryResumeOnPlay = false;
+        playbackStalledReason.value = '';
+        autoSkipStreak = 0;
+
+        const song = currentSong.value;
+        if (song) {
+          if (!snap.durationMs) durationMs.value = (song.duration || 0) * 1000;
+          void refreshCoverPalette(song.coverUrl);
+          void loadLyrics(song);
+          pushRecent(song);
+          statsStore.recordSongPlay(song);
+          void persistQueue();
+          void echoPlayer.setFavoriteState(isCurrentFavorite.value);
+        }
+        syncNativeContextAndCatalog(true);
+        if (snap.isPlaying) {
+          scheduleNextTrackPrefetch(trackSeq, 0);
+        }
+        return;
+      }
+
+      isPlaying.value = snap.isPlaying;
+      isBuffering.value = snap.isBuffering;
+      if (snap.currentTimeMs > 0) {
+        currentTimeMs.value = snap.currentTimeMs;
+        lastSampleTimeMs.value = snap.currentTimeMs;
+        lastSampleAt.value = monotonicNow();
+      }
+      if (snap.durationMs > 0) durationMs.value = snap.durationMs;
+      if (forcePrefetch && snap.isPlaying && currentSong.value && trackSeq > 0) {
+        scheduleNextTrackPrefetch(trackSeq, 0);
+      }
+    } finally {
+      reconcileInFlight = false;
+    }
+  }
+
   const isCurrentFavorite = computed(() => {
     const h = currentSong.value?.hash?.toLowerCase();
     return Boolean(h && favoriteHashes.value.has(h));
@@ -312,6 +486,10 @@ export const usePlayerStore = defineStore('player', () => {
   });
   watch(playMode, (mode) => {
     void echoPlayer.setPlayModeState(mode);
+    syncNativeContextAndCatalog();
+  });
+  watch([fmMode, fmPoolId, fmStation, () => settingsStore.quality], () => {
+    syncNativeContextAndCatalog();
   });
 
   // Live quality switching: reload active track in-place at exact playback position
@@ -581,30 +759,32 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Resolves up to 8 upcoming tracks and pushes them into ExoPlayer's NATIVE playlist queue.
-   * When delayMs <= 0, starts immediately without setTimeout so screen-off WebView freezing
-   * cannot starve the native lookahead buffer!
+   * Resolves a fresh 4-track sliding window and pushes it into ExoPlayer's NATIVE playlist queue.
+   * Keeping the window at 4 songs prevents resolving URLs 25-40 minutes before they play
+   * (avoiding KuGou CDN 15-min token expiration), while NativeTrackResolver + 4-min freshness
+   * heartbeat guarantees infinite continuation even if WebView freezes completely.
    */
-  async function runUpcomingPrefetch(expectedSeq: number) {
+  async function runUpcomingPrefetch(expectedSeq: number, options?: { bypassCache?: boolean }) {
     if (expectedSeq !== trackSeq) return;
     if (playMode.value === 'repeat-one') {
       await echoPlayer.clearNext();
       return;
     }
 
-    // If FM queue is near the end, fetch more tracks proactively before screen sleeps
-    if (playMode.value === 'fm' && queue.value.length - currentIndex.value <= 4) {
-      try {
-        const more = await fetchFmBatch('play');
-        if (expectedSeq === trackSeq && more.length > 0) {
-          queue.value.push(...more);
+    // If FM queue is near the end, fetch more tracks proactively (<= 6 remaining) with resilient backoff
+    if (playMode.value === 'fm' && queue.value.length - currentIndex.value <= 6) {
+      const more = await fetchFmBatchResilient('play', 2);
+      if (expectedSeq === trackSeq && more.length > 0) {
+        const existingIds = new Set(queue.value.map((s) => s.id));
+        const deduped = more.filter((s) => s.id && !existingIds.has(s.id));
+        if (deduped.length > 0) {
+          queue.value.push(...deduped);
+          syncNativeContextAndCatalog();
         }
-      } catch {
-        // non-fatal
       }
     }
 
-    const upcomingIndices = pickUpcomingIndices(8);
+    const upcomingIndices = pickUpcomingIndices(4);
     if (!upcomingIndices.length) {
       upcomingTrackMeta.clear();
       await echoPlayer.clearNext();
@@ -651,6 +831,7 @@ export const usePlayerStore = defineStore('player', () => {
         if (!upUrl) {
           const resolved = await resolvePlayableStream(nextSong, settingsStore.quality, {
             enableUnblock: pluginRuntime.hasAudioResolvers(),
+            bypassCache: Boolean(options?.bypassCache),
           });
           if (expectedSeq !== trackSeq) return;
           upUrl = resolved.url;
@@ -687,6 +868,11 @@ export const usePlayerStore = defineStore('player', () => {
           cacheKey: upCacheKey,
           variantId: upVariantId || undefined,
           audioTrackIndex: upVariantId ? upAudioTrackIndex : undefined,
+          resolvedAtMs: Date.now(),
+          songId: nextSong.id,
+          hash: nextSong.hash || '',
+          albumId: nextSong.albumId || '',
+          mixSongId: nextSong.mixSongId || 0,
         });
         // Push incrementally on first track so immediate EOF/skip works with 0ms delay
         if (resolvedTracks.length === 1) {
@@ -723,7 +909,11 @@ export const usePlayerStore = defineStore('player', () => {
     listenersBound = true;
 
     await echoPlayer.onTimeUpdate((ev) => {
-      if (ev.trackSeq !== trackSeq) return;
+      if (ev.trackSeq < trackSeq) return;
+      if (ev.trackSeq > trackSeq) {
+        void reconcileNativeStateFromService(true);
+        return;
+      }
       const wallNow = ev.sampledAt || Date.now();
       const perfNow = monotonicNow();
       // Ignore stale pre-seek ticks still in flight across the native bridge for 380ms after seek()
@@ -753,7 +943,11 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     await echoPlayer.onStateChange((ev) => {
-      if (ev.trackSeq !== trackSeq) return;
+      if (ev.trackSeq < trackSeq) return;
+      if (ev.trackSeq > trackSeq) {
+        void reconcileNativeStateFromService(true);
+        return;
+      }
       isPlaying.value = ev.isPlaying;
       isBuffering.value = ev.isBuffering;
       if (ev.isBuffering) {
@@ -770,7 +964,11 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     await echoPlayer.onError((ev) => {
-      if (ev.trackSeq !== trackSeq) return;
+      if (ev.trackSeq < trackSeq) return;
+      if (ev.trackSeq > trackSeq) {
+        void reconcileNativeStateFromService(true);
+        return;
+      }
       isPlaying.value = false;
       isBuffering.value = false;
       clearBufferingSlowTimer();
@@ -799,18 +997,26 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     await echoPlayer.onPlaybackRecovery(async (ev) => {
-      if (ev.trackSeq !== trackSeq) return;
+      if (ev.trackSeq < trackSeq) return;
+      if (ev.trackSeq > trackSeq) {
+        await reconcileNativeStateFromService(true);
+        return;
+      }
       const song = currentSong.value;
       if (!song) return;
 
-      if (ev.reason === 'upcoming_dropped') {
-        // Upcoming lookahead item failed pre-buffering; native already protected & resumed Track A.
-        // Quietly clear stale prefetched URLs and refresh valid upcoming tracks in the background.
-        for (const qIdx of pickUpcomingIndices(5)) {
+      if (ev.reason === 'upcoming_dropped' || ev.reason === 'upcoming_refresh') {
+        // Upcoming lookahead item failed pre-buffering or neared URL expiration.
+        // Quietly invalidate cached URLs and push fresh URLs to native without interrupting active playback.
+        for (const qIdx of pickUpcomingIndices(4)) {
           const upSong = queue.value[qIdx];
           if (upSong) clearCachedResolvedStream(upSong);
         }
-        scheduleNextTrackPrefetch(trackSeq, 900);
+        if (ev.reason === 'upcoming_refresh') {
+          void runUpcomingPrefetch(trackSeq, { bypassCache: true });
+        } else {
+          scheduleNextTrackPrefetch(trackSeq, 900);
+        }
         return;
       }
 
@@ -820,6 +1026,8 @@ export const usePlayerStore = defineStore('player', () => {
       const targetPosMs = ev.positionMs || currentTimeMs.value;
       try {
         while (currentSong.value?.id === song.id) {
+          const canAutoSkip =
+            queue.value.length > 1 && autoSkipStreak < Math.min(MAX_AUTO_SKIP_STREAK, queue.value.length - 1);
           const decision = decidePlaybackRecovery({
             reason: ev.reason,
             positionMs: targetPosMs,
@@ -828,6 +1036,7 @@ export const usePlayerStore = defineStore('player', () => {
             alreadyUnblocked: activeTrackIsUnblocked,
             songTitle: song.title,
             errorMessage: ev.message,
+            canAutoSkip,
           });
 
           if (
@@ -848,11 +1057,17 @@ export const usePlayerStore = defineStore('player', () => {
               isRecovery: true,
             });
             if (ok) return;
-            // Fresh URL resolution failed immediately — loop to next recovery tier (never auto-skip!)
             if (decision.action === 'reload_force_unblock') {
               activeTrackIsUnblocked = true;
             }
             continue;
+          }
+
+          if (decision.action === 'skip_next') {
+            autoSkipStreak += 1;
+            ui.showToast(decision.toastMessage);
+            await next({ autoAdvance: true });
+            return;
           }
 
           if (decision.action === 'stop_with_notice') {
@@ -878,6 +1093,13 @@ export const usePlayerStore = defineStore('player', () => {
       else if (ev.command === 'seek' && typeof ev.positionMs === 'number') void seek(ev.positionMs);
       else if (ev.command === 'toggleFavorite' && currentSong.value) void toggleFavorite(currentSong.value);
       else if (ev.command === 'cyclePlayMode') cyclePlayMode();
+      else if (typeof ev.command === 'string' && ev.command.startsWith('playIndex:')) {
+        const idx = Number(ev.command.slice('playIndex:'.length));
+        if (Number.isInteger(idx) && idx >= 0 && idx < queue.value.length) {
+          currentIndex.value = idx;
+          void loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
+        }
+      }
     });
 
     if (typeof echoPlayer.onLoudnessStats === 'function') {
@@ -953,15 +1175,16 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
 
-      // Immediately top up the next 8 upcoming tracks in ExoPlayer without setTimeout freeze risk
+      // Immediately top up the next 4 fresh upcoming tracks in ExoPlayer + sync catalog
       autoSkipStreak = 0;
+      syncNativeContextAndCatalog();
       scheduleNextTrackPrefetch(trackSeq, 0);
     });
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && isPlaying.value && currentSong.value) {
-          scheduleNextTrackPrefetch(trackSeq, 0);
+        if (document.visibilityState === 'visible') {
+          void reconcileNativeStateFromService(true);
         }
       });
     }
@@ -1236,6 +1459,11 @@ export const usePlayerStore = defineStore('player', () => {
           queueIndex: currentIndex.value,
           variantId: resolvedVariantId || undefined,
           audioTrackIndex: resolvedVariantId ? resolvedAudioTrackIndex : undefined,
+          resolvedAtMs: Date.now(),
+          songId: song.id,
+          hash: song.hash || '',
+          albumId: song.albumId || '',
+          mixSongId: song.mixSongId || 0,
         });
       } else {
         await echoPlayer.load({
@@ -1256,6 +1484,11 @@ export const usePlayerStore = defineStore('player', () => {
           isRecovery,
           variantId: resolvedVariantId || undefined,
           audioTrackIndex: resolvedVariantId ? resolvedAudioTrackIndex : undefined,
+          resolvedAtMs: Date.now(),
+          songId: song.id,
+          hash: song.hash || '',
+          albumId: song.albumId || '',
+          mixSongId: song.mixSongId || 0,
         });
       }
       if (seq === trackSeq) {
@@ -1264,6 +1497,7 @@ export const usePlayerStore = defineStore('player', () => {
         }
         autoSkipStreak = 0;
         isPlaying.value = autoPlay;
+        syncNativeContextAndCatalog();
         scheduleNextTrackPrefetch(seq, 0);
       }
       return true;
@@ -1452,11 +1686,12 @@ export const usePlayerStore = defineStore('player', () => {
         autoAdvance: isAutoAdvance,
       });
     } else if (playMode.value === 'fm') {
-      const more = await fetchFmBatch('play').catch(() => []);
+      const more = await fetchFmBatchResilient('play', 2);
       if (more.length > 0) {
         const nextIdx = queue.value.length;
         queue.value.push(...more);
         currentIndex.value = nextIdx;
+        syncNativeContextAndCatalog();
         await loadAndPlayCurrent(true, undefined, {
           manualCrossfade: !isAutoAdvance,
           autoAdvance: isAutoAdvance,
@@ -2023,6 +2258,8 @@ export const usePlayerStore = defineStore('player', () => {
     retryCurrentPlayback,
     recoverOnNetworkRestored,
     resetAllAudioEffects,
+    syncNativeContextAndCatalog,
+    reconcileNativeStateFromService,
     getInterpolatedTimeMs,
   };
 });

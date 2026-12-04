@@ -255,7 +255,7 @@ onUnmounted(() => {
         {{ index + 1 }}
       </div>
 
-      <div class="flex-1 min-w-0 py-2.5 am-hairline-b flex items-center gap-2">
+      <div class="song-row-body flex-1 min-w-0 py-2.5 am-hairline-b flex items-center gap-2">
         <div class="flex-1 min-w-0">
           <div
             class="text-[16px] font-medium truncate leading-snug"
@@ -332,16 +332,21 @@ onUnmounted(() => {
   background: var(--accent);
 }
 
+.song-row-shell:last-child .song-row-body {
+  border-bottom-color: transparent;
+}
+
 .song-row {
   position: relative;
   z-index: 1;
   display: flex;
   align-items: center;
+  min-height: 60px;
   gap: 12px;
   padding: 0 20px;
   cursor: pointer;
   background-color: var(--bg-canvas);
-  transition: transform 280ms var(--spring-ease);
+  transition: transform 280ms var(--spring-ease), background-color 140ms ease;
 }
 
 .song-row.is-swiping {
@@ -356,10 +361,10 @@ onUnmounted(() => {
   position: relative;
   width: 48px;
   height: 48px;
-  border-radius: 9px;
+  border-radius: 10px;
   overflow: hidden;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 .song-playing-overlay {

@@ -31,6 +31,9 @@ export interface PlayerStateSnapshot {
   speed: number;
   repeatOne: boolean;
   trackSeq: number;
+  currentQueueIndex?: number;
+  currentSongId?: string;
+  hasNativeAppendedFmTracks?: boolean;
 }
 
 export interface PlayerTimeEvent {
@@ -55,7 +58,15 @@ export interface PlayerErrorEvent {
 }
 
 export interface MediaCommandEvent {
-  command: 'play' | 'pause' | 'next' | 'previous' | 'seek' | 'toggleFavorite' | 'cyclePlayMode';
+  command:
+    | 'play'
+    | 'pause'
+    | 'next'
+    | 'previous'
+    | 'seek'
+    | 'toggleFavorite'
+    | 'cyclePlayMode'
+    | `playIndex:${number}`;
   positionMs?: number;
 }
 
@@ -64,7 +75,12 @@ export interface TrackAutoAdvancedEvent {
   trackSeq: number;
 }
 
-export type PlaybackRecoveryReason = 'upcoming_dropped' | 'stream_error' | 'premature_eof' | 'short_trial_stream';
+export type PlaybackRecoveryReason =
+  | 'upcoming_dropped'
+  | 'upcoming_refresh'
+  | 'stream_error'
+  | 'premature_eof'
+  | 'short_trial_stream';
 
 export interface PlaybackRecoveryEvent {
   reason: PlaybackRecoveryReason;
@@ -83,6 +99,40 @@ export interface UpcomingNativeTrack {
   cacheKey?: string;
   variantId?: string;
   audioTrackIndex?: number;
+  resolvedAtMs?: number;
+  songId?: string;
+  hash?: string;
+  albumId?: string;
+  mixSongId?: number;
+}
+
+export interface NativePlaybackContextPayload {
+  dfid?: string;
+  mid: string;
+  userid?: string;
+  token?: string;
+  vipType?: number;
+  quality?: string;
+  fmMode?: string;
+  fmPoolId?: number;
+  fmStationId?: string;
+  fmStationType?: number;
+}
+
+export interface NativeCatalogTrackPayload {
+  id: string;
+  hash: string;
+  hash320?: string;
+  hashFlac?: string;
+  hashHigh?: string;
+  title: string;
+  artist: string;
+  album?: string;
+  coverUrl?: string;
+  durationMs?: number;
+  albumId?: string;
+  mixSongId?: number;
+  resolvedUrl?: string;
 }
 
 export { EQ_BAND_FREQUENCIES, EQ_BAND_LABELS, EQ_PRESET_BANDS, type EqPresetId };
@@ -162,6 +212,11 @@ export interface EchoPlayerPluginInterface {
     isRecovery?: boolean;
     variantId?: string;
     audioTrackIndex?: number;
+    resolvedAtMs?: number;
+    songId?: string;
+    hash?: string;
+    albumId?: string;
+    mixSongId?: number;
   }): Promise<void>;
   crossfadeToTrack(options: {
     url: string;
@@ -174,8 +229,16 @@ export interface EchoPlayerPluginInterface {
     fadeDurationMs?: number;
     variantId?: string;
     audioTrackIndex?: number;
+    resolvedAtMs?: number;
+    songId?: string;
+    hash?: string;
+    albumId?: string;
+    mixSongId?: number;
   }): Promise<void>;
   syncUpcomingTracks(options: { tracks: UpcomingNativeTrack[] }): Promise<void>;
+  syncNativePlaybackContext(options: NativePlaybackContextPayload): Promise<void>;
+  syncFullQueueCatalog(options: { tracks: NativeCatalogTrackPayload[]; currentIndex: number }): Promise<void>;
+  drainNativeAppendedFmTracks(): Promise<{ tracks: NativeCatalogTrackPayload[] }>;
   prepareNext(options: {
     url: string;
     headers?: Record<string, string>;
@@ -475,6 +538,23 @@ export const echoPlayer = {
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.syncUpcomingTracks({ tracks }).catch(() => {});
     }
+  },
+  async syncNativePlaybackContext(payload: NativePlaybackContextPayload) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.syncNativePlaybackContext(payload).catch(() => {});
+    }
+  },
+  async syncFullQueueCatalog(tracks: NativeCatalogTrackPayload[], currentIndex: number) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.syncFullQueueCatalog({ tracks, currentIndex }).catch(() => {});
+    }
+  },
+  async drainNativeAppendedFmTracks(): Promise<NativeCatalogTrackPayload[]> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.drainNativeAppendedFmTracks().catch(() => ({ tracks: [] }));
+      return Array.isArray(res?.tracks) ? res.tracks : [];
+    }
+    return [];
   },
   async prepareNext(options: Parameters<EchoPlayerPluginInterface['prepareNext']>[0]) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.prepareNext(options);

@@ -70,7 +70,7 @@ const pillTransformStyle = computed(() => {
   const glowColor = player.palette.fluidColors?.[0] || '#3456be';
   return {
     transform: `translate3d(${dragX.value.toFixed(1)}px, 0, 0)`,
-    transition: isSwiping.value ? 'none' : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+    transition: isSwiping.value ? 'none' : 'transform 300ms var(--spring-ease)',
     '--mini-glow-color': glowColor,
   };
 });

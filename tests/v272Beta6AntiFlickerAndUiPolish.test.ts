@@ -55,10 +55,10 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
       css.indexOf('/* Generic fade */'),
     );
     expect(lgDialogBlock).not.toContain('scale3d(');
-    expect(lgDialogBlock).toContain('opacity 240ms');
-    expect(lgDialogBlock).toContain('transform 240ms');
-    expect(lgDialogBlock).toContain('opacity 190ms');
-    expect(lgDialogBlock).toContain('transform 190ms');
+    expect(lgDialogBlock).not.toContain('translate3d(');
+    expect(lgDialogBlock).not.toContain('transform:');
+    expect(lgDialogBlock).toContain('opacity 220ms');
+    expect(lgDialogBlock).toContain('opacity 170ms');
 
     const lgModalBlock = css.slice(
       css.indexOf('.lg-modal-enter-active'),
@@ -198,14 +198,14 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
     expect(library).not.toContain('backdrop-blur-md');
   });
 
-  it('aligns version metadata & CHANGELOG notes to stable 2.7.2 (versionCode 52)', () => {
+  it('aligns version metadata & CHANGELOG notes cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.7.3');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.3');
+    expect(pkg.version).toBe('2.7.4-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.1');
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 55');
-    expect(gradle).toContain('versionName "2.7.3"');
+    expect(gradle).toContain('versionCode 56');
+    expect(gradle).toContain('versionName "2.7.4-beta.1"');
 
     const stableNotes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2');
     expect(stableNotes).toContain('78vh');

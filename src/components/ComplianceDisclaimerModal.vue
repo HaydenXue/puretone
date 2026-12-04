@@ -89,7 +89,7 @@ async function openRepo() {
       @click="ui.complianceAccepted ? closeReview() : undefined"
     >
       <div
-        class="lg-sheet-panel lg-dialog-card w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3.5"
+        class="lg-sheet-panel lg-dialog-card w-full max-w-md rounded-[28px] p-5 space-y-3.5"
         data-compliance-modal
         @click.stop
       >
@@ -105,7 +105,10 @@ async function openRepo() {
           </div>
         </div>
 
-        <div class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3.5 text-[12px] leading-relaxed text-[var(--text-secondary)] space-y-2.5 max-h-[50vh] am-scroll">
+        <div
+          class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3.5 text-[12px] leading-relaxed text-[var(--text-secondary)] space-y-2.5 max-h-[50vh] am-scroll"
+          style="contain: layout paint style; overscroll-behavior: contain"
+        >
           <div v-for="(c, idx) in clauses" :key="idx" class="space-y-0.5">
             <div class="font-bold text-[var(--text-primary)]">{{ c.title }}</div>
             <p class="m-0">{{ c.body }}</p>

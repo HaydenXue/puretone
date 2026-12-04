@@ -11,6 +11,7 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { formatBytes, skipUpdateVersion } from '@/services/update/updateService';
 import PureToneMark from './PureToneMark.vue';
+import ChangelogCardView from './ChangelogCardView.vue';
 
 const ui = useUiStore();
 const { t } = useI18n();
@@ -25,28 +26,6 @@ const activeNodeLabel = ref('');
 const errorText = ref('');
 let unsubProgress: (() => void) | null = null;
 let listenerSetupPromise: Promise<void> | null = null;
-
-interface ParsedNoteLine {
-  type: 'heading' | 'bullet' | 'text';
-  text: string;
-}
-
-const formattedNotes = computed<ParsedNoteLine[]>(() => {
-  const raw = info.value?.releaseNotes || '';
-  return raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((line) => {
-      if (/^#{1,4}\s+/.test(line)) {
-        return { type: 'heading' as const, text: line.replace(/^#{1,4}\s+/, '').replace(/\*\*/g, '') };
-      }
-      if (/^[-*•]\s+/.test(line)) {
-        return { type: 'bullet' as const, text: line.replace(/^[-*•]\s+/, '').replace(/\*\*/g, '') };
-      }
-      return { type: 'text' as const, text: line.replace(/\*\*/g, '') };
-    });
-});
 
 async function ensureProgressListener(): Promise<void> {
   if (unsubProgress) return;
@@ -246,25 +225,14 @@ async function handleSkip() {
           </button>
         </div>
 
-        <!-- Release Notes Changelog -->
-        <div class="flex-1 am-scroll py-3.5 space-y-2">
+        <!-- Release Notes Changelog (Apple App Store Highlight Cards) -->
+        <div class="flex-1 am-scroll py-3.5 space-y-2.5">
           <div class="flex items-center text-[12px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text mr-1.5" />
             <span>{{ t('update.changelog') }}</span>
           </div>
 
-          <div class="rounded-[18px] bg-[var(--bg-card)] p-4 space-y-2 text-[14px] leading-relaxed">
-            <template v-for="(item, idx) in formattedNotes" :key="idx">
-              <div v-if="item.type === 'heading'" class="text-[14px] font-bold text-[var(--text-primary)] pt-1">
-                {{ item.text }}
-              </div>
-              <div v-else-if="item.type === 'bullet'" class="flex items-start text-[var(--text-primary)]">
-                <span class="w-1.5 h-1.5 rounded-full am-accent-bg mt-2 mr-2 shrink-0" />
-                <span class="flex-1">{{ item.text }}</span>
-              </div>
-              <p v-else class="text-[var(--text-secondary)] m-0">{{ item.text }}</p>
-            </template>
-          </div>
+          <ChangelogCardView :markdown="info.releaseNotes || ''" />
 
           <!-- Download Progress Bar + Active Mirror Node -->
           <div v-if="downloading || progressPct > 0" class="rounded-[16px] bg-[var(--bg-card)] p-3.5 space-y-1.5">

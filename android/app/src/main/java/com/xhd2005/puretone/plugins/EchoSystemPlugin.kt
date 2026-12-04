@@ -63,6 +63,11 @@ import com.xhd2005.puretone.audio.AudioMatchForegroundService
 import com.xhd2005.puretone.audio.AudioMatchOrbManager
 import com.xhd2005.puretone.audio.AudioMatchRecorder
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
+import com.xhd2005.puretone.overlay.DynamicIslandOverlayManager
+import com.xhd2005.puretone.player.DeviceRom
+import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.LiveIslandNotificationController
+import com.xhd2005.puretone.player.OemIslandProtocol
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -2732,6 +2737,288 @@ class EchoSystemPlugin : Plugin() {
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun buildLiveIslandStatusPayload(): JSObject {
+        val appCtx = context.applicationContext
+        val rom = OemIslandProtocol.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        val cfg = LiveIslandNotificationController.readConfig(appCtx)
+        val canPromoted = LiveIslandNotificationController.canPostPromotedNotifications(appCtx)
+        val hasOverlay = DynamicIslandOverlayManager.hasOverlayPermission(appCtx)
+        val effective = OemIslandProtocol.resolveEffectiveIslandEngine(
+            preference = OemIslandProtocol.sanitizePreference(cfg.enginePreference),
+            sdkInt = Build.VERSION.SDK_INT,
+            canPostPromoted = canPromoted,
+            hasOverlayPermission = hasOverlay,
+        )
+        return JSObject()
+            .put("rom", rom.id)
+            .put("romDisplayName", rom.displayNameCn)
+            .put("islandLabel", rom.islandLabelCn)
+            .put("sdkInt", Build.VERSION.SDK_INT)
+            .put("canPostPromotedNotifications", canPromoted)
+            .put("hasPromotableCharacteristics", LiveIslandNotificationController.lastHasPromotableCharacteristics)
+            .put("isSystemIslandPosted", LiveIslandNotificationController.isCurrentlyPosted)
+            .put("hasOverlayPermission", hasOverlay)
+            .put("effectiveEngine", effective.id)
+            .put("enginePreference", cfg.enginePreference)
+            .put("textMode", cfg.textMode)
+            .put("flymeTickerEnabled", cfg.flymeTickerEnabled)
+            .put("openLyricBridgeEnabled", cfg.openLyricBridgeEnabled)
+            .put("vivoSuperXEnabled", cfg.vivoSuperXEnabled)
+    }
+
+    @PluginMethod
+    fun getDeviceRomInfo(call: PluginCall) {
+        val appCtx = context.applicationContext
+        val rom = OemIslandProtocol.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm?.isIgnoringBatteryOptimizations(appCtx.packageName) == true
+        } else {
+            true
+        }
+        call.resolve(
+            JSObject()
+                .put("rom", rom.id)
+                .put("romDisplayName", rom.displayNameCn)
+                .put("islandLabel", rom.islandLabelCn)
+                .put("manufacturer", Build.MANUFACTURER.orEmpty())
+                .put("brand", Build.BRAND.orEmpty())
+                .put("model", Build.MODEL.orEmpty())
+                .put("sdkInt", Build.VERSION.SDK_INT)
+                .put("supportsPromotedLiveUpdate", Build.VERSION.SDK_INT >= 36)
+                .put("supportsVivoAtomicPlayer", rom == DeviceRom.ORIGIN_OS)
+                .put("supportsDynamicIslandOverlay", Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                .put("batteryOptimizationIgnored", batteryIgnored),
+        )
+    }
+
+    @PluginMethod
+    fun openOemBackgroundSettings(call: PluginCall) {
+        val pkg = context.packageName
+        val rom = OemIslandProtocol.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        val candidates = mutableListOf<Pair<String, Intent>>()
+
+        when (rom) {
+            DeviceRom.COLOR_OS -> {
+                candidates.add(
+                    "coloros_startup" to Intent().setComponent(
+                        ComponentName(
+                            "com.oplus.battery",
+                            "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "coloros_autostart" to Intent().setComponent(
+                        ComponentName(
+                            "com.coloros.safecenter",
+                            "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "oplus_safecenter" to Intent().setComponent(
+                        ComponentName(
+                            "com.oplus.safecenter",
+                            "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+                        ),
+                    ),
+                )
+            }
+            DeviceRom.ORIGIN_OS -> {
+                candidates.add(
+                    "vivo_bg_power" to Intent().setComponent(
+                        ComponentName(
+                            "com.iqoo.powersaving",
+                            "com.iqoo.powersaving.PowerSavingManagerActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "vivo_permission" to Intent().setComponent(
+                        ComponentName(
+                            "com.vivo.permissionmanager",
+                            "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+                        ),
+                    ),
+                )
+            }
+            DeviceRom.HYPER_OS -> {
+                candidates.add(
+                    "miui_power" to Intent().setComponent(
+                        ComponentName(
+                            "com.miui.powerkeeper",
+                            "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
+                        ),
+                    ).putExtra("package_name", pkg).putExtra("package_label", "弥音"),
+                )
+                candidates.add(
+                    "miui_autostart" to Intent().setComponent(
+                        ComponentName(
+                            "com.miui.securitycenter",
+                            "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                        ),
+                    ),
+                )
+            }
+            DeviceRom.MAGIC_OS, DeviceRom.HARMONY_EMUI -> {
+                candidates.add(
+                    "honor_startup" to Intent().setComponent(
+                        ComponentName(
+                            "com.hihonor.systemmanager",
+                            "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "huawei_startup" to Intent().setComponent(
+                        ComponentName(
+                            "com.huawei.systemmanager",
+                            "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+                        ),
+                    ),
+                )
+            }
+            else -> Unit
+        }
+
+        // Universal Android fallback: app info page (where battery -> unrestricted lives on every ROM)
+        candidates.add(
+            "app_details" to Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$pkg"),
+            ),
+        )
+
+        var openedTarget = ""
+        for ((name, intent) in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    openedTarget = name
+                    break
+                }
+            } catch (_: Exception) {
+                // Try next candidate cleanly
+            }
+        }
+        call.resolve(
+            JSObject()
+                .put("opened", openedTarget.isNotEmpty())
+                .put("target", openedTarget),
+        )
+    }
+
+    @PluginMethod
+    fun getLiveIslandStatus(call: PluginCall) {
+        call.resolve(buildLiveIslandStatusPayload())
+    }
+
+    @PluginMethod
+    fun setLiveIslandConfig(call: PluginCall) {
+        val enginePreference = call.getString("enginePreference")
+        val textMode = call.getString("textMode")
+        val flymeTickerEnabled = if (call.data.has("flymeTickerEnabled")) call.getBoolean("flymeTickerEnabled") else null
+        val openLyricBridgeEnabled = if (call.data.has("openLyricBridgeEnabled")) call.getBoolean("openLyricBridgeEnabled") else null
+        val vivoSuperXEnabled = if (call.data.has("vivoSuperXEnabled")) call.getBoolean("vivoSuperXEnabled") else null
+
+        LiveIslandNotificationController.updateConfig(
+            context = context.applicationContext,
+            enginePreference = enginePreference,
+            textMode = textMode,
+            flymeTickerEnabled = flymeTickerEnabled,
+            openLyricBridgeEnabled = openLyricBridgeEnabled,
+            vivoSuperXEnabled = vivoSuperXEnabled,
+        )
+        EchoPlaybackService.activeService?.refreshIslandDisplay()
+        call.resolve(buildLiveIslandStatusPayload())
+    }
+
+    @PluginMethod
+    fun openPromotedNotificationSettings(call: PluginCall) {
+        val pkg = context.packageName
+        var opened = false
+        val intents = buildList {
+            if (Build.VERSION.SDK_INT >= 36) {
+                add(
+                    Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                    },
+                )
+            }
+            add(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                },
+            )
+            add(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$pkg"),
+                ),
+            )
+        }
+        for (intent in intents) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    opened = true
+                    break
+                }
+            } catch (_: Exception) {
+            }
+        }
+        call.resolve(JSObject().put("opened", opened))
+    }
+
+    @PluginMethod
+    fun getDynamicIslandConfig(call: PluginCall) {
+        val appCtx = context.applicationContext
+        val cfg = DynamicIslandOverlayManager.readConfig(appCtx)
+        call.resolve(
+            JSObject()
+                .put("offsetX", cfg.offsetX)
+                .put("offsetY", cfg.offsetY)
+                .put("compactWidthDp", cfg.compactWidthDp)
+                .put("showInApp", cfg.showInApp)
+                .put("hasOverlayPermission", DynamicIslandOverlayManager.hasOverlayPermission(appCtx)),
+        )
+    }
+
+    @PluginMethod
+    fun setDynamicIslandConfig(call: PluginCall) {
+        val appCtx = context.applicationContext
+        val offsetX = if (call.data.has("offsetX")) call.getInt("offsetX") else null
+        val offsetY = if (call.data.has("offsetY")) call.getInt("offsetY") else null
+        val compactWidthDp = if (call.data.has("compactWidthDp")) call.getInt("compactWidthDp") else null
+        val showInApp = if (call.data.has("showInApp")) call.getBoolean("showInApp") else null
+        val next = DynamicIslandOverlayManager.updateConfig(
+            context = appCtx,
+            offsetX = offsetX,
+            offsetY = offsetY,
+            compactWidthDp = compactWidthDp,
+            showInApp = showInApp,
+        )
+        EchoPlaybackService.activeService?.refreshIslandDisplay()
+        call.resolve(
+            JSObject()
+                .put("offsetX", next.offsetX)
+                .put("offsetY", next.offsetY)
+                .put("compactWidthDp", next.compactWidthDp)
+                .put("showInApp", next.showInApp)
+                .put("hasOverlayPermission", DynamicIslandOverlayManager.hasOverlayPermission(appCtx)),
+        )
+    }
+
+    @PluginMethod
+    fun previewDynamicIsland(call: PluginCall) {
+        val durationMs = (call.getInt("durationMs") ?: 8000).toLong()
+        val shown = DynamicIslandOverlayManager.showPreview(context.applicationContext, durationMs)
+        call.resolve(JSObject().put("shown", shown))
     }
 
     companion object {

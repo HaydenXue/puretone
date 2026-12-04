@@ -493,6 +493,20 @@ export function setActiveKugouAuth(auth: { token: string; userid: string; t1?: s
   activeAuth = auth && auth.token ? { token: auth.token, userid: String(auth.userid || ''), t1: auth.t1 } : null;
 }
 
+export function getActiveKugouSessionSnapshot(): {
+  dfid: string;
+  mid: string;
+  userid: string;
+  token: string;
+} {
+  return {
+    dfid: deviceIdentity?.dfid || '-',
+    mid: deviceIdentity?.mid || '',
+    userid: activeAuth?.userid || '',
+    token: activeAuth?.token || '',
+  };
+}
+
 export function setKugouVerificationHandler(handler: VerificationHandler | null): void {
   verificationHandler = handler;
 }

@@ -97,9 +97,9 @@
   --ml-hero-vinyl-hole-bg: #eef2fa;
   --ml-hero-vinyl-hole-border: rgba(52, 86, 190, 0.28);
 
-  --spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --spring-bounce: cubic-bezier(0.32, 1.22, 0.42, 1);
-  --ios-curve: cubic-bezier(0.28, 0.84, 0.42, 1);
+  --ios-curve: cubic-bezier(0.32, 0.72, 0, 1);
   --tabbar-height: 60px;
   --miniplayer-height: 62px;
 }
@@ -401,6 +401,13 @@ html.np-dark-backdrop body {
   opacity: 0.80;
 }
 
+.am-row-press {
+  transition: background-color 140ms ease;
+}
+.am-row-press:active {
+  background-color: var(--bg-subtle);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -469,32 +476,16 @@ html.np-dark-backdrop body {
   transform: translate3d(0, 100%, 0);
 }
 
-/* Centered Dialog Modal Transition: Zero-scale lift + aligned root/card duration (prevents Android WebView scrollable-text re-raster flash) */
+/* Centered Dialog Modal Transition: Pure GPU opacity fade (zero transform/scale3d GPU layer demotion flash over scrollable cards) */
 .lg-dialog-enter-active {
-  transition: opacity 240ms ease;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .lg-dialog-leave-active {
-  transition: opacity 190ms ease;
-}
-.lg-dialog-enter-active > .lg-dialog-card {
-  transition: transform 240ms var(--spring-ease);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-.lg-dialog-leave-active > .lg-dialog-card {
-  transition: transform 190ms ease;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
+  transition: opacity 170ms ease;
 }
 .lg-dialog-enter-from,
 .lg-dialog-leave-to {
   opacity: 0;
-}
-.lg-dialog-enter-from > .lg-dialog-card {
-  transform: translate3d(0, 12px, 0);
-}
-.lg-dialog-leave-to > .lg-dialog-card {
-  transform: translate3d(0, 8px, 0);
 }
 
 /* Generic fade */
@@ -678,8 +669,8 @@ html.np-dark-backdrop body {
   position: absolute !important;
   inset: 0;
   transition:
-    transform 360ms var(--ios-curve),
-    opacity 360ms ease;
+    transform 380ms var(--spring-ease),
+    opacity 380ms ease;
   backface-visibility: hidden;
 }
 
@@ -694,8 +685,8 @@ html.np-dark-backdrop body {
   transform: translate3d(100%, 0, 0);
 }
 .ios-push-leave-to {
-  transform: translate3d(-24%, 0, 0);
-  opacity: 0.82;
+  transform: translate3d(-28%, 0, 0);
+  opacity: 0.86;
 }
 
 .ios-pop-enter-active {
@@ -706,11 +697,22 @@ html.np-dark-backdrop body {
   box-shadow: -14px 0 40px rgba(0, 0, 0, 0.16);
 }
 .ios-pop-enter-from {
-  transform: translate3d(-24%, 0, 0);
-  opacity: 0.82;
+  transform: translate3d(-28%, 0, 0);
+  opacity: 0.86;
 }
 .ios-pop-leave-to {
   transform: translate3d(100%, 0, 0);
+}
+
+.ios-instant-enter-active,
+.ios-instant-leave-active {
+  position: absolute !important;
+  inset: 0;
+  transition: opacity 90ms ease;
+}
+.ios-instant-enter-from,
+.ios-instant-leave-to {
+  opacity: 0;
 }
 
 .ios-tab-enter-active,

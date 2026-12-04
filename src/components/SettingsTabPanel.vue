@@ -45,7 +45,13 @@ import { useStatsStore } from '@/stores/stats';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
-import { echoSystem } from '@/native/echoSystem';
+import {
+  echoSystem,
+  type DeviceRomInfo,
+  type IslandEnginePreference,
+  type IslandTextMode,
+  type LiveIslandStatus,
+} from '@/native/echoSystem';
 import { echoPlayer } from '@/native/echoPlayer';
 import { exportLocalBackupJson, restoreLocalBackupJson } from '@/services/backup/backupService';
 import {
@@ -59,6 +65,7 @@ import { extractVersionChangelog } from '@/utils/changelogParser';
 import changelogMd from '../../CHANGELOG.md?raw';
 import PureToneMark from './PureToneMark.vue';
 import SegmentedControl from './SegmentedControl.vue';
+import ChangelogCardView from './ChangelogCardView.vue';
 import { getSongEffectLabel } from '@/constants/songEffects';
 
 const props = defineProps<{
@@ -84,12 +91,16 @@ const showUpdateMorePanel = ref(false);
 const showCurrentChangelog = ref(false);
 const showPhilosophy = ref(false);
 const showOemIslandHint = ref(false);
+const showLiveIslandPanel = ref(false);
+const showIslandTuning = ref(false);
 
 const importJsonText = ref('');
 const importingBackup = ref(false);
 const notifGranted = ref(true);
 const batteryUnrestricted = ref(true);
 const lockScreenPermGranted = ref(true);
+const romInfo = ref<DeviceRomInfo | null>(null);
+const islandStatus = ref<LiveIslandStatus | null>(null);
 const cacheUsedBytes = ref(0);
 const cacheMaxBytes = ref(2048 * 1024 * 1024);
 const clearingCache = ref(false);
@@ -249,6 +260,32 @@ const desktopLyricsStyleOptions = computed<Array<{ id: DesktopLyricsStyle; label
   { id: 'clean', label: t('settings.desktopLyricsStyleClean') },
 ]);
 
+const islandEngineOptions = computed<Array<{ id: IslandEnginePreference; label: string }>>(() => [
+  { id: 'auto', label: t('settings.islandEngineAuto') },
+  { id: 'system', label: t('settings.islandEngineSystem') },
+  { id: 'builtin', label: t('settings.islandEngineBuiltin') },
+  { id: 'off', label: t('settings.islandEngineOff') },
+]);
+
+const islandTextModeOptions = computed<Array<{ id: IslandTextMode; label: string }>>(() => [
+  { id: 'lyric', label: t('settings.islandTextLyric') },
+  { id: 'title', label: t('settings.islandTextTitle') },
+]);
+
+const islandStatusBadge = computed(() => {
+  if (settings.islandEngineMode === 'off') {
+    return { label: t('settings.islandStatusOff'), ready: false, muted: true };
+  }
+  const eff = islandStatus.value?.effectiveEngine;
+  if (eff === 'system') {
+    return { label: t('settings.islandStatusSystem'), ready: true, muted: false };
+  }
+  if (eff === 'builtin') {
+    return { label: t('settings.islandStatusBuiltin'), ready: true, muted: false };
+  }
+  return { label: t('settings.islandStatusNeedPerm'), ready: false, muted: false };
+});
+
 const currentChangelogBody = computed(() => extractVersionChangelog(changelogMd, appVersion.value));
 
 function selectAppearance(mode: AppearanceMode) {
@@ -264,13 +301,15 @@ function selectAccentMode(mode: AccentThemeMode) {
 }
 
 async function refreshDeviceStats() {
-  const [perm, overlayPerm, batteryOk, cache, snapStats, ver] = await Promise.all([
+  const [perm, overlayPerm, batteryOk, cache, snapStats, ver, rom, liveIsland] = await Promise.all([
     echoSystem.checkNotificationPermission(),
     echoSystem.checkLockScreenOverlayPermission(),
     echoSystem.isIgnoringBatteryOptimizations(),
     echoPlayer.getAudioCacheStats(),
     echoSystem.getSnapshotCacheStats(),
     getCurrentAppVersion(),
+    echoSystem.getDeviceRomInfo(),
+    echoSystem.getLiveIslandStatus(),
   ]);
   notifGranted.value = perm.granted;
   lockScreenPermGranted.value = overlayPerm;
@@ -280,6 +319,8 @@ async function refreshDeviceStats() {
   snapshotUsedBytes.value = snapStats.usedBytes;
   snapshotPlaylistCount.value = snapStats.playlistCount;
   appVersion.value = ver;
+  romInfo.value = rom;
+  islandStatus.value = liveIsland;
 }
 
 watch(
@@ -392,6 +433,60 @@ async function handleOpenAppBatterySettings() {
 async function handleOpenLockScreenPerm() {
   echoSystem.haptic('light');
   await echoSystem.openLockScreenPermissionSettings();
+}
+
+async function handleSelectIslandEngine(mode: IslandEnginePreference) {
+  echoSystem.haptic('selection');
+  settings.islandEngineMode = mode;
+  islandStatus.value = await echoSystem.setLiveIslandConfig({
+    enginePreference: mode,
+    textMode: settings.islandTextMode,
+    flymeTickerEnabled: settings.islandFlymeTicker,
+    openLyricBridgeEnabled: settings.islandOpenLyricBridge,
+  });
+}
+
+async function handleOpenPromotedNotifSettings() {
+  echoSystem.haptic('light');
+  await echoSystem.openPromotedNotificationSettings();
+}
+
+async function handlePreviewDynamicIsland() {
+  echoSystem.haptic('light');
+  const granted = await echoSystem.checkLockScreenOverlayPermission();
+  lockScreenPermGranted.value = granted;
+  if (!granted) {
+    ui.showToast(t('settings.desktopLyricsNeedPerm'), 3200);
+    await echoSystem.openLockScreenPermissionSettings();
+    return;
+  }
+  const res = await echoSystem.previewDynamicIsland(8000);
+  if (res.shown) {
+    ui.showToast(t('settings.islandPreviewToast'), 3000);
+  }
+}
+
+function handleResetIslandPosition() {
+  echoSystem.haptic('selection');
+  settings.islandOffsetX = 0;
+  settings.islandOffsetY = 0;
+  settings.islandCompactWidth = 228;
+}
+
+async function handleOpenOemBgSettings() {
+  echoSystem.haptic('light');
+  const res = await echoSystem.openOemBackgroundSettings();
+  if (!res.opened) {
+    await handleOpenAppBatterySettings();
+  }
+}
+
+function openComplianceReview() {
+  echoSystem.haptic('light');
+  // Defer opening by 1 frame so tap feedback settles before opacity-only dialog mounts (zero WebView flicker)
+  requestAnimationFrame(() => {
+    ui.complianceModalOpen = true;
+  });
 }
 
 async function handleSelectCacheLimit(mb: AudioCacheLimitMb) {
@@ -509,6 +604,7 @@ async function handleCopyDiagnostics() {
     `Theme: ${settings.appearance} / ${settings.accentMode}`,
     `Quality: ${settings.quality} / EQ: ${settings.eqPreset}`,
     `DesktopLyrics: enabled=${settings.desktopLyricsEnabled}, perm=${lockScreenPermGranted.value}, style=${settings.desktopLyricsStyle}, inApp=${settings.desktopLyricsShowInApp}`,
+    `LiveIsland: pref=${settings.islandEngineMode}, eff=${islandStatus.value?.effectiveEngine || 'unknown'}, rom=${romInfo.value?.rom || 'unknown'}, sdk=${romInfo.value?.sdkInt || '?'}, promoted=${islandStatus.value?.canPostPromotedNotifications || false}`,
     `Plugins: ${plugins.installed.filter((p) => p.enabled).length}/${plugins.installed.length} enabled`,
     `AudioCache: ${cacheUsedLabel.value} / ${cacheLimitLabel.value}`,
     `UA: ${ua}`,
@@ -907,6 +1003,186 @@ async function handleCopyDiagnostics() {
           </div>
         </div>
       </div>
+
+      <!-- Dual-Engine Dynamic Island & System Live Updates + vivo Atomic Player -->
+      <div class="px-4 py-3 space-y-3" data-live-island-card>
+        <button
+          type="button"
+          class="w-full bg-transparent border-0 p-0 flex items-center justify-between gap-2.5 text-left"
+          data-live-island-toggle
+          @click="echoSystem.haptic('selection'); showLiveIslandPanel = !showLiveIslandPanel"
+        >
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
+            <span class="st-badge st-tone-indigo">
+              <Icon :icon="iconSparkles" class="w-4 h-4" />
+            </span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
+                <span class="truncate">{{ t('settings.islandTitle') }}</span>
+                <span
+                  v-if="!islandStatusBadge.muted"
+                  class="w-2 h-2 rounded-full shrink-0"
+                  :class="islandStatusBadge.ready ? 'bg-[#34c759]' : 'bg-[#ff9500]'"
+                />
+              </div>
+              <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">
+                {{
+                  romInfo?.islandLabel
+                    ? `${romInfo.romDisplayName} · ${romInfo.islandLabel}`
+                    : t('settings.islandSub')
+                }}
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span
+              class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+              :class="
+                islandStatusBadge.muted
+                  ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                  : islandStatusBadge.ready
+                    ? 'bg-[#34c759]/14 text-[#239941]'
+                    : 'bg-[#ff9500]/14 text-[#c97200]'
+              "
+            >
+              {{ islandStatusBadge.label }}
+            </span>
+            <Icon
+              :icon="iconChevronDown"
+              class="w-3.5 h-3.5 opacity-70 transition-transform"
+              :class="{ 'rotate-180': showLiveIslandPanel }"
+            />
+          </div>
+        </button>
+
+        <div v-if="showLiveIslandPanel" class="st-inset-box p-3 space-y-3" data-live-island-controls>
+          <div class="space-y-1.5">
+            <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.islandEngineLabel') }}</div>
+            <SegmentedControl
+              :model-value="settings.islandEngineMode"
+              :options="islandEngineOptions"
+              @change="handleSelectIslandEngine"
+            />
+          </div>
+
+          <div v-if="settings.islandEngineMode !== 'off'" class="space-y-1.5">
+            <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.islandTextModeLabel') }}</div>
+            <SegmentedControl v-model="settings.islandTextMode" :options="islandTextModeOptions" />
+          </div>
+
+          <div v-if="settings.islandEngineMode !== 'off'" class="grid grid-cols-2 gap-2">
+            <button
+              v-if="romInfo && romInfo.sdkInt >= 36 && !islandStatus?.canPostPromotedNotifications"
+              type="button"
+              class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+              @click="handleOpenPromotedNotifSettings"
+            >
+              <Icon :icon="iconSparkles" class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">{{ t('settings.islandGrantPromoted') }}</span>
+            </button>
+            <button
+              v-else-if="!lockScreenPermGranted"
+              type="button"
+              class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+              @click="handleOpenLockScreenPerm"
+            >
+              <Icon :icon="iconLockOpen" class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">{{ t('settings.islandGrantOverlay') }}</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="h-8.5 px-3 rounded-xl bg-[var(--bg-card)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate shadow-xs"
+              @click="handleOpenPromotedNotifSettings"
+            >
+              <Icon :icon="iconDeviceMobile" class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">{{ t('settings.btnNotif') }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="h-8.5 px-3 rounded-xl bg-[var(--bg-card)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate shadow-xs"
+              @click="handlePreviewDynamicIsland"
+            >
+              <Icon :icon="iconEye" class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">{{ t('settings.islandPreview') }}</span>
+            </button>
+          </div>
+
+          <template v-if="settings.islandEngineMode !== 'off'">
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.islandShowInApp') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.islandShowInAppSub') }}</div>
+              </div>
+              <input v-model="settings.islandShowInApp" type="checkbox" class="ios-switch shrink-0" />
+            </label>
+
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.islandFlymeTicker') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.islandFlymeTickerSub') }}</div>
+              </div>
+              <input v-model="settings.islandFlymeTicker" type="checkbox" class="ios-switch shrink-0" />
+            </label>
+
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.islandOpenLyric') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.islandOpenLyricSub') }}</div>
+              </div>
+              <input v-model="settings.islandOpenLyricBridge" type="checkbox" class="ios-switch shrink-0" />
+            </label>
+
+            <!-- Built-in Cutout Island Alignment Tuning -->
+            <div class="pt-1 border-t border-[var(--hairline)] space-y-2">
+              <button
+                type="button"
+                class="w-full flex items-center justify-between gap-2 bg-transparent border-0 p-0 text-[12px] font-semibold text-[var(--text-secondary)]"
+                @click="echoSystem.haptic('selection'); showIslandTuning = !showIslandTuning"
+              >
+                <span>{{ t('settings.islandPositionTuning') }}</span>
+                <Icon
+                  :icon="iconChevronDown"
+                  class="w-3.5 h-3.5 transition-transform opacity-70"
+                  :class="{ 'rotate-180': showIslandTuning }"
+                />
+              </button>
+
+              <div v-if="showIslandTuning" class="space-y-2.5 pt-1">
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <span>水平偏移 (X)</span>
+                    <span>{{ settings.islandOffsetX }} dp</span>
+                  </div>
+                  <input v-model.number="settings.islandOffsetX" type="range" min="-90" max="90" step="2" class="w-full accent-[var(--accent)]" />
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <span>垂直偏移 (Y)</span>
+                    <span>{{ settings.islandOffsetY }} dp</span>
+                  </div>
+                  <input v-model.number="settings.islandOffsetY" type="range" min="-16" max="48" step="1" class="w-full accent-[var(--accent)]" />
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <span>紧凑胶囊宽度</span>
+                    <span>{{ settings.islandCompactWidth }} dp</span>
+                  </div>
+                  <input v-model.number="settings.islandCompactWidth" type="range" min="176" max="300" step="4" class="w-full accent-[var(--accent)]" />
+                </div>
+                <button
+                  type="button"
+                  class="h-7.5 px-3 rounded-lg bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-secondary)] border-0 am-tap"
+                  @click="handleResetIslandPosition"
+                >
+                  {{ t('settings.islandResetPos') }}
+                </button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -1036,6 +1312,18 @@ async function handleCopyDiagnostics() {
               <span class="truncate">{{ batteryUnrestricted ? `${t('settings.btnKeepAlive')} · 已放行` : `${t('settings.btnKeepAlive')} · 待放行` }}</span>
             </button>
           </div>
+          <button
+            type="button"
+            class="w-full h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center justify-center gap-1.5 am-tap truncate"
+            data-oem-bg-settings-btn
+            @click="handleOpenOemBgSettings"
+          >
+            <Icon :icon="iconShieldCheck" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+            <span class="truncate">{{ t('settings.oemBgKeepAliveBtn') }}</span>
+          </button>
+          <p class="m-0 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
+            {{ t('settings.oemBgKeepAliveHint', { rom: romInfo?.romDisplayName || 'Android' }) }}
+          </p>
           <button
             type="button"
             class="w-full flex items-center justify-between gap-2 pt-0.5 bg-transparent border-0 text-[11px] font-medium text-[var(--text-tertiary)] text-left"
@@ -1177,10 +1465,10 @@ async function handleCopyDiagnostics() {
 
         <div
           v-if="showCurrentChangelog"
-          class="rounded-2xl bg-[var(--bg-subtle)] p-3 text-[12px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-line max-h-56 overflow-y-auto"
+          class="rounded-2xl bg-[var(--bg-subtle)] p-2.5 max-h-72 overflow-y-auto"
           data-current-changelog-body
         >
-          {{ currentChangelogBody || `v${appVersion}` }}
+          <ChangelogCardView :markdown="currentChangelogBody || `v${appVersion}`" compact />
         </div>
       </div>
 
@@ -1376,8 +1664,9 @@ async function handleCopyDiagnostics() {
             </button>
             <button
               type="button"
-              class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left am-tap"
-              @click="echoSystem.haptic('light'); ui.complianceModalOpen = true"
+              class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left transition-colors active:bg-[var(--bg-subtle)]"
+              data-open-compliance-btn
+              @click="openComplianceReview"
             >
               <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
                 <Icon :icon="iconShieldCheck" class="w-4 h-4 am-accent-text shrink-0" />
