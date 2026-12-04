@@ -1,14 +1,14 @@
 {
-  "version": "2.7.3",
-  "tag": "v2.7.3",
-  "channel": "stable",
-  "prerelease": false,
-  "title": "弥音 · MELUNE v2.7.3",
-  "publishedAt": "2026-12-03",
-  "releaseNotes": "### 全站抽屉零闪烁终极架构 · 白色模式 5 大页面浅彩玻璃重构 · 完整平板横竖屏适配 · 旧机插件图标修复 · 本地音乐录音全链路过滤\n- **彻底根治底部抽屉上下拖动闪烁 & 松手关闭闪回原尺寸**：\n  - [useDraggableSheet.ts](src/composables/useDraggableSheet.ts) 全面重构为 Direct-DOM `requestAnimationFrame`「固定舒适高度 + 纯下拉关闭」防闪烁引擎，废除评论（`78vh`）、个人中心（`88vh`）、插件详情（`80vh`）、加入歌单（`78vh`）、歌词海报（`88vh`）等全部抽屉的 120Hz 手拉改高度重排，彻底消除 Android WebView 闪烁\n  - 修复松手触发关闭前重置内联样式导致面板先弹回原尺寸闪一帧的缺陷，关闭时锁定当前拖拽位移直接平滑滑出屏幕底部；移除 `.pt-pane.is-active` 静止态冗余 `translate3d(0, 0, 0)`，并落地自动化防闪烁 CI 永久红线守卫\n- **白色模式“大黑块”全面重构（5 大页面统一日/夜双态浅彩玻璃）**：\n  - [apple-music.css](src/styles/apple-music.css) 新增 `--ml-hero-*` 日/夜双态编辑头图语义令牌，白色模式采用通透浅彩渐变与深炭墨色字体，深色模式保持暗夜氛围\n  - 一次性重构 **档案统计**（[AccountVipSheet.vue](src/components/AccountVipSheet.vue) + [ListeningStatsChart.vue](src/components/ListeningStatsChart.vue) Bento 三卡与热歌排行）、**最近播放**（[RecentPlaysView.vue](src/views/RecentPlaysView.vue)）、**私人 FM**（[PersonalFmView.vue](src/views/PersonalFmView.vue) 三态浅彩黑胶舞台）、**每日推荐**（[DailyRecommendView.vue](src/views/DailyRecommendView.vue)）与 **新歌速递**（[NewSongsView.vue](src/views/NewSongsView.vue)）\n- **完整 Apple Music 风格 Android 平板与折叠屏适配**：\n  - 原生层解除 [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) 竖屏锁死，新增 [TabletOrientationPolicy.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/TabletOrientationPolicy.kt)：手机（`sw < 600dp`）保持默认竖屏防误转，平板与折叠屏展开态（`sw >= 600dp`）默认自由横竖屏旋转且退出横屏舞台不强行掰回竖屏\n  - [NowPlayingSheet.vue](src/components/NowPlayingSheet.vue) 新增平板横屏双栏播放舞台（左大封面与完整控台，右常驻 120Hz 逐字歌词 / 待播队列同屏切换）；同步升级平板左侧快速直达边栏、居中限宽底部抽屉与宽屏多列栅格\n- **修复部分旧版 Android WebView 手机插件商店图标隐身**：\n  - [legacyWebViewCssPlugin.ts](scripts/legacyWebViewCssPlugin.ts) 构建期全局剥离 Tailwind CSS v4 渐变中的 `in oklab` / `in oklch` 插值语法，配合 [pluginUiMeta.ts](src/services/plugins/pluginUiMeta.ts) Chromium 80+ 内联渐变与纯色底色双保险，确保全机型插件商店与精选卡图标清晰可见\n- **全链路修通本地音乐录音文件过滤（配套 `melune-local-music@2.5.0`）**：\n  - [EchoSystemPlugin.kt](android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt) 全面补齐国产主流 ROM（ColorOS / HyperOS / OriginOS / HarmonyOS）录音目录、中文命名、时间戳命名与 `MediaStore.IS_MUSIC` 判别，并修复「仅扫指定目录」与 SAF 目录跳过排除录音开关的漏洞",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.3",
-  "apkFileName": "MELUNE-v2.7.3-release.apk",
-  "apkSizeBytes": 7576141,
-  "apkSha256": "e68e50f1dcc09fdf3e9f5a9d3c1078299aa4696f558bed904a2c46e6d3b7224c",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.3/MELUNE-v2.7.3-release.apk"
+  "version": "2.7.4-beta.1",
+  "tag": "v2.7.4-beta.1",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.7.4-beta.1 (Beta)",
+  "publishedAt": "2026-12-04",
+  "releaseNotes": "### 后台不间断畅听 · 全机型灵动岛与 vivo 原子随身听 · 苹果级过渡动效 · 全新版本日志\n\n#### 本次亮点\n- **彻底告别“放着放着自己停了”**：重写跨品牌后台连播与纯原生自主续播引擎，深度攻克 OPPO ColorOS、vivo OriginOS、小米 HyperOS 等系统在后台冻结应用后歌单与私人 FM 隔几首自动停止的顽疾，息屏听一整天依然丝滑连贯。\n- **全机型完美灵动岛 & vivo 原子随身听**：同时支持 Android 16/17 系统级实况胶囊（流体云 / 超级岛 / 原子岛 / Now Bar）与覆盖 Android 10–17 的原生挖孔灵动岛，并原生接入 vivo 原子随身听队列浏览与一键切歌。\n- **苹果级手势过渡与零闪烁弹窗**：新增二级页面左边缘跟手滑返手势与 Apple 临界阻尼弹簧曲线，同时根治设置页点击「开源合规与免责声明」时的弹窗闪烁问题。\n\n#### 全新体验\n- **双引擎智能灵动岛**：Android 16/17 授权系统实况后自动点亮系统胶囊，其余机型无缝启用弥音原生挖孔灵动岛，智能互斥绝不双岛重叠；点击紧凑胶囊可弹性展开带封面、实时歌词、进度条与红心控台的音乐大岛。\n- **vivo 原子随身听原生接入**：升级系统媒体库服务，支持在 OriginOS 原子随身听与车载媒体中直接浏览当前队列、最近播放并点播切歌。\n- **魅族状态栏歌词与开源歌词桥接**：设置页新增灵动岛可视化控制台，支持胶囊偏移微调、8 秒实时预览、Flyme 状态栏歌词以及第三方歌词插件桥接。\n- **左边缘交互式跟手返回**：在歌单、专辑、歌手、排行等二级详情页从屏幕左缘向右轻滑即可实时跟手返回，与单曲左滑菜单互不干扰。\n\n#### 体验优化\n- **全新 App Store 风格更新日志**：自动提炼核心亮点卡片与彩色分类标签，隐藏晦涩的工程代码与文件路径，一眼抓准每次更新重点。\n- **Apple Music 质感微雕**：升级播放页专辑封面的播放/暂停景深阴影变化、页面切换视差比例与歌曲列表 10px 连续圆角和内缩细线。\n- **国产机型后台保活一键引导**：新增机型识别与一键直达电池/后台自启设置入口，配合原生自主续播实现双重防杀保障。\n\n#### 问题修复\n- **修复开源合规声明弹窗闪烁**：重构居中弹窗为纯透明淡入淡出，消除在可滚动设置卡片上打开免责声明时的画面抖动。\n- **修复跨品牌后台自动停播 6 大根因**：修复切歌序号不同步、双解码器提前数分钟占线断流、来电/导航打断恢复后未续持锁、预加载链接过期与单曲起播失败导致整张歌单卡死的问题。\n- **修复私人 FM 后台断档**：提高电台提前补曲水位并支持后台原生自主拉取下一批推荐，息屏听 FM 不再突然静音。",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.4-beta.1",
+  "apkFileName": "MELUNE-v2.7.4-beta.1-release.apk",
+  "apkSizeBytes": 7648422,
+  "apkSha256": "18352287658b8818cc772500d513b355042a740a6620f555843d065d3fa6c2f7",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.4-beta.1/MELUNE-v2.7.4-beta.1-release.apk"
 }
