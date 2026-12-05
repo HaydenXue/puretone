@@ -184,59 +184,11 @@ export type DeviceRomId =
 export interface DeviceRomInfo {
   rom: DeviceRomId;
   romDisplayName: string;
-  islandLabel?: string;
   manufacturer: string;
   brand: string;
   model: string;
   sdkInt: number;
-  supportsPromotedLiveUpdate: boolean;
-  supportsVivoAtomicPlayer: boolean;
-  supportsDynamicIslandOverlay: boolean;
   batteryOptimizationIgnored: boolean;
-}
-
-export type IslandEnginePreference = 'auto' | 'system' | 'builtin' | 'off';
-export type IslandTextMode = 'lyric' | 'title';
-export type EffectiveIslandEngine = 'system' | 'builtin' | 'off';
-
-export interface LiveIslandStatus {
-  rom: DeviceRomId;
-  romDisplayName: string;
-  islandLabel?: string;
-  sdkInt: number;
-  canPostPromotedNotifications: boolean;
-  hasPromotableCharacteristics: boolean;
-  isSystemIslandPosted: boolean;
-  hasOverlayPermission: boolean;
-  effectiveEngine: EffectiveIslandEngine;
-  enginePreference: IslandEnginePreference;
-  textMode: IslandTextMode;
-  flymeTickerEnabled: boolean;
-  openLyricBridgeEnabled: boolean;
-  vivoSuperXEnabled: boolean;
-}
-
-export interface LiveIslandConfigPayload {
-  enginePreference?: IslandEnginePreference;
-  textMode?: IslandTextMode;
-  flymeTickerEnabled?: boolean;
-  openLyricBridgeEnabled?: boolean;
-  vivoSuperXEnabled?: boolean;
-}
-
-export interface DynamicIslandConfig {
-  offsetX: number;
-  offsetY: number;
-  compactWidthDp: number;
-  showInApp: boolean;
-  hasOverlayPermission: boolean;
-}
-
-export interface DynamicIslandConfigPayload {
-  offsetX?: number;
-  offsetY?: number;
-  compactWidthDp?: number;
-  showInApp?: boolean;
 }
 
 export interface LocalAudioScanResult {
@@ -287,12 +239,6 @@ export interface EchoSystemPluginInterface {
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   getDeviceRomInfo(): Promise<DeviceRomInfo>;
   openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
-  getLiveIslandStatus(): Promise<LiveIslandStatus>;
-  setLiveIslandConfig(options: LiveIslandConfigPayload): Promise<LiveIslandStatus>;
-  openPromotedNotificationSettings(): Promise<{ opened: boolean }>;
-  getDynamicIslandConfig(): Promise<DynamicIslandConfig>;
-  setDynamicIslandConfig(options: DynamicIslandConfigPayload): Promise<DynamicIslandConfig>;
-  previewDynamicIsland(options?: { durationMs?: number }): Promise<{ shown: boolean }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
   downloadAndInstallApk(options: {
     url?: string;
@@ -1041,28 +987,20 @@ export const echoSystem = {
       return EchoSystemNative.getDeviceRomInfo().catch(() => ({
         rom: 'aosp' as DeviceRomId,
         romDisplayName: 'Android 原生 / 其他系统',
-        islandLabel: '系统实况胶囊',
         manufacturer: '',
         brand: '',
         model: '',
         sdkInt: 34,
-        supportsPromotedLiveUpdate: false,
-        supportsVivoAtomicPlayer: false,
-        supportsDynamicIslandOverlay: true,
         batteryOptimizationIgnored: false,
       }));
     }
     return {
       rom: 'aosp',
       romDisplayName: 'Web Preview',
-      islandLabel: '系统实况胶囊',
       manufacturer: 'Web',
       brand: 'Web',
       model: 'Browser',
-      sdkInt: 36,
-      supportsPromotedLiveUpdate: true,
-      supportsVivoAtomicPlayer: false,
-      supportsDynamicIslandOverlay: true,
+      sdkInt: 35,
       batteryOptimizationIgnored: true,
     };
   },
@@ -1072,104 +1010,5 @@ export const echoSystem = {
       return EchoSystemNative.openOemBackgroundSettings().catch(() => ({ opened: false }));
     }
     return { opened: false };
-  },
-
-  async getLiveIslandStatus(): Promise<LiveIslandStatus> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.getLiveIslandStatus().catch(() => ({
-        rom: 'aosp' as DeviceRomId,
-        romDisplayName: 'Android 原生 / 其他系统',
-        islandLabel: '系统实况胶囊',
-        sdkInt: 34,
-        canPostPromotedNotifications: false,
-        hasPromotableCharacteristics: false,
-        isSystemIslandPosted: false,
-        hasOverlayPermission: false,
-        effectiveEngine: 'off' as EffectiveIslandEngine,
-        enginePreference: 'auto' as IslandEnginePreference,
-        textMode: 'lyric' as IslandTextMode,
-        flymeTickerEnabled: false,
-        openLyricBridgeEnabled: false,
-        vivoSuperXEnabled: true,
-      }));
-    }
-    return {
-      rom: 'aosp',
-      romDisplayName: 'Web Preview',
-      islandLabel: '系统实况胶囊',
-      sdkInt: 36,
-      canPostPromotedNotifications: false,
-      hasPromotableCharacteristics: false,
-      isSystemIslandPosted: false,
-      hasOverlayPermission: false,
-      effectiveEngine: 'off',
-      enginePreference: 'auto',
-      textMode: 'lyric',
-      flymeTickerEnabled: false,
-      openLyricBridgeEnabled: false,
-      vivoSuperXEnabled: true,
-    };
-  },
-
-  async setLiveIslandConfig(options: LiveIslandConfigPayload): Promise<LiveIslandStatus> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.setLiveIslandConfig(options).catch(() => this.getLiveIslandStatus());
-    }
-    const base = await this.getLiveIslandStatus();
-    return {
-      ...base,
-      enginePreference: options.enginePreference ?? base.enginePreference,
-      textMode: options.textMode ?? base.textMode,
-      flymeTickerEnabled: options.flymeTickerEnabled ?? base.flymeTickerEnabled,
-      openLyricBridgeEnabled: options.openLyricBridgeEnabled ?? base.openLyricBridgeEnabled,
-      vivoSuperXEnabled: options.vivoSuperXEnabled ?? base.vivoSuperXEnabled,
-    };
-  },
-
-  async openPromotedNotificationSettings(): Promise<{ opened: boolean }> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.openPromotedNotificationSettings().catch(() => ({ opened: false }));
-    }
-    return { opened: false };
-  },
-
-  async getDynamicIslandConfig(): Promise<DynamicIslandConfig> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.getDynamicIslandConfig().catch(() => ({
-        offsetX: 0,
-        offsetY: 0,
-        compactWidthDp: 228,
-        showInApp: false,
-        hasOverlayPermission: false,
-      }));
-    }
-    return {
-      offsetX: 0,
-      offsetY: 0,
-      compactWidthDp: 228,
-      showInApp: false,
-      hasOverlayPermission: false,
-    };
-  },
-
-  async setDynamicIslandConfig(options: DynamicIslandConfigPayload): Promise<DynamicIslandConfig> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.setDynamicIslandConfig(options).catch(() => this.getDynamicIslandConfig());
-    }
-    const base = await this.getDynamicIslandConfig();
-    return {
-      ...base,
-      offsetX: options.offsetX ?? base.offsetX,
-      offsetY: options.offsetY ?? base.offsetY,
-      compactWidthDp: options.compactWidthDp ?? base.compactWidthDp,
-      showInApp: options.showInApp ?? base.showInApp,
-    };
-  },
-
-  async previewDynamicIsland(durationMs = 8000): Promise<{ shown: boolean }> {
-    if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.previewDynamicIsland({ durationMs }).catch(() => ({ shown: false }));
-    }
-    return { shown: false };
   },
 };

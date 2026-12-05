@@ -26,11 +26,13 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Rating
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -76,8 +78,6 @@ import com.xhd2005.puretone.BuildConfig
 import com.xhd2005.puretone.MainActivity
 import com.xhd2005.puretone.R
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
-import com.xhd2005.puretone.overlay.DynamicIslandOverlayManager
-import com.xhd2005.puretone.overlay.DynamicIslandSnapshot
 import com.xhd2005.puretone.widget.PureToneWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +87,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -177,17 +178,6 @@ private class PureToneMediaNotificationProvider(
             setSmallIcon(R.drawable.ic_stat_puretone)
         }
 
-    private fun canPostPromotedOngoing(): Boolean {
-        if (Build.VERSION.SDK_INT < 36) return false
-        return try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
-            val method = nm.javaClass.getMethod("canPostPromotedNotifications")
-            (method.invoke(nm) as? Boolean) == true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     override fun createNotification(
         mediaSession: MediaSession,
         customLayout: ImmutableList<CommandButton>,
@@ -205,11 +195,8 @@ private class PureToneMediaNotificationProvider(
         n.visibility = Notification.VISIBILITY_PUBLIC
         n.category = Notification.CATEGORY_TRANSPORT
 
-        // Keep MediaStyle Notification A strictly spec-compliant (NO android.requestPromotedOngoing!)
-        // because Android 16/17 rejects MediaStyle for Live Update promotion. Dedicated Notification B
-        // (LiveIslandNotificationController) handles ColorOS/HyperOS/OriginOS/Android 16+ Live Islands.
+        // Pure standard Android MediaStyle notification for lock screen & notification center.
         n.extras.putBoolean(Notification.EXTRA_COLORIZED, true)
-        n.extras.remove("android.requestPromotedOngoing")
         return mediaNotification
     }
 
@@ -426,6 +413,7 @@ class EchoPlaybackService : MediaLibraryService() {
     private fun isPlayerReady(): Boolean = ::decks.isInitialized
 
     private var mediaSession: MediaLibrarySession? = null
+    private var colorOsLyricsPublisher: ColorOsLyricsPublisher? = null
     private var audioCacheDataSourceFactory: CacheDataSource.Factory? = null
     private var transitionWakeLock: PowerManager.WakeLock? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
@@ -692,7 +680,6 @@ class EchoPlaybackService : MediaLibraryService() {
 
                 val nowMs = System.currentTimeMillis()
                 syncDesktopLyricFromTimeline(pos)
-                syncLiveAndDynamicIslands(posMs = pos, durMs = dur, force = false)
                 if (nowMs - lastLoudnessBroadcastAt >= 320L) {
                     lastLoudnessBroadcastAt = nowMs
                     emitLoudnessTelemetry(activeDeck.dsp)
@@ -800,12 +787,32 @@ class EchoPlaybackService : MediaLibraryService() {
         ): MediaSession.ConnectionResult {
             val base = super.onConnect(session, controller)
             val cmds = base.availableSessionCommands.buildUpon()
+                .add(SessionCommand(SessionCommand.COMMAND_CODE_SESSION_SET_RATING))
                 .add(CMD_TOGGLE_FAVORITE)
                 .add(CMD_CYCLE_PLAY_MODE)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
                 .build()
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            rating: Rating,
+        ): ListenableFuture<SessionResult> {
+            applyRatingFromController(rating)
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaId: String,
+            rating: Rating,
+        ): ListenableFuture<SessionResult> {
+            applyRatingFromController(rating)
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
         override fun onCustomCommand(
@@ -818,6 +825,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 ACTION_TOGGLE_FAVORITE -> {
                     isCurrentFavorite = !isCurrentFavorite
                     refreshCustomNotificationButtons()
+                    currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
                     syncWidgetState()
                     bridgeListener?.onMediaCommand("toggleFavorite", null)
                 }
@@ -1077,6 +1085,7 @@ class EchoPlaybackService : MediaLibraryService() {
             .build()
         mediaSession = session
         addSession(session)
+        colorOsLyricsPublisher = ColorOsLyricsPublisher(session)
         refreshCustomNotificationButtons()
 
         ContextCompat.registerReceiver(
@@ -1088,7 +1097,6 @@ class EchoPlaybackService : MediaLibraryService() {
 
         mainHandler.postDelayed(timeTicker, 250L)
         DesktopLyricsOverlayManager.attach(applicationContext)
-        DynamicIslandOverlayManager.attach(applicationContext)
     }
 
     private fun buildPlaybackDeck(
@@ -1598,8 +1606,8 @@ class EchoPlaybackService : MediaLibraryService() {
         artworkMemoryCache.evictAll()
         artworkInFlight.clear()
         DesktopLyricsOverlayManager.detach()
-        DynamicIslandOverlayManager.detach()
-        LiveIslandNotificationController.dismiss(applicationContext)
+        colorOsLyricsPublisher?.release()
+        colorOsLyricsPublisher = null
         if (activeService === this) activeService = null
         mediaSession?.release()
         mediaSession = null
@@ -1765,14 +1773,18 @@ class EchoPlaybackService : MediaLibraryService() {
     private fun ensureMediaNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            // IMPORTANCE_DEFAULT (with silent sound & disabled vibration) ensures eligibility
-            // for live media capsules and lock-screen promotion on Android 14–17.
+            for (legacyId in LEGACY_NOTIFICATION_CHANNELS) {
+                try {
+                    nm.deleteNotificationChannel(legacyId)
+                } catch (_: Exception) {
+                }
+            }
             val channel = NotificationChannel(
                 MEDIA_CHANNEL_ID,
                 "弥音 · MELUNE 音乐播控",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "用于在锁屏界面、通知中心与系统实时播控展示播放曲目与快捷控制"
+                description = "用于在锁屏界面与通知中心展示播放曲目与快捷播控"
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setShowBadge(false)
                 setSound(null, null)
@@ -2272,62 +2284,6 @@ class EchoPlaybackService : MediaLibraryService() {
         out.addAll(nativeAppendedFmTracks)
         nativeAppendedFmTracks.clear()
         return out
-    }
-
-    fun refreshIslandDisplay() {
-        mainHandler.post {
-            syncLiveAndDynamicIslands(force = true)
-        }
-    }
-
-    private fun syncLiveAndDynamicIslands(
-        posMs: Long? = null,
-        durMs: Long? = null,
-        force: Boolean = false,
-    ) {
-        val meta = currentMetadata
-        val playing = effectiveIsPlaying()
-        val pos = posMs ?: if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
-        val dur = durMs ?: if (isPlayerReady()) {
-            exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: (meta?.durationMs ?: 0L)
-        } else {
-            meta?.durationMs ?: 0L
-        }
-        val activeLyric = desktopLyricCurrent.ifBlank { currentLiveLyric }
-        val title = meta?.title.orEmpty()
-        val artist = meta?.artist.orEmpty()
-
-        LiveIslandNotificationController.syncState(
-            context = applicationContext,
-            state = LiveIslandRenderState(
-                title = title,
-                artist = artist,
-                lyric = activeLyric,
-                isPlaying = playing,
-                positionMs = pos,
-                durationMs = dur,
-                artwork = currentArtworkBitmap,
-                accentColor = currentAccentColor,
-            ),
-            force = force,
-        )
-
-        if (title.isNotBlank()) {
-            DynamicIslandOverlayManager.updateSnapshot(
-                context = applicationContext,
-                snapshot = DynamicIslandSnapshot(
-                    title = title,
-                    artist = artist,
-                    lyric = activeLyric,
-                    isPlaying = playing,
-                    isFavorite = isCurrentFavorite,
-                    positionMs = pos,
-                    durationMs = dur,
-                    accentColor = currentAccentColor,
-                    artwork = currentArtworkBitmap,
-                ),
-            )
-        }
     }
 
     private fun isDualDeckOverlapMode(): Boolean {
@@ -3164,7 +3120,6 @@ class EchoPlaybackService : MediaLibraryService() {
         releaseContinuousPlaybackLocks()
         pendingStandbyEntry = null
         standbyPreparedMediaId = ""
-        LiveIslandNotificationController.dismiss(applicationContext)
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
@@ -3192,7 +3147,6 @@ class EchoPlaybackService : MediaLibraryService() {
         syncDesktopLyricFromTimeline(safePos, forceNotify = true)
         val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             ?: (currentMetadata?.durationMs ?: 0L)
-        syncLiveAndDynamicIslands(posMs = safePos, durMs = dur, force = false)
         bridgeListener?.onTimeUpdate(safePos, dur, effectiveIsPlaying(), currentTrackSeq)
     }
 
@@ -3220,7 +3174,19 @@ class EchoPlaybackService : MediaLibraryService() {
         if (isCurrentFavorite != favorite) {
             isCurrentFavorite = favorite
             refreshCustomNotificationButtons()
+            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
             syncWidgetState()
+        }
+    }
+
+    private fun applyRatingFromController(rating: Rating) {
+        val desired = resolveHeartRatingFavorite(rating, isCurrentFavorite)
+        if (desired != isCurrentFavorite) {
+            isCurrentFavorite = desired
+            refreshCustomNotificationButtons()
+            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+            syncWidgetState()
+            bridgeListener?.onMediaCommand("toggleFavorite", null)
         }
     }
 
@@ -3700,7 +3666,6 @@ class EchoPlaybackService : MediaLibraryService() {
         desktopLyricNext = n
         desktopLyricTranslation = tr
         notifyDesktopLyricsListeners()
-        syncLiveAndDynamicIslands(force = false)
     }
 
     fun setDesktopLyricsTimeline(
@@ -3715,6 +3680,12 @@ class EchoPlaybackService : MediaLibraryService() {
         syncDesktopLyricFromTimeline(pos, forceNotify = true)
         currentMetadata?.let { meta ->
             applyMetadataToActiveItem(meta, currentArtworkBytes)
+            colorOsLyricsPublisher?.updateLyrics(
+                title = meta.title,
+                artist = meta.artist,
+                album = meta.album,
+                lines = desktopLyricTimeline,
+            )
         }
     }
 
@@ -3738,7 +3709,6 @@ class EchoPlaybackService : MediaLibraryService() {
         desktopLyricNext = n
         desktopLyricTranslation = tr
         notifyDesktopLyricsListeners()
-        syncLiveAndDynamicIslands(posMs = posMs, force = false)
     }
 
     fun updateMetadata(metadata: TrackMetadataPayload) {
@@ -3966,6 +3936,7 @@ class EchoPlaybackService : MediaLibraryService() {
         mainHandler.post {
             isCurrentFavorite = !isCurrentFavorite
             refreshCustomNotificationButtons()
+            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
             syncWidgetState()
             bridgeListener?.onMediaCommand("toggleFavorite", null)
         }
@@ -3984,7 +3955,6 @@ class EchoPlaybackService : MediaLibraryService() {
             isFavorite = isCurrentFavorite,
         )
         notifyDesktopLyricsListeners()
-        syncLiveAndDynamicIslands(force = true)
     }
 
     fun buildDesktopLyricsSnapshot(): DesktopLyricsSnapshot {
@@ -4053,6 +4023,7 @@ class EchoPlaybackService : MediaLibraryService() {
             .setSubtitle(if (currentLiveLyric.isNotBlank()) meta.artist else meta.album)
             .setAlbumTitle(meta.album)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setUserRating(HeartRating(isCurrentFavorite))
             .apply {
                 if (meta.durationMs > 0L) {
                     setDurationMs(meta.durationMs)
@@ -4141,8 +4112,9 @@ class EchoPlaybackService : MediaLibraryService() {
             } catch (_: Exception) {
                 null
             }
+            val safeBytes = bmp?.let { compressArtworkForMediaSession(it) } ?: bytes
             val accent = bmp?.let { extractAccentColorFromBitmap(it) } ?: DEFAULT_NOTIFICATION_ACCENT
-            CachedArtwork(bytes, bmp, accent).also { artworkMemoryCache.put(hdUrl, it) }
+            CachedArtwork(safeBytes, bmp, accent).also { artworkMemoryCache.put(hdUrl, it) }
         } catch (_: Exception) {
             null
         }
@@ -4221,7 +4193,78 @@ class EchoPlaybackService : MediaLibraryService() {
 
     companion object {
         const val MEDIA_CHANNEL_ID = "puretone_media_playback_v2"
+        val LEGACY_NOTIFICATION_CHANNELS = listOf(
+            "puretone_media_playback",
+            "melune_live_island_v1",
+            "melune_live_island_v2",
+            "puretone_daily_vip_reminder",
+        )
         const val DEFAULT_MANUAL_CROSSFADE_MS = 650L
+        const val MEDIA_SESSION_ARTWORK_MAX_EDGE_PX = 640
+        const val MEDIA_SESSION_ARTWORK_MAX_BYTES = 180 * 1024
+
+        fun resolveHeartRatingFavorite(rating: Rating, currentFavorite: Boolean): Boolean {
+            return if (rating is HeartRating) {
+                if (rating.isRated) rating.isHeart else !currentFavorite
+            } else {
+                !currentFavorite
+            }
+        }
+
+        fun computeMediaSessionArtworkTargetSize(
+            width: Int,
+            height: Int,
+            maxEdgePx: Int = MEDIA_SESSION_ARTWORK_MAX_EDGE_PX,
+        ): Pair<Int, Int> {
+            val safeMax = maxEdgePx.coerceIn(128, 1024)
+            val squareEdge = min(width, height).coerceAtLeast(1)
+            val target = min(squareEdge, safeMax)
+            return target to target
+        }
+
+        /**
+         * Center-crops artwork to a clean 1:1 square (`<= 640x640`) and JPEG-compresses it under
+         * `180 KB` so Android Binder IPC never drops album art or ambient glow data on OEM SystemUI
+         * media cards (OriginOS / ColorOS / HyperOS / OneUI / Pixel).
+         */
+        fun compressArtworkForMediaSession(
+            bitmap: Bitmap,
+            maxEdgePx: Int = MEDIA_SESSION_ARTWORK_MAX_EDGE_PX,
+        ): ByteArray? {
+            return try {
+                val srcW = bitmap.width
+                val srcH = bitmap.height
+                if (srcW <= 0 || srcH <= 0) return null
+                val squareEdge = min(srcW, srcH)
+                val x = (srcW - squareEdge) / 2
+                val y = (srcH - squareEdge) / 2
+                val cropped = if (srcW != srcH) {
+                    Bitmap.createBitmap(bitmap, x, y, squareEdge, squareEdge)
+                } else {
+                    bitmap
+                }
+                val (targetW, targetH) = computeMediaSessionArtworkTargetSize(srcW, srcH, maxEdgePx)
+                val scaled = if (cropped.width > targetW || cropped.height > targetH) {
+                    Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+                } else {
+                    cropped
+                }
+                try {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                    if (out.size() > MEDIA_SESSION_ARTWORK_MAX_BYTES) {
+                        out.reset()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
+                    }
+                    out.toByteArray().takeIf { it.isNotEmpty() }
+                } finally {
+                    if (scaled !== cropped && scaled !== bitmap) scaled.recycle()
+                    if (cropped !== bitmap) cropped.recycle()
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         fun createDeckLoadControl(): DefaultLoadControl {
             return DefaultLoadControl.Builder()

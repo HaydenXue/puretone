@@ -1,12 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import type { AudioQuality } from '@/types/music';
-import {
-  echoSystem,
-  type IslandEnginePreference,
-  type IslandTextMode,
-} from '@/native/echoSystem';
-export type { IslandEnginePreference, IslandTextMode };
+import { echoSystem } from '@/native/echoSystem';
 import {
   EQ_BAND_FREQUENCIES,
   EQ_PRESET_BANDS,
@@ -75,14 +70,6 @@ export interface PersistedSettings {
   desktopLyricsColor: DesktopLyricsColorPreset;
   desktopLyricsStyle: DesktopLyricsStyle;
   desktopLyricsShowInApp: boolean;
-  islandEngineMode: IslandEnginePreference;
-  islandTextMode: IslandTextMode;
-  islandFlymeTicker: boolean;
-  islandOpenLyricBridge: boolean;
-  islandOffsetX: number;
-  islandOffsetY: number;
-  islandCompactWidth: number;
-  islandShowInApp: boolean;
   landscapeDefaultMode: LandscapeStageMode;
   hapticsEnabled: boolean;
   autoCheckUpdate: boolean;
@@ -129,14 +116,6 @@ const DEFAULTS: PersistedSettings = {
   desktopLyricsColor: 'dynamic',
   desktopLyricsStyle: 'glass',
   desktopLyricsShowInApp: false,
-  islandEngineMode: 'auto',
-  islandTextMode: 'lyric',
-  islandFlymeTicker: false,
-  islandOpenLyricBridge: false,
-  islandOffsetX: 0,
-  islandOffsetY: 0,
-  islandCompactWidth: 228,
-  islandShowInApp: false,
   landscapeDefaultMode: 'studio',
   hapticsEnabled: true,
   autoCheckUpdate: true,
@@ -204,30 +183,6 @@ function sanitizeDesktopLyricsColor(raw: unknown): DesktopLyricsColorPreset {
 
 function sanitizeDesktopLyricsStyle(raw: unknown): DesktopLyricsStyle {
   return raw === 'clean' ? 'clean' : 'glass';
-}
-
-export function sanitizeIslandEngineMode(raw: unknown): IslandEnginePreference {
-  if (raw === 'system' || raw === 'builtin' || raw === 'off') return raw;
-  return 'auto';
-}
-
-export function sanitizeIslandTextMode(raw: unknown): IslandTextMode {
-  return raw === 'title' ? 'title' : 'lyric';
-}
-
-export function sanitizeIslandOffsetX(raw: unknown): number {
-  const n = Math.round(Number(raw));
-  return Number.isFinite(n) ? Math.max(-90, Math.min(90, n)) : 0;
-}
-
-export function sanitizeIslandOffsetY(raw: unknown): number {
-  const n = Math.round(Number(raw));
-  return Number.isFinite(n) ? Math.max(-16, Math.min(48, n)) : 0;
-}
-
-export function sanitizeIslandCompactWidth(raw: unknown): number {
-  const n = Math.round(Number(raw));
-  return Number.isFinite(n) ? Math.max(176, Math.min(300, n)) : 228;
 }
 
 function sanitizeLyricFontSize(raw: unknown): LyricFontSize {
@@ -330,14 +285,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopLyricsColor = ref<DesktopLyricsColorPreset>(DEFAULTS.desktopLyricsColor);
   const desktopLyricsStyle = ref<DesktopLyricsStyle>(DEFAULTS.desktopLyricsStyle);
   const desktopLyricsShowInApp = ref<boolean>(DEFAULTS.desktopLyricsShowInApp);
-  const islandEngineMode = ref<IslandEnginePreference>(DEFAULTS.islandEngineMode);
-  const islandTextMode = ref<IslandTextMode>(DEFAULTS.islandTextMode);
-  const islandFlymeTicker = ref<boolean>(DEFAULTS.islandFlymeTicker);
-  const islandOpenLyricBridge = ref<boolean>(DEFAULTS.islandOpenLyricBridge);
-  const islandOffsetX = ref<number>(DEFAULTS.islandOffsetX);
-  const islandOffsetY = ref<number>(DEFAULTS.islandOffsetY);
-  const islandCompactWidth = ref<number>(DEFAULTS.islandCompactWidth);
-  const islandShowInApp = ref<boolean>(DEFAULTS.islandShowInApp);
   const landscapeDefaultMode = ref<LandscapeStageMode>(DEFAULTS.landscapeDefaultMode);
   const hapticsEnabled = ref<boolean>(DEFAULTS.hapticsEnabled);
   const autoCheckUpdate = ref<boolean>(DEFAULTS.autoCheckUpdate);
@@ -572,14 +519,6 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopLyricsColor.value = sanitizeDesktopLyricsColor(saved.desktopLyricsColor);
     desktopLyricsStyle.value = sanitizeDesktopLyricsStyle(saved.desktopLyricsStyle);
     desktopLyricsShowInApp.value = saved.desktopLyricsShowInApp ?? DEFAULTS.desktopLyricsShowInApp;
-    islandEngineMode.value = sanitizeIslandEngineMode(saved.islandEngineMode);
-    islandTextMode.value = sanitizeIslandTextMode(saved.islandTextMode);
-    islandFlymeTicker.value = saved.islandFlymeTicker ?? DEFAULTS.islandFlymeTicker;
-    islandOpenLyricBridge.value = saved.islandOpenLyricBridge ?? DEFAULTS.islandOpenLyricBridge;
-    islandOffsetX.value = sanitizeIslandOffsetX(saved.islandOffsetX);
-    islandOffsetY.value = sanitizeIslandOffsetY(saved.islandOffsetY);
-    islandCompactWidth.value = sanitizeIslandCompactWidth(saved.islandCompactWidth);
-    islandShowInApp.value = saved.islandShowInApp ?? DEFAULTS.islandShowInApp;
     landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     hapticsEnabled.value = typeof saved.hapticsEnabled === 'boolean' ? saved.hapticsEnabled : DEFAULTS.hapticsEnabled;
     autoCheckUpdate.value = saved.autoCheckUpdate ?? DEFAULTS.autoCheckUpdate;
@@ -612,18 +551,6 @@ export const useSettingsStore = defineStore('settings', () => {
       colorPreset: desktopLyricsColor.value,
       style: desktopLyricsStyle.value,
       showInForeground: desktopLyricsShowInApp.value,
-    });
-    void echoSystem.setLiveIslandConfig?.({
-      enginePreference: islandEngineMode.value,
-      textMode: islandTextMode.value,
-      flymeTickerEnabled: islandFlymeTicker.value,
-      openLyricBridgeEnabled: islandOpenLyricBridge.value,
-    });
-    void echoSystem.setDynamicIslandConfig?.({
-      offsetX: islandOffsetX.value,
-      offsetY: islandOffsetY.value,
-      compactWidthDp: islandCompactWidth.value,
-      showInApp: islandShowInApp.value,
     });
   }
 
@@ -668,14 +595,6 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLyricsColor,
       desktopLyricsStyle,
       desktopLyricsShowInApp,
-      islandEngineMode,
-      islandTextMode,
-      islandFlymeTicker,
-      islandOpenLyricBridge,
-      islandOffsetX,
-      islandOffsetY,
-      islandCompactWidth,
-      islandShowInApp,
       landscapeDefaultMode,
       hapticsEnabled,
       autoCheckUpdate,
@@ -708,32 +627,6 @@ export const useSettingsStore = defineStore('settings', () => {
         colorPreset: desktopLyricsColor.value,
         style: desktopLyricsStyle.value,
         showInForeground: desktopLyricsShowInApp.value,
-      });
-    },
-  );
-
-  watch(
-    [islandEngineMode, islandTextMode, islandFlymeTicker, islandOpenLyricBridge],
-    () => {
-      if (!hydrated) return;
-      void echoSystem.setLiveIslandConfig?.({
-        enginePreference: islandEngineMode.value,
-        textMode: islandTextMode.value,
-        flymeTickerEnabled: islandFlymeTicker.value,
-        openLyricBridgeEnabled: islandOpenLyricBridge.value,
-      });
-    },
-  );
-
-  watch(
-    [islandOffsetX, islandOffsetY, islandCompactWidth, islandShowInApp],
-    () => {
-      if (!hydrated) return;
-      void echoSystem.setDynamicIslandConfig?.({
-        offsetX: sanitizeIslandOffsetX(islandOffsetX.value),
-        offsetY: sanitizeIslandOffsetY(islandOffsetY.value),
-        compactWidthDp: sanitizeIslandCompactWidth(islandCompactWidth.value),
-        showInApp: islandShowInApp.value,
       });
     },
   );
@@ -774,14 +667,6 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLyricsColor: desktopLyricsColor.value,
       desktopLyricsStyle: desktopLyricsStyle.value,
       desktopLyricsShowInApp: desktopLyricsShowInApp.value,
-      islandEngineMode: islandEngineMode.value,
-      islandTextMode: islandTextMode.value,
-      islandFlymeTicker: islandFlymeTicker.value,
-      islandOpenLyricBridge: islandOpenLyricBridge.value,
-      islandOffsetX: sanitizeIslandOffsetX(islandOffsetX.value),
-      islandOffsetY: sanitizeIslandOffsetY(islandOffsetY.value),
-      islandCompactWidth: sanitizeIslandCompactWidth(islandCompactWidth.value),
-      islandShowInApp: islandShowInApp.value,
       landscapeDefaultMode: landscapeDefaultMode.value,
       hapticsEnabled: hapticsEnabled.value,
       autoCheckUpdate: autoCheckUpdate.value,
@@ -847,30 +732,6 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.desktopLyricsShowInApp === 'boolean') {
       desktopLyricsShowInApp.value = saved.desktopLyricsShowInApp;
     }
-    if (saved.islandEngineMode !== undefined) {
-      islandEngineMode.value = sanitizeIslandEngineMode(saved.islandEngineMode);
-    }
-    if (saved.islandTextMode !== undefined) {
-      islandTextMode.value = sanitizeIslandTextMode(saved.islandTextMode);
-    }
-    if (typeof saved.islandFlymeTicker === 'boolean') {
-      islandFlymeTicker.value = saved.islandFlymeTicker;
-    }
-    if (typeof saved.islandOpenLyricBridge === 'boolean') {
-      islandOpenLyricBridge.value = saved.islandOpenLyricBridge;
-    }
-    if (saved.islandOffsetX !== undefined) {
-      islandOffsetX.value = sanitizeIslandOffsetX(saved.islandOffsetX);
-    }
-    if (saved.islandOffsetY !== undefined) {
-      islandOffsetY.value = sanitizeIslandOffsetY(saved.islandOffsetY);
-    }
-    if (saved.islandCompactWidth !== undefined) {
-      islandCompactWidth.value = sanitizeIslandCompactWidth(saved.islandCompactWidth);
-    }
-    if (typeof saved.islandShowInApp === 'boolean') {
-      islandShowInApp.value = saved.islandShowInApp;
-    }
     if (saved.landscapeDefaultMode !== undefined) {
       landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     }
@@ -908,18 +769,6 @@ export const useSettingsStore = defineStore('settings', () => {
       colorPreset: desktopLyricsColor.value,
       style: desktopLyricsStyle.value,
       showInForeground: desktopLyricsShowInApp.value,
-    });
-    void echoSystem.setLiveIslandConfig?.({
-      enginePreference: islandEngineMode.value,
-      textMode: islandTextMode.value,
-      flymeTickerEnabled: islandFlymeTicker.value,
-      openLyricBridgeEnabled: islandOpenLyricBridge.value,
-    });
-    void echoSystem.setDynamicIslandConfig?.({
-      offsetX: islandOffsetX.value,
-      offsetY: islandOffsetY.value,
-      compactWidthDp: islandCompactWidth.value,
-      showInApp: islandShowInApp.value,
     });
     await echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
@@ -967,14 +816,6 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopLyricsColor,
     desktopLyricsStyle,
     desktopLyricsShowInApp,
-    islandEngineMode,
-    islandTextMode,
-    islandFlymeTicker,
-    islandOpenLyricBridge,
-    islandOffsetX,
-    islandOffsetY,
-    islandCompactWidth,
-    islandShowInApp,
     landscapeDefaultMode,
     hapticsEnabled,
     autoCheckUpdate,

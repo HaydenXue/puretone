@@ -13,13 +13,6 @@ import {
   START_OF_TRACK_THRESHOLD_MS,
 } from '@/services/playback/playbackRecovery';
 import { shouldCommitEdgeSwipeBack } from '@/composables/useEdgeSwipeBack';
-import {
-  sanitizeIslandCompactWidth,
-  sanitizeIslandEngineMode,
-  sanitizeIslandOffsetX,
-  sanitizeIslandOffsetY,
-  sanitizeIslandTextMode,
-} from '@/stores/settings';
 import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
 
 const rootDir = path.resolve(__dirname, '..');
@@ -144,41 +137,62 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     expect(songRow).toContain('border-radius: 10px');
   });
 
-  it('Pillar 4: Dual-Engine Dynamic Island + vivo Atomic Player manifest & clean Notification A/B separation', () => {
+  it('Pillar 4: Pure Standard MediaSession (HeartRating + Binder-safe artwork), Complete Island Removal & Legacy Channel Auto-Cleanup', () => {
     const manifest = read('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toContain('androidx.media3.session.MediaLibraryService');
-    expect(manifest).toContain('com.vivo.musicwidgetmix.support.service');
-    expect(manifest).toContain('LiveIslandActionReceiver');
+    expect(manifest).not.toContain('com.vivo.musicwidgetmix.support.service');
+    expect(manifest).not.toContain('POST_PROMOTED_NOTIFICATIONS');
+    expect(manifest).not.toContain('LiveIslandActionReceiver');
 
-    // Notification A (PureToneMediaNotificationProvider) must remain pure MediaStyle with ZERO requestPromotedOngoing!
+    // All island / live-update / overlay / SuperX source files must be completely deleted
+    const deletedIslandFiles = [
+      'android/app/src/main/java/com/xhd2005/puretone/overlay/DynamicIslandOverlayManager.kt',
+      'android/app/src/main/java/com/xhd2005/puretone/player/OriginOsSuperXProtocol.kt',
+      'android/app/src/main/java/com/xhd2005/puretone/player/LiveIslandNotificationController.kt',
+      'android/app/src/main/java/com/xhd2005/puretone/player/OemIslandProtocol.kt',
+    ];
+    for (const rel of deletedIslandFiles) {
+      expect(fs.existsSync(path.join(rootDir, rel)), `${rel} must be deleted`).toBe(false);
+    }
+    expect(
+      fs.existsSync(
+        path.join(
+          rootDir,
+          'android/app/src/main/java/com/xhd2005/puretone/player/DeviceRomDetector.kt',
+        ),
+      ),
+    ).toBe(true);
+
+    // Restored stable Android 15 (SDK 35) toolchain
+    const varsGradle = read('android/variables.gradle');
+    expect(varsGradle).toContain('compileSdkVersion = 35');
+    expect(varsGradle).toContain('targetSdkVersion = 35');
+    expect(varsGradle).toContain("androidxCoreVersion = '1.15.0'");
+
+    // Pure MediaSession textbook spec + automatic legacy notification channel cleanup
     const svc = read('android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt');
-    const providerMatch = svc.match(/private class PureToneMediaNotificationProvider[\s\S]*?(?=private class ResilientAudioLoadErrorPolicy)/);
-    expect(providerMatch).toBeTruthy();
-    expect(providerMatch![0]).not.toContain('setRequestPromotedOngoing');
+    expect(svc).toContain('COMMAND_CODE_SESSION_SET_RATING');
+    expect(svc).toContain('override fun onSetRating(');
+    expect(svc).toContain('setUserRating(HeartRating(isCurrentFavorite))');
+    expect(svc).toContain('compressArtworkForMediaSession');
+    expect(svc).toContain('LEGACY_NOTIFICATION_CHANNELS');
+    expect(svc).toContain('"puretone_media_playback"');
+    expect(svc).toContain('"melune_live_island_v2"');
+    expect(svc).toContain('deleteNotificationChannel');
+    expect(svc).not.toContain('LiveIslandNotificationController');
+    expect(svc).not.toContain('syncLiveAndDynamicIslands');
 
-    // Notification B (LiveIslandNotificationController) holds Android 16/17 Live Updates with colorized=false
-    const liveCtrl = read('android/app/src/main/java/com/xhd2005/puretone/player/LiveIslandNotificationController.kt');
-    expect(liveCtrl).toContain('setRequestPromotedOngoing');
-    expect(liveCtrl).toContain('setShortCriticalText');
-    expect(liveCtrl).toContain('hasPromotableCharacteristics');
-    expect(liveCtrl).toContain('EXTRA_COLORIZED, false');
-
-    // Settings sanitizers & UI controls
-    expect(sanitizeIslandEngineMode('system')).toBe('system');
-    expect(sanitizeIslandEngineMode('builtin')).toBe('builtin');
-    expect(sanitizeIslandEngineMode('off')).toBe('off');
-    expect(sanitizeIslandEngineMode('invalid')).toBe('auto');
-    expect(sanitizeIslandTextMode('title')).toBe('title');
-    expect(sanitizeIslandTextMode('anything')).toBe('lyric');
-    expect(sanitizeIslandOffsetX(999)).toBe(90);
-    expect(sanitizeIslandOffsetX(-999)).toBe(-90);
-    expect(sanitizeIslandOffsetY(-50)).toBe(-16);
-    expect(sanitizeIslandOffsetY(200)).toBe(48);
-    expect(sanitizeIslandCompactWidth(100)).toBe(176);
-    expect(sanitizeIslandCompactWidth(500)).toBe(300);
+    const sysPlugin = read('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
+    expect(sysPlugin).toContain('cleanupLegacyNotificationChannels()');
+    expect(sysPlugin).toContain('EchoPlaybackService.LEGACY_NOTIFICATION_CHANNELS');
+    expect(sysPlugin).not.toContain('LiveIslandNotificationController');
+    expect(sysPlugin).not.toContain('getLiveIslandStatus');
 
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
-    expect(settingsPanel).toContain('data-live-island-card');
+    expect(settingsPanel).not.toContain('data-live-island-card');
+    expect(settingsPanel).not.toContain('data-live-update-toggle');
+    expect(settingsPanel).not.toContain('getLiveIslandStatus');
+    expect(settingsPanel).not.toContain('previewDynamicIsland');
     expect(settingsPanel).toContain('data-oem-bg-settings-btn');
     expect(settingsPanel).toContain('ChangelogCardView');
   });
@@ -192,6 +206,15 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     ).not.toMatch(/EchoPlaybackService\.kt|android\/app/);
 
     const changelog = read('CHANGELOG.md');
+    const v274b2Body = extractVersionChangelog(changelog, '2.7.4-beta.2');
+    expect(v274b2Body).not.toMatch(/\.kt\)|\.ts\)|\.vue\)/);
+    const parsedB2 = parseStructuredChangelog(v274b2Body);
+    expect(parsedB2.headline.length).toBeGreaterThan(6);
+    expect(parsedB2.highlights.length).toBe(3);
+    expect(parsedB2.groups.some((g) => g.category === 'remove')).toBe(true);
+    expect(parsedB2.groups.some((g) => g.category === 'improve')).toBe(true);
+    expect(parsedB2.groups.some((g) => g.category === 'fix')).toBe(true);
+
     const v274Body = extractVersionChangelog(changelog, '2.7.4-beta.1');
     expect(v274Body).not.toMatch(/\.kt\)|\.ts\)|\.vue\)/);
 
@@ -213,8 +236,11 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
 
     // Version alignment check
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.7.4-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.1');
+    const gradle = read('android/app/build.gradle');
+    expect(pkg.version).toBe('2.7.4-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.2');
+    expect(gradle).toContain('versionCode 57');
+    expect(gradle).toContain('versionName "2.7.4-beta.2"');
   });
 
   it('compiles all modified/new Vue SFCs cleanly with zero Chromium 80+ CSS or v-html regressions', () => {

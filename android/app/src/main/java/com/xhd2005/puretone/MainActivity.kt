@@ -12,7 +12,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import com.getcapacitor.BridgeActivity
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
-import com.xhd2005.puretone.overlay.DynamicIslandOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoPlayerPlugin
@@ -83,7 +82,6 @@ class MainActivity : BridgeActivity() {
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
         DesktopLyricsOverlayManager.onAppResume(applicationContext)
-        DynamicIslandOverlayManager.setAppInForeground(applicationContext, true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -132,7 +130,6 @@ class MainActivity : BridgeActivity() {
     override fun onPause() {
         super.onPause()
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
-        DynamicIslandOverlayManager.setAppInForeground(applicationContext, false)
         // Capacitor's BridgeActivity.onPause() pauses WebView timers & renderer tasks;
         // re-resume while music is actively playing so background OEM ROMs (ColorOS/OriginOS/HyperOS)
         // don't immediately starve track-switch & FM replenishment callbacks.
@@ -148,7 +145,6 @@ class MainActivity : BridgeActivity() {
     override fun onStop() {
         super.onStop()
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
-        DynamicIslandOverlayManager.setAppInForeground(applicationContext, false)
         if (EchoPlaybackService.isActivelyPlaying()) {
             try {
                 bridge?.webView?.onResume()

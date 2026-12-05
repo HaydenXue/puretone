@@ -1,16 +1,17 @@
 package com.xhd2005.puretone
 
-import com.xhd2005.puretone.overlay.DynamicIslandOverlayManager
+import androidx.media3.common.HeartRating
+import androidx.media3.common.StarRating
+import com.xhd2005.puretone.player.ColorOsLyricsPublisher
 import com.xhd2005.puretone.player.DeviceRom
+import com.xhd2005.puretone.player.DeviceRomDetector
 import com.xhd2005.puretone.player.EchoPlaybackService
-import com.xhd2005.puretone.player.EffectiveIslandEngine
-import com.xhd2005.puretone.player.IslandEnginePreference
-import com.xhd2005.puretone.player.IslandTextMode
 import com.xhd2005.puretone.player.NativeCatalogTrack
+import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.NativeTrackResolver
-import com.xhd2005.puretone.player.OemIslandProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,10 +20,8 @@ class NativePlaybackAndIslandTest {
 
     @Test
     fun nativeTrackResolver_md5SignaturesMatchKuGouHelperSpec() {
-        // Known standard MD5 reference vector
         assertEquals("900150983cd24fb0d6963f7d28e17f72", NativeTrackResolver.md5Hex("abc"))
 
-        // signKey(hash, mid, userid, appid, isLite=true) == md5(hash + LITE_KEY_SALT + appid + mid + userid)
         val expectedLiteKey = NativeTrackResolver.md5Hex(
             "abcdef0123456789abcdef0123456789185672dd44712f60bb1736df5a377e823116mid123456789",
         )
@@ -31,19 +30,16 @@ class NativePlaybackAndIslandTest {
             NativeTrackResolver.signKey("abcdef0123456789abcdef0123456789", "mid1234", "56789", "3116", isLite = true),
         )
 
-        // Blank userid defaults to "0"
         val expectedZeroUid = NativeTrackResolver.md5Hex(
             "h123185672dd44712f60bb1736df5a377e823116m990",
         )
         assertEquals(expectedZeroUid, NativeTrackResolver.signKey("h123", "m99", "", "3116", isLite = true))
 
-        // signParamsKey == md5(appid + LITE_ANDROID_SALT + clientver + data)
         val expectedParamsKey = NativeTrackResolver.md5Hex(
             "3116LnT6xpN3khm36zse0QzvmgTZ3waWdRSA116211700000000000",
         )
         assertEquals(expectedParamsKey, NativeTrackResolver.signParamsKey("1700000000000", "3116", "11621", isLite = true))
 
-        // signatureAndroidParams sorts keys alphabetically regardless of insertion order
         val p1 = linkedMapOf("z" to "9", "a" to "1", "m" to "5")
         val p2 = linkedMapOf("a" to "1", "m" to "5", "z" to "9")
         val sig1 = NativeTrackResolver.signatureAndroidParams(p1, """{"ok":1}""", isLite = true)
@@ -67,16 +63,10 @@ class NativePlaybackAndIslandTest {
             artist = "周杰伦",
             durationMs = 269_000L,
         )
-        val highOrder = NativeTrackResolver.buildQualityFallbackOrder("high", track)
-        assertEquals(listOf("high", "flac", "320", "128"), highOrder.map { it.first })
+        assertEquals(listOf("high", "flac", "320", "128"), NativeTrackResolver.buildQualityFallbackOrder("high", track).map { it.first })
+        assertEquals(listOf("flac", "320", "128"), NativeTrackResolver.buildQualityFallbackOrder("flac", track).map { it.first })
+        assertEquals(listOf("320", "128"), NativeTrackResolver.buildQualityFallbackOrder("320", track).map { it.first })
 
-        val flacOrder = NativeTrackResolver.buildQualityFallbackOrder("flac", track)
-        assertEquals(listOf("flac", "320", "128"), flacOrder.map { it.first })
-
-        val q320Order = NativeTrackResolver.buildQualityFallbackOrder("320", track)
-        assertEquals(listOf("320", "128"), q320Order.map { it.first })
-
-        // Trial streams must NEVER receive a cacheKey
         assertNull(NativeTrackResolver.buildNativeCacheKey(track, "320", isTrial = true))
         assertEquals(
             "v2:11111111111111111111111111111111:flac:official",
@@ -85,147 +75,63 @@ class NativePlaybackAndIslandTest {
     }
 
     @Test
-    fun oemIslandProtocol_detectsMajorRomsAndSchedulesMutuallyExclusiveEngines() {
-        assertEquals(DeviceRom.COLOR_OS, OemIslandProtocol.detectDeviceRom("OPPO", "OPPO", "CPH2651_17.0.1.200"))
-        assertEquals(DeviceRom.COLOR_OS, OemIslandProtocol.detectDeviceRom("OnePlus", "OnePlus", ""))
-        assertEquals(DeviceRom.COLOR_OS, OemIslandProtocol.detectDeviceRom("realme", "realme", ""))
-        assertEquals(DeviceRom.ORIGIN_OS, OemIslandProtocol.detectDeviceRom("vivo", "vivo", "OriginOS 6"))
-        assertEquals(DeviceRom.ORIGIN_OS, OemIslandProtocol.detectDeviceRom("vivo", "iQOO", ""))
-        assertEquals(DeviceRom.HYPER_OS, OemIslandProtocol.detectDeviceRom("Xiaomi", "Redmi", "HyperOS 3"))
-        assertEquals(DeviceRom.MAGIC_OS, OemIslandProtocol.detectDeviceRom("HONOR", "HONOR", "MagicOS 9"))
-        assertEquals(DeviceRom.FLYME, OemIslandProtocol.detectDeviceRom("Meizu", "meizu", "Flyme 11"))
-        assertEquals(DeviceRom.ONE_UI, OemIslandProtocol.detectDeviceRom("samsung", "samsung", ""))
-        assertEquals(DeviceRom.HARMONY_EMUI, OemIslandProtocol.detectDeviceRom("HUAWEI", "HUAWEI", ""))
-        assertEquals(DeviceRom.AOSP, OemIslandProtocol.detectDeviceRom("Google", "google", "Pixel 10"))
+    fun deviceRomDetector_identifiesMajorAndroidOemsAndLegacyChannelsCleaned() {
+        assertEquals(DeviceRom.COLOR_OS, DeviceRomDetector.detectDeviceRom("OPPO", "OPPO", "CPH2651_17.0.1.200"))
+        assertEquals(DeviceRom.COLOR_OS, DeviceRomDetector.detectDeviceRom("OnePlus", "OnePlus", ""))
+        assertEquals(DeviceRom.COLOR_OS, DeviceRomDetector.detectDeviceRom("realme", "realme", ""))
+        assertEquals(DeviceRom.ORIGIN_OS, DeviceRomDetector.detectDeviceRom("vivo", "vivo", "OriginOS 6"))
+        assertEquals(DeviceRom.ORIGIN_OS, DeviceRomDetector.detectDeviceRom("vivo", "iQOO", ""))
+        assertEquals(DeviceRom.HYPER_OS, DeviceRomDetector.detectDeviceRom("Xiaomi", "Redmi", "HyperOS 3"))
+        assertEquals(DeviceRom.MAGIC_OS, DeviceRomDetector.detectDeviceRom("HONOR", "HONOR", "MagicOS 9"))
+        assertEquals(DeviceRom.FLYME, DeviceRomDetector.detectDeviceRom("Meizu", "meizu", "Flyme 11"))
+        assertEquals(DeviceRom.ONE_UI, DeviceRomDetector.detectDeviceRom("samsung", "samsung", ""))
+        assertEquals(DeviceRom.HARMONY_EMUI, DeviceRomDetector.detectDeviceRom("HUAWEI", "HUAWEI", ""))
+        assertEquals(DeviceRom.AOSP, DeviceRomDetector.detectDeviceRom("Google", "google", "Pixel 10"))
 
-        // AUTO mutual exclusion matrix (zero double-island overlap!)
-        assertEquals(
-            EffectiveIslandEngine.SYSTEM_LIVE_UPDATE,
-            OemIslandProtocol.resolveEffectiveIslandEngine(
-                preference = IslandEnginePreference.AUTO,
-                sdkInt = 36,
-                canPostPromoted = true,
-                hasOverlayPermission = true,
-            ),
-        )
-        assertEquals(
-            EffectiveIslandEngine.MELUNE_DYNAMIC_ISLAND,
-            OemIslandProtocol.resolveEffectiveIslandEngine(
-                preference = IslandEnginePreference.AUTO,
-                sdkInt = 36,
-                canPostPromoted = false,
-                hasOverlayPermission = true,
-            ),
-        )
-        assertEquals(
-            EffectiveIslandEngine.MELUNE_DYNAMIC_ISLAND,
-            OemIslandProtocol.resolveEffectiveIslandEngine(
-                preference = IslandEnginePreference.AUTO,
-                sdkInt = 34,
-                canPostPromoted = true,
-                hasOverlayPermission = true,
-            ),
-        )
-        assertEquals(
-            EffectiveIslandEngine.NONE,
-            OemIslandProtocol.resolveEffectiveIslandEngine(
-                preference = IslandEnginePreference.AUTO,
-                sdkInt = 35,
-                canPostPromoted = false,
-                hasOverlayPermission = false,
-            ),
-        )
-        assertEquals(
-            EffectiveIslandEngine.NONE,
-            OemIslandProtocol.resolveEffectiveIslandEngine(
-                preference = IslandEnginePreference.OFF,
-                sdkInt = 37,
-                canPostPromoted = true,
-                hasOverlayPermission = true,
-            ),
-        )
-        assertEquals(
-            EffectiveIslandEngine.MELUNE_DYNAMIC_ISLAND,
-            OemIslandProtocol.resolveEffectiveIslandEngine(
-                preference = IslandEnginePreference.BUILTIN,
-                sdkInt = 37,
-                canPostPromoted = true,
-                hasOverlayPermission = true,
-            ),
-        )
+        val legacyChannels = EchoPlaybackService.LEGACY_NOTIFICATION_CHANNELS
+        assertTrue(legacyChannels.contains("puretone_media_playback"))
+        assertTrue(legacyChannels.contains("melune_live_island_v1"))
+        assertTrue(legacyChannels.contains("melune_live_island_v2"))
+        assertTrue(legacyChannels.contains("puretone_daily_vip_reminder"))
+        assertFalse(legacyChannels.contains(EchoPlaybackService.MEDIA_CHANNEL_ID))
     }
 
     @Test
-    fun oemIslandProtocol_chipFormatterThrottleAndFlymeFlags() {
-        // Lyric priority with graceful 14-char truncation
-        assertEquals(
-            "故事的小黄花",
-            OemIslandProtocol.formatIslandChipText("故事的小黄花", "晴天", IslandTextMode.LYRIC, 14),
-        )
-        val clipped = OemIslandProtocol.formatIslandChipText(
-            "从出生那年就飘着童年的荡秋千随记忆一直晃到现在",
-            "晴天",
-            IslandTextMode.LYRIC,
-            14,
-        )
-        assertTrue(clipped.length <= 14)
-        assertTrue(clipped.endsWith("…"))
+    fun mediaSessionStandardSpec_heartRatingAndBinderSafeArtworkSizing() {
+        // Explicit HeartRating(true / false) maps directly; unrated HeartRating toggles current state
+        assertTrue(EchoPlaybackService.resolveHeartRatingFavorite(HeartRating(true), currentFavorite = false))
+        assertFalse(EchoPlaybackService.resolveHeartRatingFavorite(HeartRating(false), currentFavorite = true))
+        assertTrue(EchoPlaybackService.resolveHeartRatingFavorite(HeartRating(), currentFavorite = false))
+        assertFalse(EchoPlaybackService.resolveHeartRatingFavorite(HeartRating(), currentFavorite = true))
+        assertTrue(EchoPlaybackService.resolveHeartRatingFavorite(StarRating(5), currentFavorite = false))
 
-        // Blank lyric falls back cleanly to title; TITLE mode ignores lyric
-        assertEquals("晴天", OemIslandProtocol.formatIslandChipText("   ", "晴天", IslandTextMode.LYRIC, 14))
-        assertEquals("晴天", OemIslandProtocol.formatIslandChipText("故事的小黄花", "晴天", IslandTextMode.TITLE, 14))
-
-        // 1.5s chip update throttle allows track/state changes immediately
-        assertTrue(OemIslandProtocol.shouldThrottleChipUpdate(nowMs = 10_800L, lastUpdatedMs = 10_000L, isTrackOrPlayStateChange = false))
-        assertFalse(OemIslandProtocol.shouldThrottleChipUpdate(nowMs = 11_600L, lastUpdatedMs = 10_000L, isTrackOrPlayStateChange = false))
-        assertFalse(OemIslandProtocol.shouldThrottleChipUpdate(nowMs = 10_100L, lastUpdatedMs = 10_000L, isTrackOrPlayStateChange = true))
-
-        // Flyme ticker flags
-        val initial = OemIslandProtocol.computeFlymeTickerFlags(0, onlyUpdateTicker = false)
-        assertEquals(OemIslandProtocol.FLYME_FLAG_ALWAYS_SHOW_TICKER, initial)
-        val tickOnly = OemIslandProtocol.computeFlymeTickerFlags(initial, onlyUpdateTicker = true)
-        assertEquals(
-            OemIslandProtocol.FLYME_FLAG_ALWAYS_SHOW_TICKER or OemIslandProtocol.FLYME_FLAG_ONLY_UPDATE_TICKER,
-            tickOnly,
-        )
+        // Square artwork target size caps at 640x640 while preserving smaller images
+        assertEquals(640 to 640, EchoPlaybackService.computeMediaSessionArtworkTargetSize(2000, 1500))
+        assertEquals(640 to 640, EchoPlaybackService.computeMediaSessionArtworkTargetSize(1200, 1200))
+        assertEquals(480 to 480, EchoPlaybackService.computeMediaSessionArtworkTargetSize(480, 600))
+        assertEquals(300 to 300, EchoPlaybackService.computeMediaSessionArtworkTargetSize(300, 300))
     }
 
     @Test
-    fun dynamicIslandOverlayManager_cutoutPlacementAndTimestampFormatting() {
-        // Centered front camera cutout on 1080px (3.0 density) phone
-        val compact = DynamicIslandOverlayManager.computeCutoutPlacement(
-            screenWidthPx = 1080,
-            density = 3.0f,
-            cutoutCenterXPx = 540,
-            cutoutTopPx = 24,
-            compactWidthDp = 228,
-            offsetXDp = 0,
-            offsetYDp = 0,
-            isExpanded = false,
-        )
-        assertEquals(684, compact.widthPx)
-        assertEquals(108, compact.heightPx)
-        assertEquals(198, compact.xPx) // (1080 - 684) / 2
-        assertEquals(24, compact.yPx)
+    fun colorOsLyricsPublisher_formatsValidLrcJsonWithOptionalTranslation() {
+        assertNull(ColorOsLyricsPublisher.buildLyricInfoJson("晴天", "周杰伦", "叶惠美", emptyList()))
 
-        // Expanded card always centers cleanly within screen margins
-        val expanded = DynamicIslandOverlayManager.computeCutoutPlacement(
-            screenWidthPx = 1080,
-            density = 3.0f,
-            cutoutCenterXPx = 120,
-            cutoutTopPx = 24,
-            compactWidthDp = 228,
-            offsetXDp = 50,
-            offsetYDp = 4,
-            isExpanded = true,
+        val json = ColorOsLyricsPublisher.buildLyricInfoJson(
+            title = "Lemon",
+            artist = "米津玄師",
+            album = "Lemon",
+            lines = listOf(
+                NativeLyricLine(startMs = 1_250L, text = "夢ならばどれほどよかったでしょう", translation = "如果这是一场梦该有多好"),
+                NativeLyricLine(startMs = 65_005L, text = "未だにあなたのことを夢にみる", translation = "至今仍会梦见你的身影"),
+            ),
         )
-        assertEquals(1008, expanded.widthPx) // min(344*3=1032, 1080 - 24*3=1008)
-        assertEquals(528, expanded.heightPx) // 176 * 3
-        assertEquals(36, expanded.xPx)
-        assertEquals(36, expanded.yPx)
-
-        assertEquals("0:00", DynamicIslandOverlayManager.formatTimestamp(0L))
-        assertEquals("3:05", DynamicIslandOverlayManager.formatTimestamp(185_000L))
+        assertNotNull(json)
+        val body = json!!
+        assertTrue(body.contains("\"songName\":\"Lemon\""))
+        assertTrue(body.contains("\"artist\":\"米津玄師\""))
+        assertTrue(body.contains("\"album\":\"Lemon\""))
+        assertTrue(body.contains("[00:01.250]夢ならばどれほどよかったでしょう\\n[01:05.005]未だにあなたのことを夢にみる"))
+        assertTrue(body.contains("\"translation\":\"[00:01.250]如果这是一场梦该有多好\\n[01:05.005]至今仍会梦见你的身影\""))
     }
 
     @Test
@@ -236,18 +142,15 @@ class NativePlaybackAndIslandTest {
         assertEquals(28_000L, EchoPlaybackService.STANDBY_PREPARE_LEAD_MS)
         assertEquals(5_000L, EchoPlaybackService.START_OF_TRACK_FAILURE_MS)
 
-        // 4-min URL freshness check
         assertFalse(EchoPlaybackService.isQueuedEntryStale(resolvedAtMs = 0L, nowMs = 500_000L))
         assertFalse(EchoPlaybackService.isQueuedEntryStale(resolvedAtMs = 100_000L, nowMs = 300_000L))
         assertTrue(EchoPlaybackService.isQueuedEntryStale(resolvedAtMs = 100_000L, nowMs = 350_000L))
 
-        // Just-In-Time standby deck prepare (~28s before track end, NEVER at t = 0s!)
         assertFalse(EchoPlaybackService.shouldPrepareStandbyNow(durationMs = 240_000L, positionMs = 0L))
         assertFalse(EchoPlaybackService.shouldPrepareStandbyNow(durationMs = 240_000L, positionMs = 180_000L))
         assertTrue(EchoPlaybackService.shouldPrepareStandbyNow(durationMs = 240_000L, positionMs = 215_000L))
         assertFalse(EchoPlaybackService.shouldPrepareStandbyNow(durationMs = 0L, positionMs = 0L))
 
-        // Start-of-track (< 5s) vs mid-song (>= 5s)
         assertTrue(EchoPlaybackService.isStartOfTrackFailure(0L))
         assertTrue(EchoPlaybackService.isStartOfTrackFailure(4_999L))
         assertFalse(EchoPlaybackService.isStartOfTrackFailure(5_000L))
