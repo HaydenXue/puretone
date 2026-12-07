@@ -346,7 +346,7 @@ onUnmounted(() => {
   padding: 0 20px;
   cursor: pointer;
   background-color: var(--bg-canvas);
-  transition: transform 280ms var(--spring-ease), background-color 140ms ease;
+  transition: transform 260ms var(--spring-snappy), background-color 140ms ease;
 }
 
 .song-row.is-swiping {
@@ -414,12 +414,25 @@ onUnmounted(() => {
 
 .song-checkbox {
   transition:
-    transform 240ms var(--spring-bounce),
+    transform 240ms var(--spring-pop),
     background-color 180ms ease,
     border-color 180ms ease;
 }
 
 .song-checkbox.is-checked {
   transform: scale(1.06);
+  animation: song-check-pop 280ms var(--spring-pop);
+}
+
+@keyframes song-check-pop {
+  0% {
+    transform: scale(0.76);
+  }
+  60% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1.06);
+  }
 }
 </style>

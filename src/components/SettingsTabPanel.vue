@@ -31,7 +31,6 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconWorld from '@iconify/icons-tabler/world';
 import {
-  sanitizeLiquidGlassIntensity,
   useSettingsStore,
   type AccentThemeMode,
   type AppearanceMode,
@@ -41,6 +40,7 @@ import {
   type DesktopLyricsStyle,
   type KeepScreenOnMode,
   type LandscapeStageMode,
+  type LiquidGlassPreset,
   type LyricFontSize,
   type LyricRenderMode,
   type UpdateChannel,
@@ -168,11 +168,21 @@ const accentOptions = computed<Array<{ id: AccentThemeMode; label: string }>>(()
   { id: 'apple-red', label: t('settings.ac.red') },
 ]);
 
-const glassPresets = computed<Array<{ value: number; label: string }>>(() => [
-  { value: 0, label: t('settings.glassPresetOff') },
-  { value: 55, label: t('settings.glassPresetBalanced') },
-  { value: 100, label: t('settings.glassPresetCrystal') },
+const glassPresetOptions = computed<Array<{ id: LiquidGlassPreset; label: string }>>(() => [
+  { id: 'off', label: t('settings.glassPresetOff') },
+  { id: 'frosted', label: t('settings.glassPresetFrosted') },
+  { id: 'liquid', label: t('settings.glassPresetLiquid') },
+  { id: 'crystal', label: t('settings.glassPresetCrystal') },
 ]);
+
+const activeGlassPresetLabel = computed(() => {
+  const found = glassPresetOptions.value.find((o) => o.id === settings.liquidGlassPreset);
+  return found?.label || t('settings.glassPresetLiquid');
+});
+
+const activeGlassPresetDesc = computed(() =>
+  t(`settings.glassDesc.${settings.liquidGlassPreset}` as any),
+);
 
 const keepScreenOnOptions = computed<Array<{ id: KeepScreenOnMode; label: string }>>(() => [
   { id: 'off', label: t('settings.keepScreenOnOff') },
@@ -285,17 +295,6 @@ function selectAccentMode(mode: AccentThemeMode) {
   if (settings.accentMode === mode) return;
   echoSystem.haptic('selection');
   settings.accentMode = mode;
-}
-
-function onGlassSliderInput(ev: Event) {
-  const target = ev.target as HTMLInputElement | null;
-  if (!target) return;
-  settings.liquidGlassIntensity = sanitizeLiquidGlassIntensity(target.value);
-}
-
-function selectGlassPreset(val: number) {
-  echoSystem.haptic('selection');
-  settings.liquidGlassIntensity = sanitizeLiquidGlassIntensity(val);
 }
 
 async function refreshBgDiagnostics() {
@@ -595,7 +594,7 @@ async function handleCopyDiagnostics() {
   const infoLines = [
     `App: MELUNE v${appVersion.value}`,
     `Channel: ${settings.updateChannel} (${settings.updateMirrorMode})`,
-    `Theme: ${settings.appearance} / ${settings.accentMode} / Glass=${settings.liquidGlassIntensity}%`,
+    `Theme: ${settings.appearance} / ${settings.accentMode} / Glass=${settings.liquidGlassPreset}`,
     `KeepScreenOn: ${settings.keepScreenOnMode}`,
     `Quality: ${settings.quality} / EQ: ${settings.eqPreset}`,
     `DesktopLyrics: enabled=${settings.desktopLyricsEnabled}, perm=${lockScreenPermGranted.value}, style=${settings.desktopLyricsStyle}, inApp=${settings.desktopLyricsShowInApp}`,
@@ -726,7 +725,7 @@ async function handleCopyDiagnostics() {
         </div>
       </div>
 
-      <!-- Global Liquid Glass Intensity Slider (0%–100%, Live Preview) -->
+      <!-- Global 4-Tier Optical Liquid Glass Preset Picker (Live Preview) -->
       <div class="px-4 py-3.5 space-y-2.5" data-liquid-glass-card>
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -742,54 +741,37 @@ async function handleCopyDiagnostics() {
               </div>
             </div>
           </div>
-          <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-bold am-accent-text tabular-nums shrink-0">
-            {{ settings.liquidGlassIntensity }}%
+          <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-bold am-accent-text shrink-0">
+            {{ activeGlassPresetLabel }}
           </span>
         </div>
 
-        <!-- Compact Live Ambient Liquid Glass Preview Strip -->
+        <!-- Vivid High-Contrast Optical Refraction Preview Strip -->
         <div class="st-glass-preview-stage" aria-hidden="true">
+          <span class="st-glass-stripe st-glass-stripe-a" />
+          <span class="st-glass-stripe st-glass-stripe-b" />
           <span class="st-glass-orb st-glass-orb-a" />
           <span class="st-glass-orb st-glass-orb-b" />
           <div class="relative z-10 flex items-center justify-between gap-2 w-full">
-            <div class="lg-capsule h-8 px-3 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold text-[var(--text-primary)]">
+            <div class="lg-capsule h-8.5 px-3.5 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold text-[var(--text-primary)]">
               <span class="w-2 h-2 rounded-full am-accent-bg shrink-0" />
               <span class="truncate">{{ t('settings.glassPreviewLabel') }}</span>
             </div>
-            <span class="lg-fluid-btn h-7.5 px-2.5 rounded-full inline-flex items-center text-[11px] font-semibold text-white shrink-0 tabular-nums">
-              {{ settings.liquidGlassIntensity }}%
+            <span class="lg-fluid-btn h-8 px-3 rounded-full inline-flex items-center text-[11px] font-semibold text-white shrink-0">
+              {{ activeGlassPresetLabel }}
             </span>
           </div>
         </div>
 
-        <input
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          :value="settings.liquidGlassIntensity"
-          class="st-glass-range w-full"
-          data-liquid-glass-slider
-          @input="onGlassSliderInput"
+        <SegmentedControl
+          v-model="settings.liquidGlassPreset"
+          :options="glassPresetOptions"
+          data-liquid-glass-control
         />
 
-        <div class="grid grid-cols-3 gap-1.5">
-          <button
-            v-for="preset in glassPresets"
-            :key="preset.value"
-            type="button"
-            class="h-7.5 px-2 rounded-xl text-[11.5px] font-semibold border-0 am-tap truncate transition-colors"
-            :class="
-              settings.liquidGlassIntensity === preset.value
-                ? 'am-accent-bg text-white shadow-xs'
-                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-            "
-            :data-liquid-glass-preset="preset.value"
-            @click="selectGlassPreset(preset.value)"
-          >
-            {{ preset.label }}
-          </button>
-        </div>
+        <p class="m-0 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+          {{ activeGlassPresetDesc }}
+        </p>
       </div>
 
       <!-- Folded Language Summary Row -->
@@ -811,14 +793,16 @@ async function handleCopyDiagnostics() {
             <span class="font-medium">{{ activeLangLabel }}</span>
             <Icon
               :icon="iconChevronDown"
-              class="w-3.5 h-3.5 opacity-70 transition-transform"
+              class="w-3.5 h-3.5 opacity-70 transition-transform duration-200"
               :class="{ 'rotate-180': showLanguagePanel }"
             />
           </div>
         </button>
-        <div v-if="showLanguagePanel" class="px-4 pb-3.5 pt-0.5">
-          <SegmentedControl v-model="settings.locale" :options="langOptions" />
-        </div>
+        <Transition name="am-fold">
+          <div v-if="showLanguagePanel" class="px-4 pb-3.5 pt-0.5">
+            <SegmentedControl v-model="settings.locale" :options="langOptions" />
+          </div>
+        </Transition>
       </div>
 
       <!-- Haptics Row -->
@@ -953,50 +937,52 @@ async function handleCopyDiagnostics() {
           </div>
         </button>
 
-        <div v-if="showLyricsDisplayPanel" class="px-4 pb-3.5 pt-0.5">
-          <div class="st-inset-box divide-y divide-[var(--hairline)]">
-            <div class="p-3 space-y-2">
-              <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('settings.lyricSize') }}</div>
-              <SegmentedControl v-model="settings.lyricFontSize" :options="lyricSizeOptions" />
-            </div>
-
-            <div class="p-3 space-y-2" data-lyric-render-mode-setting>
-              <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('settings.lyricRenderMode') }}</div>
-              <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
-            </div>
-
-            <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
-              <div class="min-w-0">
-                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.coverLyrics') }}</div>
-                <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.coverLyricsSub') }}</div>
+        <Transition name="am-fold">
+          <div v-if="showLyricsDisplayPanel" class="px-4 pb-3.5 pt-0.5">
+            <div class="st-inset-box divide-y divide-[var(--hairline)]">
+              <div class="p-3 space-y-2">
+                <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('settings.lyricSize') }}</div>
+                <SegmentedControl v-model="settings.lyricFontSize" :options="lyricSizeOptions" />
               </div>
-              <input v-model="settings.showCoverLyricsPreview" type="checkbox" class="ios-switch shrink-0" />
-            </label>
 
-            <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
-              <div class="min-w-0">
-                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
-                <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
+              <div class="p-3 space-y-2" data-lyric-render-mode-setting>
+                <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('settings.lyricRenderMode') }}</div>
+                <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
               </div>
-              <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
-            </label>
 
-            <div class="p-3 space-y-2" data-keep-screen-on-setting>
-              <div class="flex items-center gap-2">
-                <Icon :icon="iconSun" class="w-3.5 h-3.5 text-[#e08200] shrink-0" />
+              <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
                 <div class="min-w-0">
-                  <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">
-                    {{ t('settings.keepScreenOnTitle') }}
-                  </div>
-                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
-                    {{ t('settings.keepScreenOnSub') }}
+                  <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.coverLyrics') }}</div>
+                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.coverLyricsSub') }}</div>
+                </div>
+                <input v-model="settings.showCoverLyricsPreview" type="checkbox" class="ios-switch shrink-0" />
+              </label>
+
+              <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
+                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
+                </div>
+                <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
+              </label>
+
+              <div class="p-3 space-y-2" data-keep-screen-on-setting>
+                <div class="flex items-center gap-2">
+                  <Icon :icon="iconSun" class="w-3.5 h-3.5 text-[#e08200] shrink-0" />
+                  <div class="min-w-0">
+                    <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">
+                      {{ t('settings.keepScreenOnTitle') }}
+                    </div>
+                    <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                      {{ t('settings.keepScreenOnSub') }}
+                    </div>
                   </div>
                 </div>
+                <SegmentedControl v-model="settings.keepScreenOnMode" :options="keepScreenOnOptions" />
               </div>
-              <SegmentedControl v-model="settings.keepScreenOnMode" :options="keepScreenOnOptions" />
             </div>
           </div>
-        </div>
+        </Transition>
       </div>
 
       <!-- Native Desktop Floating Lyrics -->
@@ -1028,59 +1014,61 @@ async function handleCopyDiagnostics() {
           />
         </label>
 
-        <div v-if="settings.desktopLyricsEnabled" class="st-inset-box p-3 space-y-3" data-desktop-lyrics-controls>
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
-              @click="handlePreviewDesktopLyrics"
-            >
-              <Icon :icon="iconEye" class="w-3.5 h-3.5 shrink-0" />
-              <span class="truncate">{{ t('settings.btnPreviewDesktopLyrics') }}</span>
-            </button>
-            <button
-              type="button"
-              class="h-8.5 px-3 rounded-xl bg-[var(--bg-card)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate shadow-xs"
-              @click="lockScreenPermGranted ? handleUnlockDesktopLyrics() : handleOpenLockScreenPerm()"
-            >
-              <Icon :icon="iconLockOpen" class="w-3.5 h-3.5 shrink-0" />
-              <span class="truncate">
-                {{ lockScreenPermGranted ? t('settings.btnUnlockDesktopLyrics') : t('settings.btnOverlayPerm') }}
-              </span>
-            </button>
-          </div>
-
-          <div class="space-y-1.5">
-            <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.desktopLyricsStyle') }}</div>
-            <SegmentedControl v-model="settings.desktopLyricsStyle" :options="desktopLyricsStyleOptions" />
-          </div>
-
-          <label class="flex items-center justify-between gap-3 cursor-pointer">
-            <div class="min-w-0">
-              <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.desktopLyricsShowInApp') }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.desktopLyricsShowInAppSub') }}</div>
+        <Transition name="am-fold">
+          <div v-if="settings.desktopLyricsEnabled" class="st-inset-box p-3 space-y-3" data-desktop-lyrics-controls>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                @click="handlePreviewDesktopLyrics"
+              >
+                <Icon :icon="iconEye" class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">{{ t('settings.btnPreviewDesktopLyrics') }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-8.5 px-3 rounded-xl bg-[var(--bg-card)] text-[var(--text-primary)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate shadow-xs"
+                @click="lockScreenPermGranted ? handleUnlockDesktopLyrics() : handleOpenLockScreenPerm()"
+              >
+                <Icon :icon="iconLockOpen" class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">
+                  {{ lockScreenPermGranted ? t('settings.btnUnlockDesktopLyrics') : t('settings.btnOverlayPerm') }}
+                </span>
+              </button>
             </div>
-            <input v-model="settings.desktopLyricsShowInApp" type="checkbox" class="ios-switch shrink-0" />
-          </label>
 
-          <label class="flex items-center justify-between gap-3 cursor-pointer">
-            <div class="min-w-0">
-              <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.desktopLyricsDualLine') }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.desktopLyricsDualLineSub') }}</div>
+            <div class="space-y-1.5">
+              <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.desktopLyricsStyle') }}</div>
+              <SegmentedControl v-model="settings.desktopLyricsStyle" :options="desktopLyricsStyleOptions" />
             </div>
-            <input v-model="settings.desktopLyricsDualLine" type="checkbox" class="ios-switch shrink-0" />
-          </label>
 
-          <div class="space-y-1.5">
-            <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.desktopLyricsSize') }}</div>
-            <SegmentedControl v-model="settings.desktopLyricsFontSize" :options="lyricSizeOptions" />
-          </div>
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.desktopLyricsShowInApp') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.desktopLyricsShowInAppSub') }}</div>
+              </div>
+              <input v-model="settings.desktopLyricsShowInApp" type="checkbox" class="ios-switch shrink-0" />
+            </label>
 
-          <div class="space-y-1.5">
-            <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.desktopLyricsColor') }}</div>
-            <SegmentedControl v-model="settings.desktopLyricsColor" :options="desktopLyricsColorOptions" />
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.desktopLyricsDualLine') }}</div>
+                <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ t('settings.desktopLyricsDualLineSub') }}</div>
+              </div>
+              <input v-model="settings.desktopLyricsDualLine" type="checkbox" class="ios-switch shrink-0" />
+            </label>
+
+            <div class="space-y-1.5">
+              <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.desktopLyricsSize') }}</div>
+              <SegmentedControl v-model="settings.desktopLyricsFontSize" :options="lyricSizeOptions" />
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-[12px] font-medium text-[var(--text-secondary)]">{{ t('settings.desktopLyricsColor') }}</div>
+              <SegmentedControl v-model="settings.desktopLyricsColor" :options="desktopLyricsColorOptions" />
+            </div>
           </div>
-        </div>
+        </Transition>
       </div>
     </div>
   </section>
@@ -1187,114 +1175,118 @@ async function handleCopyDiagnostics() {
             />
           </div>
         </button>
-        <div v-if="showSystemPermPanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
-          <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-            {{ notifGranted ? t('settings.mediaControlSubGranted') : t('settings.mediaControlSubDenied') }}
-          </div>
-          <div class="grid gap-2" :class="notifGranted ? 'grid-cols-2' : 'grid-cols-1'">
+        <Transition name="am-fold">
+          <div v-if="showSystemPermPanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
+            <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              {{ notifGranted ? t('settings.mediaControlSubGranted') : t('settings.mediaControlSubDenied') }}
+            </div>
+            <div class="grid gap-2" :class="notifGranted ? 'grid-cols-2' : 'grid-cols-1'">
+              <button
+                type="button"
+                class="h-8.5 px-3 rounded-xl text-[12px] font-semibold border-0 am-tap truncate"
+                :class="notifGranted ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]' : 'am-accent-bg text-white'"
+                @click="handleMediaControlAction"
+              >
+                {{ notifGranted ? t('settings.btnNotif') : t('common.open') }}
+              </button>
+              <button
+                v-if="notifGranted"
+                type="button"
+                class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold border-0 inline-flex items-center justify-center am-tap truncate"
+                :class="batteryUnrestricted ? 'text-[#239941]' : 'text-[#c97200]'"
+                @click="handleOpenAppBatterySettings"
+              >
+                <span class="w-1.5 h-1.5 rounded-full mr-1.5 shrink-0" :class="batteryUnrestricted ? 'bg-[#34c759]' : 'bg-[#ff9500]'" />
+                <span class="truncate">{{ batteryUnrestricted ? `${t('settings.btnKeepAlive')} · 已放行` : `${t('settings.btnKeepAlive')} · 待放行` }}</span>
+              </button>
+            </div>
             <button
               type="button"
-              class="h-8.5 px-3 rounded-xl text-[12px] font-semibold border-0 am-tap truncate"
-              :class="notifGranted ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]' : 'am-accent-bg text-white'"
-              @click="handleMediaControlAction"
+              class="w-full h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center justify-center gap-1.5 am-tap truncate"
+              data-oem-bg-settings-btn
+              @click="handleOpenOemBgSettings"
             >
-              {{ notifGranted ? t('settings.btnNotif') : t('common.open') }}
+              <Icon :icon="iconShieldCheck" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+              <span class="truncate">{{ t('settings.oemBgKeepAliveBtn') }}</span>
             </button>
-            <button
-              v-if="notifGranted"
-              type="button"
-              class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold border-0 inline-flex items-center justify-center am-tap truncate"
-              :class="batteryUnrestricted ? 'text-[#239941]' : 'text-[#c97200]'"
-              @click="handleOpenAppBatterySettings"
-            >
-              <span class="w-1.5 h-1.5 rounded-full mr-1.5 shrink-0" :class="batteryUnrestricted ? 'bg-[#34c759]' : 'bg-[#ff9500]'" />
-              <span class="truncate">{{ batteryUnrestricted ? `${t('settings.btnKeepAlive')} · 已放行` : `${t('settings.btnKeepAlive')} · 待放行` }}</span>
-            </button>
-          </div>
-          <button
-            type="button"
-            class="w-full h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center justify-center gap-1.5 am-tap truncate"
-            data-oem-bg-settings-btn
-            @click="handleOpenOemBgSettings"
-          >
-            <Icon :icon="iconShieldCheck" class="w-3.5 h-3.5 am-accent-text shrink-0" />
-            <span class="truncate">{{ t('settings.oemBgKeepAliveBtn') }}</span>
-          </button>
-          <p class="m-0 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
-            {{ t('settings.oemBgKeepAliveHint', { rom: romInfo?.romDisplayName || 'Android' }) }}
-          </p>
+            <p class="m-0 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
+              {{ t('settings.oemBgKeepAliveHint', { rom: romInfo?.romDisplayName || 'Android' }) }}
+            </p>
 
-          <!-- Collapsible Zero-Permission Playback Flight Recorder & OS Exit Reason Audit -->
-          <div class="pt-1 space-y-2" data-bg-diag-section>
-            <button
-              type="button"
-              class="w-full h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] border-0 flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--text-primary)] am-tap"
-              data-bg-diag-toggle
-              @click="toggleBgDiagPanel"
-            >
-              <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
-                <Icon :icon="iconActivity" class="w-3.5 h-3.5 am-accent-text shrink-0" />
-                <span class="truncate">{{ t('settings.bgDiagToggle') }}</span>
-              </span>
-              <Icon
-                :icon="iconChevronDown"
-                class="w-3.5 h-3.5 shrink-0 opacity-70 transition-transform"
-                :class="{ 'rotate-180': showBgDiagPanel }"
-              />
-            </button>
-
-            <div v-if="showBgDiagPanel" class="st-inset-box p-3 space-y-2.5" data-bg-diag-panel>
-              <p class="m-0 text-[10.5px] text-[var(--text-secondary)] leading-relaxed">
-                {{ t('settings.bgDiagHint') }}
-              </p>
-
-              <div v-if="bgDiagReport?.live" class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold">
-                <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)]">
-                  {{ bgDiagReport.live.dualDeckActive ? '前台双轨混音' : '单轨无缝模式' }}
+            <!-- Collapsible Zero-Permission Playback Flight Recorder & OS Exit Reason Audit -->
+            <div class="pt-1 space-y-2" data-bg-diag-section>
+              <button
+                type="button"
+                class="w-full h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] border-0 flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--text-primary)] am-tap"
+                data-bg-diag-toggle
+                @click="toggleBgDiagPanel"
+              >
+                <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <Icon :icon="iconActivity" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+                  <span class="truncate">{{ t('settings.bgDiagToggle') }}</span>
                 </span>
-                <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] tabular-nums">
-                  目录 {{ bgDiagReport.live.catalogSize ?? 0 }} 首
-                </span>
-                <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] tabular-nums">
-                  预解 {{ bgDiagReport.live.queuedCount ?? 0 }} 首
-                </span>
-              </div>
+                <Icon
+                  :icon="iconChevronDown"
+                  class="w-3.5 h-3.5 shrink-0 opacity-70 transition-transform duration-200"
+                  :class="{ 'rotate-180': showBgDiagPanel }"
+                />
+              </button>
 
-              <pre
-                class="m-0 p-2.5 rounded-xl bg-[var(--bg-card)] text-[10.5px] leading-relaxed text-[var(--text-secondary)] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto select-text"
-                data-bg-diag-log
-              >{{ bgDiagReport?.formattedText || t('settings.bgDiagEmpty') }}</pre>
+              <Transition name="am-fold">
+                <div v-if="showBgDiagPanel" class="st-inset-box p-3 space-y-2.5" data-bg-diag-panel>
+                  <p class="m-0 text-[10.5px] text-[var(--text-secondary)] leading-relaxed">
+                    {{ t('settings.bgDiagHint') }}
+                  </p>
 
-              <div class="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  class="h-7.5 px-2 rounded-xl bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center justify-center gap-1 am-tap"
-                  :disabled="bgDiagLoading"
-                  @click="refreshBgDiagnostics"
-                >
-                  <Icon :icon="iconRefresh" class="w-3.5 h-3.5 shrink-0" :class="{ 'animate-spin': bgDiagLoading }" />
-                  <span>{{ t('settings.bgDiagRefresh') }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="h-7.5 px-2 rounded-xl am-accent-bg text-white text-[11.5px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap"
-                  @click="handleCopyBgDiagnostics"
-                >
-                  <Icon :icon="iconCopy" class="w-3.5 h-3.5 shrink-0" />
-                  <span>{{ t('settings.bgDiagCopy') }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="h-7.5 px-2 rounded-xl bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-secondary)] border-0 inline-flex items-center justify-center gap-1 am-tap"
-                  @click="handleClearBgDiagnostics"
-                >
-                  <Icon :icon="iconTrash" class="w-3.5 h-3.5 shrink-0" />
-                  <span>{{ t('settings.bgDiagClear') }}</span>
-                </button>
-              </div>
+                  <div v-if="bgDiagReport?.live" class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold">
+                    <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)]">
+                      {{ bgDiagReport.live.dualDeckActive ? '前台双轨混音' : '单轨无缝模式' }}
+                    </span>
+                    <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] tabular-nums">
+                      目录 {{ bgDiagReport.live.catalogSize ?? 0 }} 首
+                    </span>
+                    <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] tabular-nums">
+                      预解 {{ bgDiagReport.live.queuedCount ?? 0 }} 首
+                    </span>
+                  </div>
+
+                  <pre
+                    class="m-0 p-2.5 rounded-xl bg-[var(--bg-card)] text-[10.5px] leading-relaxed text-[var(--text-secondary)] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto select-text"
+                    data-bg-diag-log
+                  >{{ bgDiagReport?.formattedText || t('settings.bgDiagEmpty') }}</pre>
+
+                  <div class="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      class="h-7.5 px-2 rounded-xl bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center justify-center gap-1 am-tap"
+                      :disabled="bgDiagLoading"
+                      @click="refreshBgDiagnostics"
+                    >
+                      <Icon :icon="iconRefresh" class="w-3.5 h-3.5 shrink-0" :class="{ 'animate-spin': bgDiagLoading }" />
+                      <span>{{ t('settings.bgDiagRefresh') }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="h-7.5 px-2 rounded-xl am-accent-bg text-white text-[11.5px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap"
+                      @click="handleCopyBgDiagnostics"
+                    >
+                      <Icon :icon="iconCopy" class="w-3.5 h-3.5 shrink-0" />
+                      <span>{{ t('settings.bgDiagCopy') }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="h-7.5 px-2 rounded-xl bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-secondary)] border-0 inline-flex items-center justify-center gap-1 am-tap"
+                      @click="handleClearBgDiagnostics"
+                    >
+                      <Icon :icon="iconTrash" class="w-3.5 h-3.5 shrink-0" />
+                      <span>{{ t('settings.bgDiagClear') }}</span>
+                    </button>
+                  </div>
+                </div>
+              </Transition>
             </div>
           </div>
-        </div>
+        </Transition>
       </div>
 
       <!-- Folded Subpanel 2: JSON Backup & Restore -->
@@ -1316,34 +1308,36 @@ async function handleCopyDiagnostics() {
             :class="{ 'rotate-180': showBackupPanel }"
           />
         </button>
-        <div v-if="showBackupPanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
-          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('settings.backupSub') }}</div>
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold am-accent-text border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
-              @click="handleExportBackup"
-            >
-              <Icon :icon="iconFileExport" class="w-3.5 h-3.5 shrink-0" />
-              <span class="truncate">{{ t('settings.btnBackup') }}</span>
-            </button>
-            <button
-              type="button"
-              class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
-              :disabled="importingBackup"
-              @click="handleRestoreBackup"
-            >
-              <Icon :icon="iconFileImport" class="w-3.5 h-3.5 shrink-0" />
-              <span class="truncate">{{ importingBackup ? t('common.loading') : t('settings.btnConfirmRestore') }}</span>
-            </button>
+        <Transition name="am-fold">
+          <div v-if="showBackupPanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('settings.backupSub') }}</div>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold am-accent-text border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                @click="handleExportBackup"
+              >
+                <Icon :icon="iconFileExport" class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">{{ t('settings.btnBackup') }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                :disabled="importingBackup"
+                @click="handleRestoreBackup"
+              >
+                <Icon :icon="iconFileImport" class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">{{ importingBackup ? t('common.loading') : t('settings.btnConfirmRestore') }}</span>
+              </button>
+            </div>
+            <textarea
+              v-model="importJsonText"
+              rows="3"
+              :placeholder="t('settings.restorePlaceholder')"
+              class="w-full rounded-xl bg-[var(--bg-subtle)] p-2.5 text-[12px] text-[var(--text-primary)] border-0 outline-none resize-none"
+            />
           </div>
-          <textarea
-            v-model="importJsonText"
-            rows="3"
-            :placeholder="t('settings.restorePlaceholder')"
-            class="w-full rounded-xl bg-[var(--bg-subtle)] p-2.5 text-[12px] text-[var(--text-primary)] border-0 outline-none resize-none"
-          />
-        </div>
+        </Transition>
       </div>
     </div>
   </section>
@@ -1415,13 +1409,15 @@ async function handleCopyDiagnostics() {
           <Icon :icon="iconChevronDown" class="w-3.5 h-3.5 shrink-0 transition-transform opacity-70" :class="{ 'rotate-180': showCurrentChangelog }" />
         </button>
 
-        <div
-          v-if="showCurrentChangelog"
-          class="rounded-2xl bg-[var(--bg-subtle)] p-2.5 max-h-72 overflow-y-auto"
-          data-current-changelog-body
-        >
-          <ChangelogCardView :markdown="currentChangelogBody || `v${appVersion}`" compact />
-        </div>
+        <Transition name="am-fold">
+          <div
+            v-if="showCurrentChangelog"
+            class="rounded-2xl bg-[var(--bg-subtle)] p-2.5 max-h-72 overflow-y-auto"
+            data-current-changelog-body
+          >
+            <ChangelogCardView :markdown="currentChangelogBody || `v${appVersion}`" compact />
+          </div>
+        </Transition>
       </div>
 
       <!-- Auto-check Update Toggle -->
@@ -1460,27 +1456,29 @@ async function handleCopyDiagnostics() {
           </div>
         </button>
 
-        <div v-if="showUpdateRoutePanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
-          <div class="space-y-1.5">
-            <div class="text-[11.5px] font-medium text-[var(--text-secondary)]">{{ t('update.releaseChannelLabel') }}</div>
-            <SegmentedControl v-model="settings.updateChannel" :options="releaseChannelOptions" />
-            <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0">
-              {{ settings.updateChannel === 'beta' ? t('update.releaseBetaHint') : t('update.releaseStableHint') }}
-            </p>
+        <Transition name="am-fold">
+          <div v-if="showUpdateRoutePanel" class="px-4 pb-3.5 pt-0.5 space-y-2.5">
+            <div class="space-y-1.5">
+              <div class="text-[11.5px] font-medium text-[var(--text-secondary)]">{{ t('update.releaseChannelLabel') }}</div>
+              <SegmentedControl v-model="settings.updateChannel" :options="releaseChannelOptions" />
+              <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0">
+                {{ settings.updateChannel === 'beta' ? t('update.releaseBetaHint') : t('update.releaseStableHint') }}
+              </p>
+            </div>
+            <div class="space-y-1.5 pt-1">
+              <div class="text-[11.5px] font-medium text-[var(--text-secondary)]">{{ t('update.routeLabel') }}</div>
+              <SegmentedControl v-model="settings.updateMirrorMode" :options="mirrorOptions" />
+            </div>
+            <input
+              v-model.trim="settings.customUpdateMirror"
+              type="url"
+              inputmode="url"
+              :placeholder="t('update.customMirrorPlaceholder')"
+              class="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
+            />
+            <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0">{{ t('update.customMirrorHint') }}</p>
           </div>
-          <div class="space-y-1.5 pt-1">
-            <div class="text-[11.5px] font-medium text-[var(--text-secondary)]">{{ t('update.routeLabel') }}</div>
-            <SegmentedControl v-model="settings.updateMirrorMode" :options="mirrorOptions" />
-          </div>
-          <input
-            v-model.trim="settings.customUpdateMirror"
-            type="url"
-            inputmode="url"
-            :placeholder="t('update.customMirrorPlaceholder')"
-            class="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
-          />
-          <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0">{{ t('update.customMirrorHint') }}</p>
-        </div>
+        </Transition>
       </div>
 
       <!-- Folded About / Brand / Author / Diagnostics Row -->
@@ -1502,148 +1500,152 @@ async function handleCopyDiagnostics() {
           </div>
         </button>
 
-        <div v-if="showUpdateMorePanel" class="px-4 pb-4 pt-1 space-y-3" data-settings-about>
-          <!-- Compact Brand Card -->
-          <div class="ml-about-hero relative rounded-[20px] px-4 py-3.5 overflow-hidden" data-brand-philosophy>
-            <div class="ml-about-glow pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full" />
-            <div class="relative z-10">
-              <div class="flex items-center gap-3">
-                <PureToneMark :size="44" class="shadow-md rounded-[12px] shrink-0" />
+        <Transition name="am-fold">
+          <div v-if="showUpdateMorePanel" class="px-4 pb-4 pt-1 space-y-3" data-settings-about>
+            <!-- Compact Brand Card -->
+            <div class="ml-about-hero relative rounded-[20px] px-4 py-3.5 overflow-hidden" data-brand-philosophy>
+              <div class="ml-about-glow pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full" />
+              <div class="relative z-10">
+                <div class="flex items-center gap-3">
+                  <PureToneMark :size="44" class="shadow-md rounded-[12px] shrink-0" />
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[16px] font-bold tracking-[0.04em] ml-about-title truncate">{{ t('app.fullName') }}</span>
+                      <span class="px-2 py-0.5 rounded-full ml-about-meta-pill text-[10px] font-semibold tabular-nums shrink-0">
+                        v{{ appVersion }} · GPL-3.0
+                      </span>
+                    </div>
+                    <p class="m-0 mt-0.5 text-[11.5px] ml-about-copy truncate">{{ t('app.slogan') }}</p>
+                  </div>
+                </div>
+
+                <div class="mt-3 pt-2.5 ml-about-divider flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    class="flex items-center gap-1.5 bg-transparent border-0 p-0 text-[12px] font-semibold ml-about-title am-tap min-w-0"
+                    @click="echoSystem.haptic('selection'); showPhilosophy = !showPhilosophy"
+                  >
+                    <span class="truncate">{{ t('about.philosophyToggle') }}</span>
+                    <Icon :icon="iconChevronDown" class="w-3.5 h-3.5 shrink-0 transition-transform duration-200 opacity-75" :class="{ 'rotate-180': showPhilosophy }" />
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-full ml-about-secondary-btn text-[11px] font-semibold inline-flex items-center gap-1 am-tap shrink-0"
+                    @click="ui.replaySplash()"
+                  >
+                    <Icon :icon="iconSparkles" class="w-3 h-3 shrink-0" />
+                    <span>{{ t('about.replaySplash') }}</span>
+                  </button>
+                </div>
+
+                <Transition name="am-fold">
+                  <div v-if="showPhilosophy" class="mt-2.5 pt-2.5 ml-about-divider space-y-2">
+                    <p class="m-0 flex items-start gap-2">
+                      <span class="ml-about-char w-[18px] h-[18px] rounded-[5px] text-[10px] font-bold inline-flex items-center justify-center shrink-0 mt-[2px]">
+                        {{ t('about.miChar') }}
+                      </span>
+                      <span class="text-[12px] leading-relaxed ml-about-copy">{{ t('about.miDesc') }}</span>
+                    </p>
+                    <p class="m-0 flex items-start gap-2">
+                      <span class="ml-about-char w-[18px] h-[18px] rounded-[5px] text-[10px] font-bold inline-flex items-center justify-center shrink-0 mt-[2px]">
+                        {{ t('about.yinChar') }}
+                      </span>
+                      <span class="text-[12px] leading-relaxed ml-about-copy">{{ t('about.yinDesc') }}</span>
+                    </p>
+                    <p class="m-0 pt-0.5 text-[11.5px] font-semibold ml-about-title">{{ t('about.closing') }}</p>
+                  </div>
+                </Transition>
+              </div>
+            </div>
+
+            <!-- Author & Links Card -->
+            <div class="rounded-[20px] bg-[var(--bg-subtle)] p-3.5 space-y-2.5" data-about-author-card>
+              <div class="flex items-center gap-2.5">
+                <span class="w-9 h-9 rounded-xl am-accent-bg text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
+                  HX
+                </span>
                 <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[16px] font-bold tracking-[0.04em] ml-about-title truncate">{{ t('app.fullName') }}</span>
-                    <span class="px-2 py-0.5 rounded-full ml-about-meta-pill text-[10px] font-semibold tabular-nums shrink-0">
-                      v{{ appVersion }} · GPL-3.0
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[14px] font-bold text-[var(--text-primary)]">{{ t('about.authorTitle') }}</span>
+                    <span class="px-1.5 py-0.5 rounded-full bg-[var(--bg-card)] text-[10.5px] font-mono text-[var(--text-secondary)]">
+                      @{{ APP_AUTHOR }}
                     </span>
                   </div>
-                  <p class="m-0 mt-0.5 text-[11.5px] ml-about-copy truncate">{{ t('app.slogan') }}</p>
+                  <p class="m-0 text-[11px] text-[var(--text-secondary)] truncate">{{ t('about.authorShortBio') }}</p>
                 </div>
               </div>
-
-              <div class="mt-3 pt-2.5 ml-about-divider flex items-center justify-between gap-2">
+              <div class="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  class="flex items-center gap-1.5 bg-transparent border-0 p-0 text-[12px] font-semibold ml-about-title am-tap min-w-0"
-                  @click="echoSystem.haptic('selection'); showPhilosophy = !showPhilosophy"
+                  class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
+                  @click="openExternalLink('https://melune.eu.cc')"
                 >
-                  <span class="truncate">{{ t('about.philosophyToggle') }}</span>
-                  <Icon :icon="iconChevronDown" class="w-3.5 h-3.5 shrink-0 transition-transform opacity-75" :class="{ 'rotate-180': showPhilosophy }" />
+                  <Icon :icon="iconWorld" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+                  <span class="truncate">{{ t('about.websiteLabel') }}</span>
                 </button>
                 <button
                   type="button"
-                  class="h-7 px-2.5 rounded-full ml-about-secondary-btn text-[11px] font-semibold inline-flex items-center gap-1 am-tap shrink-0"
-                  @click="ui.replaySplash()"
+                  class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
+                  @click="openAuthorProfile"
                 >
-                  <Icon :icon="iconSparkles" class="w-3 h-3 shrink-0" />
-                  <span>{{ t('about.replaySplash') }}</span>
+                  <Icon :icon="iconBrandGithub" class="w-3.5 h-3.5 shrink-0" />
+                  <span class="truncate">GitHub</span>
+                </button>
+                <button
+                  type="button"
+                  class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
+                  @click="openExternalLink('https://github.com/xhd2005/melune-plugins')"
+                >
+                  <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+                  <span class="truncate">{{ t('about.pluginRepoLabel') }}</span>
                 </button>
               </div>
-
-              <div v-if="showPhilosophy" class="mt-2.5 pt-2.5 ml-about-divider space-y-2">
-                <p class="m-0 flex items-start gap-2">
-                  <span class="ml-about-char w-[18px] h-[18px] rounded-[5px] text-[10px] font-bold inline-flex items-center justify-center shrink-0 mt-[2px]">
-                    {{ t('about.miChar') }}
-                  </span>
-                  <span class="text-[12px] leading-relaxed ml-about-copy">{{ t('about.miDesc') }}</span>
-                </p>
-                <p class="m-0 flex items-start gap-2">
-                  <span class="ml-about-char w-[18px] h-[18px] rounded-[5px] text-[10px] font-bold inline-flex items-center justify-center shrink-0 mt-[2px]">
-                    {{ t('about.yinChar') }}
-                  </span>
-                  <span class="text-[12px] leading-relaxed ml-about-copy">{{ t('about.yinDesc') }}</span>
-                </p>
-                <p class="m-0 pt-0.5 text-[11.5px] font-semibold ml-about-title">{{ t('about.closing') }}</p>
-              </div>
             </div>
-          </div>
 
-          <!-- Author & Links Card -->
-          <div class="rounded-[20px] bg-[var(--bg-subtle)] p-3.5 space-y-2.5" data-about-author-card>
-            <div class="flex items-center gap-2.5">
-              <span class="w-9 h-9 rounded-xl am-accent-bg text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
-                HX
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[14px] font-bold text-[var(--text-primary)]">{{ t('about.authorTitle') }}</span>
-                  <span class="px-1.5 py-0.5 rounded-full bg-[var(--bg-card)] text-[10.5px] font-mono text-[var(--text-secondary)]">
-                    @{{ APP_AUTHOR }}
-                  </span>
-                </div>
-                <p class="m-0 text-[11px] text-[var(--text-secondary)] truncate">{{ t('about.authorShortBio') }}</p>
-              </div>
-            </div>
-            <div class="grid grid-cols-3 gap-2">
+            <!-- Repo / Compliance / Copy Diagnostics -->
+            <div class="rounded-[20px] bg-[var(--bg-subtle)] overflow-hidden divide-y divide-[var(--hairline)]">
               <button
                 type="button"
-                class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
-                @click="openExternalLink('https://melune.eu.cc')"
+                class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left am-tap"
+                @click="openGithubRepo"
               >
-                <Icon :icon="iconWorld" class="w-3.5 h-3.5 am-accent-text shrink-0" />
-                <span class="truncate">{{ t('about.websiteLabel') }}</span>
+                <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
+                  <Icon :icon="iconBrandGithub" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                  <span class="truncate">{{ t('about.repoTitle') }}</span>
+                </span>
+                <span class="text-[11.5px] text-[var(--text-tertiary)] font-mono shrink-0">xhd2005/puretone ↗</span>
               </button>
               <button
                 type="button"
-                class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
-                @click="openAuthorProfile"
+                class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left transition-colors active:bg-[var(--bg-subtle)]"
+                data-open-compliance-btn
+                @click="openComplianceReview"
               >
-                <Icon :icon="iconBrandGithub" class="w-3.5 h-3.5 shrink-0" />
-                <span class="truncate">GitHub</span>
+                <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
+                  <Icon :icon="iconShieldCheck" class="w-4 h-4 am-accent-text shrink-0" />
+                  <span class="truncate">{{ t('about.disclaimerShort') }}</span>
+                </span>
+                <span class="text-[11.5px] text-[var(--text-tertiary)] shrink-0">{{ t('common.view') }}</span>
               </button>
               <button
                 type="button"
-                class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
-                @click="openExternalLink('https://github.com/xhd2005/melune-plugins')"
+                class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left am-tap"
+                data-copy-diagnostics-btn
+                @click="handleCopyDiagnostics"
               >
-                <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text shrink-0" />
-                <span class="truncate">{{ t('about.pluginRepoLabel') }}</span>
+                <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
+                  <Icon :icon="iconCopy" class="w-4 h-4 am-accent-text shrink-0" />
+                  <span class="truncate">{{ t('about.copyDiagnostics') }}</span>
+                </span>
+                <span class="text-[11.5px] text-[var(--text-tertiary)] shrink-0">v{{ appVersion }}</span>
               </button>
             </div>
-          </div>
 
-          <!-- Repo / Compliance / Copy Diagnostics -->
-          <div class="rounded-[20px] bg-[var(--bg-subtle)] overflow-hidden divide-y divide-[var(--hairline)]">
-            <button
-              type="button"
-              class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left am-tap"
-              @click="openGithubRepo"
-            >
-              <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
-                <Icon :icon="iconBrandGithub" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                <span class="truncate">{{ t('about.repoTitle') }}</span>
-              </span>
-              <span class="text-[11.5px] text-[var(--text-tertiary)] font-mono shrink-0">xhd2005/puretone ↗</span>
-            </button>
-            <button
-              type="button"
-              class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left transition-colors active:bg-[var(--bg-subtle)]"
-              data-open-compliance-btn
-              @click="openComplianceReview"
-            >
-              <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
-                <Icon :icon="iconShieldCheck" class="w-4 h-4 am-accent-text shrink-0" />
-                <span class="truncate">{{ t('about.disclaimerShort') }}</span>
-              </span>
-              <span class="text-[11.5px] text-[var(--text-tertiary)] shrink-0">{{ t('common.view') }}</span>
-            </button>
-            <button
-              type="button"
-              class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center justify-between gap-2 text-left am-tap"
-              data-copy-diagnostics-btn
-              @click="handleCopyDiagnostics"
-            >
-              <span class="flex items-center gap-2 min-w-0 text-[13px] font-medium text-[var(--text-primary)] truncate">
-                <Icon :icon="iconCopy" class="w-4 h-4 am-accent-text shrink-0" />
-                <span class="truncate">{{ t('about.copyDiagnostics') }}</span>
-              </span>
-              <span class="text-[11.5px] text-[var(--text-tertiary)] shrink-0">v{{ appVersion }}</span>
-            </button>
+            <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed text-center m-0 pt-0.5">
+              {{ t('about.thanks') }}
+            </p>
           </div>
-
-          <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed text-center m-0 pt-0.5">
-            {{ t('about.thanks') }}
-          </p>
-        </div>
+        </Transition>
       </div>
     </div>
   </section>
@@ -1877,14 +1879,33 @@ async function handleCopyDiagnostics() {
 
 .st-glass-preview-stage {
   position: relative;
-  height: 54px;
+  height: 60px;
   border-radius: 16px;
   padding: 0 12px;
   display: flex;
   align-items: center;
   overflow: hidden;
-  background: linear-gradient(135deg, #254099 0%, #6c3dd6 52%, #e04f7a 100%);
+  background: linear-gradient(125deg, #1d4ed8 0%, #7c3aed 44%, #f43f5e 78%, #f59e0b 100%);
   border: 0.5px solid var(--hairline);
+}
+
+.st-glass-stripe {
+  position: absolute;
+  top: -12px;
+  bottom: -12px;
+  width: 24px;
+  transform: rotate(22deg);
+  pointer-events: none;
+}
+
+.st-glass-stripe-a {
+  left: 26%;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.st-glass-stripe-b {
+  right: 28%;
+  background: rgba(16, 185, 129, 0.65);
 }
 
 .st-glass-orb {
@@ -1894,40 +1915,19 @@ async function handleCopyDiagnostics() {
 }
 
 .st-glass-orb-a {
-  width: 68px;
-  height: 68px;
-  left: 16%;
-  top: -18px;
-  background: rgba(255, 224, 130, 0.72);
+  width: 64px;
+  height: 64px;
+  left: 8%;
+  top: -16px;
+  background: rgba(253, 224, 71, 0.85);
 }
 
 .st-glass-orb-b {
-  width: 64px;
-  height: 64px;
-  right: 12%;
-  bottom: -20px;
-  background: rgba(56, 217, 169, 0.72);
-}
-
-.st-glass-range {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  outline: none;
-  cursor: pointer;
-}
-
-.st-glass-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 2px solid var(--accent);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+  width: 62px;
+  height: 62px;
+  right: 8%;
+  bottom: -18px;
+  background: rgba(56, 189, 248, 0.85);
 }
 
 .ml-about-hero {

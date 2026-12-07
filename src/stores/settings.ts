@@ -20,7 +20,11 @@ import { applyLocaleToDocument, resolveEffectiveLocale } from '@/i18n';
 import {
   applyLiquidGlassToDocument,
   DEFAULT_LIQUID_GLASS_INTENSITY,
+  DEFAULT_LIQUID_GLASS_PRESET,
+  presetToLegacyIntensity,
   sanitizeLiquidGlassIntensity,
+  sanitizeLiquidGlassPreset,
+  type LiquidGlassPreset,
 } from '@/utils/liquidGlassTheme';
 import {
   sanitizeKeepScreenOnMode,
@@ -29,9 +33,13 @@ import {
 
 export {
   DEFAULT_LIQUID_GLASS_INTENSITY,
+  DEFAULT_LIQUID_GLASS_PRESET,
+  presetToLegacyIntensity,
   sanitizeLiquidGlassIntensity,
+  sanitizeLiquidGlassPreset,
   sanitizeKeepScreenOnMode,
   type KeepScreenOnMode,
+  type LiquidGlassPreset,
 };
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
@@ -54,6 +62,7 @@ export type { SongEffectId };
 export interface PersistedSettings {
   appearance: AppearanceMode;
   accentMode: AccentThemeMode;
+  liquidGlassPreset: LiquidGlassPreset;
   liquidGlassIntensity: number;
   locale: AppLocale;
   lyricFontSize: LyricFontSize;
@@ -102,6 +111,7 @@ const STORAGE_KEY = 'settings.v1';
 const DEFAULTS: PersistedSettings = {
   appearance: 'system',
   accentMode: 'dynamic',
+  liquidGlassPreset: DEFAULT_LIQUID_GLASS_PRESET,
   liquidGlassIntensity: DEFAULT_LIQUID_GLASS_INTENSITY,
   locale: 'system',
   lyricFontSize: 'standard',
@@ -273,6 +283,7 @@ export function sanitizeWetMix(raw: unknown): number {
 export const useSettingsStore = defineStore('settings', () => {
   const appearance = ref<AppearanceMode>(DEFAULTS.appearance);
   const accentMode = ref<AccentThemeMode>(DEFAULTS.accentMode);
+  const liquidGlassPreset = ref<LiquidGlassPreset>(DEFAULTS.liquidGlassPreset);
   const liquidGlassIntensity = ref<number>(DEFAULTS.liquidGlassIntensity);
   const locale = ref<AppLocale>(DEFAULTS.locale);
   const lyricFontSize = ref<LyricFontSize>(DEFAULTS.lyricFontSize);
@@ -340,9 +351,14 @@ export const useSettingsStore = defineStore('settings', () => {
 
   watch(isDark, () => applyThemeClass(), { immediate: true });
   watch(
-    [isDark, liquidGlassIntensity],
+    [isDark, liquidGlassPreset],
     () => {
-      applyLiquidGlassToDocument(liquidGlassIntensity.value, isDark.value);
+      const cleanPreset = sanitizeLiquidGlassPreset(liquidGlassPreset.value);
+      if (cleanPreset !== liquidGlassPreset.value) {
+        liquidGlassPreset.value = cleanPreset;
+      }
+      liquidGlassIntensity.value = presetToLegacyIntensity(cleanPreset);
+      applyLiquidGlassToDocument(cleanPreset, isDark.value);
     },
     { immediate: true },
   );
@@ -507,7 +523,10 @@ export const useSettingsStore = defineStore('settings', () => {
     const saved = await echoSystem.kvGetJson<Partial<PersistedSettings>>(STORAGE_KEY, {});
     appearance.value = saved.appearance ?? DEFAULTS.appearance;
     accentMode.value = saved.accentMode ?? DEFAULTS.accentMode;
-    liquidGlassIntensity.value = sanitizeLiquidGlassIntensity(saved.liquidGlassIntensity);
+    liquidGlassPreset.value = sanitizeLiquidGlassPreset(
+      saved.liquidGlassPreset !== undefined ? saved.liquidGlassPreset : saved.liquidGlassIntensity,
+    );
+    liquidGlassIntensity.value = presetToLegacyIntensity(liquidGlassPreset.value);
     locale.value = saved.locale ?? DEFAULTS.locale;
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
@@ -559,7 +578,7 @@ export const useSettingsStore = defineStore('settings', () => {
     customUpdateMirror.value = typeof saved.customUpdateMirror === 'string' ? saved.customUpdateMirror.trim() : '';
     hydrated = true;
     applyThemeClass();
-    applyLiquidGlassToDocument(liquidGlassIntensity.value, isDark.value);
+    applyLiquidGlassToDocument(liquidGlassPreset.value, isDark.value);
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     syncEqToNative();
@@ -595,6 +614,7 @@ export const useSettingsStore = defineStore('settings', () => {
     [
       appearance,
       accentMode,
+      liquidGlassPreset,
       liquidGlassIntensity,
       locale,
       lyricFontSize,
@@ -669,7 +689,8 @@ export const useSettingsStore = defineStore('settings', () => {
     return {
       appearance: appearance.value,
       accentMode: accentMode.value,
-      liquidGlassIntensity: sanitizeLiquidGlassIntensity(liquidGlassIntensity.value),
+      liquidGlassPreset: sanitizeLiquidGlassPreset(liquidGlassPreset.value),
+      liquidGlassIntensity: presetToLegacyIntensity(sanitizeLiquidGlassPreset(liquidGlassPreset.value)),
       locale: locale.value,
       lyricFontSize: lyricFontSize.value,
       lyricRenderMode: lyricRenderMode.value,
@@ -716,8 +737,11 @@ export const useSettingsStore = defineStore('settings', () => {
   async function importSnapshot(saved: Partial<PersistedSettings>) {
     if (saved.appearance) appearance.value = saved.appearance;
     if (saved.accentMode) accentMode.value = saved.accentMode;
-    if (saved.liquidGlassIntensity !== undefined) {
-      liquidGlassIntensity.value = sanitizeLiquidGlassIntensity(saved.liquidGlassIntensity);
+    if (saved.liquidGlassPreset !== undefined || saved.liquidGlassIntensity !== undefined) {
+      liquidGlassPreset.value = sanitizeLiquidGlassPreset(
+        saved.liquidGlassPreset !== undefined ? saved.liquidGlassPreset : saved.liquidGlassIntensity,
+      );
+      liquidGlassIntensity.value = presetToLegacyIntensity(liquidGlassPreset.value);
     }
     if (saved.locale) locale.value = saved.locale;
     if (saved.lyricFontSize) lyricFontSize.value = saved.lyricFontSize;
@@ -786,7 +810,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.updateChannel !== undefined) updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
     if (typeof saved.customUpdateMirror === 'string') customUpdateMirror.value = saved.customUpdateMirror.trim();
     applyThemeClass();
-    applyLiquidGlassToDocument(liquidGlassIntensity.value, isDark.value);
+    applyLiquidGlassToDocument(liquidGlassPreset.value, isDark.value);
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     syncEqToNative();
@@ -819,6 +843,7 @@ export const useSettingsStore = defineStore('settings', () => {
   return {
     appearance,
     accentMode,
+    liquidGlassPreset,
     liquidGlassIntensity,
     locale,
     lyricFontSize,

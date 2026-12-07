@@ -22,6 +22,15 @@ export function shouldCommitEdgeSwipeBack(
   return velocityPxPerSec >= EDGE_SWIPE_FLICK_VELOCITY_PX_S && dx >= EDGE_SWIPE_FLICK_MIN_DX_PX;
 }
 
+/**
+ * Velocity-adaptive commit settle duration (155ms–250ms) so fast flicks finish crisply
+ * while slower drags glide smoothly off-screen.
+ */
+export function computeEdgeSwipeSettleMs(velocityPxPerSec: number): number {
+  const safeVelocity = Math.max(0, Number(velocityPxPerSec) || 0);
+  return Math.round(Math.max(155, Math.min(250, 255 - safeVelocity * 0.08)));
+}
+
 export interface UseEdgeSwipeBackOptions {
   containerRef: Ref<HTMLElement | null>;
   canGoBack: () => boolean;
@@ -67,9 +76,15 @@ export function useEdgeSwipeBack(options: UseEdgeSwipeBackOptions) {
     const el = activeLayerEl;
     if (!el || !tracking || lockedAxis !== 'x') return;
     const clamped = Math.max(0, currentDx);
+    const viewportW = Math.max(
+      320,
+      options.containerRef.value?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 390),
+    );
+    const progress = Math.min(1, clamped / viewportW);
+    const shadowAlpha = Math.max(0.02, 0.16 * (1 - progress * 0.72));
     el.style.transition = 'none';
     el.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
-    el.style.boxShadow = '-12px 0 36px rgba(0, 0, 0, 0.14)';
+    el.style.boxShadow = `-12px 0 36px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
   }
 
   function onTouchStart(e: TouchEvent) {
@@ -149,22 +164,25 @@ export function useEdgeSwipeBack(options: UseEdgeSwipeBackOptions) {
 
     if (shouldCommit) {
       echoSystem.haptic('light');
-      el.style.transition = 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
+      const settleMs = computeEdgeSwipeSettleMs(velocity);
+      el.style.transition = `transform ${settleMs}ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow ${settleMs}ms ease`;
       el.style.transform = `translate3d(${viewportW}px, 0, 0)`;
+      el.style.boxShadow = '-12px 0 36px rgba(0, 0, 0, 0)';
       settleTimer = setTimeout(() => {
         settleTimer = null;
         clearLayerInlineStyles(el);
         activeLayerEl = null;
         options.onCommitBack();
-      }, 170);
+      }, Math.max(120, settleMs - 40));
     } else {
-      el.style.transition = 'transform 280ms cubic-bezier(0.32, 0.72, 0, 1)';
+      el.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 220ms ease';
       el.style.transform = 'translate3d(0, 0, 0)';
+      el.style.boxShadow = '-12px 0 36px rgba(0, 0, 0, 0)';
       settleTimer = setTimeout(() => {
         settleTimer = null;
         clearLayerInlineStyles(el);
         activeLayerEl = null;
-      }, 290);
+      }, 250);
     }
   }
 

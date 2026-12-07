@@ -1584,6 +1584,33 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   echoSystem.haptic('light');
   void plugins.triggerPlayerFooterAction(act);
 }
+
+const heartPopAnim = ref(false);
+let heartPopTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleFavoriteButtonClick() {
+  if (!player.currentSong) return;
+  void player.toggleFavorite(player.currentSong);
+  heartPopAnim.value = false;
+  if (heartPopTimer) {
+    clearTimeout(heartPopTimer);
+    heartPopTimer = null;
+  }
+  requestAnimationFrame(() => {
+    heartPopAnim.value = true;
+    heartPopTimer = setTimeout(() => {
+      heartPopAnim.value = false;
+      heartPopTimer = null;
+    }, 390);
+  });
+}
+
+onUnmounted(() => {
+  if (heartPopTimer) {
+    clearTimeout(heartPopTimer);
+    heartPopTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -1848,12 +1875,15 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
                   type="button"
                   class="np-circle-btn np-glass-chip am-tap"
                   aria-label="收藏到我喜欢"
-                  @click="player.toggleFavorite(player.currentSong)"
+                  @click="handleFavoriteButtonClick"
                 >
                   <Icon
                     :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
                     class="w-[21px] h-[21px] transition-transform duration-200"
-                    :class="player.isCurrentFavorite ? 'text-[#ff375f] scale-110' : 'text-white/95'"
+                    :class="[
+                      player.isCurrentFavorite ? 'text-[#ff375f] scale-108' : 'text-white/95',
+                      heartPopAnim ? 'is-heart-pop' : '',
+                    ]"
                   />
                 </button>
                 <button
@@ -2072,18 +2102,34 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
           </div>
 
           <div class="np-transport">
-            <button type="button" class="np-skip-btn am-tap" aria-label="上一首" @click="player.previous(); scheduleLyricsAutoHide()">
+            <button
+              type="button"
+              class="np-skip-btn np-transport-btn np-skip-prev"
+              aria-label="上一首"
+              @click="player.previous(); scheduleLyricsAutoHide()"
+            >
               <Icon :icon="iconPlayerTrackPrevFilled" class="w-9 h-9" />
             </button>
             <button
               type="button"
-              class="np-play-btn am-tap"
+              class="np-play-btn np-transport-btn"
               :aria-label="player.isPlaying ? '暂停' : '播放'"
               @click="player.togglePlay()"
             >
-              <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-12 h-12" />
+              <Transition name="np-play-swap" mode="out-in">
+                <Icon
+                  :key="player.isPlaying ? 'pause' : 'play'"
+                  :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                  class="w-12 h-12"
+                />
+              </Transition>
             </button>
-            <button type="button" class="np-skip-btn am-tap" aria-label="下一首" @click="player.next(); scheduleLyricsAutoHide()">
+            <button
+              type="button"
+              class="np-skip-btn np-transport-btn np-skip-next"
+              aria-label="下一首"
+              @click="player.next(); scheduleLyricsAutoHide()"
+            >
               <Icon :icon="iconPlayerTrackNextFilled" class="w-9 h-9" />
             </button>
           </div>
@@ -2252,12 +2298,15 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
                     type="button"
                     class="np-circle-btn np-glass-chip am-tap"
                     aria-label="收藏到我喜欢"
-                    @click="player.toggleFavorite(player.currentSong)"
+                    @click="handleFavoriteButtonClick"
                   >
                     <Icon
                       :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
                       class="w-[20px] h-[20px]"
-                      :class="player.isCurrentFavorite ? 'text-[#ff375f]' : 'text-white/95'"
+                      :class="[
+                        player.isCurrentFavorite ? 'text-[#ff375f]' : 'text-white/95',
+                        heartPopAnim ? 'is-heart-pop' : '',
+                      ]"
                     />
                   </button>
                   <button
@@ -2315,18 +2364,24 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
 
               <!-- Transport Controls -->
               <div class="np-transport !my-1">
-                <button type="button" class="np-skip-btn am-tap" aria-label="上一首" @click="player.previous()">
+                <button type="button" class="np-skip-btn np-transport-btn np-skip-prev" aria-label="上一首" @click="player.previous()">
                   <Icon :icon="iconPlayerTrackPrevFilled" class="w-8 h-8" />
                 </button>
                 <button
                   type="button"
-                  class="np-play-btn am-tap"
+                  class="np-play-btn np-transport-btn"
                   :aria-label="player.isPlaying ? '暂停' : '播放'"
                   @click="player.togglePlay()"
                 >
-                  <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-11 h-11" />
+                  <Transition name="np-play-swap" mode="out-in">
+                    <Icon
+                      :key="player.isPlaying ? 'pause' : 'play'"
+                      :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                      class="w-11 h-11"
+                    />
+                  </Transition>
                 </button>
-                <button type="button" class="np-skip-btn am-tap" aria-label="下一首" @click="player.next()">
+                <button type="button" class="np-skip-btn np-transport-btn np-skip-next" aria-label="下一首" @click="player.next()">
                   <Icon :icon="iconPlayerTrackNextFilled" class="w-8 h-8" />
                 </button>
               </div>
@@ -2744,8 +2799,8 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   backface-visibility: hidden;
   transition:
     opacity 220ms ease,
-    transform 320ms var(--spring-ease),
-    visibility 0s linear 320ms;
+    transform 360ms var(--spring-ease),
+    visibility 0s linear 360ms;
 }
 
 .np-pane-cover {
@@ -2758,19 +2813,19 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   transform: translate3d(0, 10px, 0);
   transition:
     opacity 220ms ease,
-    transform 320ms var(--spring-ease);
+    transform 360ms var(--spring-ease);
 }
 
 .np-pane-cover.is-active .np-cover-lyrics,
 .np-pane-cover.is-active .np-meta-row {
   opacity: 1;
   transform: translate3d(0, 0, 0);
-  transition-delay: 45ms;
+  transition-delay: 40ms;
 }
 
 .np-pane-detail {
   padding-top: 64px;
-  transform: translate3d(0, 16px, 0);
+  transform: translate3d(0, 14px, 0);
 }
 
 .np-pane-lyrics {
@@ -2788,8 +2843,8 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   pointer-events: auto;
   transform: translate3d(0, 0, 0);
   transition:
-    opacity 240ms ease 20ms,
-    transform 340ms var(--spring-ease),
+    opacity 220ms ease 20ms,
+    transform 360ms var(--spring-ease),
     visibility 0s linear 0s;
 }
 
@@ -2974,6 +3029,58 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.np-transport-btn {
+  transition:
+    transform 220ms var(--spring-pop),
+    opacity 160ms ease;
+}
+
+.np-play-btn:active {
+  transform: scale(0.86);
+  opacity: 0.88;
+}
+
+.np-skip-prev:active {
+  transform: translate3d(-3px, 0, 0) scale(0.88);
+  opacity: 0.85;
+}
+
+.np-skip-next:active {
+  transform: translate3d(3px, 0, 0) scale(0.88);
+  opacity: 0.85;
+}
+
+.np-play-swap-enter-active {
+  transition: opacity 110ms ease, transform 200ms var(--spring-pop);
+}
+.np-play-swap-leave-active {
+  transition: opacity 75ms ease, transform 75ms ease;
+}
+.np-play-swap-enter-from,
+.np-play-swap-leave-to {
+  opacity: 0;
+  transform: scale(0.72);
+}
+
+.is-heart-pop {
+  animation: np-heart-btn-pop 380ms var(--spring-pop);
+}
+
+@keyframes np-heart-btn-pop {
+  0% {
+    transform: scale(0.76);
+  }
+  48% {
+    transform: scale(1.28);
+  }
+  76% {
+    transform: scale(0.95);
+  }
+  100% {
+    transform: scale(1.08);
+  }
 }
 
 .np-footer-bar {

@@ -258,12 +258,13 @@ function openAccountSection(section: 'plugins' | 'settings') {
   bottom: 0;
   height: calc(var(--tabbar-height) + var(--safe-bottom) + 92px);
   z-index: 24;
+  opacity: var(--lg-veil-opacity, 0.12);
   background: linear-gradient(
     to top,
     var(--bg-canvas) 0%,
     transparent 100%
   );
-  transition: opacity 260ms ease;
+  transition: opacity 280ms ease;
 }
 
 .bottom-veil.is-dock-hidden {
@@ -337,7 +338,7 @@ function openAccountSection(section: 'plugins' | 'settings') {
   width: calc((100% - 8px) / 3);
   padding: 1px;
   pointer-events: none;
-  transition: transform 380ms var(--spring-ease);
+  transition: transform 360ms var(--spring-pop);
 }
 
 .lg-tab-indicator-inner {
@@ -359,14 +360,27 @@ function openAccountSection(section: 'plugins' | 'settings') {
   border: 0;
   border-radius: 999px;
   padding: 2px 0;
-  transition: color 220ms ease, transform 180ms var(--spring-ease);
+  transition: color 220ms ease, transform 200ms var(--spring-pop);
 }
 
 .tab-btn:active {
-  transform: scale(0.93);
+  transform: scale(0.91);
 }
 
 .tab-btn.is-active svg {
-  transform: scale(1.06);
+  transform: scale(1.04);
+  animation: am-tab-pop 340ms var(--spring-pop);
+}
+
+@keyframes am-tab-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1.04);
+  }
 }
 </style>

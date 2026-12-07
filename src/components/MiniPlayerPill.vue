@@ -66,11 +66,16 @@ let dragAxis: 'none' | 'x' | 'y' = 'none';
 let swipedRecently = false;
 let swipeResetTimer: ReturnType<typeof setTimeout> | null = null;
 
+const trackTransitionKey = computed(() => player.currentSong?.id || player.currentSong?.hash || '');
+const playIconKey = computed(() =>
+  player.playbackStalledReason ? 'retry' : player.isPlaying ? 'pause' : 'play',
+);
+
 const pillTransformStyle = computed(() => {
   const glowColor = player.palette.fluidColors?.[0] || '#3456be';
   return {
     transform: `translate3d(${dragX.value.toFixed(1)}px, 0, 0)`,
-    transition: isSwiping.value ? 'none' : 'transform 300ms var(--spring-ease)',
+    transition: isSwiping.value ? 'none' : 'transform 280ms var(--spring-pop)',
     '--mini-glow-color': glowColor,
   };
 });
@@ -145,40 +150,44 @@ function onTouchCancel() {
   >
     <div class="mini-ambient-glow" aria-hidden="true" />
 
-    <div class="mini-cover relative z-[1]">
-      <img
-        v-if="player.currentSong.coverUrl"
-        :src="player.currentSong.coverUrl"
-        :alt="player.currentSong.title"
-        class="w-full h-full object-cover"
-      />
-      <div v-else class="w-full h-full flex items-center justify-center bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-        <Icon :icon="iconMusic" class="w-5 h-5" />
-      </div>
-    </div>
+    <Transition name="mini-track" mode="out-in">
+      <div :key="trackTransitionKey" class="mini-track-body">
+        <div class="mini-cover">
+          <img
+            v-if="player.currentSong.coverUrl"
+            :src="player.currentSong.coverUrl"
+            :alt="player.currentSong.title"
+            class="w-full h-full object-cover"
+          />
+          <div v-else class="w-full h-full flex items-center justify-center bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+            <Icon :icon="iconMusic" class="w-5 h-5" />
+          </div>
+        </div>
 
-    <div class="flex-1 min-w-0 pr-1 relative z-[1]">
-      <div class="text-[15px] font-semibold truncate leading-tight text-[var(--text-primary)]">
-        {{ player.currentSong.title }}
+        <div class="flex-1 min-w-0 pr-1">
+          <div class="text-[15px] font-semibold truncate leading-tight text-[var(--text-primary)]">
+            {{ player.currentSong.title }}
+          </div>
+          <div
+            class="text-[12px] truncate leading-tight mt-0.5 flex items-center gap-1"
+            :class="
+              player.playbackStalledReason
+                ? 'text-[#ff9500] font-medium'
+                : isWeakLoading
+                  ? 'am-accent-text font-medium'
+                  : 'text-[var(--text-secondary)]'
+            "
+          >
+            <Icon
+              v-if="player.isResolving || player.isBuffering"
+              :icon="iconRefresh"
+              class="w-3 h-3 animate-spin shrink-0"
+            />
+            <span class="truncate">{{ subtitleText }}</span>
+          </div>
+        </div>
       </div>
-      <div
-        class="text-[12px] truncate leading-tight mt-0.5 flex items-center gap-1"
-        :class="
-          player.playbackStalledReason
-            ? 'text-[#ff9500] font-medium'
-            : isWeakLoading
-              ? 'am-accent-text font-medium'
-              : 'text-[var(--text-secondary)]'
-        "
-      >
-        <Icon
-          v-if="player.isResolving || player.isBuffering"
-          :icon="iconRefresh"
-          class="w-3 h-3 animate-spin shrink-0"
-        />
-        <span class="truncate">{{ subtitleText }}</span>
-      </div>
-    </div>
+    </Transition>
 
     <div class="flex items-center gap-0.5 shrink-0 relative z-[1]" @click.stop>
       <button
@@ -187,17 +196,20 @@ function onTouchCancel() {
         :aria-label="player.playbackStalledReason ? '重试加载' : player.isPlaying ? '暂停' : '播放'"
         @click="handlePrimaryPlayOrRetry"
       >
-        <Icon
-          :icon="
-            player.playbackStalledReason
-              ? iconRefresh
-              : player.isPlaying
-                ? iconPlayerPauseFilled
-                : iconPlayerPlayFilled
-          "
-          class="w-[22px] h-[22px]"
-          :class="{ 'am-accent-text': Boolean(player.playbackStalledReason) }"
-        />
+        <Transition name="mini-icon-pop" mode="out-in">
+          <Icon
+            :key="playIconKey"
+            :icon="
+              player.playbackStalledReason
+                ? iconRefresh
+                : player.isPlaying
+                  ? iconPlayerPauseFilled
+                  : iconPlayerPlayFilled
+            "
+            class="w-[22px] h-[22px]"
+            :class="{ 'am-accent-text': Boolean(player.playbackStalledReason) }"
+          />
+        </Transition>
       </button>
       <button
         type="button"
@@ -237,6 +249,43 @@ function onTouchCancel() {
   opacity: 0.14;
   background: radial-gradient(circle at 14% 50%, var(--mini-glow-color, #3456be) 0%, transparent 66%);
   transition: opacity 320ms ease;
+}
+
+.mini-track-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mini-track-enter-active {
+  transition: opacity 160ms ease, transform 220ms var(--spring-snappy);
+}
+.mini-track-leave-active {
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+.mini-track-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+.mini-track-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -5px, 0);
+}
+
+.mini-icon-pop-enter-active {
+  transition: opacity 120ms ease, transform 200ms var(--spring-pop);
+}
+.mini-icon-pop-leave-active {
+  transition: opacity 80ms ease, transform 80ms ease;
+}
+.mini-icon-pop-enter-from,
+.mini-icon-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.72);
 }
 
 .mini-cover {

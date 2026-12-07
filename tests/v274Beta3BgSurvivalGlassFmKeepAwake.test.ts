@@ -5,7 +5,9 @@ import { compileTemplate, parse as parseSfc } from 'vue/compiler-sfc';
 import {
   computeLiquidGlassVars,
   DEFAULT_LIQUID_GLASS_INTENSITY,
+  DEFAULT_LIQUID_GLASS_PRESET,
   sanitizeLiquidGlassIntensity,
+  sanitizeLiquidGlassPreset,
 } from '@/utils/liquidGlassTheme';
 import {
   sanitizeKeepScreenOnMode,
@@ -114,8 +116,9 @@ describe('MELUNE v2.7.4-beta.3 — Background Survival, Personal FM Fix, Liquid 
     expect(fmView).toContain('切换并播放');
   });
 
-  it('Pillar 3: Global Liquid Glass intensity slider (0%–100%) produces Chromium 80+ safe CSS tokens', () => {
+  it('Pillar 3: Global Liquid Glass 4-tier optical presets produce Chromium 80+ safe CSS tokens', () => {
     expect(DEFAULT_LIQUID_GLASS_INTENSITY).toBe(65);
+    expect(DEFAULT_LIQUID_GLASS_PRESET).toBe('liquid');
     expect(sanitizeLiquidGlassIntensity(undefined)).toBe(65);
     expect(sanitizeLiquidGlassIntensity(null)).toBe(65);
     expect(sanitizeLiquidGlassIntensity('')).toBe(65);
@@ -124,24 +127,33 @@ describe('MELUNE v2.7.4-beta.3 — Background Survival, Personal FM Fix, Liquid 
     expect(sanitizeLiquidGlassIntensity(150)).toBe(100);
     expect(sanitizeLiquidGlassIntensity('55')).toBe(55);
 
-    const light0 = computeLiquidGlassVars(0, false);
-    const light55 = computeLiquidGlassVars(55, false);
-    const light100 = computeLiquidGlassVars(100, false);
-    const dark0 = computeLiquidGlassVars(0, true);
-    const dark100 = computeLiquidGlassVars(100, true);
+    expect(sanitizeLiquidGlassPreset(0)).toBe('off');
+    expect(sanitizeLiquidGlassPreset(30)).toBe('frosted');
+    expect(sanitizeLiquidGlassPreset(65)).toBe('liquid');
+    expect(sanitizeLiquidGlassPreset(100)).toBe('crystal');
 
-    expect(light0['--lg-blur']).toBe('0px');
-    expect(light0['--lg-sat']).toBe('100%');
-    expect(light0['--lg-specular']).toBe('none');
-    expect(light55['--lg-blur']).toBe('24px');
-    expect(light100['--lg-blur']).toBe('44px');
-    expect(light100['--lg-sat']).toBe('250%');
-    expect(dark0['--lg-blur']).toBe('0px');
-    expect(dark100['--lg-blur']).toBe('44px');
-    expect(light100['--lg-capsule-bg']).not.toBe(dark100['--lg-capsule-bg']);
+    const lightOff = computeLiquidGlassVars('off', false);
+    const lightFrosted = computeLiquidGlassVars('frosted', false);
+    const lightLiquid = computeLiquidGlassVars('liquid', false);
+    const lightCrystal = computeLiquidGlassVars('crystal', false);
+    const darkOff = computeLiquidGlassVars('off', true);
+    const darkCrystal = computeLiquidGlassVars('crystal', true);
+
+    expect(lightOff['--lg-blur']).toBe('0px');
+    expect(lightOff['--lg-sat']).toBe('100%');
+    expect(lightOff['--lg-specular']).toBe('none');
+    expect(lightOff['--lg-veil-opacity']).toBe('1');
+    expect(lightFrosted['--lg-blur']).toBe('24px');
+    expect(lightLiquid['--lg-blur']).toBe('15px');
+    expect(lightCrystal['--lg-blur']).toBe('9px');
+    expect(lightCrystal['--lg-sat']).toBe('290%');
+    expect(lightCrystal['--lg-veil-opacity']).toBe('0');
+    expect(darkOff['--lg-blur']).toBe('0px');
+    expect(darkCrystal['--lg-blur']).toBe('9px');
+    expect(lightCrystal['--lg-capsule-bg']).not.toBe(darkCrystal['--lg-capsule-bg']);
 
     // Zero forbidden Chromium <111 CSS functions across all generated values
-    for (const map of [light0, light55, light100, dark0, dark100]) {
+    for (const map of [lightOff, lightFrosted, lightLiquid, lightCrystal, darkOff, darkCrystal]) {
       for (const [k, v] of Object.entries(map)) {
         expect(v, `${k} must avoid color-mix`).not.toContain('color-mix(');
         expect(v, `${k} must avoid oklch`).not.toContain('oklch(');
@@ -158,8 +170,8 @@ describe('MELUNE v2.7.4-beta.3 — Background Survival, Personal FM Fix, Liquid 
 
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
     expect(settingsPanel).toContain('data-liquid-glass-card');
-    expect(settingsPanel).toContain('data-liquid-glass-slider');
-    expect(settingsPanel).toContain('data-liquid-glass-preset');
+    expect(settingsPanel).toContain('data-liquid-glass-control');
+    expect(settingsPanel).not.toContain('data-liquid-glass-slider');
 
     const np = read('src/components/NowPlayingSheet.vue');
     expect(np).toContain('background: var(--lg-fluid-btn-bg)');

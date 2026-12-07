@@ -610,22 +610,6 @@ onUnmounted(() => {
           <button
             type="button"
             class="w-9 h-9 rounded-full bg-transparent border-0 flex items-center justify-center am-accent-text am-tap"
-            :aria-label="sortLabelMap[sortMode]"
-            @click="cycleSortMode"
-          >
-            <Icon :icon="iconArrowsSort" class="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-full bg-transparent border-0 flex items-center justify-center am-accent-text am-tap"
-            :aria-label="t('search.title')"
-            @click="toggleSearch"
-          >
-            <Icon :icon="searchOpen ? iconX : iconSearch" class="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-full bg-transparent border-0 flex items-center justify-center am-accent-text am-tap"
             :aria-label="t('playlist.batchManage')"
             @click="echoSystem.haptic('light'); confirmingDelete = false; manageSheetOpen = true"
           >
@@ -636,15 +620,15 @@ onUnmounted(() => {
 
       <!-- Expandable In-Playlist Instant Search Bar -->
       <Transition name="am-expand">
-        <div v-if="searchOpen && !batchMode" class="px-4 pb-2.5">
-          <div class="h-9 rounded-xl bg-[var(--bg-subtle)] px-3 flex items-center gap-2">
+        <div v-if="searchOpen && !batchMode" class="px-4 pb-2.5 flex items-center gap-2">
+          <div class="h-9 flex-1 rounded-xl bg-[var(--bg-subtle)] px-3 flex items-center gap-2 min-w-0">
             <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
             <input
               ref="searchInputRef"
               v-model="searchQuery"
               type="search"
               :placeholder="t('playlist.searchPlaceholder')"
-              class="flex-1 bg-transparent border-0 outline-none text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+              class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
             />
             <button
               v-if="searchQuery"
@@ -655,6 +639,13 @@ onUnmounted(() => {
               <Icon :icon="iconX" class="w-3 h-3" />
             </button>
           </div>
+          <button
+            type="button"
+            class="px-2 h-8 rounded-full bg-transparent border-0 text-[13.5px] font-semibold am-accent-text am-tap shrink-0"
+            @click="toggleSearch"
+          >
+            {{ t('common.cancel') }}
+          </button>
         </div>
       </Transition>
     </header>
@@ -671,12 +662,24 @@ onUnmounted(() => {
           />
         </div>
 
-        <h1
-          class="text-[22px] font-bold tracking-tight mt-4 text-[var(--text-primary)] leading-snug"
+        <div
+          class="mt-4 flex items-center justify-center gap-1.5 px-2"
           :style="{ opacity: heroTitleOpacity }"
         >
-          {{ name }}
-        </h1>
+          <h1 class="text-[22px] font-bold tracking-tight text-[var(--text-primary)] leading-snug m-0 min-w-0">
+            {{ name }}
+          </h1>
+          <button
+            v-if="isOwner && !isFavorite && listId"
+            type="button"
+            class="pl-inline-edit-btn am-tap shrink-0"
+            data-playlist-edit-btn
+            :aria-label="t('playlist.editTitle')"
+            @click="openEditModal"
+          >
+            <Icon :icon="iconEdit" class="w-3.5 h-3.5" />
+          </button>
+        </div>
 
         <p
           v-if="intro"
@@ -685,8 +688,11 @@ onUnmounted(() => {
           {{ intro }}
         </p>
 
-        <div class="flex items-center justify-center flex-wrap gap-2 mt-1.5 text-[13px] text-[var(--text-secondary)]">
-          <span class="tabular-nums">{{ t('common.totalSongs', { count: displayTotal }) }}</span>
+        <div
+          v-if="!songs.length || isPrivate || syncing"
+          class="flex items-center justify-center flex-wrap gap-2 mt-1.5 text-[13px] text-[var(--text-secondary)]"
+        >
+          <span v-if="!songs.length" class="tabular-nums">{{ t('common.totalSongs', { count: displayTotal }) }}</span>
           <span
             v-if="isPrivate"
             class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)] inline-flex items-center gap-0.5"
@@ -694,14 +700,6 @@ onUnmounted(() => {
             <Icon :icon="iconLock" class="w-3 h-3" />
             <span>{{ t('playlist.privateBadge') }}</span>
           </span>
-          <button
-            type="button"
-            class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)] border-0 inline-flex items-center gap-1 am-tap"
-            @click="cycleSortMode"
-          >
-            <Icon :icon="iconArrowsSort" class="w-3 h-3 am-accent-text" />
-            <span>{{ sortLabelMap[sortMode] }}</span>
-          </button>
           <span
             v-if="syncing"
             class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium am-accent-text tabular-nums"
@@ -710,7 +708,7 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 mt-5 max-w-sm mx-auto">
+        <div class="grid grid-cols-2 gap-3 mt-4.5 max-w-sm mx-auto">
           <button
             type="button"
             class="h-11 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
@@ -731,12 +729,11 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <!-- Secondary Playlist Management Pill Bar -->
-        <div class="flex items-center justify-center flex-wrap gap-2 mt-3">
+        <!-- Collect Action (Only for non-owner playlists; owner playlists stay razor-clean!) -->
+        <div v-if="canCollect" class="flex items-center justify-center mt-3">
           <button
-            v-if="canCollect"
             type="button"
-            class="h-8.5 px-3.5 rounded-full text-[12.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap transition-colors"
+            class="h-8.5 px-4 rounded-full text-[12.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap transition-colors"
             :class="
               collectedEntry
                 ? 'am-accent-bg/14 am-accent-text'
@@ -748,30 +745,50 @@ onUnmounted(() => {
             <Icon :icon="collectedEntry ? iconBookmarkFilled : iconBookmark" class="w-4 h-4" />
             <span>{{ collectedEntry ? t('playlist.collectedBtn') : t('playlist.collectBtn') }}</span>
           </button>
+        </div>
+      </div>
 
+      <!-- Compact Song-List Action Toolbar (directly above Track #1) -->
+      <div
+        v-if="songs.length > 0"
+        class="pl-list-toolbar am-hairline-t"
+        data-playlist-list-toolbar
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-[12.5px] font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
+            {{ t('common.totalSongs', { count: displayTotal }) }}
+          </span>
           <button
-            v-if="filteredSongs.length"
             type="button"
-            class="h-8.5 px-3.5 rounded-full text-[12.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap transition-colors"
-            :class="
-              batchMode
-                ? 'am-accent-bg text-white'
-                : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-            "
+            class="pl-toolbar-chip am-tap"
+            :aria-label="sortLabelMap[sortMode]"
+            @click="cycleSortMode"
+          >
+            <Icon :icon="iconArrowsSort" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+            <span class="truncate">{{ sortLabelMap[sortMode] }}</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            class="pl-toolbar-icon-btn am-tap"
+            :class="{ 'is-active': searchOpen }"
+            data-playlist-search-btn
+            :aria-label="t('search.title')"
+            @click="toggleSearch"
+          >
+            <Icon :icon="searchOpen ? iconX : iconSearch" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            class="pl-toolbar-batch-btn am-tap"
+            :class="{ 'is-active': batchMode }"
+            data-playlist-batch-btn
             @click="batchMode ? exitBatchMode() : enterBatchMode()"
           >
-            <Icon :icon="iconChecklist" class="w-4 h-4" />
+            <Icon :icon="iconChecklist" class="w-3.5 h-3.5 shrink-0" />
             <span>{{ batchMode ? t('playlist.batchDone') : t('playlist.batchManage') }}</span>
-          </button>
-
-          <button
-            v-if="isOwner && !isFavorite && listId"
-            type="button"
-            class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[12.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center gap-1.5 am-tap"
-            @click="openEditModal"
-          >
-            <Icon :icon="iconEdit" class="w-3.5 h-3.5 am-accent-text" />
-            <span>{{ t('playlist.editTitle') }}</span>
           </button>
         </div>
       </div>
@@ -937,6 +954,16 @@ onUnmounted(() => {
             </div>
 
             <div v-if="!confirmingDelete" class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+              <button
+                v-if="songs.length"
+                type="button"
+                class="manage-item am-tap"
+                data-playlist-sheet-search-btn
+                @click="manageSheetOpen = false; !searchOpen && toggleSearch()"
+              >
+                <span>{{ t('playlist.searchInPlaylist') }}</span>
+                <Icon :icon="iconSearch" class="w-5 h-5 text-[var(--text-secondary)]" />
+              </button>
               <button
                 v-if="filteredSongs.length"
                 type="button"
@@ -1139,13 +1166,91 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
+.pl-inline-edit-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 200ms var(--spring-pop), color 160ms ease, background-color 160ms ease;
+}
+
+.pl-inline-edit-btn:active {
+  color: var(--accent);
+}
+
+.pl-list-toolbar {
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pl-toolbar-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 132px;
+}
+
+.pl-toolbar-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 200ms var(--spring-pop), color 160ms ease, background-color 160ms ease;
+}
+
+.pl-toolbar-icon-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pl-toolbar-batch-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 200ms var(--spring-pop), color 160ms ease, background-color 160ms ease;
+}
+
+.pl-toolbar-batch-btn.is-active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
 .fade-pop-enter-active,
 .fade-pop-leave-active {
-  transition: opacity 220ms ease, transform 240ms var(--spring-ease);
+  transition: opacity 220ms ease, transform 260ms var(--spring-pop);
 }
 .fade-pop-enter-from,
 .fade-pop-leave-to {
   opacity: 0;
-  transform: scale(0.92) translateY(10px);
+  transform: scale(0.9) translateY(10px);
 }
 </style>
