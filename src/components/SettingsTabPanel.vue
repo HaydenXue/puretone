@@ -746,20 +746,21 @@ async function handleCopyDiagnostics() {
           </span>
         </div>
 
-        <!-- Vivid High-Contrast Optical Refraction Preview Strip -->
+        <!-- Theme-Adaptive Realistic Optical Refraction Preview Stage -->
         <div class="st-glass-preview-stage" aria-hidden="true">
-          <span class="st-glass-stripe st-glass-stripe-a" />
-          <span class="st-glass-stripe st-glass-stripe-b" />
-          <span class="st-glass-orb st-glass-orb-a" />
-          <span class="st-glass-orb st-glass-orb-b" />
+          <span class="st-glass-bloom st-glass-bloom-a" />
+          <span class="st-glass-bloom st-glass-bloom-b" />
+          <span class="st-glass-bloom st-glass-bloom-c" />
           <div class="relative z-10 flex items-center justify-between gap-2 w-full">
             <div class="lg-capsule h-8.5 px-3.5 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold text-[var(--text-primary)]">
               <span class="w-2 h-2 rounded-full am-accent-bg shrink-0" />
               <span class="truncate">{{ t('settings.glassPreviewLabel') }}</span>
             </div>
-            <span class="lg-fluid-btn h-8 px-3 rounded-full inline-flex items-center text-[11px] font-semibold text-white shrink-0">
-              {{ activeGlassPresetLabel }}
-            </span>
+            <div class="st-glass-fluid-dock">
+              <span class="lg-fluid-btn h-7.5 px-2.5 rounded-full inline-flex items-center text-[11px] font-semibold text-white shrink-0">
+                {{ activeGlassPresetLabel }}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -1879,55 +1880,67 @@ async function handleCopyDiagnostics() {
 
 .st-glass-preview-stage {
   position: relative;
-  height: 60px;
+  height: 62px;
   border-radius: 16px;
-  padding: 0 12px;
+  padding: 0 10px 0 12px;
   display: flex;
   align-items: center;
   overflow: hidden;
-  background: linear-gradient(125deg, #1d4ed8 0%, #7c3aed 44%, #f43f5e 78%, #f59e0b 100%);
+  background: linear-gradient(135deg, #edf2fb 0%, #f5f7fc 100%);
   border: 0.5px solid var(--hairline);
 }
 
-.st-glass-stripe {
-  position: absolute;
-  top: -12px;
-  bottom: -12px;
-  width: 24px;
-  transform: rotate(22deg);
-  pointer-events: none;
+.dark .st-glass-preview-stage {
+  background: linear-gradient(135deg, #0b0e18 0%, #121728 100%);
 }
 
-.st-glass-stripe-a {
-  left: 26%;
-  background: rgba(255, 255, 255, 0.55);
-}
-
-.st-glass-stripe-b {
-  right: 28%;
-  background: rgba(16, 185, 129, 0.65);
-}
-
-.st-glass-orb {
+.st-glass-bloom {
   position: absolute;
   border-radius: 999px;
   pointer-events: none;
 }
 
-.st-glass-orb-a {
-  width: 64px;
-  height: 64px;
-  left: 8%;
-  top: -16px;
-  background: rgba(253, 224, 71, 0.85);
+.st-glass-bloom-a {
+  width: 112px;
+  height: 112px;
+  left: -12px;
+  top: -34px;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.52) 0%, rgba(59, 130, 246, 0) 70%);
 }
 
-.st-glass-orb-b {
-  width: 62px;
-  height: 62px;
-  right: 8%;
-  bottom: -18px;
-  background: rgba(56, 189, 248, 0.85);
+.st-glass-bloom-b {
+  width: 120px;
+  height: 120px;
+  left: 34%;
+  bottom: -44px;
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.44) 0%, rgba(244, 63, 94, 0) 70%);
+}
+
+.st-glass-bloom-c {
+  width: 104px;
+  height: 104px;
+  right: 18%;
+  top: -28px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.42) 0%, rgba(16, 185, 129, 0) 70%);
+}
+
+.dark .st-glass-bloom-a {
+  background: radial-gradient(circle, rgba(96, 165, 250, 0.58) 0%, rgba(96, 165, 250, 0) 70%);
+}
+
+.dark .st-glass-bloom-b {
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.50) 0%, rgba(244, 63, 94, 0) 70%);
+}
+
+.dark .st-glass-bloom-c {
+  background: radial-gradient(circle, rgba(45, 212, 191, 0.48) 0%, rgba(45, 212, 191, 0) 70%);
+}
+
+.st-glass-fluid-dock {
+  padding: 4px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(28, 39, 86, 0.88) 0%, rgba(88, 36, 108, 0.86) 100%);
+  flex-shrink: 0;
 }
 
 .ml-about-hero {

@@ -258,7 +258,7 @@ function openAccountSection(section: 'plugins' | 'settings') {
   bottom: 0;
   height: calc(var(--tabbar-height) + var(--safe-bottom) + 92px);
   z-index: 24;
-  opacity: var(--lg-veil-opacity, 0.12);
+  opacity: var(--lg-veil-opacity, 0.18);
   background: linear-gradient(
     to top,
     var(--bg-canvas) 0%,

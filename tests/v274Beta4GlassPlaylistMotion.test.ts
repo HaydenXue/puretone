@@ -48,27 +48,34 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
       const liquid = computeLiquidGlassVars('liquid', isDark);
       const crystal = computeLiquidGlassVars('crystal', isDark);
 
-      // Distinct blur, saturation, veil-opacity & specular refraction progression
+      // Distinct clean soft-focus blur, saturation, veil-opacity & ultra-fine 0.5px hairline progression
       expect(off['--lg-blur']).toBe('0px');
-      expect(frosted['--lg-blur']).toBe('24px');
-      expect(liquid['--lg-blur']).toBe('15px');
-      expect(crystal['--lg-blur']).toBe('9px');
+      expect(frosted['--lg-blur']).toBe('28px');
+      expect(liquid['--lg-blur']).toBe('22px');
+      expect(crystal['--lg-blur']).toBe('18px');
 
       expect(off['--lg-sat']).toBe('100%');
-      expect(frosted['--lg-sat']).toBe('165%');
-      expect(liquid['--lg-sat']).toBe('240%');
-      expect(crystal['--lg-sat']).toBe('290%');
+      expect(frosted['--lg-sat']).toBe('155%');
+      expect(liquid['--lg-sat']).toBe('205%');
+      expect(crystal['--lg-sat']).toBe('230%');
 
       expect(off['--lg-veil-opacity']).toBe('1');
-      expect(frosted['--lg-veil-opacity']).toBe('0.52');
-      expect(liquid['--lg-veil-opacity']).toBe('0.12');
+      expect(frosted['--lg-veil-opacity']).toBe('0.58');
+      expect(liquid['--lg-veil-opacity']).toBe('0.18');
       expect(crystal['--lg-veil-opacity']).toBe('0');
 
       expect(off['--lg-specular']).toBe('none');
-      expect(crystal['--lg-border-width']).toBe('1.25px');
 
-      // Ensure zero Chromium <111 CSS functions
+      // Permanent anti-white-border guardrails across all 4 tiers
       for (const vars of [off, frosted, liquid, crystal]) {
+        expect(vars['--lg-border-width']).toBe('0.5px');
+        expect(vars['--lg-specular']).not.toMatch(/inset\s+-?(1|1\.25|1\.5)px\s+0\s+0/);
+        expect(vars['--lg-specular']).not.toContain('0 2px 0 rgba(255, 255, 255, 0.9');
+        if (!isDark) {
+          expect(vars['--glass-border']).not.toContain('rgba(255, 255, 255, 0.8');
+          expect(vars['--glass-border']).not.toContain('rgba(255, 255, 255, 0.9');
+        }
+        // Ensure zero Chromium <111 CSS functions
         for (const [k, v] of Object.entries(vars)) {
           expect(v, `${k} (${isDark ? 'dark' : 'light'})`).not.toContain('color-mix(');
           expect(v, `${k} (${isDark ? 'dark' : 'light'})`).not.toContain('oklch(');
@@ -76,6 +83,13 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
         }
       }
     }
+
+    // Bottom sheets must stay cleanly decoupled from capsule specular highlights
+    const css = read('src/styles/apple-music.css');
+    const sheetBlock = css.match(/\.lg-sheet-panel\s*\{[\s\S]*?\}/);
+    expect(sheetBlock).toBeTruthy();
+    expect(sheetBlock![0]).not.toContain('var(--lg-specular)');
+    expect(sheetBlock![0]).toContain('border-top: 0.5px solid var(--hairline)');
 
     // Settings replaces range slider with 4-option SegmentedControl
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
@@ -156,20 +170,22 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
     expect(computeEdgeSwipeSettleMs(1600)).toBe(155);
   });
 
-  it('aligns v2.7.4-beta.4 metadata & App Store structured CHANGELOG cleanly', () => {
+  it('aligns v2.7.4-beta.5 metadata & App Store structured CHANGELOG cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.7.4-beta.4');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.4');
-    expect(gradle).toContain('versionCode 59');
-    expect(gradle).toContain('versionName "2.7.4-beta.4"');
+    expect(pkg.version).toBe('2.7.4-beta.5');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.5');
+    expect(gradle).toContain('versionCode 60');
+    expect(gradle).toContain('versionName "2.7.4-beta.5"');
 
     const changelog = read('CHANGELOG.md');
-    const body = extractVersionChangelog(changelog, '2.7.4-beta.4');
-    expect(body).not.toMatch(/\.kt\)|\.ts\)|\.vue\)/);
-    const parsed = parseStructuredChangelog(body);
-    expect(parsed.headline.length).toBeGreaterThan(6);
-    expect(parsed.highlights.length).toBe(3);
+    for (const ver of ['2.7.4-beta.4', '2.7.4-beta.5']) {
+      const body = extractVersionChangelog(changelog, ver);
+      expect(body).not.toMatch(/\.kt\)|\.ts\)|\.vue\)/);
+      const parsed = parseStructuredChangelog(body);
+      expect(parsed.headline.length).toBeGreaterThan(6);
+      expect(parsed.highlights.length).toBe(3);
+    }
   });
 
   it('compiles all modified Vue SFCs cleanly with zero Chromium 80+ CSS or v-html regressions', () => {
