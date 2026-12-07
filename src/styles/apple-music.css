@@ -9,7 +9,10 @@
 
   --accent-light: #3456be;
   --accent-dark: #6b96ff;
+  --accent-fg-light: #ffffff;
+  --accent-fg-dark: #ffffff;
   --accent: var(--accent-light);
+  --accent-fg: var(--accent-fg-light);
 
   --fluid-1: #233b86;
   --fluid-2: #192458;
@@ -31,6 +34,8 @@
   --pill-shadow: 0 14px 36px rgba(15, 23, 42, 0.11), 0 3px 10px rgba(15, 23, 42, 0.06), 0 0 0 0.5px rgba(15, 23, 42, 0.07);
 
   /* Liquid Glass Materials */
+  --lg-blur: 29px;
+  --lg-sat: 198%;
   --lg-capsule-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.90) 0%, rgba(246, 248, 254, 0.78) 100%);
   --lg-surface-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 246, 252, 0.74) 100%);
   --lg-sheet-bg: #f6f7fb;
@@ -38,6 +43,9 @@
   --lg-specular: inset 0 1.25px 0 rgba(255, 255, 255, 0.96), inset 0 -0.75px 0 rgba(15, 23, 42, 0.06), inset 0.75px 0 0 rgba(255, 255, 255, 0.55);
   --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 242, 249, 0.82) 100%);
   --lg-active-pill-shadow: 0 4px 14px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 1);
+  --lg-fluid-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
+  --lg-fluid-btn-border: rgba(255, 255, 255, 0.26);
+  --lg-fluid-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 6px 18px rgba(0, 0, 0, 0.18);
   --lg-scrim: rgba(12, 16, 28, 0.36);
 
   /* Unified About Brand Flagship Card (Light) */
@@ -106,6 +114,7 @@
 
 .dark {
   --accent: var(--accent-dark);
+  --accent-fg: var(--accent-fg-dark);
 
   /* iOS 26 Liquid Glass OLED Pure Black Palette */
   --bg-canvas: #000000;
@@ -294,8 +303,8 @@ html.np-dark-backdrop body {
 /* Frosted Header / Generic Glass */
 .am-glass {
   background-color: var(--glass-bg);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 190%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 190%));
   border: 0.5px solid var(--glass-border);
   transform: translateZ(0);
 }
@@ -303,8 +312,8 @@ html.np-dark-backdrop body {
 /* Crisp Scrolled Navigation Header (zero text bleed-through!) */
 .sticky-glass {
   background-color: var(--sticky-glass-bg);
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 185%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 185%));
   border-bottom: 0.5px solid var(--hairline);
   transform: translateZ(0);
 }
@@ -313,8 +322,8 @@ html.np-dark-backdrop body {
 .lg-capsule,
 .lg-surface {
   background: var(--lg-capsule-bg);
-  backdrop-filter: blur(34px) saturate(220%);
-  -webkit-backdrop-filter: blur(34px) saturate(220%);
+  backdrop-filter: blur(var(--lg-blur, 29px)) saturate(var(--lg-sat, 198%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 29px)) saturate(var(--lg-sat, 198%));
   box-shadow: var(--lg-specular), var(--pill-shadow);
   border: 0.5px solid var(--glass-border);
 }
@@ -362,11 +371,11 @@ html.np-dark-backdrop body {
 
 /* Liquid Glass Pill Button on Dark/Fluid Backgrounds */
 .lg-fluid-btn {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 6px 18px rgba(0, 0, 0, 0.18);
-  border: 0.5px solid rgba(255, 255, 255, 0.20);
+  background: var(--lg-fluid-btn-bg);
+  backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 180%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 180%));
+  box-shadow: var(--lg-fluid-btn-shadow);
+  border: 0.5px solid var(--lg-fluid-btn-border);
 }
 
 .am-hairline-b {

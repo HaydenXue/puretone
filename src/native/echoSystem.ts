@@ -213,6 +213,7 @@ export interface EchoSystemPluginInterface {
     useCurtain?: boolean;
     autoDismissMs?: number;
   }): Promise<{ rotated?: boolean; transitionId?: number }>;
+  setKeepScreenOn(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   completeOrientationTransition(options?: { transitionId?: number }): Promise<{ dismissed?: boolean }>;
   checkLockScreenOverlayPermission(): Promise<{ granted: boolean }>;
   openLockScreenPermissionSettings(): Promise<{ opened: boolean }>;
@@ -438,6 +439,15 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       await EchoSystemNative.completeOrientationTransition({ transitionId }).catch(() => {});
     }
+  },
+
+  async setKeepScreenOn(enabled: boolean): Promise<{ enabled: boolean }> {
+    const flag = Boolean(enabled);
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.setKeepScreenOn({ enabled: flag }).catch(() => ({ enabled: false }));
+      return { enabled: Boolean(res?.enabled) };
+    }
+    return { enabled: flag };
   },
 
   async checkLockScreenOverlayPermission(): Promise<boolean> {

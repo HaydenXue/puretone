@@ -94,6 +94,28 @@ export function reorderQueueWithCurrentIndex<T>(
   return { queue: nextQueue, currentIndex: nextCurrent };
 }
 
+export function buildCenteredNativeCatalogWindow<T>(
+  items: readonly T[],
+  currentIdx: number,
+  maxSize = 1200,
+): { tracks: T[]; mappedIndex: number; startOffset: number } {
+  const cap = Math.max(1, Math.floor(maxSize));
+  if (items.length <= cap) {
+    const safeIdx = currentIdx >= 0 && currentIdx < items.length ? currentIdx : items.length > 0 ? 0 : -1;
+    return { tracks: [...items], mappedIndex: safeIdx, startOffset: 0 };
+  }
+  const clampedCur = currentIdx >= 0 && currentIdx < items.length ? currentIdx : 0;
+  const backSpan = Math.floor(cap * 0.25);
+  const maxStart = Math.max(0, items.length - cap);
+  const startOffset = Math.max(0, Math.min(maxStart, clampedCur - backSpan));
+  const tracks = items.slice(startOffset, startOffset + cap);
+  return {
+    tracks,
+    mappedIndex: clampedCur - startOffset,
+    startOffset,
+  };
+}
+
 export const usePlayerStore = defineStore('player', () => {
   const queue = ref<Song[]>([]);
   const currentIndex = ref<number>(-1);
@@ -101,6 +123,9 @@ export const usePlayerStore = defineStore('player', () => {
   const fmMode = ref<PersonalFmMode>('normal');
   const fmPoolId = ref<PersonalFmPoolId>(0);
   const fmStation = ref<FmStationSelection | null>(null);
+  const activeFmMode = ref<PersonalFmMode | ''>('');
+  const activeFmPoolId = ref<PersonalFmPoolId | -1>(-1);
+  const activeFmStationId = ref<string>('');
   const isPlaying = ref(false);
   const isBuffering = ref(false);
   const isResolving = ref(false);
@@ -235,6 +260,19 @@ export const usePlayerStore = defineStore('player', () => {
   const MAX_AUTO_SKIP_STREAK = 5;
   let reconcileInFlight = false;
   let nativeCatalogSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  let nativeCatalogOffset = 0;
+
+  function toNativeCatalogIndex(fullIdx: number): number {
+    if (fullIdx < 0) return -1;
+    const rel = fullIdx - nativeCatalogOffset;
+    return rel >= 0 ? rel : fullIdx;
+  }
+
+  function fromNativeCatalogIndex(nativeIdx: number): number {
+    if (nativeIdx < 0) return -1;
+    const full = nativeIdx + nativeCatalogOffset;
+    return full >= 0 && full < queue.value.length ? full : -1;
+  }
 
   const settingsStore = useSettingsStore();
   const statsStore = useStatsStore();
@@ -346,6 +384,10 @@ export const usePlayerStore = defineStore('player', () => {
       nativeCatalogSyncTimer = null;
       const sess = getActiveKugouSessionSnapshot();
       const activeAcc = accountsStore.activeAccount;
+      const effectiveFmMode = activeFmMode.value || fmMode.value;
+      const effectiveFmPoolId = activeFmPoolId.value >= 0 ? activeFmPoolId.value : fmPoolId.value;
+      const effectiveFmStationId =
+        effectiveFmMode === 'radio' ? activeFmStationId.value || fmStation.value?.fmid || '' : fmStation.value?.fmid || '';
       void echoPlayer.syncNativePlaybackContext({
         dfid: sess.dfid,
         mid: sess.mid,
@@ -353,13 +395,15 @@ export const usePlayerStore = defineStore('player', () => {
         token: sess.token || activeAcc?.token || '',
         vipType: activeAcc?.vipType || 0,
         quality: settingsStore.quality,
-        fmMode: fmMode.value,
-        fmPoolId: fmPoolId.value,
-        fmStationId: fmStation.value?.fmid || '',
+        fmMode: effectiveFmMode,
+        fmPoolId: effectiveFmPoolId,
+        fmStationId: effectiveFmStationId,
         fmStationType: fmStation.value?.fmtype || 2,
       });
-      const catalog = queue.value.slice(0, 500).map(songToNativeCatalogTrack);
-      void echoPlayer.syncFullQueueCatalog(catalog, currentIndex.value);
+      const win = buildCenteredNativeCatalogWindow(queue.value, currentIndex.value, 1200);
+      nativeCatalogOffset = win.startOffset;
+      const catalog = win.tracks.map(songToNativeCatalogTrack);
+      void echoPlayer.syncFullQueueCatalog(catalog, win.mappedIndex);
     };
     if (nativeCatalogSyncTimer !== null) {
       clearTimeout(nativeCatalogSyncTimer);
@@ -402,10 +446,9 @@ export const usePlayerStore = defineStore('player', () => {
         if (
           matchedIdx < 0 &&
           typeof snap.currentQueueIndex === 'number' &&
-          snap.currentQueueIndex >= 0 &&
-          snap.currentQueueIndex < queue.value.length
+          snap.currentQueueIndex >= 0
         ) {
-          matchedIdx = snap.currentQueueIndex;
+          matchedIdx = fromNativeCatalogIndex(snap.currentQueueIndex);
         }
         if (matchedIdx >= 0 && matchedIdx !== currentIndex.value) {
           currentIndex.value = matchedIdx;
@@ -855,7 +898,7 @@ export const usePlayerStore = defineStore('player', () => {
 
         resolvedTracks.push({
           mediaId: `pt_${expectedSeq}_${qIdx}_${nextSong.id}`,
-          queueIndex: qIdx,
+          queueIndex: toNativeCatalogIndex(qIdx),
           url: upUrl,
           headers: upHeaders,
           metadata: {
@@ -1094,8 +1137,9 @@ export const usePlayerStore = defineStore('player', () => {
       else if (ev.command === 'toggleFavorite' && currentSong.value) void toggleFavorite(currentSong.value);
       else if (ev.command === 'cyclePlayMode') cyclePlayMode();
       else if (typeof ev.command === 'string' && ev.command.startsWith('playIndex:')) {
-        const idx = Number(ev.command.slice('playIndex:'.length));
-        if (Number.isInteger(idx) && idx >= 0 && idx < queue.value.length) {
+        const rawIdx = Number(ev.command.slice('playIndex:'.length));
+        const idx = Number.isInteger(rawIdx) ? fromNativeCatalogIndex(rawIdx) : -1;
+        if (idx >= 0 && idx < queue.value.length) {
           currentIndex.value = idx;
           void loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
         }
@@ -1111,8 +1155,9 @@ export const usePlayerStore = defineStore('player', () => {
     await echoPlayer.onTrackAutoAdvanced((ev) => {
       // ExoPlayer seamlessly advanced natively (screen-off or Bluetooth headset skip)
       trackSeq = Math.max(trackSeq, ev.trackSeq);
-      if (ev.queueIndex >= 0 && ev.queueIndex < queue.value.length) {
-        currentIndex.value = ev.queueIndex;
+      const realIdx = fromNativeCatalogIndex(ev.queueIndex);
+      if (realIdx >= 0 && realIdx < queue.value.length) {
+        currentIndex.value = realIdx;
       }
       shuffleNextIndexCache = -1;
       lastLiveLyricSent = '';
@@ -1136,7 +1181,7 @@ export const usePlayerStore = defineStore('player', () => {
       songEffectSlow.value = false;
 
       const song = currentSong.value;
-      const advancedMeta = upcomingTrackMeta.get(ev.queueIndex);
+      const advancedMeta = upcomingTrackMeta.get(realIdx >= 0 ? realIdx : ev.queueIndex);
       if (advancedMeta) {
         sourceTag.value = advancedMeta.sourceTag;
         activeStreamQuality.value = advancedMeta.quality;
@@ -1225,11 +1270,19 @@ export const usePlayerStore = defineStore('player', () => {
           ? 0
           : -1;
     playMode.value = savedQueue.playMode || 'sequence';
+    if (playMode.value === 'fm' && queue.value.length > 0) {
+      activeFmMode.value = fmMode.value;
+      activeFmPoolId.value = fmPoolId.value;
+      activeFmStationId.value = fmMode.value === 'radio' ? fmStation.value?.fmid || '' : '';
+    }
 
     if (currentSong.value) {
       durationMs.value = (currentSong.value.duration || 0) * 1000;
       void refreshCoverPalette(currentSong.value.coverUrl);
       void loadLyrics(currentSong.value);
+    }
+    if (queue.value.length > 0) {
+      syncNativeContextAndCatalog(true);
     }
   }
 
@@ -1433,6 +1486,11 @@ export const usePlayerStore = defineStore('player', () => {
       songEffectFallbackForCurrent.value = effectFallback;
       sourceTag.value = tag;
 
+      // Sync native session + centered 1200-track catalog IMMEDIATELY before starting ExoPlayer
+      // so turning off the screen right after tapping Play NEVER leaves native blind (eliminates 1-song stop).
+      syncNativeContextAndCatalog(true);
+      const nativeQueueIndex = toNativeCatalogIndex(currentIndex.value);
+
       await echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
       const useCrossfade =
         Boolean(resumeOptions?.manualCrossfade) &&
@@ -1456,7 +1514,7 @@ export const usePlayerStore = defineStore('player', () => {
           autoPlay,
           trackSeq: seq,
           cacheKey,
-          queueIndex: currentIndex.value,
+          queueIndex: nativeQueueIndex,
           variantId: resolvedVariantId || undefined,
           audioTrackIndex: resolvedVariantId ? resolvedAudioTrackIndex : undefined,
           resolvedAtMs: Date.now(),
@@ -1479,7 +1537,7 @@ export const usePlayerStore = defineStore('player', () => {
           autoPlay,
           trackSeq: seq,
           cacheKey,
-          queueIndex: currentIndex.value,
+          queueIndex: nativeQueueIndex,
           startPositionMs: resumePosMs,
           isRecovery,
           variantId: resolvedVariantId || undefined,
@@ -1497,7 +1555,6 @@ export const usePlayerStore = defineStore('player', () => {
         }
         autoSkipStreak = 0;
         isPlaying.value = autoPlay;
-        syncNativeContextAndCatalog();
         scheduleNextTrackPrefetch(seq, 0);
       }
       return true;
@@ -1560,7 +1617,12 @@ export const usePlayerStore = defineStore('player', () => {
         currentIndex.value = insertAt;
       }
     }
-    if (playMode.value === 'fm') playMode.value = 'sequence';
+    if (playMode.value === 'fm') {
+      playMode.value = 'sequence';
+      activeFmMode.value = '';
+      activeFmPoolId.value = -1;
+      activeFmStationId.value = '';
+    }
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
@@ -1571,6 +1633,11 @@ export const usePlayerStore = defineStore('player', () => {
     currentIndex.value = Math.max(0, Math.min(startIndex, songs.length - 1));
     if (mode) playMode.value = mode;
     else if (playMode.value === 'fm') playMode.value = 'sequence';
+    if (playMode.value !== 'fm') {
+      activeFmMode.value = '';
+      activeFmPoolId.value = -1;
+      activeFmStationId.value = '';
+    }
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
@@ -1593,6 +1660,9 @@ export const usePlayerStore = defineStore('player', () => {
         ui.showToast('私人 FM 暂无推荐歌曲，请稍后重试');
         return;
       }
+      activeFmMode.value = fmMode.value;
+      activeFmPoolId.value = fmPoolId.value;
+      activeFmStationId.value = fmMode.value === 'radio' ? fmStation.value?.fmid || '' : '';
       await playQueue(tracks, 0, 'fm');
       ui.showToast(`已切换：${fmSummaryLabel.value}`);
     } catch {
@@ -1735,6 +1805,11 @@ export const usePlayerStore = defineStore('player', () => {
     echoSystem.haptic('selection');
     const order: PlayMode[] = ['sequence', 'shuffle', 'repeat-one'];
     const idx = order.indexOf(playMode.value === 'fm' ? 'sequence' : playMode.value);
+    if (playMode.value === 'fm') {
+      activeFmMode.value = '';
+      activeFmPoolId.value = -1;
+      activeFmStationId.value = '';
+    }
     playMode.value = order[(idx + 1) % order.length];
     shuffleNextIndexCache = -1;
     void echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
@@ -1805,6 +1880,10 @@ export const usePlayerStore = defineStore('player', () => {
     currentIndex.value = -1;
     shuffleNextIndexCache = -1;
     isPlaying.value = false;
+    activeFmMode.value = '';
+    activeFmPoolId.value = -1;
+    activeFmStationId.value = '';
+    nativeCatalogOffset = 0;
     void echoPlayer.stop();
     void persistQueue();
   }
@@ -2201,6 +2280,9 @@ export const usePlayerStore = defineStore('player', () => {
     fmMode,
     fmPoolId,
     fmStation,
+    activeFmMode,
+    activeFmPoolId,
+    activeFmStationId,
     fmSummaryLabel,
     isPlaying,
     isBuffering,

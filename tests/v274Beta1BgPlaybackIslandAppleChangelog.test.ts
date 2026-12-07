@@ -206,6 +206,15 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     ).not.toMatch(/EchoPlaybackService\.kt|android\/app/);
 
     const changelog = read('CHANGELOG.md');
+    const v274b3Body = extractVersionChangelog(changelog, '2.7.4-beta.3');
+    expect(v274b3Body).not.toMatch(/\.kt\)|\.ts\)|\.vue\)/);
+    const parsedB3 = parseStructuredChangelog(v274b3Body);
+    expect(parsedB3.headline.length).toBeGreaterThan(6);
+    expect(parsedB3.highlights.length).toBe(3);
+    expect(parsedB3.groups.some((g) => g.category === 'new')).toBe(true);
+    expect(parsedB3.groups.some((g) => g.category === 'improve')).toBe(true);
+    expect(parsedB3.groups.some((g) => g.category === 'fix')).toBe(true);
+
     const v274b2Body = extractVersionChangelog(changelog, '2.7.4-beta.2');
     expect(v274b2Body).not.toMatch(/\.kt\)|\.ts\)|\.vue\)/);
     const parsedB2 = parseStructuredChangelog(v274b2Body);
@@ -237,10 +246,10 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     // Version alignment check
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.7.4-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.2');
-    expect(gradle).toContain('versionCode 57');
-    expect(gradle).toContain('versionName "2.7.4-beta.2"');
+    expect(pkg.version).toBe('2.7.4-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.7.4-beta.3');
+    expect(gradle).toContain('versionCode 58');
+    expect(gradle).toContain('versionName "2.7.4-beta.3"');
   });
 
   it('compiles all modified/new Vue SFCs cleanly with zero Chromium 80+ CSS or v-html regressions', () => {

@@ -465,14 +465,14 @@ class EchoSystemPlugin : Plugin() {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 if (targetLandscape) {
                     isLandscapeStageActive = true
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    syncWindowKeepScreenOn(window)
                     act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
                     isLandscapeStageActive = false
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    syncWindowKeepScreenOn(window)
                     act.requestedOrientation = TabletOrientationPolicy.exitLandscapeStageOrientationFor(swDp)
                     controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
                     controller.show(WindowInsetsCompat.Type.systemBars())
@@ -2741,6 +2741,21 @@ class EchoSystemPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setKeepScreenOn(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        userKeepScreenOnActive = enabled
+        val act = activity
+        if (act == null) {
+            call.resolve(JSObject().put("enabled", isEffectiveKeepScreenOn()))
+            return
+        }
+        act.runOnUiThread {
+            act.window?.let { syncWindowKeepScreenOn(it) }
+            call.resolve(JSObject().put("enabled", isEffectiveKeepScreenOn()))
+        }
+    }
+
+    @PluginMethod
     fun getDeviceRomInfo(call: PluginCall) {
         val appCtx = context.applicationContext
         val rom = DeviceRomDetector.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
@@ -2989,6 +3004,19 @@ class EchoSystemPlugin : Plugin() {
 
         @Volatile
         var isLandscapeStageActive: Boolean = false
+
+        @Volatile
+        var userKeepScreenOnActive: Boolean = false
+
+        fun isEffectiveKeepScreenOn(): Boolean = isLandscapeStageActive || userKeepScreenOnActive
+
+        private fun syncWindowKeepScreenOn(window: android.view.Window) {
+            if (isEffectiveKeepScreenOn()) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
 
         fun isAllowedMeluneDeepLink(uri: String?): Boolean {
             val clean = uri?.trim().orEmpty()

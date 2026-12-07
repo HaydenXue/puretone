@@ -431,8 +431,15 @@ class EchoPlaybackService : MediaLibraryService() {
     private var upcomingRefreshRequestedForSeq: Int = -1
     private var upcomingPrecacheJob: Job? = null
     private var nativeAutonomousJob: Job? = null
+    private var proactiveLookaheadJob: Job? = null
+    private var proactiveLookaheadForSeq: Int = -1
     private var eofAutonomousRunnable: Runnable? = null
     private var consecutiveNativeSkips: Int = 0
+    @Volatile
+    private var isScreenOn: Boolean = true
+    @Volatile
+    private var isAppInForeground: Boolean = true
+    private var timeTickerScheduled: Boolean = false
 
     private data class CachedArtwork(
         val bytes: ByteArray,
@@ -464,7 +471,13 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private fun isCurrentlyActive(): Boolean {
         return try {
-            isPlayerReady() && (exoPlayer.playWhenReady || exoPlayer.isPlaying)
+            isPlayerReady() && (
+                exoPlayer.isPlaying ||
+                    (exoPlayer.playWhenReady &&
+                        exoPlayer.playbackState != Player.STATE_ENDED &&
+                        exoPlayer.playbackState != Player.STATE_IDLE) ||
+                    isBackgroundTransitionActive()
+                )
         } catch (_: Exception) {
             false
         }
@@ -543,11 +556,13 @@ class EchoPlaybackService : MediaLibraryService() {
                     hasAudioFocus = false
                     pausedByTransientFocusLoss = false
                     focusDuckFactor = 1.0f
+                    PlaybackFlightRecorder.record(applicationContext, "AUDIOFOCUS_LOSS", "Permanent focus loss -> pausing")
                     pauseAllDecksForInterrupt(notifyJs = true)
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     val wasActive = isPlayerReady() && exoPlayer.playWhenReady
                     pausedByTransientFocusLoss = wasActive
+                    PlaybackFlightRecorder.record(applicationContext, "AUDIOFOCUS_TRANSIENT", "wasActive=$wasActive")
                     if (wasActive) {
                         pauseAllDecksForInterrupt(notifyJs = true)
                     }
@@ -561,10 +576,12 @@ class EchoPlaybackService : MediaLibraryService() {
                     focusDuckFactor = 1.0f
                     if (pausedByTransientFocusLoss && isPlayerReady()) {
                         pausedByTransientFocusLoss = false
+                        PlaybackFlightRecorder.record(applicationContext, "AUDIOFOCUS_GAIN", "Resuming after transient loss")
                         // Bug 3 Fix: Always re-acquire WakeLock + WifiLock after transient interruption
                         // (phone call / navigation prompt / voice message), otherwise screen-off Doze kills audio!
                         acquireContinuousPlaybackLocks()
                         exoPlayer.play()
+                        ensureTimeTickerRunning()
                         applyDeckVolumesWithFocus()
                         bridgeListener?.onStateChange(true, false, false, currentTrackSeq)
                         syncWidgetState()
@@ -659,6 +676,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 mainHandler.post {
                     if (isPlayerReady() && (exoPlayer.isPlaying || fadingOutDeckIndex >= 0)) {
                         pausedByTransientFocusLoss = false
+                        PlaybackFlightRecorder.record(applicationContext, "BECOMING_NOISY", "Output disconnected -> pausing")
                         pauseAllDecksForInterrupt(notifyJs = true)
                         bridgeListener?.onMediaCommand("pause", null)
                     }
@@ -667,8 +685,76 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> mainHandler.post {
+                    isScreenOn = false
+                    PlaybackFlightRecorder.record(
+                        applicationContext,
+                        "SCREEN_OFF",
+                        "queued=${queuedTracks.size}, catalog=${nativeQueueCatalog.size}, mode=$transitionMode",
+                    )
+                    // Switch cleanly to single-deck native gapless playlist while screen is off
+                    if (isPlayerReady() && fadeRunnable == null && fadingOutDeckIndex < 0) {
+                        applyUpcomingQueuePlan()
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> mainHandler.post {
+                    isScreenOn = true
+                    PlaybackFlightRecorder.record(
+                        applicationContext,
+                        "SCREEN_ON",
+                        "playing=${effectiveIsPlaying()}, seq=$currentTrackSeq",
+                    )
+                    if (isCurrentlyActive()) {
+                        ensureTimeTickerRunning(immediate = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        isAppInForeground = inForeground
+        mainHandler.post {
+            if (!inForeground) {
+                if (isPlayerReady() && fadeRunnable == null && fadingOutDeckIndex < 0 && effectiveIsPlaying()) {
+                    applyUpcomingQueuePlan()
+                }
+            } else if (isCurrentlyActive()) {
+                ensureTimeTickerRunning(immediate = true)
+            }
+        }
+    }
+
+    private fun ensureTimeTickerRunning(immediate: Boolean = false) {
+        if (immediate) {
+            mainHandler.removeCallbacks(timeTicker)
+            timeTickerScheduled = false
+        }
+        if (timeTickerScheduled) return
+        val interval = computeTickerIntervalMs(
+            isActive = isCurrentlyActive(),
+            isAppInForeground = isAppInForeground,
+            isScreenOn = isScreenOn,
+            hasDesktopLyrics = desktopLyricsListeners.isNotEmpty(),
+        )
+        if (interval <= 0L) return
+        timeTickerScheduled = true
+        mainHandler.postDelayed(timeTicker, if (immediate) 40L else interval)
+    }
+
+    private fun stopTimeTicker() {
+        mainHandler.removeCallbacks(timeTicker)
+        timeTickerScheduled = false
+    }
+
     private val timeTicker = object : Runnable {
         override fun run() {
+            timeTickerScheduled = false
+            val active = isCurrentlyActive()
+            val foregroundUiVisible = isAppInForeground && isScreenOn
             if (isPlayerReady() && exoPlayer.isPlaying) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val exoDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
@@ -679,8 +765,13 @@ class EchoPlaybackService : MediaLibraryService() {
                 }
 
                 val nowMs = System.currentTimeMillis()
-                syncDesktopLyricFromTimeline(pos)
-                if (nowMs - lastLoudnessBroadcastAt >= 320L) {
+                // Only update desktop lyrics when screen is interactive (zero wasted work while screen-off)
+                if (isScreenOn) {
+                    syncDesktopLyricFromTimeline(pos)
+                }
+                // Silence 160ms/320ms WebView JS bridge spam when backgrounded or screen-off so OEMs never
+                // flag Chromium renderer for high background CPU drain!
+                if (foregroundUiVisible && nowMs - lastLoudnessBroadcastAt >= 320L) {
                     lastLoudnessBroadcastAt = nowMs
                     emitLoudnessTelemetry(activeDeck.dsp)
                     val snap = activeDeck.dsp.getLoudnessSnapshot()
@@ -688,11 +779,17 @@ class EchoPlaybackService : MediaLibraryService() {
                         lastLoudnessSaveAt = nowMs
                         loudnessStore.updateMeasuredLufs(activeDeck.trackKey, snap.integratedLufs)
                     }
+                } else if (!foregroundUiVisible && pos >= 5_000L && nowMs - lastLoudnessSaveAt >= 12_000L) {
+                    val snap = activeDeck.dsp.getLoudnessSnapshot()
+                    if (snap.integratedLufs > -60.0) {
+                        lastLoudnessSaveAt = nowMs
+                        loudnessStore.updateMeasuredLufs(activeDeck.trackKey, snap.integratedLufs)
+                    }
                 }
 
-                // 4-min URL Freshness Heartbeat: refresh stale upcoming URLs ~36s before track end
-                // so paused/long sessions never transition into an expired CDN 403 link.
-                if (queuedTracks.size >= 2 &&
+                // 4-min URL Freshness Heartbeat (only wake foreground WebView; screen-off uses native lookahead!)
+                if (foregroundUiVisible &&
+                    queuedTracks.size >= 2 &&
                     dur > 15_000L &&
                     shouldPrepareStandbyNow(dur, pos, STANDBY_PREPARE_LEAD_MS + 8_000L) &&
                     upcomingRefreshRequestedForSeq != currentTrackSeq
@@ -705,7 +802,6 @@ class EchoPlaybackService : MediaLibraryService() {
                         isQueuedEntryStale(nextEntry.resolvedAtMs, nowMs)
                     ) {
                         upcomingRefreshRequestedForSeq = currentTrackSeq
-                        MainActivity.ensureWebViewAwakeForPlayback()
                         bridgeListener?.onPlaybackRecoveryNeeded(
                             reason = "upcoming_refresh",
                             positionMs = pos,
@@ -716,8 +812,29 @@ class EchoPlaybackService : MediaLibraryService() {
                     }
                 }
 
-                // Dual-Deck Just-In-Time Prepare (Bug 2 Fix): prepare standbyDeck only ~28s before
-                // Track A ends instead of t = 0s, preventing 3-5 min idle TCP sockets from resetting!
+                // Proactive 35s Native Lookahead: resolves & appends Track N+1 into exoPlayer BEFORE Track N
+                // ever hits STATE_ENDED so Media3 never demotes foreground service between tracks!
+                if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && dur > 0L) {
+                    val nextUp = queuedTracks.getOrNull(1)
+                    val nextUpCached = nextUp != null && (
+                        isLocalAudioUri(nextUp.url) ||
+                            (!nextUp.cacheKey.isNullOrBlank() && isTrackCached(applicationContext, nextUp.cacheKey))
+                        )
+                    val nextUpStale = nextUp != null && !nextUpCached && isQueuedEntryStale(nextUp.resolvedAtMs, nowMs)
+                    if (shouldTriggerProactiveNativeLookahead(
+                            durationMs = dur,
+                            positionMs = pos,
+                            queuedCount = queuedTracks.size,
+                            nextEntryStale = nextUpStale,
+                            alreadyTriggeredForSeq = proactiveLookaheadForSeq == currentTrackSeq,
+                        )
+                    ) {
+                        proactiveLookaheadForSeq = currentTrackSeq
+                        launchProactiveNativeLookahead(currentTrackSeq, replaceStaleSecond = nextUpStale)
+                    }
+                }
+
+                // Dual-Deck Just-In-Time Prepare (only active when foreground + screen-on!)
                 if (isDualDeckOverlapMode() &&
                     fadeRunnable == null &&
                     fadingOutDeckIndex < 0 &&
@@ -742,7 +859,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     }
                 }
 
-                // Dual-Deck Ping-Pong auto transition check (rhythm / natural / fade)
+                // Dual-Deck Ping-Pong auto transition check (foreground + screen-on only)
                 if (isDualDeckOverlapMode() &&
                     fadeRunnable == null &&
                     fadingOutDeckIndex < 0 &&
@@ -774,9 +891,21 @@ class EchoPlaybackService : MediaLibraryService() {
                     }
                 }
 
-                bridgeListener?.onTimeUpdate(pos, dur, true, currentTrackSeq)
+                if (foregroundUiVisible) {
+                    bridgeListener?.onTimeUpdate(pos, dur, true, currentTrackSeq)
+                }
             }
-            mainHandler.postDelayed(this, 160L)
+
+            val nextDelay = computeTickerIntervalMs(
+                isActive = active,
+                isAppInForeground = isAppInForeground,
+                isScreenOn = isScreenOn,
+                hasDesktopLyrics = desktopLyricsListeners.isNotEmpty(),
+            )
+            if (nextDelay > 0L) {
+                timeTickerScheduled = true
+                mainHandler.postDelayed(this, nextDelay)
+            }
         }
     }
 
@@ -1088,15 +1217,40 @@ class EchoPlaybackService : MediaLibraryService() {
         colorOsLyricsPublisher = ColorOsLyricsPublisher(session)
         refreshCustomNotificationButtons()
 
+        isScreenOn = isScreenInteractive()
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                PlaybackFlightRecorder.record(
+                    applicationContext,
+                    "FGS_DENIED",
+                    "OS blocked background startForegroundService (seq=$currentTrackSeq)",
+                )
+            }
+        })
+
         ContextCompat.registerReceiver(
             this,
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            this,
+            screenStateReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
-        mainHandler.postDelayed(timeTicker, 250L)
         DesktopLyricsOverlayManager.attach(applicationContext)
+        PlaybackFlightRecorder.record(applicationContext, "SERVICE_CREATE", "screenOn=$isScreenOn")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
     }
 
     private fun buildPlaybackDeck(
@@ -1316,15 +1470,22 @@ class EchoPlaybackService : MediaLibraryService() {
                     // Background Doze safety: if dual-deck mode or EOF hits with queued tracks still buffered natively,
                     // advance immediately instead of waiting on a suspended WebView JS timer!
                     if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = false)) {
+                        PlaybackFlightRecorder.record(applicationContext, "EOF_ADVANCE_QUEUED", "seq=$currentTrackSeq")
                         return
                     }
                     val endedSeq = currentTrackSeq
+                    PlaybackFlightRecorder.record(
+                        applicationContext,
+                        "STATE_ENDED",
+                        "seq=$endedSeq, queued=${queuedTracks.size}, catalog=${nativeQueueCatalog.size}, screenOn=$isScreenOn",
+                    )
                     bridgeListener?.onStateChange(false, false, true, endedSeq)
                     syncWidgetState()
                     // Autonomous pure-Kotlin fallback: if WebView JS is frozen by aggressive OEM ROM
                     // and doesn't advance within 2.5s, resolve & play the next catalog/FM track natively!
                     if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE) {
                         scheduleEofAutonomousFallback(endedSeq)
+                        forceRefreshNotification()
                     }
                 } else {
                     bridgeListener?.onStateChange(effectiveIsPlaying(), buffering, false, currentTrackSeq)
@@ -1364,6 +1525,13 @@ class EchoPlaybackService : MediaLibraryService() {
                             cancelFade()
                             cancelRecoveryFallback()
                             player.pause()
+                            acquireBriefTransitionWakeLock()
+                            scheduleDelayedLockRelease(BACKGROUND_LOCK_GRACE_MS)
+                            PlaybackFlightRecorder.record(
+                                applicationContext,
+                                "TRIAL_DETECTED",
+                                "seq=$expectedSeq, durMs=$dur, catalogMs=$originalCatalogDurationMs",
+                            )
                             bridgeListener?.onPlaybackRecoveryNeeded(
                                 reason = "short_trial_stream",
                                 positionMs = pos,
@@ -1371,6 +1539,26 @@ class EchoPlaybackService : MediaLibraryService() {
                                 message = "检测到试听片段，自动切换完整音源",
                                 trackSeq = expectedSeq,
                             )
+                            // Screen-off safety net: if WebView JS is frozen and doesn't unblock within 3.5s,
+                            // auto-skip to the next playable song instead of pausing dead forever!
+                            val trialFallback = Runnable {
+                                recoveryFallbackRunnable = null
+                                if (expectedSeq != currentTrackSeq || !isPlayerReady() || deckIdx != activeDeckIndex) return@Runnable
+                                if (player.isPlaying) return@Runnable
+                                PlaybackFlightRecorder.record(applicationContext, "TRIAL_AUTO_SKIP", "seq=$expectedSeq -> advancing")
+                                if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = false)) {
+                                    consecutiveNativeSkips += 1
+                                    return@Runnable
+                                }
+                                launchNativeAutonomousNextFromCatalog(
+                                    expectedSeq = expectedSeq,
+                                    fallbackErrorCode = "TRIAL_SNIPPET",
+                                    fallbackErrMsg = "当前为试听片段且后台无法解灰，已尝试切下一首",
+                                )
+                            }
+                            recoveryFallbackRunnable = trialFallback
+                            mainHandler.postDelayed(trialFallback, TRIAL_RECOVERY_FALLBACK_TIMEOUT_MS)
+                            forceRefreshNotification()
                             return
                         }
 
@@ -1487,6 +1675,11 @@ class EchoPlaybackService : MediaLibraryService() {
                 } catch (_: Exception) {
                 }
                 val errMsg = error.message ?: "音频流加载中断"
+                PlaybackFlightRecorder.record(
+                    applicationContext,
+                    "PLAYER_ERROR",
+                    "seq=$expectedSeq, code=${error.errorCodeName}, posMs=$savedPosMs, auth=$isAuthExpired",
+                )
                 bridgeListener?.onPlaybackRecoveryNeeded(
                     reason = "stream_error",
                     positionMs = savedPosMs,
@@ -1527,6 +1720,17 @@ class EchoPlaybackService : MediaLibraryService() {
         })
 
         val forwardingPlayer = object : ForwardingPlayer(player) {
+            override fun getPlaybackState(): Int {
+                val raw = super.getPlaybackState()
+                // FGS Shield: keep Media3 MediaNotificationManager in foreground (STATE_BUFFERING)
+                // during brief autonomous track-switch / recovery windows so Android 12-16 never
+                // calls stopForeground() and fails with ForegroundServiceStartNotAllowedException!
+                if ((raw == Player.STATE_ENDED || raw == Player.STATE_IDLE) && isBackgroundTransitionActive()) {
+                    return Player.STATE_BUFFERING
+                }
+                return raw
+            }
+
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
                     .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
@@ -1580,12 +1784,15 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!isPlayerReady() || (!exoPlayer.playWhenReady && !isBackgroundTransitionActive())) {
+        val keepAlive = isPlayerReady() && (effectiveIsPlaying() || isBackgroundTransitionActive())
+        PlaybackFlightRecorder.record(applicationContext, "TASK_REMOVED", "keepAlive=$keepAlive")
+        if (!keepAlive) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        PlaybackFlightRecorder.record(applicationContext, "SERVICE_DESTROY", "seq=$currentTrackSeq")
         resetTrackVariantStateForNewTrack()
         cancelFade()
         cancelRetry()
@@ -1594,12 +1801,17 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelDelayedLockRelease()
         upcomingPrecacheJob?.cancel()
         nativeAutonomousJob?.cancel()
+        proactiveLookaheadJob?.cancel()
         abandonServiceAudioFocus()
         releaseContinuousPlaybackLocks()
         releaseTransitionWakeLock()
-        mainHandler.removeCallbacks(timeTicker)
+        stopTimeTicker()
         try {
             unregisterReceiver(noisyReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            unregisterReceiver(screenStateReceiver)
         } catch (_: Exception) {
         }
         serviceScope.cancel()
@@ -1627,7 +1839,8 @@ class EchoPlaybackService : MediaLibraryService() {
         return delayedLockReleaseRunnable != null ||
             recoveryFallbackRunnable != null ||
             eofAutonomousRunnable != null ||
-            nativeAutonomousJob?.isActive == true
+            nativeAutonomousJob?.isActive == true ||
+            proactiveLookaheadJob?.isActive == true
     }
 
     private fun cancelDelayedLockRelease() {
@@ -1639,8 +1852,10 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelDelayedLockRelease()
         val r = Runnable {
             delayedLockReleaseRunnable = null
-            if (!isPlayerReady() || !exoPlayer.playWhenReady) {
+            if (!isCurrentlyActive()) {
                 releaseContinuousPlaybackLocks()
+                stopTimeTicker()
+                forceRefreshNotification()
             }
         }
         delayedLockReleaseRunnable = r
@@ -1661,21 +1876,16 @@ class EchoPlaybackService : MediaLibraryService() {
                     setReferenceCounted(false)
                 }
             }
-            if (playbackWakeLock?.isHeld == false) {
-                // Bounded safety lease refreshed whenever playback advances/resumes; released immediately on pause/stop.
-                playbackWakeLock?.acquire(4 * 60 * 60 * 1000L)
-            }
+            // Bounded 15-minute safety lease refreshed on every play/transition/lookahead;
+            // avoids multi-hour OEM high-drain WakeLock alerts while keeping transitions rock-solid.
+            playbackWakeLock?.acquire(15 * 60 * 1000L)
         } catch (_: Exception) {
         }
         try {
             if (playbackWifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
+                @Suppress("DEPRECATION")
+                val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 playbackWifiLock = wm?.createWifiLock(mode, "PureTone:AudioStreamWifi")?.apply {
                     setReferenceCounted(false)
                 }
@@ -1909,11 +2119,132 @@ class EchoPlaybackService : MediaLibraryService() {
         val r = Runnable {
             eofAutonomousRunnable = null
             if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@Runnable
-            if (exoPlayer.isPlaying || exoPlayer.playWhenReady) return@Runnable
+            // Fix RC-1: ExoPlayer keeps playWhenReady == true on STATE_ENDED!
+            if (!shouldRunEofAutonomousFallback(
+                    isPlaying = exoPlayer.isPlaying,
+                    playWhenReady = exoPlayer.playWhenReady,
+                    playbackState = exoPlayer.playbackState,
+                )
+            ) {
+                return@Runnable
+            }
+            PlaybackFlightRecorder.record(
+                applicationContext,
+                "EOF_FALLBACK_RUN",
+                "seq=$expectedSeq, state=${exoPlayer.playbackState}, catalog=${nativeQueueCatalog.size}",
+            )
             launchNativeAutonomousNextFromCatalog(expectedSeq)
         }
         eofAutonomousRunnable = r
         mainHandler.postDelayed(r, 2_500L)
+    }
+
+    /**
+     * Proactive 35s Native Lookahead: resolves the next catalog/FM track BEFORE Track N reaches
+     * STATE_ENDED and appends it straight into `exoPlayer`, preventing Media3 from ever leaving
+     * foreground or pausing between tracks during screen-off playback.
+     */
+    private fun launchProactiveNativeLookahead(expectedSeq: Int, replaceStaleSecond: Boolean) {
+        if (proactiveLookaheadJob?.isActive == true) return
+        val sessionSnap = nativeSession
+        val playModeSnap = currentPlayMode
+        val curEntry = queuedTracks.firstOrNull()
+        val curIdx = curEntry?.queueIndex?.takeIf { it in nativeQueueCatalog.indices } ?: nativeQueueCursor
+        val catalogSnapshot = nativeQueueCatalog.toList()
+
+        acquireBriefTransitionWakeLock()
+        acquireContinuousPlaybackLocks()
+
+        proactiveLookaheadJob = serviceScope.launch {
+            var workingCatalog = catalogSnapshot
+            if (playModeSnap == "fm" &&
+                (workingCatalog.isEmpty() || curIdx + 3 >= workingCatalog.size) &&
+                sessionSnap.hasValidDeviceIdentity()
+            ) {
+                val lastTrack = workingCatalog.lastOrNull()
+                val fetched = NativeTrackResolver.fetchNextFmBatch(okHttpClient, sessionSnap, lastTrack)
+                if (fetched.isNotEmpty()) {
+                    val existingIds = workingCatalog.map { it.id }.toHashSet()
+                    val deduped = fetched.filter { it.id.isNotBlank() && existingIds.add(it.id) }
+                    if (deduped.isNotEmpty()) {
+                        workingCatalog = workingCatalog + deduped
+                        mainHandler.post {
+                            nativeQueueCatalog.addAll(deduped)
+                            nativeAppendedFmTracks.addAll(deduped)
+                        }
+                    }
+                }
+            }
+            if (workingCatalog.isEmpty()) return@launch
+
+            var tries = 0
+            var probeIdx = curIdx
+            while (tries < MAX_CONSECUTIVE_NATIVE_SKIPS && tries < workingCatalog.size) {
+                val nextIdx = when (playModeSnap) {
+                    "shuffle" -> {
+                        if (workingCatalog.size == 1) 0
+                        else ((probeIdx + 1 + tries + (System.nanoTime().toInt() and 0x7FFFFFFF) % (workingCatalog.size - 1)) % workingCatalog.size)
+                    }
+                    "fm" -> {
+                        val candidate = probeIdx + 1
+                        if (candidate < workingCatalog.size) candidate else -1
+                    }
+                    else -> if (probeIdx < 0) 0 else (probeIdx + 1) % workingCatalog.size
+                }
+                if (nextIdx !in workingCatalog.indices) break
+                probeIdx = nextIdx
+                tries += 1
+
+                val candidateTrack = workingCatalog[nextIdx]
+                val resolved = NativeTrackResolver.resolveFreshTrackUrl(
+                    client = okHttpClient,
+                    track = candidateTrack,
+                    session = sessionSnap,
+                    appContext = applicationContext,
+                    allowTrial = false,
+                )
+                if (resolved != null && resolved.url.isNotBlank()) {
+                    val freshEntry = QueuedTrackEntry(
+                        mediaId = makeUniqueMediaId(expectedSeq + 1, nextIdx, candidateTrack.toMetadataPayload()),
+                        queueIndex = nextIdx,
+                        url = resolved.url,
+                        headers = emptyMap(),
+                        metadata = candidateTrack.toMetadataPayload().copy(
+                            durationMs = if (resolved.durationMs > 0L) resolved.durationMs else candidateTrack.durationMs,
+                        ),
+                        cacheKey = resolved.cacheKey,
+                        resolvedAtMs = System.currentTimeMillis(),
+                        songId = candidateTrack.id,
+                        hash = candidateTrack.hash,
+                        albumId = candidateTrack.albumId,
+                        mixSongId = candidateTrack.mixSongId,
+                    )
+                    mainHandler.post {
+                        if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
+                        if (replaceStaleSecond && queuedTracks.size >= 2) {
+                            queuedTracks[1] = freshEntry
+                        } else if (queuedTracks.size < 2) {
+                            queuedTracks.add(freshEntry)
+                        } else {
+                            return@post
+                        }
+                        rebuildItemHeaderRegistry()
+                        applyUpcomingQueuePlan()
+                        PlaybackFlightRecorder.record(
+                            applicationContext,
+                            "LOOKAHEAD_OK",
+                            "seq=$expectedSeq -> qIdx=$nextIdx (${candidateTrack.title}), q=${resolved.quality}",
+                        )
+                    }
+                    return@launch
+                }
+            }
+            PlaybackFlightRecorder.record(
+                applicationContext,
+                "LOOKAHEAD_MISS",
+                "seq=$expectedSeq, tries=$tries, hasSession=${sessionSnap.hasValidDeviceIdentity()}",
+            )
+        }
     }
 
     private fun launchNativeAutonomousRecoveryOrAdvance(
@@ -1946,9 +2277,15 @@ class EchoPlaybackService : MediaLibraryService() {
         val sessionSnap = nativeSession
 
         nativeAutonomousJob = serviceScope.launch {
-            // Step 1: Attempt pure-Kotlin in-place fresh URL resolution for current track
-            if (fallbackTrack != null && sessionSnap.hasValidDeviceIdentity()) {
-                val fresh = NativeTrackResolver.resolveFreshTrackUrl(okHttpClient, fallbackTrack, sessionSnap)
+            // Step 1: Attempt pure-Kotlin in-place fresh URL resolution for current track (incl. SimpleCache!)
+            if (fallbackTrack != null) {
+                val fresh = NativeTrackResolver.resolveFreshTrackUrl(
+                    client = okHttpClient,
+                    track = fallbackTrack,
+                    session = sessionSnap,
+                    appContext = applicationContext,
+                    allowTrial = false,
+                )
                 if (fresh != null && fresh.url.isNotBlank()) {
                     mainHandler.post {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
@@ -2075,7 +2412,13 @@ class EchoPlaybackService : MediaLibraryService() {
                 tries += 1
 
                 val candidateTrack = workingCatalog[nextIdx]
-                val resolved = NativeTrackResolver.resolveFreshTrackUrl(okHttpClient, candidateTrack, sessionSnap)
+                val resolved = NativeTrackResolver.resolveFreshTrackUrl(
+                    client = okHttpClient,
+                    track = candidateTrack,
+                    session = sessionSnap,
+                    appContext = applicationContext,
+                    allowTrial = false,
+                )
                 if (resolved != null && resolved.url.isNotBlank()) {
                     val entry = QueuedTrackEntry(
                         mediaId = makeUniqueMediaId(expectedSeq + 1, nextIdx, candidateTrack.toMetadataPayload()),
@@ -2096,6 +2439,11 @@ class EchoPlaybackService : MediaLibraryService() {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
                         nativeQueueCursor = nextIdx
                         consecutiveNativeSkips = (tries - 1).coerceAtLeast(0)
+                        PlaybackFlightRecorder.record(
+                            applicationContext,
+                            "AUTO_NEXT_OK",
+                            "seq=$expectedSeq -> qIdx=$nextIdx (${candidateTrack.title}), skips=$consecutiveNativeSkips",
+                        )
                         commitNativeDirectEntry(entry, emptyList())
                     }
                     return@launch
@@ -2104,6 +2452,11 @@ class EchoPlaybackService : MediaLibraryService() {
 
             mainHandler.post {
                 if (expectedSeq != currentTrackSeq) return@post
+                PlaybackFlightRecorder.record(
+                    applicationContext,
+                    "AUTO_NEXT_FAIL",
+                    "seq=$expectedSeq, tries=$tries, code=$fallbackErrorCode",
+                )
                 scheduleDelayedLockRelease(BACKGROUND_LOCK_GRACE_MS)
                 bridgeListener?.onError(fallbackErrorCode, fallbackErrMsg, expectedSeq)
                 syncWidgetState()
@@ -2121,7 +2474,13 @@ class EchoPlaybackService : MediaLibraryService() {
         val sessionSnap = nativeSession
         nativeAutonomousJob?.cancel()
         nativeAutonomousJob = serviceScope.launch {
-            val resolved = NativeTrackResolver.resolveFreshTrackUrl(okHttpClient, track, sessionSnap)
+            val resolved = NativeTrackResolver.resolveFreshTrackUrl(
+                client = okHttpClient,
+                track = track,
+                session = sessionSnap,
+                appContext = applicationContext,
+                allowTrial = true,
+            )
             if (resolved == null || resolved.url.isBlank()) {
                 mainHandler.post {
                     bridgeListener?.onMediaCommand("playIndex:$queueIndex", null)
@@ -2156,14 +2515,21 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private fun refreshStaleStandbyEntryNatively(staleEntry: QueuedTrackEntry, expectedSeq: Int) {
-        val catalogMatch = findCatalogTrackForEntry(staleEntry)?.second ?: return
+        val catalogMatch = findCatalogTrackForEntry(staleEntry)?.second
         val sessionSnap = nativeSession
-        if (!sessionSnap.hasValidDeviceIdentity()) {
+        if (catalogMatch == null || !sessionSnap.hasValidDeviceIdentity()) {
+            // Never silently abort leaving standbyDeck unprepared! Fall back to existing entry cleanly.
             prepareStandbyDeckNow(staleEntry)
             return
         }
         serviceScope.launch {
-            val resolved = NativeTrackResolver.resolveFreshTrackUrl(okHttpClient, catalogMatch, sessionSnap)
+            val resolved = NativeTrackResolver.resolveFreshTrackUrl(
+                client = okHttpClient,
+                track = catalogMatch,
+                session = sessionSnap,
+                appContext = applicationContext,
+                allowTrial = false,
+            )
             mainHandler.post {
                 if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
                 val refreshed = if (resolved != null && resolved.url.isNotBlank()) {
@@ -2241,7 +2607,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     !e.cacheKey.isNullOrBlank() &&
                     !isTrackCached(applicationContext, e.cacheKey)
             }
-            .take(2)
+            .take(3)
         if (targets.isEmpty()) return
 
         upcomingPrecacheJob = serviceScope.launch {
@@ -2287,7 +2653,7 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private fun isDualDeckOverlapMode(): Boolean {
-        return transitionMode == "rhythm" || transitionMode == "natural" || transitionMode == "fade"
+        return shouldUseDualDeckOverlap(transitionMode, isAppInForeground, isScreenOn)
     }
 
     private fun emitLoudnessTelemetry(dsp: PureToneDspAudioProcessor = activeDeck.dsp) {
@@ -2469,6 +2835,8 @@ class EchoPlaybackService : MediaLibraryService() {
         isolatedUpcomingForSeq = -1
         recoveredPrematureEofForSeq = -1
         checkedShortTrialForSeq = -1
+        proactiveLookaheadForSeq = -1
+        proactiveLookaheadJob?.cancel()
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = plan.incomingStartPosMs
         lastKnownStreamDurationMs = 0L
@@ -2516,6 +2884,7 @@ class EchoPlaybackService : MediaLibraryService() {
         requestServiceAudioFocus()
         acquireContinuousPlaybackLocks()
         incomingDeck.player.play()
+        ensureTimeTickerRunning()
         mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
 
         runDualDeckCrossfade(
@@ -2551,6 +2920,8 @@ class EchoPlaybackService : MediaLibraryService() {
         isolatedUpcomingForSeq = -1
         recoveredPrematureEofForSeq = -1
         checkedShortTrialForSeq = -1
+        proactiveLookaheadForSeq = -1
+        proactiveLookaheadJob?.cancel()
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
@@ -2603,8 +2974,14 @@ class EchoPlaybackService : MediaLibraryService() {
 
         acquireBriefTransitionWakeLock()
         acquireContinuousPlaybackLocks()
+        ensureTimeTickerRunning()
         forceRefreshNotification()
         syncWidgetState()
+        PlaybackFlightRecorder.record(
+            applicationContext,
+            "GAPLESS_TRANSITION",
+            "seq=$newSeq, qIdx=${matched.queueIndex} (${matched.metadata.title}), remQueued=${queuedTracks.size}",
+        )
         emitLoudnessTelemetry(activeDeck.dsp)
         if (cachedBytes == null && !matched.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(matched.metadata.coverUrl, newSeq, matched.metadata)
@@ -2681,6 +3058,8 @@ class EchoPlaybackService : MediaLibraryService() {
             recoveredPrematureEofForSeq = -1
             checkedShortTrialForSeq = -1
             upcomingRefreshRequestedForSeq = -1
+            proactiveLookaheadForSeq = -1
+            proactiveLookaheadJob?.cancel()
             pendingStandbyEntry = null
             standbyPreparedMediaId = ""
             isCurrentLoadRecovery = isRecovery
@@ -2764,6 +3143,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = autoPlay
                 if (autoPlay) {
+                    ensureTimeTickerRunning()
                     val fadeInDur = if (safeStartMs > 0L) {
                         180L
                     } else if (playbackFadeInEnabled) {
@@ -2854,6 +3234,8 @@ class EchoPlaybackService : MediaLibraryService() {
             recoveredPrematureEofForSeq = -1
             checkedShortTrialForSeq = -1
             upcomingRefreshRequestedForSeq = -1
+            proactiveLookaheadForSeq = -1
+            proactiveLookaheadJob?.cancel()
             pendingStandbyEntry = null
             standbyPreparedMediaId = ""
             isCurrentLoadRecovery = false
@@ -2921,6 +3303,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 acquireContinuousPlaybackLocks()
                 incomingDeck.player.prepare()
                 incomingDeck.player.playWhenReady = true
+                ensureTimeTickerRunning()
                 mediaSession?.setPlayer(incomingDeck.sessionForwardingPlayer)
 
                 val requestedDur = if (fadeDurationMs != DEFAULT_MANUAL_CROSSFADE_MS) {
@@ -3052,6 +3435,7 @@ class EchoPlaybackService : MediaLibraryService() {
         requestServiceAudioFocus()
         acquireContinuousPlaybackLocks()
         exoPlayer.play()
+        ensureTimeTickerRunning(immediate = true)
         val fadeInDur = if (playbackFadeInEnabled) {
             min(playbackFadeInMs, 650L).coerceAtLeast(240L)
         } else {
@@ -3068,8 +3452,11 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelEofAutonomousFallback()
         cancelDelayedLockRelease()
         nativeAutonomousJob?.cancel()
+        proactiveLookaheadJob?.cancel()
         cleanupFadingOutDeck()
         releaseContinuousPlaybackLocks()
+        stopTimeTicker()
+        PlaybackFlightRecorder.record(applicationContext, "USER_PAUSE", "seq=$currentTrackSeq")
         if (!exoPlayer.isPlaying) {
             exoPlayer.pause()
             setActiveDeckRawVolume(targetVolume)
@@ -3094,8 +3481,11 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelEofAutonomousFallback()
         cancelDelayedLockRelease()
         nativeAutonomousJob?.cancel()
+        proactiveLookaheadJob?.cancel()
         cleanupFadingOutDeck()
         releaseContinuousPlaybackLocks()
+        stopTimeTicker()
+        PlaybackFlightRecorder.record(applicationContext, "SLEEP_FADE_PAUSE", "seq=$currentTrackSeq")
         val startVol = activeDeckRawVol.coerceIn(0f, 1f)
         animateVolume(startVol, 0f, durationMs.coerceIn(200L, 10_000L)) {
             exoPlayer.pause()
@@ -3115,9 +3505,12 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelDelayedLockRelease()
         upcomingPrecacheJob?.cancel()
         nativeAutonomousJob?.cancel()
+        proactiveLookaheadJob?.cancel()
         cleanupFadingOutDeck()
         abandonServiceAudioFocus()
         releaseContinuousPlaybackLocks()
+        stopTimeTicker()
+        PlaybackFlightRecorder.record(applicationContext, "STOP_PLAYBACK", "seq=$currentTrackSeq")
         pendingStandbyEntry = null
         standbyPreparedMediaId = ""
         isCurrentLoadRecovery = false
@@ -3872,6 +4265,8 @@ class EchoPlaybackService : MediaLibraryService() {
         isolatedUpcomingForSeq = -1
         recoveredPrematureEofForSeq = -1
         checkedShortTrialForSeq = -1
+        proactiveLookaheadForSeq = -1
+        proactiveLookaheadJob?.cancel()
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
@@ -3917,6 +4312,7 @@ class EchoPlaybackService : MediaLibraryService() {
             acquireContinuousPlaybackLocks()
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
+            ensureTimeTickerRunning()
             animateVolume(0f, targetVolume, 220L)
         } finally {
             isExplicitLoading = false
@@ -4002,6 +4398,20 @@ class EchoPlaybackService : MediaLibraryService() {
             "currentQueueIndex" to curQueueIdx,
             "currentSongId" to curSongId,
             "hasNativeAppendedFmTracks" to nativeAppendedFmTracks.isNotEmpty(),
+        )
+    }
+
+    fun getLiveDiagnosticsMetadata(): Map<String, Any> {
+        return mapOf(
+            "isScreenOn" to isScreenOn,
+            "isAppInForeground" to isAppInForeground,
+            "dualDeckActive" to isDualDeckOverlapMode(),
+            "catalogSize" to nativeQueueCatalog.size,
+            "queuedCount" to queuedTracks.size,
+            "hasNativeSession" to nativeSession.hasValidDeviceIdentity(),
+            "playMode" to currentPlayMode,
+            "transitionMode" to transitionMode,
+            "isPlaying" to effectiveIsPlaying(),
         )
     }
 
@@ -4288,11 +4698,63 @@ class EchoPlaybackService : MediaLibraryService() {
         }
         val DEFAULT_USER_AGENT = "MELUNE-Android/${BuildConfig.VERSION_NAME} (Linux; Android 16)"
         const val RECOVERY_FALLBACK_TIMEOUT_MS = 6_000L
+        const val TRIAL_RECOVERY_FALLBACK_TIMEOUT_MS = 3_500L
         const val BACKGROUND_LOCK_GRACE_MS = 45_000L
         const val URL_STALE_TTL_MS = 4 * 60_000L
         const val STANDBY_PREPARE_LEAD_MS = 28_000L
+        const val PROACTIVE_LOOKAHEAD_LEAD_MS = 35_000L
         const val START_OF_TRACK_FAILURE_MS = 5_000L
-        const val MAX_CONSECUTIVE_NATIVE_SKIPS = 5
+        const val MAX_CONSECUTIVE_NATIVE_SKIPS = 8
+
+        fun shouldRunEofAutonomousFallback(
+            isPlaying: Boolean,
+            playWhenReady: Boolean,
+            playbackState: Int,
+        ): Boolean {
+            if (isPlaying) return false
+            if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) return true
+            return !playWhenReady
+        }
+
+        fun shouldUseDualDeckOverlap(
+            transitionMode: String,
+            isAppInForeground: Boolean,
+            isScreenOn: Boolean,
+        ): Boolean {
+            if (!isAppInForeground || !isScreenOn) return false
+            return transitionMode == "rhythm" || transitionMode == "natural" || transitionMode == "fade"
+        }
+
+        fun computeTickerIntervalMs(
+            isActive: Boolean,
+            isAppInForeground: Boolean,
+            isScreenOn: Boolean,
+            hasDesktopLyrics: Boolean,
+        ): Long {
+            if (!isActive) return 0L
+            if (isAppInForeground && isScreenOn) return 160L
+            if (isScreenOn && hasDesktopLyrics) return 320L
+            return 1_500L
+        }
+
+        fun shouldTriggerProactiveNativeLookahead(
+            durationMs: Long,
+            positionMs: Long,
+            queuedCount: Int,
+            nextEntryStale: Boolean,
+            alreadyTriggeredForSeq: Boolean,
+            leadMs: Long = PROACTIVE_LOOKAHEAD_LEAD_MS,
+        ): Boolean {
+            if (alreadyTriggeredForSeq || durationMs <= 0L) return false
+            if (queuedCount >= 2 && !nextEntryStale) return false
+            val pos = positionMs.coerceAtLeast(0L)
+            val remaining = (durationMs - pos).coerceAtLeast(0L)
+            return remaining <= leadMs.coerceAtLeast(10_000L) || (durationMs <= 45_000L && pos >= 3_000L)
+        }
+
+        fun setAppInForeground(inForeground: Boolean) {
+            activeService?.onAppForegroundChanged(inForeground)
+        }
         const val MAX_PRECACHE_TRACK_BYTES = 32L * 1024L * 1024L
         const val LIBRARY_ROOT_ID = "melune_root"
         const val LIBRARY_QUEUE_ID = "melune_queue"

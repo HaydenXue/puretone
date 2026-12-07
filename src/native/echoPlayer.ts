@@ -199,6 +199,39 @@ export interface AudioCacheStats {
   maxMb: number;
 }
 
+export interface PlaybackFlightEvent {
+  tsMs: number;
+  tag: string;
+  detail: string;
+}
+
+export interface ProcessExitReasonInfo {
+  tsMs: number;
+  reasonCode: number;
+  reasonLabel: string;
+  description: string;
+  importance: number;
+}
+
+export interface PlaybackDiagnosticsLiveInfo {
+  isScreenOn?: boolean;
+  isAppInForeground?: boolean;
+  dualDeckActive?: boolean;
+  catalogSize?: number;
+  queuedCount?: number;
+  hasNativeSession?: boolean;
+  playMode?: string;
+  transitionMode?: string;
+  isPlaying?: boolean;
+}
+
+export interface PlaybackDiagnosticsReport {
+  events: PlaybackFlightEvent[];
+  processExits: ProcessExitReasonInfo[];
+  formattedText: string;
+  live: PlaybackDiagnosticsLiveInfo;
+}
+
 export interface EchoPlayerPluginInterface {
   load(options: {
     url: string;
@@ -303,6 +336,8 @@ export interface EchoPlayerPluginInterface {
   removeCachedTrack(options: { cacheKey: string }): Promise<{ removed: boolean }>;
   clearAudioCache(): Promise<{ cleared: boolean }>;
   getState(): Promise<PlayerStateSnapshot>;
+  getPlaybackDiagnostics(): Promise<PlaybackDiagnosticsReport>;
+  clearPlaybackDiagnostics(): Promise<{ cleared: boolean }>;
   addListener(eventName: 'timeUpdate', listener: (ev: PlayerTimeEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'stateChange', listener: (ev: PlayerStateEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'playerError', listener: (ev: PlayerErrorEvent) => void): Promise<PluginListenerHandle>;
@@ -787,6 +822,29 @@ export const echoPlayer = {
   async getState(): Promise<PlayerStateSnapshot> {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.getState();
     return getWebFallback().getState();
+  },
+  async getPlaybackDiagnostics(): Promise<PlaybackDiagnosticsReport> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getPlaybackDiagnostics().catch(() => ({
+        events: [],
+        processExits: [],
+        formattedText: '',
+        live: { isPlaying: false },
+      }));
+    }
+    return {
+      events: [],
+      processExits: [],
+      formattedText: '仅 Android 原生播放器支持记录后台保活诊断日志',
+      live: { isPlaying: false },
+    };
+  },
+  async clearPlaybackDiagnostics(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.clearPlaybackDiagnostics().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
+    return true;
   },
   async onTimeUpdate(cb: (ev: PlayerTimeEvent) => void): Promise<() => void> {
     if (Capacitor.isNativePlatform()) {

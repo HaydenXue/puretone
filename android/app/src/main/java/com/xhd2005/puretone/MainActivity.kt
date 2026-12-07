@@ -32,6 +32,9 @@ class MainActivity : BridgeActivity() {
         fun ensureWebViewAwakeForPlayback() {
             val act = activeActivityRef?.get() ?: return
             if (act.isFinishing || act.isDestroyed) return
+            // Only wake WebView when the screen is interactive (never force Chromium awake in screen-off Doze!)
+            val pm = act.getSystemService(POWER_SERVICE) as? android.os.PowerManager
+            if (pm != null && !pm.isInteractive) return
             act.runOnUiThread {
                 try {
                     act.bridge?.webView?.onResume()
@@ -79,6 +82,7 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         activeActivityRef = WeakReference(this)
+        EchoPlaybackService.setAppInForeground(true)
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
         DesktopLyricsOverlayManager.onAppResume(applicationContext)
@@ -129,29 +133,14 @@ class MainActivity : BridgeActivity() {
 
     override fun onPause() {
         super.onPause()
+        EchoPlaybackService.setAppInForeground(false)
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
-        // Capacitor's BridgeActivity.onPause() pauses WebView timers & renderer tasks;
-        // re-resume while music is actively playing so background OEM ROMs (ColorOS/OriginOS/HyperOS)
-        // don't immediately starve track-switch & FM replenishment callbacks.
-        if (EchoPlaybackService.isActivelyPlaying()) {
-            try {
-                bridge?.webView?.onResume()
-                bridge?.webView?.resumeTimers()
-            } catch (_: Exception) {
-            }
-        }
     }
 
     override fun onStop() {
         super.onStop()
+        EchoPlaybackService.setAppInForeground(false)
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, false)
-        if (EchoPlaybackService.isActivelyPlaying()) {
-            try {
-                bridge?.webView?.onResume()
-                bridge?.webView?.resumeTimers()
-            } catch (_: Exception) {
-            }
-        }
     }
 
     override fun onDestroy() {

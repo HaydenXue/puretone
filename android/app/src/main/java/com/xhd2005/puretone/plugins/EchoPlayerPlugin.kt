@@ -25,6 +25,7 @@ import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.NativeCatalogTrack
 import com.xhd2005.puretone.player.NativeKugouSession
 import com.xhd2005.puretone.player.NativeLyricLine
+import com.xhd2005.puretone.player.PlaybackFlightRecorder
 import com.xhd2005.puretone.player.PlayerBridgeListener
 import com.xhd2005.puretone.player.QueuedTrackEntry
 import com.xhd2005.puretone.player.SpatialEffectRepository
@@ -57,12 +58,14 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         super.handleOnDestroy()
     }
 
-    private fun startForegroundPlaybackServiceSafe() {
+    private fun startPlaybackServiceIfNeeded(autoPlay: Boolean) {
+        if (!autoPlay) return
         try {
             val intent = Intent(context, EchoPlaybackService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            context.startService(intent)
         } catch (_: Exception) {
-            // Fallback to MediaController bind when OS restricts background FGS start
+            // Fallback to MediaController bind when OS restricts background service start;
+            // Media3 promotes to foreground automatically once playback starts.
         }
     }
 
@@ -184,7 +187,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             ?: call.getInt("mixSongId")?.toLong()
             ?: 0L
 
-        startForegroundPlaybackServiceSafe()
+        startPlaybackServiceIfNeeded(autoPlay)
         ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
             svc.loadTrack(
                 url = url,
@@ -237,7 +240,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             ?: call.getInt("mixSongId")?.toLong()
             ?: 0L
 
-        startForegroundPlaybackServiceSafe()
+        startPlaybackServiceIfNeeded(autoPlay)
         ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
             svc.crossfadeToTrack(
                 url = url,
@@ -352,7 +355,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     @PluginMethod
     fun play(call: PluginCall) {
-        startForegroundPlaybackServiceSafe()
+        startPlaybackServiceIfNeeded(true)
         ensureServiceBound(onTimeout = { call.reject("Playback service unavailable") }) { svc ->
             svc.play()
             call.resolve()
@@ -995,6 +998,68 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             val out = JSObject()
             snap.forEach { (k, v) -> out.put(k, v) }
             call.resolve(out)
+        }
+    }
+
+    @PluginMethod
+    fun getPlaybackDiagnostics(call: PluginCall) {
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            val snap = PlaybackFlightRecorder.getSnapshot(appCtx)
+            val eventsArr = JSArray()
+            for (ev in snap.events) {
+                eventsArr.put(
+                    JSObject()
+                        .put("tsMs", ev.tsMs)
+                        .put("tag", ev.tag)
+                        .put("detail", ev.detail),
+                )
+            }
+            val exitsArr = JSArray()
+            for (ex in snap.processExits) {
+                exitsArr.put(
+                    JSObject()
+                        .put("tsMs", ex.tsMs)
+                        .put("reasonCode", ex.reasonCode)
+                        .put("reasonLabel", ex.reasonLabel)
+                        .put("description", ex.description)
+                        .put("importance", ex.importance),
+                )
+            }
+            val svc = EchoPlaybackService.activeService
+            if (svc != null) {
+                mainHandler.post {
+                    val liveObj = JSObject()
+                    try {
+                        svc.getLiveDiagnosticsMetadata().forEach { (k, v) -> liveObj.put(k, v) }
+                    } catch (_: Exception) {
+                    }
+                    call.resolve(
+                        JSObject()
+                            .put("events", eventsArr)
+                            .put("processExits", exitsArr)
+                            .put("formattedText", snap.formattedText)
+                            .put("live", liveObj),
+                    )
+                }
+            } else {
+                call.resolve(
+                    JSObject()
+                        .put("events", eventsArr)
+                        .put("processExits", exitsArr)
+                        .put("formattedText", snap.formattedText)
+                        .put("live", JSObject().put("isPlaying", false)),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun clearPlaybackDiagnostics(call: PluginCall) {
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            PlaybackFlightRecorder.clear(appCtx)
+            call.resolve(JSObject().put("cleared", true))
         }
     }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
+import iconActivity from '@iconify/icons-tabler/activity';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconAppWindow from '@iconify/icons-tabler/app-window';
 import iconBrandGithub from '@iconify/icons-tabler/brand-github';
@@ -25,9 +26,12 @@ import iconPalette from '@iconify/icons-tabler/palette';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
+import iconSun from '@iconify/icons-tabler/sun';
+import iconTrash from '@iconify/icons-tabler/trash';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconWorld from '@iconify/icons-tabler/world';
 import {
+  sanitizeLiquidGlassIntensity,
   useSettingsStore,
   type AccentThemeMode,
   type AppearanceMode,
@@ -35,6 +39,7 @@ import {
   type AudioCacheLimitMb,
   type DesktopLyricsColorPreset,
   type DesktopLyricsStyle,
+  type KeepScreenOnMode,
   type LandscapeStageMode,
   type LyricFontSize,
   type LyricRenderMode,
@@ -49,7 +54,7 @@ import {
   echoSystem,
   type DeviceRomInfo,
 } from '@/native/echoSystem';
-import { echoPlayer } from '@/native/echoPlayer';
+import { echoPlayer, type PlaybackDiagnosticsReport } from '@/native/echoPlayer';
 import { exportLocalBackupJson, restoreLocalBackupJson } from '@/services/backup/backupService';
 import {
   APP_AUTHOR,
@@ -82,6 +87,9 @@ const { t } = useI18n();
 const showLanguagePanel = ref(false);
 const showLyricsDisplayPanel = ref(false);
 const showSystemPermPanel = ref(false);
+const showBgDiagPanel = ref(false);
+const bgDiagLoading = ref(false);
+const bgDiagReport = ref<PlaybackDiagnosticsReport | null>(null);
 const showBackupPanel = ref(false);
 const showUpdateRoutePanel = ref(false);
 const showUpdateMorePanel = ref(false);
@@ -158,6 +166,18 @@ const appearanceOptions = computed<Array<{ id: AppearanceMode; label: string }>>
 const accentOptions = computed<Array<{ id: AccentThemeMode; label: string }>>(() => [
   { id: 'dynamic', label: t('settings.ac.dynamic') },
   { id: 'apple-red', label: t('settings.ac.red') },
+]);
+
+const glassPresets = computed<Array<{ value: number; label: string }>>(() => [
+  { value: 0, label: t('settings.glassPresetOff') },
+  { value: 55, label: t('settings.glassPresetBalanced') },
+  { value: 100, label: t('settings.glassPresetCrystal') },
+]);
+
+const keepScreenOnOptions = computed<Array<{ id: KeepScreenOnMode; label: string }>>(() => [
+  { id: 'off', label: t('settings.keepScreenOnOff') },
+  { id: 'lyrics', label: t('settings.keepScreenOnLyrics') },
+  { id: 'both', label: t('settings.keepScreenOnBoth') },
 ]);
 
 const langOptions = computed<Array<{ id: AppLocale; label: string }>>(() => [
@@ -267,6 +287,51 @@ function selectAccentMode(mode: AccentThemeMode) {
   settings.accentMode = mode;
 }
 
+function onGlassSliderInput(ev: Event) {
+  const target = ev.target as HTMLInputElement | null;
+  if (!target) return;
+  settings.liquidGlassIntensity = sanitizeLiquidGlassIntensity(target.value);
+}
+
+function selectGlassPreset(val: number) {
+  echoSystem.haptic('selection');
+  settings.liquidGlassIntensity = sanitizeLiquidGlassIntensity(val);
+}
+
+async function refreshBgDiagnostics() {
+  if (bgDiagLoading.value) return;
+  bgDiagLoading.value = true;
+  try {
+    bgDiagReport.value = await echoPlayer.getPlaybackDiagnostics();
+  } finally {
+    bgDiagLoading.value = false;
+  }
+}
+
+function toggleBgDiagPanel() {
+  echoSystem.haptic('selection');
+  showBgDiagPanel.value = !showBgDiagPanel.value;
+  if (showBgDiagPanel.value) {
+    void refreshBgDiagnostics();
+  }
+}
+
+async function handleCopyBgDiagnostics() {
+  echoSystem.haptic('light');
+  const rep = bgDiagReport.value ?? (await echoPlayer.getPlaybackDiagnostics());
+  bgDiagReport.value = rep;
+  const text = rep.formattedText || t('settings.bgDiagEmpty');
+  await echoSystem.copyToClipboard(text);
+  ui.showToast(t('settings.bgDiagCopiedToast'));
+}
+
+async function handleClearBgDiagnostics() {
+  echoSystem.haptic('medium');
+  await echoPlayer.clearPlaybackDiagnostics();
+  await refreshBgDiagnostics();
+  ui.showToast(t('settings.bgDiagClearedToast'));
+}
+
 async function refreshDeviceStats() {
   const [perm, overlayPerm, batteryOk, cache, snapStats, ver, rom] = await Promise.all([
     echoSystem.checkNotificationPermission(),
@@ -296,6 +361,7 @@ watch(
     } else if (!open) {
       showBackupPanel.value = false;
       showSystemPermPanel.value = false;
+      showBgDiagPanel.value = false;
     }
   },
   { immediate: true },
@@ -525,18 +591,23 @@ async function openExternalLink(url: string) {
 async function handleCopyDiagnostics() {
   echoSystem.haptic('light');
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
-  const info = [
+  const playbackDiag = await echoPlayer.getPlaybackDiagnostics().catch(() => null);
+  const infoLines = [
     `App: MELUNE v${appVersion.value}`,
     `Channel: ${settings.updateChannel} (${settings.updateMirrorMode})`,
-    `Theme: ${settings.appearance} / ${settings.accentMode}`,
+    `Theme: ${settings.appearance} / ${settings.accentMode} / Glass=${settings.liquidGlassIntensity}%`,
+    `KeepScreenOn: ${settings.keepScreenOnMode}`,
     `Quality: ${settings.quality} / EQ: ${settings.eqPreset}`,
     `DesktopLyrics: enabled=${settings.desktopLyricsEnabled}, perm=${lockScreenPermGranted.value}, style=${settings.desktopLyricsStyle}, inApp=${settings.desktopLyricsShowInApp}`,
     `Device: rom=${romInfo.value?.rom || 'unknown'}, sdk=${romInfo.value?.sdkInt || '?'}, batteryUnrestricted=${batteryUnrestricted.value}`,
     `Plugins: ${plugins.installed.filter((p) => p.enabled).length}/${plugins.installed.length} enabled`,
     `AudioCache: ${cacheUsedLabel.value} / ${cacheLimitLabel.value}`,
     `UA: ${ua}`,
-  ].join('\n');
-  await echoSystem.copyToClipboard(info);
+  ];
+  if (playbackDiag?.formattedText) {
+    infoLines.push('', playbackDiag.formattedText);
+  }
+  await echoSystem.copyToClipboard(infoLines.join('\n'));
   ui.showToast(t('about.diagnosticsCopied'));
 }
 </script>
@@ -651,6 +722,72 @@ async function handleCopyDiagnostics() {
               :icon="iconCheck"
               class="w-4 h-4 am-accent-text shrink-0"
             />
+          </button>
+        </div>
+      </div>
+
+      <!-- Global Liquid Glass Intensity Slider (0%–100%, Live Preview) -->
+      <div class="px-4 py-3.5 space-y-2.5" data-liquid-glass-card>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="st-badge st-tone-blue">
+              <Icon :icon="iconSparkles" class="w-4 h-4" />
+            </span>
+            <div class="min-w-0">
+              <div class="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+                {{ t('settings.glassTitle') }}
+              </div>
+              <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ t('settings.glassSub') }}
+              </div>
+            </div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-bold am-accent-text tabular-nums shrink-0">
+            {{ settings.liquidGlassIntensity }}%
+          </span>
+        </div>
+
+        <!-- Compact Live Ambient Liquid Glass Preview Strip -->
+        <div class="st-glass-preview-stage" aria-hidden="true">
+          <span class="st-glass-orb st-glass-orb-a" />
+          <span class="st-glass-orb st-glass-orb-b" />
+          <div class="relative z-10 flex items-center justify-between gap-2 w-full">
+            <div class="lg-capsule h-8 px-3 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold text-[var(--text-primary)]">
+              <span class="w-2 h-2 rounded-full am-accent-bg shrink-0" />
+              <span class="truncate">{{ t('settings.glassPreviewLabel') }}</span>
+            </div>
+            <span class="lg-fluid-btn h-7.5 px-2.5 rounded-full inline-flex items-center text-[11px] font-semibold text-white shrink-0 tabular-nums">
+              {{ settings.liquidGlassIntensity }}%
+            </span>
+          </div>
+        </div>
+
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          :value="settings.liquidGlassIntensity"
+          class="st-glass-range w-full"
+          data-liquid-glass-slider
+          @input="onGlassSliderInput"
+        />
+
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            v-for="preset in glassPresets"
+            :key="preset.value"
+            type="button"
+            class="h-7.5 px-2 rounded-xl text-[11.5px] font-semibold border-0 am-tap truncate transition-colors"
+            :class="
+              settings.liquidGlassIntensity === preset.value
+                ? 'am-accent-bg text-white shadow-xs'
+                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+            "
+            :data-liquid-glass-preset="preset.value"
+            @click="selectGlassPreset(preset.value)"
+          >
+            {{ preset.label }}
           </button>
         </div>
       </div>
@@ -843,6 +980,21 @@ async function handleCopyDiagnostics() {
               </div>
               <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
             </label>
+
+            <div class="p-3 space-y-2" data-keep-screen-on-setting>
+              <div class="flex items-center gap-2">
+                <Icon :icon="iconSun" class="w-3.5 h-3.5 text-[#e08200] shrink-0" />
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">
+                    {{ t('settings.keepScreenOnTitle') }}
+                  </div>
+                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                    {{ t('settings.keepScreenOnSub') }}
+                  </div>
+                </div>
+              </div>
+              <SegmentedControl v-model="settings.keepScreenOnMode" :options="keepScreenOnOptions" />
+            </div>
           </div>
         </div>
       </div>
@@ -1071,6 +1223,77 @@ async function handleCopyDiagnostics() {
           <p class="m-0 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
             {{ t('settings.oemBgKeepAliveHint', { rom: romInfo?.romDisplayName || 'Android' }) }}
           </p>
+
+          <!-- Collapsible Zero-Permission Playback Flight Recorder & OS Exit Reason Audit -->
+          <div class="pt-1 space-y-2" data-bg-diag-section>
+            <button
+              type="button"
+              class="w-full h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] border-0 flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--text-primary)] am-tap"
+              data-bg-diag-toggle
+              @click="toggleBgDiagPanel"
+            >
+              <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
+                <Icon :icon="iconActivity" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+                <span class="truncate">{{ t('settings.bgDiagToggle') }}</span>
+              </span>
+              <Icon
+                :icon="iconChevronDown"
+                class="w-3.5 h-3.5 shrink-0 opacity-70 transition-transform"
+                :class="{ 'rotate-180': showBgDiagPanel }"
+              />
+            </button>
+
+            <div v-if="showBgDiagPanel" class="st-inset-box p-3 space-y-2.5" data-bg-diag-panel>
+              <p class="m-0 text-[10.5px] text-[var(--text-secondary)] leading-relaxed">
+                {{ t('settings.bgDiagHint') }}
+              </p>
+
+              <div v-if="bgDiagReport?.live" class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold">
+                <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)]">
+                  {{ bgDiagReport.live.dualDeckActive ? '前台双轨混音' : '单轨无缝模式' }}
+                </span>
+                <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] tabular-nums">
+                  目录 {{ bgDiagReport.live.catalogSize ?? 0 }} 首
+                </span>
+                <span class="px-2 py-0.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] tabular-nums">
+                  预解 {{ bgDiagReport.live.queuedCount ?? 0 }} 首
+                </span>
+              </div>
+
+              <pre
+                class="m-0 p-2.5 rounded-xl bg-[var(--bg-card)] text-[10.5px] leading-relaxed text-[var(--text-secondary)] font-mono whitespace-pre-wrap break-all max-h-48 overflow-y-auto select-text"
+                data-bg-diag-log
+              >{{ bgDiagReport?.formattedText || t('settings.bgDiagEmpty') }}</pre>
+
+              <div class="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  class="h-7.5 px-2 rounded-xl bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 inline-flex items-center justify-center gap-1 am-tap"
+                  :disabled="bgDiagLoading"
+                  @click="refreshBgDiagnostics"
+                >
+                  <Icon :icon="iconRefresh" class="w-3.5 h-3.5 shrink-0" :class="{ 'animate-spin': bgDiagLoading }" />
+                  <span>{{ t('settings.bgDiagRefresh') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="h-7.5 px-2 rounded-xl am-accent-bg text-white text-[11.5px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap"
+                  @click="handleCopyBgDiagnostics"
+                >
+                  <Icon :icon="iconCopy" class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ t('settings.bgDiagCopy') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="h-7.5 px-2 rounded-xl bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-secondary)] border-0 inline-flex items-center justify-center gap-1 am-tap"
+                  @click="handleClearBgDiagnostics"
+                >
+                  <Icon :icon="iconTrash" class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ t('settings.bgDiagClear') }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1650,6 +1873,61 @@ async function handleCopyDiagnostics() {
 
 .st-cache-fill {
   background: linear-gradient(90deg, var(--accent) 0%, #6366f1 100%);
+}
+
+.st-glass-preview-stage {
+  position: relative;
+  height: 54px;
+  border-radius: 16px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  background: linear-gradient(135deg, #254099 0%, #6c3dd6 52%, #e04f7a 100%);
+  border: 0.5px solid var(--hairline);
+}
+
+.st-glass-orb {
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.st-glass-orb-a {
+  width: 68px;
+  height: 68px;
+  left: 16%;
+  top: -18px;
+  background: rgba(255, 224, 130, 0.72);
+}
+
+.st-glass-orb-b {
+  width: 64px;
+  height: 64px;
+  right: 12%;
+  bottom: -20px;
+  background: rgba(56, 217, 169, 0.72);
+}
+
+.st-glass-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  outline: none;
+  cursor: pointer;
+}
+
+.st-glass-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
 }
 
 .ml-about-hero {

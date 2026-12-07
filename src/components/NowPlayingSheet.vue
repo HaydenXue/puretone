@@ -53,6 +53,7 @@ import {
   ROTATION_WAIT_CEILING_MS,
   type OrientationTransitionPhase,
 } from '@/utils/orientationTransition';
+import { shouldKeepNowPlayingScreenOn } from '@/utils/keepScreenOnPolicy';
 import { useDecodedCover } from '@/composables/useDecodedCover';
 import { useResponsiveViewport } from '@/composables/useResponsiveViewport';
 import { usePlayerStore } from '@/stores/player';
@@ -1270,7 +1271,28 @@ watch(
   },
 );
 
+const effectiveKeepScreenOn = computed(() =>
+  shouldKeepNowPlayingScreenOn({
+    mode: settings.keepScreenOnMode,
+    nowPlayingOpen: ui.nowPlayingOpen,
+    isPlaying: player.isPlaying,
+    nowPlayingMode: ui.nowPlayingMode,
+    isLandscape: isLandscape.value,
+    isTabletLandscapeSplit: isTabletLandscapeSplit.value,
+    tabletRightTab: tabletRightTab.value,
+  }),
+);
+
+watch(
+  effectiveKeepScreenOn,
+  (enabled) => {
+    void echoSystem.setKeepScreenOn(enabled);
+  },
+  { immediate: true },
+);
+
 onUnmounted(() => {
+  void echoSystem.setKeepScreenOn(false);
   setDocumentDarkBackdrop(false);
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleViewportResize);
@@ -2599,9 +2621,11 @@ function onTapPluginFooterAction(act: (typeof plugins.playerFooterActions)[numbe
 }
 
 .np-glass-chip {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.11) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.18);
-  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: var(--lg-fluid-btn-bg);
+  backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 180%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 180%));
+  box-shadow: var(--lg-fluid-btn-shadow);
+  border: 0.5px solid var(--lg-fluid-btn-border);
 }
 
 .np-stage-host {

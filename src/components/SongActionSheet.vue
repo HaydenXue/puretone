@@ -20,12 +20,13 @@ import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconClock from '@iconify/icons-tabler/clock';
+import iconSun from '@iconify/icons-tabler/sun';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
-import { useSettingsStore } from '@/stores/settings';
+import { useSettingsStore, type KeepScreenOnMode } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
@@ -99,6 +100,17 @@ const sleepOptions = computed<Array<{ id: SleepTimerMode; label: string }>>(() =
   { id: '60', label: t('song.sleep60') },
   { id: 'track', label: t('song.sleepTrack') },
 ]);
+
+const keepScreenOptions = computed<Array<{ id: KeepScreenOnMode; label: string }>>(() => [
+  { id: 'off', label: t('settings.keepScreenOnOff') },
+  { id: 'lyrics', label: t('settings.keepScreenOnLyrics') },
+  { id: 'both', label: t('settings.keepScreenOnBoth') },
+]);
+
+function selectKeepScreenOnMode(mode: KeepScreenOnMode) {
+  echoSystem.haptic('selection');
+  settings.keepScreenOnMode = mode;
+}
 
 function close() {
   ui.closeSongActions();
@@ -362,6 +374,37 @@ async function copyTitle() {
                         : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                     "
                     @click="player.setSleepTimer(opt.id)"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="am-hairline-t pt-3" data-song-action-keep-screen>
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                    <span class="sas-row-icon bg-[#ff9500]/14 text-[#e08200]">
+                      <Icon :icon="iconSun" class="w-3.5 h-3.5" />
+                    </span>
+                    <span>{{ t('song.keepScreenOn') }}</span>
+                  </div>
+                  <span v-if="settings.keepScreenOnMode !== 'off'" class="text-[11.5px] font-semibold am-accent-text">
+                    {{ keepScreenOptions.find((o) => o.id === settings.keepScreenOnMode)?.label }}
+                  </span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <button
+                    v-for="opt in keepScreenOptions"
+                    :key="opt.id"
+                    type="button"
+                    class="h-8 px-1.5 rounded-xl text-[11.5px] font-semibold border-0 am-tap transition-colors truncate"
+                    :class="
+                      settings.keepScreenOnMode === opt.id
+                        ? 'am-accent-bg text-white shadow-xs'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                    "
+                    :data-keep-screen-opt="opt.id"
+                    @click="selectKeepScreenOnMode(opt.id)"
                   >
                     {{ opt.label }}
                   </button>

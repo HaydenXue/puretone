@@ -1,14 +1,18 @@
 package com.xhd2005.puretone
 
 import androidx.media3.common.HeartRating
+import androidx.media3.common.Player
 import androidx.media3.common.StarRating
 import com.xhd2005.puretone.player.ColorOsLyricsPublisher
 import com.xhd2005.puretone.player.DeviceRom
 import com.xhd2005.puretone.player.DeviceRomDetector
 import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.FlightEvent
 import com.xhd2005.puretone.player.NativeCatalogTrack
 import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.player.NativeTrackResolver
+import com.xhd2005.puretone.player.PlaybackFlightRecorder
+import com.xhd2005.puretone.player.ProcessExitSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -155,5 +159,173 @@ class NativePlaybackAndIslandTest {
         assertTrue(EchoPlaybackService.isStartOfTrackFailure(4_999L))
         assertFalse(EchoPlaybackService.isStartOfTrackFailure(5_000L))
         assertFalse(EchoPlaybackService.isStartOfTrackFailure(90_000L))
+    }
+
+    @Test
+    fun playbackService_backgroundAutoStopFixes_eofGuardDualDeckTickerAndLookahead() {
+        // RC-1: STATE_ENDED keeps playWhenReady=true in ExoPlayer — autonomous fallback MUST still run!
+        assertTrue(
+            EchoPlaybackService.shouldRunEofAutonomousFallback(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_ENDED,
+            ),
+        )
+        assertTrue(
+            EchoPlaybackService.shouldRunEofAutonomousFallback(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_IDLE,
+            ),
+        )
+        assertFalse(
+            EchoPlaybackService.shouldRunEofAutonomousFallback(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+            ),
+        )
+        assertFalse(
+            EchoPlaybackService.shouldRunEofAutonomousFallback(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+            ),
+        )
+
+        // RC-4: Dual-deck crossfade ONLY when foreground + screen-ON; single-deck native gapless when bg/screen-OFF
+        assertTrue(EchoPlaybackService.shouldUseDualDeckOverlap("rhythm", isAppInForeground = true, isScreenOn = true))
+        assertTrue(EchoPlaybackService.shouldUseDualDeckOverlap("natural", isAppInForeground = true, isScreenOn = true))
+        assertTrue(EchoPlaybackService.shouldUseDualDeckOverlap("fade", isAppInForeground = true, isScreenOn = true))
+        assertFalse(EchoPlaybackService.shouldUseDualDeckOverlap("gapless", isAppInForeground = true, isScreenOn = true))
+        assertFalse(EchoPlaybackService.shouldUseDualDeckOverlap("off", isAppInForeground = true, isScreenOn = true))
+        assertFalse(EchoPlaybackService.shouldUseDualDeckOverlap("rhythm", isAppInForeground = false, isScreenOn = true))
+        assertFalse(EchoPlaybackService.shouldUseDualDeckOverlap("rhythm", isAppInForeground = true, isScreenOn = false))
+        assertFalse(EchoPlaybackService.shouldUseDualDeckOverlap("fade", isAppInForeground = false, isScreenOn = false))
+
+        // RC-5: Adaptive ticker stops completely when inactive (0ms) and backs off when screen-off (1500ms)
+        assertEquals(0L, EchoPlaybackService.computeTickerIntervalMs(false, true, true, true))
+        assertEquals(160L, EchoPlaybackService.computeTickerIntervalMs(true, true, true, false))
+        assertEquals(320L, EchoPlaybackService.computeTickerIntervalMs(true, false, true, true))
+        assertEquals(1_500L, EchoPlaybackService.computeTickerIntervalMs(true, false, true, false))
+        assertEquals(1_500L, EchoPlaybackService.computeTickerIntervalMs(true, false, false, true))
+
+        // Proactive 35s lookahead prevents STATE_ENDED from ever firing between tracks
+        assertFalse(
+            EchoPlaybackService.shouldTriggerProactiveNativeLookahead(
+                durationMs = 240_000L,
+                positionMs = 100_000L,
+                queuedCount = 1,
+                nextEntryStale = false,
+                alreadyTriggeredForSeq = false,
+            ),
+        )
+        assertTrue(
+            EchoPlaybackService.shouldTriggerProactiveNativeLookahead(
+                durationMs = 240_000L,
+                positionMs = 206_000L,
+                queuedCount = 1,
+                nextEntryStale = false,
+                alreadyTriggeredForSeq = false,
+            ),
+        )
+        assertFalse(
+            EchoPlaybackService.shouldTriggerProactiveNativeLookahead(
+                durationMs = 240_000L,
+                positionMs = 220_000L,
+                queuedCount = 2,
+                nextEntryStale = false,
+                alreadyTriggeredForSeq = false,
+            ),
+        )
+        assertTrue(
+            EchoPlaybackService.shouldTriggerProactiveNativeLookahead(
+                durationMs = 240_000L,
+                positionMs = 220_000L,
+                queuedCount = 2,
+                nextEntryStale = true,
+                alreadyTriggeredForSeq = false,
+            ),
+        )
+        assertFalse(
+            EchoPlaybackService.shouldTriggerProactiveNativeLookahead(
+                durationMs = 240_000L,
+                positionMs = 220_000L,
+                queuedCount = 1,
+                nextEntryStale = true,
+                alreadyTriggeredForSeq = true,
+            ),
+        )
+
+        assertEquals(3_500L, EchoPlaybackService.TRIAL_RECOVERY_FALLBACK_TIMEOUT_MS)
+        assertEquals(8, EchoPlaybackService.MAX_CONSECUTIVE_NATIVE_SKIPS)
+    }
+
+    @Test
+    fun nativeTrackResolver_dfidCacheKeysPrivilegeHashesAndV6Parser() {
+        val generated = NativeTrackResolver.ensureDfid("-")
+        assertEquals(24, generated.length)
+        assertTrue(generated.all { it.isLetterOrDigit() })
+        assertEquals("existingDfid123456789012", NativeTrackResolver.ensureDfid("existingDfid123456789012"))
+
+        val track = NativeCatalogTrack(
+            id = "kg_42",
+            hash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            title = "夜曲",
+            artist = "周杰伦",
+            durationMs = 226_000L,
+        )
+        val keys = NativeTrackResolver.buildCandidateCacheKeys(track, "flac").map { it.second }
+        assertTrue(keys.first() == "v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:flac:official")
+        assertTrue(keys.contains("v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:320:official"))
+        assertTrue(keys.contains("v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:128:kuwo"))
+
+        val privJson = """{"status":1,"data":[{"relate_goods":[{"quality":"320","hash":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},{"quality":"flac","hash":"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"},{"quality":"high","hash":"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}]}]}"""
+        val enriched = NativeTrackResolver.extractPrivilegeHashesFromJson(privJson, track)
+        assertEquals("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", enriched.hash320)
+        assertEquals("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", enriched.hashFlac)
+        assertEquals("DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD", enriched.hashHigh)
+
+        val v6Json = """{"status":1,"url":["https://cdn.example.com/song.flac"],"timeLength":226000,"trans_param":{"musicpack_advance":0}}"""
+        val parsedFull = NativeTrackResolver.parseV6PrivUrlResponse(v6Json, track, "flac")
+        assertNotNull(parsedFull)
+        assertEquals("https://cdn.example.com/song.flac", parsedFull!!.url)
+        assertFalse(parsedFull.isTrial)
+
+        val v6TrialJson = """{"status":1,"url":["https://cdn.example.com/trial.mp3"],"timeLength":60000}"""
+        val parsedTrial = NativeTrackResolver.parseV6PrivUrlResponse(v6TrialJson, track, "128")
+        assertNotNull(parsedTrial)
+        assertTrue(parsedTrial!!.isTrial)
+    }
+
+    @Test
+    fun playbackFlightRecorder_boundedRingBufferSerializationAndExitDescriptions() {
+        val ring = ArrayDeque<FlightEvent>()
+        for (i in 1..55) {
+            PlaybackFlightRecorder.appendBounded(ring, FlightEvent(1000L * i, "TAG_$i", "detail\t$i\nline"), maxSize = 40)
+        }
+        assertEquals(40, ring.size)
+        assertEquals("TAG_16", ring.first().tag)
+        assertEquals("TAG_55", ring.last().tag)
+
+        val raw = PlaybackFlightRecorder.serializeEvents(ring)
+        val restored = PlaybackFlightRecorder.deserializeEvents(raw, maxSize = 40)
+        assertEquals(40, restored.size)
+        assertEquals("TAG_16", restored.first().tag)
+        assertEquals("TAG_55", restored.last().tag)
+        assertFalse(restored.last().detail.contains('\t'))
+        assertFalse(restored.last().detail.contains('\n'))
+
+        assertTrue(PlaybackFlightRecorder.describeExitReason(3).contains("LMK"))
+        assertTrue(PlaybackFlightRecorder.describeExitReason(9).contains("EXCESSIVE_RESOURCE"))
+        assertTrue(PlaybackFlightRecorder.describeExitReason(14).contains("OS_FREEZER"))
+
+        val report = PlaybackFlightRecorder.formatDiagnosticsReport(
+            events = listOf(FlightEvent(1700000000000L, "EOF_AUTO", "triggering native advance")),
+            processExits = listOf(ProcessExitSummary(1700000001000L, 9, PlaybackFlightRecorder.describeExitReason(9), "bg drain", 400)),
+        )
+        assertTrue(report.contains("系统进程历史退出记录"))
+        assertTrue(report.contains("EXCESSIVE_RESOURCE"))
+        assertTrue(report.contains("EOF_AUTO: triggering native advance"))
     }
 }

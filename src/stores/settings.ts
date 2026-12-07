@@ -17,6 +17,22 @@ import {
   type TransitionModeId,
 } from '@/native/echoPlayer';
 import { applyLocaleToDocument, resolveEffectiveLocale } from '@/i18n';
+import {
+  applyLiquidGlassToDocument,
+  DEFAULT_LIQUID_GLASS_INTENSITY,
+  sanitizeLiquidGlassIntensity,
+} from '@/utils/liquidGlassTheme';
+import {
+  sanitizeKeepScreenOnMode,
+  type KeepScreenOnMode,
+} from '@/utils/keepScreenOnPolicy';
+
+export {
+  DEFAULT_LIQUID_GLASS_INTENSITY,
+  sanitizeLiquidGlassIntensity,
+  sanitizeKeepScreenOnMode,
+  type KeepScreenOnMode,
+};
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
 export type AccentThemeMode = 'dynamic' | 'apple-red';
@@ -38,6 +54,7 @@ export type { SongEffectId };
 export interface PersistedSettings {
   appearance: AppearanceMode;
   accentMode: AccentThemeMode;
+  liquidGlassIntensity: number;
   locale: AppLocale;
   lyricFontSize: LyricFontSize;
   lyricRenderMode: LyricRenderMode;
@@ -64,6 +81,7 @@ export interface PersistedSettings {
   showTranslation: boolean;
   showCoverLyricsPreview: boolean;
   showLockScreenLyrics: boolean;
+  keepScreenOnMode: KeepScreenOnMode;
   desktopLyricsEnabled: boolean;
   desktopLyricsDualLine: boolean;
   desktopLyricsFontSize: LyricFontSize;
@@ -84,6 +102,7 @@ const STORAGE_KEY = 'settings.v1';
 const DEFAULTS: PersistedSettings = {
   appearance: 'system',
   accentMode: 'dynamic',
+  liquidGlassIntensity: DEFAULT_LIQUID_GLASS_INTENSITY,
   locale: 'system',
   lyricFontSize: 'standard',
   lyricRenderMode: 'karaoke',
@@ -110,6 +129,7 @@ const DEFAULTS: PersistedSettings = {
   showTranslation: true,
   showCoverLyricsPreview: true,
   showLockScreenLyrics: false,
+  keepScreenOnMode: 'off',
   desktopLyricsEnabled: false,
   desktopLyricsDualLine: true,
   desktopLyricsFontSize: 'standard',
@@ -253,6 +273,7 @@ export function sanitizeWetMix(raw: unknown): number {
 export const useSettingsStore = defineStore('settings', () => {
   const appearance = ref<AppearanceMode>(DEFAULTS.appearance);
   const accentMode = ref<AccentThemeMode>(DEFAULTS.accentMode);
+  const liquidGlassIntensity = ref<number>(DEFAULTS.liquidGlassIntensity);
   const locale = ref<AppLocale>(DEFAULTS.locale);
   const lyricFontSize = ref<LyricFontSize>(DEFAULTS.lyricFontSize);
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
@@ -279,6 +300,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
+  const keepScreenOnMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode);
   const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
   const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
   const desktopLyricsFontSize = ref<LyricFontSize>(DEFAULTS.desktopLyricsFontSize);
@@ -317,6 +339,13 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   watch(isDark, () => applyThemeClass(), { immediate: true });
+  watch(
+    [isDark, liquidGlassIntensity],
+    () => {
+      applyLiquidGlassToDocument(liquidGlassIntensity.value, isDark.value);
+    },
+    { immediate: true },
+  );
   watch(
     locale,
     (loc) => {
@@ -478,6 +507,7 @@ export const useSettingsStore = defineStore('settings', () => {
     const saved = await echoSystem.kvGetJson<Partial<PersistedSettings>>(STORAGE_KEY, {});
     appearance.value = saved.appearance ?? DEFAULTS.appearance;
     accentMode.value = saved.accentMode ?? DEFAULTS.accentMode;
+    liquidGlassIntensity.value = sanitizeLiquidGlassIntensity(saved.liquidGlassIntensity);
     locale.value = saved.locale ?? DEFAULTS.locale;
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
@@ -513,6 +543,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
+    keepScreenOnMode.value = sanitizeKeepScreenOnMode(saved.keepScreenOnMode);
     desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
     desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
     desktopLyricsFontSize.value = sanitizeLyricFontSize(saved.desktopLyricsFontSize);
@@ -528,6 +559,7 @@ export const useSettingsStore = defineStore('settings', () => {
     customUpdateMirror.value = typeof saved.customUpdateMirror === 'string' ? saved.customUpdateMirror.trim() : '';
     hydrated = true;
     applyThemeClass();
+    applyLiquidGlassToDocument(liquidGlassIntensity.value, isDark.value);
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     syncEqToNative();
@@ -563,6 +595,7 @@ export const useSettingsStore = defineStore('settings', () => {
     [
       appearance,
       accentMode,
+      liquidGlassIntensity,
       locale,
       lyricFontSize,
       lyricRenderMode,
@@ -589,6 +622,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation,
       showCoverLyricsPreview,
       showLockScreenLyrics,
+      keepScreenOnMode,
       desktopLyricsEnabled,
       desktopLyricsDualLine,
       desktopLyricsFontSize,
@@ -635,6 +669,7 @@ export const useSettingsStore = defineStore('settings', () => {
     return {
       appearance: appearance.value,
       accentMode: accentMode.value,
+      liquidGlassIntensity: sanitizeLiquidGlassIntensity(liquidGlassIntensity.value),
       locale: locale.value,
       lyricFontSize: lyricFontSize.value,
       lyricRenderMode: lyricRenderMode.value,
@@ -661,6 +696,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showTranslation: showTranslation.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
+      keepScreenOnMode: sanitizeKeepScreenOnMode(keepScreenOnMode.value),
       desktopLyricsEnabled: desktopLyricsEnabled.value,
       desktopLyricsDualLine: desktopLyricsDualLine.value,
       desktopLyricsFontSize: desktopLyricsFontSize.value,
@@ -680,6 +716,9 @@ export const useSettingsStore = defineStore('settings', () => {
   async function importSnapshot(saved: Partial<PersistedSettings>) {
     if (saved.appearance) appearance.value = saved.appearance;
     if (saved.accentMode) accentMode.value = saved.accentMode;
+    if (saved.liquidGlassIntensity !== undefined) {
+      liquidGlassIntensity.value = sanitizeLiquidGlassIntensity(saved.liquidGlassIntensity);
+    }
     if (saved.locale) locale.value = saved.locale;
     if (saved.lyricFontSize) lyricFontSize.value = saved.lyricFontSize;
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
@@ -718,6 +757,9 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
+    if (saved.keepScreenOnMode !== undefined) {
+      keepScreenOnMode.value = sanitizeKeepScreenOnMode(saved.keepScreenOnMode);
+    }
     if (typeof saved.desktopLyricsEnabled === 'boolean') desktopLyricsEnabled.value = saved.desktopLyricsEnabled;
     if (typeof saved.desktopLyricsDualLine === 'boolean') desktopLyricsDualLine.value = saved.desktopLyricsDualLine;
     if (saved.desktopLyricsFontSize !== undefined) {
@@ -744,6 +786,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.updateChannel !== undefined) updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
     if (typeof saved.customUpdateMirror === 'string') customUpdateMirror.value = saved.customUpdateMirror.trim();
     applyThemeClass();
+    applyLiquidGlassToDocument(liquidGlassIntensity.value, isDark.value);
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     syncEqToNative();
@@ -776,6 +819,7 @@ export const useSettingsStore = defineStore('settings', () => {
   return {
     appearance,
     accentMode,
+    liquidGlassIntensity,
     locale,
     lyricFontSize,
     lyricRenderMode,
@@ -810,6 +854,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showTranslation,
     showCoverLyricsPreview,
     showLockScreenLyrics,
+    keepScreenOnMode,
     desktopLyricsEnabled,
     desktopLyricsDualLine,
     desktopLyricsFontSize,

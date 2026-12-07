@@ -114,8 +114,8 @@ const selectedPoolLabel = computed(() => {
 const isPlayingSelectedRoam = computed(
   () =>
     player.playMode === 'fm' &&
-    player.fmMode === selectedMode.value &&
-    player.fmPoolId === selectedPoolId.value &&
+    player.activeFmMode === selectedMode.value &&
+    player.activeFmPoolId === selectedPoolId.value &&
     Boolean(player.currentSong),
 );
 
@@ -132,12 +132,12 @@ const vinylCovers = computed<string[]>(() => {
       out.push(clean);
     }
   };
-  if (player.playMode === 'fm' && player.currentSong?.coverUrl) {
+  if (isPlayingSelectedRoam.value && player.currentSong?.coverUrl) {
     pushCover(player.currentSong.coverUrl);
     for (let i = player.currentIndex + 1; i < player.queue.length && out.length < 3; i += 1) {
       pushCover(player.queue[i]?.coverUrl);
     }
-  } else if (player.currentSong?.coverUrl) {
+  } else if (player.playMode !== 'fm' && player.currentSong?.coverUrl) {
     pushCover(player.currentSong.coverUrl);
   }
   for (const s of player.recentPlays) {
@@ -219,12 +219,7 @@ function cancelPendingFmStart() {
   startingPlayback.value = false;
 }
 
-async function handlePrimaryRoamPlay() {
-  echoSystem.haptic('light');
-  if (isPlayingSelectedRoam.value) {
-    await player.togglePlay();
-    return;
-  }
+async function startOrRefreshSelectedRoam() {
   const op = ++startOpSeq;
   startingPlayback.value = true;
   clearStartSlowTimer();
@@ -245,6 +240,20 @@ async function handlePrimaryRoamPlay() {
       startingPlayback.value = false;
     }
   }
+}
+
+async function handlePrimaryRoamPlay() {
+  echoSystem.haptic('light');
+  if (isPlayingSelectedRoam.value) {
+    await player.togglePlay();
+    return;
+  }
+  await startOrRefreshSelectedRoam();
+}
+
+async function forceRefreshSelectedRoam() {
+  echoSystem.haptic('selection');
+  await startOrRefreshSelectedRoam();
 }
 
 async function handleDislikeSkip() {
@@ -463,6 +472,18 @@ onBeforeUnmount(() => {
 
               <div class="flex items-center gap-2 shrink-0">
                 <button
+                  v-if="isPlayingSelectedRoam && !startingPlayback"
+                  type="button"
+                  class="h-10.5 px-3 rounded-full fm-stage-sec-btn text-[12px] font-semibold inline-flex items-center gap-1 am-tap"
+                  aria-label="换一批推荐"
+                  title="换一批推荐"
+                  data-fm-refresh-btn
+                  @click="forceRefreshSelectedRoam"
+                >
+                  <Icon :icon="iconRefresh" class="w-3.5 h-3.5 shrink-0" />
+                  <span>换一批</span>
+                </button>
+                <button
                   v-if="player.playMode === 'fm' && player.currentSong"
                   type="button"
                   class="w-10.5 h-10.5 rounded-full fm-stage-sec-btn flex items-center justify-center am-tap"
@@ -496,7 +517,11 @@ onBeforeUnmount(() => {
                         ? '调频中'
                         : isPlayingSelectedRoam && player.isPlaying
                           ? '暂停'
-                          : '开始播放'
+                          : isPlayingSelectedRoam
+                            ? '继续播放'
+                            : player.playMode === 'fm'
+                              ? '切换并播放'
+                              : '开始播放'
                     }}
                   </span>
                 </button>
@@ -554,7 +579,7 @@ onBeforeUnmount(() => {
               class="fm-station-tile am-tap"
               :class="{
                 'is-playing':
-                  player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid,
+                  player.playMode === 'fm' && player.activeFmMode === 'radio' && player.activeFmStationId === st.fmid,
               }"
               @click="playStation(st)"
             >
@@ -616,7 +641,7 @@ onBeforeUnmount(() => {
             class="fm-station-tile am-tap"
             :class="{
               'is-playing':
-                player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid,
+                player.playMode === 'fm' && player.activeFmMode === 'radio' && player.activeFmStationId === st.fmid,
             }"
             @click="playStation(st)"
           >
@@ -631,7 +656,7 @@ onBeforeUnmount(() => {
               <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{{ st.category || '风格电台' }}</div>
             </div>
             <span
-              v-if="player.playMode === 'fm' && player.fmMode === 'radio' && player.fmStation?.fmid === st.fmid && player.isPlaying"
+              v-if="player.playMode === 'fm' && player.activeFmMode === 'radio' && player.activeFmStationId === st.fmid && player.isPlaying"
               class="fm-wave-bars is-accent is-live shrink-0"
               aria-hidden="true"
             >
