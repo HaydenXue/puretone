@@ -16,3 +16,5 @@ android/app/release/
 *.jks
 *.apk
 *.aab
+src-tauri/target/
+src-tauri/gen/schemas/

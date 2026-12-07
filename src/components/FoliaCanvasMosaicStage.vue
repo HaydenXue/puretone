@@ -3,16 +3,20 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconFocus2 from '@iconify/icons-tabler/focus-2';
 import type { MeluneLandscapeStageOptions } from '@/services/plugins/types';
+import type { Song } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import {
   clampFoliaCamera,
+  clampFoliaZoom,
   computeActiveLineSweepRatio,
   computeCenteredHeroCamera,
   computeFolia2DLayout,
+  computeMosaicSpriteCapacity,
   computeVisibleFoliaCells,
+  computeZoomedFoliaCamera,
   hitTestFoliaCanvasPoint,
   resolveFoliaTileSize,
   type Folia2DLayout,
@@ -22,6 +26,7 @@ const props = defineProps<{
   active: boolean;
   displayedCoverUrl: string;
   stageOptions?: MeluneLandscapeStageOptions;
+  cleanHeroMode?: boolean;
 }>();
 
 const player = usePlayerStore();
@@ -31,6 +36,13 @@ const { t } = useI18n();
 const stageRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const pannedAway = ref(false);
+const zoomBadgeText = ref('1.00×');
+const hoveredTileMeta = ref<{
+  key: string;
+  song: Song;
+  screenX: number;
+  screenY: number;
+} | null>(null);
 
 const SYSTEM_FONT =
   '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", sans-serif';
@@ -58,25 +70,40 @@ interface HitControlRect {
   h: number;
 }
 
-const MAX_CACHE_ENTRIES = 96;
-const MAX_MOSAIC_SPRITES = 64;
+const MAX_CACHE_ENTRIES = 420;
+let maxMosaicSprites = 384;
 const MAX_LYRIC_WRAP_CACHE = 32;
-const MAX_CONCURRENT_LOADS = 6;
+const MAX_CONCURRENT_LOADS = 8;
+const MAX_SPRITES_PER_FRAME = 10;
 const coverCache = new Map<string, CoverEntry>();
 const mosaicSpriteCache = new Map<string, HTMLCanvasElement>();
 const lyricWrapCache = new Map<string, { lines: string[]; widths: number[] }>();
 const pendingUrls: string[] = [];
 let inFlightLoads = 0;
+let spriteBudgetRemaining = MAX_SPRITES_PER_FRAME;
+let spritesDeferred = false;
+let wallBitmapRevision = 0;
+let wallCacheKey = '';
+let wallCacheCanvas: HTMLCanvasElement | null = null;
 
 function releaseMosaicSprite(canvas: HTMLCanvasElement) {
   canvas.width = 0;
   canvas.height = 0;
 }
 
+function clearMosaicWallCache() {
+  wallCacheKey = '';
+  if (wallCacheCanvas) {
+    releaseMosaicSprite(wallCacheCanvas);
+    wallCacheCanvas = null;
+  }
+}
+
 function clearMosaicSpritePool() {
   mosaicSpriteCache.forEach((c) => releaseMosaicSprite(c));
   mosaicSpriteCache.clear();
   lyricWrapCache.clear();
+  clearMosaicWallCache();
 }
 
 let heroBlurKey = '';
@@ -89,10 +116,13 @@ let viewportW = 800;
 let viewportH = 390;
 let camX = 0;
 let camY = 0;
+let camZoom = 1;
 let velX = 0;
 let velY = 0;
 let targetCamX: number | null = null;
 let targetCamY: number | null = null;
+let targetZoom: number | null = null;
+let hoveredKey = '';
 let isDragging = false;
 let didDragMove = false;
 let dragStartX = 0;
@@ -179,6 +209,7 @@ function pumpCoverQueue() {
     entry.img.onload = () => {
       inFlightLoads = Math.max(0, inFlightLoads - 1);
       entry.status = 'ready';
+      wallBitmapRevision += 1;
       if (url === (props.displayedCoverUrl || cachedLayout?.hero.song.coverUrl || '')) {
         buildBlurredHeroTexture(url, entry.img);
       }
@@ -237,6 +268,11 @@ function getMosaicTileSprite(url: string, tileRadius: number, cellSize: number, 
   }
   const img = requestCoverImage(clean);
   if (!img) return null;
+  if (spriteBudgetRemaining <= 0) {
+    spritesDeferred = true;
+    return null;
+  }
+  spriteBudgetRemaining -= 1;
 
   const spriteSize = 192;
   const sprite = document.createElement('canvas');
@@ -261,7 +297,8 @@ function getMosaicTileSprite(url: string, tileRadius: number, cellSize: number, 
   }
 
   mosaicSpriteCache.set(key, sprite);
-  while (mosaicSpriteCache.size > MAX_MOSAIC_SPRITES) {
+  wallBitmapRevision += 1;
+  while (mosaicSpriteCache.size > maxMosaicSprites) {
     const oldest = mosaicSpriteCache.entries().next().value as [string, HTMLCanvasElement] | undefined;
     if (!oldest) break;
     mosaicSpriteCache.delete(oldest[0]);
@@ -383,9 +420,13 @@ function rebuildLayout(centerHero: boolean) {
   const gap = props.stageOptions?.gap ?? 2;
   const next = computeFolia2DLayout(player.queue, player.currentIndex, tileSize, gap);
   cachedLayout = next;
+  wallCacheKey = '';
   if (!next) return;
   if (centerHero) {
-    const centered = computeCenteredHeroCamera(next, viewportW, viewportH);
+    camZoom = 1;
+    targetZoom = null;
+    zoomBadgeText.value = '1.00×';
+    const centered = computeCenteredHeroCamera(next, viewportW, viewportH, camZoom);
     camX = centered.camX;
     camY = centered.camY;
     targetCamX = null;
@@ -394,7 +435,7 @@ function rebuildLayout(centerHero: boolean) {
     velY = 0;
     pannedAway.value = false;
   } else {
-    const clamped = clampFoliaCamera(next, camX, camY, viewportW, viewportH, 16);
+    const clamped = clampFoliaCamera(next, camX, camY, viewportW, viewportH, 16, camZoom);
     camX = clamped.camX;
     camY = clamped.camY;
     updatePannedState();
@@ -407,9 +448,9 @@ function updatePannedState() {
     pannedAway.value = false;
     return;
   }
-  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH);
+  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH, camZoom);
   const dist = Math.hypot(camX - centered.camX, camY - centered.camY);
-  const away = dist > 72;
+  const away = dist > 72 || Math.abs(camZoom - 1) > 0.04;
   if (pannedAway.value !== away) {
     pannedAway.value = away;
   }
@@ -417,14 +458,18 @@ function updatePannedState() {
 
 function recenterCamera(smooth = true) {
   if (!cachedLayout) return;
-  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH);
+  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH, 1);
   velX = 0;
   velY = 0;
   if (smooth) {
+    targetZoom = 1;
     targetCamX = centered.camX;
     targetCamY = centered.camY;
     ensureRaf();
   } else {
+    camZoom = 1;
+    zoomBadgeText.value = '1.00×';
+    targetZoom = null;
     camX = centered.camX;
     camY = centered.camY;
     targetCamX = null;
@@ -517,7 +562,22 @@ function renderCanvasFrame() {
   const layout = cachedLayout;
   const highContrast = props.stageOptions?.contrast === 'high';
   const highlightGlow = props.stageOptions?.highlightGlow !== false;
-  ctx.fillStyle = layout && layout.gap >= 6 ? '#05060b' : '#08090f';
+  const fluidColors = player.palette.fluidColors || ['#1b2436', '#271e38', '#1a2e2c', '#23273b'];
+  const energy = Math.max(0, Math.min(1, Number(player.audioEnergy || 0)));
+
+  // Dynamic Monet lattice atmospheric backdrop tinted directly by extracted album palette
+  const baseGrad = ctx.createRadialGradient(
+    viewportW * 0.28,
+    viewportH * 0.25,
+    12,
+    viewportW * 0.5,
+    viewportH * 0.5,
+    Math.max(viewportW, viewportH) * 0.85,
+  );
+  baseGrad.addColorStop(0, fluidColors[0] || '#12182b');
+  baseGrad.addColorStop(0.55, fluidColors[1] || '#090c16');
+  baseGrad.addColorStop(1, '#05060b');
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, viewportW, viewportH);
 
   if (!layout) return;
@@ -525,73 +585,156 @@ function renderCanvasFrame() {
   const tileRadius = layout.gap === 0 ? 0 : layout.gap >= 6 ? 8 : 4;
   const showCaptions = Boolean(props.stageOptions?.showTileCaptions);
   const rimGlow = props.stageOptions?.rimGlow !== false;
-  const visibleCells = computeVisibleFoliaCells(layout, camX, camY, viewportW, viewportH, 1);
+  const z = clampFoliaZoom(camZoom);
+  const visibleCells = computeVisibleFoliaCells(layout, camX, camY, viewportW, viewportH, 1, z);
+  maxMosaicSprites = computeMosaicSpriteCapacity(visibleCells.length);
+  spriteBudgetRemaining = MAX_SPRITES_PER_FRAME;
+  spritesDeferred = false;
 
-  // 1. Render background 1x1 album mosaic tiles cleanly on a single canvas
-  for (let i = 0; i < visibleCells.length; i += 1) {
-    const cell = visibleCells[i];
-    const sx = cell.x + camX;
-    const sy = cell.y + camY;
-    const size = layout.cellSize;
-    const coverUrl = cell.song.coverUrl || '';
-    const sprite = !showCaptions ? getMosaicTileSprite(coverUrl, tileRadius, size, layout.gap > 0) : null;
+  // 1. Render background 1x1 album mosaic tiles via offscreen wall cache so stationary 175Hz karaoke frames blit in 1 GPU call
+  const zoomQ = Math.round(z * 1000);
+  const nextWallKey = `${Math.round(camX * dpr)}|${Math.round(camY * dpr)}|${zoomQ}|${pixelW}x${pixelH}|${layout.cols}x${layout.rows}:${layout.cellSize}:${layout.gap}|${showCaptions ? 1 : 0}|${wallBitmapRevision}`;
+  if (typeof document !== 'undefined') {
+    if (!wallCacheCanvas) {
+      wallCacheCanvas = document.createElement('canvas');
+    }
+    if (wallCacheCanvas.width !== pixelW || wallCacheCanvas.height !== pixelH) {
+      wallCacheCanvas.width = pixelW;
+      wallCacheCanvas.height = pixelH;
+      wallCacheKey = '';
+    }
+  }
 
-    if (sprite) {
-      ctx.drawImage(sprite, sx, sy, size, size);
-      continue;
+  if (wallCacheCanvas && wallCacheKey === nextWallKey) {
+    ctx.drawImage(wallCacheCanvas, 0, 0, viewportW, viewportH);
+  } else {
+    const targetCtx = wallCacheCanvas?.getContext('2d') || ctx;
+    if (targetCtx !== ctx) {
+      targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      targetCtx.fillStyle = baseGrad;
+      targetCtx.fillRect(0, 0, viewportW, viewportH);
     }
 
-    ctx.save();
-    traceRoundedRect(ctx, sx, sy, size, size, tileRadius);
-    ctx.clip();
+    const scaledSize = layout.cellSize * z;
+    for (let i = 0; i < visibleCells.length; i += 1) {
+      const cell = visibleCells[i];
+      const sx = cell.x * z + camX;
+      const sy = cell.y * z + camY;
+      const size = scaledSize;
+      const coverUrl = cell.song.coverUrl || '';
+      const sprite = !showCaptions ? getMosaicTileSprite(coverUrl, tileRadius, layout.cellSize, layout.gap > 0) : null;
 
-    ctx.fillStyle = TILE_FALLBACK_RGB[(cell.queueIndex + cell.col) % TILE_FALLBACK_RGB.length];
-    ctx.fillRect(sx, sy, size, size);
+      if (sprite) {
+        targetCtx.drawImage(sprite, sx, sy, size, size);
+        continue;
+      }
 
-    const img = requestCoverImage(coverUrl);
-    if (img) {
-      drawCoverBitmap(ctx, img, sx, sy, size, size);
+      targetCtx.save();
+      traceRoundedRect(targetCtx, sx, sy, size, size, tileRadius * z);
+      targetCtx.clip();
+
+      targetCtx.fillStyle = TILE_FALLBACK_RGB[(cell.queueIndex + cell.col) % TILE_FALLBACK_RGB.length];
+      targetCtx.fillRect(sx, sy, size, size);
+
+      const img = requestCoverImage(coverUrl);
+      if (img) {
+        drawCoverBitmap(targetCtx, img, sx, sy, size, size);
+      }
+
+      if (showCaptions && size >= 64) {
+        const grad = targetCtx.createLinearGradient(0, sy + size * 0.58, 0, sy + size);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        grad.addColorStop(1, 'rgba(6, 7, 12, 0.78)');
+        targetCtx.fillStyle = grad;
+        targetCtx.fillRect(sx, sy + size * 0.56, size, size * 0.44);
+
+        targetCtx.fillStyle = '#ffffff';
+        targetCtx.textBaseline = 'bottom';
+        targetCtx.textAlign = 'left';
+        targetCtx.font = `600 10px ${SYSTEM_FONT}`;
+        const caption = wrapCanvasText(targetCtx, cell.song.title, size - 12, 1)[0] || '';
+        if (caption) targetCtx.fillText(caption, sx + 6, sy + size - 6);
+      }
+
+      // Subtle crisp tile hairline so adjacent dark covers never bleed ambiguously
+      if (layout.gap > 0) {
+        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        targetCtx.lineWidth = 1;
+        traceRoundedRect(targetCtx, sx + 0.5, sy + 0.5, size - 1, size - 1, tileRadius * z);
+        targetCtx.stroke();
+      }
+      targetCtx.restore();
     }
 
-    if (showCaptions) {
-      const grad = ctx.createLinearGradient(0, sy + size * 0.58, 0, sy + size);
-      grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      grad.addColorStop(1, 'rgba(6, 7, 12, 0.78)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(sx, sy + size * 0.56, size, size * 0.44);
-
-      ctx.fillStyle = '#ffffff';
-      ctx.textBaseline = 'bottom';
-      ctx.textAlign = 'left';
-      ctx.font = `600 10px ${SYSTEM_FONT}`;
-      const caption = wrapCanvasText(ctx, cell.song.title, size - 12, 1)[0] || '';
-      if (caption) ctx.fillText(caption, sx + 6, sy + size - 6);
+    if (wallCacheCanvas && targetCtx !== ctx) {
+      wallCacheKey = spritesDeferred ? '' : nextWallKey;
+      ctx.drawImage(wallCacheCanvas, 0, 0, viewportW, viewportH);
     }
+  }
 
-    // Subtle crisp tile hairline so adjacent dark covers never bleed ambiguously
-    if (layout.gap > 0) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-      ctx.lineWidth = 1;
-      traceRoundedRect(ctx, sx + 0.5, sy + 0.5, size - 1, size - 1, tileRadius);
+  // Monet radial spotlight vignette keeping eye anchored softly toward centered album hero
+  const vignette = ctx.createRadialGradient(
+    viewportW * 0.5,
+    viewportH * 0.5,
+    Math.min(viewportW, viewportH) * 0.18,
+    viewportW * 0.5,
+    viewportH * 0.5,
+    Math.max(viewportW, viewportH) * 0.72,
+  );
+  vignette.addColorStop(0, 'rgba(6, 8, 16, 0.06)');
+  vignette.addColorStop(0.68, 'rgba(6, 8, 16, 0.34)');
+  vignette.addColorStop(1, 'rgba(4, 5, 10, 0.68)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, viewportW, viewportH);
+
+  // Hovered brick spotlight ring (pure GPU stroke, zero wall cache rebuild!)
+  if (hoveredKey) {
+    const hoveredCell = visibleCells.find((c) => c.key === hoveredKey);
+    if (hoveredCell) {
+      const hsx = hoveredCell.x * z + camX;
+      const hsy = hoveredCell.y * z + camY;
+      const hsize = layout.cellSize * z;
+      ctx.save();
+      ctx.strokeStyle = player.palette.accentDark || '#ffffff';
+      ctx.lineWidth = 2.2;
+      traceRoundedRect(ctx, hsx + 1, hsy + 1, hsize - 2, hsize - 2, tileRadius * z);
       ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   // 2. Render center 2x2 Now-Playing Hero Card (zero SaveLayer black-hole bug!)
   const h = layout.hero;
-  const hx = h.x + camX;
-  const hy = h.y + camY;
-  const hw = h.width;
-  const hh = h.height;
+  const hx = h.x * z + camX;
+  const hy = h.y * z + camY;
+  const hw = h.width * z;
+  const hh = h.height * z;
   hitControls = [];
 
   if (hx + hw >= -24 && hx <= viewportW + 24 && hy + hh >= -24 && hy <= viewportH + 24) {
-    const heroRadius = layout.gap === 0 ? 6 : 10;
+    const heroRadius = (layout.gap === 0 ? 8 : 14) * z;
     const heroCoverUrl = props.displayedCoverUrl || h.song.coverUrl || '';
     const heroImg = requestCoverImage(heroCoverUrl);
     if (heroImg && heroBlurKey !== heroCoverUrl) {
       buildBlurredHeroTexture(heroCoverUrl, heroImg);
+    }
+
+    // Audio-energy Monet pulse halo behind crisp 2x2 Hero album square
+    if (player.isPlaying) {
+      const haloExpand = (6 + energy * 18) * z;
+      const haloColor = player.palette.accentDark || player.palette.accentLight || '#6b96ff';
+      const haloGrad = ctx.createRadialGradient(
+        hx + hw / 2,
+        hy + hh / 2,
+        hw * 0.42,
+        hx + hw / 2,
+        hy + hh / 2,
+        hw * 0.68 + haloExpand,
+      );
+      haloGrad.addColorStop(0, `${haloColor}${Math.round((0.22 + energy * 0.36) * 255).toString(16).padStart(2, '0')}`);
+      haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = haloGrad;
+      ctx.fillRect(hx - haloExpand * 2, hy - haloExpand * 2, hw + haloExpand * 4, hh + haloExpand * 4);
     }
 
     ctx.save();
@@ -600,13 +743,24 @@ function renderCanvasFrame() {
 
     ctx.fillStyle = '#121521';
     ctx.fillRect(hx, hy, hw, hh);
-    if (heroBlurCanvas && heroBlurKey === heroCoverUrl) {
-      ctx.drawImage(heroBlurCanvas, hx, hy, hw, hh);
-    } else if (heroImg) {
+    if (props.cleanHeroMode && heroImg) {
+      // Desktop Folia mode: crisp sharp album artwork unobstructed by blurred mud
       drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
+      const sheen = ctx.createLinearGradient(0, hy, 0, hy + hh * 0.25);
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+      sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(hx, hy, hw, hh * 0.25);
+    } else {
+      if (heroBlurCanvas && heroBlurKey === heroCoverUrl) {
+        ctx.drawImage(heroBlurCanvas, hx, hy, hw, hh);
+      } else if (heroImg) {
+        drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
+      }
     }
 
     // Balanced readability scrim over blurred cover art (sharper when high-contrast is enabled)
+    if (!props.cleanHeroMode) {
     const scrim = ctx.createLinearGradient(0, hy, 0, hy + hh);
     scrim.addColorStop(0, highContrast ? 'rgba(6, 7, 14, 0.72)' : 'rgba(8, 10, 18, 0.56)');
     scrim.addColorStop(0.5, highContrast ? 'rgba(6, 7, 14, 0.60)' : 'rgba(8, 10, 18, 0.42)');
@@ -766,22 +920,23 @@ function renderCanvasFrame() {
     ctx.fillStyle = rimGlow ? player.palette.accentLight || '#ff5d7d' : '#ffffff';
     ctx.fillRect(hx + pad, barY, innerW * ratio, 2.5);
     hitControls.push({ id: 'scrub', x: hx + pad, y: barY - 10, w: innerW, h: 18 });
+    } // close !props.cleanHeroMode embedded hero HUD
 
     ctx.restore();
 
     // Outer subtle luminous rim around active 2x2 hero tile (zero expensive per-frame blur pass)
     ctx.save();
-    const accentRim = player.palette.accentLight || 'rgba(255, 96, 130, 0.85)';
+    const accentRim = player.palette.accentDark || player.palette.accentLight || 'rgba(255, 96, 130, 0.85)';
     if (rimGlow) {
-      ctx.globalAlpha = 0.24;
+      ctx.globalAlpha = 0.28 + energy * 0.34;
       ctx.strokeStyle = accentRim;
-      ctx.lineWidth = 4.2;
+      ctx.lineWidth = (4.2 + energy * 2.5) * z;
       traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
     ctx.strokeStyle = rimGlow ? accentRim : 'rgba(255, 255, 255, 0.36)';
-    ctx.lineWidth = rimGlow ? 1.8 : 1.2;
+    ctx.lineWidth = (rimGlow ? 1.8 : 1.2) * z;
     traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
     ctx.stroke();
     ctx.restore();
@@ -815,6 +970,34 @@ function stepFrame(now: number) {
   let needsMoreFrames = false;
 
   if (cachedLayout && !isDragging) {
+    if (targetZoom !== null) {
+      const kz = 1 - Math.exp(-14 * dt);
+      const nextZ = camZoom + (targetZoom - camZoom) * kz;
+      const stepZoom = computeZoomedFoliaCamera(
+        cachedLayout,
+        camX,
+        camY,
+        camZoom,
+        nextZ,
+        viewportW / 2,
+        viewportH / 2,
+        viewportW,
+        viewportH,
+        16,
+      );
+      camZoom = stepZoom.zoom;
+      if (targetCamX === null) camX = stepZoom.camX;
+      if (targetCamY === null) camY = stepZoom.camY;
+      zoomBadgeText.value = `${camZoom.toFixed(2)}×`;
+      if (Math.abs(targetZoom - camZoom) < 0.004) {
+        camZoom = targetZoom;
+        targetZoom = null;
+        zoomBadgeText.value = `${camZoom.toFixed(2)}×`;
+      } else {
+        needsMoreFrames = true;
+      }
+      dirty = true;
+    }
     if (targetCamX !== null && targetCamY !== null) {
       const k = 1 - Math.exp(-12 * dt);
       camX += (targetCamX - camX) * k;
@@ -830,7 +1013,7 @@ function stepFrame(now: number) {
       }
       dirty = true;
     } else if (Math.abs(velX) > 8 || Math.abs(velY) > 8) {
-      const clamped = clampFoliaCamera(cachedLayout, camX + velX * dt, camY + velY * dt, viewportW, viewportH, 16);
+      const clamped = clampFoliaCamera(cachedLayout, camX + velX * dt, camY + velY * dt, viewportW, viewportH, 16, camZoom);
       if (clamped.camX !== camX + velX * dt) velX = 0;
       if (clamped.camY !== camY + velY * dt) velY = 0;
       camX = clamped.camX;
@@ -856,6 +1039,9 @@ function stepFrame(now: number) {
   if (dirty) {
     renderCanvasFrame();
     dirty = false;
+    if (spritesDeferred) {
+      needsMoreFrames = true;
+    }
   }
 
   if (needsMoreFrames) {
@@ -894,11 +1080,37 @@ function handlePointerDown(e: PointerEvent) {
 }
 
 function handlePointerMove(e: PointerEvent) {
-  if (!isDragging || e.pointerId !== activePointerId || !cachedLayout) return;
+  if (!isDragging || e.pointerId !== activePointerId || !cachedLayout) {
+    if (props.active && cachedLayout && !isDragging) {
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      const hit = hitTestFoliaCanvasPoint(cachedLayout, camX, camY, pt.x, pt.y, camZoom);
+      if (hit?.kind === 'tile') {
+        if (hoveredKey !== hit.cell.key) {
+          hoveredKey = hit.cell.key;
+          dirty = true;
+          ensureRaf();
+        }
+        hoveredTileMeta.value = {
+          key: hit.cell.key,
+          song: hit.cell.song,
+          screenX: Math.min(Math.max(120, pt.x), Math.max(120, viewportW - 120)),
+          screenY: Math.max(54, hit.cell.y * camZoom + camY - 10),
+        };
+      } else if (hoveredKey) {
+        hoveredKey = '';
+        hoveredTileMeta.value = null;
+        dirty = true;
+        ensureRaf();
+      }
+    }
+    return;
+  }
   const dx = e.clientX - dragStartX;
   const dy = e.clientY - dragStartY;
   if (!didDragMove && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
     didDragMove = true;
+    hoveredKey = '';
+    hoveredTileMeta.value = null;
   }
   if (!didDragMove) return;
 
@@ -909,6 +1121,7 @@ function handlePointerMove(e: PointerEvent) {
     viewportW,
     viewportH,
     16,
+    camZoom,
   );
   camX = next.camX;
   camY = next.camY;
@@ -921,6 +1134,14 @@ function handlePointerMove(e: PointerEvent) {
   lastMoveTs = now;
   updatePannedState();
   markDirty();
+}
+
+function handlePointerLeave() {
+  if (hoveredKey || hoveredTileMeta.value) {
+    hoveredKey = '';
+    hoveredTileMeta.value = null;
+    markDirty();
+  }
 }
 
 function handlePointerUp(e: PointerEvent) {
@@ -956,7 +1177,7 @@ function handlePointerUp(e: PointerEvent) {
     }
   }
 
-  const hit = hitTestFoliaCanvasPoint(cachedLayout, camX, camY, pt.x, pt.y);
+  const hit = hitTestFoliaCanvasPoint(cachedLayout, camX, camY, pt.x, pt.y, camZoom);
   if (hit?.kind === 'tile') {
     echoSystem.haptic('medium');
     if (hit.cell.queueIndex === player.currentIndex) {
@@ -971,7 +1192,43 @@ function handleWheel(e: WheelEvent) {
   if (!props.active || !cachedLayout) return;
   targetCamX = null;
   targetCamY = null;
-  const clamped = clampFoliaCamera(cachedLayout, camX - e.deltaX, camY - e.deltaY, viewportW, viewportH, 16);
+  targetZoom = null;
+
+  // Desktop vertical wheel zooms camera cleanly around cursor; Shift+wheel or horizontal wheel pans
+  if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    const pt = getLocalPoint(e.clientX, e.clientY);
+    const factor = e.deltaY < 0 ? 1.11 : 0.90;
+    const zoomed = computeZoomedFoliaCamera(
+      cachedLayout,
+      camX,
+      camY,
+      camZoom,
+      camZoom * factor,
+      pt.x,
+      pt.y,
+      viewportW,
+      viewportH,
+      16,
+    );
+    camX = zoomed.camX;
+    camY = zoomed.camY;
+    camZoom = zoomed.zoom;
+    zoomBadgeText.value = `${camZoom.toFixed(2)}×`;
+    hoveredTileMeta.value = null;
+    updatePannedState();
+    markDirty();
+    return;
+  }
+
+  const clamped = clampFoliaCamera(
+    cachedLayout,
+    camX - e.deltaX,
+    camY - e.deltaY,
+    viewportW,
+    viewportH,
+    16,
+    camZoom,
+  );
   camX = clamped.camX;
   camY = clamped.camY;
   updatePannedState();
@@ -1060,18 +1317,52 @@ onUnmounted(() => {
       @pointermove="handlePointerMove"
       @pointerup="handlePointerUp"
       @pointercancel="handlePointerUp"
+      @pointerleave="handlePointerLeave"
+      @dblclick="recenterCamera(true)"
     />
 
-    <button
-      v-if="canShowRecenter"
-      type="button"
-      class="fc-recenter-btn am-tap"
-      data-folia-recenter-btn
-      @click.stop="recenterCamera(true); echoSystem.haptic('light')"
+    <!-- Floating Folia Hover Spotlight Pill -->
+    <div
+      v-if="hoveredTileMeta && !cleanHeroMode"
+      class="fc-hover-pill pointer-events-none"
+      :style="{
+        left: `${hoveredTileMeta.screenX}px`,
+        top: `${hoveredTileMeta.screenY}px`,
+      }"
     >
-      <Icon :icon="iconFocus2" class="w-3.5 h-3.5" />
-      <span>{{ t('np.mosaicRecenter') }}</span>
-    </button>
+      <span class="font-semibold truncate max-w-[180px]">{{ hoveredTileMeta.song.title }}</span>
+      <span class="opacity-65 truncate max-w-[120px]">{{ hoveredTileMeta.song.artist }}</span>
+    </div>
+    <div
+      v-else-if="hoveredTileMeta && cleanHeroMode"
+      class="fc-hover-pill pointer-events-none"
+      :style="{
+        left: `${hoveredTileMeta.screenX}px`,
+        top: `${hoveredTileMeta.screenY}px`,
+      }"
+    >
+      <span class="font-semibold truncate max-w-[180px]">{{ hoveredTileMeta.song.title }}</span>
+      <span class="opacity-65 truncate max-w-[120px]">{{ hoveredTileMeta.song.artist }}</span>
+    </div>
+
+    <div class="fc-bottom-pills">
+      <button
+        v-if="canShowRecenter"
+        type="button"
+        class="fc-recenter-btn am-tap"
+        data-folia-recenter-btn
+        @click.stop="recenterCamera(true); echoSystem.haptic('light')"
+      >
+        <Icon :icon="iconFocus2" class="w-3.5 h-3.5" />
+        <span>{{ t('np.mosaicRecenter') }}</span>
+      </button>
+      <span
+        v-if="zoomBadgeText !== '1.00×'"
+        class="fc-zoom-pill tabular-nums"
+      >
+        {{ zoomBadgeText }}
+      </span>
+    </div>
   </div>
 </template>
 
@@ -1093,21 +1384,60 @@ onUnmounted(() => {
   cursor: grab;
 }
 
-.fc-recenter-btn {
+.fc-bottom-pills {
   position: absolute;
   left: max(var(--safe-left), 16px);
   bottom: max(var(--safe-bottom), 14px);
   z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fc-recenter-btn {
   height: 30px;
   padding: 0 11px;
   border-radius: 999px;
   border: 0.5px solid rgba(255, 255, 255, 0.24);
   background: rgba(10, 12, 20, 0.72);
+  backdrop-filter: blur(14px);
   color: rgba(255, 255, 255, 0.94);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 11px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.fc-zoom-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 12, 20, 0.58);
+  backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.86);
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fc-hover-pill {
+  position: absolute;
+  transform: translate3d(-50%, -100%, 0);
+  z-index: 22;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.26);
+  background: rgba(10, 12, 22, 0.78);
+  backdrop-filter: blur(16px);
+  color: #ffffff;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
 </style>

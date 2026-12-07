@@ -34,7 +34,7 @@ const resolvedCache = new Map<string, CachedStreamEntry>();
 
 export function isLocalAudioUri(url?: string | null): boolean {
   const clean = String(url || '').trim();
-  return /^content:\/\//i.test(clean) || /^file:\/\//i.test(clean);
+  return /^content:\/\//i.test(clean) || /^file:\/\//i.test(clean) || /^blob:/i.test(clean);
 }
 
 export function classifyAudioSourceBucket(sourceTag?: string, isUnblocked?: boolean): string {

@@ -13,6 +13,7 @@ import { useAccountsStore } from '@/stores/accounts';
 import { usePluginsStore } from '@/stores/plugins';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
+import { isDesktopUiMode } from '@/platform/runtime';
 import { extractAccountFromLogin, kugouApi } from '@/services/kugou/kugouEngine';
 import PureToneMark from './PureToneMark.vue';
 
@@ -27,7 +28,8 @@ const dragSheet = useDraggableSheet({
 });
 
 type LoginMode = 'wechat' | 'sms' | 'password' | 'qr';
-const mode = ref<LoginMode>('wechat');
+const isDesktop = isDesktopUiMode();
+const mode = ref<LoginMode>(isDesktop ? 'qr' : 'wechat');
 
 // SMS / Password state
 const mobile = ref('');
@@ -89,6 +91,11 @@ watch(mode, (m) => {
   stopAllPolling();
   if (m === 'qr' && ui.loginModalOpen) {
     void loadKugouQr();
+  } else if (m === 'wechat' && isDesktop && ui.loginModalOpen) {
+    wxShowQr.value = true;
+    void ensureWxSession().then((s) => {
+      if (s) void startWxLongPoll(s.uuid);
+    });
   }
 });
 
@@ -393,30 +400,38 @@ async function handleOpenKugouH5() {
             <div class="w-14 h-14 rounded-2xl bg-[#07C160]/12 text-[#07C160] mx-auto flex items-center justify-center mb-3">
               <Icon :icon="iconBrandWechat" class="w-8 h-8" />
             </div>
-            <div class="text-[17px] font-bold text-[var(--text-primary)]">调用本机微信快速登录</div>
-            <p class="text-[12px] text-[var(--text-secondary)] mt-1.5 leading-relaxed">
-              点击后将自动把授权图存至相册首张并唤起微信扫一扫，点右下角相册选取确认后返回即可自动登录。
-            </p>
+            <template v-if="!isDesktop">
+              <div class="text-[17px] font-bold text-[var(--text-primary)]">调用本机微信快速登录</div>
+              <p class="text-[12px] text-[var(--text-secondary)] mt-1.5 leading-relaxed">
+                点击后将自动把授权图存至相册首张并唤起微信扫一扫，点右下角相册选取确认后返回即可自动登录。
+              </p>
 
-            <button
-              type="button"
-              class="mt-4 w-full h-12 rounded-[14px] bg-[#07C160] text-white text-[16px] font-semibold border-0 flex items-center justify-center gap-2 am-tap"
-              :disabled="wxLoading"
-              @click="handleOneTapWeChat('scan')"
-            >
-              <Icon :icon="iconBrandWechat" class="w-5 h-5" />
-              <span>{{ wxLoading ? '正在连接微信…' : '一键打开微信扫一扫登录' }}</span>
-            </button>
+              <button
+                type="button"
+                class="mt-4 w-full h-12 rounded-[14px] bg-[#07C160] text-white text-[16px] font-semibold border-0 flex items-center justify-center gap-2 am-tap"
+                :disabled="wxLoading"
+                @click="handleOneTapWeChat('scan')"
+              >
+                <Icon :icon="iconBrandWechat" class="w-5 h-5" />
+                <span>{{ wxLoading ? '正在连接微信…' : '一键打开微信扫一扫登录' }}</span>
+              </button>
 
-            <button
-              type="button"
-              class="mt-2.5 w-full h-11 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
-              :disabled="wxLoading"
-              @click="handleOneTapWeChat('share')"
-            >
-              <Icon :icon="iconSend" class="w-4 h-4 text-[#07C160]" />
-              <span>发送到微信「文件传输助手」长按识别</span>
-            </button>
+              <button
+                type="button"
+                class="mt-2.5 w-full h-11 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
+                :disabled="wxLoading"
+                @click="handleOneTapWeChat('share')"
+              >
+                <Icon :icon="iconSend" class="w-4 h-4 text-[#07C160]" />
+                <span>发送到微信「文件传输助手」长按识别</span>
+              </button>
+            </template>
+            <template v-else>
+              <div class="text-[16px] font-bold text-[var(--text-primary)]">手机微信扫码登录</div>
+              <p class="text-[12px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+                打开手机微信扫一扫下方二维码确认授权即可自动同步账号
+              </p>
+            </template>
 
             <p v-if="wxStatusText" class="text-[13px] am-accent-text font-medium mt-3 leading-snug">
               {{ wxStatusText }}
@@ -463,6 +478,7 @@ async function handleOpenKugouH5() {
           </p>
 
           <button
+            v-if="!isDesktop"
             type="button"
             class="mt-4 w-full h-12 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-2 am-tap"
             :disabled="!qrImg"

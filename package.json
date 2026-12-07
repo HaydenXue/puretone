@@ -13,13 +13,18 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "cap:sync": "pnpm build && npx cap sync android",
-    "apk:debug": "pnpm cap:sync && cd android && ./gradlew assembleDebug"
+    "apk:debug": "pnpm cap:sync && cd android && ./gradlew assembleDebug",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "desktop:package": "powershell -ExecutionPolicy Bypass -File scripts/build-desktop-exe.ps1",
+    "desktop:check": "cargo check --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/core": "^7.6.11",
     "@iconify/icons-tabler": "^1.2.95",
     "@iconify/vue": "^5.0.0",
+    "@tauri-apps/api": "^2.9.0",
     "axios": "^1.8.4",
     "big-integer": "^1.6.52",
     "buffer": "^6.0.3",

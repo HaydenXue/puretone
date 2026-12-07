@@ -13,6 +13,8 @@ import {
 } from '@/native/echoSystem';
 import { callKugouRoute, kugouApi } from '@/services/kugou/kugouEngine';
 import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
+import { isDesktopUiMode } from '@/platform/runtime';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
 import { computeUtf8Sha256Hex } from './registryClient';
 import type {
   InstalledMelunePlugin,
@@ -81,6 +83,7 @@ export interface PluginHostBridge {
   downloadAudioFile?: (options: DownloadAudioFileOptions) => Promise<DownloadAudioFileResult>;
   cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
   onAudioDownloadProgress?: (cb: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
+  openFolder?: (path?: string) => Promise<boolean>;
   setVocalRemovalConfig?: (config: VocalRemovalConfigPayload) => Promise<void>;
   swapTrackVariantStream?: (options: {
     url: string;
@@ -168,6 +171,7 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   downloadAudioFile: (opts) => echoSystem.downloadAudioFile(opts),
   cancelAudioDownload: (taskId) => echoSystem.cancelAudioDownload(taskId),
   onAudioDownloadProgress: (cb) => echoSystem.onAudioDownloadProgress(cb),
+  openFolder: async (path?: string) => Boolean((await tauriSystemBridge.openFolder(path))?.opened),
   setVocalRemovalConfig: (config) => echoPlayer.setVocalRemovalConfig(config),
   swapTrackVariantStream: (opts) => echoPlayer.swapTrackVariantStream(opts),
   selectVariantAudioTrack: (audioTrackIndex, variantId) =>
@@ -385,9 +389,26 @@ class MelunePluginRuntime {
 
     const storagePrefix = `ext.data.${id}:`;
 
+    const isDesktop = isDesktopUiMode();
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+    const detectedOs: 'android' | 'windows' | 'macos' | 'linux' | 'web' = isDesktop
+      ? ua.includes('mac')
+        ? 'macos'
+        : ua.includes('linux')
+          ? 'linux'
+          : 'windows'
+      : ua.includes('android')
+        ? 'android'
+        : 'web';
+
     const ctx: MelunePluginContext = {
       pluginId: id,
       appVersion: this.host.getAppVersion(),
+      env: Object.freeze({
+        platform: isDesktop ? 'desktop' : 'android',
+        os: detectedOs,
+        isDesktop,
+      }),
       permissions: Object.freeze(Array.from(granted)),
       storage: {
         get: async <T>(key: string, fallback: T): Promise<T> => {
@@ -705,6 +726,13 @@ class MelunePluginRuntime {
           const unsub = await fn(handler);
           entry.downloadProgressUnsubs.push(unsub);
           return unsub;
+        },
+        openFolder: async (path?: string) => {
+          if (!granted.has('media.local') && !granted.has('media.download')) {
+            throw new Error(`Plugin "${id}" lacks media.local / media.download permission`);
+          }
+          const fn = this.host.openFolder || DEFAULT_HOST_BRIDGE.openFolder!;
+          return fn(path);
         },
       },
       audio: {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { CoverPalette } from '@/types/music';
 
 type FluidQuad = [string, string, string, string];
 
@@ -8,11 +9,22 @@ const DEFAULT_QUAD: FluidQuad = ['#233b86', '#192458', '#0e1638', '#241948'];
 const props = defineProps<{
   active?: boolean;
   colors?: FluidQuad;
+  palette?: CoverPalette;
   staticMode?: boolean;
 }>();
 
+const targetColors = computed<FluidQuad>(() => {
+  if (Array.isArray(props.colors) && props.colors.length === 4) {
+    return props.colors;
+  }
+  if (Array.isArray(props.palette?.fluidColors) && props.palette.fluidColors.length === 4) {
+    return props.palette.fluidColors;
+  }
+  return DEFAULT_QUAD;
+});
+
 const staticBgStyle = computed(() => {
-  const c = Array.isArray(props.colors) && props.colors.length === 4 ? props.colors : DEFAULT_QUAD;
+  const c = targetColors.value;
   return {
     background: [
       `radial-gradient(circle at 22% 20%, ${c[0]} 0%, transparent 56%)`,
@@ -28,8 +40,8 @@ const docVisible = ref(typeof document === 'undefined' ? true : !document.hidden
 
 // Dual-buffer crossfading palette layers (A / B) so track changes NEVER hard-snap
 // CSS variables inside radial-gradient() — works smoothly even on Android 8-11 Chrome 80+!
-const layerAColors = ref<FluidQuad>([...(props.colors || DEFAULT_QUAD)] as FluidQuad);
-const layerBColors = ref<FluidQuad>([...(props.colors || DEFAULT_QUAD)] as FluidQuad);
+const layerAColors = ref<FluidQuad>([...targetColors.value] as FluidQuad);
+const layerBColors = ref<FluidQuad>([...targetColors.value] as FluidQuad);
 const activeSlot = ref<'a' | 'b'>('a');
 let swapRaf = 0;
 
@@ -38,10 +50,9 @@ function quadKey(q?: FluidQuad): string {
 }
 
 watch(
-  () => props.colors,
+  targetColors,
   (next) => {
-    const incoming: FluidQuad =
-      Array.isArray(next) && next.length === 4 ? ([...next] as FluidQuad) : [...DEFAULT_QUAD];
+    const incoming: FluidQuad = [...next] as FluidQuad;
     const currentVisible = activeSlot.value === 'a' ? layerAColors.value : layerBColors.value;
     if (quadKey(incoming) === quadKey(currentVisible)) return;
 
@@ -61,7 +72,7 @@ watch(
       });
     }
   },
-  { deep: true },
+  { immediate: true, deep: true },
 );
 
 function onVisibility() {

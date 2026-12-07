@@ -384,6 +384,8 @@ export interface CanvasRenderParams {
   viewportHeight: number;
   scrollY: number;
   activeIndex: number;
+  hoverIndex?: number;
+  theme?: 'dark' | 'light';
   userScrolling?: boolean;
   nowMs: number;
   alphas: Float32Array;
@@ -391,16 +393,60 @@ export interface CanvasRenderParams {
   edgeMaskGradient?: CanvasGradient | null;
 }
 
+function formatLyricTimestamp(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 /**
  * Single-pass hardware 2D Canvas lyric renderer:
  * - Zero DOM mutations per frame, zero CSS scale glyph re-rasterization, zero Skia layer thrash.
  * - True left-to-right horizontal clip sweep for KRC word-by-word karaoke.
+ * - Supports both dark (immersion/OLED) and light (Apple macOS frosted glass) ink themes + desktop hover timestamp pill.
  * - Built-in soft vertical fade edges via single destination-in pass.
  */
 export function renderLyricCanvas(params: CanvasRenderParams): void {
-  const { ctx, doc, viewportWidth, viewportHeight, scrollY, activeIndex, nowMs, alphas, renderMode } = params;
+  const {
+    ctx,
+    doc,
+    viewportWidth,
+    viewportHeight,
+    scrollY,
+    activeIndex,
+    hoverIndex = -1,
+    theme = 'dark',
+    nowMs,
+    alphas,
+    renderMode,
+  } = params;
   ctx.clearRect(0, 0, viewportWidth, viewportHeight);
   if (!doc.lines.length) return;
+
+  const isLight = theme === 'light';
+  const inkRgb = isLight ? '15, 23, 42' : '255, 255, 255';
+  const transRgb = isLight ? '51, 65, 85' : '255, 255, 255';
 
   const { metrics } = doc;
   ctx.textBaseline = 'top';
@@ -416,22 +462,50 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
 
     const screenY = line.y - scrollY;
     const isActive = i === activeIndex;
-    const baseAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false);
+    const isHovered = i === hoverIndex;
+    const rawAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false);
+    const baseAlpha = isHovered ? Math.max(rawAlpha, 0.88) : isLight ? Math.max(0.28, rawAlpha) : rawAlpha;
     const useKaraoke = renderMode === 'karaoke' && isActive && line.hasWords;
+
+    // Subtle Apple macOS hover highlight pill + seek timestamp hint
+    if (isHovered) {
+      const boxPadX = Math.max(8, metrics.padX - 10);
+      const boxY = screenY - 7;
+      const boxW = Math.max(40, viewportWidth - boxPadX * 2);
+      const boxH = line.height + 14;
+      ctx.save();
+      drawRoundedRectPath(ctx, boxPadX, boxY, boxW, boxH, 12);
+      ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.09)';
+      ctx.fill();
+
+      const stamp = formatLyricTimestamp(line.startMs);
+      ctx.font = `600 10.5px ${SYSTEM_FONT_FAMILY}`;
+      const stampW = ctx.measureText(stamp).width;
+      const pillW = stampW + 12;
+      const pillH = 18;
+      const pillX = boxPadX + boxW - pillW - 8;
+      const pillY = boxY + 8;
+      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 9);
+      ctx.fillStyle = isLight ? 'rgba(52, 86, 190, 0.12)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.fill();
+      ctx.fillStyle = isLight ? 'rgba(37, 70, 178, 0.95)' : 'rgba(255, 255, 255, 0.92)';
+      ctx.fillText(stamp, pillX + 6, pillY + 3.5);
+      ctx.restore();
+    }
 
     ctx.font = metrics.mainFont;
 
     if (useKaraoke) {
       // Pass 1: Soft translucent base text for unsung syllables
       const unsungAlpha = Math.max(0.28, baseAlpha * 0.36);
-      ctx.fillStyle = `rgba(255, 255, 255, ${unsungAlpha.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${inkRgb}, ${unsungAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         ctx.fillText(row.text, row.x, screenY + row.y);
       }
 
-      // Pass 2: Pure crisp #ffffff left-to-right clipped sweep per wrapped row
-      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, baseAlpha).toFixed(3)})`;
+      // Pass 2: Pure crisp left-to-right clipped sweep per wrapped row
+      ctx.fillStyle = `rgba(${inkRgb}, ${Math.min(1, baseAlpha).toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         const sweepW = computeRowKaraokeSweepWidth(row, nowMs);
@@ -448,7 +522,7 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
         }
       }
     } else {
-      ctx.fillStyle = `rgba(255, 255, 255, ${baseAlpha.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${inkRgb}, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         ctx.fillText(row.text, row.x, screenY + row.y);
@@ -457,9 +531,9 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
 
     if (line.transRows.length > 0) {
       const transOffsetY = Math.max(metrics.mainLineHeight, line.mainRows.length * metrics.mainLineHeight) + metrics.transGap;
-      const transAlpha = Math.max(0.10, baseAlpha * (isActive ? 0.78 : 0.72));
+      const transAlpha = Math.max(isLight ? 0.24 : 0.10, baseAlpha * (isActive ? 0.78 : 0.72));
       ctx.font = metrics.transFont;
-      ctx.fillStyle = `rgba(255, 255, 255, ${transAlpha.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${transRgb}, ${transAlpha.toFixed(3)})`;
       for (let r = 0; r < line.transRows.length; r += 1) {
         const row = line.transRows[r];
         ctx.fillText(row.text, row.x, screenY + transOffsetY + row.y);

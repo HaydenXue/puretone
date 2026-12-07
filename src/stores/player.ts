@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
-import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, UnblockCandidate } from '@/types/music';
+import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, SongClimaxRange, UnblockCandidate } from '@/types/music';
 import {
   echoPlayer,
   type LoudnessStatsEvent,
@@ -30,7 +30,7 @@ import {
 } from '@/constants/songEffects';
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
 import { fetchLyricsForSong } from '@/services/playback/krcParser';
-import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl } from '@/services/playback/coverPalette';
+import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl, resolveAccentForeground } from '@/services/playback/coverPalette';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   prependSongsToPlaylistSnapshot,
@@ -134,6 +134,8 @@ export const usePlayerStore = defineStore('player', () => {
   const playbackStalledReason = ref<'offline' | 'timeout' | 'error' | ''>('');
   const currentTimeMs = ref(0);
   const durationMs = ref(0);
+  const audioEnergy = ref(0);
+  const audioSpectrum = ref<number[]>(Array.from({ length: 16 }, () => 0));
   const playbackSpeed = ref<number>(1);
   const sourceTag = ref('');
   const availableQualities = ref<AudioQuality[]>([]);
@@ -180,6 +182,7 @@ export const usePlayerStore = defineStore('player', () => {
   const monotonicNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   let trackSeq = 0;
+  let fmSwitchSeq = 0;
   let songEffectOpSeq = 0;
   let songEffectSlowTimer: ReturnType<typeof setTimeout> | null = null;
   let resolvingSlowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -514,14 +517,96 @@ export const usePlayerStore = defineStore('player', () => {
   function applyPaletteToCss(p: CoverPalette) {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    const useClassicRed = settingsStore.accentMode === 'apple-red';
-    root.style.setProperty('--accent-light', useClassicRed ? DEFAULT_APPLE_PALETTE.accentLight : p.accentLight);
-    root.style.setProperty('--accent-dark', useClassicRed ? DEFAULT_APPLE_PALETTE.accentDark : p.accentDark);
+    const mode = settingsStore.accentMode;
+    let lightHex = p.accentLight;
+    let darkHex = p.accentDark;
+    if (mode === 'classic-red') {
+      lightHex = '#fa2d48';
+      darkHex = '#ff4d6d';
+    } else if (mode === 'apple-red') {
+      lightHex = DEFAULT_APPLE_PALETTE.accentLight;
+      darkHex = DEFAULT_APPLE_PALETTE.accentDark;
+    }
+    root.style.setProperty('--accent-light', lightHex);
+    root.style.setProperty('--accent-dark', darkHex);
+    root.style.setProperty('--accent-fg-light', resolveAccentForeground(lightHex));
+    root.style.setProperty('--accent-fg-dark', resolveAccentForeground(darkHex));
     root.style.setProperty('--fluid-1', p.fluidColors[0]);
     root.style.setProperty('--fluid-2', p.fluidColors[1]);
     root.style.setProperty('--fluid-3', p.fluidColors[2]);
     root.style.setProperty('--fluid-4', p.fluidColors[3]);
   }
+
+  // Shared Chorus / Climax range for both Desktop & Mobile scrubbers
+  const climaxRange = ref<SongClimaxRange | null>(null);
+  let climaxSeq = 0;
+  let climaxRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearClimaxTimer() {
+    if (climaxRetryTimer) {
+      clearTimeout(climaxRetryTimer);
+      climaxRetryTimer = null;
+    }
+  }
+
+  async function tryAcousticClimaxFallback(seq: number): Promise<boolean> {
+    if (typeof echoPlayer?.getTrackAcousticProfile !== 'function') return false;
+    const profile = await echoPlayer.getTrackAcousticProfile().catch(() => null);
+    if (seq !== climaxSeq) return true;
+    if (
+      profile?.found &&
+      Number.isFinite(profile.climaxStartMs) &&
+      Number.isFinite(profile.climaxEndMs) &&
+      Number(profile.climaxEndMs) > Number(profile.climaxStartMs) + 5000
+    ) {
+      climaxRange.value = {
+        startMs: Number(profile.climaxStartMs),
+        endMs: Number(profile.climaxEndMs),
+      };
+      return true;
+    }
+    return false;
+  }
+
+  async function refreshSongClimax(song: Song | null) {
+    clearClimaxTimer();
+    const seq = ++climaxSeq;
+    climaxRange.value = null;
+    if (!song) return;
+    const durMs = durationMs.value || (song.duration ? song.duration * 1000 : 0);
+    const hash = song.hash ? String(song.hash) : '';
+    const clx = hash ? await kugouApi.getSongClimax(hash, durMs).catch(() => null) : null;
+    if (seq !== climaxSeq) return;
+    if (clx && clx.endMs > clx.startMs + 2000) {
+      climaxRange.value = clx;
+      return;
+    }
+    const foundNative = await tryAcousticClimaxFallback(seq);
+    if (!foundNative && seq === climaxSeq) {
+      climaxRetryTimer = setTimeout(() => {
+        climaxRetryTimer = null;
+        if (seq === climaxSeq && !climaxRange.value) {
+          void tryAcousticClimaxFallback(seq);
+        }
+      }, 1800);
+    }
+  }
+
+  function jumpToClimax(): boolean {
+    const clx = climaxRange.value;
+    if (!clx) return false;
+    echoSystem.haptic('medium');
+    void seek(clx.startMs);
+    return true;
+  }
+
+  watch(
+    () => [currentSong.value?.id, currentSong.value?.hash] as const,
+    () => {
+      void refreshSongClimax(currentSong.value);
+    },
+    { immediate: true },
+  );
 
   watch([palette, () => settingsStore.accentMode], ([p]) => applyPaletteToCss(p), { immediate: true });
   watch(isCurrentFavorite, (fav) => {
@@ -568,7 +653,9 @@ export const usePlayerStore = defineStore('player', () => {
     },
   );
 
-  async function persistQueue() {
+  let persistQueueTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function flushPersistQueueNow() {
     // Persist up to 200 items centered around currentIndex for fast startup
     const total = queue.value.length;
     if (total <= 200) {
@@ -586,6 +673,17 @@ export const usePlayerStore = defineStore('player', () => {
       currentIndex: Math.max(0, currentIndex.value - start),
       playMode: playMode.value,
     });
+  }
+
+  function persistQueue(): Promise<void> {
+    if (persistQueueTimer) {
+      clearTimeout(persistQueueTimer);
+    }
+    persistQueueTimer = setTimeout(() => {
+      persistQueueTimer = null;
+      void flushPersistQueueNow();
+    }, 320);
+    return Promise.resolve();
   }
 
   function pushRecent(song: Song) {
@@ -968,6 +1066,16 @@ export const usePlayerStore = defineStore('player', () => {
       }
       currentTimeMs.value = ev.currentTimeMs;
       if (ev.durationMs > 0) durationMs.value = ev.durationMs;
+      if (typeof ev.energy === 'number' && Number.isFinite(ev.energy)) {
+        audioEnergy.value = Math.max(0, Math.min(1, ev.energy));
+      } else {
+        audioEnergy.value = ev.isPlaying ? 0.35 : 0;
+      }
+      if (Array.isArray(ev.spectrum) && ev.spectrum.length === 16) {
+        audioSpectrum.value = ev.spectrum.map((v) => Math.max(0, Math.min(1, Number(v || 0) / 255)));
+      } else if (!ev.isPlaying) {
+        audioSpectrum.value = Array.from({ length: 16 }, () => 0);
+      }
       lastSampleTimeMs.value = ev.currentTimeMs;
       lastSampleAt.value = perfNow;
 
@@ -993,6 +1101,10 @@ export const usePlayerStore = defineStore('player', () => {
       }
       isPlaying.value = ev.isPlaying;
       isBuffering.value = ev.isBuffering;
+      if (!ev.isPlaying) {
+        audioEnergy.value = 0;
+        audioSpectrum.value = Array.from({ length: 16 }, () => 0);
+      }
       if (ev.isBuffering) {
         armBufferingSlowTimer(ev.trackSeq);
       } else {
@@ -1648,6 +1760,7 @@ export const usePlayerStore = defineStore('player', () => {
   }) {
     echoSystem.haptic('medium');
     const ui = useUiStore();
+    const opSeq = ++fmSwitchSeq;
     if (override) {
       if (override.mode) fmMode.value = override.mode;
       if (override.poolId !== undefined) fmPoolId.value = override.poolId;
@@ -1656,6 +1769,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
     try {
       const tracks = await fetchFmBatch('play');
+      if (opSeq !== fmSwitchSeq) return;
       if (!tracks.length) {
         ui.showToast('私人 FM 暂无推荐歌曲，请稍后重试');
         return;
@@ -1664,9 +1778,13 @@ export const usePlayerStore = defineStore('player', () => {
       activeFmPoolId.value = fmPoolId.value;
       activeFmStationId.value = fmMode.value === 'radio' ? fmStation.value?.fmid || '' : '';
       await playQueue(tracks, 0, 'fm');
-      ui.showToast(`已切换：${fmSummaryLabel.value}`);
+      if (opSeq === fmSwitchSeq) {
+        ui.showToast(`已切换：${fmSummaryLabel.value}`);
+      }
     } catch {
-      ui.showToast('加载私人 FM 失败');
+      if (opSeq === fmSwitchSeq) {
+        ui.showToast('加载私人 FM 失败');
+      }
     }
   }
 
@@ -1783,14 +1901,23 @@ export const usePlayerStore = defineStore('player', () => {
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
-  async function seek(positionMs: number) {
+  async function seek(positionMs: number, options?: { autoResume?: boolean }) {
     const clamped = Math.max(0, Math.min(durationMs.value || positionMs, positionMs));
     pendingSeekTargetMs = clamped;
     pendingSeekGuardUntil = Date.now() + 380;
     currentTimeMs.value = clamped;
     lastSampleTimeMs.value = clamped;
     lastSampleAt.value = monotonicNow();
+    if (trackSeq === 0 && currentSong.value) {
+      await loadAndPlayCurrent(Boolean(options?.autoResume), undefined, {
+        startPositionMs: clamped,
+      });
+      return;
+    }
     await echoPlayer.seek(clamped);
+    if (options?.autoResume && !isPlaying.value) {
+      await togglePlay(true);
+    }
   }
 
   async function setPlaybackSpeed(speed: number) {
@@ -2292,6 +2419,8 @@ export const usePlayerStore = defineStore('player', () => {
     playbackStalledReason,
     currentTimeMs,
     durationMs,
+    audioEnergy,
+    audioSpectrum,
     playbackSpeed,
     sourceTag,
     availableQualities,
@@ -2302,6 +2431,7 @@ export const usePlayerStore = defineStore('player', () => {
     songEffectSlow,
     songEffectFallbackForCurrent,
     palette,
+    climaxRange,
     lyrics,
     lyricsLoading,
     recentPlays,
@@ -2322,6 +2452,7 @@ export const usePlayerStore = defineStore('player', () => {
     next,
     previous,
     seek,
+    jumpToClimax,
     setPlaybackSpeed,
     cyclePlayMode,
     addToQueueNext,

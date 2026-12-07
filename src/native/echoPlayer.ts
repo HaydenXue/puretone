@@ -1,10 +1,14 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { isDesktopRuntime } from '@/platform/runtime';
+import { tauriPlayerBridge, type DesktopAudioOutputDevice } from '@/platform/tauriBridges';
 import {
   EQ_BAND_FREQUENCIES,
   EQ_BAND_LABELS,
   EQ_PRESET_BANDS,
   type EqPresetId,
 } from '@/constants/audioEq';
+
+export type { DesktopAudioOutputDevice };
 
 export interface PlayerTrackMetadata {
   title: string;
@@ -42,6 +46,8 @@ export interface PlayerTimeEvent {
   isPlaying: boolean;
   trackSeq: number;
   sampledAt: number;
+  energy?: number;
+  spectrum?: number[];
 }
 
 export interface PlayerStateEvent {
@@ -403,6 +409,7 @@ class WebAudioFallback {
       isPlaying: !this.audio.paused,
       trackSeq: this.trackSeq,
       sampledAt: Date.now(),
+      energy: !this.audio.paused ? 0.36 : 0,
     };
     this.listeners.timeUpdate.forEach((fn) => fn(ev));
   }
@@ -564,6 +571,9 @@ function withBridgeTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessa
 
 export const echoPlayer = {
   async load(options: Parameters<EchoPlayerPluginInterface['load']>[0]) {
+    if (isDesktopRuntime()) {
+      return withBridgeTimeout(tauriPlayerBridge.load(options), 12000, '播放器加载超时，请重试');
+    }
     if (Capacitor.isNativePlatform()) {
       return withBridgeTimeout(EchoPlayerNative.load(options), 12000, '播放器加载超时，请重试');
     }
@@ -598,34 +608,42 @@ export const echoPlayer = {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.clearNext();
   },
   async play() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.play();
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.play();
     return getWebFallback().play();
   },
   async pause() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.pause();
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.pause();
     return getWebFallback().pause();
   },
   async fadeOutAndPause(durationMs = 3000) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.fadeOutAndPause(durationMs);
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.fadeOutAndPause({ durationMs });
     return getWebFallback().fadeOutAndPause(durationMs);
   },
   async stop() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.stop();
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.stop();
     return getWebFallback().stop();
   },
   async seek(positionMs: number) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.seek(positionMs);
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.seek({ positionMs });
     return getWebFallback().seek(positionMs);
   },
   async setVolume(volume: number) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setVolume(volume);
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolume({ volume });
     return getWebFallback().setVolume(volume);
   },
   async setSpeed(speed: number) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setSpeed(speed);
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setSpeed({ speed });
     return getWebFallback().setSpeed(speed);
   },
   async setRepeatOne(enabled: boolean) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setRepeatOne(enabled);
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setRepeatOne({ enabled });
     return getWebFallback().setRepeatOne(enabled);
   },
@@ -653,6 +671,7 @@ export const echoPlayer = {
     }
   },
   async setEqPreset(preset: EqPresetId) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setEqPreset(preset).catch(() => {});
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});
   },
   async setEqBands(bands: number[]) {
@@ -661,6 +680,9 @@ export const echoPlayer = {
       if (!Number.isFinite(val)) return 0;
       return Math.max(-12, Math.min(12, Math.round(val * 10) / 10));
     });
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setEqBands(clean).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setEqBands({ bands: clean }).catch(() => {});
     }
@@ -726,6 +748,9 @@ export const echoPlayer = {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVocalRemovalConfig(options).catch(() => {});
   },
   async crossfadeToTrack(options: Parameters<EchoPlayerPluginInterface['crossfadeToTrack']>[0]) {
+    if (isDesktopRuntime()) {
+      return withBridgeTimeout(tauriPlayerBridge.load(options), 12000, '切换曲目超时，请重试');
+    }
     if (Capacitor.isNativePlatform()) {
       return withBridgeTimeout(EchoPlayerNative.crossfadeToTrack(options), 12000, '切换曲目超时，请重试');
     }
@@ -777,10 +802,18 @@ export const echoPlayer = {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolumeLeveling({ enabled }).catch(() => {});
   },
   async updateMetadata(metadata: PlayerTrackMetadata) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.updateMetadata(metadata).catch(() => {});
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.updateMetadata(metadata);
     return getWebFallback().updateMetadata(metadata);
   },
   async getAudioCacheStats(): Promise<AudioCacheStats> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.getAudioCacheStats().catch(() => ({
+        usedBytes: 0,
+        maxBytes: 2048 * 1024 * 1024,
+        maxMb: 2048,
+      }));
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.getAudioCacheStats().catch(() => ({
         usedBytes: 0,
@@ -793,6 +826,13 @@ export const echoPlayer = {
   async setAudioCacheMaxMb(maxMb: number): Promise<AudioCacheStats> {
     const clean = maxMb === 0 || maxMb === 500 || maxMb === 1024 || maxMb === 2048 || maxMb === 4096 ? maxMb : 2048;
     const maxBytes = clean <= 0 ? 0 : clean * 1024 * 1024;
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setAudioCacheMaxMb(clean).catch(() => ({
+        usedBytes: 0,
+        maxBytes,
+        maxMb: clean,
+      }));
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setAudioCacheMaxMb({ maxMb: clean }).catch(() => ({
         usedBytes: 0,
@@ -803,23 +843,51 @@ export const echoPlayer = {
     return { usedBytes: 0, maxBytes, maxMb: clean };
   },
   async isTrackCached(cacheKey: string): Promise<boolean> {
-    if (!cacheKey || !Capacitor.isNativePlatform()) return false;
+    if (!cacheKey) return false;
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.isTrackCached(cacheKey).catch(() => ({ cached: false }));
+      return Boolean(res?.cached);
+    }
+    if (!Capacitor.isNativePlatform()) return false;
     const res = await EchoPlayerNative.isTrackCached({ cacheKey }).catch(() => ({ cached: false }));
     return Boolean(res?.cached);
   },
   async removeCachedTrack(cacheKey: string): Promise<boolean> {
-    if (!cacheKey || !Capacitor.isNativePlatform()) return false;
+    if (!cacheKey) return false;
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.removeCachedTrack(cacheKey).catch(() => ({ removed: false }));
+      return Boolean(res?.removed);
+    }
+    if (!Capacitor.isNativePlatform()) return false;
     const res = await EchoPlayerNative.removeCachedTrack({ cacheKey }).catch(() => ({ removed: false }));
     return Boolean(res?.removed);
   },
   async clearAudioCache(): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.clearAudioCache().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoPlayerNative.clearAudioCache().catch(() => ({ cleared: false }));
       return Boolean(res?.cleared);
     }
     return true;
   },
+  async listAudioOutputDevices(): Promise<DesktopAudioOutputDevice[]> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.listAudioDevices().catch(() => []);
+    }
+    return [];
+  },
+  async setAudioOutputDevice(deviceId: string): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.setAudioDevice(deviceId).catch(() => ({ ok: false }));
+      return Boolean(res?.ok);
+    }
+    return false;
+  },
   async getState(): Promise<PlayerStateSnapshot> {
+    if (isDesktopRuntime()) return tauriPlayerBridge.getState();
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.getState();
     return getWebFallback().getState();
   },
@@ -847,6 +915,9 @@ export const echoPlayer = {
     return true;
   },
   async onTimeUpdate(cb: (ev: PlayerTimeEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onTimeUpdate(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('timeUpdate', cb);
       return () => void h.remove();
@@ -854,6 +925,9 @@ export const echoPlayer = {
     return getWebFallback().on('timeUpdate', cb);
   },
   async onStateChange(cb: (ev: PlayerStateEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onStateChange(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('stateChange', cb);
       return () => void h.remove();
@@ -861,6 +935,9 @@ export const echoPlayer = {
     return getWebFallback().on('stateChange', cb);
   },
   async onError(cb: (ev: PlayerErrorEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onError(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('playerError', cb);
       return () => void h.remove();
@@ -868,6 +945,9 @@ export const echoPlayer = {
     return getWebFallback().on('playerError', cb);
   },
   async onMediaCommand(cb: (ev: MediaCommandEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onMediaCommand(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('mediaCommand', cb);
       return () => void h.remove();
@@ -882,6 +962,9 @@ export const echoPlayer = {
     return () => {};
   },
   async onPlaybackRecovery(cb: (ev: PlaybackRecoveryEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onPlaybackRecovery(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('playbackRecovery', cb);
       return () => void h.remove();
@@ -896,6 +979,9 @@ export const echoPlayer = {
     return () => {};
   },
   async setOutputGainDb(gainDb: number) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setOutputGainDb(gainDb).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setOutputGainDb({ gainDb }).catch(() => {});
     }

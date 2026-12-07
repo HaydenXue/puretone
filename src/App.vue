@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { echoSystem } from '@/native/echoSystem';
+import { isDesktopUiMode } from '@/platform/runtime';
 import { initKugouEngine } from '@/services/kugou/kugouEngine';
 import { hydratePlaylistCoverCache } from '@/services/playback/playlistCoverResolver';
 import { checkForAppUpdate, FALLBACK_APP_VERSION, type ReleaseUpdateInfo } from '@/services/update/updateService';
@@ -15,6 +16,7 @@ import { useNetworkStore } from '@/stores/network';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
 import NowPlayingSheet from '@/components/NowPlayingSheet.vue';
+import { DesktopShellAsync } from '@/desktop/loadDesktopShell';
 import ComplianceDisclaimerModal, {
   COMPLIANCE_ACCEPTED_KEY,
   shouldShowComplianceDisclaimer,
@@ -61,6 +63,23 @@ const player = usePlayerStore();
 const stats = useStatsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
+const desktopMode = computed(() => isDesktopUiMode());
+
+// On desktop, redirect legacy mobile account-sheet triggers directly to promoted top-level workbench routes
+watch(
+  () => [ui.accountSheetOpen, ui.accountSheetTab] as const,
+  ([open, tab]) => {
+    if (!desktopMode.value || !open) return;
+    ui.accountSheetOpen = false;
+    if (tab === 'plugins') {
+      void router.push('/desktop/plugins');
+    } else if (tab === 'settings') {
+      void router.push('/desktop/settings');
+    } else {
+      void router.push('/desktop/replay');
+    }
+  },
+);
 
 const splashDone = ref(false);
 const complianceReady = ref(false);
@@ -365,8 +384,13 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AppShell v-if="complianceReady" />
-  <NowPlayingSheet />
+  <template v-if="desktopMode">
+    <DesktopShellAsync v-if="complianceReady" />
+  </template>
+  <template v-else>
+    <AppShell v-if="complianceReady" />
+    <NowPlayingSheet />
+  </template>
   <FoliaPortraitWallStage v-if="mountedOverlays.portraitWall" />
   <AudioEffectSheet v-if="mountedOverlays.audioEffect" />
   <AccountVipSheet v-if="mountedOverlays.accountVip" />

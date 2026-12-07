@@ -266,7 +266,8 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     expect(portrait).toContain('clearSpritePool');
 
     const mosaic = read('src/components/FoliaCanvasMosaicStage.vue');
-    expect(mosaic).toContain('MAX_MOSAIC_SPRITES = 64');
+    expect(mosaic).toContain('computeMosaicSpriteCapacity');
+    expect(mosaic).toContain('wallCacheCanvas');
     expect(mosaic).toContain('Math.min(2, Math.max(1, window.devicePixelRatio || 1))');
     expect(mosaic).toContain('clearMosaicSpritePool');
     expect(mosaic).not.toContain('shadowBlur');

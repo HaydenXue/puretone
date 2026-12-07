@@ -5,7 +5,21 @@ import App from './App.vue';
 import router from './router';
 import './styles/apple-music.css';
 
-const app = createApp(App);
-app.use(createPinia());
-app.use(router);
-app.mount('#app');
+const windowRole =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('window') : null;
+
+if (windowRole === 'desktop-lyrics') {
+  void Promise.all([
+    import('./desktop/DesktopLyricsOverlayWindow.vue'),
+    import('./desktop/desktop-glass.css'),
+  ]).then(([{ default: DesktopLyricsOverlayWindow }]) => {
+    const overlayApp = createApp(DesktopLyricsOverlayWindow);
+    overlayApp.use(createPinia());
+    overlayApp.mount('#app');
+  });
+} else {
+  const app = createApp(App);
+  app.use(createPinia());
+  app.use(router);
+  app.mount('#app');
+}

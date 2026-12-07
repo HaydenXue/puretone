@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import type { AccountProfile, VipTierStatus } from '@/types/music';
+export type { AccountProfile, VipTierStatus };
 import { echoSystem } from '@/native/echoSystem';
 import {
   fixCoverUrl,

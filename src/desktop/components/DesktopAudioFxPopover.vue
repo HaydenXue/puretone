@@ -1,0 +1,554 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import iconCheck from '@iconify/icons-tabler/check';
+import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconSearch from '@iconify/icons-tabler/search';
+import iconX from '@iconify/icons-tabler/x';
+import {
+  echoPlayer,
+  EQ_BAND_LABELS,
+  type EqPresetId,
+  type LocalSpatialEffectItem,
+} from '@/native/echoPlayer';
+import {
+  kugouApi,
+  type HeadphoneBrandItem,
+  type HeadphoneModelItem,
+  type SpatialEffectItem,
+} from '@/services/kugou/kugouEngine';
+import { SONG_EFFECT_OPTIONS, type SongEffectId } from '@/constants/songEffects';
+import { usePlayerStore } from '@/stores/player';
+import { useSettingsStore } from '@/stores/settings';
+import { useUiStore } from '@/stores/ui';
+import { useI18n } from '@/i18n';
+
+const props = defineProps<{
+  open: boolean;
+  placement?: 'dock' | 'stage';
+}>();
+
+const emit = defineEmits<{
+  close: [];
+}>();
+
+type FxTab = 'song' | 'eq' | 'spatial' | 'market';
+type SpatialSub = 'artist' | 'headphone' | 'mine';
+
+const player = usePlayerStore();
+const settings = useSettingsStore();
+const ui = useUiStore();
+const { t } = useI18n();
+
+const activeTab = ref<FxTab>('song');
+const spatialSub = ref<SpatialSub>('artist');
+const applyingSpatialId = ref('');
+
+const artistEffects = ref<SpatialEffectItem[]>([]);
+const loadingArtist = ref(false);
+const localEffects = ref<LocalSpatialEffectItem[]>([]);
+const headphoneBrands = ref<HeadphoneBrandItem[]>([]);
+const selectedBrandId = ref(0);
+const headphoneModels = ref<HeadphoneModelItem[]>([]);
+const loadingHeadphone = ref(false);
+const marketSort = ref<2 | 3 | 1>(2);
+const marketEffects = ref<SpatialEffectItem[]>([]);
+const marketQuery = ref('');
+const loadingMarket = ref(false);
+
+const navItems = computed<Array<{ id: FxTab; label: string }>>(() => [
+  { id: 'song', label: t('desktop.audioFx.tabSong') },
+  { id: 'eq', label: t('desktop.audioFx.tabEq') },
+  { id: 'spatial', label: t('desktop.audioFx.tabSpatial') },
+  { id: 'market', label: t('desktop.audioFx.tabMarket') },
+]);
+
+const eqPresets = computed<Array<{ id: Exclude<EqPresetId, 'custom'>; label: string }>>(() => [
+  { id: 'flat', label: t('settings.eq.flat') },
+  { id: 'pop', label: t('settings.eq.pop') },
+  { id: 'rock', label: t('settings.eq.rock') },
+  { id: 'classical', label: t('settings.eq.classical') },
+  { id: 'jazz', label: t('settings.eq.jazz') },
+  { id: 'electronic', label: t('settings.eq.electronic') },
+  { id: 'metal', label: t('settings.eq.metal') },
+  { id: 'folk', label: t('settings.eq.folk') },
+  { id: 'vocal', label: t('settings.eq.vocal') },
+  { id: 'bass', label: t('settings.eq.bass') },
+  { id: 'night', label: t('settings.eq.night') },
+  { id: 'live', label: t('settings.eq.live') },
+]);
+
+const hasAnyFx = computed(
+  () =>
+    settings.songEffectId !== 'off' ||
+    player.activeSongEffectId !== 'off' ||
+    Boolean(settings.spatialEffectId) ||
+    settings.eqPreset !== 'flat',
+);
+
+const filteredMarket = computed(() => {
+  const q = marketQuery.value.trim().toLowerCase();
+  if (!q) return marketEffects.value;
+  return marketEffects.value.filter(
+    (fx) => fx.name.toLowerCase().includes(q) || fx.creator.toLowerCase().includes(q),
+  );
+});
+
+const wetMixPct = computed(() => Math.round(Math.max(0, Math.min(1, settings.spatialEffectWetMix)) * 100));
+
+function formatDb(db: number): string {
+  const n = Math.round((Number(db) || 0) * 10) / 10;
+  if (Math.abs(n) < 0.05) return '0';
+  return n > 0 ? `+${n}` : `${n}`;
+}
+
+function bandHeightPct(db: number): number {
+  return Math.max(4, Math.min(100, ((db + 12) / 24) * 100));
+}
+
+async function selectSongEffect(id: SongEffectId) {
+  await player.applySongEffect(id);
+}
+
+async function ensureArtistEffects(force = false) {
+  if (loadingArtist.value || (artistEffects.value.length > 0 && !force)) return;
+  loadingArtist.value = true;
+  try {
+    artistEffects.value = await kugouApi.getArtistSpatialEffects(1, 30);
+  } catch {
+    artistEffects.value = [];
+  } finally {
+    loadingArtist.value = false;
+  }
+}
+
+async function ensureHeadphones(force = false) {
+  if (loadingHeadphone.value || (headphoneBrands.value.length > 0 && !force)) return;
+  loadingHeadphone.value = true;
+  try {
+    const brands = await kugouApi.getHeadphoneBrands(1, 50);
+    headphoneBrands.value = brands;
+    if (brands.length > 0 && !selectedBrandId.value) {
+      await pickBrand(brands[0].brandId);
+    }
+  } catch {
+    headphoneBrands.value = [];
+  } finally {
+    loadingHeadphone.value = false;
+  }
+}
+
+async function pickBrand(brandId: number) {
+  selectedBrandId.value = brandId;
+  try {
+    headphoneModels.value = await kugouApi.getHeadphoneModels(brandId, 1, 40);
+  } catch {
+    headphoneModels.value = [];
+  }
+}
+
+async function refreshLocal() {
+  localEffects.value = await echoPlayer.listLocalSpatialEffects().catch(() => []);
+}
+
+async function ensureMarket(force = false) {
+  if (loadingMarket.value || (marketEffects.value.length > 0 && !force)) return;
+  loadingMarket.value = true;
+  try {
+    const res = await kugouApi.getMarketplaceSpatialEffects({
+      sort: marketSort.value,
+      page: 1,
+      pagesize: 24,
+    });
+    marketEffects.value = res.items;
+  } catch {
+    marketEffects.value = [];
+  } finally {
+    loadingMarket.value = false;
+  }
+}
+
+async function applySpatial(payload: {
+  id: string;
+  name: string;
+  source: 'artist' | 'headphone' | 'market' | 'local';
+  url?: string;
+  urls?: string[];
+}) {
+  if (applyingSpatialId.value) return;
+  applyingSpatialId.value = payload.id;
+  try {
+    const res = await echoPlayer.applySpatialEffect({
+      ...payload,
+      wetMix: settings.spatialEffectWetMix,
+    });
+    if (res.ok) {
+      settings.setSpatialEffectState({
+        id: res.id || payload.id,
+        name: res.name || payload.name,
+        source: payload.source,
+        url: payload.url,
+      });
+      await refreshLocal();
+      ui.showToast(`${payload.name} 已生效`);
+    } else {
+      ui.showToast(res.error || '音效文件加载失败');
+    }
+  } finally {
+    applyingSpatialId.value = '';
+  }
+}
+
+async function clearSpatial() {
+  await echoPlayer.clearSpatialEffect().catch(() => {});
+  settings.clearSpatialEffectState();
+}
+
+watch(
+  () => [props.open, activeTab.value, spatialSub.value] as const,
+  ([isOpen, tab, sub]) => {
+    if (!isOpen) return;
+    if (tab === 'spatial') {
+      if (sub === 'artist') void ensureArtistEffects();
+      else if (sub === 'headphone') void ensureHeadphones();
+      else void refreshLocal();
+    } else if (tab === 'market') {
+      void ensureMarket();
+    }
+  },
+);
+
+onMounted(() => {
+  if (props.open && activeTab.value === 'spatial') {
+    void ensureArtistEffects();
+  }
+});
+</script>
+
+<template>
+  <Transition name="dt-popover">
+    <div
+      v-if="open"
+      class="dt-popover w-[536px] max-w-[calc(100vw-32px)] h-[368px] rounded-[22px] overflow-hidden flex select-none"
+      :class="placement === 'stage' ? 'text-white' : ''"
+      data-desktop-audiofx-popover
+      @mousedown.stop
+      @click.stop
+    >
+      <!-- Left Vertical Category Rail (EchoMusic Desktop Pattern) -->
+      <aside class="w-[116px] shrink-0 border-r border-[var(--hairline)] p-2.5 flex flex-col justify-between bg-[var(--bg-subtle)]/35">
+        <nav class="flex flex-col gap-1">
+          <button
+            v-for="item in navItems"
+            :key="item.id"
+            type="button"
+            class="dt-spring-press w-full h-9 px-3 rounded-[11px] border-0 text-[12.5px] font-semibold text-left cursor-pointer transition-colors"
+            :class="
+              activeTab === item.id
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
+                : 'bg-transparent text-[var(--text-primary)]/85 hover:bg-[var(--dt-hover-row)]'
+            "
+            :data-audiofx-tab="item.id"
+            @click="activeTab = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </nav>
+
+        <button
+          v-if="hasAnyFx"
+          type="button"
+          class="dt-spring-press w-full h-8 px-2.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[11.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+          @click="player.resetAllAudioEffects()"
+        >
+          <Icon :icon="iconRefresh" class="w-3.5 h-3.5" />
+          <span>{{ t('desktop.audioFx.resetAll') }}</span>
+        </button>
+      </aside>
+
+      <!-- Right Fluid Workbench Content -->
+      <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <!-- Tab 1: Song Stem Effects (EchoMusic 3-column card grid) -->
+        <div v-if="activeTab === 'song'" class="flex-1 dt-scroll p-4 space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-[14px] font-bold text-[var(--text-primary)] m-0">
+              {{ t('desktop.audioFx.tabSong') }}
+            </h3>
+            <button
+              v-if="player.songEffectSwitching"
+              type="button"
+              class="h-6 px-2.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+              @click="player.cancelSongEffectSwitch()"
+            >
+              <Icon :icon="iconX" class="w-3 h-3" />
+              <span>{{ t('common.cancel') }}</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5" data-audiofx-song-grid>
+            <button
+              v-for="opt in SONG_EFFECT_OPTIONS"
+              :key="opt.id"
+              type="button"
+              class="dt-spring-press h-11 px-3 rounded-[12px] border text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+              :class="
+                settings.songEffectId === opt.id
+                  ? 'border-[var(--accent)]/55 bg-[var(--accent)]/14 am-accent-text shadow-xs'
+                  : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/70 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+              "
+              :data-song-effect-btn="opt.id"
+              @click="selectSongEffect(opt.id)"
+            >
+              <span>{{ opt.label }}</span>
+              <Icon v-if="settings.songEffectId === opt.id" :icon="iconCheck" class="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+
+          <p class="m-0 pt-1 text-[11.5px] leading-relaxed text-[var(--text-tertiary)]">
+            {{ player.currentSong ? `${player.currentSong.title} · ${player.currentSong.artist}` : t('desktop.audioFx.noSong') }}
+          </p>
+        </div>
+
+        <!-- Tab 2: 10-Band Graphic EQ -->
+        <div v-else-if="activeTab === 'eq'" class="flex-1 dt-scroll p-4 space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-[14px] font-bold text-[var(--text-primary)] m-0">
+              {{ t('desktop.audioFx.tabEq') }}
+            </h3>
+            <button
+              type="button"
+              class="h-6.5 px-2.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              @click="settings.resetEq()"
+            >
+              {{ t('settings.eq.flat') }}
+            </button>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="preset in eqPresets"
+              :key="preset.id"
+              type="button"
+              class="dt-spring-press h-7 px-2.5 rounded-full border text-[11.5px] font-semibold cursor-pointer transition-all"
+              :class="
+                settings.eqPreset === preset.id
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/70 text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]'
+              "
+              @click="settings.applyEqPreset(preset.id)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+
+          <div class="grid grid-cols-10 gap-1.5 pt-2">
+            <div v-for="(label, idx) in EQ_BAND_LABELS" :key="label" class="flex flex-col items-center gap-1.5">
+              <span class="text-[9.5px] tabular-nums text-[var(--text-tertiary)]">
+                {{ formatDb(settings.eqBands[idx] || 0) }}
+              </span>
+              <div class="relative w-3.5 h-[116px] rounded-full bg-[var(--bg-subtle)] overflow-hidden flex items-end justify-center">
+                <div
+                  class="w-full rounded-full bg-[var(--accent)] transition-all duration-100"
+                  :style="{ height: `${bandHeightPct(settings.eqBands[idx] || 0)}%` }"
+                />
+                <input
+                  type="range"
+                  min="-12"
+                  max="12"
+                  step="0.5"
+                  :value="settings.eqBands[idx] || 0"
+                  aria-label="EQ Band"
+                  class="absolute inset-0 opacity-0 cursor-ns-resize"
+                  style="writing-mode: vertical-lr; direction: rtl;"
+                  @input="settings.setEqBandGain(idx, Number(($event.target as HTMLInputElement).value))"
+                />
+              </div>
+              <span class="text-[9.5px] font-medium text-[var(--text-secondary)] tabular-nums">{{ label }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Spatial Soundstage & Headphones -->
+        <div v-else-if="activeTab === 'spatial'" class="flex-1 dt-scroll p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <button
+                v-for="sub in ([
+                  { id: 'artist', label: t('audio.spatialArtist') },
+                  { id: 'headphone', label: t('audio.spatialHeadphone') },
+                  { id: 'mine', label: t('audio.spatialMine') },
+                ] as const)"
+                :key="sub.id"
+                type="button"
+                class="h-7 px-2.5 rounded-full border text-[11.5px] font-semibold cursor-pointer"
+                :class="
+                  spatialSub === sub.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                "
+                @click="spatialSub = sub.id"
+              >
+                {{ sub.label }}
+              </button>
+            </div>
+            <button
+              v-if="settings.spatialEffectId"
+              type="button"
+              class="h-6.5 px-2.5 rounded-full border border-[var(--hairline)] bg-transparent text-[11px] text-[var(--text-secondary)] hover:text-rose-500 cursor-pointer"
+              @click="clearSpatial"
+            >
+              {{ t('common.close') }}
+            </button>
+          </div>
+
+          <div v-if="settings.spatialEffectId" class="px-3 py-2 rounded-xl bg-[var(--bg-subtle)]/70 flex items-center gap-3 text-[11.5px]">
+            <span class="font-semibold am-accent-text truncate flex-1">{{ settings.spatialEffectName }}</span>
+            <span class="text-[var(--text-tertiary)] tabular-nums shrink-0">{{ wetMixPct }}%</span>
+            <input
+              type="range"
+              min="15"
+              max="100"
+              :value="wetMixPct"
+              class="w-20 accent-[var(--accent)] cursor-pointer"
+              @input="settings.spatialEffectWetMix = Number(($event.target as HTMLInputElement).value) / 100"
+            />
+          </div>
+
+          <div v-if="spatialSub === 'artist'">
+            <div v-if="loadingArtist" class="grid grid-cols-2 gap-2">
+              <div v-for="i in 6" :key="i" class="h-11 rounded-xl dt-skeleton-shimmer" />
+            </div>
+            <div v-else class="grid grid-cols-2 gap-2">
+              <button
+                v-for="fx in artistEffects"
+                :key="fx.id"
+                type="button"
+                class="h-11 px-3 rounded-xl border text-left text-[12px] font-semibold truncate cursor-pointer transition-colors"
+                :class="
+                  settings.spatialEffectId === fx.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+                "
+                @click="applySpatial({ id: fx.id, name: fx.name, source: 'artist', url: fx.irsUrl, urls: fx.irsUrls })"
+              >
+                {{ fx.name }}
+              </button>
+            </div>
+          </div>
+
+          <div v-else-if="spatialSub === 'headphone'" class="space-y-2.5">
+            <div class="flex gap-1.5 flex-wrap max-h-[62px] overflow-y-auto dt-scroll">
+              <button
+                v-for="b in headphoneBrands.slice(0, 18)"
+                :key="b.brandId"
+                type="button"
+                class="h-6.5 px-2.5 rounded-full border text-[11px] font-medium cursor-pointer"
+                :class="
+                  selectedBrandId === b.brandId
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 text-[var(--text-secondary)]'
+                "
+                @click="pickBrand(b.brandId)"
+              >
+                {{ b.brand }}
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                v-for="m in headphoneModels.slice(0, 20)"
+                :key="m.modelId"
+                type="button"
+                class="h-10 px-3 rounded-xl border text-left text-[12px] font-medium truncate cursor-pointer disabled:opacity-45"
+                :class="
+                  m.effect && settings.spatialEffectId === m.effect.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+                "
+                :disabled="!m.effect"
+                @click="m.effect && applySpatial({ id: m.effect.id, name: `${m.brandName} ${m.model}`.trim(), source: 'headphone', url: m.effect.irsUrl, urls: m.effect.irsUrls })"
+              >
+                {{ m.model }}
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="grid grid-cols-2 gap-2">
+            <button
+              v-for="loc in localEffects"
+              :key="loc.id"
+              type="button"
+              class="h-11 px-3 rounded-xl border text-left text-[12px] font-semibold truncate cursor-pointer"
+              :class="
+                settings.spatialEffectId === loc.id
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                  : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+              "
+              @click="applySpatial({ id: loc.id, name: loc.name, source: 'local' })"
+            >
+              {{ loc.name }}
+            </button>
+            <div v-if="!localEffects.length" class="col-span-2 py-8 text-center text-[12px] text-[var(--text-tertiary)]">
+              {{ t('search.noResults') }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Spatial FX Marketplace -->
+        <div v-else class="flex-1 dt-scroll p-4 space-y-3">
+          <div class="flex items-center gap-2">
+            <div class="flex-1 h-8 px-3 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)] flex items-center gap-1.5">
+              <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+              <input
+                v-model="marketQuery"
+                type="text"
+                :placeholder="t('nav.search')"
+                class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12px] text-[var(--text-primary)]"
+              />
+            </div>
+            <button
+              v-for="s in ([
+                { id: 2, label: t('audio.spatialMarketRecommend') },
+                { id: 3, label: t('audio.spatialMarketHot') },
+              ] as const)"
+              :key="s.id"
+              type="button"
+              class="h-7 px-2.5 rounded-full border text-[11px] font-semibold cursor-pointer shrink-0"
+              :class="
+                marketSort === s.id
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              "
+              @click="
+                marketSort = s.id;
+                void ensureMarket(true);
+              "
+            >
+              {{ s.label }}
+            </button>
+          </div>
+
+          <div v-if="loadingMarket" class="grid grid-cols-2 gap-2">
+            <div v-for="i in 6" :key="i" class="h-12 rounded-xl dt-skeleton-shimmer" />
+          </div>
+          <div v-else class="grid grid-cols-2 gap-2">
+            <button
+              v-for="fx in filteredMarket"
+              :key="fx.id"
+              type="button"
+              class="p-2.5 rounded-xl border text-left cursor-pointer transition-colors"
+              :class="
+                settings.spatialEffectId === fx.id
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                  : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+              "
+              @click="applySpatial({ id: fx.id, name: fx.name, source: 'market', url: fx.irsUrl, urls: fx.irsUrls })"
+            >
+              <div class="text-[12px] font-semibold truncate">{{ fx.name }}</div>
+              <div class="text-[10.5px] text-[var(--text-tertiary)] truncate mt-0.5">{{ fx.creator }}</div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Transition>
+</template>

@@ -303,3 +303,33 @@ export interface SongClimaxRange {
   startMs: number;
   endMs: number;
 }
+
+export interface CloudSongItem extends Song {
+  kvId?: string;
+  fileSizeBytes?: number;
+  uploadTime?: string;
+}
+
+export interface MvStreamOption {
+  label: string;
+  url: string;
+  bitrate?: number;
+}
+
+export interface MvVideoInfo {
+  mvId?: string;
+  hash: string;
+  title: string;
+  artist?: string;
+  coverUrl?: string;
+  duration?: number;
+  streamUrls: MvStreamOption[];
+}
+
+export interface PlaylistImportTaskResult {
+  ok: boolean;
+  taskId?: string;
+  listId?: string;
+  status?: number;
+  message: string;
+}

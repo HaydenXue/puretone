@@ -1,4 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { isDesktopRuntime, tauriConvertFileSrc } from '@/platform/runtime';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
 
 export interface SafeAreaInsets {
   top: number;
@@ -80,6 +82,7 @@ export interface LocalAudioTrackInfo {
   format: string;
   dateAdded: number;
   coverFilePath?: string;
+  coverDataUrl?: string;
   coverUrl?: string;
 }
 
@@ -105,6 +108,11 @@ export interface PickedLocalFolderResult {
   treeUri?: string;
   path?: string;
   label?: string;
+}
+
+export interface PickedLocalFilesResult {
+  cancelled: boolean;
+  paths: string[];
 }
 
 export interface DownloadAudioFileOptions {
@@ -337,7 +345,10 @@ export const echoSystem = {
   async kvGetJson<T>(key: string, fallback: T): Promise<T> {
     try {
       let raw: string | null = null;
-      if (Capacitor.isNativePlatform()) {
+      if (isDesktopRuntime()) {
+        const res = await tauriSystemBridge.kvGet(key);
+        raw = res?.value ?? null;
+      } else if (Capacitor.isNativePlatform()) {
         const res = await EchoSystemNative.kvGet({ key });
         raw = res?.value ?? null;
       } else {
@@ -352,7 +363,9 @@ export const echoSystem = {
 
   async kvSetJson(key: string, value: unknown): Promise<void> {
     const serialized = JSON.stringify(value);
-    if (Capacitor.isNativePlatform()) {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.kvSet(key, serialized);
+    } else if (Capacitor.isNativePlatform()) {
       await EchoSystemNative.kvSet({ key, value: serialized });
     } else {
       getWebStorage()?.setItem(STORAGE_PREFIX + key, serialized);
@@ -360,7 +373,9 @@ export const echoSystem = {
   },
 
   async kvDelete(key: string): Promise<void> {
-    if (Capacitor.isNativePlatform()) {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.kvDelete(key);
+    } else if (Capacitor.isNativePlatform()) {
       await EchoSystemNative.kvDelete({ key });
     } else {
       getWebStorage()?.removeItem(STORAGE_PREFIX + key);
@@ -369,6 +384,10 @@ export const echoSystem = {
 
   async kvKeys(prefix = ''): Promise<string[]> {
     const cleanPrefix = String(prefix || '');
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.kvKeys(cleanPrefix).catch(() => ({ keys: [] }));
+      return Array.isArray(res?.keys) ? res.keys : [];
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.kvKeys({ prefix: cleanPrefix }).catch(() => ({ keys: [] }));
       return Array.isArray(res?.keys) ? res.keys : [];
@@ -411,6 +430,10 @@ export const echoSystem = {
   },
 
   async setStatusBarStyle(darkIcons: boolean): Promise<void> {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.setWindowTheme(!darkIcons).catch(() => {});
+      return;
+    }
     if (Capacitor.isNativePlatform()) {
       await EchoSystemNative.setStatusBarStyle({ darkIcons }).catch(() => {});
     }
@@ -542,13 +565,19 @@ export const echoSystem = {
   },
 
   async moveToBackground(): Promise<void> {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.windowAction('hideToTray').catch(() => {});
+      return;
+    }
     if (Capacitor.isNativePlatform()) {
       await EchoSystemNative.moveToBackground().catch(() => {});
     }
   },
 
   async exitApp(): Promise<void> {
-    if (Capacitor.isNativePlatform()) {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.exitApp().catch(() => {});
+    } else if (Capacitor.isNativePlatform()) {
       await EchoSystemNative.exitApp().catch(() => {});
     } else if (typeof window !== 'undefined') {
       window.close();
@@ -556,10 +585,18 @@ export const echoSystem = {
   },
 
   async getLaunchFlags(): Promise<AppLaunchFlags> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.getLaunchFlags().catch(() => ({
+        openNowPlaying: false,
+        pendingDeepLink: '',
+        versionName: '2.7.4',
+        versionCode: 40,
+      }));
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.6.4', versionCode: 34 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.7.4', versionCode: 40 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -582,6 +619,7 @@ export const echoSystem = {
   },
 
   async checkLocalAudioPermission(): Promise<boolean> {
+    if (isDesktopRuntime()) return true;
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.checkLocalAudioPermission().catch(() => ({ granted: false }));
       return Boolean(res?.granted);
@@ -590,6 +628,7 @@ export const echoSystem = {
   },
 
   async requestLocalAudioPermission(): Promise<boolean> {
+    if (isDesktopRuntime()) return true;
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.requestLocalAudioPermission().catch(() => ({ granted: false }));
       return Boolean(res?.granted);
@@ -598,6 +637,9 @@ export const echoSystem = {
   },
 
   async pickLocalAudioFolder(): Promise<PickedLocalFolderResult> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.pickLocalAudioFolder().catch((): PickedLocalFolderResult => ({ cancelled: true }));
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.pickLocalAudioFolder().catch(
         (): PickedLocalFolderResult => ({ cancelled: true }),
@@ -612,7 +654,68 @@ export const echoSystem = {
     return { cancelled: true };
   },
 
+  async pickLocalAudioFiles(): Promise<PickedLocalFilesResult> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge
+        .pickLocalAudioFiles()
+        .catch((): PickedLocalFilesResult => ({ cancelled: true, paths: [] }));
+    }
+    return { cancelled: true, paths: [] };
+  },
+
+  async probeLocalAudioPaths(paths: string[]): Promise<LocalAudioTrackInfo[]> {
+    if (!isDesktopRuntime() || !paths.length) return [];
+    const raw = await tauriSystemBridge.probeLocalAudioPaths(paths).catch(() => []);
+    return (Array.isArray(raw) ? raw : []).map((t) => ({
+      ...t,
+      coverUrl: t.coverDataUrl || t.coverUrl || (t.coverFilePath ? tauriConvertFileSrc(t.coverFilePath) : ''),
+    }));
+  },
+
+  async importDroppedAudio(fileName: string, dataBase64: string): Promise<LocalAudioTrackInfo | null> {
+    if (!isDesktopRuntime()) return null;
+    try {
+      const t = await tauriSystemBridge.importDroppedAudio(fileName, dataBase64);
+      return {
+        ...t,
+        coverUrl: t.coverDataUrl || t.coverUrl || (t.coverFilePath ? tauriConvertFileSrc(t.coverFilePath) : ''),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async readLocalCoverDataUrl(filePath: string): Promise<string | null> {
+    if (!isDesktopRuntime() || !filePath?.trim()) return null;
+    return tauriSystemBridge.readCoverDataUrl(filePath.trim()).catch(() => null);
+  },
+
+  async revealFileInFolder(filePath: string): Promise<boolean> {
+    if (!isDesktopRuntime() || !filePath?.trim()) return false;
+    const res = await tauriSystemBridge.revealInFolder(filePath.trim()).catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
   async scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.scanLocalAudio(options || {}).catch(() => ({
+        granted: true,
+        tracks: [],
+        total: 0,
+        folders: [],
+      }));
+      const rawTracks = Array.isArray(res?.tracks) ? res.tracks : [];
+      const tracks = rawTracks.map((t: LocalAudioTrackInfo) => ({
+        ...t,
+        coverUrl: t.coverDataUrl || t.coverUrl || (t.coverFilePath ? tauriConvertFileSrc(t.coverFilePath) : ''),
+      }));
+      return {
+        granted: Boolean(res?.granted),
+        tracks,
+        total: Number(res?.total || tracks.length || 0),
+        folders: Array.isArray(res?.folders) ? res.folders : [],
+      };
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.scanLocalAudio(options || {}).catch(() => ({
         granted: false,
@@ -636,13 +739,19 @@ export const echoSystem = {
   },
 
   async downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.downloadAudioFile(options);
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.downloadAudioFile(options);
     }
-    throw new Error('当前非 Android 客户端环境，仅支持真机下载音频到本机');
+    throw new Error('当前非客户端环境，仅支持在客户端中下载音频到本机');
   },
 
   async cancelAudioDownload(taskId: string): Promise<{ cancelled: boolean }> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.cancelAudioDownload(taskId).catch(() => ({ cancelled: false }));
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.cancelAudioDownload({ taskId }).catch(() => ({ cancelled: false }));
     }
@@ -668,6 +777,9 @@ export const echoSystem = {
   },
 
   async getSnapshotCacheStats(): Promise<SnapshotCacheStats> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.getSnapshotCacheStats().catch(() => ({ usedBytes: 0, playlistCount: 0 }));
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getSnapshotCacheStats().catch(() => ({ usedBytes: 0, playlistCount: 0 }));
     }
@@ -692,6 +804,10 @@ export const echoSystem = {
   },
 
   async clearSnapshotCache(): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.clearSnapshotCache().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.clearSnapshotCache().catch(() => ({ cleared: false }));
       return Boolean(res?.cleared);
@@ -720,6 +836,10 @@ export const echoSystem = {
   },
 
   async openExternalUrl(url: string): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.openExternalUrl(url).catch(() => ({ opened: false }));
+      return Boolean(res?.opened);
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.openExternalUrl({ url }).catch(() => ({ opened: false }));
       return Boolean(res?.opened);
@@ -803,6 +923,10 @@ export const echoSystem = {
   },
 
   async saveImageToGallery(base64Image: string, fileName?: string): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.saveImageToPictures(base64Image, fileName).catch(() => ({ saved: false }));
+      return Boolean(res?.saved);
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoSystemNative.saveImageToGallery({ base64Image, fileName }).catch(() => ({ saved: false }));
       return Boolean(res?.saved);
@@ -973,6 +1097,11 @@ export const echoSystem = {
   },
 
   async onDeepLink(cb: (url: string) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.onDeepLink((ev) => {
+        if (ev?.url) cb(ev.url);
+      });
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('deepLink', (ev) => {
         if (ev?.url) cb(ev.url);
@@ -983,6 +1112,11 @@ export const echoSystem = {
   },
 
   async onAudioDownloadProgress(cb: (ev: AudioDownloadProgressEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.onAudioDownloadProgress((ev) => {
+        if (ev?.taskId) cb(ev);
+      });
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('audioDownloadProgress', (ev) => {
         if (ev?.taskId) cb(ev as AudioDownloadProgressEvent);
@@ -1020,5 +1154,33 @@ export const echoSystem = {
       return EchoSystemNative.openOemBackgroundSettings().catch(() => ({ opened: false }));
     }
     return { opened: false };
+  },
+
+  async saveBackupJsonFile(
+    defaultName: string,
+    content: string,
+  ): Promise<{ saved: boolean; cancelled?: boolean; path?: string }> {
+    const safeName = (defaultName || 'melune-backup.json').trim().endsWith('.json')
+      ? (defaultName || 'melune-backup.json').trim()
+      : `${(defaultName || 'melune-backup').trim()}.json`;
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.saveTextFile(safeName, content);
+      return {
+        saved: Boolean(res?.saved),
+        cancelled: !res?.saved,
+        path: res?.path,
+      };
+    }
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+      const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      a.click();
+      URL.revokeObjectURL(url);
+      return { saved: true };
+    }
+    return { saved: false };
   },
 };

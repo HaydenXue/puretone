@@ -1,4 +1,6 @@
 import type { CoverPalette } from '@/types/music';
+import { nativeHttpRequest } from '@/native/echoHttp';
+import { isDesktopRuntime, isNativeAppRuntime } from '@/platform/runtime';
 
 export const DEFAULT_APPLE_PALETTE: CoverPalette = {
   accentLight: '#3456BE',
@@ -67,6 +69,31 @@ export function hslToHex({ h, s, l }: Hsl): string {
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
+export function computeRelativeLuminance(hex: string): number {
+  const clean = (hex || '').trim().replace(/^#/, '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return 0.2;
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  const lin = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/**
+ * Returns a WCAG AA high-contrast foreground ink color ('#0f172a' or '#ffffff')
+ * for buttons & pills filled with `hex` (prevents unreadable white text on bright yellow/lime/cyan covers).
+ */
+export function resolveAccentForeground(hex: string): '#0f172a' | '#ffffff' {
+  return computeRelativeLuminance(hex) > 0.36 ? '#0f172a' : '#ffffff';
+}
+
 /**
  * Clamp extracted dominant RGB into readable light-mode accent, dark-mode OLED accent,
  * and 4 rich deep ambient mesh colors for the Apple Music fluid full-screen backdrop.
@@ -87,12 +114,15 @@ export function buildPaletteFromSamples(samples: Rgb[]): CoverPalette {
   const primary = scored[0].hsl;
   // If cover is nearly monochrome, fall back gracefully to Apple Coral Red for accent
   const isMonochrome = primary.s < 0.14;
+  const isBrightHue = primary.h >= 42 && primary.h <= 188;
   const accentLight = isMonochrome
     ? DEFAULT_APPLE_PALETTE.accentLight
     : hslToHex({
         h: primary.h,
         s: Math.max(0.58, Math.min(0.86, primary.s * 1.15)),
-        l: Math.max(0.36, Math.min(0.47, primary.l)),
+        l: isBrightHue
+          ? Math.max(0.32, Math.min(0.41, primary.l))
+          : Math.max(0.36, Math.min(0.47, primary.l)),
       });
 
   const accentDark = isMonochrome
@@ -100,7 +130,9 @@ export function buildPaletteFromSamples(samples: Rgb[]): CoverPalette {
     : hslToHex({
         h: primary.h,
         s: Math.max(0.65, Math.min(0.92, primary.s * 1.2)),
-        l: Math.max(0.56, Math.min(0.68, primary.l + 0.14)),
+        l: isBrightHue
+          ? Math.max(0.52, Math.min(0.62, primary.l + 0.1))
+          : Math.max(0.56, Math.min(0.68, primary.l + 0.14)),
       });
 
   // Pick 4 distinct hue-spaced dark ambient stops for the fluid backdrop
@@ -120,8 +152,8 @@ export function buildPaletteFromSamples(samples: Rgb[]): CoverPalette {
   const fluid = chosen.slice(0, 4).map((hsl, i) =>
     hslToHex({
       h: hsl.h,
-      s: Math.max(0.28, Math.min(0.76, hsl.s)),
-      l: i === 0 ? 0.26 : i === 1 ? 0.20 : i === 2 ? 0.15 : 0.22,
+      s: Math.max(0.36, Math.min(0.84, hsl.s * 1.08)),
+      l: i === 0 ? 0.34 : i === 1 ? 0.26 : i === 2 ? 0.17 : 0.28,
     }),
   ) as [string, string, string, string];
 
@@ -134,48 +166,94 @@ export function buildPaletteFromSamples(samples: Rgb[]): CoverPalette {
 
 const paletteCache = new Map<string, CoverPalette>();
 
+function sampleCanvasFromImage(img: HTMLImageElement): CoverPalette | null {
+  try {
+    const canvas = document.createElement('canvas');
+    const size = 24;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, size, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+    const samples: Rgb[] = [];
+    for (let i = 0; i < data.length; i += 16) {
+      if (data[i + 3] < 128) continue;
+      samples.push({ r: data[i], g: data[i + 1], b: data[i + 2] });
+    }
+    return samples.length > 0 ? buildPaletteFromSamples(samples) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadImageElement(src: string, withCors: boolean, timeoutMs = 3500): Promise<CoverPalette | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (withCors) {
+      img.crossOrigin = 'anonymous';
+    }
+    let settled = false;
+    const finish = (res: CoverPalette | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    img.onload = () => finish(sampleCanvasFromImage(img));
+    img.onerror = () => finish(null);
+    img.src = src;
+  });
+}
+
+async function fetchCoverViaNativeHttp(coverUrl: string): Promise<string | null> {
+  if (!isDesktopRuntime() && !isNativeAppRuntime()) return null;
+  try {
+    const resp = await nativeHttpRequest({
+      method: 'GET',
+      url: coverUrl,
+      responseType: 'base64',
+      connectTimeoutMs: 4000,
+      readTimeoutMs: 5000,
+      callTimeoutMs: 7000,
+    });
+    if (resp.status >= 200 && resp.status < 400 && resp.body) {
+      const contentType =
+        Object.entries(resp.headers || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] || 'image/jpeg';
+      return `data:${contentType.split(';')[0].trim() || 'image/jpeg'};base64,${resp.body}`;
+    }
+  } catch {
+    // ignore native fetch error and allow browser fallback
+  }
+  return null;
+}
+
 export async function extractPaletteFromCoverUrl(coverUrl: string): Promise<CoverPalette> {
-  if (!coverUrl) return DEFAULT_APPLE_PALETTE;
-  const cached = paletteCache.get(coverUrl);
+  const cleanUrl = (coverUrl || '').trim();
+  if (!cleanUrl) return DEFAULT_APPLE_PALETTE;
+  const cached = paletteCache.get(cleanUrl);
   if (cached) return cached;
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     return DEFAULT_APPLE_PALETTE;
   }
 
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    const done = (p: CoverPalette) => {
-      paletteCache.set(coverUrl, p);
-      resolve(p);
-    };
-    const timer = setTimeout(() => done(DEFAULT_APPLE_PALETTE), 3000);
+  // Try native HTTP first when inside Tauri / Capacitor (bypasses KuGou CDN CORS restrictions reliably)
+  const dataUri = cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:') ? cleanUrl : await fetchCoverViaNativeHttp(cleanUrl);
+  if (dataUri) {
+    const nativePalette = await loadImageElement(dataUri, false, 3000);
+    if (nativePalette) {
+      paletteCache.set(cleanUrl, nativePalette);
+      return nativePalette;
+    }
+  }
 
-    img.onload = () => {
-      clearTimeout(timer);
-      try {
-        const canvas = document.createElement('canvas');
-        const size = 24;
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return done(DEFAULT_APPLE_PALETTE);
-        ctx.drawImage(img, 0, 0, size, size);
-        const data = ctx.getImageData(0, 0, size, size).data;
-        const samples: Rgb[] = [];
-        for (let i = 0; i < data.length; i += 16) {
-          if (data[i + 3] < 128) continue;
-          samples.push({ r: data[i], g: data[i + 1], b: data[i + 2] });
-        }
-        done(buildPaletteFromSamples(samples));
-      } catch {
-        done(DEFAULT_APPLE_PALETTE);
-      }
-    };
-    img.onerror = () => {
-      clearTimeout(timer);
-      done(DEFAULT_APPLE_PALETTE);
-    };
-    img.src = coverUrl;
-  });
+  // Fallback to direct CORS image sampling (browser / CORS-enabled CDNs)
+  const directPalette = await loadImageElement(cleanUrl, true, 3500);
+  if (directPalette) {
+    paletteCache.set(cleanUrl, directPalette);
+    return directPalette;
+  }
+
+  return DEFAULT_APPLE_PALETTE;
 }

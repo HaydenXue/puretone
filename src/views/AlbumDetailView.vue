@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
@@ -15,13 +15,17 @@ import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
+import { isDesktopUiMode } from '@/platform/runtime';
 import SongRow from '@/components/SongRow.vue';
+const DesktopPlaylistHero = defineAsyncComponent(() => import('@/desktop/DesktopPlaylistHero.vue'));
+const DesktopSongTable = defineAsyncComponent(() => import('@/desktop/DesktopSongTable.vue'));
 
 const route = useRoute();
 const router = useRouter();
 const player = usePlayerStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const isDesktop = computed(() => isDesktopUiMode());
 
 const albumId = computed(() => decodeURIComponent(String(route.params.id || '')));
 const fallbackName = computed(() => String(route.query.name || ''));
@@ -94,7 +98,7 @@ watch(albumId, () => void loadAlbum());
 
 <template>
   <div class="h-full flex flex-col relative bg-[var(--bg-canvas)]">
-    <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
+    <header v-if="!isDesktop" class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="h-11 px-3 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -125,8 +129,22 @@ watch(albumId, () => void loadAlbum());
     </header>
 
     <div class="flex-1 am-scroll pb-48 relative" @scroll.passive="onScroll">
-      <!-- Centered Apple Music Album Hero -->
-      <section class="px-5 pt-[calc(var(--safe-top)+56px)] pb-5 flex flex-col items-center text-center space-y-3">
+      <!-- Apple Music Desktop Left-Cover Hero -->
+      <DesktopPlaylistHero
+        v-if="isDesktop"
+        :playlist-key="`album_${albumId}`"
+        :title="displayTitle"
+        :subtitle="[displayArtist, album?.publishDate, album?.language].filter(Boolean).join(' · ')"
+        :description="album?.intro"
+        :cover-url="displayCover"
+        :badge-text="t('album.badge')"
+        :track-count="songs.length"
+        @play-all="playAll"
+        @shuffle-all="shufflePlay"
+      />
+
+      <!-- Centered Apple Music Album Hero (Mobile/Tablet) -->
+      <section v-else class="px-5 pt-[calc(var(--safe-top)+56px)] pb-5 flex flex-col items-center text-center space-y-3">
         <div class="w-[200px] h-[200px] rounded-[18px] overflow-hidden bg-[var(--bg-subtle)] shadow-2xl flex items-center justify-center">
           <img v-if="displayCover" :src="displayCover" :alt="displayTitle" class="w-full h-full object-cover" />
           <Icon v-else :icon="iconDisc" class="w-14 h-14 text-[var(--text-tertiary)]" />
@@ -204,6 +222,12 @@ watch(albumId, () => void loadAlbum());
         <div v-else-if="!songs.length" class="py-12 text-center text-[13.5px] text-[var(--text-secondary)]">
           {{ t('album.empty') }}
         </div>
+        <DesktopSongTable
+          v-else-if="isDesktop"
+          :songs="songs"
+          :empty-text="t('album.empty')"
+          @play="(song) => playSong(song)"
+        />
         <div v-else>
           <SongRow
             v-for="(song, idx) in songs"

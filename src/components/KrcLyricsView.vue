@@ -19,10 +19,12 @@ const props = withDefaults(
     active: boolean;
     centered?: boolean;
     compact?: boolean;
+    theme?: 'dark' | 'light';
   }>(),
   {
     centered: false,
     compact: false,
+    theme: 'dark',
   },
 );
 
@@ -63,6 +65,8 @@ let docLayout: CanvasLyricDocumentLayout | null = null;
 let lineAlphas = new Float32Array(0);
 
 let activeIndex = -1;
+let hoverIndex = -1;
+let lastTouchEndAt = 0;
 let displayTimeMs = -1;
 let userScrolling = false;
 let isTouching = false;
@@ -219,6 +223,8 @@ function drawNow() {
     viewportHeight: viewportH,
     scrollY,
     activeIndex,
+    hoverIndex,
+    theme: props.theme,
     userScrolling,
     nowMs: Math.max(0, displayTimeMs),
     alphas: lineAlphas,
@@ -446,6 +452,7 @@ function onTouchMove(e: TouchEvent) {
 }
 
 function onTouchEnd(e: TouchEvent) {
+  lastTouchEndAt = Date.now();
   isTouching = false;
   const maxY = getMaxScrollY();
   if (scrollY < 0 || scrollY > maxY) {
@@ -484,9 +491,29 @@ function onTouchCancel() {
 }
 
 function onCanvasClick(e: MouseEvent) {
-  // Desktop / pointer tap fallback (touch events already handled via onTouchEnd)
-  if ('ontouchstart' in window) return;
+  // Ignore synthetic click synthesized right after touchEnd; never block mouse clicks on Windows touch laptops!
+  if (Date.now() - lastTouchEndAt < 450) return;
   handlePointTap(e.clientY);
+}
+
+function onCanvasMouseMove(e: MouseEvent) {
+  const canvas = canvasRef.value;
+  if (!canvas || !docLayout) return;
+  const rect = canvas.getBoundingClientRect();
+  const localY = e.clientY - rect.top;
+  const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
+  const nextHover = hit ? hit.index : -1;
+  if (nextHover !== hoverIndex) {
+    hoverIndex = nextHover;
+    drawNow();
+  }
+}
+
+function onCanvasMouseLeave() {
+  if (hoverIndex !== -1) {
+    hoverIndex = -1;
+    drawNow();
+  }
 }
 
 function handlePointTap(clientY: number) {
@@ -516,7 +543,7 @@ function handlePointTap(clientY: number) {
   }
   displayTimeMs = line.startMs;
   const targetAudioMs = Math.max(0, line.startMs - lyricOffsetMs.value);
-  void player.seek(targetAudioMs);
+  void player.seek(targetAudioMs, { autoResume: true });
   activeIndex = hit.index;
   alphasConverging = true;
   scrollToActive(true);
@@ -591,6 +618,7 @@ watch(
     effectiveRenderMode.value,
     props.compact,
     props.centered,
+    props.theme,
   ],
   () => {
     cancelMotion();
@@ -646,8 +674,18 @@ onUnmounted(() => {
     </div>
 
     <div v-else-if="!player.lyrics.lines.length" class="krc-empty" @click="emit('tapBlank')">
-      <p class="text-[20px] font-bold text-white/78 tracking-tight">{{ t('lyrics.none') }}</p>
-      <p class="text-[13.5px] text-white/46 mt-2">{{ t('lyrics.noneSub') }}</p>
+      <p
+        class="text-[20px] font-bold tracking-tight"
+        :class="props.theme === 'light' ? 'text-[var(--text-primary)]/80' : 'text-white/78'"
+      >
+        {{ t('lyrics.none') }}
+      </p>
+      <p
+        class="text-[13.5px] mt-2"
+        :class="props.theme === 'light' ? 'text-[var(--text-secondary)]' : 'text-white/46'"
+      >
+        {{ t('lyrics.noneSub') }}
+      </p>
     </div>
 
     <canvas
@@ -659,6 +697,8 @@ onUnmounted(() => {
       @touchend.passive="onTouchEnd"
       @touchcancel.passive="onTouchCancel"
       @wheel.passive="onWheel"
+      @mousemove="onCanvasMouseMove"
+      @mouseleave="onCanvasMouseLeave"
       @click="onCanvasClick"
     />
   </div>

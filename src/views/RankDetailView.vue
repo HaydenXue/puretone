@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
@@ -11,13 +11,17 @@ import { kugouApi } from '@/services/kugou/kugouEngine';
 import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
+import { isDesktopUiMode } from '@/platform/runtime';
 import SongRow from '@/components/SongRow.vue';
+const DesktopPlaylistHero = defineAsyncComponent(() => import('@/desktop/DesktopPlaylistHero.vue'));
+const DesktopSongTable = defineAsyncComponent(() => import('@/desktop/DesktopSongTable.vue'));
 
 const route = useRoute();
 const router = useRouter();
 const player = usePlayerStore();
 const { t } = useI18n();
 const { compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
+const isDesktop = computed(() => isDesktopUiMode());
 
 const rankId = computed(() => Number(route.params.id || 8888));
 const rankName = computed(() => String(route.query.name || '音乐排行榜'));
@@ -81,7 +85,7 @@ onMounted(async () => {
 
 <template>
   <div class="h-full flex flex-col relative bg-[var(--bg-canvas)]">
-    <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
+    <header v-if="!isDesktop" class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="h-11 px-3 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -102,7 +106,20 @@ onMounted(async () => {
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-5 pt-[calc(var(--safe-top)+56px)] pb-5 text-center">
+      <DesktopPlaylistHero
+        v-if="isDesktop"
+        :playlist-key="`rank_${rankId}`"
+        :title="rankName"
+        :subtitle="rankFreq || '官方实时榜单'"
+        :description="rankIntro"
+        :cover-url="rankCover || songs[0]?.coverUrl || ''"
+        badge-text="排行榜"
+        :track-count="total || songs.length"
+        @play-all="songs.length && player.playQueue(songs, 0)"
+        @shuffle-all="shufflePlay"
+      />
+
+      <div v-else class="px-5 pt-[calc(var(--safe-top)+56px)] pb-5 text-center">
         <div class="w-44 h-44 mx-auto rounded-[18px] overflow-hidden bg-[var(--bg-subtle)] shadow-xl flex items-center justify-center">
           <img v-if="rankCover || songs[0]?.coverUrl" :src="rankCover || songs[0]?.coverUrl" :alt="rankName" class="w-full h-full object-cover" />
           <Icon v-else :icon="iconTrophy" class="w-14 h-14 am-accent-text" />
@@ -137,6 +154,12 @@ onMounted(async () => {
       <div v-if="loading" class="px-5 space-y-2.5">
         <div v-for="i in 8" :key="i" class="h-14 rounded-xl bg-[var(--bg-subtle)] animate-pulse" />
       </div>
+
+      <DesktopSongTable
+        v-else-if="isDesktop"
+        :songs="songs"
+        @play="(_, idx) => player.playQueue(songs, idx)"
+      />
 
       <div v-else class="divide-y divide-[var(--hairline)] px-2">
         <SongRow

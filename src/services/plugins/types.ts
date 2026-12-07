@@ -83,6 +83,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
 export type MelunePluginPresentation = 'page' | 'sheet';
 export type MelunePluginEntrySurface = 'library' | 'home' | 'none';
+export type MelunePluginPlatform = 'android' | 'desktop';
 
 export interface MelunePluginManifest {
   protocol: typeof MELUNE_EXT_PROTOCOL;
@@ -98,6 +99,7 @@ export interface MelunePluginManifest {
   category?: MelunePluginCategory;
   presentation?: MelunePluginPresentation;
   entrySurface?: MelunePluginEntrySurface;
+  platforms?: MelunePluginPlatform[];
   entry?: string;
   downloadUrl?: string;
   sha256: string;
@@ -601,6 +603,11 @@ export interface PluginResolvedDownload {
 export interface MelunePluginContext {
   readonly pluginId: string;
   readonly appVersion: string;
+  readonly env: {
+    readonly platform: MelunePluginPlatform;
+    readonly os: 'android' | 'windows' | 'macos' | 'linux' | 'web';
+    readonly isDesktop: boolean;
+  };
   readonly permissions: readonly MelunePermission[];
   readonly storage: {
     get: <T>(key: string, fallback: T) => Promise<T>;
@@ -697,6 +704,7 @@ export interface MelunePluginContext {
     downloadAudioFile?: (options: DownloadAudioFileOptions) => Promise<DownloadAudioFileResult>;
     cancelAudioDownload?: (taskId: string) => Promise<{ cancelled: boolean }>;
     onDownloadProgress?: (handler: (ev: AudioDownloadProgressEvent) => void) => Promise<() => void>;
+    openFolder?: (path?: string) => Promise<boolean>;
   };
   readonly audio?: {
     setVocalRemoval: (config: MeluneVocalRemovalConfig) => Promise<void>;

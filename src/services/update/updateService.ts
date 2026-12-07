@@ -1,7 +1,10 @@
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem, type UpdateDownloadCandidate } from '@/native/echoSystem';
+import { isDesktopRuntime, isDesktopUiMode } from '@/platform/runtime';
 import type { UpdateChannel, UpdateMirrorMode } from '@/stores/settings';
 export type { UpdateChannel };
+
+export type UpdatePlatform = 'android' | 'desktop';
 
 export const APP_REPO = 'xhd2005/puretone';
 export const APP_REPO_URL = `https://github.com/${APP_REPO}`;
@@ -14,6 +17,8 @@ const SKIPPED_VERSION_KEY = 'update.skippedVersion.v1';
 
 const UPDATES_RAW_STABLE_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/latest.json`;
 const UPDATES_RAW_BETA_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/beta.json`;
+const UPDATES_RAW_DESKTOP_STABLE_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/desktop-latest.json`;
+const UPDATES_RAW_DESKTOP_BETA_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_REPO}/updates/desktop-beta.json`;
 const GITHUB_RELEASES_LATEST_API = `https://api.github.com/repos/${APP_REPO}/releases/latest`;
 const GITHUB_RELEASES_LIST_API = `https://api.github.com/repos/${APP_REPO}/releases?per_page=10`;
 
@@ -42,11 +47,29 @@ const JSDELIVR_BETA_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
   { label: 'CDN · gcore (Beta)', url: `https://gcore.jsdelivr.net/gh/${APP_REPO}@updates/beta.json` },
 ] as const;
 
+const JSDELIVR_DESKTOP_STABLE_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
+  { label: 'CDN · fastly (Desktop)', url: `https://fastly.jsdelivr.net/gh/${APP_REPO}@updates/desktop-latest.json` },
+  { label: 'CDN · jsDelivr (Desktop)', url: `https://cdn.jsdelivr.net/gh/${APP_REPO}@updates/desktop-latest.json` },
+  { label: 'CDN · gcore (Desktop)', url: `https://gcore.jsdelivr.net/gh/${APP_REPO}@updates/desktop-latest.json` },
+] as const;
+
+const JSDELIVR_DESKTOP_BETA_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
+  { label: 'CDN · fastly (Desktop Beta)', url: `https://fastly.jsdelivr.net/gh/${APP_REPO}@updates/desktop-beta.json` },
+  { label: 'CDN · jsDelivr (Desktop Beta)', url: `https://cdn.jsdelivr.net/gh/${APP_REPO}@updates/desktop-beta.json` },
+  { label: 'CDN · gcore (Desktop Beta)', url: `https://gcore.jsdelivr.net/gh/${APP_REPO}@updates/desktop-beta.json` },
+] as const;
+
+export function resolveUpdatePlatform(explicit?: UpdatePlatform): UpdatePlatform {
+  if (explicit === 'android' || explicit === 'desktop') return explicit;
+  return isDesktopRuntime() || isDesktopUiMode() ? 'desktop' : 'android';
+}
+
 export interface ReleaseUpdateInfo {
   latestVersion: string;
   currentVersion: string;
   hasUpdate: boolean;
   channel: UpdateChannel;
+  platform?: UpdatePlatform;
   isPrerelease: boolean;
   title: string;
   releaseNotes: string;
@@ -63,6 +86,7 @@ export interface ReleaseUpdateInfo {
 export interface LatestManifestPayload {
   version: string;
   tag?: string;
+  platform?: UpdatePlatform;
   channel?: UpdateChannel;
   prerelease?: boolean;
   title?: string;
@@ -181,6 +205,7 @@ export function buildManifestCandidateUrls(
   mode: UpdateMirrorMode = 'auto',
   customMirror = '',
   channel: UpdateChannel = 'stable',
+  platform: UpdatePlatform = 'android',
 ): Array<{ url: string; label: string; kind: 'manifest' | 'github-api' | 'github-releases-list' }> {
   const out: Array<{ url: string; label: string; kind: 'manifest' | 'github-api' | 'github-releases-list' }> = [];
   const seen = new Set<string>();
@@ -191,9 +216,41 @@ export function buildManifestCandidateUrls(
   };
 
   const isBeta = channel === 'beta';
+  const customPrefix = normalizeMirrorPrefix(customMirror);
+
+  if (platform === 'desktop') {
+    const rawDesktopUrl = isBeta ? UPDATES_RAW_DESKTOP_BETA_MANIFEST_URL : UPDATES_RAW_DESKTOP_STABLE_MANIFEST_URL;
+    const desktopCdnNodes = isBeta ? JSDELIVR_DESKTOP_BETA_MANIFEST_NODES : JSDELIVR_DESKTOP_STABLE_MANIFEST_NODES;
+
+    if (customPrefix) {
+      push(
+        wrapWithMirrorPrefix(customPrefix, rawDesktopUrl),
+        isBeta ? '自定义加速节点 (Desktop Beta)' : '自定义加速节点 (Desktop)',
+        'manifest',
+      );
+    }
+    if (mode !== 'direct') {
+      for (const m of BUILTIN_CHINA_MIRRORS) {
+        push(
+          wrapWithMirrorPrefix(m.prefix, rawDesktopUrl),
+          isBeta ? `${m.label} (Desktop Beta)` : `${m.label} (Desktop)`,
+          'manifest',
+        );
+      }
+      for (const cdn of desktopCdnNodes) {
+        push(cdn.url, cdn.label, 'manifest');
+      }
+    }
+    push(rawDesktopUrl, isBeta ? 'GitHub Raw 直连 (Desktop Beta)' : 'GitHub Raw 直连 (Desktop)', 'manifest');
+    if (isBeta) {
+      push(UPDATES_RAW_DESKTOP_STABLE_MANIFEST_URL, 'GitHub Raw 直连 (Desktop 稳定兜底)', 'manifest');
+    }
+    // Strictly NEVER fall back to Android latest.json / beta.json or GitHub .apk Releases API
+    return out;
+  }
+
   const rawManifestUrl = isBeta ? UPDATES_RAW_BETA_MANIFEST_URL : UPDATES_RAW_STABLE_MANIFEST_URL;
   const cdnNodes = isBeta ? JSDELIVR_BETA_MANIFEST_NODES : JSDELIVR_STABLE_MANIFEST_NODES;
-  const customPrefix = normalizeMirrorPrefix(customMirror);
 
   if (customPrefix) {
     push(wrapWithMirrorPrefix(customPrefix, rawManifestUrl), isBeta ? '自定义加速节点 (Beta)' : '自定义加速节点', 'manifest');
@@ -254,7 +311,10 @@ export function buildApkDownloadCandidates(
   return out;
 }
 
-export function parseLatestManifestJson(rawBody: string): LatestManifestPayload | null {
+export function parseLatestManifestJson(
+  rawBody: string,
+  expectedPlatform?: UpdatePlatform,
+): LatestManifestPayload | null {
   try {
     const data = JSON.parse(rawBody);
     if (!data || typeof data !== 'object') return null;
@@ -262,10 +322,58 @@ export function parseLatestManifestJson(rawBody: string): LatestManifestPayload 
       .trim()
       .replace(/^v/i, '');
     if (!version || !/^\d+\.\d+\.\d+/.test(version)) return null;
+
+    const declaredPlatform =
+      data.platform === 'desktop' || data.platform === 'android'
+        ? (data.platform as UpdatePlatform)
+        : undefined;
+
+    if (expectedPlatform === 'desktop') {
+      if (declaredPlatform && declaredPlatform !== 'desktop') return null;
+      const desktopFile = String(
+        data.installerFileName ?? data.desktopFileName ?? data.fileName ?? data.apkFileName ?? '',
+      ).trim();
+      const desktopUrl = String(
+        data.installerDownloadUrl ?? data.downloadUrl ?? data.githubDownloadUrl ?? '',
+      ).trim();
+      // Reject any Android APK payload from ever entering the desktop update channel
+      if (/\.apk(\?.*)?$/i.test(desktopFile) || /\.apk(\?.*)?$/i.test(desktopUrl)) {
+        return null;
+      }
+      const isDesktopArtifact =
+        declaredPlatform === 'desktop' ||
+        /\.(exe|msi|zip|dmg|appimage)$/i.test(desktopFile) ||
+        /\.(exe|msi|zip|dmg|appimage)(\?.*)?$/i.test(desktopUrl);
+      if (!isDesktopArtifact) return null;
+
+      const shaRaw = String(data.installerSha256 ?? data.sha256 ?? data.apkSha256 ?? '')
+        .trim()
+        .toLowerCase();
+      const resolvedFile = desktopFile || `MELUNE-v${version}-x64-setup.exe`;
+      return {
+        version,
+        tag: String(data.tag || `v${version}`).trim(),
+        platform: 'desktop',
+        channel: data.channel === 'beta' ? 'beta' : 'stable',
+        prerelease: typeof data.prerelease === 'boolean' ? data.prerelease : isPrereleaseVersion(version),
+        title: String(data.title || `MELUNE Desktop v${version}`).trim(),
+        releaseNotes: String(data.releaseNotes ?? data.notes ?? '').trim(),
+        publishedAt: String(data.publishedAt || '').slice(0, 10),
+        htmlUrl: String(data.htmlUrl || `${APP_RELEASES_URL}/tag/v${version}`).trim(),
+        apkFileName: resolvedFile,
+        apkSizeBytes: Number(data.installerSizeBytes ?? data.sizeBytes ?? data.apkSizeBytes ?? 0) || 0,
+        apkSha256: /^[0-9a-f]{64}$/.test(shaRaw) ? shaRaw : undefined,
+        githubDownloadUrl: String(
+          desktopUrl || `${APP_REPO_URL}/releases/download/v${version}/${resolvedFile}`,
+        ).trim(),
+      };
+    }
+
     const shaRaw = String(data.apkSha256 ?? data.sha256 ?? '').trim().toLowerCase();
     return {
       version,
       tag: String(data.tag || `v${version}`).trim(),
+      platform: declaredPlatform || 'android',
       channel: data.channel === 'beta' ? 'beta' : 'stable',
       prerelease: typeof data.prerelease === 'boolean' ? data.prerelease : isPrereleaseVersion(version),
       title: String(data.title || `MELUNE v${version}`).trim(),
@@ -319,14 +427,16 @@ export async function checkForAppUpdate(
     mirrorMode?: UpdateMirrorMode;
     customMirror?: string;
     channel?: UpdateChannel;
+    platform?: UpdatePlatform;
   } = {},
 ): Promise<ReleaseUpdateInfo | null> {
   const currentVersion = options.currentVersion || (await getCurrentAppVersion());
   const mirrorMode = options.mirrorMode || 'auto';
   const customMirror = options.customMirror || '';
   const channel: UpdateChannel = options.channel === 'beta' ? 'beta' : 'stable';
+  const platform: UpdatePlatform = resolveUpdatePlatform(options.platform);
 
-  const endpoints = buildManifestCandidateUrls(mirrorMode, customMirror, channel);
+  const endpoints = buildManifestCandidateUrls(mirrorMode, customMirror, channel, platform);
   let resolvedInfo: ReleaseUpdateInfo | null = null;
   let lastStatus = 0;
 
@@ -337,7 +447,7 @@ export async function checkForAppUpdate(
         url: ep.url,
         headers: {
           Accept: ep.kind === 'manifest' ? 'application/json' : 'application/vnd.github+json',
-          'User-Agent': `MELUNE-Android/${currentVersion}`,
+          'User-Agent': platform === 'desktop' ? `MELUNE-Desktop/${currentVersion}` : `MELUNE-Android/${currentVersion}`,
           'Cache-Control': 'no-cache',
         },
         connectTimeoutMs: 4500,
@@ -350,12 +460,12 @@ export async function checkForAppUpdate(
       }
 
       if (ep.kind === 'manifest') {
-        const manifest = parseLatestManifestJson(res.body);
+        const manifest = parseLatestManifestJson(res.body, platform);
         if (!manifest) continue;
         const latestVersion = manifest.version;
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
-        const rawApkUrl = manifest.githubDownloadUrl || '';
-        const downloadCandidates = buildApkDownloadCandidates(rawApkUrl, mirrorMode, customMirror, {
+        const rawDownloadUrl = manifest.githubDownloadUrl || '';
+        const downloadCandidates = buildApkDownloadCandidates(rawDownloadUrl, mirrorMode, customMirror, {
           apkSha256: manifest.apkSha256,
           requireSha256ForMirrors: true,
         });
@@ -365,20 +475,23 @@ export async function checkForAppUpdate(
           currentVersion,
           hasUpdate,
           channel,
+          platform,
           isPrerelease: isPre,
-          title: manifest.title || `MELUNE v${latestVersion}`,
+          title: manifest.title || (platform === 'desktop' ? `MELUNE Desktop v${latestVersion}` : `MELUNE v${latestVersion}`),
           releaseNotes: manifest.releaseNotes || '包含常规体验优化与问题修复。',
           publishedAt: manifest.publishedAt || '',
           htmlUrl: manifest.htmlUrl || APP_RELEASES_URL,
-          apkUrl: downloadCandidates[0]?.url || rawApkUrl,
-          apkFileName: manifest.apkFileName || `MELUNE-v${latestVersion}-release.apk`,
+          apkUrl: downloadCandidates[0]?.url || rawDownloadUrl,
+          apkFileName:
+            manifest.apkFileName ||
+            (platform === 'desktop' ? `MELUNE-v${latestVersion}-x64-setup.exe` : `MELUNE-v${latestVersion}-release.apk`),
           apkSizeBytes: manifest.apkSizeBytes || 0,
           apkSha256: manifest.apkSha256,
           downloadCandidates,
           checkedVia: ep.label,
         };
         break;
-      } else {
+      } else if (platform === 'android') {
         const parsed = JSON.parse(res.body);
         const data =
           ep.kind === 'github-releases-list' && Array.isArray(parsed)
@@ -404,6 +517,7 @@ export async function checkForAppUpdate(
           currentVersion,
           hasUpdate,
           channel,
+          platform: 'android',
           isPrerelease: isPre,
           title: String(data?.name || `MELUNE v${latestVersion}`),
           releaseNotes: String(data?.body || '包含常规体验优化与问题修复。').trim(),
@@ -424,6 +538,30 @@ export async function checkForAppUpdate(
   }
 
   if (!resolvedInfo) {
+    // Desktop channel is physically isolated from Android APK releases:
+    // if desktop-latest.json / desktop-beta.json is not published yet, stay gracefully up-to-date.
+    if (platform === 'desktop') {
+      await echoSystem.kvSetJson(LAST_CHECK_KEY, Date.now()).catch(() => {});
+      if (options.silent) return null;
+      return {
+        latestVersion: currentVersion,
+        currentVersion,
+        hasUpdate: false,
+        channel,
+        platform: 'desktop',
+        isPrerelease: isPrereleaseVersion(currentVersion),
+        title: `MELUNE Desktop v${currentVersion}`,
+        releaseNotes: '当前为最新本地桌面版本，PC 端更新通道已与 Android APK 独立隔离。',
+        publishedAt: '',
+        htmlUrl: APP_RELEASES_URL,
+        apkUrl: '',
+        apkFileName: '',
+        apkSizeBytes: 0,
+        downloadCandidates: [],
+        checkedVia: '桌面端独立更新通道（本地模式）',
+      };
+    }
+
     throw new Error(
       lastStatus > 0
         ? `全部更新节点暂不可达（HTTP ${lastStatus}），请稍后重试或配置自定义镜像`

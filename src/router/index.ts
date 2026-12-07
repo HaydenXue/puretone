@@ -85,6 +85,48 @@ const router = createRouter({
       component: () => import('@/views/PluginPageView.vue'),
       meta: { tab: 'library', depth: 1, title: 'Plugin' },
     },
+    {
+      path: '/desktop/replay',
+      name: 'desktop-replay',
+      component: () => import('@/desktop/views/DesktopReplayView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'Replay' },
+    },
+    {
+      path: '/desktop/plugins',
+      name: 'desktop-plugins',
+      component: () => import('@/desktop/views/DesktopPluginsView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'Plugins' },
+    },
+    {
+      path: '/desktop/settings',
+      name: 'desktop-settings',
+      component: () => import('@/desktop/views/DesktopSettingsView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'Settings' },
+    },
+    {
+      path: '/desktop/cloud',
+      name: 'desktop-cloud',
+      component: () => import('@/desktop/views/DesktopCloudView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'Cloud' },
+    },
+    {
+      path: '/desktop/local',
+      name: 'desktop-local',
+      component: () => import('@/desktop/views/DesktopLocalMusicView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'LocalMusic' },
+    },
+    {
+      path: '/desktop/downloads',
+      name: 'desktop-downloads',
+      component: () => import('@/desktop/views/DesktopDownloadsView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'Downloads' },
+    },
+    {
+      path: '/desktop/similar',
+      name: 'desktop-similar',
+      component: () => import('@/desktop/views/DesktopSimilarView.vue'),
+      meta: { tab: 'home', depth: 1, title: 'Similar' },
+    },
   ],
 });
 

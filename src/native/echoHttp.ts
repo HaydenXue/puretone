@@ -1,4 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { isDesktopRuntime, isNativeAppRuntime } from '@/platform/runtime';
+import { tauriHttpBridge } from '@/platform/tauriBridges';
 import { notifySlowRequestDelta } from '@/stores/network';
 
 export interface NativeHttpRequestOptions {
@@ -35,7 +37,7 @@ export interface EchoHttpPluginInterface {
 const EchoHttpNative = registerPlugin<EchoHttpPluginInterface>('EchoHttp');
 
 export function isNativePlatform(): boolean {
-  return Capacitor.isNativePlatform();
+  return isNativeAppRuntime();
 }
 
 export async function nativeHttpRequest(options: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
@@ -61,6 +63,26 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
       notifySlowRequestDelta(-1);
     }
   };
+
+  if (isDesktopRuntime()) {
+    const reqId = options.requestId || `http_${++autoReqSeq}`;
+    const watchdogMs = callTimeoutMs + 3000;
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race<NativeHttpResponse>([
+        tauriHttpBridge.request({ ...options, requestId: reqId, callTimeoutMs }),
+        new Promise<NativeHttpResponse>((_, reject) => {
+          watchdogTimer = setTimeout(() => {
+            void tauriHttpBridge.cancel(reqId).catch(() => {});
+            reject(new Error('网络请求超时，请稍后重试'));
+          }, watchdogMs);
+        }),
+      ]);
+    } finally {
+      if (watchdogTimer !== null) clearTimeout(watchdogTimer);
+      releaseSlow();
+    }
+  }
 
   if (Capacitor.isNativePlatform()) {
     const reqId = options.requestId || `http_${++autoReqSeq}`;
@@ -143,6 +165,10 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
 }
 
 export async function nativeHttpCancel(requestId: string): Promise<void> {
+  if (isDesktopRuntime()) {
+    await tauriHttpBridge.cancel(requestId).catch(() => {});
+    return;
+  }
   if (Capacitor.isNativePlatform()) {
     await EchoHttpNative.cancel({ requestId });
   }

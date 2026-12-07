@@ -125,8 +125,9 @@ async function axiosShim<T = any>(
 
   let parsedData: any = nativeRes.body;
   if (wantsBinary && nativeRes.bodyEncoding === 'base64') {
-    const buf = Buffer.from(nativeRes.body, 'base64');
-    parsedData = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    // Return a real Node-compatible Buffer (matching Node axios `responseType: 'arraybuffer'`)
+    // so KuGou AES modules calling `respone.body.toString('base64')` work instead of producing "[object ArrayBuffer]".
+    parsedData = Buffer.from(nativeRes.body, 'base64');
   } else if (typeof nativeRes.body === 'string' && config.responseType !== 'text') {
     const trimmed = nativeRes.body.trim();
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {

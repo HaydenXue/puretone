@@ -11,10 +11,14 @@ import type {
   ArtistBioSection,
   ArtistDetail,
   ArtistSummary,
+  CloudSongItem,
   CommentClassifyTag,
   CommentHotwordTag,
   HotSearchItem,
   HotSearchTab,
+  MvStreamOption,
+  MvVideoInfo,
+  PlaylistImportTaskResult,
   PlaylistSummary,
   Song,
   SongArtistRef,
@@ -463,6 +467,16 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   '/team/join': () => import('@kugou/module/team_join.js'),
   '/team/my/status': () => import('@kugou/module/team_my_status.js'),
   '/team/history': () => import('@kugou/module/team_history.js'),
+  '/user/cloud': () => import('@kugou/module/user_cloud.js'),
+  '/user/cloud/url': () => import('@kugou/module/user_cloud_url.js'),
+  '/user/cloud/del': () => import('@kugou/module/user_cloud_del.js'),
+  '/playlist/import': () => import('@kugou/module/import_playlist.js'),
+  '/audio/related': () => import('@kugou/module/audio_related.js'),
+  '/top/playlist': () => import('@kugou/module/top_playlist.js'),
+  '/artist/follow/newsongs': () => import('@kugou/module/artist_follow_newsongs.js'),
+  '/audio/mv': () => import('@kugou/module/kmr_audio_mv.js'),
+  '/video/url': () => import('@kugou/module/video_url.js'),
+  '/album/dycover': () => import('@kugou/module/album_dycover.js'),
 };
 
 const moduleCache = new Map<string, KugouModuleFn>();
@@ -958,7 +972,18 @@ export function normalizeSong(raw: Record<string, any>): Song {
 
   const hash = hash128 || hash320 || hashFlac || hashHigh;
   const rawName = String(
-    raw.songname ?? raw.SongName ?? raw.ori_audio_name ?? raw.audio_name ?? raw.base?.audio_name ?? raw.name ?? raw.filename ?? '',
+    raw.songname ??
+      raw.SongName ??
+      raw.song_name ??
+      raw.base?.songname ??
+      raw.base?.song_name ??
+      raw.ori_audio_name ??
+      raw.audio_name ??
+      raw.base?.audio_name ??
+      raw.audio_info?.songname ??
+      raw.name ??
+      raw.filename ??
+      '',
   );
   const rawArtist = String(
     raw.author_name ??
@@ -979,7 +1004,9 @@ export function normalizeSong(raw: Record<string, any>): Song {
   const artists = extractSongArtistRefs(raw, artist);
 
   const rawDur = Number(
-    raw.time_length ??
+    raw.timelen ??
+      raw.time_len ??
+      raw.time_length ??
       raw.timelength ??
       raw.timelength_128 ??
       raw.timelength_320 ??
@@ -987,6 +1014,7 @@ export function normalizeSong(raw: Record<string, any>): Song {
       raw['320time'] ??
       raw.duration ??
       raw.Duration ??
+      raw.audio_info?.timelen ??
       raw.audio_info?.duration ??
       raw.audio_info?.duration_128 ??
       raw.audio_info?.duration_320 ??
@@ -1032,7 +1060,14 @@ export function normalizeSong(raw: Record<string, any>): Song {
     title: title || '未知歌曲',
     artist: artist || '未知歌手',
     artists: artists.length ? artists : undefined,
-    album: String(raw.album_name ?? raw.AlbumName ?? raw.album_info?.album_name ?? raw.remark ?? '').trim(),
+    album: String(
+      raw.album_name ??
+        raw.AlbumName ??
+        raw.base?.album_name ??
+        raw.album_info?.album_name ??
+        raw.remark ??
+        '',
+    ).trim(),
     duration,
     coverUrl: fixCoverUrl(coverRaw, 480),
     isVip,
@@ -1458,6 +1493,16 @@ export const kugouApi = {
 
   async searchSongs(keywords: string, page = 1, pagesize = 30): Promise<{ songs: Song[]; total: number }> {
     const res = await callKugouRoute('/search', { keywords, page, pagesize, type: 'song' });
+    const data = res?.body?.data ?? {};
+    const list = data.lists ?? data.info ?? [];
+    return {
+      songs: Array.isArray(list) ? list.map(normalizeSong) : [],
+      total: Number(data.total ?? list.length ?? 0),
+    };
+  },
+
+  async searchByLyrics(keywords: string, page = 1, pagesize = 30): Promise<{ songs: Song[]; total: number }> {
+    const res = await callKugouRoute('/search', { keywords, page, pagesize, type: 'lyric' });
     const data = res?.body?.data ?? {};
     const list = data.lists ?? data.info ?? [];
     return {
@@ -2682,6 +2727,330 @@ export const kugouApi = {
 
   async getMonthVipRecord(authOverride?: { token: string; userid: string }) {
     return callKugouRoute('/youth/month/vip/record', {}, { authOverride });
+  },
+
+  // ---- EchoMusic × KuGou Ecosystem Extensions ----
+  async getCloudSongs(
+    page = 1,
+    pagesize = 50,
+  ): Promise<{ songs: CloudSongItem[]; total: number; maxSizeBytes?: number; usedSizeBytes?: number }> {
+    const res = await callKugouRoute('/user/cloud', { page, pagesize });
+    let rawBody: any = res?.body;
+    if (typeof rawBody === 'string') {
+      try {
+        rawBody = JSON.parse(rawBody);
+      } catch {
+        rawBody = {};
+      }
+    }
+    const data = rawBody?.data && typeof rawBody.data === 'object' ? rawBody.data : rawBody ?? {};
+    const list = Array.isArray(data.list)
+      ? data.list
+      : Array.isArray(data.info)
+        ? data.info
+        : Array.isArray(rawBody?.list)
+          ? rawBody.list
+          : Array.isArray(rawBody?.info)
+            ? rawBody.info
+            : [];
+    const songs: CloudSongItem[] = list.map((item: any) => {
+      const base = normalizeSong({
+        ...item,
+        songname:
+          item.name ||
+          item.songname ||
+          item.base?.songname ||
+          item.filename ||
+          '未知云盘音轨',
+        singername:
+          item.singer ||
+          item.singername ||
+          item.author_name ||
+          item.base?.author_name ||
+          '我的云盘',
+        hash: item.hash || item.file_hash || item.audio_info?.hash || '',
+        timelen: item.timelength ?? item.timelen ?? item.duration ?? item.audio_info?.timelength ?? 0,
+        album_audio_id:
+          item.album_audio_id ||
+          item.mixsongid ||
+          item.audio_id ||
+          item.base?.album_audio_id ||
+          0,
+      });
+      return {
+        ...base,
+        kvId: String(item.kv_id ?? item.id ?? item.fileid ?? ''),
+        fileId: Number(item.id ?? item.kv_id ?? item.fileid ?? 0) || base.fileId,
+        fileSizeBytes: Number(item.size ?? item.filesize ?? item.audio_info?.filesize ?? 0) || undefined,
+        uploadTime: String(item.addtime ?? item.upload_time ?? item.create_time ?? '').trim() || undefined,
+      };
+    });
+    return {
+      songs,
+      total: Number(data.total ?? data.list_count ?? data.count ?? songs.length) || songs.length,
+      maxSizeBytes: Number(data.max_size ?? rawBody?.max_size ?? 0) || undefined,
+      usedSizeBytes: Number(data.used_size ?? data.size ?? rawBody?.used_size ?? 0) || undefined,
+    };
+  },
+
+  async batchFetchAudioCovers(
+    items: Array<{ hash?: string; albumAudioId?: string | number; filename?: string }>,
+  ): Promise<Record<string, string>> {
+    const valid = items
+      .map((item) => ({
+        hash: String(item.hash || '').trim(),
+        albumAudioId: String(item.albumAudioId || 0),
+        filename: String(item.filename || ''),
+      }))
+      .filter((item) => item.hash.length > 0);
+    if (!valid.length) return {};
+
+    const out: Record<string, string> = {};
+    const CHUNK_SIZE = 20;
+    for (let offset = 0; offset < valid.length; offset += CHUNK_SIZE) {
+      const slice = valid.slice(offset, offset + CHUNK_SIZE);
+      try {
+        const res = await callKugouRoute('/images/audio', {
+          hash: slice.map((x) => x.hash).join(','),
+          album_audio_id: slice.map((x) => x.albumAudioId).join(','),
+          filename: slice.map((x) => x.filename).join(','),
+          count: 1,
+        });
+        const rawList = Array.isArray(res?.body?.data) ? res.body.data : [];
+        rawList.forEach((entry: any, idx: number) => {
+          const hashKey = slice[idx]?.hash.toLowerCase();
+          if (!hashKey || !entry) return;
+          const group = Array.isArray(entry) ? entry : [entry];
+          for (const candidate of group) {
+            if (!candidate || typeof candidate !== 'object') continue;
+            const rawUrl =
+              candidate.sizable_cover ||
+              candidate.album_sizable_cover ||
+              candidate.album_img ||
+              candidate.img ||
+              candidate.cover ||
+              candidate.sizable_avatar ||
+              candidate.avatar ||
+              candidate.author?.[0]?.sizable_avatar ||
+              candidate.author?.[0]?.avatar ||
+              '';
+            const fixed = fixCoverUrl(rawUrl, 400);
+            if (fixed && !isBrokenKugouImageHost(fixed)) {
+              out[hashKey] = fixed;
+              break;
+            }
+          }
+        });
+      } catch {
+        // continue next chunk silently
+      }
+    }
+    return out;
+  },
+
+  async getCloudSongUrl(
+    hash: string,
+    options?: { albumAudioId?: number | string; audioId?: number | string; name?: string },
+  ): Promise<string | null> {
+    const clean = (hash || '').trim();
+    if (!clean) return null;
+    const res = await callKugouRoute('/user/cloud/url', {
+      hash: clean,
+      album_audio_id: options?.albumAudioId ?? 0,
+      audio_id: options?.audioId ?? 0,
+      name: options?.name ?? '',
+    });
+    const urls = extractUrlsFromPayload(res?.body);
+    return urls[0] || null;
+  },
+
+  async deleteCloudSongs(
+    fileIds: Array<string | number>,
+    albumAudioIds?: Array<string | number>,
+  ): Promise<boolean> {
+    if (!fileIds.length) return false;
+    const res = await callKugouRoute('/user/cloud/del', {
+      fileids: fileIds.join(','),
+      album_audio_ids: (albumAudioIds || []).join(','),
+    });
+    return Number(res?.body?.status ?? 0) === 1 || Number(res?.body?.errcode ?? res?.body?.error_code ?? -1) === 0;
+  },
+
+  async importExternalPlaylist(payload: {
+    url: string;
+    source?: number;
+  }): Promise<PlaylistImportTaskResult> {
+    const cleanUrl = (payload.url || '').trim();
+    if (!cleanUrl) {
+      return { ok: false, message: '请输入外部歌单分享链接' };
+    }
+    const res = await callKugouRoute('/playlist/import', {
+      operation: 'add_task',
+      task_type: 0,
+      source: payload.source ?? 3,
+      url: cleanUrl,
+    });
+    const body = res?.body ?? {};
+    const statusOk = Number(body.status ?? 0) === 1 && Number(body.error_code ?? 0) === 0;
+    const data = body.data ?? {};
+    return {
+      ok: statusOk,
+      taskId: data.task_id || data.id ? String(data.task_id ?? data.id) : undefined,
+      listId: data.listid ? String(data.listid) : undefined,
+      status: Number(data.status ?? body.status ?? 0),
+      message: String(body.error_msg || body.msg || (statusOk ? '已提交歌单导入任务' : '导入任务提交失败')),
+    };
+  },
+
+  async queryPlaylistImportStatus(ids: Array<string | number>) {
+    return callKugouRoute('/playlist/import', {
+      operation: 'query_task_status',
+      ids: ids.join(','),
+    });
+  },
+
+  async getTopPlaylists(page = 1, pagesize = 20, categoryId = 0): Promise<PlaylistSummary[]> {
+    const res = await callKugouRoute('/top/playlist', {
+      page,
+      pagesize,
+      category_id: categoryId,
+    });
+    const list =
+      res?.body?.data?.special_list ??
+      res?.body?.data?.list ??
+      res?.body?.special_db?.info ??
+      [];
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((item: any) => ({
+        id: String(item.global_collection_id ?? item.specialid ?? item.id ?? ''),
+        globalCollectionId: String(item.global_collection_id ?? item.gid ?? item.specialid ?? ''),
+        name: String(item.specialname ?? item.name ?? '精选歌单'),
+        coverUrl: fixCoverUrl(item.imgurl ?? item.flexible_cover ?? item.pic ?? '', 400),
+        trackCount: Number(item.songcount ?? item.song_count ?? 0),
+        creator: String(item.nickname ?? item.username ?? ''),
+        description: String(item.intro ?? ''),
+        isOwner: false,
+      }))
+      .filter((p: PlaylistSummary) => Boolean(p.id && p.name));
+  },
+
+  async getFollowArtistsNewSongs(pagesize = 24, lastAlbumId = 0): Promise<Song[]> {
+    const res = await callKugouRoute('/artist/follow/newsongs', {
+      pagesize,
+      last_album_id: lastAlbumId,
+    });
+    const groups = res?.body?.data?.lists ?? res?.body?.data?.info ?? [];
+    if (!Array.isArray(groups)) return [];
+    const collected: Song[] = [];
+    for (const entry of groups) {
+      if (Array.isArray(entry?.songs)) {
+        for (const s of entry.songs) collected.push(normalizeSong(s));
+      } else if (entry?.hash || entry?.songname || entry?.audio_name) {
+        collected.push(normalizeSong(entry));
+      }
+    }
+    return collected.slice(0, pagesize);
+  },
+
+  async getRelatedSongs(albumAudioId: string | number, page = 1, pagesize = 20): Promise<Song[]> {
+    const cleanId = Number(albumAudioId || 0);
+    if (!cleanId) return [];
+    const res = await callKugouRoute('/audio/related', {
+      album_audio_id: cleanId,
+      page,
+      pagesize,
+    });
+    const list = res?.body?.data ?? res?.body?.info ?? [];
+    return Array.isArray(list) ? list.map(normalizeSong) : [];
+  },
+
+  async getAudioMv(albumAudioId: string | number) {
+    return callKugouRoute('/audio/mv', { album_audio_id: String(albumAudioId || '') });
+  },
+
+  async getVideoUrl(hash: string) {
+    return callKugouRoute('/video/url', { hash });
+  },
+
+  async resolveSongMvVideo(song: Song): Promise<MvVideoInfo | null> {
+    const albumAudioId = song.mixSongId || '';
+    let mvHash = '';
+    let mvTitle = song.title;
+    let mvCover = song.coverUrl;
+    let mvId = '';
+    let mvDuration = song.duration;
+
+    if (albumAudioId) {
+      const mvRes = await this.getAudioMv(albumAudioId).catch(() => null);
+      const list = Array.isArray(mvRes?.body?.data) ? mvRes.body.data : [];
+      const first = list[0];
+      const videoEntry = first?.video_info || first?.mv || first;
+      mvHash = String(
+        videoEntry?.mkv_hash ||
+          videoEntry?.mv_hash ||
+          videoEntry?.hash ||
+          first?.mvhash ||
+          first?.hash ||
+          '',
+      ).trim();
+      mvTitle = String(videoEntry?.title || videoEntry?.name || mvTitle || '').trim();
+      mvId = String(videoEntry?.mv_id || videoEntry?.id || first?.video_id || '').trim();
+      mvDuration = Number(videoEntry?.duration ?? mvDuration ?? 0) || mvDuration;
+      if (videoEntry?.img || videoEntry?.cover) {
+        mvCover = fixCoverUrl(videoEntry.img || videoEntry.cover, 720);
+      }
+    }
+
+    if (!mvHash) return null;
+    const urlRes = await this.getVideoUrl(mvHash).catch(() => null);
+    const data = urlRes?.body?.data ?? urlRes?.body ?? {};
+    const mvData = data?.mvdata ?? {};
+    const streamUrls: MvStreamOption[] = [];
+    const pushUrl = (label: string, url?: string, bitrate?: number) => {
+      const clean = String(url || '').trim();
+      if (clean && !streamUrls.some((s) => s.url === clean)) {
+        streamUrls.push({ label, url: clean, bitrate });
+      }
+    };
+    pushUrl('超清 1080P', mvData?.sq?.downurl || mvData?.hd?.downurl, 1080);
+    pushUrl('高清 720P', mvData?.rq?.downurl || mvData?.sd?.downurl, 720);
+    pushUrl('标清', mvData?.le?.downurl || mvData?.ld?.downurl, 480);
+    for (const u of extractUrlsFromPayload(data)) {
+      pushUrl('标准 MP4', u);
+    }
+    if (!streamUrls.length) return null;
+    return {
+      mvId: mvId || undefined,
+      hash: mvHash,
+      title: mvTitle,
+      artist: song.artist,
+      coverUrl: mvCover,
+      duration: mvDuration,
+      streamUrls,
+    };
+  },
+
+  async getAlbumDynamicCover(
+    albumAudioId: string | number,
+    albumId?: string | number,
+  ): Promise<{ videoUrl?: string; coverUrl?: string } | null> {
+    const cleanAudioId = String(albumAudioId || '').trim();
+    if (!cleanAudioId || cleanAudioId === '0') return null;
+    const res = await callKugouRoute('/album/dycover', {
+      album_audio_id: cleanAudioId,
+      album_id: String(albumId || ''),
+    });
+    const list = Array.isArray(res?.body?.data) ? res.body.data : [];
+    const first = list[0];
+    if (!first || typeof first !== 'object') return null;
+    const videoUrl = String(first.dy_cover || first.video_url || first.mp4_url || '').trim();
+    const coverUrl = first.cover || first.img ? fixCoverUrl(first.cover || first.img, 720) : undefined;
+    if (!videoUrl && !coverUrl) return null;
+    return {
+      videoUrl: videoUrl || undefined,
+      coverUrl,
+    };
   },
 };
 

@@ -299,3 +299,35 @@ export async function writeDailyRecommendSnapshot(
     updatedAt: Date.now(),
   });
 }
+
+const PLAYLIST_SORT_PREF_PREFIX = 'puretone_playlist_sort_v1_';
+const VALID_SORT_MODES: ReadonlySet<string> = new Set(['default', 'newest', 'oldest', 'title', 'artist']);
+
+export function normalizePlaylistSortMode(raw: unknown, isFavorite = false): PlaylistSortMode {
+  if (typeof raw === 'string' && VALID_SORT_MODES.has(raw)) {
+    return raw as PlaylistSortMode;
+  }
+  return isFavorite ? 'newest' : 'default';
+}
+
+export async function readPlaylistSortPref(key: string, isFavorite = false): Promise<PlaylistSortMode> {
+  const clean = (key || '').trim();
+  const fallback = isFavorite ? 'newest' : 'default';
+  if (!clean) return fallback;
+  try {
+    const saved = await echoSystem.kvGetJson<string | null>(`${PLAYLIST_SORT_PREF_PREFIX}${clean}`, null);
+    return normalizePlaylistSortMode(saved, isFavorite);
+  } catch {
+    return fallback;
+  }
+}
+
+export async function writePlaylistSortPref(key: string, mode: PlaylistSortMode): Promise<void> {
+  const clean = (key || '').trim();
+  if (!clean) return;
+  try {
+    await echoSystem.kvSetJson(`${PLAYLIST_SORT_PREF_PREFIX}${clean}`, mode);
+  } catch {
+    // ignore storage write failure
+  }
+}

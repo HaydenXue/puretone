@@ -16,6 +16,8 @@ import {
   type OutputGainDb,
   type TransitionModeId,
 } from '@/native/echoPlayer';
+import { isDesktopRuntime, isDesktopUiMode } from '@/platform/runtime';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
 import { applyLocaleToDocument, resolveEffectiveLocale } from '@/i18n';
 import {
   applyLiquidGlassToDocument,
@@ -43,7 +45,9 @@ export {
 };
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
-export type AccentThemeMode = 'dynamic' | 'apple-red';
+export type AccentThemeMode = 'dynamic' | 'classic-red' | 'apple-red';
+export type DesktopDoubleClickMode = 'play-all' | 'insert-single';
+export type DesktopFontPreset = 'system' | 'pingfang' | 'source-han' | 'harmony' | 'lxgw';
 export type AppLocale = 'system' | 'zh-CN' | 'zh-TW' | 'en';
 export type LyricFontSize = 'standard' | 'large' | 'xlarge';
 export type LyricRenderMode = 'karaoke' | 'line';
@@ -104,6 +108,17 @@ export interface PersistedSettings {
   updateMirrorMode: UpdateMirrorMode;
   updateChannel: UpdateChannel;
   customUpdateMirror: string;
+  desktopAmbientTint?: boolean;
+  desktopCloseToTray?: boolean;
+  desktopUiScale?: number;
+  desktopDoubleClickMode?: DesktopDoubleClickMode;
+  desktopShowTitlebarFullscreen?: boolean;
+  desktopShowSearchHotwords?: boolean;
+  desktopFontFamily?: DesktopFontPreset;
+  desktopGlobalShortcuts?: boolean;
+  desktopSpectrumEnabled?: boolean;
+  desktopImmersiveMotion?: boolean;
+  desktopCustomShortcuts?: Record<string, string>;
 }
 
 const STORAGE_KEY = 'settings.v1';
@@ -153,6 +168,41 @@ const DEFAULTS: PersistedSettings = {
   updateMirrorMode: 'auto',
   updateChannel: 'stable',
   customUpdateMirror: '',
+  desktopAmbientTint: true,
+  desktopCloseToTray: true,
+  desktopUiScale: 100,
+  desktopDoubleClickMode: 'play-all',
+  desktopShowTitlebarFullscreen: false,
+  desktopShowSearchHotwords: true,
+  desktopFontFamily: 'system',
+  desktopGlobalShortcuts: true,
+  desktopSpectrumEnabled: true,
+  desktopImmersiveMotion: true,
+  desktopCustomShortcuts: {},
+};
+
+export function sanitizeDesktopUiScale(raw: unknown): number {
+  const n = Math.round(Number(raw) / 5) * 5;
+  if (!Number.isFinite(n)) return 100;
+  return Math.max(80, Math.min(130, n));
+}
+
+export function sanitizeDesktopFontFamily(raw: unknown): DesktopFontPreset {
+  if (raw === 'pingfang' || raw === 'source-han' || raw === 'harmony' || raw === 'lxgw') return raw;
+  return 'system';
+}
+
+export function sanitizeDesktopDoubleClickMode(raw: unknown): DesktopDoubleClickMode {
+  return raw === 'insert-single' ? 'insert-single' : 'play-all';
+}
+
+const DESKTOP_FONT_STACKS: Record<DesktopFontPreset, string> = {
+  system:
+    '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", sans-serif',
+  pingfang: '"SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif',
+  'source-han': '"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", sans-serif',
+  harmony: '"HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif',
+  lxgw: '"LXGW WenKai", "Kaiti SC", "STKaiti", "Microsoft YaHei UI", sans-serif',
 };
 
 function sanitizeQuality(raw: unknown): AudioQuality {
@@ -319,6 +369,27 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopLyricsStyle = ref<DesktopLyricsStyle>(DEFAULTS.desktopLyricsStyle);
   const desktopLyricsShowInApp = ref<boolean>(DEFAULTS.desktopLyricsShowInApp);
   const landscapeDefaultMode = ref<LandscapeStageMode>(DEFAULTS.landscapeDefaultMode);
+  const desktopAmbientTint = ref<boolean>(DEFAULTS.desktopAmbientTint ?? true);
+  const desktopCloseToTray = ref<boolean>(DEFAULTS.desktopCloseToTray ?? true);
+  const desktopUiScale = ref<number>(DEFAULTS.desktopUiScale ?? 100);
+  const desktopDoubleClickMode = ref<DesktopDoubleClickMode>(DEFAULTS.desktopDoubleClickMode ?? 'play-all');
+  const desktopShowTitlebarFullscreen = ref<boolean>(DEFAULTS.desktopShowTitlebarFullscreen ?? false);
+  const desktopShowSearchHotwords = ref<boolean>(DEFAULTS.desktopShowSearchHotwords ?? true);
+  const desktopFontFamily = ref<DesktopFontPreset>(DEFAULTS.desktopFontFamily ?? 'system');
+  const desktopGlobalShortcuts = ref<boolean>(DEFAULTS.desktopGlobalShortcuts ?? true);
+  const desktopSpectrumEnabled = ref<boolean>(DEFAULTS.desktopSpectrumEnabled ?? true);
+  const desktopImmersiveMotion = ref<boolean>(DEFAULTS.desktopImmersiveMotion ?? true);
+  const desktopCustomShortcuts = ref<Record<string, string>>({});
+
+  function applyDesktopVisualPrefs() {
+    if (typeof document === 'undefined' || !isDesktopUiMode()) return;
+    const root = document.documentElement;
+    const scalePct = sanitizeDesktopUiScale(desktopUiScale.value);
+    root.style.setProperty('--dt-ui-scale', String(scalePct / 100));
+    (root.style as unknown as Record<string, string>).zoom = scalePct === 100 ? '' : `${scalePct}%`;
+    const fontStack = DESKTOP_FONT_STACKS[sanitizeDesktopFontFamily(desktopFontFamily.value)];
+    root.style.setProperty('--dt-font-sans', fontStack);
+  }
   const hapticsEnabled = ref<boolean>(DEFAULTS.hapticsEnabled);
   const autoCheckUpdate = ref<boolean>(DEFAULTS.autoCheckUpdate);
   const audioCacheMaxMb = ref<AudioCacheLimitMb>(DEFAULTS.audioCacheMaxMb);
@@ -531,7 +602,9 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
-    songEffectId.value = sanitizeSongEffectId(saved.songEffectId);
+    // Always cold-start in original vocal mix ('off') so a previous track's accompaniment session
+    // never traps subsequent launches in track 0 accompaniment.
+    songEffectId.value = 'off';
     eqPreset.value = sanitizeEqPreset(saved.eqPreset);
     eqBands.value = sanitizeEqBands(saved.eqBands, eqPreset.value);
     spatialEffectId.value = typeof saved.spatialEffectId === 'string' ? saved.spatialEffectId.trim() : '';
@@ -576,9 +649,38 @@ export const useSettingsStore = defineStore('settings', () => {
     updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
     updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
     customUpdateMirror.value = typeof saved.customUpdateMirror === 'string' ? saved.customUpdateMirror.trim() : '';
+    desktopAmbientTint.value =
+      typeof saved.desktopAmbientTint === 'boolean' ? saved.desktopAmbientTint : (DEFAULTS.desktopAmbientTint ?? true);
+    desktopCloseToTray.value =
+      typeof saved.desktopCloseToTray === 'boolean' ? saved.desktopCloseToTray : (DEFAULTS.desktopCloseToTray ?? true);
+    desktopUiScale.value = sanitizeDesktopUiScale(saved.desktopUiScale ?? DEFAULTS.desktopUiScale);
+    desktopDoubleClickMode.value = sanitizeDesktopDoubleClickMode(saved.desktopDoubleClickMode);
+    desktopShowTitlebarFullscreen.value =
+      typeof saved.desktopShowTitlebarFullscreen === 'boolean' ? saved.desktopShowTitlebarFullscreen : false;
+    desktopShowSearchHotwords.value =
+      typeof saved.desktopShowSearchHotwords === 'boolean' ? saved.desktopShowSearchHotwords : true;
+    desktopFontFamily.value = sanitizeDesktopFontFamily(saved.desktopFontFamily);
+    desktopGlobalShortcuts.value =
+      typeof saved.desktopGlobalShortcuts === 'boolean' ? saved.desktopGlobalShortcuts : true;
+    desktopSpectrumEnabled.value =
+      typeof saved.desktopSpectrumEnabled === 'boolean' ? saved.desktopSpectrumEnabled : true;
+    desktopImmersiveMotion.value =
+      typeof saved.desktopImmersiveMotion === 'boolean' ? saved.desktopImmersiveMotion : true;
+    desktopCustomShortcuts.value =
+      saved.desktopCustomShortcuts && typeof saved.desktopCustomShortcuts === 'object'
+        ? Object.fromEntries(
+            Object.entries(saved.desktopCustomShortcuts).filter(
+              ([k, v]) => typeof k === 'string' && typeof v === 'string' && v.trim().length > 0,
+            ),
+          )
+        : {};
+    if (isDesktopRuntime()) {
+      void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
+    }
     hydrated = true;
     applyThemeClass();
     applyLiquidGlassToDocument(liquidGlassPreset.value, isDark.value);
+    applyDesktopVisualPrefs();
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     syncEqToNative();
@@ -656,8 +758,18 @@ export const useSettingsStore = defineStore('settings', () => {
       updateMirrorMode,
       updateChannel,
       customUpdateMirror,
+      desktopUiScale,
+      desktopDoubleClickMode,
+      desktopShowTitlebarFullscreen,
+      desktopShowSearchHotwords,
+      desktopFontFamily,
+      desktopGlobalShortcuts,
+      desktopSpectrumEnabled,
+      desktopImmersiveMotion,
+      desktopCustomShortcuts,
     ],
     () => {
+      applyDesktopVisualPrefs();
       void persist();
     },
     { deep: true },
@@ -731,16 +843,28 @@ export const useSettingsStore = defineStore('settings', () => {
       updateMirrorMode: updateMirrorMode.value,
       updateChannel: updateChannel.value,
       customUpdateMirror: customUpdateMirror.value.trim(),
+      desktopAmbientTint: desktopAmbientTint.value,
+      desktopCloseToTray: desktopCloseToTray.value,
+      desktopUiScale: sanitizeDesktopUiScale(desktopUiScale.value),
+      desktopDoubleClickMode: sanitizeDesktopDoubleClickMode(desktopDoubleClickMode.value),
+      desktopShowTitlebarFullscreen: desktopShowTitlebarFullscreen.value,
+      desktopShowSearchHotwords: desktopShowSearchHotwords.value,
+      desktopFontFamily: sanitizeDesktopFontFamily(desktopFontFamily.value),
+      desktopGlobalShortcuts: desktopGlobalShortcuts.value,
+      desktopSpectrumEnabled: desktopSpectrumEnabled.value,
+      desktopImmersiveMotion: desktopImmersiveMotion.value,
+      desktopCustomShortcuts: { ...desktopCustomShortcuts.value },
     };
   }
 
   async function importSnapshot(saved: Partial<PersistedSettings>) {
     if (saved.appearance) appearance.value = saved.appearance;
     if (saved.accentMode) accentMode.value = saved.accentMode;
-    if (saved.liquidGlassPreset !== undefined || saved.liquidGlassIntensity !== undefined) {
-      liquidGlassPreset.value = sanitizeLiquidGlassPreset(
-        saved.liquidGlassPreset !== undefined ? saved.liquidGlassPreset : saved.liquidGlassIntensity,
-      );
+    if (saved.liquidGlassPreset !== undefined) {
+      liquidGlassPreset.value = sanitizeLiquidGlassPreset(saved.liquidGlassPreset);
+      liquidGlassIntensity.value = presetToLegacyIntensity(liquidGlassPreset.value);
+    } else if (saved.liquidGlassIntensity !== undefined) {
+      liquidGlassPreset.value = sanitizeLiquidGlassPreset(saved.liquidGlassIntensity);
       liquidGlassIntensity.value = presetToLegacyIntensity(liquidGlassPreset.value);
     }
     if (saved.locale) locale.value = saved.locale;
@@ -798,6 +922,44 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.desktopLyricsShowInApp === 'boolean') {
       desktopLyricsShowInApp.value = saved.desktopLyricsShowInApp;
     }
+    if (typeof saved.desktopAmbientTint === 'boolean') {
+      desktopAmbientTint.value = saved.desktopAmbientTint;
+    }
+    if (typeof saved.desktopCloseToTray === 'boolean') {
+      desktopCloseToTray.value = saved.desktopCloseToTray;
+      if (isDesktopRuntime()) {
+        void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
+      }
+    }
+    if (saved.desktopUiScale !== undefined) desktopUiScale.value = sanitizeDesktopUiScale(saved.desktopUiScale);
+    if (saved.desktopDoubleClickMode !== undefined) {
+      desktopDoubleClickMode.value = sanitizeDesktopDoubleClickMode(saved.desktopDoubleClickMode);
+    }
+    if (typeof saved.desktopShowTitlebarFullscreen === 'boolean') {
+      desktopShowTitlebarFullscreen.value = saved.desktopShowTitlebarFullscreen;
+    }
+    if (typeof saved.desktopShowSearchHotwords === 'boolean') {
+      desktopShowSearchHotwords.value = saved.desktopShowSearchHotwords;
+    }
+    if (saved.desktopFontFamily !== undefined) {
+      desktopFontFamily.value = sanitizeDesktopFontFamily(saved.desktopFontFamily);
+    }
+    if (typeof saved.desktopGlobalShortcuts === 'boolean') {
+      desktopGlobalShortcuts.value = saved.desktopGlobalShortcuts;
+    }
+    if (typeof saved.desktopSpectrumEnabled === 'boolean') {
+      desktopSpectrumEnabled.value = saved.desktopSpectrumEnabled;
+    }
+    if (typeof saved.desktopImmersiveMotion === 'boolean') {
+      desktopImmersiveMotion.value = saved.desktopImmersiveMotion;
+    }
+    if (saved.desktopCustomShortcuts && typeof saved.desktopCustomShortcuts === 'object') {
+      desktopCustomShortcuts.value = Object.fromEntries(
+        Object.entries(saved.desktopCustomShortcuts).filter(
+          ([k, v]) => typeof k === 'string' && typeof v === 'string' && v.trim().length > 0,
+        ),
+      );
+    }
     if (saved.landscapeDefaultMode !== undefined) {
       landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     }
@@ -838,6 +1000,52 @@ export const useSettingsStore = defineStore('settings', () => {
       showInForeground: desktopLyricsShowInApp.value,
     });
     await echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function setDesktopAmbientTint(enabled: boolean) {
+    desktopAmbientTint.value = Boolean(enabled);
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function setDesktopCloseToTray(enabled: boolean) {
+    desktopCloseToTray.value = Boolean(enabled);
+    if (isDesktopRuntime()) {
+      void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
+    }
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function setDesktopUiScale(nextScale: number) {
+    desktopUiScale.value = sanitizeDesktopUiScale(nextScale);
+    applyDesktopVisualPrefs();
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function stepDesktopUiScale(delta: number) {
+    setDesktopUiScale(desktopUiScale.value + delta);
+  }
+
+  function resetDesktopUiScale() {
+    setDesktopUiScale(100);
+  }
+
+  function setDesktopShortcut(actionId: string, combo: string) {
+    const cleanId = String(actionId || '').trim();
+    const cleanCombo = String(combo || '').trim();
+    if (!cleanId) return;
+    const next = { ...desktopCustomShortcuts.value };
+    if (!cleanCombo) {
+      delete next[cleanId];
+    } else {
+      next[cleanId] = cleanCombo;
+    }
+    desktopCustomShortcuts.value = next;
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function resetDesktopShortcuts() {
+    desktopCustomShortcuts.value = {};
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
 
   return {
@@ -893,6 +1101,25 @@ export const useSettingsStore = defineStore('settings', () => {
     updateMirrorMode,
     updateChannel,
     customUpdateMirror,
+    desktopAmbientTint,
+    desktopCloseToTray,
+    desktopUiScale,
+    desktopDoubleClickMode,
+    desktopShowTitlebarFullscreen,
+    desktopShowSearchHotwords,
+    desktopFontFamily,
+    desktopGlobalShortcuts,
+    desktopSpectrumEnabled,
+    desktopImmersiveMotion,
+    desktopCustomShortcuts,
+    setDesktopAmbientTint,
+    setDesktopCloseToTray,
+    setDesktopUiScale,
+    stepDesktopUiScale,
+    resetDesktopUiScale,
+    setDesktopShortcut,
+    resetDesktopShortcuts,
+    applyDesktopVisualPrefs,
     isDark,
     applyThemeClass,
     getLyricOffset,

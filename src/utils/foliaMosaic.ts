@@ -176,6 +176,40 @@ export function computeFolia2DLayout(
   };
 }
 
+export function clampFoliaZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.max(0.65, Math.min(1.85, Number(zoom.toFixed(4))));
+}
+
+/**
+ * Computes zoomed world camera keeping the cursor point `(anchorX, anchorY)` stationary on screen.
+ */
+export function computeZoomedFoliaCamera(
+  layout: Folia2DLayout,
+  camX: number,
+  camY: number,
+  prevZoom: number,
+  nextZoom: number,
+  anchorX: number,
+  anchorY: number,
+  viewportW: number,
+  viewportH: number,
+  edgePad = 16,
+): { camX: number; camY: number; zoom: number } {
+  const z0 = clampFoliaZoom(prevZoom);
+  const z1 = clampFoliaZoom(nextZoom);
+  const worldX = (anchorX - camX) / z0;
+  const worldY = (anchorY - camY) / z0;
+  const rawX = anchorX - worldX * z1;
+  const rawY = anchorY - worldY * z1;
+  const clamped = clampFoliaCamera(layout, rawX, rawY, viewportW, viewportH, edgePad, z1);
+  return {
+    camX: clamped.camX,
+    camY: clamped.camY,
+    zoom: z1,
+  };
+}
+
 /**
  * 2D viewport virtualizer: returns ONLY the 1x1 cells overlapping the visible camera window
  * plus `overscan` ring of cells (~24–38 tiles max even for a 1,000-song queue!).
@@ -187,13 +221,15 @@ export function computeVisibleFoliaCells(
   viewportW: number,
   viewportH: number,
   overscan = 1,
+  zoom = 1,
 ): Folia2DCell[] {
   if (!layout || viewportW <= 0 || viewportH <= 0) return [];
+  const z = clampFoliaZoom(zoom);
   const pad = Math.max(0, overscan) * layout.stride;
-  const viewLeft = -camX - pad;
-  const viewTop = -camY - pad;
-  const viewRight = -camX + viewportW + pad;
-  const viewBottom = -camY + viewportH + pad;
+  const viewLeft = -camX / z - pad;
+  const viewTop = -camY / z - pad;
+  const viewRight = (-camX + viewportW) / z + pad;
+  const viewBottom = (-camY + viewportH) / z + pad;
 
   const out: Folia2DCell[] = [];
   for (const cell of layout.cells) {
@@ -216,16 +252,18 @@ export function computeCenteredHeroCamera(
   layout: Folia2DLayout,
   viewportW: number,
   viewportH: number,
+  zoom = 1,
 ): { camX: number; camY: number } {
-  const heroCx = layout.hero.x + layout.hero.width / 2;
-  const heroCy = layout.hero.y + layout.hero.height / 2;
+  const z = clampFoliaZoom(zoom);
+  const heroCx = (layout.hero.x + layout.hero.width / 2) * z;
+  const heroCy = (layout.hero.y + layout.hero.height / 2) * z;
   const rawX = viewportW / 2 - heroCx;
   const rawY = viewportH / 2 - heroCy;
-  return clampFoliaCamera(layout, rawX, rawY, viewportW, viewportH);
+  return clampFoliaCamera(layout, rawX, rawY, viewportW, viewportH, 12, z);
 }
 
 /**
- * Clamps 2D camera coordinates within world boundaries (with soft 16px edge bleed padding).
+ * Clamps 2D camera coordinates within world boundaries (with soft edge bleed padding).
  */
 export function clampFoliaCamera(
   layout: Folia2DLayout,
@@ -234,11 +272,15 @@ export function clampFoliaCamera(
   viewportW: number,
   viewportH: number,
   edgePad = 12,
+  zoom = 1,
 ): { camX: number; camY: number } {
-  const maxX = edgePad;
-  const minX = Math.min(maxX, viewportW - layout.worldWidth - edgePad);
-  const maxY = edgePad;
-  const minY = Math.min(maxY, viewportH - layout.worldHeight - edgePad);
+  const z = clampFoliaZoom(zoom);
+  const scaledW = layout.worldWidth * z;
+  const scaledH = layout.worldHeight * z;
+  const maxX = scaledW < viewportW ? (viewportW - scaledW) / 2 + edgePad : edgePad;
+  const minX = scaledW < viewportW ? (viewportW - scaledW) / 2 - edgePad : Math.min(maxX, viewportW - scaledW - edgePad);
+  const maxY = scaledH < viewportH ? (viewportH - scaledH) / 2 + edgePad : edgePad;
+  const minY = scaledH < viewportH ? (viewportH - scaledH) / 2 - edgePad : Math.min(maxY, viewportH - scaledH - edgePad);
   return {
     camX: Math.max(minX, Math.min(maxX, camX)),
     camY: Math.max(minY, Math.min(maxY, camY)),
@@ -338,10 +380,12 @@ export function hitTestFoliaCanvasPoint(
   camY: number,
   viewportX: number,
   viewportY: number,
+  zoom = 1,
 ): { kind: 'hero' } | { kind: 'tile'; cell: Folia2DCell } | null {
   if (!layout) return null;
-  const worldX = viewportX - camX;
-  const worldY = viewportY - camY;
+  const z = clampFoliaZoom(zoom);
+  const worldX = (viewportX - camX) / z;
+  const worldY = (viewportY - camY) / z;
   const h = layout.hero;
   if (worldX >= h.x && worldX <= h.x + h.width && worldY >= h.y && worldY <= h.y + h.height) {
     return { kind: 'hero' };
@@ -355,7 +399,17 @@ export function hitTestFoliaCanvasPoint(
   return null;
 }
 
+export function computeMosaicSpriteCapacity(visibleCount: number): number {
+  const safeCount = Number.isFinite(visibleCount) ? Math.max(0, Math.ceil(visibleCount)) : 0;
+  return Math.max(384, safeCount * 2);
+}
+
 export function resolveFoliaTileSize(viewportW: number, viewportH: number): number {
-  const minDim = Math.max(240, Math.min(viewportW || 800, viewportH || 390));
+  const w = viewportW || 800;
+  const h = viewportH || 390;
+  const minDim = Math.max(240, Math.min(w, h));
+  if (w >= 1100 && h >= 640) {
+    return Math.max(120, Math.min(164, Math.round(minDim * 0.145)));
+  }
   return Math.max(92, Math.min(138, Math.round((minDim - 44) / 2.25)));
 }

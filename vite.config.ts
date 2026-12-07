@@ -3,13 +3,17 @@ import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'path';
 import { legacyWebViewCssPlugin } from './scripts/legacyWebViewCssPlugin';
+import { kugouDevCommonjsPlugin } from './scripts/kugouDevCommonjsPlugin';
+
+const isTauriBuild = Boolean(process.env.TAURI_ENV_PLATFORM);
 
 export default defineConfig({
-  plugins: [vue(), tailwindcss(), legacyWebViewCssPlugin()],
+  plugins: [vue(), tailwindcss(), kugouDevCommonjsPlugin(), ...(isTauriBuild ? [] : [legacyWebViewCssPlugin()])],
   define: {
     'process.env.platform': JSON.stringify('lite'),
     'process.env.KUGOU_API_DEV': JSON.stringify('EchoMusic'),
   },
+  clearScreen: false,
   resolve: {
     alias: [
       { find: '@', replacement: resolve(__dirname, 'src') },
@@ -44,6 +48,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    strictPort: true,
     host: true,
   },
 });

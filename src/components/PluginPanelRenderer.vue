@@ -15,6 +15,7 @@ import iconEdit from '@iconify/icons-tabler/edit';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import type { MelunePanelBlock, MelunePanelSection, MelunePanelView } from '@/services/plugins/types';
 import { echoSystem } from '@/native/echoSystem';
+import { isDesktopUiMode } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui';
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const props = defineProps<{
   fullPage?: boolean;
 }>();
 
+const isDesktop = isDesktopUiMode();
 const ui = useUiStore();
 const view = ref<MelunePanelView | null>(null);
 const loading = ref(false);
@@ -437,7 +439,15 @@ onUnmounted(() => {
               <div
                 v-else
                 class="grid gap-3"
-                :class="blk.columns === 3 ? 'grid-cols-3' : 'grid-cols-2'"
+                :class="
+                  isDesktop
+                    ? blk.columns === 3
+                      ? 'grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
+                      : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
+                    : blk.columns === 3
+                      ? 'grid-cols-3'
+                      : 'grid-cols-2'
+                "
               >
                 <button
                   v-for="(item, mi) in blk.items"
