@@ -2731,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "melune-desktop"
-version = "2.7.4-beta.1"
+version = "2.7.4"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

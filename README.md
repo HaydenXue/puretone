@@ -11,32 +11,49 @@
 </p>
 
 <p align="center">
-  <strong>弥音 · MELUNE</strong> —— 专为 Android 手机与平板打造的简约、精致、纯端侧无广告<strong>开源酷狗第三方音乐客户端</strong>（兼容酷狗概念版曲库与多账号生态）。<em>音乐终会停止，余音却可以绵延。</em>
+  <strong>弥音 · MELUNE</strong> —— 专为 <strong>Android 手机 / 平板</strong> 与 <strong>Windows PC 桌面</strong> 打造的简约、精致、纯端侧无广告<strong>开源酷狗第三方音乐客户端</strong>（兼容酷狗概念版曲库与多账号生态，双端共享核心、原生独立音频引擎）。<em>音乐终会停止，余音却可以绵延。</em>
 </p>
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>官方网站（melune.eu.cc）</strong></a> ·
-  📦 <a href="https://github.com/xhd2005/puretone/releases/latest">下载最新版 APK</a> ·
+  📱 <a href="https://github.com/xhd2005/puretone/releases/latest"><strong>下载 Android 版（APK）</strong></a> ·
+  💻 <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><strong>下载 Windows PC 版（desktop-v2.7.4）</strong></a> ·
   🧩 <a href="https://github.com/xhd2005/melune-plugins">官方扩展插件源</a> ·
   💬 <a href="https://github.com/xhd2005/puretone/issues">反馈与建议</a>
 </p>
 
 <p align="center">
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
-  <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Release&color=3456be" alt="Latest Release"></a>
+  <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
+  <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
   <a href="https://github.com/xhd2005/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
-  <img src="https://img.shields.io/badge/Device-Phone%20%26%20Tablet-3456be" alt="Android Phone & Tablet">
-  <img src="https://img.shields.io/badge/Platform-Android%2010%20~%2017-brightgreen?logo=android" alt="Android 10 to 17">
+  <a href="https://github.com/xhd2005/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
+  <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
+  <img src="https://img.shields.io/badge/Tauri-2.x%20%2B%20Rust-ffc131?logo=tauri&logoColor=black" alt="Tauri 2 + Rust">
   <img src="https://img.shields.io/badge/Capacitor-7.6-119eff?logo=capacitor" alt="Capacitor">
   <img src="https://img.shields.io/badge/Vue-3.5-brightgreen?logo=vue.js" alt="Vue 3">
-  <img src="https://img.shields.io/badge/TypeScript-5.8-blue?logo=typescript" alt="TypeScript">
   <img src="https://img.shields.io/badge/Kotlin-Media3%201.5-7f52ff?logo=kotlin" alt="Kotlin Media3">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3"></a>
 </p>
 
 ---
 
-## 📱 界面预览
+## 🖼️ 全端界面预览
+
+### Windows PC 桌面端（Tauri v2 · Apple HIG 同心圆角）
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark.webp" alt="PC 桌面端 OLED 深色模式与 16px 悬浮底栏" /><br />
+      <sub><strong>OLED 深色模式 · 16px 同心悬浮玻璃底栏 + macOS 7 大设置与原生备份中心</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-light.webp" alt="PC 桌面端浅色空气玻璃模式" /><br />
+      <sub><strong>浅色空气玻璃模式 · 16px 同心圆角主画布 + 实时空间分布条</strong></sub>
+    </td>
+  </tr>
+</table>
 
 ### 手机端核心体验
 
@@ -110,6 +127,15 @@
 
 ## ✨ 核心特性
 
+### 💻 Windows PC 桌面端（`desktop-v2.7.4` · Tauri v2 + 纯 Rust 音频引擎）
+- **纯 Rust 渐进流式原生音频引擎**：基于 `Symphonia`（FLAC / MP3 / OGG / WAV / M4A / Matroska 多音轨）+ `cpal` 低延迟声卡直出 + `lofty` 元数据/封面读写，实现 **192 KB 极速边下边播**、零延迟 Seek 冲刷、10 段 32-bit DSP 均衡器与 512 点防削波净空保护；内置 Windows 11 DWM 原生圆角窗口、SMTC 系统媒体控制、系统托盘迷你模式与独立透明悬浮桌面歌词窗。
+- **Apple HIG 16px 同心圆角视觉与桌面工作台**：全局统一 `16px / 12px / 10px / pill` 同心圆角与底部 `16px` 悬浮玻璃播放舱，深色 OLED / 浅色空气玻璃双态对比度全绿；配备 `Ctrl+K` Spotlight 全局命令面板、实时音频频谱、高潮副歌进度标记、自定义桌面快捷键录制、拖拽入歌单与 2,000+ 曲目虚拟滚动表格。
+- **私人 FM 秒切队列、极简个人中心与云盘/本地全覆盖**：切换漫游模式与曲风池即刻防竞态替换播放队列并展示「当前 FM 待播预览 + 换一批」；Apple ID × Replay 极简个人中心与 Windows 凭据管理器硬件级加密多账号会话；完整接入我的酷狗云盘与本地音乐库（专辑 / 歌手 / 文件夹 4 视图与 3 级封面提取补全）。
+- **原生高并发 PC 下载管理器**：4 格状态概览条 + `正在下载 / 已下载` 双 Tab + 480px 歌单挑歌侧滑抽屉 + 440px 下载策略抽屉；支持 1–4 并发、三种命名格式、按歌单建子目录、智能跳过已下载、无损封面/标签内嵌、双语 `.LRC` 生成与一键换源重下。
+- **macOS 7 大偏好设置与原生备份中心**：将配置整合为 7 大充实分区，内置横向分段存储分布条、Rust 原生系统文件保存对话框导出脱敏 JSON 备份（零 Cookie/Token），支持「选择 `.json` 文件 + 直接粘贴 JSON 文本实时校验」双路径恢复。
+
+### 📱 Android 手机 & 平板端（Capacitor 7 + Jetpack Media3）
+
 - **开源酷狗第三方客户端 · 100% 纯端侧透明**：原生兼容酷狗概念版曲库、云端歌单与多账号体系，所有接口请求与本地存储均由设备直接完成；不架设任何音频中转或代理服务器，不托管账号凭证，永久免费无广告。
 - **日/夜双态浅彩玻璃视觉体系**：以 iOS 26 Liquid Glass 美学为核心，支持浅色 / 深色 / 跟随系统自适应（配备自动化 `.dark` 根节点可见性门禁）；档案统计、最近播放、私人 FM、每日推荐与新歌速递 5 大核心页面全面采用白色模式浅彩玻璃 / 深色模式暗夜氛围双态设计，配合专辑封面动态流体取色、底部迷你条阻尼横滑切歌与简/繁/英三语界面。
 - **完整 Android 平板与折叠屏适配**：基于原生 `TabletOrientationPolicy`，手机（`sw < 600dp`）保持默认竖屏防误转，平板与展开折叠屏（`sw >= 600dp`）自动解锁自由横竖屏旋转；提供左侧液态玻璃快速直达边栏、居中限宽底部抽屉、宽屏多列栅格，以及 Apple Music 风格的平板横屏双栏播放舞台（左封面控台 + 右常驻 120Hz 歌词 / 待播队列切换）。
@@ -131,7 +157,7 @@
 
 弥音主程序保持极简与合规，不内置签到脚本、自动组队或第三方音源爬虫。所有可选进阶能力均通过原创的 **`melune-ext/v1`** 沙箱扩展体系承载，坚持 **「UI 100% 弥音原生统一 · 能做成插件的尽量做成插件」**：
 
-- **默认官方精选源**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins)（精选 **9 款 4 字短名官方扩展**，冷启动零额外请求，仅在打开 **个人中心 → 扩展插件** 时按需同步，**绝不自动安装**，且独立于 App 本体随时 OTA 热更新）：
+- **默认官方精选源（双端零冲突分流）**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) 同仓维护两份独立清单——Android 端拉取 `melune-registry.json`（9 款官方扩展），**PC 桌面端拉取专属 `melune-desktop-registry.json`**（精选 **音源解灰 / 歌词净化 / 每日签到 / 自动组队** 4 款纯跨平台扩展，本地音乐与高并发下载已在 PC 端作为纯 Rust 原生能力内置）；冷启动零额外请求，仅按需同步，**绝不自动安装**，且独立于主程序随时 OTA 热更新：
   - **听歌识曲 v2.0.1**：常驻可控后台识曲悬浮球（单击即识 / 双击回应用 / 长按防误关），适配多端音频采集。
   - **封面视界 v3.1.0**：按需挂载竖版球面蜂窝歌手墙 + 横屏 3 档沉浸视觉舞台（居中词轴沉浸台 / 2D 封面矩阵 / 2-Layer GPU 零闪烁 3D 封面墙）。
   - **本地音乐 v2.5.0**：本机无损离线扫描播放、内嵌封面读取、SAF 选目录与国产 ROM 全链路通话/语音录音强过滤。
@@ -143,26 +169,20 @@
 
 ## 🛠️ 技术栈
 
-- **Mobile Runtime**: [Capacitor](https://capacitorjs.com/) 7.6
-- **Frontend**: [Vue 3.5](https://vuejs.org/) + [TypeScript 5.8](https://www.typescriptlang.org/)
-- **Build Tool**: [Vite](https://vite.dev/) 6（含自研旧版 WebView CSS 兼容与 `in oklab` 降级插件）
-- **State Management**: [Pinia](https://pinia.vuejs.org/) 3 + 原生 SQLite KV 持久化
-- **CSS**: [Tailwind CSS](https://tailwindcss.com/) v4.1
-- **Routing**: [Vue Router](https://router.vuejs.org/) 4
+- **Desktop Runtime & Native Engine**: [Tauri v2](https://v2.tauri.app/) + [Rust](https://www.rust-lang.org/)（`Symphonia` 0.5 解码 + `cpal` 0.15 直出 + `lofty` 0.22 标签/封面 + `souvlaki` SMTC + `rusqlite` 加密 KV + `keyring` 系统密钥链）
+- **Mobile Runtime & Native Engine**: [Capacitor](https://capacitorjs.com/) 7.6 + [Kotlin](https://kotlinlang.org/) + [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1（`ExoPlayer` + `MediaSessionService` + `SimpleCache` + 自研 32-bit DSP / 空间卷积管线）+ [OkHttp](https://square.github.io/okhttp/) 4.12
+- **Shared Frontend**: [Vue 3.5](https://vuejs.org/) + [TypeScript 5.8](https://www.typescriptlang.org/) + [Pinia](https://pinia.vuejs.org/) 3 + [Vue Router](https://router.vuejs.org/) 4 + [Tailwind CSS](https://tailwindcss.com/) v4.1 + [Vite](https://vite.dev/) 6
 - **Package Manager**: [pnpm](https://pnpm.io/) 9+
-- **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1（`ExoPlayer` + `MediaSessionService` + `SimpleCache` + 自研 32-bit DSP / 空间卷积管线）
-- **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（`server` 子模块，端侧零中转直连）
-- **Testing**: [Vitest](https://vitest.dev/) 3（256 项前端单测 · 45 套件）+ JUnit 4（Android 原生单测）
+- **Testing**: [Vitest](https://vitest.dev/) 3（355 项前端与跨端单测 · 61 套件）+ Rust `cargo test`（14 项桌面原生引擎单测）+ JUnit 4（Android 原生单测）
 
 ## 🚀 快速开始
 
 ### 前置要求
 
-- [Node.js](https://nodejs.org/) 22+
-- [pnpm](https://pnpm.io/) 9+
-- [JDK 21](https://adoptium.net/)（Temurin 推荐，Android 工程指定 `JavaVersion.VERSION_21`）
-- Android SDK 35（`platforms;android-35`、`build-tools;35.0.0`）
+- [Node.js](https://nodejs.org/) 22+ & [pnpm](https://pnpm.io/) 9+
+- **构建 Windows PC 桌面端**：[Rust](https://rustup.rs/)（stable 工具链）+ 系统内置 Microsoft Edge WebView2 运行时
+- **构建 Android 手机/平板端**：[JDK 21](https://adoptium.net/)（Temurin 推荐）+ Android SDK 35（`platforms;android-35`、`build-tools;35.0.0`）
 
 请确保当前终端已配置 `JAVA_HOME` 与 `ANDROID_HOME`（或 `ANDROID_SDK_ROOT`）：
 
@@ -197,15 +217,30 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    pnpm install
    ```
 
-3. **前端开发、类型检查与全量单元测试**
+3. **前端开发、类型检查与全量单元测试（含 PC 预览 `?desktop=1`）**
 
    ```bash
-   pnpm dev
+   pnpm dev          # 浏览器访问 http://localhost:5173/?desktop=1 可预览 PC 桌面端界面
    pnpm typecheck
    pnpm test
    ```
 
-4. **原生 Kotlin 模块一览**
+4. **Windows PC 桌面端开发、Rust 单测与一键本地打包**
+
+   PC 原生层位于 `src-tauri/src/`（`audio/{mod,decoder,dsp,cache,smtc}.rs`、`http.rs`、`storage.rs`、`local_media.rs`、`lib.rs`）：
+
+   ```powershell
+   # 运行纯 Rust 原生音频、缓存与加密存储单元测试
+   cargo test --manifest-path src-tauri/Cargo.toml
+
+   # 启动 PC 桌面端开发窗口
+   pnpm desktop:dev
+
+   # 本地一键打包 Windows x64 安装包（NSIS）与绿色便携版
+   pnpm desktop:package
+   ```
+
+5. **原生 Kotlin 模块一览**
 
    Android 原生层位于 `android/app/src/main/java/com/xhd2005/puretone/`，负责音频播放、DSP/卷积音效、平板方向策略、磁盘缓存、零 CORS 网络与系统集成：
 
@@ -224,7 +259,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/AudioTagWriter.kt` | 流式 64 KB MP3 ID3v2.3 / FLAC Vorbis 元数据、专辑封面与逐字歌词内嵌写入器（零大文件 OOM，兼容 `melune-song-download`） |
    | `widget/PureToneWidgetProvider.kt` | 4×2 封面动态取色桌面播控小组件（播放/切歌/红心联动） |
 
-5. **构建前端、同步 Android 并运行原生单测与调试打包**
+6. **构建前端、同步 Android 并运行原生单测与调试打包**
 
    ```bash
    pnpm build
@@ -239,13 +274,20 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    - **本地编译 Release 正式签名包**：在 `android/keystore.properties` 中配置 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；未配置时可正常编译临时签名的 Debug 包，但无法直接覆盖安装正式 Release 包。
    - **修改前端或原生代码后生效**：前端改动需重新执行 `pnpm build && npx cap sync android` 后再打包 APK。
 
-## 🏗️ 编译发布
+## 🏗️ 编译发布（双端物理隔离流水线）
 
-项目使用 GitHub Actions（[android-build.yml](.github/workflows/android-build.yml)）进行自动化构建。每次推送 `main` 或手动触发 `workflow_dispatch` 时会自动运行类型检查、256 项前端单元测试（45 套件）、Android 原生单元测试并上传 APK CI 产物；每当推送 `v*` 格式的 Tag 时，还会自动区分正式版与预发布（`v*-beta*` / `v*-rc*`），使用永久发布证书签名构建、校验指纹、分别维护 `latest.json` 与 `beta.json`、创建 GitHub Release 并同步刷新 `updates` 分支与 jsDelivr CDN 缓存。
+项目在同一个 Monorepo 中通过两条完全隔离的 GitHub Actions 流水线分别自动化构建发布两端：
+
+- **Windows PC 桌面端（[desktop-build.yml](.github/workflows/desktop-build.yml)）**：推送 `desktop-v*` 标签（如正式版 `desktop-v2.7.4` 或测试版 `desktop-v2.7.4-beta.x`）时自动在 `windows-latest` 上运行全量前端 + Rust 单测、构建 NSIS 安装包与绿色便携版 ZIP、生成 `SHA256SUMS.txt`、发布独立 GitHub Release（配置 `make_latest: false` 不干扰手机端 `/releases/latest`），并仅更新 `updates` 分支中的 `desktop-latest.json` / `desktop-beta.json` 与 jsDelivr 缓存。
+- **Android 手机 & 平板端（[android-build.yml](.github/workflows/android-build.yml)）**：推送 `main` 运行全量回归（355 项前端单测 · 61 套件 + Android 单测）；推送 `v*` 标签时使用永久证书签名发布 Release APK，并仅维护 `updates` 分支中的 `latest.json` / `beta.json`。
 
 **手动编译正式包：**
 
 ```bash
+# Windows PC 桌面端（NSIS 安装包 + 绿色便携版）
+pnpm desktop:package
+
+# Android 正式签名 APK
 pnpm typecheck && pnpm test && pnpm build
 npx cap sync android
 cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
@@ -253,9 +295,10 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
 ## 📦 打包产物
 
-- **正式安装包**：`MELUNE-vX.Y.Z-release.apk`（位于 GitHub Releases 与 CI Artifact `MELUNE-Release-APK`）
-- **调试安装包**：`app-debug.apk`（位于 CI Artifact `MELUNE-Debug-APK`）
-- **更新清单**：`latest.json` / `beta.json`（随 Release 及 `updates` 分支同步发布，包含版本号、体积与 APK SHA-256 摘要）
+- **Windows PC 安装版**：`MELUNE-vX.Y.Z-x64-setup.exe`（位于 GitHub Releases `desktop-v*` 与 CI Artifact `MELUNE-Desktop-Windows-x64`）
+- **Windows PC 绿色便携版**：`MELUNE-vX.Y.Z-Windows-x64-Portable.zip`（解压双击 `MELUNE.exe` 即用）
+- **Android 正式安装包**：`MELUNE-vX.Y.Z-release.apk`（位于 GitHub Releases `v*` 与 CI Artifact `MELUNE-Release-APK`）
+- **双端隔离更新清单**：手机端 `latest.json` / `beta.json`；PC 桌面端 `desktop-latest.json` / `desktop-beta.json`（均附带 SHA-256 摘要，互不串推）
 
 ### 🔐 永久签名与无损升级
 
@@ -265,7 +308,8 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
 - **官方网站**：[melune.eu.cc](https://melune.eu.cc/)
 - **问题反馈与建议**：[GitHub Issues](https://github.com/xhd2005/puretone/issues)
-- **正式版下载与日志**：[GitHub Releases](https://github.com/xhd2005/puretone/releases/latest)
+- **Android 正式版下载**：[GitHub Releases (Latest)](https://github.com/xhd2005/puretone/releases/latest)
+- **Windows PC 正式版下载与日志**：[desktop-v2.7.4](https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4) · [桌面端更新日志](CHANGELOG-DESKTOP.md)
 - **作者**：Hayden Xue（[@xhd2005](https://github.com/xhd2005)）
 
 ## 🙏 鸣谢
@@ -273,6 +317,7 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 感谢以下开源项目及其贡献者与实测伙伴提供的支持（完整许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）：
 
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) - 酷狗概念版端侧接口协议与加密签名技术参考
+- [Tauri v2](https://v2.tauri.app/) & [Rust](https://www.rust-lang.org/)（[Symphonia](https://github.com/pdeljanov/Symphonia)、[cpal](https://github.com/RustAudio/cpal)、[lofty](https://github.com/Serial-ATA/lofty-rs)、[souvlaki](https://github.com/Sinono3/souvlaki)）- 轻量级跨平台 PC 桌面框架与纯 Rust 原生音频解码、直出、标签写入及 SMTC 集成
 - [Android Jetpack Media3](https://github.com/androidx/media) - 原生 ExoPlayer、MediaSessionService 与 SimpleCache 音视频基础设施
 - [Capacitor](https://capacitorjs.com/) - 现代 Web-to-Native 跨端容器与 Kotlin 原生桥接框架
 - [OkHttp](https://square.github.io/okhttp/) - 高性能零 CORS 原生 HTTP 客户端与下载器引擎
@@ -305,7 +350,7 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 3. **纯端侧直连与零资源托管声明**：本软件为完全运行于本地设备的纯客户端工具，开发者不架设、不运营任何音乐中转或资源服务器，亦不存储、上传、分发或提供任何受著作权保护的音频、歌词或封面文件，所有网络请求均由您的设备直接发起。
 4. **知识产权归属与支持正版原则**：软件内检索、展示与播放的曲目音频、歌词文本、专辑封面、评论及平台权益，全部知识产权均归属于原音乐平台、唱片公司及合法著作权人所有。请尊重创作者并支持正版音乐服务，评估产物请于 24 小时内从个人设备中清除。
 5. **扩展生态（`melune-ext/v1`）独立性与用户自主免责**：弥音主程序核心保持纯净合规，不内置第三方音源抓取、下载或自动化脚本；所有扩展均运行于受限的 `melune-ext/v1` 沙盒中，且仅在您手动安装与主动启用后按需运行。无论使用官方示例源或任意第三方社区插件，引发的账号风险、版权争议与合规责任均由用户与对应插件作者自行承担，与弥音作者无涉。
-6. **隐私保护与本地数据边界**：本软件不收集、不上报任何个人信息与行为日志，账号会话通过 Android Keystore 硬件加密隔离于本机沙盒中；JSON 备份严格排除所有登录 Cookie 与 Token。
+6. **隐私保护与本地数据边界**：本软件不收集、不上报任何个人信息与行为日志，账号会话通过 Android Keystore / Windows 凭据管理器（Credential Manager）+ AES-256-GCM 硬件级加密隔离于本机沙盒中；JSON 备份严格排除所有登录 Cookie 与 Token。
 7. **GPL-3.0 开源许可与“按原样提供”责任限制**：本软件按 GNU GPL-3.0 许可证“按原样（AS-IS）”提供，不附带任何明示或默示担保；在适用法律允许的最大范围内，作者及贡献者不对使用本软件或任何扩展产生的直接、间接、附带或衍生损害承担责任。
 8. **版权权利人通知与 24 小时快速下架通道**：若任何版权方认为本项目侵犯其合法权益，请携带权属证明通过 [GitHub Issues](https://github.com/xhd2005/puretone/issues) 联系，我们将在核实后 **24 小时内** 立即删除或下架相关内容。
 

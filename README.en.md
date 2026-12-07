@@ -11,32 +11,49 @@
 </p>
 
 <p align="center">
-  <strong>MELUNE (弥音)</strong> — A minimalist, refined, ad-free, pure on-device <strong>open-source third-party KuGou music client</strong> for Android phones &amp; tablets (compatible with KuGou Concept catalog &amp; multi-account ecosystem). <em>Music fades in time, yet echoes linger on.</em>
+  <strong>MELUNE (弥音)</strong> — A minimalist, refined, ad-free, pure on-device <strong>open-source third-party KuGou music client</strong> for <strong>Android phones / tablets</strong> &amp; <strong>Windows PC Desktop</strong> (shared Vue core, independent native audio engines). <em>Music fades in time, yet echoes linger on.</em>
 </p>
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>Official Website (melune.eu.cc)</strong></a> ·
-  📦 <a href="https://github.com/xhd2005/puretone/releases/latest">Download Latest APK</a> ·
+  📱 <a href="https://github.com/xhd2005/puretone/releases/latest"><strong>Download Android (APK)</strong></a> ·
+  💻 <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><strong>Download Windows PC (desktop-v2.7.4)</strong></a> ·
   🧩 <a href="https://github.com/xhd2005/melune-plugins">Official Plugins Registry</a> ·
   💬 <a href="https://github.com/xhd2005/puretone/issues">Issues &amp; Feedback</a>
 </p>
 
 <p align="center">
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
-  <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Release&color=3456be" alt="Latest Release"></a>
+  <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
+  <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
   <a href="https://github.com/xhd2005/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
-  <img src="https://img.shields.io/badge/Device-Phone%20%26%20Tablet-3456be" alt="Android Phone & Tablet">
-  <img src="https://img.shields.io/badge/Platform-Android%2010%20~%2017-brightgreen?logo=android" alt="Android 10 to 17">
+  <a href="https://github.com/xhd2005/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
+  <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
+  <img src="https://img.shields.io/badge/Tauri-2.x%20%2B%20Rust-ffc131?logo=tauri&logoColor=black" alt="Tauri 2 + Rust">
   <img src="https://img.shields.io/badge/Capacitor-7.6-119eff?logo=capacitor" alt="Capacitor">
   <img src="https://img.shields.io/badge/Vue-3.5-brightgreen?logo=vue.js" alt="Vue 3">
-  <img src="https://img.shields.io/badge/TypeScript-5.8-blue?logo=typescript" alt="TypeScript">
   <img src="https://img.shields.io/badge/Kotlin-Media3%201.5-7f52ff?logo=kotlin" alt="Kotlin Media3">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3"></a>
 </p>
 
 ---
 
-## 📱 Screenshots
+## 🖼️ Cross-Platform Screenshots
+
+### Windows PC Desktop (Tauri v2 · Apple HIG Concentric Radii)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark.webp" alt="PC Desktop OLED Dark & 16px Floating Glass Dock" /><br />
+      <sub><strong>OLED Dark Mode · 16px Floating Frosted Dock + macOS 7-Pane Settings &amp; Native Backup Center</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-light.webp" alt="PC Desktop Light Air Glass Mode" /><br />
+      <sub><strong>Light Air Glass Mode · 16px Concentric Canvas + Visual Storage Distribution Bar</strong></sub>
+    </td>
+  </tr>
+</table>
 
 ### Phone Core Experience
 
@@ -110,6 +127,15 @@
 
 ## ✨ Core Features
 
+### 💻 Windows PC Desktop (`desktop-v2.7.4` · Tauri v2 + Pure-Rust Audio Engine)
+- **Pure-Rust Progressive Native Audio Engine**: Built on `Symphonia` (FLAC / MP3 / OGG / WAV / M4A / Matroska multi-track) + `cpal` low-latency audio output + `lofty` metadata/artwork tagging, delivering **192 KB instant stream startup**, zero-latency seek flush, 10-band 32-bit DSP EQ with 512-point anti-clipping headroom, Windows 11 DWM native rounded corners, SMTC media controls, system tray mini-mode, and an independent transparent floating desktop lyrics overlay.
+- **Apple HIG 16px Concentric Visual System & Desktop Workbench**: Unified `16px / 12px / 10px / pill` concentric radii with a floating `16px` frosted bottom player dock in both OLED Dark and Light Air Glass themes; includes `Ctrl+K` Spotlight command palette, live audio spectrum, chorus climax markers, custom desktop shortcut recorder, drag-to-playlist, and 2,000+ track virtualized tables.
+- **Instant Personal FM Switching, Minimalist Replay & Cloud/Local Library**: Switching roam modes or genre pools atomically replaces the active queue (race-guarded) with a live *Up Next in Personal FM* preview & one-click refresh; minimalist Apple ID × Replay profile backed by OS Credential Manager encrypted multi-account storage; full KuGou Cloud Drive & 4-view Local Music Library with 3-tier embedded/sidecar cover extraction.
+- **Native High-Concurrency PC Download Manager**: 4-tile compact overview strip + 2-tab view (*Active* / *Completed*) + 480px slide-over playlist picker & 440px policy settings drawer; supports 1–4 concurrency, 3 filename formats, automatic playlist subfolders, skip-existing deduplication, embedded lossless cover/tags, bilingual `.LRC` export, and one-click alternate-source retry.
+- **macOS 7-Category Settings & Native Backup Center**: Consolidated 7-pane preferences featuring a visual multi-segment storage distribution bar, native Rust OS Save-File dialog for token-free JSON backup export, and dual restore via `.json` file picker or live-validated JSON paste box.
+
+### 📱 Android Phone & Tablet (Capacitor 7 + Jetpack Media3)
+
 - **Open-Source Third-Party KuGou Client · 100% Pure On-Device**: Natively compatible with the KuGou Concept catalog, cloud playlists, and multi-account ecosystem. All protocol requests and storage stay strictly on your device with zero developer relay servers, zero cloud credential hosting, and permanently zero ads.
 - **Light/Dark Pastel Glass Editorial Visual System**: Built around iOS 26 Liquid Glass styling with adaptive Light / Dark / System theming (guarded by an automated `.dark` root visibility check). Five flagship views — Profile Stats, Recent Plays, Personal FM, Daily Mix, and New Songs — adopt harmonious pastel frosted glass in Light Mode and atmospheric night gradients in Dark Mode, paired with dynamic album fluid palettes, damped MiniPlayer swipe-to-skip, and Simplified Chinese / Traditional Chinese / English localization.
 - **Complete Android Tablet & Foldable Adaptation**: Powered by native `TabletOrientationPolicy`, phones (`sw < 600dp`) remain safely locked to portrait while tablets and unfolded foldables (`sw >= 600dp`) automatically unlock free rotation. Features a Liquid Glass left navigation sidebar, centered max-width bottom sheets, multi-column responsive grids, and an Apple Music-inspired dual-column landscape Now Playing split stage (left cover & controls, right persistent 120Hz lyrics/queue switcher).
@@ -131,7 +157,7 @@
 
 MELUNE core stays minimal and compliant with zero built-in check-in scripts, auto-team bots, or external scrapers. Optional modular features live inside the original **`melune-ext/v1`** sandbox under the principle *"100% Native MELUNE Liquid Glass UI · Plugin-First Modularity"*:
 
-- **Curated Official Registry**: [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) delivers **9 curated official extensions** (zero cold-start requests, lazy sync only when opening **Profile → Extensions**, zero auto-installation, and independent OTA hot updates decoupled from App APK releases):
+- **Curated Official Registry (Dual-Registry Platform Split)**: [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) maintains two conflict-free registries in one repository — Android fetches `melune-registry.json` (9 official extensions), while **PC Desktop fetches `melune-desktop-registry.json`** (4 curated cross-platform extensions — *Smart Unblock*, *Lyric Cleaner*, *Daily Check-in*, *Auto Team* — since local music and concurrent downloads are built natively in Rust on PC); zero cold-start requests, lazy on-demand sync, zero auto-installation, and independent OTA hot updates:
   - **Audio Match v2.0.1**: Persistent floating song-recognition orb (single-tap recognize / double-tap return to app / long-press safety close).
   - **Cover World v3.1.0**: Portrait spherical honeycomb artist wall + 3 switchable Landscape Stages (*Centered Studio Lyrics*, *2D Folia Mosaic*, *Zero-Flicker 2-Layer GPU 3D Cover Flow*).
   - **Local Music v2.5.0**: Lossless offline scanner, embedded artwork reader, SAF folder picker, and full-pipeline call/voice-recorder exclusion filters for major Android OEMs.
@@ -143,26 +169,20 @@ MELUNE core stays minimal and compliant with zero built-in check-in scripts, aut
 
 ## 🛠️ Tech Stack
 
-- **Mobile Runtime**: [Capacitor](https://capacitorjs.com/) 7.6
-- **Frontend**: [Vue 3.5](https://vuejs.org/) + [TypeScript 5.8](https://www.typescriptlang.org/)
-- **Build Tool**: [Vite](https://vite.dev/) 6 (with custom legacy WebView CSS & `in oklab` downlevel plugin)
-- **State Management**: [Pinia](https://pinia.vuejs.org/) 3 + Native SQLite KV persistence
-- **CSS**: [Tailwind CSS](https://tailwindcss.com/) v4.1
-- **Routing**: [Vue Router](https://router.vuejs.org/) 4
+- **Desktop Runtime & Native Engine**: [Tauri v2](https://v2.tauri.app/) + [Rust](https://www.rust-lang.org/) (`Symphonia` 0.5 decoder + `cpal` 0.15 output + `lofty` 0.22 tags/covers + `souvlaki` SMTC + `rusqlite` encrypted KV + `keyring` OS keychain)
+- **Mobile Runtime & Native Engine**: [Capacitor](https://capacitorjs.com/) 7.6 + [Kotlin](https://kotlinlang.org/) + [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1 (`ExoPlayer` + `MediaSessionService` + `SimpleCache` + custom 32-bit DSP & Spatial Convolver pipeline) + [OkHttp](https://square.github.io/okhttp/) 4.12
+- **Shared Frontend**: [Vue 3.5](https://vuejs.org/) + [TypeScript 5.8](https://www.typescriptlang.org/) + [Pinia](https://pinia.vuejs.org/) 3 + [Vue Router](https://router.vuejs.org/) 4 + [Tailwind CSS](https://tailwindcss.com/) v4.1 + [Vite](https://vite.dev/) 6
 - **Package Manager**: [pnpm](https://pnpm.io/) 9+
-- **Native Audio Engine**: [Android Jetpack Media3](https://github.com/androidx/media) 1.5.1 (`ExoPlayer` + `MediaSessionService` + `SimpleCache` + custom 32-bit DSP & Spatial Convolver pipeline)
-- **Native Network & System**: [Kotlin](https://kotlinlang.org/) + [OkHttp](https://square.github.io/okhttp/) 4.12 + `kotlinx.coroutines` 1.9 + Android AppWidget
 - **Protocol Engine**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) (`server` submodule, direct on-device execution)
-- **Testing**: [Vitest](https://vitest.dev/) 3 (256 frontend unit tests across 45 suites) + JUnit 4 (Android native unit tests)
+- **Testing**: [Vitest](https://vitest.dev/) 3 (355 frontend & desktop unit tests across 61 suites) + Rust `cargo test` (14 native desktop engine tests) + JUnit 4 (Android native unit tests)
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 22+
-- [pnpm](https://pnpm.io/) 9+
-- [JDK 21](https://adoptium.net/) (Temurin recommended; Android build targets `JavaVersion.VERSION_21`)
-- Android SDK 35 (`platforms;android-35`, `build-tools;35.0.0`)
+- [Node.js](https://nodejs.org/) 22+ & [pnpm](https://pnpm.io/) 9+
+- **For Windows PC Desktop**: [Rust](https://rustup.rs/) (`stable` toolchain) + built-in Microsoft Edge WebView2 Runtime
+- **For Android Phone/Tablet**: [JDK 21](https://adoptium.net/) (Temurin recommended) + Android SDK 35 (`platforms;android-35`, `build-tools;35.0.0`)
 
 Ensure `JAVA_HOME` and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) are set in your shell:
 
@@ -197,15 +217,30 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    pnpm install
    ```
 
-3. **Run dev server, typecheck, and full unit test suite**
+3. **Run dev server, typecheck, and full unit test suite (including PC preview `?desktop=1`)**
 
    ```bash
-   pnpm dev
+   pnpm dev          # Open http://localhost:5173/?desktop=1 to preview Desktop UI in browser
    pnpm typecheck
    pnpm test
    ```
 
-4. **Native Kotlin Modules Overview**
+4. **Windows PC Desktop Development, Rust Tests & One-Command Local Packaging**
+
+   Desktop native Rust code lives under `src-tauri/src/` (`audio/{mod,decoder,dsp,cache,smtc}.rs`, `http.rs`, `storage.rs`, `local_media.rs`, `lib.rs`):
+
+   ```powershell
+   # Run pure-Rust audio, cache & encrypted storage unit tests
+   cargo test --manifest-path src-tauri/Cargo.toml
+
+   # Launch Desktop Tauri dev window
+   pnpm desktop:dev
+
+   # Build Windows x64 NSIS Setup installer & Portable package locally
+   pnpm desktop:package
+   ```
+
+5. **Native Kotlin Modules Overview**
 
    All Android native modules live under `android/app/src/main/java/com/xhd2005/puretone/`:
 
@@ -224,7 +259,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    | `plugins/AudioTagWriter.kt` | Streaming 64 KB MP3 ID3v2.3 / FLAC Vorbis metadata, cover art & synced-lyric tag writer (zero OOM, powers `melune-song-download`) |
    | `widget/PureToneWidgetProvider.kt` | 4×2 dynamic album-colored home screen playback widget with heart synchronization |
 
-5. **Build web bundle, sync Android, and run native tests & debug APK build**
+6. **Build web bundle, sync Android, and run native tests & debug APK build**
 
    ```bash
    pnpm build
@@ -239,13 +274,20 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
    - **Local signed Release builds**: Provide `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` in `android/keystore.properties`. Without it, Debug APKs still build using an ephemeral debug key (cannot overwrite-install over official Release APKs).
    - **Applying web changes to Android**: Re-run `pnpm build && npx cap sync android` before rebuilding the APK.
 
-## 🏗️ Build & Release
+## 🏗️ Build & Release (Physically Isolated Dual-Platform Pipelines)
 
-Automated builds run via GitHub Actions ([android-build.yml](.github/workflows/android-build.yml)). Pushes to `main` and manual `workflow_dispatch` triggers execute typechecking, all 256 frontend unit tests (45 suites), Android native unit tests, and upload CI APK artifacts. Pushing a `v*` tag automatically distinguishes Stable vs. Pre-release (`v*-beta*` / `v*-rc*`), signs the Release APK with the permanent keystore, verifies its certificate fingerprint, independently maintains `latest.json` and `beta.json`, publishes the GitHub Release, and refreshes the `updates` branch + jsDelivr CDN cache.
+Both platforms share one Monorepo while building and shipping via strictly isolated GitHub Actions pipelines:
+
+- **Windows PC Desktop ([desktop-build.yml](.github/workflows/desktop-build.yml))**: Pushing a `desktop-v*` tag (e.g. Stable `desktop-v2.7.4` or Beta `desktop-v2.7.4-beta.x`) executes all frontend & Rust tests on `windows-latest`, builds the NSIS installer & Portable ZIP with `SHA256SUMS.txt`, creates an independent GitHub Release (`make_latest: false` so Android's `/releases/latest` APK link stays protected), and publishes only `desktop-latest.json` / `desktop-beta.json` to the `updates` branch + jsDelivr CDN.
+- **Android Phone & Tablet ([android-build.yml](.github/workflows/android-build.yml))**: Pushes to `main` verify all 355 frontend unit tests (61 suites) and Android native unit tests; pushing a `v*` tag signs the permanent Release APK and maintains only `latest.json` / `beta.json` on the `updates` branch.
 
 **Manual Release Build:**
 
 ```bash
+# Windows PC Desktop (NSIS Setup + Portable ZIP)
+pnpm desktop:package
+
+# Android Signed Release APK
 pnpm typecheck && pnpm test && pnpm build
 npx cap sync android
 cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
@@ -253,9 +295,10 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
 ## 📦 Build Artifacts
 
-- **Release APK**: `MELUNE-vX.Y.Z-release.apk` (GitHub Releases & CI artifact `MELUNE-Release-APK`)
-- **Debug APK**: `app-debug.apk` (CI artifact `MELUNE-Debug-APK`)
-- **Update Manifests**: `latest.json` / `beta.json` (published to GitHub Releases & the `updates` branch with version metadata, byte size, and APK SHA-256 digest)
+- **Windows PC Installer**: `MELUNE-vX.Y.Z-x64-setup.exe` (GitHub Releases `desktop-v*` & CI artifact `MELUNE-Desktop-Windows-x64`)
+- **Windows PC Portable**: `MELUNE-vX.Y.Z-Windows-x64-Portable.zip` (unzip and launch `MELUNE.exe`)
+- **Android Release APK**: `MELUNE-vX.Y.Z-release.apk` (GitHub Releases `v*` & CI artifact `MELUNE-Release-APK`)
+- **Isolated Update Manifests**: Android `latest.json` / `beta.json`; Desktop `desktop-latest.json` / `desktop-beta.json` (each with SHA-256 digests and zero cross-platform bleed)
 
 ### 🔐 Permanent Signing & Lossless Upgrades
 
@@ -265,7 +308,8 @@ MELUNE permanently preserves its package ID (`com.xhd2005.puretone`) and 50-year
 
 - **Official Website**: [melune.eu.cc](https://melune.eu.cc/)
 - **Issues & Feature Requests**: [GitHub Issues](https://github.com/xhd2005/puretone/issues)
-- **Releases & Changelogs**: [GitHub Releases](https://github.com/xhd2005/puretone/releases/latest)
+- **Android Releases**: [GitHub Releases (Latest)](https://github.com/xhd2005/puretone/releases/latest)
+- **Windows PC Release & Changelog**: [desktop-v2.7.4](https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4) · [Desktop Changelog](CHANGELOG-DESKTOP.md)
 - **Author**: Hayden Xue ([@xhd2005](https://github.com/xhd2005))
 
 ## 🙏 Acknowledgements
@@ -273,6 +317,7 @@ MELUNE permanently preserves its package ID (`com.xhd2005.puretone`) and 50-year
 Deep thanks to the open-source projects, maintainers, and testers that make MELUNE possible (full license details in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)):
 
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) - Client-side KuGou Concept API protocol & signing reference
+- [Tauri v2](https://v2.tauri.app/) & [Rust](https://www.rust-lang.org/) ([Symphonia](https://github.com/pdeljanov/Symphonia), [cpal](https://github.com/RustAudio/cpal), [lofty](https://github.com/Serial-ATA/lofty-rs), [souvlaki](https://github.com/Sinono3/souvlaki)) - Lightweight desktop runtime and pure-Rust audio decoding, output, metadata tagging, and SMTC media integration
 - [Android Jetpack Media3](https://github.com/androidx/media) - Native ExoPlayer, MediaSessionService, and SimpleCache media foundation
 - [Capacitor](https://capacitorjs.com/) - Modern Web-to-Native runtime and Kotlin plugin bridge
 - [OkHttp](https://square.github.io/okhttp/) - Zero-CORS native HTTP client and streaming/download engine
@@ -305,7 +350,7 @@ MELUNE's design, ergonomics, and documentation draw inspiration from:
 3. **Pure On-Device Client & Zero Content Hosting**: Runs exclusively on your device. The author operates no relay or media servers and never stores, uploads, distributes, or provides copyrighted audio, lyrics, or artwork; all requests originate directly from your device.
 4. **Intellectual Property & Support Official Platforms**: All audio streams, lyrics, artwork, comments, and platform entitlements belong to their respective music platforms, record labels, and copyright holders. Please support official services and delete evaluation files within 24 hours.
 5. **Extension Ecosystem (`melune-ext/v1`) Independence & Liability**: Core remains pure with zero built-in unblocker, downloader, or scraper scripts. Extensions execute strictly inside the `melune-ext/v1` sandbox solely after manual installation and opt-in; users and respective plugin authors bear sole responsibility for any account, copyright, or compliance risks arising from official sample or community plugins.
-6. **Privacy & Local Data Boundary**: Zero telemetry, analytics, or credential collection. Sessions are encrypted via Android Keystore inside the app sandbox, and JSON backups exclude all cookies and tokens.
+6. **Privacy & Local Data Boundary**: Zero telemetry, analytics, or credential collection. Sessions are encrypted via Android Keystore / Windows Credential Manager + AES-256-GCM inside your local device sandbox, and JSON backups exclude all cookies and tokens.
 7. **GNU GPL-3.0 & "AS-IS" Limitation of Liability**: Provided "AS-IS" without warranties of any kind. To the maximum extent permitted by law, the author and contributors are not liable for any direct, indirect, incidental, or consequential damages arising from the app or any extensions.
 8. **Copyright Takedown & 24-Hour Response Channel**: If any rights holder believes this project infringes legitimate rights, please submit proof of ownership via [GitHub Issues](https://github.com/xhd2005/puretone/issues) and we will remove the material within **24 hours**.
 

@@ -182,6 +182,7 @@ jobs:
           name: "弥音 · MELUNE Desktop ${{ steps.package_release.outputs.tag }}"
           body_path: dist-desktop-release/release-notes.md
           prerelease: ${{ steps.package_release.outputs.prerelease == 'true' }}
+          make_latest: false
           files: |
             dist-desktop-release/MELUNE-*.exe
             dist-desktop-release/MELUNE-*.zip
