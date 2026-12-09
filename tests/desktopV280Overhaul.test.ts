@@ -75,7 +75,7 @@ describe('MELUNE PC v2.8.0 Flagship Overhaul & Dual-Device Synergy', () => {
     const home = readText('src/desktop/views/DesktopHomeView.vue');
     expect(home).toContain('dt-apple-poster-daily');
     expect(home).toContain('dt-apple-poster-fm');
-    expect(home).toContain('dt-quick-resume-grid');
+    expect(home).toContain('dt-quick-access-grid');
     expect(home).toContain('DesktopSmartImage');
 
     const glass = readText('src/desktop/desktop-glass.css');
@@ -99,7 +99,7 @@ describe('MELUNE PC v2.8.0 Flagship Overhaul & Dual-Device Synergy', () => {
     expect(echoPlayerTs).toContain('tauriPlayerBridge.onAudioSpec');
 
     const cargo = readText('src-tauri/Cargo.toml');
-    expect(cargo).toContain('version = "2.8.1-beta.2"');
+    expect(cargo).toContain('version = "2.8.1-beta.3"');
     expect(cargo).toContain('rustfft = "6"');
 
     const popover = readText('src/desktop/components/DesktopPlaybackOptionsPopover.vue');

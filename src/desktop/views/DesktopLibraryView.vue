@@ -4,7 +4,6 @@ import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconPlus from '@iconify/icons-tabler/plus';
 import iconDots from '@iconify/icons-tabler/dots';
-import iconLock from '@iconify/icons-tabler/lock';
 import iconEdit from '@iconify/icons-tabler/edit';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
@@ -21,6 +20,7 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import DesktopEmptyState from '../components/DesktopEmptyState.vue';
+import DesktopCreatePlaylistPopover, { type AnchorBox } from '../components/DesktopCreatePlaylistPopover.vue';
 import { useDesktopStore } from '../desktopState';
 import DesktopCoverCard from '../components/DesktopCoverCard.vue';
 
@@ -46,13 +46,15 @@ function matchesFilter(pl: PlaylistSummary): boolean {
 const filteredCreated = computed(() => playlistsStore.createdPlaylists.filter(matchesFilter));
 const filteredCollected = computed(() => playlistsStore.collectedPlaylists.filter(matchesFilter));
 
-// Create / Edit Playlist modal state
+// Non-blocking macOS anchored Create Playlist popover state
+const createPopoverOpen = ref(false);
+const createAnchorRect = ref<AnchorBox | null>(null);
+
+// Edit Playlist modal state (Teleported cleanly to body)
 const editorOpen = ref(false);
-const editorMode = ref<'create' | 'edit'>('create');
 const editingPlaylist = ref<PlaylistSummary | null>(null);
 const editorName = ref('');
 const editorIntro = ref('');
-const editorPrivate = ref(false);
 const editorSubmitting = ref(false);
 
 // Per-playlist manage modal state
@@ -101,13 +103,19 @@ async function quickPlayPlaylist(pl: PlaylistSummary) {
   openPlaylist(pl);
 }
 
-function openCreateModal() {
-  editorMode.value = 'create';
-  editingPlaylist.value = null;
-  editorName.value = '';
-  editorIntro.value = '';
-  editorPrivate.value = false;
-  editorOpen.value = true;
+function openCreateModal(ev?: MouseEvent) {
+  if (createPopoverOpen.value) {
+    createPopoverOpen.value = false;
+    return;
+  }
+  const el = ev?.currentTarget as HTMLElement | null;
+  if (el) {
+    const r = el.getBoundingClientRect();
+    createAnchorRect.value = { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  } else {
+    createAnchorRect.value = null;
+  }
+  createPopoverOpen.value = true;
 }
 
 function openManageModal(pl: PlaylistSummary) {
@@ -119,37 +127,26 @@ function openEditFromManage() {
   const pl = managingPlaylist.value;
   if (!pl) return;
   managingPlaylist.value = null;
-  editorMode.value = 'edit';
   editingPlaylist.value = pl;
   editorName.value = pl.name;
   editorIntro.value = pl.description || '';
-  editorPrivate.value = Boolean(pl.isPrivate);
   editorOpen.value = true;
 }
 
 async function submitEditor() {
   const cleanName = editorName.value.trim();
-  if (!cleanName || editorSubmitting.value) return;
+  if (!cleanName || editorSubmitting.value || !editingPlaylist.value) return;
   editorSubmitting.value = true;
   try {
-    if (editorMode.value === 'create') {
-      await playlistsStore.createPlaylist({
-        name: cleanName,
-        isPrivate: editorPrivate.value,
-      });
-      ui.showToast(t('playlist.createdToast', { name: cleanName }));
-      editorOpen.value = false;
-    } else if (editingPlaylist.value) {
-      const target = editingPlaylist.value;
-      await playlistsStore.updatePlaylist({
-        listId: target.listId || target.id,
-        name: cleanName,
-        intro: editorIntro.value.trim(),
-        totalVer: target.totalVer,
-      });
-      ui.showToast(t('playlist.updatedToast'));
-      editorOpen.value = false;
-    }
+    const target = editingPlaylist.value;
+    await playlistsStore.updatePlaylist({
+      listId: target.listId || target.id,
+      name: cleanName,
+      intro: editorIntro.value.trim(),
+      totalVer: target.totalVer,
+    });
+    ui.showToast(t('playlist.updatedToast'));
+    editorOpen.value = false;
   } catch (e: any) {
     ui.showToast(e?.message || t('playlist.actionFailed'), 3000);
   } finally {
@@ -228,7 +225,9 @@ watch(
           v-if="accounts.isLoggedIn"
           type="button"
           class="dt-spring-press h-8.5 px-3.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-92 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          @click="openCreateModal"
+          data-library-new-playlist-btn
+          @mousedown.stop
+          @click="openCreateModal($event)"
         >
           <Icon :icon="iconPlus" class="w-4 h-4" />
           <span>{{ t('playlist.newBtn') }}</span>
@@ -354,11 +353,20 @@ watch(
       </section>
     </template>
 
-    <!-- Desktop Centered Liquid Glass Create / Edit Playlist Modal -->
+    <!-- Non-Blocking macOS Anchored Create Playlist Popover (Zero page blur, zero dock overlap!) -->
+    <DesktopCreatePlaylistPopover
+      :open="createPopoverOpen"
+      :anchor-rect="createAnchorRect"
+      align="right"
+      @close="createPopoverOpen = false"
+    />
+
+    <!-- Desktop Teleported Edit Playlist Modal -->
+    <Teleport to="body">
     <Transition name="lg-modal" appear>
       <div
         v-if="editorOpen"
-        class="fixed inset-0 z-[95] flex items-center justify-center p-6 lg-scrim"
+        class="fixed inset-0 z-[136] flex items-center justify-center p-6 lg-scrim"
         @click="!editorSubmitting && (editorOpen = false)"
       >
         <div
@@ -367,7 +375,7 @@ watch(
         >
           <div class="flex items-center justify-between pb-2.5 border-b border-[var(--hairline)]">
             <h3 class="text-[16px] font-bold text-[var(--text-primary)] m-0">
-              {{ editorMode === 'create' ? t('playlist.newBtn') : t('playlist.editTitle') }}
+              {{ t('playlist.editTitle') }}
             </h3>
             <button
               type="button"
@@ -388,27 +396,12 @@ watch(
             />
 
             <textarea
-              v-if="editorMode === 'edit'"
               v-model="editorIntro"
               rows="3"
               maxlength="200"
               :placeholder="t('playlist.introPlaceholder')"
               class="w-full p-3 rounded-[12px] bg-[var(--bg-subtle)] text-[13px] text-[var(--text-primary)] border border-[var(--hairline)] focus:border-[var(--accent)] outline-none resize-none"
             />
-
-            <label
-              v-if="editorMode === 'create'"
-              class="flex items-center justify-between gap-3 rounded-[14px] bg-[var(--bg-card)] border border-[var(--hairline)] px-3.5 py-2.5 cursor-pointer"
-            >
-              <div class="flex items-center gap-2 min-w-0">
-                <Icon :icon="iconLock" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-                <div>
-                  <div class="text-[13px] font-semibold text-[var(--text-primary)]">{{ t('playlist.privateToggle') }}</div>
-                  <div class="text-[11px] text-[var(--text-secondary)]">{{ t('playlist.privateSub') }}</div>
-                </div>
-              </div>
-              <input v-model="editorPrivate" type="checkbox" class="ios-switch shrink-0" />
-            </label>
 
             <div class="flex justify-end gap-2 pt-1">
               <button
@@ -424,25 +417,21 @@ watch(
                 class="h-9 px-5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-semibold border-0 cursor-pointer disabled:opacity-45"
                 :disabled="editorSubmitting || !editorName.trim()"
               >
-                {{
-                  editorSubmitting
-                    ? t('common.loading')
-                    : editorMode === 'create'
-                      ? t('playlist.createConfirm')
-                      : t('playlist.saveConfirm')
-                }}
+                {{ editorSubmitting ? t('common.loading') : t('playlist.saveConfirm') }}
               </button>
             </div>
           </form>
         </div>
       </div>
     </Transition>
+    </Teleport>
 
-    <!-- Desktop Centered Manage Playlist Modal -->
+    <!-- Desktop Teleported Manage Playlist Modal -->
+    <Teleport to="body">
     <Transition name="lg-modal" appear>
       <div
         v-if="managingPlaylist"
-        class="fixed inset-0 z-[94] flex items-center justify-center p-6 lg-scrim"
+        class="fixed inset-0 z-[136] flex items-center justify-center p-6 lg-scrim"
         @click="!deleting && (managingPlaylist = null)"
       >
         <div class="dt-popover w-full max-w-[380px] rounded-[22px] p-5 space-y-4" @click.stop>
@@ -525,6 +514,7 @@ watch(
         </div>
       </div>
     </Transition>
+    </Teleport>
     </div>
   </div>
 </template>

@@ -55,9 +55,6 @@ const topPlaylists = ref<PlaylistSummary[]>([]);
 const followNewSongs = ref<Song[]>([]);
 const playlists = computed(() => playlistsStore.playlists);
 const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
-const quickPlaylists = computed(() =>
-  playlists.value.filter((p) => !p.isFavorite).slice(0, 2),
-);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
 const refreshing = ref(false);
@@ -449,26 +446,42 @@ watch(
         </div>
       </section>
 
-      <!-- 2. Quick Resume Compact Strip (Clean Apple Music Tiles) -->
+      <!-- 2. Apple Music 4-Card Balanced Quick Access Bento (Zero empty slot, ZERO playlist duplication!) -->
       <section class="mt-7 pt-5 border-t border-[var(--hairline)]" data-desktop-home-quick-picks>
-        <h2 class="dt-apple-section-title mb-3">快速继续</h2>
-        <div class="dt-quick-resume-grid grid gap-2.5">
-          <!-- Favorite Music -->
+        <div class="flex items-baseline justify-between mb-3.5">
+          <h2 class="dt-apple-section-title">{{ effectiveLocale === 'en' ? 'Quick Access' : '快捷入口' }}</h2>
+          <span class="text-[11.5px] text-[var(--text-tertiary)]">
+            {{ effectiveLocale === 'en' ? 'Jump straight into favorites & stats' : '一键直达常听与年度统计' }}
+          </span>
+        </div>
+        <div class="dt-quick-access-grid grid gap-3.5">
+          <!-- 1. Favorites -->
           <div
-            v-if="favoritePlaylist"
-            class="group h-[54px] rounded-[11px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
-            @click="openPlaylist(favoritePlaylist)"
+            class="group dt-quick-bento-card relative h-[76px] rounded-[16px] px-3.5 flex items-center gap-3.5 overflow-hidden cursor-pointer transition-all duration-200"
+            data-home-quick-card="favorites"
+            @click="favoritePlaylist ? openPlaylist(favoritePlaylist) : router.push('/library')"
           >
-            <div class="w-[54px] h-[54px] shrink-0 overflow-hidden bg-gradient-to-br from-[#ff375f] to-[#be123c] flex items-center justify-center">
-              <Icon :icon="iconHeartFilled" class="w-5 h-5 text-white drop-shadow-xs" />
+            <div class="w-12 h-12 rounded-[12px] shrink-0 overflow-hidden bg-gradient-to-br from-[#ff375f] via-[#fa2d48] to-[#be123c] flex items-center justify-center shadow-sm">
+              <Icon :icon="iconHeartFilled" class="w-5.5 h-5.5 text-white drop-shadow-xs" />
             </div>
             <div class="min-w-0 flex-1">
-              <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ favoritePlaylist.name }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('desktop.home.favCount', { count: favoritePlaylist.trackCount }) }}</div>
+              <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                {{ favoritePlaylist?.name || t('library.favorites') }}
+              </div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 tabular-nums">
+                {{
+                  favoritePlaylist
+                    ? t('desktop.home.favCount', { count: favoritePlaylist.trackCount })
+                    : effectiveLocale === 'en'
+                      ? 'Your hearted tracks'
+                      : '收藏的红心音乐'
+                }}
+              </div>
             </div>
             <button
+              v-if="favoritePlaylist"
               type="button"
-              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
+              class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 scale-95 group-hover:scale-100 transition-all duration-150 cursor-pointer shrink-0 shadow-sm"
               :title="t('desktop.hero.playAll')"
               @click.stop="quickPlayPlaylist(favoritePlaylist)"
             >
@@ -476,23 +489,24 @@ watch(
             </button>
           </div>
 
-          <!-- Recently Played -->
+          <!-- 2. Recently Played -->
           <div
-            class="group h-[54px] rounded-[11px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+            class="group dt-quick-bento-card relative h-[76px] rounded-[16px] px-3.5 flex items-center gap-3.5 overflow-hidden cursor-pointer transition-all duration-200"
+            data-home-quick-card="recent"
             @click="router.push('/recent')"
           >
-            <div class="w-[54px] h-[54px] shrink-0 overflow-hidden">
+            <div class="w-12 h-12 rounded-[12px] shrink-0 overflow-hidden bg-[var(--bg-subtle)] shadow-sm">
               <DesktopSmartImage :src="recentHeroCover" fallback-icon="music" />
             </div>
             <div class="min-w-0 flex-1">
-              <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ t('home.recentPlays') }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">
+              <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">{{ t('home.recentPlays') }}</div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 tabular-nums">
                 {{ player.recentPlays.length ? t('desktop.home.recentCount', { count: player.recentPlays.length }) : t('desktop.home.recentFallback') }}
               </div>
             </div>
             <button
               type="button"
-              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
+              class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 scale-95 group-hover:scale-100 transition-all duration-150 cursor-pointer shrink-0 shadow-sm"
               :title="t('desktop.hero.playAll')"
               @click.stop="player.recentPlays.length ? player.playQueue(player.recentPlays, 0) : router.push('/recent')"
             >
@@ -500,21 +514,24 @@ watch(
             </button>
           </div>
 
-          <!-- Official Rankings Shortcut -->
+          <!-- 3. Official Charts -->
           <div
-            class="group h-[54px] rounded-[11px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+            class="group dt-quick-bento-card relative h-[76px] rounded-[16px] px-3.5 flex items-center gap-3.5 overflow-hidden cursor-pointer transition-all duration-200"
+            data-home-quick-card="rankings"
             @click="router.push('/rankings')"
           >
-            <div class="w-[54px] h-[54px] shrink-0 overflow-hidden">
+            <div class="w-12 h-12 rounded-[12px] shrink-0 overflow-hidden bg-[var(--bg-subtle)] shadow-sm">
               <DesktopSmartImage :src="rankCharts[0]?.coverUrl" fallback-icon="trophy" />
             </div>
             <div class="min-w-0 flex-1">
-              <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ t('desktop.home.chartsTitle') }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('desktop.home.chartsCount', { count: rankCharts.length || 55 }) }}</div>
+              <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">{{ t('desktop.home.chartsTitle') }}</div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 tabular-nums">
+                {{ t('desktop.home.chartsCount', { count: rankCharts.length || 55 }) }}
+              </div>
             </div>
             <button
               type="button"
-              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
+              class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 scale-95 group-hover:scale-100 transition-all duration-150 cursor-pointer shrink-0 shadow-sm"
               :title="t('desktop.hero.playAll')"
               @click.stop="rankCharts[0] ? quickPlayRank(rankCharts[0]) : router.push('/rankings')"
             >
@@ -522,43 +539,24 @@ watch(
             </button>
           </div>
 
-          <!-- Top 2 User Playlists -->
+          <!-- 4. Replay Listening Archive -->
           <div
-            v-for="pl in quickPlaylists"
-            :key="`quick-${pl.id}`"
-            class="group h-[54px] rounded-[11px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
-            @click="openPlaylist(pl)"
-          >
-            <div class="w-[54px] h-[54px] shrink-0 overflow-hidden">
-              <PlaylistCover :playlist-key="getPlaylistCacheKey(pl)" :cover-url="pl.coverUrl" :alt="pl.name" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ pl.name }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('common.totalSongs', { count: pl.trackCount }) }}</div>
-            </div>
-            <button
-              type="button"
-              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
-              :title="t('desktop.hero.playAll')"
-              @click.stop="quickPlayPlaylist(pl)"
-            >
-              <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
-            </button>
-          </div>
-
-          <!-- Personal History / Replay Shortcut -->
-          <div
-            v-if="!favoritePlaylist || quickPlaylists.length < 2"
-            class="group h-[54px] rounded-[11px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+            class="group dt-quick-bento-card relative h-[76px] rounded-[16px] px-3.5 flex items-center gap-3.5 overflow-hidden cursor-pointer transition-all duration-200"
+            data-home-quick-card="replay"
             @click="router.push('/desktop/replay')"
           >
-            <div class="w-[54px] h-[54px] shrink-0 overflow-hidden bg-gradient-to-br from-[#3456be] to-[#6b96ff] flex items-center justify-center">
-              <Icon :icon="iconHistory" class="w-5 h-5 text-white" />
+            <div class="w-12 h-12 rounded-[12px] shrink-0 overflow-hidden bg-gradient-to-br from-[#3456be] via-[#4f72e5] to-[#6b96ff] flex items-center justify-center shadow-sm">
+              <Icon :icon="iconHistory" class="w-5.5 h-5.5 text-white drop-shadow-xs" />
             </div>
             <div class="min-w-0 flex-1">
-              <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">听歌档案 · Replay</div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">查看年度旋律与统计</div>
+              <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                {{ effectiveLocale === 'en' ? 'Replay Archive' : 'Replay 听歌档案' }}
+              </div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ effectiveLocale === 'en' ? 'Annual stats & cross-device totals' : '年度旋律与双端累计统计' }}
+              </div>
             </div>
+            <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-[var(--text-primary)] group-hover:translate-x-0.5 transition-all shrink-0" />
           </div>
         </div>
       </section>
@@ -838,13 +836,33 @@ watch(
     linear-gradient(142deg, #0d9473 0%, #0f5d63 50%, #102a38 100%);
 }
 
-.dt-quick-resume-grid {
+.dt-quick-access-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-@container dtstage (min-width: 580px) {
-  .dt-quick-resume-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@container dtstage (min-width: 720px) {
+  .dt-quick-access-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+.dt-quick-bento-card {
+  background: var(--dt-glass-card-bg);
+  border: 1px solid var(--dt-glass-card-border, var(--hairline));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.dt-quick-bento-card:hover {
+  background: var(--dt-glass-card-hover);
+  transform: translateY(-1.5px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.dark .dt-quick-bento-card {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.dark .dt-quick-bento-card:hover {
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 </style>

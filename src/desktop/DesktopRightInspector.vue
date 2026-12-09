@@ -291,6 +291,36 @@ let commentsReqSeq = 0;
 let relatedReqSeq = 0;
 
 const similarSeed = computed<Song | null>(() => desktop.similarSeedSong || player.currentSong);
+const activeCommentsSong = computed<Song | null>(() => desktop.commentsTargetSong || player.currentSong);
+const isViewingExternalCommentsSong = computed(() => {
+  const target = desktop.commentsTargetSong;
+  const cur = player.currentSong;
+  if (!target) return false;
+  if (!cur) return true;
+  const sameHash = Boolean(target.hash && cur.hash && target.hash.toLowerCase() === cur.hash.toLowerCase());
+  return !sameHash && target.id !== cur.id;
+});
+const likedCommentIds = ref<Set<string>>(new Set());
+
+function toggleCommentLike(c: SongComment) {
+  const next = new Set(likedCommentIds.value);
+  if (next.has(c.id)) {
+    next.delete(c.id);
+  } else {
+    next.add(c.id);
+  }
+  likedCommentIds.value = next;
+}
+
+function displayedLikeCount(c: SongComment): number {
+  const base = Number(c.likeCount || 0);
+  return likedCommentIds.value.has(c.id) ? base + 1 : base;
+}
+
+function formatCompactLikes(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1).replace(/\.0$/, '')}w`;
+  return String(n);
+}
 
 async function resolveMixSongIdForSong(song: Song): Promise<number | null> {
   if (song.mixSongId && song.mixSongId > 0) return song.mixSongId;
@@ -304,7 +334,7 @@ async function resolveMixSongIdForSong(song: Song): Promise<number | null> {
 }
 
 async function loadCurrentSongComments(reset = true) {
-  const song = player.currentSong;
+  const song = activeCommentsSong.value;
   if (!song) {
     commentsList.value = [];
     commentsHasMore.value = false;
@@ -430,7 +460,7 @@ function switchCommentsMode(next: 'hot' | 'newest') {
 }
 
 async function submitNewComment() {
-  const song = player.currentSong;
+  const song = activeCommentsSong.value;
   if (!song || commentSending.value) return;
   if (!accounts.isLoggedIn) {
     ui.loginModalOpen = true;
@@ -476,7 +506,7 @@ async function submitFloorReply(cmt: SongComment) {
     const res = await kugouApi.sendFloorReply({
       specialId: spId,
       tid: cmt.tid,
-      songName: player.currentSong?.title,
+      songName: activeCommentsSong.value?.title,
       content: text,
       replyUserName: cmt.userName,
       replyContent: cmt.content,
@@ -548,17 +578,18 @@ watch(
   () => [
     desktop.inspectorOpen,
     desktop.inspectorTab,
-    player.currentSong?.hash || player.currentSong?.id || '',
+    activeCommentsSong.value?.hash || activeCommentsSong.value?.id || '',
     similarSeed.value?.hash || similarSeed.value?.id || '',
   ] as const,
   ([open, tab, songId, seedId], prev) => {
     const prevSongId = prev?.[2];
     const prevSeedId = prev?.[3];
     if (songId !== prevSongId) {
-      activeMixSongId = player.currentSong?.mixSongId || 0;
+      activeMixSongId = activeCommentsSong.value?.mixSongId || 0;
       commentsList.value = [];
       commentsTotal.value = 0;
       commentsSpecialId.value = '';
+      floorReplies.value = {};
     }
     if (seedId !== prevSeedId) {
       relatedSongs.value = [];
@@ -855,7 +886,7 @@ onUnmounted(() => {
         <div
           v-else
           ref="queueScrollRef"
-          class="flex-1 min-h-0 overflow-y-auto dt-scroll px-2 py-1.5 relative"
+          class="flex-1 min-h-0 overflow-y-auto dt-scroll pl-2 pr-3 py-1.5 relative"
           data-desktop-queue-list
         >
           <div class="relative" :style="{ height: `${queueVirtual.totalHeight.value}px` }">
@@ -982,25 +1013,41 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 shrink-0">
             <span v-if="commentsTotal > 0" class="text-[11px] text-[var(--text-tertiary)] tabular-nums">
               {{ commentsTotal }}
             </span>
-            <button
-              v-if="player.currentSong"
-              type="button"
-              class="border-0 bg-transparent text-[11.5px] font-medium am-accent-text cursor-pointer hover:underline"
-              @click="ui.openSongComments(player.currentSong, 'comments')"
-            >
-              {{ t('desktop.inspector.commentsFull') }}
-            </button>
           </div>
+        </div>
+
+        <!-- External Song Comments Banner (when opened from SongTable / ContextMenu!) -->
+        <div
+          v-if="isViewingExternalCommentsSong && activeCommentsSong"
+          class="mx-3.5 mt-2.5 px-3 py-2 rounded-[12px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] flex items-center justify-between gap-2 shrink-0"
+          data-inspector-external-comments-banner
+        >
+          <div class="min-w-0">
+            <div class="text-[11.5px] font-semibold text-[var(--text-primary)] truncate">
+              正在查看：{{ activeCommentsSong.title }}
+            </div>
+            <div class="text-[10.5px] text-[var(--text-tertiary)] truncate">
+              {{ activeCommentsSong.artist }}
+            </div>
+          </div>
+          <button
+            v-if="player.currentSong"
+            type="button"
+            class="h-6.5 px-2.5 rounded-full border-0 bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[11px] font-semibold am-accent-text cursor-pointer shrink-0 shadow-2xs"
+            @click="desktop.resetCommentsTarget()"
+          >
+            回到当前播放
+          </button>
         </div>
 
         <!-- Comment Compose Input -->
         <form
-          v-if="player.currentSong"
-          class="px-3.5 py-2 border-b border-[var(--hairline)] flex items-center gap-2 shrink-0"
+          v-if="activeCommentsSong"
+          class="px-3.5 py-2.5 border-b border-[var(--hairline)] flex items-center gap-2 shrink-0"
           data-inspector-comment-compose
           @submit.prevent="submitNewComment"
         >
@@ -1020,10 +1067,10 @@ onUnmounted(() => {
           </button>
         </form>
 
-        <div v-if="!player.currentSong" class="flex-1 flex items-center justify-center text-[13px] text-[var(--text-tertiary)]">
+        <div v-if="!activeCommentsSong" class="flex-1 flex items-center justify-center text-[13px] text-[var(--text-tertiary)]">
           {{ t('desktop.inspector.commentsEmptySong') }}
         </div>
-        <div v-else-if="commentsLoading" class="flex-1 p-3 space-y-2.5">
+        <div v-else-if="commentsLoading" class="flex-1 p-3.5 space-y-2.5">
           <div v-for="i in 5" :key="i" class="h-20 rounded-2xl bg-[var(--bg-subtle)] animate-pulse" />
         </div>
         <div v-else-if="commentsError" class="flex-1 flex flex-col items-center justify-center gap-2.5 px-6 text-center">
@@ -1040,39 +1087,64 @@ onUnmounted(() => {
         <div v-else-if="commentsList.length === 0" class="flex-1 flex items-center justify-center text-[12.5px] text-[var(--text-tertiary)]">
           {{ t('desktop.inspector.commentsEmpty') }}
         </div>
-        <div v-else class="flex-1 dt-scroll px-3.5 py-2 pb-16 divide-y divide-[var(--hairline)]">
+        <!-- Apple Music Refined Comments Stream with Safe Right Clearance (ZERO edge clipping!) -->
+        <div
+          v-else
+          class="flex-1 dt-scroll pl-3.5 pr-4.5 py-2.5 pb-16 space-y-2.5"
+          data-desktop-comments-stream
+        >
           <article
-            v-for="c in commentsList"
+            v-for="(c, cIdx) in commentsList"
             :key="c.id"
-            class="py-3.5 first:pt-2"
+            class="rounded-[15px] px-3 py-3 bg-[var(--bg-card)]/62 border border-[var(--hairline)]/60 hover:bg-[var(--bg-card)]/90 transition-colors"
+            data-desktop-comment-card
           >
-            <div class="flex items-center gap-2 mb-1.5">
+            <div class="flex items-center gap-2 mb-2">
               <img
                 v-if="c.userAvatar"
                 :src="c.userAvatar"
                 alt=""
-                class="w-6.5 h-6.5 rounded-full object-cover shrink-0 bg-[var(--bg-subtle)]"
+                class="w-7 h-7 rounded-full object-cover shrink-0 bg-[var(--bg-subtle)] ring-1 ring-[var(--hairline)]"
               />
               <div
                 v-else
-                class="w-6.5 h-6.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-bold flex items-center justify-center shrink-0"
+                class="w-7 h-7 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-bold flex items-center justify-center shrink-0"
               >
                 {{ (c.userName || '?').slice(0, 1) }}
               </div>
-              <span class="text-[12px] font-semibold text-[var(--text-primary)] truncate flex-1">
-                {{ c.userName }}
-              </span>
-              <span class="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1 shrink-0 tabular-nums">
-                <Icon :icon="iconThumbUp" class="w-3 h-3" />
-                {{ c.likeCount }}
-              </span>
+              <div class="min-w-0 flex-1 flex items-center gap-1.5">
+                <span class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+                  {{ c.userName }}
+                </span>
+                <span
+                  v-if="commentsMode === 'hot' && cIdx < 3"
+                  class="px-1.5 py-[1px] rounded-full text-[9.5px] font-bold bg-[var(--accent)]/14 am-accent-text shrink-0 leading-tight"
+                >
+                  热评
+                </span>
+              </div>
+              <button
+                type="button"
+                class="h-6 px-2 rounded-full border-0 text-[11px] font-medium flex items-center gap-1 shrink-0 tabular-nums cursor-pointer transition-colors"
+                :class="
+                  likedCommentIds.has(c.id)
+                    ? 'bg-[var(--accent)]/14 am-accent-text font-semibold'
+                    : 'bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
+                "
+                @click="toggleCommentLike(c)"
+              >
+                <Icon :icon="iconThumbUp" class="w-3.5 h-3.5 shrink-0" />
+                <span>{{ formatCompactLikes(displayedLikeCount(c)) }}</span>
+              </button>
             </div>
-            <p class="text-[12.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words m-0 pl-8.5">
+
+            <p class="text-[13px] leading-[1.62] text-[var(--text-primary)] whitespace-pre-wrap break-words m-0 pl-9">
               {{ replaceKugouEmoticons(c.content) }}
             </p>
-            <div class="mt-2 pl-8.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-tertiary)]">
-              <span>{{ formatCommentTime(c.addTime) }}</span>
-              <div class="flex items-center gap-3">
+
+            <div class="mt-2.5 pl-9 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-tertiary)]">
+              <span class="tabular-nums">{{ formatCommentTime(c.addTime) }}</span>
+              <div class="flex items-center gap-3 shrink-0">
                 <button
                   type="button"
                   class="border-0 bg-transparent p-0 text-[11px] font-semibold text-[var(--text-secondary)] hover:am-accent-text cursor-pointer"
@@ -1101,29 +1173,29 @@ onUnmounted(() => {
             <!-- Inline Reply Input -->
             <form
               v-if="replyInputOpen[c.id]"
-              class="mt-2.5 pl-8.5 flex items-center gap-1.5"
+              class="mt-2.5 pl-9 flex items-center gap-1.5"
               @submit.prevent="submitFloorReply(c)"
             >
               <input
                 :value="replyDrafts[c.id] || ''"
                 type="text"
                 :placeholder="t('desktop.comments.replyPlaceholder', { user: c.userName })"
-                class="flex-1 min-w-0 h-7 px-2.5 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)] focus:border-[var(--accent)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                class="flex-1 min-w-0 h-7.5 px-3 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)] focus:border-[var(--accent)] text-[11.5px] text-[var(--text-primary)] outline-none"
                 @input="replyDrafts = { ...replyDrafts, [c.id]: ($event.target as HTMLInputElement).value }"
               />
               <button
                 type="submit"
                 :disabled="replySending[c.id] || !(replyDrafts[c.id] || '').trim()"
-                class="h-7 px-2.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
+                class="h-7.5 px-3 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
               >
                 {{ t('desktop.comments.send') }}
               </button>
             </form>
 
-            <!-- Clean Deduplicated Inline Floor Replies -->
+            <!-- Soft Rounded Apple Thread Bubble Card for Floor Replies -->
             <div
               v-if="floorReplies[c.id]?.open"
-              class="mt-2.5 ml-8.5 pl-3 border-l-[1.5px] border-l-[var(--hairline)] space-y-2.5"
+              class="mt-2.5 ml-9 rounded-[13px] bg-[var(--bg-subtle)]/58 border border-[var(--hairline)]/65 px-3 py-2.5 space-y-2.5"
               data-desktop-floor-replies
             >
               <div v-if="floorReplies[c.id].loading" class="text-[11px] text-[var(--text-tertiary)]">
@@ -1138,28 +1210,40 @@ onUnmounted(() => {
               <div
                 v-for="r in floorReplies[c.id].replies"
                 :key="r.id"
-                class="text-[11.5px] space-y-1"
+                class="text-[12px] space-y-1 pb-2 last:pb-0 border-b border-[var(--hairline)]/45 last:border-b-0"
               >
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="font-semibold text-[var(--text-secondary)] truncate max-w-[140px]">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <img
+                    v-if="r.userAvatar"
+                    :src="r.userAvatar"
+                    alt=""
+                    class="w-4.5 h-4.5 rounded-full object-cover shrink-0 bg-[var(--bg-card)]"
+                  />
+                  <span
+                    v-else
+                    class="w-4.5 h-4.5 rounded-full bg-[var(--bg-card)] text-[var(--text-secondary)] text-[9.5px] font-bold flex items-center justify-center shrink-0"
+                  >
+                    {{ (r.userName || '?').slice(0, 1) }}
+                  </span>
+                  <span class="font-semibold text-[11.5px] text-[var(--text-secondary)] truncate">
                     {{ r.userName }}
                   </span>
                   <span
                     v-if="getParsedFloorReply(c, r).replyToUser"
-                    class="text-[10.5px] am-accent-text font-medium truncate max-w-[140px]"
+                    class="text-[10.5px] am-accent-text font-medium truncate shrink"
                   >
                     {{ t('desktop.comments.replyTo', { user: getParsedFloorReply(c, r).replyToUser || '' }) }}
                   </span>
-                  <span class="font-normal text-[10px] text-[var(--text-tertiary)] ml-auto tabular-nums">
+                  <span class="font-normal text-[10px] text-[var(--text-tertiary)] ml-auto pl-2 shrink-0 tabular-nums">
                     {{ formatCommentTime(r.addTime) }}
                   </span>
                 </div>
-                <div class="text-[var(--text-primary)] leading-relaxed break-words">
+                <div class="text-[12px] text-[var(--text-primary)] leading-[1.55] break-words pl-6">
                   {{ getParsedFloorReply(c, r).body }}
                 </div>
                 <div
                   v-if="getParsedFloorReply(c, r).quotedSnippet"
-                  class="px-2 py-1 rounded-lg bg-[var(--bg-subtle)] text-[10.5px] text-[var(--text-tertiary)] line-clamp-1"
+                  class="ml-6 px-2.5 py-1 rounded-lg bg-[var(--bg-card)]/70 text-[10.5px] text-[var(--text-tertiary)] line-clamp-1"
                 >
                   {{ getParsedFloorReply(c, r).quotedSnippet }}
                 </div>

@@ -42,8 +42,8 @@ export const useDesktopStore = defineStore('desktop', () => {
   const immersiveMode = ref<DesktopImmersiveMode>('studio');
   const expandOrigin = ref<ExpandOriginRect | null>(null);
   const similarSeedSong = ref<Song | null>(null);
+  const commentsTargetSong = ref<Song | null>(null);
   const commandPaletteOpen = ref(false);
-  const mvModalSong = ref<Song | null>(null);
   const importModalOpen = ref(false);
   const diagnosticsModalOpen = ref(false);
   const activeDockPopover = ref<DesktopDockPopover>('none');
@@ -138,6 +138,16 @@ export const useDesktopStore = defineStore('desktop', () => {
     inspectorOpen.value = true;
   }
 
+  function openCommentsForSong(song: Song | null) {
+    commentsTargetSong.value = song || null;
+    inspectorTab.value = 'comments';
+    inspectorOpen.value = true;
+  }
+
+  function resetCommentsTarget() {
+    commentsTargetSong.value = null;
+  }
+
   function openImmersive(
     mode?: DesktopImmersiveMode | string,
     sourceEl?: HTMLElement | null,
@@ -164,14 +174,6 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function toggleCommandPalette() {
     commandPaletteOpen.value = !commandPaletteOpen.value;
-  }
-
-  function openMvModal(song: Song) {
-    mvModalSong.value = song;
-  }
-
-  function closeMvModal() {
-    mvModalSong.value = null;
   }
 
   function openImportModal() {
@@ -361,8 +363,8 @@ export const useDesktopStore = defineStore('desktop', () => {
     immersiveMode,
     expandOrigin,
     similarSeedSong,
+    commentsTargetSong,
     commandPaletteOpen,
-    mvModalSong,
     importModalOpen,
     diagnosticsModalOpen,
     activeDockPopover,
@@ -385,13 +387,13 @@ export const useDesktopStore = defineStore('desktop', () => {
     openInspector,
     closeInspector,
     openSimilarForSong,
+    openCommentsForSong,
+    resetCommentsTarget,
     openCommandPalette,
     closeCommandPalette,
     toggleCommandPalette,
     openImmersive,
     closeImmersive,
-    openMvModal,
-    closeMvModal,
     openImportModal,
     closeImportModal,
     openDiagnosticsModal,

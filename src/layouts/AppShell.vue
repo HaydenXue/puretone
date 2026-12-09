@@ -346,6 +346,7 @@ function openAccountSection(section: 'plugins' | 'settings') {
   height: 100%;
   border-radius: 999px;
   background: var(--lg-active-pill);
+  border: 0.5px solid var(--lg-active-pill-border, rgba(255, 255, 255, 0.3));
   box-shadow: var(--lg-active-pill-shadow);
 }
 

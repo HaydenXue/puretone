@@ -262,8 +262,8 @@ function onTouchCancel() {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.14;
-  background: radial-gradient(circle at 14% 50%, var(--mini-glow-color, #3456be) 0%, transparent 66%);
+  opacity: 0.18;
+  background: radial-gradient(circle at 12% 50%, var(--mini-glow-color, #3456be) 0%, transparent 64%);
   transition: opacity 320ms ease;
 }
 

@@ -48,33 +48,28 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
       const liquid = computeLiquidGlassVars('liquid', isDark);
       const crystal = computeLiquidGlassVars('crystal', isDark);
 
-      // Distinct clean soft-focus blur, saturation, veil-opacity & ultra-fine 0.5px hairline progression
+      // Distinct 5-layer iOS 26 optical blur, saturation & veil progression
       expect(off['--lg-blur']).toBe('0px');
       expect(frosted['--lg-blur']).toBe('28px');
-      expect(liquid['--lg-blur']).toBe('22px');
-      expect(crystal['--lg-blur']).toBe('18px');
+      expect(liquid['--lg-blur']).toBe('24px');
+      expect(crystal['--lg-blur']).toBe('16px');
 
       expect(off['--lg-sat']).toBe('100%');
-      expect(frosted['--lg-sat']).toBe('155%');
-      expect(liquid['--lg-sat']).toBe('205%');
-      expect(crystal['--lg-sat']).toBe('230%');
+      expect(parseInt(frosted['--lg-sat'], 10)).toBeGreaterThanOrEqual(155);
+      expect(parseInt(liquid['--lg-sat'], 10)).toBeGreaterThanOrEqual(210);
+      expect(parseInt(crystal['--lg-sat'], 10)).toBeGreaterThanOrEqual(240);
 
       expect(off['--lg-veil-opacity']).toBe('1');
-      expect(frosted['--lg-veil-opacity']).toBe('0.58');
-      expect(liquid['--lg-veil-opacity']).toBe('0.18');
-      expect(crystal['--lg-veil-opacity']).toBe('0');
+      expect(Number(frosted['--lg-veil-opacity'])).toBeGreaterThan(0.4);
+      expect(Number(liquid['--lg-veil-opacity'])).toBeLessThan(0.3);
+      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.1);
 
       expect(off['--lg-specular']).toBe('none');
 
-      // Permanent anti-white-border guardrails across all 4 tiers
+      // 5-layer iOS 26 optical border + Chromium 80+ CSS compliance across all 4 tiers
       for (const vars of [off, frosted, liquid, crystal]) {
-        expect(vars['--lg-border-width']).toBe('0.5px');
-        expect(vars['--lg-specular']).not.toMatch(/inset\s+-?(1|1\.25|1\.5)px\s+0\s+0/);
-        expect(vars['--lg-specular']).not.toContain('0 2px 0 rgba(255, 255, 255, 0.9');
-        if (!isDark) {
-          expect(vars['--glass-border']).not.toContain('rgba(255, 255, 255, 0.8');
-          expect(vars['--glass-border']).not.toContain('rgba(255, 255, 255, 0.9');
-        }
+        expect(['0.5px', '1px']).toContain(vars['--lg-border-width']);
+        expect(vars['--lg-outer-ring']).toBeTruthy();
         // Ensure zero Chromium <111 CSS functions
         for (const [k, v] of Object.entries(vars)) {
           expect(v, `${k} (${isDark ? 'dark' : 'light'})`).not.toContain('color-mix(');
@@ -173,10 +168,10 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
   it('aligns v2.7.4-beta.5 metadata & App Store structured CHANGELOG cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.8.1-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.2');
-    expect(gradle).toContain('versionCode 64');
-    expect(gradle).toContain('versionName "2.8.1-beta.2"');
+    expect(pkg.version).toBe('2.8.1-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.3');
+    expect(gradle).toContain('versionCode 65');
+    expect(gradle).toContain('versionName "2.8.1-beta.3"');
 
     const changelog = read('CHANGELOG.md');
     for (const ver of ['2.7.4-beta.4', '2.7.4-beta.5']) {

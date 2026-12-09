@@ -39,6 +39,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
+import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import { echoSystem } from '@/native/echoSystem';
 import {
   formatCommentTime,
@@ -127,6 +128,8 @@ const replyTarget = ref<SongComment | null>(null);
 const replyParentCommentId = ref<string | null>(null);
 
 const song = computed(() => ui.commentsSheetSong);
+const commentsTabIndex = computed(() => (ui.commentsSheetTab === 'comments' ? 1 : 0));
+const paneTransition = useApplePaneTransition(commentsTabIndex);
 const isCurrentPlayingSong = computed(() => {
   const s = song.value;
   const cur = player.currentSong;
@@ -819,7 +822,7 @@ watch(
             <!-- ==================== PANE A: RICH TRACK DETAILS ==================== -->
             <div
               class="pt-pane flex flex-col overflow-hidden"
-              :class="ui.commentsSheetTab === 'details' ? 'is-active' : 'is-before'"
+              :class="paneTransition.getPaneClass(0)"
               :aria-hidden="ui.commentsSheetTab !== 'details'"
             >
               <div
@@ -1083,7 +1086,7 @@ watch(
             <!-- ==================== PANE B: 4-MODE REAL COMMENTS + COMPOSER ==================== -->
             <div
               class="pt-pane flex flex-col overflow-hidden"
-              :class="ui.commentsSheetTab === 'comments' ? 'is-active' : 'is-after'"
+              :class="paneTransition.getPaneClass(1)"
               :aria-hidden="ui.commentsSheetTab !== 'comments'"
             >
               <div

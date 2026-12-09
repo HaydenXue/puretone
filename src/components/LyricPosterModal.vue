@@ -265,16 +265,180 @@ async function handleSharePoster() {
     sharing.value = false;
   }
 }
+const isDesktopViewport = ref(false);
+function syncDesktopViewport() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    isDesktopViewport.value = false;
+    return;
+  }
+  isDesktopViewport.value =
+    document.body.classList.contains('is-desktop-mode') && window.innerWidth >= 760;
+}
+
+watch(
+  song,
+  (s) => {
+    if (s) syncDesktopViewport();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
+  <Teleport to="body">
   <Transition name="lg-modal" appear>
     <div
       v-if="song"
-      class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
+      class="fixed inset-0 z-[145] flex lg-scrim"
+      :class="isDesktopViewport ? 'items-center justify-center p-6' : 'flex-col justify-end'"
+      data-lyric-poster-modal
       @click="ui.lyricPosterSong = null"
     >
-      <div class="lg-sheet-slide" @click.stop>
+      <!-- Desktop Centered Two-Column Apple Studio Card -->
+      <div
+        v-if="isDesktopViewport"
+        class="dt-popover w-full max-w-[780px] max-h-[86vh] rounded-[26px] flex flex-col overflow-hidden select-none shadow-2xl"
+        data-lyric-poster-desktop-card
+        @click.stop
+      >
+        <div class="flex items-center justify-between px-6 py-4 border-b border-[var(--hairline)] shrink-0">
+          <div class="min-w-0 pr-3">
+            <h2 class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] truncate m-0">{{ t('poster.title') }}</h2>
+            <p class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 mb-0">{{ t('poster.sub') }}</p>
+          </div>
+          <button
+            type="button"
+            class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] border-0 flex items-center justify-center text-[var(--text-primary)] cursor-pointer transition-colors shrink-0"
+            :aria-label="t('common.close')"
+            @click="ui.lyricPosterSong = null"
+          >
+            <Icon :icon="iconX" class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="flex-1 min-h-0 grid grid-cols-12 gap-6 p-6 overflow-hidden">
+          <!-- Left: Live Direct-Painted Poster Preview -->
+          <div class="col-span-5 flex flex-col items-center justify-center">
+            <div class="relative w-full max-w-[274px] aspect-[1080/1520] rounded-[20px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center ring-1 ring-black/10">
+              <canvas
+                ref="previewCanvasRef"
+                class="w-full h-full block transition-opacity duration-220"
+                :class="previewReady ? 'opacity-100' : 'opacity-0'"
+              />
+              <div
+                v-if="!previewReady"
+                class="absolute inset-0 flex items-center justify-center text-[12px] text-white/60 pointer-events-none"
+              >
+                {{ t('common.loading') }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Theme Selector + Options + Lyric Picker + Actions -->
+          <div class="col-span-7 min-h-0 flex flex-col gap-3.5">
+            <div class="pt-seg-group grid-cols-5 shrink-0">
+              <div
+                class="pt-seg-thumb"
+                :style="{
+                  width: 'calc(20% - 1.2px)',
+                  left: `calc(${themeIndex * 20}% + ${(3 - themeIndex * 1.2).toFixed(2)}px)`,
+                }"
+              />
+              <button
+                v-for="item in themes"
+                :key="item.id"
+                type="button"
+                class="pt-seg-btn bg-transparent cursor-pointer"
+                :class="theme === item.id ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
+                @click="echoSystem.haptic('selection'); theme = item.id"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                v-if="hasAnyTranslation"
+                type="button"
+                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                :class="includeTranslation ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                @click="echoSystem.haptic('selection'); includeTranslation = !includeTranslation"
+              >
+                <Icon :icon="iconLanguage" class="w-3.5 h-3.5" />
+                <span>{{ t('poster.optTranslation') }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                :class="showDateStamp ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                @click="echoSystem.haptic('selection'); showDateStamp = !showDateStamp"
+              >
+                <Icon :icon="iconCalendar" class="w-3.5 h-3.5" />
+                <span>{{ t('poster.optDate') }}</span>
+              </button>
+
+              <span class="ml-auto text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+                {{ t('poster.pickedCount', { count: selectedIndices.length }) }}
+              </span>
+            </div>
+
+            <div class="flex-1 min-h-0 flex flex-col">
+              <div v-if="loading" class="py-10 text-center text-[13px] text-[var(--text-secondary)]">
+                {{ t('poster.loading') }}
+              </div>
+              <div v-else-if="!lines.length" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
+                {{ t('poster.noLyrics') }}
+              </div>
+              <div v-else class="flex-1 dt-scroll space-y-1.5 pr-2">
+                <button
+                  v-for="(line, idx) in lines"
+                  :key="`${line.startMs}-${idx}`"
+                  type="button"
+                  class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  :class="
+                    selectedIndices.includes(idx)
+                      ? 'bg-[var(--accent)]/14 text-[var(--text-primary)] font-semibold'
+                      : 'bg-[var(--bg-subtle)]/55 hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)]'
+                  "
+                  @click="toggleLine(idx)"
+                >
+                  <span class="truncate">{{ line.text }}</span>
+                  <Icon
+                    v-if="selectedIndices.includes(idx)"
+                    :icon="iconCheck"
+                    class="w-4 h-4 am-accent-text shrink-0"
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-[var(--hairline)] shrink-0">
+              <button
+                type="button"
+                class="dt-spring-press h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                :disabled="saving"
+                @click="handleSavePoster"
+              >
+                <Icon :icon="iconDownload" class="w-4 h-4 shrink-0" />
+                <span class="truncate">{{ saving ? t('poster.saving') : t('poster.save') }}</span>
+              </button>
+              <button
+                type="button"
+                class="dt-spring-press h-10 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                :disabled="sharing"
+                @click="handleSharePoster"
+              >
+                <Icon :icon="iconShare" class="w-4 h-4 shrink-0" />
+                <span class="truncate">{{ sharing ? t('poster.sharing') : t('poster.share') }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Draggable Bottom Sheet -->
+      <div v-else class="lg-sheet-slide" @click.stop>
         <div
           :ref="dragSheet.setSheetEl"
           class="lg-sheet-panel w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden"
@@ -448,4 +612,5 @@ async function handleSharePoster() {
       </div>
     </div>
   </Transition>
+  </Teleport>
 </template>

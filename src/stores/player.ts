@@ -575,6 +575,71 @@ export const usePlayerStore = defineStore('player', () => {
     return false;
   }
 
+  function estimateChorusRangeFromLyrics(
+    lines: Array<{ startMs: number; text: string }>,
+    durMs: number,
+  ): SongClimaxRange | null {
+    const safeDur = Math.max(0, Math.round(durMs));
+    if (safeDur < 45_000) return null;
+
+    // 1. Detect repeated chorus hook lines inside 18%..82% of the song
+    if (Array.isArray(lines) && lines.length >= 6) {
+      const normalizeLine = (txt: string) =>
+        String(txt || '')
+          .toLowerCase()
+          .replace(/[\s\p{P}\p{S}]+/gu, '')
+          .trim();
+      const seen = new Map<string, number[]>();
+      const minStart = Math.round(safeDur * 0.16);
+      const maxStart = Math.round(safeDur * 0.84);
+      for (const ln of lines) {
+        if (!Number.isFinite(ln.startMs) || ln.startMs < minStart || ln.startMs > maxStart) continue;
+        const norm = normalizeLine(ln.text);
+        if (norm.length < 4) continue;
+        const list = seen.get(norm) || [];
+        list.push(ln.startMs);
+        seen.set(norm, list);
+      }
+      let bestStart = -1;
+      for (const timestamps of seen.values()) {
+        if (timestamps.length >= 2 && timestamps[timestamps.length - 1] - timestamps[0] >= 18_000) {
+          const candidate = timestamps[0];
+          if (bestStart < 0 || candidate < bestStart) {
+            bestStart = candidate;
+          }
+        }
+      }
+      if (bestStart >= minStart) {
+        const span = Math.min(40_000, Math.max(22_000, Math.round(safeDur * 0.18)));
+        const endMs = Math.min(safeDur - 4000, bestStart + span);
+        if (endMs > bestStart + 8000) {
+          return { startMs: bestStart, endMs };
+        }
+      }
+    }
+
+    // 2. Golden chorus window fallback (30%–48%) for classic/foreign tracks >= 90s
+    if (safeDur >= 90_000) {
+      const startMs = Math.round(safeDur * 0.30);
+      const endMs = Math.min(safeDur - 5000, Math.round(safeDur * 0.48));
+      if (endMs > startMs + 10_000) {
+        return { startMs, endMs };
+      }
+    }
+    return null;
+  }
+
+  function applyLyricOrGoldenClimaxFallback(song: Song | null, seq: number): boolean {
+    if (!song || seq !== climaxSeq || climaxRange.value) return false;
+    const durMs = durationMs.value || (song.duration ? song.duration * 1000 : 0);
+    const est = estimateChorusRangeFromLyrics(lyrics.value.lines, durMs);
+    if (est) {
+      climaxRange.value = est;
+      return true;
+    }
+    return false;
+  }
+
   async function refreshSongClimax(song: Song | null) {
     clearClimaxTimer();
     const seq = ++climaxSeq;
@@ -590,20 +655,27 @@ export const usePlayerStore = defineStore('player', () => {
     }
     const foundNative = await tryAcousticClimaxFallback(seq);
     if (!foundNative && seq === climaxSeq) {
+      applyLyricOrGoldenClimaxFallback(song, seq);
       climaxRetryTimer = setTimeout(() => {
         climaxRetryTimer = null;
-        if (seq === climaxSeq && !climaxRange.value) {
-          void tryAcousticClimaxFallback(seq);
+        if (seq === climaxSeq) {
+          void tryAcousticClimaxFallback(seq).then((ok) => {
+            if (!ok) applyLyricOrGoldenClimaxFallback(song, seq);
+          });
         }
       }, 1800);
     }
   }
 
   function jumpToClimax(): boolean {
-    const clx = climaxRange.value;
+    let clx = climaxRange.value;
+    if (!clx && currentSong.value) {
+      applyLyricOrGoldenClimaxFallback(currentSong.value, climaxSeq);
+      clx = climaxRange.value;
+    }
     if (!clx) return false;
     echoSystem.haptic('medium');
-    void seek(clx.startMs);
+    void seek(clx.startMs, { autoResume: true });
     return true;
   }
 
@@ -613,6 +685,15 @@ export const usePlayerStore = defineStore('player', () => {
       void refreshSongClimax(currentSong.value);
     },
     { immediate: true },
+  );
+
+  watch(
+    () => lyrics.value.lines.length,
+    () => {
+      if (currentSong.value && !climaxRange.value) {
+        applyLyricOrGoldenClimaxFallback(currentSong.value, climaxSeq);
+      }
+    },
   );
 
   watch([palette, () => settingsStore.accentMode], ([p]) => applyPaletteToCss(p), { immediate: true });
@@ -1064,7 +1145,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
       const wallNow = ev.sampledAt || Date.now();
       const perfNow = monotonicNow();
-      // Ignore stale pre-seek ticks still in flight across the native bridge for 380ms after seek()
+      // Ignore stale pre-seek ticks still in flight across the native bridge while ExoPlayer seeks/buffers
       if (pendingSeekTargetMs >= 0 && wallNow < pendingSeekGuardUntil) {
         if (Math.abs(ev.currentTimeMs - pendingSeekTargetMs) > 1500) {
           return;
@@ -2036,9 +2117,10 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function seek(positionMs: number, options?: { autoResume?: boolean }) {
-    const clamped = Math.max(0, Math.min(durationMs.value || positionMs, positionMs));
+    const knownDurMs = durationMs.value || (currentSong.value?.duration ? currentSong.value.duration * 1000 : 0);
+    const clamped = Math.max(0, knownDurMs > 0 ? Math.min(knownDurMs, positionMs) : positionMs);
     pendingSeekTargetMs = clamped;
-    pendingSeekGuardUntil = Date.now() + 380;
+    pendingSeekGuardUntil = Date.now() + 1800;
     currentTimeMs.value = clamped;
     lastSampleTimeMs.value = clamped;
     lastSampleAt.value = monotonicNow();

@@ -12,6 +12,7 @@ import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconCurrentLocation from '@iconify/icons-tabler/current-location';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
 import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
+import iconMessageCircle from '@iconify/icons-tabler/message-circle';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconX from '@iconify/icons-tabler/x';
 import type { PlaylistActionContext, Song } from '@/types/music';
@@ -214,6 +215,14 @@ function batchDownload() {
 function quickPlayNext(song: Song) {
   player.addToQueueNext(song);
   ui.showToast(t('desktop.context.addedNext'));
+}
+
+function quickAddToPlaylist(song: Song) {
+  ui.openAddToPlaylist([song]);
+}
+
+function quickOpenComments(song: Song) {
+  desktop.openCommentsForSong(song);
 }
 
 function quickDownload(song: Song) {
@@ -634,13 +643,14 @@ defineExpose({
             <span v-else class="text-[12px] text-[var(--text-tertiary)]">—</span>
           </div>
 
-          <!-- QQ/KuGou Hover Quick Trio (Favorite + Play Next + Native Download + More) + Duration -->
+          <!-- 6-Action High-Frequency Hover Toolbar (Favorite + Play Next + Add to Playlist + Comments + Download + More) + Duration -->
           <div class="flex items-center justify-end gap-0.5 pr-1">
             <button
               type="button"
               class="w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] flex items-center justify-center cursor-pointer transition-opacity"
               :class="isFavorite(entry.song) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
               :title="isFavorite(entry.song) ? t('desktop.dock.unlike') : t('desktop.dock.like')"
+              data-row-quick-fav
               @click.stop="player.toggleFavorite(entry.song)"
             >
               <Icon
@@ -661,6 +671,27 @@ defineExpose({
             </button>
 
             <button
+              type="button"
+              class="dt-row-secondary-action w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              :title="t('desktop.ctx.addToPlaylist')"
+              data-row-quick-add-playlist
+              @click.stop="quickAddToPlaylist(entry.song)"
+            >
+              <Icon :icon="iconPlaylistAdd" class="w-4 h-4" />
+            </button>
+
+            <button
+              v-if="entry.song.hash"
+              type="button"
+              class="dt-row-secondary-action w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:am-accent-text flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              :title="t('desktop.ctx.comments')"
+              data-row-quick-comments
+              @click.stop="quickOpenComments(entry.song)"
+            >
+              <Icon :icon="iconMessageCircle" class="w-4 h-4" />
+            </button>
+
+            <button
               v-if="entry.song.hash"
               type="button"
               class="w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:am-accent-text flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
@@ -675,12 +706,13 @@ defineExpose({
               type="button"
               class="w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
               :title="t('desktop.table.more')"
+              data-row-quick-more
               @click.stop="onRowContextMenu(entry.song, entry.originalIndex, $event)"
             >
               <Icon :icon="iconDots" class="w-4 h-4" />
             </button>
 
-            <span class="w-10 text-right text-[12px] font-medium tabular-nums text-[var(--text-tertiary)]">
+            <span class="w-10 text-right text-[12px] font-medium tabular-nums text-[var(--text-tertiary)] shrink-0">
               {{ formatDuration(entry.song.duration) }}
             </span>
           </div>
@@ -706,16 +738,26 @@ defineExpose({
 
 <style scoped>
 .dt-table-grid {
-  grid-template-columns: 46px minmax(0, 2.2fr) minmax(0, 1.05fr) minmax(0, 1.05fr) 172px;
+  grid-template-columns: 44px minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.05fr) 226px;
 }
 
-@container dtstage (max-width: 680px) {
+@container dtstage (max-width: 820px) {
   .dt-table-grid {
-    grid-template-columns: 42px minmax(0, 2fr) minmax(0, 1fr) 144px;
+    grid-template-columns: 40px minmax(0, 2fr) minmax(0, 0.95fr) 216px;
   }
 
   .dt-col-album {
     display: none;
+  }
+}
+
+@container dtstage (max-width: 600px) {
+  .dt-table-grid {
+    grid-template-columns: 36px minmax(0, 2.1fr) minmax(0, 0.9fr) 156px;
+  }
+
+  .dt-row-secondary-action {
+    display: none !important;
   }
 }
 </style>

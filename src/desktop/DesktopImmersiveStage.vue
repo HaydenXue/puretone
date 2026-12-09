@@ -134,7 +134,33 @@ watch(
   },
 );
 
+function onStageEscapeCapture(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !desktop.immersiveOpen) return;
+  if (ui.lyricPosterSong) return; // Let DesktopShell/ui.closeTopOverlay close the higher z-[145] Lyric Poster first!
+  if (stageAudioFxOpen.value) {
+    stageAudioFxOpen.value = false;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }
+}
+
+watch(
+  () => desktop.immersiveOpen,
+  (open) => {
+    if (typeof window === 'undefined') return;
+    if (open) {
+      window.addEventListener('keydown', onStageEscapeCapture, true);
+    } else {
+      window.removeEventListener('keydown', onStageEscapeCapture, true);
+    }
+  },
+  { immediate: true },
+);
+
 onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onStageEscapeCapture, true);
+  }
   cancelStageAnimations();
   clearIdleTimer();
   stopClockLoop();
@@ -582,8 +608,8 @@ function onScrubCancel() {
         />
       </div>
 
-      <!-- Stage Body -->
-      <div class="relative z-10 flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+      <!-- Stage Body (NO inner overflow-hidden so cover aura blur never slices a horizontal line below the 64px HUD!) -->
+      <div class="relative z-10 flex-1 min-h-0 flex items-center justify-center">
         <!-- Mode 1: Dual-column Apple Music Studio -->
         <div
           v-if="desktop.immersiveMode === 'studio'"

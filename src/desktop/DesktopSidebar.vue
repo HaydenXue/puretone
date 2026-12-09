@@ -41,6 +41,7 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import PlaylistCover from '@/components/PlaylistCover.vue';
+import DesktopCreatePlaylistPopover, { type AnchorBox } from './components/DesktopCreatePlaylistPopover.vue';
 import { getDesktopVisibleInstalledPlugins } from './desktopPlugins';
 import { useDesktopStore } from './desktopState';
 import { useDesktopDownloadStore } from './desktopDownloadStore';
@@ -71,8 +72,6 @@ const activePlaylistTab = ref<SidebarPlaylistTab>('created');
 const sortMode = ref<SidebarSortMode>('default');
 const refreshingPlaylists = ref(false);
 const creatingPlaylist = ref(false);
-const newPlaylistName = ref('');
-const createSubmitting = ref(false);
 
 // Right-click context menu for sidebar playlists
 const playlistMenu = ref<{
@@ -285,28 +284,26 @@ function closePlaylistMenu() {
   }
 }
 
-async function submitCreatePlaylist() {
-  const name = newPlaylistName.value.trim();
-  if (!name || createSubmitting.value) return;
-  if (!accounts.isLoggedIn) {
-    ui.loginModalOpen = true;
+const createAnchorRect = ref<AnchorBox | null>(null);
+
+function toggleCreatePlaylistPopover(ev: MouseEvent) {
+  if (creatingPlaylist.value) {
+    creatingPlaylist.value = false;
     return;
   }
-  createSubmitting.value = true;
-  try {
-    const created = await playlistsStore.createPlaylist({ name, isPrivate: false });
-    if (created) {
-      newPlaylistName.value = '';
-      creatingPlaylist.value = false;
-      activePlaylistTab.value = 'created';
-      ui.showToast(t('desktop.sidebar.createdToast', { name: created.name }));
-      openPlaylist(created);
-    }
-  } catch (err: any) {
-    ui.showToast(err?.message || t('desktop.sidebar.createFailed'));
-  } finally {
-    createSubmitting.value = false;
+  const el = ev.currentTarget as HTMLElement | null;
+  if (el) {
+    const r = el.getBoundingClientRect();
+    createAnchorRect.value = { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  } else {
+    createAnchorRect.value = null;
   }
+  creatingPlaylist.value = true;
+}
+
+function onSidebarPlaylistCreated(created: PlaylistSummary) {
+  activePlaylistTab.value = 'created';
+  openPlaylist(created);
 }
 
 function onPlaylistDragOver(e: DragEvent, pl: PlaylistSummary) {
@@ -363,7 +360,7 @@ onUnmounted(() => {
     :style="{ width: desktop.sidebarCollapsed ? '64px' : '220px' }"
     data-desktop-sidebar
   >
-    <div class="flex-1 dt-scroll px-2.5 pt-2.5 pb-3 space-y-5">
+    <div class="flex-1 dt-scroll pl-2.5 pr-3 pt-2.5 pb-3 space-y-5">
       <!-- Discover -->
       <div>
         <div
@@ -502,7 +499,9 @@ onUnmounted(() => {
               type="button"
               class="w-5.5 h-5.5 rounded-md border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors"
               :title="t('desktop.sidebar.newPlaylist')"
-              @click="creatingPlaylist = !creatingPlaylist"
+              data-sidebar-new-playlist-btn
+              @mousedown.stop
+              @click="toggleCreatePlaylistPopover($event)"
             >
               <Icon :icon="iconPlus" class="w-3.5 h-3.5" />
             </button>
@@ -540,25 +539,14 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <form
-          v-if="creatingPlaylist"
-          class="px-1.5 mb-2 flex items-center gap-1"
-          @submit.prevent="submitCreatePlaylist"
-        >
-          <input
-            v-model="newPlaylistName"
-            type="text"
-            :placeholder="t('desktop.sidebar.newPlaylistPlaceholder')"
-            class="flex-1 min-w-0 h-7 px-2.5 rounded-lg bg-[var(--bg-card)] border border-[var(--hairline)] text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-          />
-          <button
-            type="submit"
-            :disabled="createSubmitting"
-            class="h-7 px-2 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold cursor-pointer shrink-0"
-          >
-            {{ t('desktop.sidebar.createShort') }}
-          </button>
-        </form>
+        <!-- Shared Non-Blocking macOS Anchored Create Playlist Popover -->
+        <DesktopCreatePlaylistPopover
+          :open="creatingPlaylist"
+          :anchor-rect="createAnchorRect"
+          align="left"
+          @close="creatingPlaylist = false"
+          @created="onSidebarPlaylistCreated"
+        />
 
         <!-- Created Tab (Pinned Favorites/Default + Hairline Divider + Created Playlists) -->
         <template v-if="activePlaylistTab === 'created'">

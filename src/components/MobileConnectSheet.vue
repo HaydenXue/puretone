@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconX from '@iconify/icons-tabler/x';
-import iconDevices from '@iconify/icons-tabler/devices';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { useUiStore } from '@/stores/ui';
 import MobileConnectPanel from './MobileConnectPanel.vue';
 
 const connect = useConnectStore();
 const ui = useUiStore();
+const connectVisual = computed(() =>
+  resolvePluginVisual({
+    id: 'melune.connect',
+    name: '弥音接力',
+    icon: 'devices',
+    category: 'utility',
+  } as any),
+);
 
 const bodyScrollRef = ref<HTMLElement | null>(null);
 
@@ -58,10 +66,10 @@ watch(
 
             <div class="px-4 pt-1 pb-3 flex items-center gap-2.5">
               <div
-                class="w-10 h-10 rounded-[14px] text-white flex items-center justify-center shrink-0 shadow-md"
-                style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
+                class="w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 shadow-xs"
+                :style="pluginVisualSurfaceStyle(connectVisual)"
               >
-                <Icon :icon="iconDevices" class="w-5 h-5" />
+                <Icon :icon="connectVisual.icon" class="w-5 h-5" />
               </div>
               <div class="min-w-0 flex-1">
                 <h2 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0">
@@ -104,10 +112,9 @@ watch(
             </div>
           </div>
 
-          <!-- Unified Scrollable Body with Interactive Swipe-Down Dismiss -->
+          <!-- Persistent Parallax Pane Host with Interactive Swipe-Down Dismiss -->
           <div
-            ref="bodyScrollRef"
-            class="flex-1 min-h-0 am-scroll px-4 pt-3.5 pb-[calc(var(--safe-bottom)+28px)]"
+            class="flex-1 min-h-0 flex flex-col overflow-hidden"
             @touchstart.passive="dragSheet.onBodyTouchStart"
             @touchmove="dragSheet.onBodyTouchMove"
             @touchend.passive="dragSheet.onBodyTouchEnd"
@@ -115,6 +122,7 @@ watch(
           >
             <MobileConnectPanel
               :active="ui.connectSheetOpen"
+              @active-scroll-el="(el) => { bodyScrollRef = el; }"
               @close="ui.connectSheetOpen = false"
             />
           </div>

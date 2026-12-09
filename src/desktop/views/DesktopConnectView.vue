@@ -51,7 +51,7 @@ watch(activeTab, (next, prev) => {
 });
 
 const tabTransitionName = computed(() =>
-  tabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+  tabDirection.value === 'forward' ? 'pt-sub-push' : 'pt-sub-pop',
 );
 
 const onlineClientsCount = computed(
@@ -174,26 +174,25 @@ async function handleSyncWebDavNow() {
         </div>
       </header>
 
-      <!-- Apple Directional Spring Tab Transition -->
-      <Transition :name="tabTransitionName" mode="out-in">
+      <!-- Simultaneous Zero-Gap Apple Overlap Tab Transition -->
+      <div class="pt-tab-overlap">
+      <Transition :name="tabTransitionName">
       <!-- ================= TAB 1: LAN CONTINUITY + PC LOSSLESS NAS ================= -->
       <div v-if="activeTab === 'lan'" key="lan" class="dt-connect-main-grid">
-        <!-- Left / Top Hero: Apple AirDrop / Continuity QR Studio -->
+        <!-- Left / Top Hero: Apple Continuity Clean Glass QR Studio -->
         <section
-          class="dt-editorial-hero rounded-[24px] p-6 space-y-5 min-w-0"
-          style="background: var(--ml-hero-blue-bg); border-color: var(--ml-hero-border);"
+          class="dt-glass-card rounded-[24px] p-6 space-y-5 min-w-0"
         >
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-center gap-3.5 min-w-0">
               <div
-                class="w-12 h-12 rounded-[15px] text-white flex items-center justify-center shadow-md shrink-0"
-                style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
+                class="w-11 h-11 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
               >
-                <Icon :icon="iconWifi" class="w-6 h-6" />
+                <Icon :icon="iconWifi" class="w-5.5 h-5.5" />
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <h2 class="m-0 text-[18px] font-bold truncate" style="color: var(--ml-hero-title);">
+                  <h2 class="m-0 text-[18px] font-bold text-[var(--text-primary)] truncate">
                     局域网互联主机
                   </h2>
                   <span
@@ -203,7 +202,7 @@ async function handleSyncWebDavNow() {
                     {{ connect.hostInfo.running && connect.hostInfo.discoveryEnabled ? '在线广播中' : '待机' }}
                   </span>
                 </div>
-                <div class="text-[12.5px] font-mono mt-0.5 truncate" style="color: var(--ml-hero-sub);">
+                <div class="text-[12.5px] font-mono text-[var(--text-secondary)] mt-0.5 truncate">
                   {{ connect.hostInfo.deviceName }} · {{ connect.hostInfo.hostIp }}:{{ connect.hostInfo.port }}
                 </div>
               </div>
@@ -224,10 +223,9 @@ async function handleSyncWebDavNow() {
 
           <!-- High-Contrast Crisp White QR + Spaced 6-Digit PIN -->
           <div
-            class="p-5 rounded-[20px] flex flex-col sm:flex-row items-center gap-6"
-            style="background: var(--ml-hero-tile-bg); border: 1px solid var(--ml-hero-tile-border);"
+            class="p-5 rounded-[20px] bg-[var(--bg-subtle)]/65 border border-[var(--hairline)] flex flex-col sm:flex-row items-center gap-6"
           >
-            <div class="w-[164px] h-[164px] rounded-[18px] bg-white p-3.5 shadow-md shrink-0 ring-1 ring-black/5">
+            <div class="w-[164px] h-[164px] rounded-[18px] bg-white p-3.5 shadow-sm shrink-0 ring-1 ring-black/5">
               <svg
                 :viewBox="`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`"
                 class="w-full h-full block"
@@ -240,20 +238,18 @@ async function handleSyncWebDavNow() {
 
             <div class="flex-1 min-w-0 space-y-3 text-center sm:text-left">
               <div>
-                <div class="text-[11px] font-bold uppercase tracking-[0.1em]" style="color: var(--ml-hero-muted);">
+                <div class="text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--text-tertiary)]">
                   手机端「扫一扫」或输入 6 位安全配对码
                 </div>
                 <div class="mt-1.5 flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
                   <span
-                    class="text-[26px] font-extrabold font-mono tracking-[0.12em] whitespace-nowrap shrink-0"
-                    style="color: var(--ml-hero-title);"
+                    class="text-[26px] font-extrabold font-mono tracking-[0.12em] text-[var(--text-primary)] whitespace-nowrap shrink-0"
                   >
                     {{ formattedPin }}
                   </span>
                   <button
                     type="button"
-                    class="h-8 px-3.5 rounded-full text-[12px] font-semibold border-0 dt-spring-press cursor-pointer whitespace-nowrap shrink-0"
-                    style="background: var(--ml-hero-btn-sec-bg); color: var(--ml-hero-btn-sec-fg);"
+                    class="h-8 px-3.5 rounded-full text-[12px] font-semibold border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)] dt-spring-press cursor-pointer whitespace-nowrap shrink-0"
                     @click="handleRotatePin"
                   >
                     刷新码
@@ -261,7 +257,7 @@ async function handleSyncWebDavNow() {
                 </div>
               </div>
 
-              <p class="m-0 text-[12.5px] leading-relaxed" style="color: var(--ml-hero-sub);">
+              <p class="m-0 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
                 打开弥音手机版「扩展中心 → 弥音接力」抽屉扫码即可永久配对；也可直接用手机浏览器扫码打开免安装网页遥控器。
               </p>
 
@@ -281,8 +277,7 @@ async function handleSyncWebDavNow() {
 
           <!-- Account Auto-Handshake Indicator -->
           <div
-            class="px-4 py-3 rounded-[14px] flex items-center gap-2.5 text-[12.5px]"
-            style="background: var(--ml-hero-tile-bg); border: 1px solid var(--ml-hero-tile-border); color: var(--ml-hero-title);"
+            class="px-4 py-3 rounded-[14px] bg-[var(--bg-subtle)]/55 border border-[var(--hairline)] flex items-center gap-2.5 text-[12.5px] text-[var(--text-secondary)]"
           >
             <Icon :icon="iconShieldCheck" class="w-4.5 h-4.5 shrink-0" style="color: var(--tone-success-fg);" />
             <span v-if="accounts.isLoggedIn">
@@ -301,10 +296,9 @@ async function handleSyncWebDavNow() {
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-center gap-3 min-w-0">
                 <div
-                  class="w-10.5 h-10.5 rounded-[13px] text-white flex items-center justify-center shrink-0 shadow-sm"
-                  style="background: linear-gradient(135deg, #10b981 0%, #059669 55%, #06b6d4 100%);"
+                  class="w-10 h-10 rounded-[13px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
                 >
-                  <Icon :icon="iconServer" class="w-5.5 h-5.5" />
+                  <Icon :icon="iconServer" class="w-5 h-5" />
                 </div>
                 <div class="min-w-0">
                   <h3 class="m-0 text-[15.5px] font-bold text-[var(--text-primary)] truncate">
@@ -381,12 +375,8 @@ async function handleSyncWebDavNow() {
               >
                 <div class="flex items-center gap-2.5 min-w-0">
                   <div
-                    class="w-8.5 h-8.5 rounded-[10px] text-white flex items-center justify-center shrink-0 shadow-xs"
-                    :style="
-                      client.online !== false
-                        ? 'background: linear-gradient(135deg, #22c55e 0%, #10b981 100%);'
-                        : 'background: linear-gradient(135deg, #64748b 0%, #94a3b8 100%);'
-                    "
+                    class="w-8.5 h-8.5 rounded-[10px] flex items-center justify-center shrink-0"
+                    :class="client.online !== false ? 'pt-tone-success' : 'bg-[var(--bg-card)] text-[var(--text-tertiary)]'"
                   >
                     <Icon :icon="iconDeviceMobile" class="w-4.5 h-4.5" />
                   </div>
@@ -580,6 +570,7 @@ async function handleSyncWebDavNow() {
         </div>
       </section>
       </Transition>
+      </div>
     </div>
   </div>
 </template>

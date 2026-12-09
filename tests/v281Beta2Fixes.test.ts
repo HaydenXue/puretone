@@ -166,20 +166,20 @@ describe('MELUNE v2.8.1-beta.2 — 12-Item Root-Cause Fix & Apple Polish Suite',
     expect(shell).not.toContain('DesktopCommandPalette');
 
     const audioSheet = read('src/components/AudioEffectSheet.vue');
-    expect(audioSheet).toContain('pt-tab-forward');
-    expect(audioSheet).toContain('pt-tab-backward');
+    expect(audioSheet).toContain('useApplePaneTransition');
+    expect(audioSheet).toContain('pt-pane-stage');
 
     const desktopFx = read('src/desktop/components/DesktopAudioFxPopover.vue');
-    expect(desktopFx).toContain('pt-tab-forward');
-    expect(desktopFx).toContain('pt-tab-backward');
+    expect(desktopFx).toContain('useApplePaneTransition');
+    expect(desktopFx).toContain('pt-pane-stage');
 
     const mobileConnect = read('src/components/MobileConnectPanel.vue');
-    expect(mobileConnect).toContain('pt-tab-forward');
-    expect(mobileConnect).toContain('sticky -top-3.5');
+    expect(mobileConnect).toContain('useApplePaneTransition');
+    expect(mobileConnect).toContain('pr-segmented');
     expect(mobileConnect).toContain('onVolumePointerDown');
 
     const desktopConnect = read('src/desktop/views/DesktopConnectView.vue');
-    expect(desktopConnect).toContain('pt-tab-forward');
+    expect(desktopConnect).toContain('pt-sub-push');
     expect(desktopConnect).toContain('handleDisconnectClient');
 
     const nowPlaying = read('src/components/NowPlayingSheet.vue');
@@ -219,7 +219,7 @@ describe('MELUNE v2.8.1-beta.2 — 12-Item Root-Cause Fix & Apple Polish Suite',
     expect(sizes).toEqual([16, 24, 32, 48, 64, 128, 256]);
 
     const tauriConf = JSON.parse(read('src-tauri/tauri.conf.json'));
-    expect(tauriConf.version).toBe('2.8.1-beta.2');
+    expect(tauriConf.version).toBe('2.8.1-beta.3');
     expect(tauriConf.bundle.windows.nsis.installerHooks).toBe('nsis/hooks.nsh');
     expect(tauriConf.bundle.resources['icons/icon.ico']).toBe('melune-squircle-v281.ico');
 
@@ -233,8 +233,8 @@ describe('MELUNE v2.8.1-beta.2 — 12-Item Root-Cause Fix & Apple Polish Suite',
     expect(libRs).toContain('tauri::include_image!("icons/128x128@2x.png")');
     expect(libRs).toContain('win.set_icon(');
 
-    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.2');
-    expect(compareSemver('2.8.1-beta.2', '2.8.1-beta.1')).toBeGreaterThan(0);
-    expect(compareSemver('2.8.1-beta.2', '2.8.0')).toBeGreaterThan(0);
+    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.3');
+    expect(compareSemver('2.8.1-beta.3', '2.8.1-beta.2')).toBeGreaterThan(0);
+    expect(compareSemver('2.8.1-beta.3', '2.8.0')).toBeGreaterThan(0);
   });
 });

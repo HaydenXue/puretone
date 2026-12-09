@@ -22,6 +22,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
+import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 
 const props = defineProps<{
   open: boolean;
@@ -43,22 +44,23 @@ const { t } = useI18n();
 const activeTab = ref<FxTab>('song');
 const spatialSub = ref<SpatialSub>('artist');
 const applyingSpatialId = ref('');
-const fxTabDirection = ref<'forward' | 'backward'>('forward');
 const spatialSubDirection = ref<'forward' | 'backward'>('forward');
 
 const FX_TAB_ORDER: FxTab[] = ['song', 'eq', 'spatial', 'market'];
 const SPATIAL_SUB_ORDER: SpatialSub[] = ['artist', 'headphone', 'mine'];
 
-const fxTabTransition = computed(() =>
-  fxTabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
-);
+const activeFxTabIndex = computed(() => {
+  const idx = FX_TAB_ORDER.indexOf(activeTab.value);
+  return idx >= 0 ? idx : 0;
+});
+const fxPaneTransition = useApplePaneTransition(activeFxTabIndex, 340);
+
 const spatialSubTransition = computed(() =>
-  spatialSubDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+  spatialSubDirection.value === 'forward' ? 'pt-sub-push' : 'pt-sub-pop',
 );
 
 function selectFxTab(id: FxTab) {
   if (activeTab.value === id) return;
-  fxTabDirection.value = FX_TAB_ORDER.indexOf(id) >= FX_TAB_ORDER.indexOf(activeTab.value) ? 'forward' : 'backward';
   activeTab.value = id;
 }
 
@@ -291,11 +293,15 @@ onMounted(() => {
         </button>
       </aside>
 
-      <!-- Right Fluid Workbench Content with Apple Directional Spring Transitions -->
+      <!-- Right Fluid Workbench Content with Persistent Zero-Flicker Apple Parallax Stage -->
       <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-        <Transition :name="fxTabTransition" mode="out-in">
+        <div class="pt-pane-stage" style="--pt-pane-bg: var(--dt-popover-solid, var(--bg-card));">
         <!-- Tab 1: Song Stem Effects (EchoMusic 3-column card grid) -->
-        <div v-if="activeTab === 'song'" key="song" class="flex-1 dt-scroll p-4 space-y-3.5">
+        <div
+          class="pt-pane dt-scroll p-4 space-y-3.5"
+          :class="fxPaneTransition.getPaneClass(0)"
+          :aria-hidden="activeFxTabIndex !== 0"
+        >
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-[14px] font-bold text-[var(--text-primary)] m-0">
               {{ t('desktop.audioFx.tabSong') }}
@@ -336,7 +342,11 @@ onMounted(() => {
         </div>
 
         <!-- Tab 2: 10-Band Graphic EQ -->
-        <div v-else-if="activeTab === 'eq'" key="eq" class="flex-1 dt-scroll p-4 space-y-3.5">
+        <div
+          class="pt-pane dt-scroll p-4 space-y-3.5"
+          :class="fxPaneTransition.getPaneClass(1)"
+          :aria-hidden="activeFxTabIndex !== 1"
+        >
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-[14px] font-bold text-[var(--text-primary)] m-0">
               {{ t('desktop.audioFx.tabEq') }}
@@ -395,7 +405,11 @@ onMounted(() => {
         </div>
 
         <!-- Tab 3: Spatial Soundstage & Headphones -->
-        <div v-else-if="activeTab === 'spatial'" key="spatial" class="flex-1 dt-scroll p-4 space-y-3">
+        <div
+          class="pt-pane dt-scroll p-4 space-y-3"
+          :class="fxPaneTransition.getPaneClass(2)"
+          :aria-hidden="activeFxTabIndex !== 2"
+        >
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5">
               <button
@@ -440,7 +454,8 @@ onMounted(() => {
             />
           </div>
 
-          <Transition :name="spatialSubTransition" mode="out-in">
+          <div class="pt-tab-overlap">
+          <Transition :name="spatialSubTransition">
           <div v-if="spatialSub === 'artist'" key="artist">
             <div v-if="loadingArtist" class="grid grid-cols-2 gap-2">
               <div v-for="i in 6" :key="i" class="h-11 rounded-xl dt-skeleton-shimmer" />
@@ -519,10 +534,15 @@ onMounted(() => {
             </div>
           </div>
           </Transition>
+          </div>
         </div>
 
         <!-- Tab 4: Spatial FX Marketplace -->
-        <div v-else key="market" class="flex-1 dt-scroll p-4 space-y-3">
+        <div
+          class="pt-pane dt-scroll p-4 space-y-3"
+          :class="fxPaneTransition.getPaneClass(3)"
+          :aria-hidden="activeFxTabIndex !== 3"
+        >
           <div class="flex items-center gap-2">
             <div class="flex-1 h-8 px-3 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)] flex items-center gap-1.5">
               <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
@@ -576,7 +596,7 @@ onMounted(() => {
             </button>
           </div>
         </div>
-        </Transition>
+        </div>
       </div>
     </div>
   </Transition>

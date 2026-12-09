@@ -63,6 +63,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import okhttp3.ConnectionPool
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -511,6 +512,11 @@ class EchoPlaybackService : MediaLibraryService() {
     private var activeDeckRawVol: Float = 1.0f
     private var fadingDeckRawVol: Float = 0.0f
     private var currentBaseSpeed: Float = 1.0f
+    private var pendingNativeSeekTargetMs: Long = -1L
+    private var pendingNativeSeekUntilMs: Long = 0L
+    private var seekFallbackJob: Job? = null
+    private var seekFallbackFile: File? = null
+    private var pendingFallbackSeekMs: Long = -1L
 
     // EchoMusic Dual-Deck Transition & BS.1770 LUFS Settings
     private var transitionMode: String = "rhythm"
@@ -900,7 +906,19 @@ class EchoPlaybackService : MediaLibraryService() {
                     }
                 }
 
-                if (foregroundUiVisible) {
+                val nowWall = System.currentTimeMillis()
+                val suppressStaleSeekTick = pendingNativeSeekTargetMs >= 0L &&
+                    nowWall < pendingNativeSeekUntilMs &&
+                    (exoPlayer.playbackState == Player.STATE_BUFFERING || abs(pos - pendingNativeSeekTargetMs) > 1500L)
+                if (pendingNativeSeekTargetMs >= 0L &&
+                    exoPlayer.playbackState == Player.STATE_READY &&
+                    abs(pos - pendingNativeSeekTargetMs) <= 1500L
+                ) {
+                    pendingNativeSeekTargetMs = -1L
+                    pendingNativeSeekUntilMs = 0L
+                }
+
+                if (foregroundUiVisible && !suppressStaleSeekTick) {
                     bridgeListener?.onTimeUpdate(pos, dur, true, currentTrackSeq)
                 }
             }
@@ -1193,6 +1211,11 @@ class EchoPlaybackService : MediaLibraryService() {
 
         val defaultExtractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+            .setMp3ExtractorFlags(
+                Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
+                    Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS,
+            )
         val extractorsFactory = ExtractorsFactory {
             val base = defaultExtractors.createExtractors()
             Array(base.size + 1) { idx -> if (idx == 0) DsdExtractor() else base[idx - 1] }
@@ -1831,6 +1854,7 @@ class EchoPlaybackService : MediaLibraryService() {
         upcomingPrecacheJob?.cancel()
         nativeAutonomousJob?.cancel()
         proactiveLookaheadJob?.cancel()
+        clearSeekFallbackState(deleteFile = true)
         abandonServiceAudioFocus()
         releaseContinuousPlaybackLocks()
         releaseTransitionWakeLock()
@@ -2866,6 +2890,7 @@ class EchoPlaybackService : MediaLibraryService() {
         checkedShortTrialForSeq = -1
         proactiveLookaheadForSeq = -1
         proactiveLookaheadJob?.cancel()
+        clearSeekFallbackState(deleteFile = true)
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = plan.incomingStartPosMs
         lastKnownStreamDurationMs = 0L
@@ -2951,6 +2976,7 @@ class EchoPlaybackService : MediaLibraryService() {
         checkedShortTrialForSeq = -1
         proactiveLookaheadForSeq = -1
         proactiveLookaheadJob?.cancel()
+        clearSeekFallbackState(deleteFile = true)
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L
@@ -3089,6 +3115,7 @@ class EchoPlaybackService : MediaLibraryService() {
             upcomingRefreshRequestedForSeq = -1
             proactiveLookaheadForSeq = -1
             proactiveLookaheadJob?.cancel()
+            clearSeekFallbackState(deleteFile = true)
             pendingStandbyEntry = null
             standbyPreparedMediaId = ""
             isCurrentLoadRecovery = isRecovery
@@ -3265,6 +3292,7 @@ class EchoPlaybackService : MediaLibraryService() {
             upcomingRefreshRequestedForSeq = -1
             proactiveLookaheadForSeq = -1
             proactiveLookaheadJob?.cancel()
+            clearSeekFallbackState(deleteFile = true)
             pendingStandbyEntry = null
             standbyPreparedMediaId = ""
             isCurrentLoadRecovery = false
@@ -3535,6 +3563,7 @@ class EchoPlaybackService : MediaLibraryService() {
         upcomingPrecacheJob?.cancel()
         nativeAutonomousJob?.cancel()
         proactiveLookaheadJob?.cancel()
+        clearSeekFallbackState(deleteFile = true)
         cleanupFadingOutDeck()
         abandonServiceAudioFocus()
         releaseContinuousPlaybackLocks()
@@ -3561,11 +3590,156 @@ class EchoPlaybackService : MediaLibraryService() {
         syncWidgetState()
     }
 
+    private fun clearSeekFallbackState(deleteFile: Boolean = true) {
+        seekFallbackJob?.cancel()
+        seekFallbackJob = null
+        pendingFallbackSeekMs = -1L
+        pendingNativeSeekTargetMs = -1L
+        pendingNativeSeekUntilMs = 0L
+        if (deleteFile) {
+            val fileToDelete = seekFallbackFile
+            seekFallbackFile = null
+            if (fileToDelete != null) {
+                try {
+                    if (fileToDelete.exists()) fileToDelete.delete()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun ensureSeekableThenSeek(targetMs: Long) {
+        val activeEntry = queuedTracks.firstOrNull() ?: return
+        val remoteUrl = activeEntry.url.trim()
+        if (!remoteUrl.startsWith("http://", ignoreCase = true) && !remoteUrl.startsWith("https://", ignoreCase = true)) {
+            exoPlayer.seekTo(targetMs)
+            return
+        }
+        val expectedSeq = currentTrackSeq
+        pendingFallbackSeekMs = targetMs
+        pendingNativeSeekTargetMs = targetMs
+        pendingNativeSeekUntilMs = System.currentTimeMillis() + 6000L
+        if (seekFallbackJob?.isActive == true) {
+            return
+        }
+        val headers = activeEntry.headers
+        val meta = currentMetadata ?: activeEntry.metadata
+        val mediaId = activeEntry.mediaId
+        seekFallbackJob = serviceScope.launch {
+            val tmpFile = File(cacheDir, "seek_fallback_${expectedSeq}.audio")
+            val maxBytes = 80L * 1024L * 1024L
+            var downloadedOk = false
+            try {
+                val reqBuilder = Request.Builder().url(remoteUrl)
+                headers.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                }
+                okHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                    val body = res.body
+                    if (res.isSuccessful && body != null) {
+                        val contentLen = body.contentLength()
+                        if (contentLen <= 0L || contentLen <= maxBytes) {
+                            body.byteStream().use { input ->
+                                tmpFile.outputStream().use { output ->
+                                    val buf = ByteArray(16 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        val read = input.read(buf)
+                                        if (read <= 0) break
+                                        total += read
+                                        if (total > maxBytes) {
+                                            throw IllegalStateException("seek fallback exceeded 80MB cap")
+                                        }
+                                        output.write(buf, 0, read)
+                                    }
+                                    downloadedOk = total > 4096L
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                downloadedOk = false
+            }
+
+            if (!downloadedOk) {
+                try {
+                    if (tmpFile.exists()) tmpFile.delete()
+                } catch (_: Exception) {
+                }
+                mainHandler.post {
+                    if (expectedSeq == currentTrackSeq && isPlayerReady()) {
+                        val finalTarget = pendingFallbackSeekMs.coerceAtLeast(0L)
+                        exoPlayer.seekTo(finalTarget)
+                    }
+                }
+                return@launch
+            }
+
+            mainHandler.post {
+                if (expectedSeq != currentTrackSeq || !isPlayerReady()) {
+                    try {
+                        if (tmpFile.exists()) tmpFile.delete()
+                    } catch (_: Exception) {
+                    }
+                    return@post
+                }
+                val oldFile = seekFallbackFile
+                if (oldFile != null && oldFile.absolutePath != tmpFile.absolutePath) {
+                    try {
+                        if (oldFile.exists()) oldFile.delete()
+                    } catch (_: Exception) {
+                    }
+                }
+                seekFallbackFile = tmpFile
+                val seekTarget = pendingFallbackSeekMs.coerceAtLeast(0L)
+                val wasPlaying = effectiveIsPlaying()
+                val localUri = Uri.fromFile(tmpFile).toString()
+                val localItem = buildMediaItem(
+                    mediaId = "${mediaId}#seekable",
+                    url = localUri,
+                    meta = meta,
+                    artworkBytes = currentArtworkBytes,
+                    cacheKey = null,
+                )
+                isExplicitLoading = true
+                try {
+                    pendingNativeSeekTargetMs = seekTarget
+                    pendingNativeSeekUntilMs = System.currentTimeMillis() + 2000L
+                    lastPlayingPositionMs = seekTarget
+                    exoPlayer.setMediaItem(localItem, seekTarget)
+                    exoPlayer.prepare()
+                    if (wasPlaying) {
+                        exoPlayer.play()
+                    }
+                } finally {
+                    isExplicitLoading = false
+                }
+                syncDesktopLyricFromTimeline(seekTarget, forceNotify = true)
+                val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    ?: (currentMetadata?.durationMs ?: 0L)
+                bridgeListener?.onTimeUpdate(seekTarget, dur, wasPlaying, currentTrackSeq)
+            }
+        }
+    }
+
     fun seekTo(positionMs: Long) = mainHandler.post {
         if (!isPlayerReady()) return@post
         val safePos = positionMs.coerceAtLeast(0L)
         lastPlayingPositionMs = safePos
-        exoPlayer.seekTo(safePos)
+        pendingNativeSeekTargetMs = safePos
+        pendingNativeSeekUntilMs = System.currentTimeMillis() + 2000L
+        val activeUrl = queuedTracks.firstOrNull()?.url?.trim().orEmpty()
+        val isRemoteHttp = activeUrl.startsWith("http://", ignoreCase = true) ||
+            activeUrl.startsWith("https://", ignoreCase = true)
+        val nonSeekableRemote = isRemoteHttp &&
+            !exoPlayer.isCurrentMediaItemSeekable &&
+            (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_BUFFERING)
+        if (nonSeekableRemote) {
+            ensureSeekableThenSeek(safePos)
+        } else {
+            exoPlayer.seekTo(safePos)
+        }
         syncDesktopLyricFromTimeline(safePos, forceNotify = true)
         val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             ?: (currentMetadata?.durationMs ?: 0L)
@@ -4296,6 +4470,7 @@ class EchoPlaybackService : MediaLibraryService() {
         checkedShortTrialForSeq = -1
         proactiveLookaheadForSeq = -1
         proactiveLookaheadJob?.cancel()
+        clearSeekFallbackState(deleteFile = true)
         isCurrentLoadRecovery = false
         lastPlayingPositionMs = 0L
         lastKnownStreamDurationMs = 0L

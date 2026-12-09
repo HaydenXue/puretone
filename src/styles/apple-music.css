@@ -354,29 +354,30 @@ textarea::placeholder {
 /* Frosted Header / Generic Glass */
 .am-glass {
   background-color: var(--glass-bg);
-  backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 190%));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 190%));
-  border: 0.5px solid var(--glass-border);
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 215%)) brightness(var(--lg-bright, 1)) contrast(var(--lg-contrast, 1));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 215%)) brightness(var(--lg-bright, 1)) contrast(var(--lg-contrast, 1));
+  border: var(--lg-border-width, 1px) solid var(--glass-border);
+  box-shadow: var(--lg-outer-ring, none);
   transform: translateZ(0);
 }
 
 /* Crisp Scrolled Navigation Header (zero text bleed-through!) */
 .sticky-glass {
   background-color: var(--sticky-glass-bg);
-  backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 185%));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 28px)) saturate(var(--lg-sat, 185%));
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 205%)) brightness(var(--lg-bright, 1));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 205%)) brightness(var(--lg-bright, 1));
   border-bottom: 0.5px solid var(--hairline);
   transform: translateZ(0);
 }
 
-/* iOS 26 Liquid Glass Capsule (Floating Tab Bar, MiniPlayer, Batch Dock, Toast) */
+/* iOS 26 5-Layer Optical Liquid Glass Capsule (Floating Tab Bar, MiniPlayer, Batch Dock, Toast) */
 .lg-capsule,
 .lg-surface {
   background: var(--lg-capsule-bg);
-  backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 205%));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 205%));
-  box-shadow: var(--lg-specular), var(--pill-shadow);
-  border: var(--lg-border-width, 0.5px) solid var(--glass-border);
+  backdrop-filter: blur(var(--lg-blur, 16px)) saturate(var(--lg-sat, 245%)) brightness(var(--lg-bright, 1.07)) contrast(var(--lg-contrast, 1.06));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 16px)) saturate(var(--lg-sat, 245%)) brightness(var(--lg-bright, 1.07)) contrast(var(--lg-contrast, 1.06));
+  box-shadow: var(--lg-specular), var(--lg-outer-ring, 0 0 0 0.5px rgba(15, 23, 42, 0.12)), var(--pill-shadow);
+  border: var(--lg-border-width, 1px) solid var(--glass-border);
   transition:
     background 220ms ease,
     border-color 220ms ease,
@@ -629,8 +630,9 @@ textarea::placeholder {
   transform: translate3d(0, -4px, 0);
 }
 
-/* Persistent Multi-Pane GPU Stage for Bottom Sheets (Details/Comments, Profile/VIP/Settings)
-   Zero DOM unmount, zero blank transition frame, zero image re-decode, preserved scroll per tab! */
+/* Persistent Multi-Pane Apple iOS Parallax Stage for Bottom Sheets & Desktop Popovers
+   Matches AppShell `.ios-push` / `.ios-pop` 1:1 — ZERO DOM unmount, ZERO blank gap,
+   ZERO transient will-change/scale Android WebView flash, independent scroll per tab! */
 .pt-pane-stage {
   position: relative;
   flex: 1 1 0%;
@@ -644,22 +646,42 @@ textarea::placeholder {
   right: 0;
   bottom: 0;
   left: 0;
-  opacity: 0;
   pointer-events: none;
   visibility: hidden;
   contain: layout style;
   transition:
-    transform 280ms var(--spring-ease),
-    opacity 200ms ease,
-    visibility 0s linear 280ms;
+    transform 360ms var(--spring-ease),
+    opacity 320ms ease,
+    visibility 0s linear 360ms;
 }
 
 .pt-pane.is-before {
-  transform: translate3d(-24px, 0, 0);
+  transform: translate3d(-28%, 0, 0);
+  opacity: 0.86;
+  z-index: 2;
 }
 
 .pt-pane.is-after {
-  transform: translate3d(24px, 0, 0);
+  transform: translate3d(100%, 0, 0);
+  opacity: 1;
+  z-index: 2;
+}
+
+.pt-pane.is-idle {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: none !important;
+}
+
+.pt-pane.is-leaving {
+  visibility: visible;
+  pointer-events: none;
+  z-index: 4;
+  transition:
+    transform 360ms var(--spring-ease),
+    opacity 320ms ease,
+    visibility 0s linear 360ms;
 }
 
 .pt-pane.is-active {
@@ -667,11 +689,27 @@ textarea::placeholder {
   pointer-events: auto;
   visibility: visible;
   transform: none;
-  z-index: 2;
+  z-index: 4;
   transition:
-    transform 260ms var(--spring-ease),
-    opacity 200ms ease,
+    transform 360ms var(--spring-ease),
+    opacity 320ms ease,
     visibility 0s linear 0s;
+}
+
+.pt-pane.is-ios-push-front,
+.pt-pane.is-ios-pop-front {
+  z-index: 6;
+  background-color: var(--pt-pane-bg, var(--lg-sheet-bg));
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.14);
+}
+
+.dark .pt-pane.is-ios-push-front,
+.dark .pt-pane.is-ios-pop-front {
+  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.42);
+}
+
+.pt-pane.is-ios-pop-back {
+  z-index: 4;
 }
 
 /* Zero-Gap Simultaneous Cross-Slide Wrapper for Flowing Page Tabs (Search, Artist Detail) */
@@ -879,44 +917,58 @@ textarea::placeholder {
   border: 0.5px solid var(--hairline);
 }
 
-/* Apple iOS 26 / macOS Directional Spring Tab Transitions (Connect + Audio Quality & FX) */
-.pt-tab-forward-enter-active,
-.pt-tab-forward-leave-active,
-.pt-tab-backward-enter-active,
-.pt-tab-backward-leave-active {
+/* Zero-Flicker Apple Simultaneous Overlap Sub-Tab Transitions (Spatial sub-categories & flowing panels)
+   Strictly translate3d + opacity ONLY — ZERO transient will-change, ZERO scale(), ZERO mode="out-in" */
+.pt-sub-push-enter-active,
+.pt-sub-pop-enter-active {
+  z-index: 3;
+  backface-visibility: hidden;
   transition:
-    transform 210ms cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 180ms cubic-bezier(0.25, 1, 0.5, 1);
-  will-change: transform, opacity;
+    transform 300ms var(--spring-ease),
+    opacity 240ms ease;
 }
-.pt-tab-forward-enter-from {
-  opacity: 0;
-  transform: translate3d(18px, 0, 0) scale(0.988);
+.pt-sub-push-leave-active,
+.pt-sub-pop-leave-active {
+  z-index: 1;
+  pointer-events: none;
+  backface-visibility: hidden;
+  transition:
+    transform 280ms var(--spring-ease),
+    opacity 220ms ease;
 }
-.pt-tab-forward-leave-to {
+.pt-sub-push-enter-from {
   opacity: 0;
-  transform: translate3d(-14px, 0, 0) scale(0.988);
+  transform: translate3d(32px, 0, 0);
 }
-.pt-tab-backward-enter-from {
+.pt-sub-push-leave-to {
   opacity: 0;
-  transform: translate3d(-18px, 0, 0) scale(0.988);
+  transform: translate3d(-20px, 0, 0);
 }
-.pt-tab-backward-leave-to {
+.pt-sub-pop-enter-from {
   opacity: 0;
-  transform: translate3d(14px, 0, 0) scale(0.988);
+  transform: translate3d(-32px, 0, 0);
+}
+.pt-sub-pop-leave-to {
+  opacity: 0;
+  transform: translate3d(20px, 0, 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pt-tab-forward-enter-active,
-  .pt-tab-forward-leave-active,
-  .pt-tab-backward-enter-active,
-  .pt-tab-backward-leave-active {
+  .pt-pane,
+  .pt-pane.is-active,
+  .pt-pane.is-leaving,
+  .pt-sub-push-enter-active,
+  .pt-sub-push-leave-active,
+  .pt-sub-pop-enter-active,
+  .pt-sub-pop-leave-active {
     transition-duration: 90ms;
   }
-  .pt-tab-forward-enter-from,
-  .pt-tab-forward-leave-to,
-  .pt-tab-backward-enter-from,
-  .pt-tab-backward-leave-to {
+  .pt-pane.is-before,
+  .pt-pane.is-after,
+  .pt-sub-push-enter-from,
+  .pt-sub-push-leave-to,
+  .pt-sub-pop-enter-from,
+  .pt-sub-pop-leave-to {
     transform: none;
   }
 }

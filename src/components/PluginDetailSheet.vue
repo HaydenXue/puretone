@@ -317,8 +317,25 @@ async function handleUninstall() {
           </div>
         </div>
 
+        <!-- Dedicated Parallax Pane Host for Device Connect Plugin -->
+        <div
+          v-if="!isManageMode && isDeviceConnectPlugin && plugin.enabled && !plugins.safeMode"
+          class="flex-1 min-h-0 flex flex-col overflow-hidden"
+          @touchstart.passive="dragSheet.onBodyTouchStart"
+          @touchmove="dragSheet.onBodyTouchMove"
+          @touchend.passive="dragSheet.onBodyTouchEnd"
+          @touchcancel.passive="dragSheet.onBodyTouchEnd"
+        >
+          <MobileConnectPanel
+            :active="isOpen && !isManageMode"
+            @active-scroll-el="(el) => { bodyScrollRef = el; }"
+            @close="plugins.closePluginDetail()"
+          />
+        </div>
+
         <!-- Scrollable Sheet Body -->
         <div
+          v-else
           ref="bodyScrollRef"
           class="flex-1 min-h-0 am-scroll px-4 pt-3.5 pb-[calc(var(--safe-bottom)+28px)] space-y-3.5"
           @touchstart.passive="dragSheet.onBodyTouchStart"
@@ -339,11 +356,6 @@ async function handleUninstall() {
                 点击右上角「···」即可启用或管理本插件。
               </p>
             </div>
-            <MobileConnectPanel
-              v-else-if="isDeviceConnectPlugin"
-              :active="isOpen && !isManageMode"
-              @close="plugins.closePluginDetail()"
-            />
             <PluginPanelRenderer v-else :plugin-id="plugin.manifest.id" />
           </template>
 

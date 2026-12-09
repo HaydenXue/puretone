@@ -46,8 +46,7 @@ function openFullConnectView() {
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <div
-            class="w-8.5 h-8.5 rounded-[10px] text-white flex items-center justify-center shrink-0 shadow-xs"
-            style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
+            class="w-8.5 h-8.5 rounded-[10px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
           >
             <Icon :icon="iconDevices" class="w-4.5 h-4.5" />
           </div>

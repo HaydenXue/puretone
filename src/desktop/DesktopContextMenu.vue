@@ -14,7 +14,6 @@ import iconDisc from '@iconify/icons-tabler/disc';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconCopy from '@iconify/icons-tabler/copy';
 import iconTrash from '@iconify/icons-tabler/trash';
-import iconMovie from '@iconify/icons-tabler/movie';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconPhoto from '@iconify/icons-tabler/photo';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
@@ -111,11 +110,7 @@ async function removeFromPlaylist() {
 
 function openComments() {
   if (!song.value) return;
-  if (player.currentSong && player.currentSong.hash === song.value.hash) {
-    desktop.openInspector('comments');
-  } else {
-    ui.openSongComments(song.value, 'comments');
-  }
+  desktop.openCommentsForSong(song.value);
   close();
 }
 
@@ -137,12 +132,6 @@ function goArtist() {
 function goAlbum() {
   if (!song.value) return;
   void openAlbumFromSong(song.value, router, ui);
-  close();
-}
-
-function watchMv() {
-  if (!song.value) return;
-  desktop.openMvModal(song.value);
   close();
 }
 
@@ -273,16 +262,6 @@ onUnmounted(() => {
       >
         <Icon :icon="iconWand" class="w-4 h-4 text-[var(--text-secondary)]" />
         <span>{{ t('desktop.ctx.unblock') }}</span>
-      </button>
-
-      <button
-        v-if="!isBatch"
-        type="button"
-        class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
-        @click="watchMv"
-      >
-        <Icon :icon="iconMovie" class="w-4 h-4 text-[var(--text-secondary)]" />
-        <span>{{ t('desktop.ctx.watchMv') }}</span>
       </button>
 
       <button

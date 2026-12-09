@@ -13,6 +13,7 @@ import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconArrowUpRight from '@iconify/icons-tabler/arrow-up-right';
 import iconArrowDownLeft from '@iconify/icons-tabler/arrow-down-left';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconVolume from '@iconify/icons-tabler/volume';
 import iconVolumeOff from '@iconify/icons-tabler/volume-off';
 import iconSearch from '@iconify/icons-tabler/search';
@@ -25,6 +26,7 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconServer from '@iconify/icons-tabler/server';
 import iconPlugOff from '@iconify/icons-tabler/plug-off';
 import iconAlertTriangle from '@iconify/icons-tabler/alert-triangle';
+import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
@@ -46,6 +48,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'active-scroll-el', el: HTMLElement | null): void;
 }>();
 
 const connect = useConnectStore();
@@ -53,8 +56,11 @@ const accounts = useAccountsStore();
 const player = usePlayerStore();
 const ui = useUiStore();
 
+const relayScrollRef = ref<HTMLElement | null>(null);
+const nasScrollRef = ref<HTMLElement | null>(null);
+const cloudScrollRef = ref<HTMLElement | null>(null);
+
 const activeTab = ref<PanelTab>('relay');
-const tabDirection = ref<'forward' | 'backward'>('forward');
 const scanning = ref(false);
 const qrScanning = ref(false);
 const lanStatsSyncing = ref(false);
@@ -116,15 +122,20 @@ const tabList: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'cloud', label: '跨网同步' },
 ];
 const activeTabIndex = computed(() => Math.max(0, tabList.findIndex((t) => t.id === activeTab.value)));
-const tabTransitionName = computed(() =>
-  tabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
-);
+const paneTransition = useApplePaneTransition(activeTabIndex);
+
+function syncActiveScrollEl() {
+  const el =
+    activeTab.value === 'nas'
+      ? nasScrollRef.value
+      : activeTab.value === 'cloud'
+        ? cloudScrollRef.value
+        : relayScrollRef.value;
+  emit('active-scroll-el', el);
+}
 
 function switchTab(next: PanelTab) {
   if (activeTab.value === next) return;
-  const curIdx = tabList.findIndex((t) => t.id === activeTab.value);
-  const nextIdx = tabList.findIndex((t) => t.id === next);
-  tabDirection.value = nextIdx >= curIdx ? 'forward' : 'backward';
   activeTab.value = next;
 }
 
@@ -194,6 +205,7 @@ async function activatePanel() {
 }
 
 onMounted(() => {
+  syncActiveScrollEl();
   if (props.active) {
     void activatePanel();
   }
@@ -203,6 +215,7 @@ watch(
   () => props.active,
   (isActive) => {
     if (isActive) {
+      syncActiveScrollEl();
       void activatePanel();
     } else {
       connect.stopRemoteStatusPolling();
@@ -212,6 +225,7 @@ watch(
 
 watch(activeTab, (tab) => {
   echoSystem.haptic('selection');
+  syncActiveScrollEl();
   if (tab === 'nas' && isLiveConnected.value) {
     if (connect.nasTracks.length === 0) {
       void refreshNasLibrary();
@@ -531,171 +545,117 @@ async function handleSyncWebDavNow() {
 </script>
 
 <template>
-  <div class="space-y-3.5" data-mobile-connect-panel>
-    <!-- Sticky Non-Clipping iOS 26 3-Tab Segmented Switcher -->
-    <div
-      class="sticky -top-3.5 z-20 -mx-4 px-4 pt-2 pb-2.5 flex items-center gap-2 backdrop-blur-xl"
-      style="background: var(--lg-sheet-bg);"
-    >
-      <div class="pt-seg-group grid-cols-3 flex-1" data-mobile-connect-tabs>
-        <div
-          class="pt-seg-thumb"
-          :style="{
-            width: 'calc((100% - 6px) / 3)',
-            left: `calc(3px + ((100% - 6px) / 3) * ${activeTabIndex})`,
-          }"
-        />
+  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" data-mobile-connect-panel>
+    <!-- Unified Official Plugin Full-Pill Segmented Switcher (.pr-segmented parity) -->
+    <div class="shrink-0 px-4 pt-3 pb-2.5">
+      <div class="pr-segmented" role="tablist" data-mobile-connect-tabs>
         <button
           v-for="tab in tabList"
           :key="tab.id"
           type="button"
-          class="pt-seg-btn"
-          :class="activeTab === tab.id ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-secondary)]'"
+          role="tab"
+          :aria-selected="activeTab === tab.id"
+          class="pr-seg-item am-tap"
+          :class="{ 'is-active': activeTab === tab.id }"
           :data-connect-tab="tab.id"
           @click="switchTab(tab.id)"
         >
-          <span>{{ tab.label }}</span>
+          <span class="truncate">{{ tab.label }}</span>
           <span
             v-if="tab.id === 'nas' && connect.nasTotal > 0"
-            class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums pt-tone-success"
+            class="pr-seg-badge tabular-nums"
           >
             {{ connect.nasTotal }}
           </span>
         </button>
       </div>
-
-      <button
-        type="button"
-        class="w-9 h-9 rounded-[12px] border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0 am-tap"
-        aria-label="刷新设备与曲库"
-        @click="refreshCurrentTab"
-      >
-        <Icon
-          :icon="iconRefresh"
-          class="w-4 h-4"
-          :class="{ 'animate-spin': scanning || connect.nasLoading }"
-        />
-      </button>
     </div>
 
-    <!-- Apple Directional Spring Tab Content Transition -->
-    <Transition :name="tabTransitionName" mode="out-in">
-      <!-- ================= TAB 1: RELAY & WIRELESS REMOTE ================= -->
-      <div v-if="activeTab === 'relay'" key="relay" class="space-y-3.5">
+    <!-- Persistent 3-Pane Apple Parallax Stage (ZERO unmount, ZERO flicker, preserved scroll!) -->
+    <div class="pt-pane-stage">
+      <!-- ================= PANE 0: RELAY & WIRELESS REMOTE ================= -->
+      <div
+        ref="relayScrollRef"
+        class="pt-pane am-scroll px-4 pt-1 pb-[calc(var(--safe-bottom)+28px)] space-y-3"
+        :class="paneTransition.getPaneClass(0)"
+        :aria-hidden="activeTabIndex !== 0"
+      >
         <!-- STATE A: VERIFIED LIVE CONNECTED -->
-        <div
-          v-if="isLiveConnected && connect.activeRemoteHost"
-          class="rounded-[22px] p-4 space-y-3.5 border shadow-sm"
-          style="background: var(--ml-hero-blue-bg); border-color: var(--ml-hero-border);"
-          data-mobile-connect-active-host
-        >
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div
-                class="w-10.5 h-10.5 rounded-[13px] text-white flex items-center justify-center shrink-0 shadow-sm"
-                style="background: linear-gradient(135deg, #22c55e 0%, #10b981 55%, #06b6d4 100%);"
-              >
-                <Icon :icon="iconDeviceDesktop" class="w-5.5 h-5.5" />
+        <template v-if="isLiveConnected && connect.activeRemoteHost">
+          <!-- Card 1: Clean Apple Device Status Group -->
+          <section
+            class="rounded-[22px] bg-[var(--bg-card)] px-4 py-3.5 shadow-xs flex items-center justify-between gap-2.5"
+            data-mobile-connect-active-host
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
+                <Icon :icon="iconDeviceDesktop" class="w-5 h-5" />
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-full bg-[#34c759] shrink-0 shadow-[0_0_8px_#34c759]" />
-                  <span class="text-[14.5px] font-bold truncate" style="color: var(--ml-hero-title);">
+                  <span class="w-2 h-2 rounded-full bg-[#34c759] shrink-0" />
+                  <span class="text-[14.5px] font-bold text-[var(--text-primary)] truncate">
                     {{ connect.activeRemoteHost.deviceName }}
                   </span>
                 </div>
-                <div class="text-[11px] font-mono truncate mt-0.5" style="color: var(--ml-hero-sub);">
+                <div class="text-[11.5px] font-mono text-[var(--text-secondary)] truncate mt-0.5">
                   {{ connect.activeRemoteHost.hostIp }}:{{ connect.activeRemoteHost.port }}
-                  <span v-if="connect.activeRemoteHost.autoMatched"> · 同账号免密</span>
+                  <span v-if="connect.activeRemoteHost.autoMatched"> · 免密</span>
                 </div>
               </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold pt-tone-success">
-                已实时互联
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold pt-tone-success">
+                已互联
               </span>
               <button
                 type="button"
-                class="w-7.5 h-7.5 rounded-full border-0 pt-tone-danger flex items-center justify-center am-tap"
-                title="断开连接"
-                aria-label="断开连接"
-                :disabled="disconnecting"
-                data-mobile-connect-disconnect-btn
-                @click="handleDisconnect(false)"
+                class="w-8 h-8 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center am-tap"
+                aria-label="刷新设备状态"
+                @click="refreshScan"
               >
-                <Icon :icon="iconPlugOff" class="w-3.5 h-3.5" />
+                <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': scanning }" />
               </button>
             </div>
-          </div>
+          </section>
 
-          <!-- PC Now Playing Card -->
-          <div
-            v-if="remotePb?.title"
-            class="rounded-[16px] p-2.5 flex items-center gap-2.5"
-            style="background: var(--ml-hero-tile-bg); border: 1px solid var(--ml-hero-tile-border);"
-          >
-            <img
-              v-if="remotePb.coverUrl"
-              :src="remotePb.coverUrl"
-              alt=""
-              referrerpolicy="no-referrer"
-              class="w-11 h-11 rounded-[10px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
-            />
-            <div
-              v-else
-              class="w-11 h-11 rounded-[10px] text-white flex items-center justify-center shrink-0"
-              style="background: linear-gradient(135deg, #6366f1 0%, #3b82f6 100%);"
-            >
-              <Icon :icon="iconDisc" class="w-5 h-5" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-bold truncate" style="color: var(--ml-hero-title);">
-                {{ remotePb.title }}
+          <!-- Card 2: Apple Minimalist Now Playing + Transport + Volume + Handoff -->
+          <section class="rounded-[22px] bg-[var(--bg-card)] p-4 space-y-4 shadow-xs">
+            <div v-if="remotePb?.title" class="flex items-center gap-3 pb-3.5 am-hairline-b">
+              <img
+                v-if="remotePb.coverUrl"
+                :src="remotePb.coverUrl"
+                alt=""
+                referrerpolicy="no-referrer"
+                class="w-11 h-11 rounded-[12px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
+              />
+              <div
+                v-else
+                class="w-11 h-11 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+              >
+                <Icon :icon="iconDisc" class="w-5 h-5" />
               </div>
-              <div class="text-[11.5px] truncate" style="color: var(--ml-hero-sub);">
-                {{ remotePb.lyricLine || remotePb.artist || '电脑正在播放' }}
+              <div class="min-w-0 flex-1">
+                <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                  {{ remotePb.title }}
+                </div>
+                <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                  {{ remotePb.lyricLine || remotePb.artist || '电脑正在播放' }}
+                </div>
               </div>
+              <span
+                class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0"
+                :class="remotePb.isPlaying ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+              >
+                {{ remotePb.isPlaying ? '播放中' : '已暂停' }}
+              </span>
             </div>
-            <span
-              class="text-[10.5px] font-bold px-2.5 py-0.5 rounded-full shrink-0"
-              :class="remotePb.isPlaying ? 'pt-tone-success' : 'pt-tone-info'"
-            >
-              {{ remotePb.isPlaying ? '播放中' : '已暂停' }}
-            </span>
-          </div>
 
-          <!-- Primary Colorful Handoff Actions -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              class="h-11 rounded-[14px] border-0 am-accent-bg text-[13.5px] font-bold flex items-center justify-center gap-1.5 am-tap shadow-md"
-              data-mobile-connect-push
-              @click="handlePushToPc"
-            >
-              <Icon :icon="iconArrowUpRight" class="w-4.5 h-4.5 shrink-0" />
-              <span>推给电脑播</span>
-            </button>
-            <button
-              type="button"
-              class="h-11 rounded-[14px] text-[13.5px] font-bold flex items-center justify-center gap-1.5 am-tap"
-              style="background: var(--tone-info-bg); color: var(--tone-info-fg); border: 1px solid var(--ml-hero-pill-border);"
-              data-mobile-connect-pull
-              @click="handlePullToPhone"
-            >
-              <Icon :icon="iconArrowDownLeft" class="w-4.5 h-4.5 shrink-0" />
-              <span>拉回手机听</span>
-            </button>
-          </div>
-
-          <!-- Transport Controls + 120Hz Silky Apple Music Capsule Volume Slider -->
-          <div
-            class="rounded-[18px] p-3.5 space-y-3.5"
-            style="background: var(--ml-hero-tile-bg); border: 1px solid var(--ml-hero-tile-border);"
-          >
-            <div class="flex items-center justify-around">
+            <!-- Single-Row Minimal Apple Transport -->
+            <div class="flex items-center justify-around py-0.5">
               <button
                 type="button"
-                class="w-10.5 h-10.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-primary)] flex items-center justify-center am-tap shadow-xs"
+                class="w-10 h-10 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center am-tap"
                 aria-label="上一曲"
                 @click="echoSystem.haptic('light'); connect.sendRemoteControl('previous')"
               >
@@ -703,18 +663,18 @@ async function handleSyncWebDavNow() {
               </button>
               <button
                 type="button"
-                class="w-13 h-13 rounded-full border-0 am-accent-bg flex items-center justify-center am-tap shadow-lg"
+                class="w-12.5 h-12.5 rounded-full border-0 am-accent-bg flex items-center justify-center am-tap shadow-sm"
                 aria-label="播放暂停"
                 @click="echoSystem.haptic('medium'); connect.sendRemoteControl('toggle')"
               >
                 <Icon
                   :icon="remotePb?.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-                  class="w-6 h-6"
+                  class="w-5.5 h-5.5"
                 />
               </button>
               <button
                 type="button"
-                class="w-10.5 h-10.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-primary)] flex items-center justify-center am-tap shadow-xs"
+                class="w-10 h-10 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center am-tap"
                 aria-label="下一曲"
                 @click="echoSystem.haptic('light'); connect.sendRemoteControl('next')"
               >
@@ -722,7 +682,7 @@ async function handleSyncWebDavNow() {
               </button>
               <button
                 type="button"
-                class="w-10.5 h-10.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] flex items-center justify-center am-tap shadow-xs"
+                class="w-10 h-10 rounded-full border-0 bg-[var(--bg-subtle)] flex items-center justify-center am-tap"
                 :class="remotePb?.isFavorite ? 'text-[#ff2d55]' : 'text-[var(--text-secondary)]'"
                 aria-label="收藏"
                 @click="echoSystem.haptic('light'); connect.sendRemoteControl('favorite')"
@@ -731,8 +691,8 @@ async function handleSyncWebDavNow() {
               </button>
             </div>
 
-            <!-- 120Hz Silky Apple Capsule Volume Slider (Optimistic + Throttled + Zero Snap-back!) -->
-            <div class="flex items-center gap-3 px-0.5 select-none">
+            <!-- 120Hz Silky Apple Capsule Volume Slider (Optimistic + Zero Snap-back!) -->
+            <div class="flex items-center gap-3 select-none">
               <button
                 type="button"
                 class="w-7 h-7 rounded-full border-0 bg-transparent text-[var(--text-secondary)] flex items-center justify-center shrink-0 am-tap"
@@ -772,90 +732,123 @@ async function handleSyncWebDavNow() {
                   />
                 </div>
               </div>
-              <span
-                class="w-9 text-right text-[12px] font-bold tabular-nums shrink-0"
-                style="color: var(--ml-hero-title);"
-              >
+              <span class="w-9 text-right text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
                 {{ localVolumePct }}%
               </span>
             </div>
-          </div>
 
-          <!-- Colorful Apple Continuity Feature Tiles -->
-          <div class="grid grid-cols-3 gap-2">
+            <!-- Full-Pill Side-by-Side Primary/Secondary Handoff Buttons -->
+            <div class="grid grid-cols-2 gap-2.5 pt-0.5">
+              <button
+                type="button"
+                class="h-10.5 rounded-full border-0 am-accent-bg text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+                data-mobile-connect-push
+                @click="handlePushToPc"
+              >
+                <Icon :icon="iconArrowUpRight" class="w-4 h-4 shrink-0" />
+                <span>推给电脑播</span>
+              </button>
+              <button
+                type="button"
+                class="h-10.5 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+                data-mobile-connect-pull
+                @click="handlePullToPhone"
+              >
+                <Icon :icon="iconArrowDownLeft" class="w-4 h-4 shrink-0" />
+                <span>拉回手机听</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Card 3: Standard iOS Inset Grouped Actions List -->
+          <section class="rounded-[22px] bg-[var(--bg-card)] shadow-xs overflow-hidden">
             <button
               type="button"
-              class="py-2.5 px-2 rounded-[14px] flex flex-col items-center justify-center gap-1.5 am-tap"
-              style="background: var(--ml-hero-tile-bg); color: var(--ml-hero-title); border: 1px solid var(--ml-hero-tile-border);"
+              class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between gap-3 text-left am-hairline-b am-row-press"
               @click="switchTab('nas')"
             >
-              <span
-                class="w-7.5 h-7.5 rounded-[10px] text-white flex items-center justify-center shadow-xs"
-                style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);"
-              >
-                <Icon :icon="iconServer" class="w-4 h-4" />
-              </span>
-              <span class="text-[11.5px] font-bold truncate">听电脑曲库</span>
+              <div class="flex items-center gap-3 min-w-0">
+                <Icon :icon="iconServer" class="w-4.5 h-4.5 am-accent-text shrink-0" />
+                <div class="min-w-0">
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">浏览电脑无损曲库</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{ connect.nasTotal > 0 ? `已就绪 ${connect.nasTotal} 首本地无损/DSD 曲目` : '零占用直连收听电脑本地歌曲' }}
+                  </div>
+                </div>
+              </div>
+              <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
             </button>
+
             <button
               type="button"
-              class="py-2.5 px-2 rounded-[14px] flex flex-col items-center justify-center gap-1.5 am-tap"
-              style="background: var(--ml-hero-tile-bg); color: var(--ml-hero-title); border: 1px solid var(--ml-hero-tile-border);"
+              class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between gap-3 text-left am-hairline-b am-row-press"
               :disabled="lanStatsSyncing"
               @click="handleSyncLanStats"
             >
-              <span
-                class="w-7.5 h-7.5 rounded-[10px] text-white flex items-center justify-center shadow-xs"
-                style="background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);"
-              >
-                <Icon :icon="iconChartBar" class="w-4 h-4" :class="{ 'animate-pulse': lanStatsSyncing }" />
-              </span>
-              <span class="text-[11.5px] font-bold truncate">{{ lanStatsSyncing ? '双向同步中' : '同步档案' }}</span>
+              <div class="flex items-center gap-3 min-w-0">
+                <Icon :icon="iconChartBar" class="w-4.5 h-4.5 am-accent-text shrink-0" :class="{ 'animate-pulse': lanStatsSyncing }" />
+                <div class="min-w-0">
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    {{ lanStatsSyncing ? '正在同步双端听歌档案…' : '同步双端听歌档案' }}
+                  </div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                    手机与电脑按曲目无重复累加合并
+                  </div>
+                </div>
+              </div>
+              <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
             </button>
+
             <button
               type="button"
-              class="py-2.5 px-2 rounded-[14px] flex flex-col items-center justify-center gap-1.5 am-tap"
-              style="background: var(--ml-hero-tile-bg); color: var(--ml-hero-title); border: 1px solid var(--ml-hero-tile-border);"
+              class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between gap-3 text-left am-hairline-b am-row-press"
               :disabled="qrScanning"
               data-mobile-connect-scan-qr-btn
               @click="handleScanQr"
             >
-              <span
-                class="w-7.5 h-7.5 rounded-[10px] text-white flex items-center justify-center shadow-xs"
-                style="background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%);"
-              >
-                <Icon :icon="iconQrcode" class="w-4 h-4" />
-              </span>
-              <span class="text-[11.5px] font-bold truncate">扫码换机</span>
+              <div class="flex items-center gap-3 min-w-0">
+                <Icon :icon="iconQrcode" class="w-4.5 h-4.5 am-accent-text shrink-0" />
+                <span class="text-[13.5px] font-semibold text-[var(--text-primary)]">扫码切换其他电脑</span>
+              </div>
+              <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
             </button>
-          </div>
-        </div>
+
+            <button
+              type="button"
+              class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between gap-3 text-left am-row-press"
+              :disabled="disconnecting"
+              data-mobile-connect-disconnect-btn
+              @click="handleDisconnect(false)"
+            >
+              <div class="flex items-center gap-3 min-w-0">
+                <Icon :icon="iconPlugOff" class="w-4.5 h-4.5 text-[var(--tone-danger-fg)] shrink-0" />
+                <span class="text-[13.5px] font-semibold text-[var(--tone-danger-fg)]">断开当前连接</span>
+              </div>
+            </button>
+          </section>
+        </template>
 
         <!-- STATE B: CONNECTING / RECONNECTING -->
-        <div
+        <section
           v-else-if="isConnectingState && connect.activeRemoteHost"
-          class="rounded-[22px] p-5 space-y-3.5 border text-center"
-          style="background: var(--ml-hero-blue-bg); border-color: var(--ml-hero-border);"
+          class="rounded-[22px] bg-[var(--bg-card)] p-5 space-y-3.5 text-center shadow-xs"
           data-mobile-connect-connecting
         >
-          <div
-            class="mx-auto w-13 h-13 rounded-[16px] text-white flex items-center justify-center shadow-md"
-            style="background: linear-gradient(135deg, #3b82f6 0%, #38bdf8 100%);"
-          >
-            <Icon :icon="iconRefresh" class="w-6.5 h-6.5 animate-spin" />
+          <div class="mx-auto w-12 h-12 rounded-[16px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center">
+            <Icon :icon="iconRefresh" class="w-6 h-6 animate-spin" />
           </div>
           <div class="space-y-1">
-            <div class="text-[15.5px] font-bold" style="color: var(--ml-hero-title);">
+            <div class="text-[15px] font-bold text-[var(--text-primary)]">
               正在连接 {{ connect.activeRemoteHost.deviceName }}…
             </div>
-            <p class="m-0 text-[12px] font-mono" style="color: var(--ml-hero-sub);">
+            <p class="m-0 text-[12px] font-mono text-[var(--text-secondary)]">
               {{ connect.activeRemoteHost.hostIp }}:{{ connect.activeRemoteHost.port }}
             </p>
           </div>
-          <div class="flex items-center justify-center gap-2">
+          <div class="flex items-center justify-center gap-2 pt-1">
             <button
               type="button"
-              class="h-9 px-4 rounded-full border-0 am-accent-bg text-[12.5px] font-bold am-tap"
+              class="h-9.5 px-4 rounded-full border-0 am-accent-bg text-[12.5px] font-semibold am-tap"
               data-mobile-connect-scan-qr-btn
               @click="handleScanQr"
             >
@@ -863,168 +856,164 @@ async function handleSyncWebDavNow() {
             </button>
             <button
               type="button"
-              class="h-9 px-4 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] text-[12.5px] font-semibold am-tap"
+              class="h-9.5 px-4 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[12.5px] font-semibold am-tap"
               @click="handleDisconnect(false)"
             >
               取消连接
             </button>
           </div>
-        </div>
+        </section>
 
-        <!-- STATE C: DISCONNECTED / AUTH EXPIRED / PC PLUGIN DISABLED (NEVER fake green!) -->
-        <div
+        <!-- STATE C: DISCONNECTED / AUTH EXPIRED / PC PLUGIN DISABLED -->
+        <section
           v-else-if="isBrokenConnection && connect.activeRemoteHost"
-          class="rounded-[22px] p-4 space-y-3.5 border"
-          style="background: var(--bg-card); border-color: var(--hairline);"
+          class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden shadow-xs"
           data-mobile-connect-disconnected-card
         >
-          <div class="flex items-start justify-between gap-2.5">
-            <div class="flex items-center gap-2.5 min-w-0">
+          <div class="px-4 py-3.5 flex items-center justify-between gap-2.5 am-hairline-b">
+            <div class="flex items-center gap-3 min-w-0">
               <div
-                class="w-10.5 h-10.5 rounded-[13px] text-white flex items-center justify-center shrink-0 shadow-sm"
-                :style="
-                  connect.connectionState === 'auth_expired'
-                    ? 'background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);'
-                    : 'background: linear-gradient(135deg, #ef4444 0%, #f97316 100%);'
-                "
+                class="w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0"
+                :class="connect.connectionState === 'auth_expired' ? 'pt-tone-warning' : 'pt-tone-danger'"
               >
-                <Icon :icon="connect.connectionState === 'auth_expired' ? iconAlertTriangle : iconWifiOff" class="w-5.5 h-5.5" />
+                <Icon :icon="connect.connectionState === 'auth_expired' ? iconAlertTriangle : iconWifiOff" class="w-5 h-5" />
               </div>
               <div class="min-w-0">
                 <div class="text-[14.5px] font-bold text-[var(--text-primary)] truncate">
                   {{ connect.activeRemoteHost.deviceName }}
                 </div>
-                <div class="text-[11px] font-mono text-[var(--text-secondary)] truncate mt-0.5">
+                <div class="text-[11.5px] font-mono text-[var(--text-secondary)] truncate mt-0.5">
                   {{ connect.activeRemoteHost.hostIp }}:{{ connect.activeRemoteHost.port }}
                 </div>
               </div>
             </div>
             <span
-              class="px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0"
+              class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0"
               :class="connect.connectionState === 'auth_expired' ? 'pt-tone-warning' : 'pt-tone-danger'"
             >
               {{ brokenBadgeLabel }}
             </span>
           </div>
 
-          <div
-            class="rounded-[13px] px-3.5 py-2.5 text-[12.5px] leading-relaxed"
-            :class="connect.connectionState === 'auth_expired' ? 'pt-tone-warning' : 'pt-tone-danger'"
-          >
-            {{ connect.connectionNotice || brokenHeadline }}
-          </div>
-
-          <div class="grid grid-cols-2 gap-2.5">
+          <div class="p-4 space-y-3">
+            <p class="m-0 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+              {{ connect.connectionNotice || brokenHeadline }}
+            </p>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="h-10 rounded-full border-0 am-accent-bg text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+                :disabled="qrScanning"
+                data-mobile-connect-scan-qr-btn
+                @click="handleScanQr"
+              >
+                <Icon :icon="iconQrcode" class="w-4 h-4 shrink-0" />
+                <span>重新扫码</span>
+              </button>
+              <button
+                type="button"
+                class="h-10 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+                :disabled="scanning"
+                @click="handleRetryReconnect"
+              >
+                <Icon :icon="iconRefresh" class="w-4 h-4 shrink-0" :class="{ 'animate-spin': scanning }" />
+                <span>重试连接</span>
+              </button>
+            </div>
             <button
               type="button"
-              class="h-10.5 rounded-[13px] border-0 am-accent-bg text-[13px] font-bold flex items-center justify-center gap-1.5 am-tap shadow-sm"
-              :disabled="qrScanning"
-              data-mobile-connect-scan-qr-btn
-              @click="handleScanQr"
+              class="w-full h-8.5 rounded-full border-0 bg-transparent text-[12px] font-semibold text-[var(--tone-danger-fg)] am-tap"
+              @click="handleDisconnect(true)"
             >
-              <Icon :icon="iconQrcode" class="w-4 h-4 shrink-0" />
-              <span>重新扫码配对</span>
-            </button>
-            <button
-              type="button"
-              class="h-10.5 rounded-[13px] border border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-bold flex items-center justify-center gap-1.5 am-tap"
-              :disabled="scanning"
-              @click="handleRetryReconnect"
-            >
-              <Icon :icon="iconRefresh" class="w-4 h-4 shrink-0" :class="{ 'animate-spin': scanning }" />
-              <span>重试连接</span>
+              断开并移除此电脑记录
             </button>
           </div>
+        </section>
 
-          <button
-            type="button"
-            class="w-full h-8.5 rounded-[11px] border-0 bg-transparent text-[12px] font-semibold text-[var(--tone-danger-fg)] am-tap"
-            @click="handleDisconnect(true)"
-          >
-            断开并移除此电脑记录
-          </button>
-        </div>
-
-        <!-- STATE D: NEVER CONNECTED RADAR STAGE -->
-        <div
+        <!-- STATE D: NEVER CONNECTED — PURE APPLE GROUPED CARD -->
+        <section
           v-else
-          class="rounded-[22px] p-5 space-y-4 border text-center shadow-sm"
-          style="background: var(--ml-hero-blue-bg); border-color: var(--ml-hero-border);"
+          class="rounded-[22px] bg-[var(--bg-card)] p-5 space-y-3.5 text-center shadow-xs"
           data-mobile-connect-empty-radar
         >
-          <div
-            class="mx-auto w-14 h-14 rounded-[18px] text-white flex items-center justify-center shadow-lg"
-            style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
-          >
-            <Icon :icon="iconWifi" class="w-7 h-7" />
+          <div class="mx-auto w-12 h-12 rounded-[16px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center">
+            <Icon :icon="iconWifi" class="w-6 h-6" />
           </div>
           <div class="space-y-1">
-            <div class="text-[16.5px] font-bold" style="color: var(--ml-hero-title);">
-              扫一扫即刻连接电脑
+            <div class="text-[15.5px] font-bold text-[var(--text-primary)]">
+              扫一扫连接电脑
             </div>
-            <p class="m-0 text-[12.5px] leading-relaxed" style="color: var(--ml-hero-sub);">
-              在弥音 PC 端打开「弥音接力」，扫码一次永久记住；支持毫秒续播接力、双端听歌档案累加同步与无损 NAS 曲库直连。
+            <p class="m-0 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+              在弥音 PC 端打开「弥音接力」扫码一次即可永久配对，支持毫秒续播接力、双端听歌档案同步与电脑无损 NAS 直连。
             </p>
           </div>
 
           <button
             type="button"
-            class="w-full h-11.5 rounded-[15px] border-0 am-accent-bg text-[14px] font-bold flex items-center justify-center gap-2 am-tap shadow-md"
+            class="w-full h-10.5 rounded-full border-0 am-accent-bg text-[13.5px] font-semibold flex items-center justify-center gap-2 am-tap"
             :disabled="qrScanning"
             data-mobile-connect-scan-qr-btn
             @click="handleScanQr"
           >
-            <Icon :icon="iconQrcode" class="w-5 h-5" />
+            <Icon :icon="iconQrcode" class="w-4.5 h-4.5" />
             <span>{{ qrScanning ? '正在启动相机…' : '扫一扫连接电脑' }}</span>
           </button>
-        </div>
+        </section>
 
         <!-- Discovered LAN Peers -->
-        <div
+        <section
           v-if="connect.discoveredHosts.length > 0"
-          class="rounded-[18px] p-3.5 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-2"
+          class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden shadow-xs"
         >
-          <div class="text-[12px] font-bold text-[var(--text-secondary)] px-1">
-            同 Wi-Fi 发现的电脑 ({{ connect.discoveredHosts.length }})
-          </div>
-          <button
-            v-for="peer in connect.discoveredHosts"
-            :key="peer.deviceId"
-            type="button"
-            class="w-full px-3 py-2.5 rounded-[13px] border-0 bg-[var(--bg-subtle)] flex items-center justify-between gap-2.5 text-left am-tap"
-            @click="handleConnectPeer(peer)"
-          >
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div
-                class="w-8.5 h-8.5 rounded-[10px] text-white flex items-center justify-center shrink-0"
-                style="background: linear-gradient(135deg, #4f7cff 0%, #38bdf8 100%);"
-              >
-                <Icon :icon="iconDeviceDesktop" class="w-4.5 h-4.5" />
-              </div>
-              <div class="min-w-0">
-                <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
-                  {{ peer.deviceName }}
-                </div>
-                <div class="text-[11px] font-mono text-[var(--text-secondary)]">
-                  {{ peer.hostIp }}:{{ peer.port }}
-                </div>
-              </div>
-            </div>
-            <span class="px-3 py-1 rounded-full text-[11.5px] font-bold am-accent-bg shrink-0 shadow-xs">
-              连接
+          <div class="px-4 py-2.5 flex items-center justify-between am-hairline-b">
+            <span class="text-[12px] font-semibold text-[var(--text-secondary)]">
+              同 Wi-Fi 发现的电脑 ({{ connect.discoveredHosts.length }})
             </span>
-          </button>
-        </div>
+            <button
+              type="button"
+              class="border-0 bg-transparent text-[12px] font-semibold am-accent-text p-0 am-tap"
+              @click="refreshScan"
+            >
+              刷新
+            </button>
+          </div>
+          <div class="divide-y divide-[var(--hairline)]">
+            <button
+              v-for="peer in connect.discoveredHosts"
+              :key="peer.deviceId"
+              type="button"
+              class="w-full px-4 py-3 border-0 bg-transparent flex items-center justify-between gap-2.5 text-left am-row-press"
+              @click="handleConnectPeer(peer)"
+            >
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
+                  <Icon :icon="iconDeviceDesktop" class="w-4.5 h-4.5" />
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                    {{ peer.deviceName }}
+                  </div>
+                  <div class="text-[11px] font-mono text-[var(--text-secondary)]">
+                    {{ peer.hostIp }}:{{ peer.port }}
+                  </div>
+                </div>
+              </div>
+              <span class="px-3 py-1 rounded-full text-[11.5px] font-semibold am-accent-bg shrink-0">
+                连接
+              </span>
+            </button>
+          </div>
+        </section>
 
-        <!-- Collapsible Manual Pairing Disclosure -->
-        <div class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden">
+        <!-- Collapsible Manual Pairing Disclosure (matches PluginPanelRenderer collapsible card) -->
+        <section class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden shadow-xs">
           <button
             type="button"
-            class="w-full px-4 py-3 border-0 bg-transparent flex items-center justify-between text-left"
+            class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between text-left"
             @click="manualOpen = !manualOpen"
           >
             <span class="text-[13px] font-semibold text-[var(--text-secondary)]">
-              无法扫码？展开手动输入 IP 与配对码
+              无法扫码？手动输入 IP 与配对码
             </span>
             <Icon
               :icon="iconChevronDown"
@@ -1032,19 +1021,19 @@ async function handleSyncWebDavNow() {
               :class="manualOpen ? 'rotate-180' : ''"
             />
           </button>
-          <div v-if="manualOpen" class="px-4 pb-4 pt-1 space-y-2.5 border-t border-[var(--hairline)]">
+          <div v-if="manualOpen" class="px-4 pb-4 pt-2.5 space-y-2.5 am-hairline-t">
             <div class="grid grid-cols-3 gap-2">
               <input
                 v-model="manualIp"
                 type="text"
                 placeholder="电脑 IP (192.168.x.x)"
-                class="col-span-2 h-10 px-3 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none"
+                class="col-span-2 h-10 px-3.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[13px] text-[var(--text-primary)] outline-none"
               />
               <input
                 v-model.number="manualPort"
                 type="number"
                 placeholder="43828"
-                class="h-10 px-2.5 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none text-center font-mono"
+                class="h-10 px-2.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[13px] text-[var(--text-primary)] outline-none text-center font-mono"
               />
             </div>
             <div class="flex gap-2">
@@ -1053,11 +1042,11 @@ async function handleSyncWebDavNow() {
                 type="text"
                 maxlength="6"
                 placeholder="6 位配对码"
-                class="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[14px] text-[var(--text-primary)] font-mono tracking-[0.2em] outline-none"
+                class="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[14px] text-[var(--text-primary)] font-mono tracking-[0.2em] outline-none"
               />
               <button
                 type="button"
-                class="h-10 px-5 rounded-[11px] border-0 am-accent-bg text-[13px] font-bold am-tap shrink-0 shadow-xs"
+                class="h-10 px-5 rounded-full border-0 am-accent-bg text-[13px] font-semibold am-tap shrink-0"
                 :disabled="pairingManual"
                 @click="handleManualPair"
               >
@@ -1065,85 +1054,84 @@ async function handleSyncWebDavNow() {
               </button>
             </div>
           </div>
-        </div>
+        </section>
       </div>
 
-      <!-- ================= TAB 2: PC LOSSLESS MUSIC NAS ================= -->
-      <div v-else-if="activeTab === 'nas'" key="nas" class="space-y-3.5">
-        <div
+      <!-- ================= PANE 1: PC LOSSLESS MUSIC NAS ================= -->
+      <div
+        ref="nasScrollRef"
+        class="pt-pane am-scroll px-4 pt-1 pb-[calc(var(--safe-bottom)+28px)] space-y-3"
+        :class="paneTransition.getPaneClass(1)"
+        :aria-hidden="activeTabIndex !== 1"
+      >
+        <section
           v-if="!isLiveConnected"
-          class="rounded-[20px] p-6 bg-[var(--bg-card)] border border-[var(--hairline)] text-center space-y-3"
+          class="rounded-[22px] p-5 bg-[var(--bg-card)] text-center space-y-3 shadow-xs"
           data-mobile-nas-unconnected
         >
-          <div
-            class="mx-auto w-13 h-13 rounded-[16px] text-white flex items-center justify-center shadow-md"
-            style="background: linear-gradient(135deg, #10b981 0%, #059669 55%, #06b6d4 100%);"
-          >
-            <Icon :icon="iconServer" class="w-6.5 h-6.5" />
+          <div class="mx-auto w-12 h-12 rounded-[16px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center">
+            <Icon :icon="iconServer" class="w-6 h-6" />
           </div>
           <div class="text-[15px] font-bold text-[var(--text-primary)]">
-            {{ isBrokenConnection ? brokenHeadline : '连接电脑即可变身无损音乐 NAS' }}
+            {{ isBrokenConnection ? brokenHeadline : '连接电脑即可直听无损曲库' }}
           </div>
           <p class="m-0 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
             {{
               isBrokenConnection
                 ? (connect.connectionNotice || '请返回「接力遥控」重试连接或重新扫码配对')
-                : '免下载、零占用手机存储，直接局域网无损直连播放电脑本地 FLAC / Hi-Res / DSD 大碟。'
+                : '免下载、零占用手机存储，直接局域网无损串流电脑本地 FLAC / Hi-Res / DSD 大碟。'
             }}
           </p>
           <button
             type="button"
-            class="h-10 px-5 rounded-full border-0 am-accent-bg text-[13px] font-bold inline-flex items-center gap-1.5 am-tap shadow-sm"
+            class="h-10 px-5 rounded-full border-0 am-accent-bg text-[13px] font-semibold inline-flex items-center gap-1.5 am-tap"
             @click="switchTab('relay')"
           >
             <Icon :icon="iconQrcode" class="w-4 h-4" />
-            <span>{{ isBrokenConnection ? '前往重新连接' : '前往扫码连接电脑' }}</span>
+            <span>{{ isBrokenConnection ? '前往重新连接' : '前往扫码连接' }}</span>
           </button>
-        </div>
+        </section>
 
         <template v-else>
-          <div
-            class="rounded-[18px] p-3.5 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-3"
+          <section
+            class="rounded-[22px] p-4 bg-[var(--bg-card)] space-y-3 shadow-xs"
             data-mobile-nas-browser
           >
             <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <div
-                  class="w-9 h-9 rounded-[11px] text-white flex items-center justify-center shrink-0 shadow-xs"
-                  style="background: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);"
-                >
-                  <Icon :icon="iconServer" class="w-4.5 h-4.5" />
+              <div class="min-w-0">
+                <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                  {{ connect.activeRemoteHost?.deviceName }} · 无损曲库
                 </div>
-                <div class="min-w-0">
-                  <div class="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
-                    {{ connect.activeRemoteHost?.deviceName }} · 无损曲库
-                  </div>
-                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                    共 {{ connect.nasTotal }} 首
-                    <span v-if="connect.nasLosslessCount > 0"> · {{ connect.nasLosslessCount }} 首无损/DSD</span>
-                    <span v-if="nasTotalSizeLabel"> · {{ nasTotalSizeLabel }}</span>
-                  </div>
+                <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                  共 {{ connect.nasTotal }} 首
+                  <span v-if="connect.nasLosslessCount > 0"> · {{ connect.nasLosslessCount }} 首无损/DSD</span>
+                  <span v-if="nasTotalSizeLabel"> · {{ nasTotalSizeLabel }}</span>
                 </div>
               </div>
-              <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold pt-tone-success shrink-0">
-                零缓存直推
-              </span>
+              <button
+                type="button"
+                class="w-8 h-8 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 am-tap"
+                aria-label="刷新曲库"
+                @click="refreshNasLibrary"
+              >
+                <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': connect.nasLoading }" />
+              </button>
             </div>
 
             <div class="relative">
               <Icon
                 :icon="iconSearch"
-                class="w-4 h-4 text-[var(--text-tertiary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                class="w-4 h-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
               />
               <input
                 v-model="nasQuery"
                 type="text"
-                placeholder="搜索电脑里的歌名、歌手、专辑或 DSD/FLAC…"
-                class="w-full h-9.5 pl-9 pr-3 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none"
+                placeholder="搜索歌名、歌手、专辑或 DSD/FLAC…"
+                class="w-full h-9.5 pl-9.5 pr-3.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[13px] text-[var(--text-primary)] outline-none"
               />
             </div>
 
-            <div class="flex items-center gap-1.5 flex-wrap">
+            <div class="pr-chip-rail">
               <button
                 v-for="chip in [
                   { id: 'all', label: '全部曲目' },
@@ -1152,10 +1140,10 @@ async function handleSyncWebDavNow() {
                 ]"
                 :key="chip.id"
                 type="button"
-                class="h-7.5 px-3 rounded-full text-[11.5px] font-bold border-0 am-tap"
+                class="pr-filter-chip am-tap"
                 :class="
                   nasFilter === chip.id
-                    ? 'am-accent-bg shadow-xs'
+                    ? 'am-accent-bg text-[var(--accent-fg)]'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                 "
                 @click="nasFilter = chip.id as NasFilter"
@@ -1163,7 +1151,7 @@ async function handleSyncWebDavNow() {
                 {{ chip.label }}
               </button>
             </div>
-          </div>
+          </section>
 
           <div
             v-if="connect.nasLoading && !filteredNasTracks.length"
@@ -1172,31 +1160,34 @@ async function handleSyncWebDavNow() {
             正在读取电脑本地无损曲库…
           </div>
 
-          <div
+          <section
             v-else-if="connect.nasError"
-            class="rounded-[16px] p-4 pt-tone-danger text-[12.5px] leading-relaxed space-y-2.5"
+            class="rounded-[22px] p-4 bg-[var(--bg-card)] shadow-xs space-y-2.5"
           >
-            <div>{{ connect.nasError }}</div>
+            <div class="text-[12.5px] text-[var(--tone-danger-fg)] leading-relaxed">{{ connect.nasError }}</div>
             <button
               type="button"
-              class="h-8.5 px-3.5 rounded-full border-0 am-accent-bg text-[12px] font-bold am-tap"
+              class="h-8.5 px-4 rounded-full border-0 am-accent-bg text-[12px] font-semibold am-tap"
               @click="switchTab('relay')"
             >
               前往接力遥控重新连接
             </button>
-          </div>
+          </section>
 
-          <div
+          <section
             v-else-if="!filteredNasTracks.length"
-            class="rounded-[18px] p-6 bg-[var(--bg-card)] border border-[var(--hairline)] text-center space-y-2"
+            class="rounded-[22px] p-6 bg-[var(--bg-card)] text-center space-y-1.5 shadow-xs"
           >
             <div class="text-[14px] font-bold text-[var(--text-primary)]">电脑端暂无可串流的本地歌曲</div>
             <div class="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-              请在弥音 PC 端「本地音乐」添加音乐文件夹并扫描一次，手机端刷新后即可直接无损直连收听。
+              请在弥音 PC 端「本地音乐」添加目录并扫描一次，手机端刷新后即可直连播放。
             </div>
-          </div>
+          </section>
 
-          <div v-else class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] divide-y divide-[var(--hairline)] overflow-hidden">
+          <section
+            v-else
+            class="rounded-[22px] bg-[var(--bg-card)] divide-y divide-[var(--hairline)] overflow-hidden shadow-xs"
+          >
             <button
               v-for="(track, idx) in filteredNasTracks"
               :key="track.id"
@@ -1208,14 +1199,13 @@ async function handleSyncWebDavNow() {
                 v-if="connect.nasCoverMap[track.id]"
                 :src="connect.nasCoverMap[track.id]"
                 alt=""
-                class="w-10.5 h-10.5 rounded-[10px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
+                class="w-10 h-10 rounded-[10px] object-cover shrink-0 bg-[var(--bg-subtle)]"
               />
               <div
                 v-else
-                class="w-10.5 h-10.5 rounded-[10px] text-white flex items-center justify-center shrink-0"
-                style="background: linear-gradient(135deg, #10b981 0%, #3b82f6 100%);"
+                class="w-10 h-10 rounded-[10px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
               >
-                <Icon :icon="iconDisc" class="w-5 h-5" />
+                <Icon :icon="iconDisc" class="w-4.5 h-4.5" />
               </div>
               <div class="min-w-0 flex-1">
                 <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
@@ -1237,27 +1227,29 @@ async function handleSyncWebDavNow() {
                 </span>
               </div>
             </button>
-          </div>
+          </section>
         </template>
       </div>
 
-      <!-- ================= TAB 3: CROSS-NETWORK WEBDAV SYNC ================= -->
-      <div v-else key="cloud" class="space-y-3.5">
-        <div
-          class="rounded-[20px] p-4 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-3.5"
+      <!-- ================= PANE 2: CROSS-NETWORK WEBDAV SYNC ================= -->
+      <div
+        ref="cloudScrollRef"
+        class="pt-pane am-scroll px-4 pt-1 pb-[calc(var(--safe-bottom)+28px)] space-y-3"
+        :class="paneTransition.getPaneClass(2)"
+        :aria-hidden="activeTabIndex !== 2"
+      >
+        <section
+          class="rounded-[22px] p-4 bg-[var(--bg-card)] space-y-3.5 shadow-xs"
           data-mobile-connect-cloud
         >
           <div class="flex items-center justify-between gap-2.5">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div
-                class="w-10.5 h-10.5 rounded-[13px] text-white flex items-center justify-center shrink-0 shadow-sm"
-                style="background: linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%);"
-              >
-                <Icon :icon="iconCloud" class="w-5.5 h-5.5" />
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
+                <Icon :icon="iconCloud" class="w-5 h-5" />
               </div>
               <div class="min-w-0">
                 <div class="text-[14.5px] font-bold text-[var(--text-primary)] truncate">
-                  跨网络 WebDAV 双向同步
+                  WebDAV 跨网双向同步
                 </div>
                 <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
                   {{
@@ -1280,16 +1272,16 @@ async function handleSyncWebDavNow() {
           <div class="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              class="h-10.5 rounded-[13px] border-0 am-accent-bg text-[13px] font-bold flex items-center justify-center gap-1.5 am-tap shadow-sm"
+              class="h-10 rounded-full border-0 am-accent-bg text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
               :disabled="connect.webdavSyncing"
               @click="handleSyncWebDavNow"
             >
               <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': connect.webdavSyncing }" />
-              <span>{{ connect.webdavSyncing ? '同步合并中…' : '立即双向同步' }}</span>
+              <span>{{ connect.webdavSyncing ? '同步中…' : '立即双向同步' }}</span>
             </button>
             <button
               type="button"
-              class="h-10.5 rounded-[13px] border border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+              class="h-10 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
               :disabled="davTesting"
               @click="handleTestWebDav"
             >
@@ -1297,12 +1289,12 @@ async function handleSyncWebDavNow() {
               <span>{{ davTesting ? '测试中…' : '测试连通性' }}</span>
             </button>
           </div>
-        </div>
+        </section>
 
-        <div class="rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden">
+        <section class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden shadow-xs">
           <button
             type="button"
-            class="w-full px-4 py-3 border-0 bg-transparent flex items-center justify-between text-left"
+            class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between text-left"
             @click="davConfigOpen = !davConfigOpen"
           >
             <span class="text-[13px] font-semibold text-[var(--text-primary)]">
@@ -1314,16 +1306,16 @@ async function handleSyncWebDavNow() {
               :class="davConfigOpen ? 'rotate-180' : ''"
             />
           </button>
-          <div v-if="davConfigOpen" class="px-4 pb-4 pt-2 space-y-3 border-t border-[var(--hairline)]">
-            <div class="flex flex-wrap gap-1.5">
+          <div v-if="davConfigOpen" class="px-4 pb-4 pt-2.5 space-y-3 am-hairline-t">
+            <div class="pr-chip-rail">
               <button
                 v-for="p in WEBDAV_PRESETS"
                 :key="p.id"
                 type="button"
-                class="h-7.5 px-3 rounded-full text-[11.5px] font-bold border-0 am-tap"
+                class="pr-filter-chip am-tap"
                 :class="
                   connect.webdavConfig.preset === p.id
-                    ? 'am-accent-bg shadow-xs'
+                    ? 'am-accent-bg text-[var(--accent-fg)]'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                 "
                 @click="selectWebDavPreset(p.id)"
@@ -1336,23 +1328,23 @@ async function handleSyncWebDavNow() {
                 v-model="connect.webdavConfig.endpointUrl"
                 type="url"
                 :placeholder="activePresetMeta.placeholderUrl"
-                class="w-full h-10 px-3 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none"
+                class="w-full h-10 px-3.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[13px] text-[var(--text-primary)] outline-none"
               />
               <div class="grid grid-cols-2 gap-2">
                 <input
                   v-model="connect.webdavConfig.username"
                   type="text"
                   placeholder="账号 / 邮箱"
-                  class="h-10 px-3 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none"
+                  class="h-10 px-3.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[13px] text-[var(--text-primary)] outline-none"
                 />
                 <input
                   v-model="connect.webdavConfig.password"
                   type="password"
                   placeholder="应用专用密码"
-                  class="h-10 px-3 rounded-[11px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none"
+                  class="h-10 px-3.5 rounded-full bg-[var(--bg-subtle)] border-0 text-[13px] text-[var(--text-primary)] outline-none"
                 />
               </div>
-              <label class="flex items-center justify-between gap-2 pt-1">
+              <label class="flex items-center justify-between gap-2 pt-1.5">
                 <span class="text-[12.5px] font-medium text-[var(--text-secondary)]">启动应用时自动静默合并档案</span>
                 <input
                   type="checkbox"
@@ -1363,8 +1355,72 @@ async function handleSyncWebDavNow() {
               </label>
             </div>
           </div>
-        </div>
+        </section>
       </div>
-    </Transition>
+    </div>
   </div>
 </template>
+
+<style scoped>
+/* Exact parity with PluginPanelRenderer.vue official Apple Inset Grouped controls */
+.pr-segmented {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+}
+
+.pr-seg-item {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.pr-seg-item.is-active {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.pr-seg-badge {
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(128, 128, 148, 0.16);
+}
+
+.pr-chip-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-bottom: 2px;
+}
+
+.pr-filter-chip {
+  flex-shrink: 0;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+</style>

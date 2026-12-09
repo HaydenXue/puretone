@@ -23,7 +23,6 @@ import DesktopRightInspector from './DesktopRightInspector.vue';
 import DesktopImmersiveStage from './DesktopImmersiveStage.vue';
 import DesktopMiniPlayer from './DesktopMiniPlayer.vue';
 import DesktopContextMenu from './DesktopContextMenu.vue';
-import DesktopMvModal from './components/DesktopMvModal.vue';
 import DesktopImportPlaylistModal from './components/DesktopImportPlaylistModal.vue';
 import DesktopTrackDiagnosticsModal from './components/DesktopTrackDiagnosticsModal.vue';
 import { resolveDesktopRouteComponent } from './desktopRouteMap';
@@ -230,10 +229,6 @@ useDesktopShortcuts({
     }
     if (desktop.importModalOpen) {
       desktop.closeImportModal();
-      return;
-    }
-    if (desktop.mvModalSong) {
-      desktop.closeMvModal();
       return;
     }
     if (plugins.pendingReview) {
@@ -828,7 +823,6 @@ onUnmounted(() => {
 
     <!-- Global Desktop Glass Right-Click Menu & Modals -->
     <DesktopContextMenu />
-    <DesktopMvModal />
     <DesktopImportPlaylistModal />
     <DesktopTrackDiagnosticsModal />
   </div>

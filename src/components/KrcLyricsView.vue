@@ -516,6 +516,9 @@ function onCanvasMouseLeave() {
   }
 }
 
+let tapGuardUntilPerf = 0;
+let tapPulseTimer: ReturnType<typeof setTimeout> | null = null;
+
 function handlePointTap(clientY: number) {
   const canvas = canvasRef.value;
   if (!canvas || !docLayout) {
@@ -525,7 +528,7 @@ function handlePointTap(clientY: number) {
   const rect = canvas.getBoundingClientRect();
   const localY = clientY - rect.top;
 
-  const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
+  const hit = hitTestLyricLine(docLayout, localY + scrollY, 14);
   if (!hit) {
     emit('tapBlank');
     return;
@@ -541,10 +544,20 @@ function handlePointTap(clientY: number) {
     clearTimeout(scrollResumeTimer);
     scrollResumeTimer = null;
   }
+  tapGuardUntilPerf = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 1200;
   displayTimeMs = line.startMs;
   const targetAudioMs = Math.max(0, line.startMs - lyricOffsetMs.value);
   void player.seek(targetAudioMs, { autoResume: true });
   activeIndex = hit.index;
+  hoverIndex = hit.index;
+  if (tapPulseTimer) clearTimeout(tapPulseTimer);
+  tapPulseTimer = setTimeout(() => {
+    tapPulseTimer = null;
+    if (hoverIndex === hit.index) {
+      hoverIndex = -1;
+      drawNow();
+    }
+  }, 220);
   alphasConverging = true;
   scrollToActive(true);
   drawNow();
@@ -586,12 +599,16 @@ watch(
   () => player.currentTimeMs,
   () => {
     if (!props.active) return;
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const rawMs = getRawShiftedTimeMs();
+    if (nowPerf < tapGuardUntilPerf && Math.abs(rawMs - displayTimeMs) > 1500) {
+      return;
+    }
     if (!player.isPlaying) {
       syncClock(true);
       drawNow();
       return;
     }
-    const rawMs = getRawShiftedTimeMs();
     if (displayTimeMs < 0 || Math.abs(rawMs - displayTimeMs) > 450) {
       syncClock(true);
       drawNow();
@@ -659,6 +676,7 @@ onUnmounted(() => {
   cancelMotion();
   stopRaf();
   if (scrollResumeTimer) clearTimeout(scrollResumeTimer);
+  if (tapPulseTimer) clearTimeout(tapPulseTimer);
   resizeObserver?.disconnect();
   resizeObserver = null;
 });

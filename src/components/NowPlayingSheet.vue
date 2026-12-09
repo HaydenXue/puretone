@@ -355,8 +355,8 @@ onMounted(() => {
 const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow'>('studio');
 const activeLandscapeOpaque = ref(false);
 
-// Track extras: Chorus Climax marker (no comment count badge!)
-const climaxRange = ref<SongClimaxRange | null>(null);
+// Shared Chorus Climax marker unified from player store (KuGou climax -> native acoustic -> lyric/golden fallback)
+const climaxRange = computed(() => player.climaxRange);
 
 // Adjacent queue songs for 3-slot ring cover carousel
 const prevQueueSong = computed(() => {
@@ -1056,65 +1056,9 @@ const currentTrackOffsetKey = computed(() => {
 
 const currentLyricOffsetMs = computed(() => settings.getLyricOffset(currentTrackOffsetKey.value));
 
-let extrasSeq = 0;
-let climaxRetryTimer: ReturnType<typeof setTimeout> | null = null;
-function clearClimaxRetryTimer() {
-  if (climaxRetryTimer) {
-    clearTimeout(climaxRetryTimer);
-    climaxRetryTimer = null;
-  }
-}
-
-async function resolveAcousticClimaxFallback(seq: number): Promise<boolean> {
-  if (typeof echoPlayer?.getTrackAcousticProfile !== 'function') return false;
-  const profile = await echoPlayer.getTrackAcousticProfile().catch(() => null);
-  if (seq !== extrasSeq) return true;
-  if (
-    profile?.found &&
-    Number.isFinite(profile.climaxStartMs) &&
-    Number.isFinite(profile.climaxEndMs) &&
-    Number(profile.climaxEndMs) > Number(profile.climaxStartMs) + 5000
-  ) {
-    climaxRange.value = {
-      startMs: Number(profile.climaxStartMs),
-      endMs: Number(profile.climaxEndMs),
-    };
-    return true;
-  }
-  return false;
-}
-
-watch(
-  () => [player.currentSong?.id, player.currentSong?.hash, ui.nowPlayingOpen],
-  async ([, hash, open]) => {
-    clearClimaxRetryTimer();
-    if (!open || !player.currentSong) return;
-    const seq = ++extrasSeq;
-    climaxRange.value = null;
-    const s = player.currentSong;
-    const durMs = player.durationMs || (s.duration ? s.duration * 1000 : 0);
-    const clx = hash ? await kugouApi.getSongClimax(String(hash), durMs).catch(() => null) : null;
-    if (seq !== extrasSeq) return;
-    if (clx) {
-      climaxRange.value = clx;
-      return;
-    }
-    const foundNative = await resolveAcousticClimaxFallback(seq);
-    if (!foundNative && seq === extrasSeq && Capacitor.isNativePlatform()) {
-      climaxRetryTimer = setTimeout(() => {
-        climaxRetryTimer = null;
-        if (seq === extrasSeq && !climaxRange.value) {
-          void resolveAcousticClimaxFallback(seq);
-        }
-      }, 1800);
-    }
-  },
-  { immediate: true },
-);
-
 const climaxBarStyle = computed(() => {
   const clx = climaxRange.value;
-  const dur = player.durationMs;
+  const dur = player.durationMs || (player.currentSong?.duration ? player.currentSong.duration * 1000 : 0);
   if (!clx || dur <= 0) return null;
   const startPct = Math.max(0, Math.min(98, (clx.startMs / dur) * 100));
   const endPct = Math.max(startPct + 2, Math.min(100, (clx.endMs / dur) * 100));
@@ -1126,15 +1070,13 @@ const climaxBarStyle = computed(() => {
 
 const showChorusJump = computed(() => {
   const clx = climaxRange.value;
-  if (!clx || !player.durationMs) return false;
+  const dur = player.durationMs || (player.currentSong?.duration ? player.currentSong.duration * 1000 : 0);
+  if (!clx || !dur) return false;
   return player.currentTimeMs < clx.startMs - 2000;
 });
 
 function jumpToChorus() {
-  const clx = climaxRange.value;
-  if (!clx) return;
-  echoSystem.haptic('medium');
-  void player.seek(clx.startMs);
+  player.jumpToClimax();
 }
 
 async function openCurrentArtist() {
@@ -1341,7 +1283,6 @@ onUnmounted(() => {
   cancelRingUnfreezeRafs();
   clearLyricsHideTimer();
   cancelQueueDrag();
-  clearClimaxRetryTimer();
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
 });
 

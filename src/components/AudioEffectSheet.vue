@@ -39,6 +39,7 @@ import {
   type SongEffectId,
 } from '@/constants/songEffects';
 import SegmentedControl from './SegmentedControl.vue';
+import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import AudioEngineSettingsPanel from './AudioEngineSettingsPanel.vue';
 
 const settings = useSettingsStore();
@@ -54,17 +55,12 @@ type MarketSortId = 2 | 3 | 1;
 const activeTab = ref<SheetTab>('songEffect');
 const spatialSubTab = ref<SpatialSubTab>('artist');
 const showCustomEqSliders = ref(settings.eqPreset === 'custom');
-const sheetTabDirection = ref<'forward' | 'backward'>('forward');
 const spatialSubDirection = ref<'forward' | 'backward'>('forward');
 
-const SHEET_TAB_ORDER: SheetTab[] = ['songEffect', 'spatial', 'engine', 'eq'];
 const SPATIAL_SUB_ORDER: SpatialSubTab[] = ['mine', 'artist', 'headphone', 'market'];
 
-const sheetTabTransition = computed(() =>
-  sheetTabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
-);
 const spatialSubTransition = computed(() =>
-  spatialSubDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+  spatialSubDirection.value === 'forward' ? 'pt-sub-push' : 'pt-sub-pop',
 );
 
 const tabOptions = computed<Array<{ id: SheetTab; label: string }>>(() => [
@@ -99,6 +95,8 @@ const activeTabIndex = computed(() => {
   return idx >= 0 ? idx : 0;
 });
 
+const paneTransition = useApplePaneTransition(activeTabIndex);
+
 const tabUnderlineStyle = computed(() => {
   const n = Math.max(1, tabOptions.value.length);
   const idx = activeTabIndex.value;
@@ -110,9 +108,6 @@ const tabUnderlineStyle = computed(() => {
 
 function selectSheetTab(id: SheetTab) {
   if (activeTab.value === id) return;
-  const fromIdx = SHEET_TAB_ORDER.indexOf(activeTab.value);
-  const toIdx = SHEET_TAB_ORDER.indexOf(id);
-  sheetTabDirection.value = toIdx >= fromIdx ? 'forward' : 'backward';
   echoSystem.haptic('selection');
   activeTab.value = id;
 }
@@ -611,15 +606,17 @@ watch(
             </div>
           </div>
 
-          <!-- Single Unified Scrollable Body with Apple Directional Spring Tab Transitions -->
-          <div class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden am-scroll space-y-3 pb-2 aes-body-stage">
-            <Transition :name="sheetTabTransition" mode="out-in">
-            <!-- ==================== TAB 1: BUILT-IN SONG EFFECTS (ECHOMUSIC STYLE) ==================== -->
+          <!-- Persistent 4-Pane Apple Parallax Stage (ZERO unmount, ZERO flicker, preserved scroll per tab!) -->
+          <div class="pt-pane-stage aes-body-stage">
+            <!-- ==================== PANE 0: BUILT-IN SONG EFFECTS ==================== -->
             <div
-              v-if="activeTab === 'songEffect'"
-              key="songEffect"
-              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
+              class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
+              :class="paneTransition.getPaneClass(0)"
+              :aria-hidden="activeTabIndex !== 0"
               data-audio-tab-song-effect
+            >
+            <div
+              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
@@ -686,12 +683,13 @@ watch(
                 伴奏与人声共享云端 MKV 双音轨，互切零缓冲；效果跨曲持久化，无需每首歌重新开启。
               </div>
             </div>
+            </div>
 
-            <!-- ==================== TAB 3: LOUDNESS & TRANSITIONS ==================== -->
+            <!-- ==================== PANE 2: LOUDNESS & TRANSITIONS ==================== -->
             <div
-              v-else-if="activeTab === 'engine'"
-              key="engine"
-              class="space-y-3"
+              class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
+              :class="paneTransition.getPaneClass(2)"
+              :aria-hidden="activeTabIndex !== 2"
               data-audio-tab-engine
             >
               <div class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden shadow-xs">
@@ -702,12 +700,15 @@ watch(
               </div>
             </div>
 
-            <!-- ==================== TAB 4: LOW-KEY 10-BAND EQ WORKBENCH ==================== -->
+            <!-- ==================== PANE 3: LOW-KEY 10-BAND EQ WORKBENCH ==================== -->
             <div
-              v-else-if="activeTab === 'eq'"
-              key="eq"
-              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
+              class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
+              :class="paneTransition.getPaneClass(3)"
+              :aria-hidden="activeTabIndex !== 3"
               data-audio-tab-eq
+            >
+            <div
+              class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
@@ -804,9 +805,15 @@ watch(
                 </div>
               </div>
             </div>
+            </div>
 
-            <!-- ==================== TAB 2: REDESIGNED SPATIAL EFFECTS ==================== -->
-            <div v-else-if="activeTab === 'spatial'" key="spatial" class="space-y-3" data-audio-tab-spatial>
+            <!-- ==================== PANE 1: REDESIGNED SPATIAL EFFECTS ==================== -->
+            <div
+              class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
+              :class="paneTransition.getPaneClass(1)"
+              :aria-hidden="activeTabIndex !== 1"
+              data-audio-tab-spatial
+            >
               <!-- Ultra-Compact Single-Row Active Bar (Slider expands ONLY when active!) -->
               <div class="rounded-[18px] bg-[var(--bg-card)] px-3.5 py-2.5 space-y-2.5 shadow-xs">
                 <div class="flex items-center justify-between gap-2">
@@ -887,7 +894,8 @@ watch(
                 </button>
               </div>
 
-              <Transition :name="spatialSubTransition" mode="out-in">
+              <div class="pt-tab-overlap">
+              <Transition :name="spatialSubTransition">
               <!-- Sub-Tab 1: Saved / Imported Effects -->
               <div v-if="spatialSubTab === 'mine'" key="mine" class="space-y-2" data-spatial-panel-mine>
                 <div
@@ -1301,8 +1309,8 @@ watch(
                 </div>
               </div>
               </Transition>
+              </div>
             </div>
-            </Transition>
           </div>
         </div>
       </div>

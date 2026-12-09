@@ -1044,7 +1044,15 @@ export function normalizeSong(raw: Record<string, any>): Song {
   const isVip = privilege === 10 || privilege === 8 || Number(raw.pay_type_320 ?? 0) === 3;
   const isGray = privilege === 5 || Number(raw.fail_process ?? 0) === 12;
 
-  const albumIdRaw = raw.album_id ?? raw.AlbumID ?? raw.album_info?.album_id ?? raw.base?.album_id;
+  const albumIdRaw =
+    raw.album_id ??
+    raw.AlbumID ??
+    raw.albuminfo?.id ??
+    raw.albuminfo?.album_id ??
+    raw.album_info?.album_id ??
+    raw.album_info?.id ??
+    raw.album?.id ??
+    raw.base?.album_id;
   const albumId = albumIdRaw && String(albumIdRaw) !== '0' ? String(albumIdRaw) : undefined;
 
   return {
@@ -1063,8 +1071,17 @@ export function normalizeSong(raw: Record<string, any>): Song {
     album: String(
       raw.album_name ??
         raw.AlbumName ??
-        raw.base?.album_name ??
+        raw.albumname ??
+        raw.albuminfo?.name ??
+        raw.albuminfo?.album_name ??
+        raw.album_info?.name ??
         raw.album_info?.album_name ??
+        raw.album?.name ??
+        raw.album?.album_name ??
+        raw.Album?.Name ??
+        raw.base?.album_name ??
+        raw.base?.albumname ??
+        raw.trans_param?.album_name ??
         raw.remark ??
         '',
     ).trim(),
@@ -2236,6 +2253,43 @@ export const kugouApi = {
         const total = Number(data.count ?? data.total ?? 0);
         if (Array.isArray(list) && (list.length > 0 || page > 1)) {
           const songs = list.map(normalizeSong);
+          // Layer 2: KuGou personal cloud endpoint (/v4/get_list_all_file_v3) sometimes omits albuminfo.name.
+          // If >80% of this page lacks album names and we have globalCollectionId, merge album metadata from /playlist/track/all.
+          const missingAlbumCount = songs.filter((s) => !s.album).length;
+          if (options.globalCollectionId && songs.length > 0 && missingAlbumCount / songs.length > 0.8) {
+            try {
+              const pubRes = await callKugouRoute('/playlist/track/all', {
+                id: options.globalCollectionId,
+                page,
+                pagesize,
+              });
+              const pubData = pubRes?.body?.data ?? {};
+              const pubList = pubData.songs ?? pubData.info ?? [];
+              if (Array.isArray(pubList) && pubList.length > 0) {
+                const byHash = new Map<string, { album: string; albumId?: string }>();
+                const byMix = new Map<number, { album: string; albumId?: string }>();
+                for (const rawItem of pubList) {
+                  const norm = normalizeSong(rawItem);
+                  if (!norm.album && !norm.albumId) continue;
+                  const meta = { album: norm.album, albumId: norm.albumId };
+                  if (norm.hash) byHash.set(norm.hash.toLowerCase(), meta);
+                  if (norm.mixSongId) byMix.set(norm.mixSongId, meta);
+                }
+                for (const s of songs) {
+                  if (s.album) continue;
+                  const hit =
+                    (s.hash && byHash.get(s.hash.toLowerCase())) ||
+                    (s.mixSongId ? byMix.get(s.mixSongId) : undefined);
+                  if (hit) {
+                    if (hit.album) s.album = hit.album;
+                    if (!s.albumId && hit.albumId) s.albumId = hit.albumId;
+                  }
+                }
+              }
+            } catch {
+              // ignore enrichment errors; Layer 3 batch privilege/lite will fill any remaining gaps
+            }
+          }
           const hasMore = total > 0 ? page * pagesize < total && songs.length > 0 : songs.length >= Math.min(pagesize, 50);
           return { songs, total, hasMore, pageSizeReturned: songs.length };
         }
@@ -2324,6 +2378,73 @@ export const kugouApi = {
     const clean = fileids.filter((id) => Number.isFinite(id) && id > 0);
     if (!clean.length) return null;
     return callKugouRoute('/playlist/tracks/del', { listid, fileids: clean.join(',') });
+  },
+
+  async enrichSongsAlbumMetadata(
+    songs: Song[],
+    options?: {
+      signal?: { aborted: boolean };
+      batchSize?: number;
+      maxTracks?: number;
+      onBatch?: (updates: Map<string, { album: string; albumId?: string }>) => void;
+    },
+  ): Promise<number> {
+    const batchSize = Math.max(10, Math.min(50, Number(options?.batchSize || 45)));
+    const maxTracks = Math.max(batchSize, Number(options?.maxTracks || 600));
+    const missing = songs
+      .filter((s) => !s.album && Boolean(s.hash))
+      .slice(0, maxTracks);
+    if (!missing.length) return 0;
+
+    let enrichedTotal = 0;
+    for (let i = 0; i < missing.length; i += batchSize) {
+      if (options?.signal?.aborted) break;
+      const chunk = missing.slice(i, i + batchSize);
+      const hashes = chunk.map((s) => String(s.hash || '').trim()).filter(Boolean);
+      if (!hashes.length) continue;
+      const albumIds = chunk.map((s) => (s.albumId && s.albumId !== '0' ? s.albumId : '0'));
+      try {
+        const res = await callKugouRoute('/privilege/lite', {
+          hash: hashes.join(','),
+          album_id: albumIds.join(','),
+          qualities: '128',
+        });
+        if (options?.signal?.aborted) break;
+        const updates = new Map<string, { album: string; albumId?: string }>();
+        const qvList = Array.isArray(res?.body?.quality_vip) ? res.body.quality_vip : [];
+        const dataList = Array.isArray(res?.body?.data) ? res.body.data : [];
+
+        for (const item of qvList) {
+          const h = String(item?.hash || '').trim().toLowerCase();
+          const albumName = String(item?.albumname ?? item?.album_name ?? '').trim();
+          const aid = item?.album_id && String(item.album_id) !== '0' ? String(item.album_id) : undefined;
+          if (h && (albumName || aid)) {
+            updates.set(h, { album: albumName, albumId: aid });
+          }
+        }
+        for (const item of dataList) {
+          const h = String(item?.hash || '').trim().toLowerCase();
+          if (!h) continue;
+          const prev = updates.get(h);
+          const albumName = String(
+            prev?.album || item?.albumname || item?.album_name || item?.albuminfo?.name || '',
+          ).trim();
+          const rawAid = prev?.albumId || item?.album_id || item?.recommend_album_id || '';
+          const aid = rawAid && String(rawAid) !== '0' ? String(rawAid) : undefined;
+          if (albumName || aid) {
+            updates.set(h, { album: albumName, albumId: aid });
+          }
+        }
+
+        if (updates.size > 0) {
+          enrichedTotal += updates.size;
+          options?.onBatch?.(updates);
+        }
+      } catch {
+        // continue gracefully to next chunk
+      }
+    }
+    return enrichedTotal;
   },
 
   async getSongPrivilegeLite(hash: string, albumId?: string) {

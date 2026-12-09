@@ -183,6 +183,60 @@ function triggerLocateCurrent() {
   tableRef.value?.locateCurrentSong(false);
 }
 
+let albumEnrichRunning = false;
+
+async function enrichMissingAlbumsInBackground(targetSongs: Song[], key: string, sig: { aborted: boolean }) {
+  if (albumEnrichRunning || sig.aborted) return;
+  const missingCount = targetSongs.filter((s) => !s.album && Boolean(s.hash)).length;
+  if (missingCount === 0) return;
+
+  albumEnrichRunning = true;
+  let dirty = false;
+  try {
+    // Prioritize visible / currently sorted order so top rows fill in within ~300ms
+    const prioritized = [...filteredSongs.value.filter((s) => !s.album && s.hash)];
+    const seen = new Set(prioritized.map((s) => (s.hash || '').toLowerCase()));
+    for (const s of targetSongs) {
+      const h = (s.hash || '').toLowerCase();
+      if (!s.album && h && !seen.has(h)) {
+        seen.add(h);
+        prioritized.push(s);
+      }
+    }
+
+    await kugouApi.enrichSongsAlbumMetadata(prioritized, {
+      signal: sig,
+      batchSize: 45,
+      maxTracks: 1500,
+      onBatch(updates) {
+        if (sig.aborted || updates.size === 0) return;
+        let changed = false;
+        const nextSongs = songs.value.map((s) => {
+          if (s.album || !s.hash) return s;
+          const hit = updates.get(s.hash.toLowerCase());
+          if (!hit || (!hit.album && !hit.albumId)) return s;
+          changed = true;
+          return {
+            ...s,
+            album: hit.album || s.album,
+            albumId: s.albumId || hit.albumId,
+          };
+        });
+        if (changed) {
+          songs.value = nextSongs;
+          dirty = true;
+        }
+      },
+    });
+
+    if (dirty && !sig.aborted && songs.value.length > 0) {
+      void writePlaylistSnapshot(key, songs.value, totalCount.value || songs.value.length, storePlaylist.value?.totalVer);
+    }
+  } finally {
+    albumEnrichRunning = false;
+  }
+}
+
 async function syncFromCloud(manual = false) {
   if (syncing.value) return;
   const key = cacheKey.value;
@@ -224,6 +278,7 @@ async function syncFromCloud(manual = false) {
       if (manual) {
         ui.showToast(t('playlist.syncedToast', { count: result.songs.length }));
       }
+      void enrichMissingAlbumsInBackground(result.songs, key, sig);
     }
   } catch {
     if (manual) {
@@ -264,13 +319,17 @@ async function bootstrapPlaylist() {
     totalVer: storePlaylist.value?.totalVer,
     trackCount: Math.max(storePlaylist.value?.trackCount || 0, expectedCount.value),
   };
-  // Also auto-refresh once if existing cached snapshot tracks all have missing duration (pre-timelen fix)
+  // Auto-refresh once if legacy cached snapshot tracks are missing durations OR albums (pre-albuminfo fix)
+  const sampleSlice = songs.value.slice(0, 12);
   const missingDurations =
-    songs.value.length > 0 && songs.value.slice(0, 12).every((s) => !s.duration || s.duration <= 0);
-  if (shouldSyncPlaylistSnapshot(snap, cloudMeta) || missingDurations) {
+    sampleSlice.length > 0 && sampleSlice.every((s) => !s.duration || s.duration <= 0);
+  const missingAlbums =
+    sampleSlice.length > 0 && sampleSlice.some((s) => Boolean(s.hash)) && sampleSlice.every((s) => !s.album);
+  if (shouldSyncPlaylistSnapshot(snap, cloudMeta) || missingDurations || missingAlbums) {
     await syncFromCloud(false);
   } else {
     loading.value = false;
+    void enrichMissingAlbumsInBackground(songs.value, key, abortSignal);
   }
 }
 
@@ -358,14 +417,14 @@ onUnmounted(() => {
       <!-- Native PC Inline Filter + Locate Current Toolbar -->
       <div class="px-8 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div
-          class="dt-liquid-pill h-9 w-[280px] max-w-full px-3 rounded-full flex items-center gap-2 focus-within:border-[var(--accent)] transition-colors"
+          class="dt-liquid-pill h-9 w-[320px] max-w-full px-3 rounded-full flex items-center gap-2 focus-within:border-[var(--accent)] transition-colors"
         >
           <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
           <input
             ref="filterInputRef"
             v-model="searchQuery"
             type="text"
-            :placeholder="t('playlist.searchPlaceholder')"
+            placeholder="搜索歌名、歌手或专辑…"
             class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
           />
           <button

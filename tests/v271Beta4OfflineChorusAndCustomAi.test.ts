@@ -81,12 +81,15 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     }
   });
 
-  it('wires offline TrackAcousticProbe chorus climax fallback in NowPlayingSheet + native bridge', () => {
+  it('wires offline TrackAcousticProbe chorus climax fallback in player store + NowPlayingSheet + native bridge', () => {
+    const playerSrc = read('src/stores/player.ts');
+    expect(playerSrc).toContain('tryAcousticClimaxFallback');
+    expect(playerSrc).toContain('echoPlayer?.getTrackAcousticProfile');
+    expect(playerSrc).toContain('clearClimaxTimer');
+
     const npSrc = read('src/components/NowPlayingSheet.vue');
-    expect(npSrc).toContain('resolveAcousticClimaxFallback');
-    expect(npSrc).toContain('echoPlayer.getTrackAcousticProfile');
-    expect(npSrc).toContain('clearClimaxRetryTimer');
-    expect(npSrc).toContain('[player.currentSong?.id, player.currentSong?.hash, ui.nowPlayingOpen]');
+    expect(npSrc).toContain('player.climaxRange');
+    expect(npSrc).toContain('player.jumpToClimax()');
     expect(npSrc).not.toContain(':global(.dark)');
     expect(npSrc).not.toContain('color-mix(');
     expect(npSrc).not.toContain('oklch(');

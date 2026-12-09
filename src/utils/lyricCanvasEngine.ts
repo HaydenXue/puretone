@@ -352,7 +352,7 @@ export function stepLineAlphas(
 export function hitTestLyricLine(
   doc: CanvasLyricDocumentLayout,
   docY: number,
-  hitPaddingY = 10,
+  hitPaddingY = 14,
 ): CanvasLyricLineLayout | null {
   for (let i = 0; i < doc.lines.length; i += 1) {
     const line = doc.lines[i];

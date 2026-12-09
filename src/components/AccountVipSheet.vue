@@ -11,6 +11,7 @@ import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
+import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import { echoSystem } from '@/native/echoSystem';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import ListeningStatsChart from './ListeningStatsChart.vue';
@@ -52,6 +53,8 @@ const activeTabIndex = computed(() => {
   const idx = sectionTabs.value.findIndex((item) => item.id === activeTab.value);
   return idx >= 0 ? idx : 0;
 });
+
+const paneTransition = useApplePaneTransition(activeTabIndex);
 
 const tabThumbStyle = computed(() => {
   const idx = activeTabIndex.value;
@@ -232,7 +235,7 @@ const kugouListenDurationLabel = computed(() => {
               <div
                 ref="profileScrollRef"
                 class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
-                :class="activeTabIndex === 0 ? 'is-active' : 'is-before'"
+                :class="paneTransition.getPaneClass(0)"
                 :aria-hidden="activeTabIndex !== 0"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
                 @touchmove="dragSheet.onBodyTouchMove"
@@ -450,7 +453,7 @@ const kugouListenDurationLabel = computed(() => {
               <div
                 ref="pluginsScrollRef"
                 class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
-                :class="activeTabIndex === 1 ? 'is-active' : activeTabIndex > 1 ? 'is-before' : 'is-after'"
+                :class="paneTransition.getPaneClass(1)"
                 :aria-hidden="activeTabIndex !== 1"
                 @scroll.passive="onPluginsScroll"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
@@ -465,7 +468,7 @@ const kugouListenDurationLabel = computed(() => {
               <div
                 ref="settingsScrollRef"
                 class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
-                :class="activeTabIndex === 2 ? 'is-active' : 'is-after'"
+                :class="paneTransition.getPaneClass(2)"
                 :aria-hidden="activeTabIndex !== 2"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
                 @touchmove="dragSheet.onBodyTouchMove"
