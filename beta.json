@@ -1,14 +1,14 @@
 {
-    "version":  "2.8.1-beta.3",
-    "tag":  "v2.8.1-beta.3",
-    "channel":  "beta",
-    "prerelease":  true,
-    "title":  "弥音 · MELUNE v2.8.1-beta.3 (Beta)",
-    "publishedAt":  "2026-12-10",
-    "releaseNotes":  "### 全链路可寻址歌词/副歌跳转 · 零闪烁苹果视差推滑 · 官方插件统一「弥音接力」UI · iOS 26 五层光学液态玻璃\n\n#### 播放与交互核心修复\n- **彻底根治《夢のしずく (梦的点滴)》等曲目无法点击歌词跳转、无法跳副歌与拖动回弹**：Media3 ExoPlayer 强制开启全格式 CBR/MP3 寻址并新增不可寻址远端流自动热缓存本地切换兜底（无 HTTP Range / chunked 音频自动拉取至临时本地文件原地无缝寻址，切歌自动清理）；原生与前端防回弹窗口同步加固至 1800–2000ms；统一 `player.climaxRange` 并新增歌词重复副歌段/黄金窗口智能兜底，点击「副歌」支持暂停态自动续播；加宽歌词点击命中热区至 14px 并附轻盈点击高光反馈。\n- **彻底消除「音效与音质」「弥音接力」切页闪烁并还原苹果原生推滑动画**：废除触发 WebView 纹理闪烁的旧 `mode=\"out-in\"` 与临时 `will-change`/`scale`，全新抽离 `useApplePaneTransition` 持久多页容器（纯 `translate3d` + `opacity`，完全对齐主页进子页 `.ios-push`/`.ios-pop` 同步视差推滑曲线与左边缘微影，独立记忆每页滚动位置），同步覆盖「我的/扩展/偏好」与「歌曲评论」。\n\n#### 视觉与美学全面升级\n- **「弥音接力」UI 100% 统一至官方插件苹果极简分组体系**：全面对齐 `PluginPanelRenderer`（全圆角药丸分段条 `.pr-segmented` + 纯净 `22px` 分组白/暗卡 + 细分割线列表行 + 统一全圆角胶囊按钮），去除高饱和蓝紫发光大块与杂乱小方块，播放页与扩展中心入口头部 1 像素级完全一致。\n- **重塑「液态通透」与「极透晶莹」为 iOS 26 五层立体光学玻璃**：引入三段凸透镜渐变底面、`1px` 顶光/冷蓝双面折射亮边、外微轮廓描边与高饱和高对比度光学过滤（Chromium 80+ 全兼容），无论纯白浅色页还是 OLED 纯黑深色页均呈现雕琢般立体厚度与水滴透镜质感，绝不“隐身”。",
-    "htmlUrl":  "https://github.com/xhd2005/puretone/releases/tag/v2.8.1-beta.3",
-    "apkFileName":  "MELUNE-v2.8.1-beta.3-release.apk",
-    "apkSizeBytes":  8234359,
-    "apkSha256":  "102a5117a7231a82b80cd38ba7fb4343b2585aa106f4a0b058060eb30d77591a",
-    "githubDownloadUrl":  "https://github.com/xhd2005/puretone/releases/download/v2.8.1-beta.3/MELUNE-v2.8.1-beta.3-release.apk"
+  "version": "2.8.1-beta.3",
+  "tag": "v2.8.1-beta.3",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.8.1-beta.3 (Beta)",
+  "publishedAt": "2026-12-09",
+  "releaseNotes": "### 全链路可寻址歌词/副歌跳转 · 零闪烁苹果视差推滑 · 官方插件统一「弥音接力」UI · iOS 26 五层光学液态玻璃\n\n#### 播放与交互核心修复\n- **彻底根治《夢のしずく (梦的点滴)》等曲目无法点击歌词跳转、无法跳副歌与拖动回弹**：Media3 ExoPlayer 强制开启全格式 CBR/MP3 寻址并新增不可寻址远端流自动热缓存本地切换兜底（无 HTTP Range / chunked 音频自动拉取至临时本地文件原地无缝寻址，切歌自动清理）；原生与前端防回弹窗口同步加固至 1800–2000ms；统一 `player.climaxRange` 并新增歌词重复副歌段/黄金窗口智能兜底，点击「副歌」支持暂停态自动续播；加宽歌词点击命中热区至 14px 并附轻盈点击高光反馈。\n- **彻底消除「音效与音质」「弥音接力」切页闪烁并还原苹果原生推滑动画**：废除触发 WebView 纹理闪烁的旧 `mode=\"out-in\"` 与临时 `will-change`/`scale`，全新抽离 `useApplePaneTransition` 持久多页容器（纯 `translate3d` + `opacity`，完全对齐主页进子页 `.ios-push`/`.ios-pop` 同步视差推滑曲线与左边缘微影，独立记忆每页滚动位置），同步覆盖「我的/扩展/偏好」与「歌曲评论」。\n\n#### 视觉与美学全面升级\n- **「弥音接力」UI 100% 统一至官方插件苹果极简分组体系**：全面对齐 `PluginPanelRenderer`（全圆角药丸分段条 `.pr-segmented` + 纯净 `22px` 分组白/暗卡 + 细分割线列表行 + 统一全圆角胶囊按钮），去除高饱和蓝紫发光大块与杂乱小方块，播放页与扩展中心入口头部 1 像素级完全一致。\n- **重塑「液态通透」与「极透晶莹」为 iOS 26 五层立体光学玻璃**：引入三段凸透镜渐变底面、`1px` 顶光/冷蓝双面折射亮边、外微轮廓描边与高饱和高对比度光学过滤（Chromium 80+ 全兼容），无论纯白浅色页还是 OLED 纯黑深色页均呈现雕琢般立体厚度与水滴透镜质感，绝不“隐身”。",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.8.1-beta.3",
+  "apkFileName": "MELUNE-v2.8.1-beta.3-release.apk",
+  "apkSizeBytes": 8234267,
+  "apkSha256": "fdd3b09b52438572a9da0d775e7f3dd253c66ab81143a68ce6ee87ee838436ee",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.8.1-beta.3/MELUNE-v2.8.1-beta.3-release.apk"
 }
