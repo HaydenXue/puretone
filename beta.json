@@ -1,14 +1,14 @@
 {
-  "version": "2.7.4-beta.5",
-  "tag": "v2.7.4-beta.5",
-  "channel": "beta",
-  "prerelease": true,
-  "title": "弥音 · MELUNE v2.7.4-beta.5 (Beta)",
-  "publishedAt": "2026-12-07",
-  "releaseNotes": "### 液态玻璃光学重塑 · 彻底消除大白边 · 真 iOS 26 柔焦通透质感\n\n#### 本次亮点\n- **彻底消除液态通透与极透晶莹的「大白边」**：全档位边框回归超细 0.5px 极淡微线，彻底移除四面生硬实心白边与重复外框；底部抽屉弹窗独立隔离边缘样式，绝不再受胶囊高光污染。\n- **苹果级 18–28px 细腻柔焦分级**：重新校准四档模糊半径、饱和折射与底色透明度，滚过专辑封面时呈现干净柔美色晕，既拉开明显档位差距，又不让底层歌名文字打架发脏。\n- **全场景统一质感与主题自适应预览**：浅色模式、深色 OLED 模式、全屏播放页圆形流体按钮与设置页实时预览条同步重调，实时预览现已随浅/深主题真实还原底栏折射效果。\n\n#### 体验优化\n- **浅色与深色模式光学双校准**：浅色模式改用极淡冷灰微线勾勒清晰轮廓、深色模式采用克制低对比微光边，搭配柔和悬浮阴影呈现自然层次感。\n- **全屏播放页按钮通透度升级**：降低红心、循环、更多及横屏等圆形玻璃按钮的边框亮度并改用柔化内微光，消除暗底上的刺眼亮白硬圈。\n- **设置页主题自适应玻璃预览**：替换高饱和斜纹背景为浅/深双主题柔和封面色晕画布，右侧新增暗底流体按钮预览区，切换档位即见真实观感。",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.7.4-beta.5",
-  "apkFileName": "MELUNE-v2.7.4-beta.5-release.apk",
-  "apkSizeBytes": 7900160,
-  "apkSha256": "1f4748bcd44a5dde3887adeebe534eee87ca969eac06d02bddb79a9b244f69cb",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.7.4-beta.5/MELUNE-v2.7.4-beta.5-release.apk"
+    "version":  "2.8.0-beta.1",
+    "tag":  "v2.8.0-beta.1",
+    "channel":  "beta",
+    "prerelease":  true,
+    "title":  "弥音 · MELUNE v2.8.0-beta.1 (Beta)",
+    "publishedAt":  "2026-12-09",
+    "releaseNotes":  "### 双端深浅色 OLED 高对比度重构 · PC 家庭无损音乐 NAS · 毫秒精准接力 · 原生 DSD 直解\n\n#### 本次亮点\n- **全站深色 OLED 高对比度视觉重构**：补齐 Tailwind v4 深色变体并重校深浅色三级文字、卡片边界、状态徽章与动态取色前景色，彻底消除亮色封面配白字与暗色文字看不清问题。\n- **PC 变身家庭无损音乐 NAS（免下载直连听大碟）**：连上同 Wi-Fi 的弥音 PC 后，在「弥音接力 → 电脑曲库」即可直接浏览电脑本地曲库并零缓存无损串流播放，完整支持 FLAC / Hi-Res / WAV / DSD64–256 母带与真实专辑封面，进度条秒级拖动零占用手机存储。\n- **双端接力毫秒级精准同步**：重构推送与拉回进度链路，推送瞬间定格真实毫秒进度并立即静音源端、目标端原子定位起播（同曲 0ms 原地同步），彻底根治进度不同步或跳回开头问题。\n- **「弥音接力」回归原生底部抽屉**：与其他手机扩展保持 100% 一致的 iOS 26 圆角底部抽屉体验，内置「接力遥控 / 电脑曲库 / 跨网同步」三段式丝滑切换，支持原生扫码直连电脑。\n\n#### 体验优化\n- **原生支持 DSD 无损母带**：内置纯 Kotlin Media3 DSD 提取器，支持本地及电脑 NAS 串流播放 `.dsf` / `.dff` / `.dsd`。\n- **SHA-256 校验值**：\n  - `MELUNE-v2.8.0-beta.1-release.apk`: `387d60db14da1abab3814e4b4dab97874c4b0b09efda285925bde2e085e036c3`",
+    "htmlUrl":  "https://github.com/xhd2005/puretone/releases/tag/v2.8.0-beta.1",
+    "apkFileName":  "MELUNE-v2.8.0-beta.1-release.apk",
+    "apkSizeBytes":  8207988,
+    "apkSha256":  "387d60db14da1abab3814e4b4dab97874c4b0b09efda285925bde2e085e036c3",
+    "githubDownloadUrl":  "https://github.com/xhd2005/puretone/releases/download/v2.8.0-beta.1/MELUNE-v2.8.0-beta.1-release.apk"
 }
