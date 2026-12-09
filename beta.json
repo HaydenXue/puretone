@@ -1,14 +1,14 @@
 {
-    "version":  "2.8.1-beta.2",
-    "tag":  "v2.8.1-beta.2",
-    "channel":  "beta",
-    "prerelease":  true,
-    "title":  "弥音 · MELUNE v2.8.1-beta.2 (Beta)",
-    "publishedAt":  "2026-12-09",
-    "releaseNotes":  "### 彻底根治安卓深色模式与开屏闪烁 · 缤纷 Apple Continuity 液态玻璃接力 · 听歌档案双端真累加同步 · 零闪屏专辑滑切\n\n#### 紧急修复与底层加固\n- **彻底修复安卓生产包深色模式花屏（绿字 + 灰块）与冷启动闪屏**：修复 `legacyWebViewCssPlugin` 拆解 Tailwind v4 `:where(.dark,.dark *)` 产生全局 `.dark *` 污染规则的缺陷，全面切换为纯后代变体 `@custom-variant dark (.dark \u0026)`；同时修复带透明度修饰符与实心主色合并规则被误写为淡灰/淡紫色的缺陷，并在 Android 原生 WebView 锁定 `isForceDarkAllowed = false` / `isAlgorithmicDarkeningAllowed = false`，根除开屏闪烁与色块错乱。\n- **修复双端重启后假「已互联」与推送失效**：PC 端持久化保存 `device_id`、6 位配对码与已授权令牌，手机端启动后执行真实 `/api/v1/state` 心跳校验与同账号静默 HMAC 重签；新增「在线 / 重连中 / 令牌已过期 / PC 端已关闭 / 离线」精确状态机、双向断连通知 Toast 与手动断开/移除设备入口。\n- **修复「听电脑曲库」无限转圈不播放**：Rust 局域网无损流服务自动清洗 `file:///` URI 协议与中文百分号路径编码，并同步升级 Android `LanStreamDataSource` / `EchoPlaybackService` / 前端播放器错误恢复机制，401 自动静默续签重试，404/503/离线秒停并提示原因，彻底告别卡死转圈。\n- **修复播放页横滑专辑封面时中间闪现下下首歌封面**：为 3 槽位环形轮播新增手势期样式锁与非居中槽位 0ms 隐身防过渡保护，彻底消除回收槽位飞越屏幕中央或旧封面回写问题。\n\n#### 视觉、交互与联动升级\n- **Apple Continuity 缤纷液态玻璃「弥音接力」与丝滑 120Hz 音量滑块**：全面重塑双端接力视觉（高饱和彩色图标方块、清晰实心主按钮、悬浮不裁切顶部标签栏），重构手机端远程电脑音量条为乐观跟手胶囊滑块（80ms 节流 + 900ms 释放保护锁），彻底告别拖动跳动卡顿。\n- **液态玻璃光学材质默认升级为「晶透（Crystal）」**：新安装及仍停留在旧默认「液态」档位的设备自动一次性平滑升级至通透晶透光学材质，保留用户后续手动选择。\n- **方向感知弹簧滑切动效**：为双端「弥音接力」与「音质与音效」（含空间音效子标签）全面接入 Apple 方向感知弹簧切换动画，前进右进左出、后退左进右出。\n- **「同步档案」升级为双端真累加无损 CRDT 同步**：局域网与 WebDAV 同步均采用按设备独立分片（`own` + `peerShards`）机制，手机与电脑听歌时长、次数、曲目排行精确累加且反复同步零重复计算。",
-    "htmlUrl":  "https://github.com/xhd2005/puretone/releases/tag/v2.8.1-beta.2",
-    "apkFileName":  "MELUNE-v2.8.1-beta.2-release.apk",
-    "apkSizeBytes":  8223296,
-    "apkSha256":  "6f5111e36d27fba57c889435e6fd505244b107bc6b3732e5c428aa26ac2422c2",
-    "githubDownloadUrl":  "https://github.com/xhd2005/puretone/releases/download/v2.8.1-beta.2/MELUNE-v2.8.1-beta.2-release.apk"
+  "version": "2.8.1-beta.2",
+  "tag": "v2.8.1-beta.2",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.8.1-beta.2 (Beta)",
+  "publishedAt": "2026-12-09",
+  "releaseNotes": "### 彻底根治安卓深色模式与开屏闪烁 · 缤纷 Apple Continuity 液态玻璃接力 · 听歌档案双端真累加同步 · 零闪屏专辑滑切\n\n#### 紧急修复与底层加固\n- **彻底修复安卓生产包深色模式花屏（绿字 + 灰块）与冷启动闪屏**：修复 `legacyWebViewCssPlugin` 拆解 Tailwind v4 `:where(.dark,.dark *)` 产生全局 `.dark *` 污染规则的缺陷，全面切换为纯后代变体 `@custom-variant dark (.dark &)`；同时修复带透明度修饰符与实心主色合并规则被误写为淡灰/淡紫色的缺陷，并在 Android 原生 WebView 锁定 `isForceDarkAllowed = false` / `isAlgorithmicDarkeningAllowed = false`，根除开屏闪烁与色块错乱。\n- **修复双端重启后假「已互联」与推送失效**：PC 端持久化保存 `device_id`、6 位配对码与已授权令牌，手机端启动后执行真实 `/api/v1/state` 心跳校验与同账号静默 HMAC 重签；新增「在线 / 重连中 / 令牌已过期 / PC 端已关闭 / 离线」精确状态机、双向断连通知 Toast 与手动断开/移除设备入口。\n- **修复「听电脑曲库」无限转圈不播放**：Rust 局域网无损流服务自动清洗 `file:///` URI 协议与中文百分号路径编码，并同步升级 Android `LanStreamDataSource` / `EchoPlaybackService` / 前端播放器错误恢复机制，401 自动静默续签重试，404/503/离线秒停并提示原因，彻底告别卡死转圈。\n- **修复播放页横滑专辑封面时中间闪现下下首歌封面**：为 3 槽位环形轮播新增手势期样式锁与非居中槽位 0ms 隐身防过渡保护，彻底消除回收槽位飞越屏幕中央或旧封面回写问题。\n\n#### 视觉、交互与联动升级\n- **Apple Continuity 缤纷液态玻璃「弥音接力」与丝滑 120Hz 音量滑块**：全面重塑双端接力视觉（高饱和彩色图标方块、清晰实心主按钮、悬浮不裁切顶部标签栏），重构手机端远程电脑音量条为乐观跟手胶囊滑块（80ms 节流 + 900ms 释放保护锁），彻底告别拖动跳动卡顿。\n- **液态玻璃光学材质默认升级为「晶透（Crystal）」**：新安装及仍停留在旧默认「液态」档位的设备自动一次性平滑升级至通透晶透光学材质，保留用户后续手动选择。\n- **方向感知弹簧滑切动效**：为双端「弥音接力」与「音质与音效」（含空间音效子标签）全面接入 Apple 方向感知弹簧切换动画，前进右进左出、后退左进右出。\n- **「同步档案」升级为双端真累加无损 CRDT 同步**：局域网与 WebDAV 同步均采用按设备独立分片（`own` + `peerShards`）机制，手机与电脑听歌时长、次数、曲目排行精确累加且反复同步零重复计算。",
+  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.8.1-beta.2",
+  "apkFileName": "MELUNE-v2.8.1-beta.2-release.apk",
+  "apkSizeBytes": 8223184,
+  "apkSha256": "ee56a0d36a72cd843d4059a979f5d26377787ab181e79a9e3f1160b008bc7a98",
+  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.8.1-beta.2/MELUNE-v2.8.1-beta.2-release.apk"
 }
