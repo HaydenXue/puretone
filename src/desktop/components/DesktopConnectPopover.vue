@@ -79,7 +79,7 @@ function openFullConnectView() {
             :key="c.deviceId"
             class="px-2.5 py-2 rounded-[11px] bg-[#34c759]/10 border border-[#34c759]/25 flex items-center gap-2.5"
           >
-            <Icon :icon="iconDeviceMobile" class="w-4 h-4 text-[#249c43] dark:text-[#4ade80] shrink-0" />
+            <Icon :icon="iconDeviceMobile" class="w-4 h-4 text-[var(--tone-success-fg)] shrink-0" />
             <div class="min-w-0 flex-1">
               <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{{ c.deviceName }}</div>
               <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ c.hostIp }} · 已连接遥控/接力</div>

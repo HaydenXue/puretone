@@ -177,7 +177,7 @@ watch(albumId, () => void loadAlbum());
         <div class="w-full max-w-sm grid grid-cols-2 gap-3 pt-1">
           <button
             type="button"
-            class="h-11 rounded-[14px] am-accent-bg text-white text-[14.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 shadow-xs am-tap"
+            class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 shadow-xs am-tap"
             :disabled="!songs.length"
             @click="playAll"
           >

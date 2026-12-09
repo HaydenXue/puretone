@@ -548,7 +548,7 @@ onBeforeUnmount(() => {
             >
               <span
                 class="w-8 h-8 rounded-[10px] flex items-center justify-center mb-1.5"
-                :class="selectedPoolId === pool.id ? 'am-accent-bg text-white' : 'bg-[var(--bg-subtle)] am-accent-text'"
+                :class="selectedPoolId === pool.id ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-subtle)] am-accent-text'"
               >
                 <Icon :icon="pool.icon" class="w-4 h-4" />
               </span>
@@ -607,7 +607,7 @@ onBeforeUnmount(() => {
             :key="cat"
             type="button"
             class="px-3.5 h-8 rounded-full text-[12.5px] font-semibold border-0 shrink-0 am-tap"
-            :class="activeStationCat === cat ? 'am-accent-bg text-white' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+            :class="activeStationCat === cat ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
             @click="activeStationCat = cat"
           >
             {{ cat }}
@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
           </div>
           <button
             type="button"
-            class="h-9 px-4 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 am-tap inline-flex items-center gap-1.5"
+            class="h-9 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 am-tap inline-flex items-center gap-1.5"
             data-fm-stations-retry-btn
             @click="loadStations(true)"
           >

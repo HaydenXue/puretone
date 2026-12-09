@@ -847,7 +847,7 @@ watch(
                   class="flex-1 h-8.5 rounded-[12px] text-[12.5px] font-semibold border-0 am-tap transition-colors"
                   :class="
                     spatialSubTab === sub.id
-                      ? 'am-accent-bg text-white shadow-xs'
+                      ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                       : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                   "
                   @click="echoSystem.haptic('selection'); spatialSubTab = sub.id"
@@ -1060,7 +1060,7 @@ watch(
                         class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 shrink-0 am-tap"
                         :class="
                           selectedBrandId === b.brandId
-                            ? 'am-accent-bg text-white shadow-xs'
+                            ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                             : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                         "
                         @click="selectBrand(b.brandId, showAllBrands)"
@@ -1162,7 +1162,7 @@ watch(
                       class="px-3 h-7.5 rounded-full text-[12px] font-semibold border-0 am-tap"
                       :class="
                         marketSort === opt.id
-                          ? 'am-accent-bg text-white'
+                          ? 'am-accent-bg text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                       "
                       @click="selectMarketSort(opt.id)"

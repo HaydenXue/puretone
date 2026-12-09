@@ -63,8 +63,8 @@ watch(
         <!-- Clean Verified Safety Badge (always friendly for normal users) -->
         <div class="rounded-2xl bg-[#34c759]/10 px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
-            <Icon :icon="iconShieldCheck" class="w-4.5 h-4.5 text-[#239941] shrink-0" />
-            <span class="text-[12.5px] font-semibold text-[#239941] truncate">
+            <Icon :icon="iconShieldCheck" class="w-4.5 h-4.5 text-[var(--tone-success-fg)] shrink-0" />
+            <span class="text-[12.5px] font-semibold text-[var(--tone-success-fg)] truncate">
               {{ t('plugins.safeVerifiedPill') }}
             </span>
           </div>
@@ -115,7 +115,7 @@ watch(
           </button>
           <button
             type="button"
-            class="h-11 rounded-full am-accent-bg text-white text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
+            class="h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
             :disabled="isInstalling"
             @click="plugins.confirmPendingInstall()"
           >

@@ -242,7 +242,9 @@ export function applyLiquidGlassToDocument(
 ): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  const vars = computeLiquidGlassVars(presetOrIntensity, isDark);
+  const preset = sanitizeLiquidGlassPreset(presetOrIntensity);
+  root.setAttribute('data-liquid-glass', preset);
+  const vars = computeLiquidGlassVars(preset, isDark);
   for (const [key, value] of Object.entries(vars)) {
     root.style.setProperty(key, value);
   }

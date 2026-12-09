@@ -711,7 +711,7 @@ onUnmounted(() => {
         <div class="grid grid-cols-2 gap-3 mt-4.5 max-w-sm mx-auto">
           <button
             type="button"
-            class="h-11 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
+            class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
             :disabled="!filteredSongs.length"
             @click="player.playQueue(filteredSongs, 0)"
           >
@@ -831,7 +831,7 @@ onUnmounted(() => {
           <div class="batch-dock lg-capsule px-2.5 py-2 flex items-center gap-2">
             <button
               type="button"
-              class="flex-1 h-11 rounded-full am-accent-bg text-white text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap disabled:opacity-45 shadow-xs"
+              class="flex-1 h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap disabled:opacity-45 shadow-xs"
               :disabled="!selectedSongs.length || batchBusy"
               @click="handleBatchAdd"
             >
@@ -901,7 +901,7 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                class="h-11 rounded-full am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap shadow-xs"
+                class="h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 am-tap shadow-xs"
                 @click="confirmBatchDownload"
               >
                 {{ t('playlist.batchDownloadConfirmBtn', { count: batchDownloadConfirmSongs.length }) }}
@@ -1091,7 +1091,7 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="submit"
-                  class="h-11 rounded-full am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap disabled:opacity-45 shadow-xs"
+                  class="h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 am-tap disabled:opacity-45 shadow-xs"
                   :disabled="editSaving || !editName.trim()"
                 >
                   {{ editSaving ? t('common.loading') : t('playlist.saveConfirm') }}

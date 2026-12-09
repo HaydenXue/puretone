@@ -427,7 +427,7 @@ async function handleSharePoster() {
           <div class="shrink-0 px-5 pt-2.5 pb-[calc(var(--safe-bottom)+16px)] am-hairline-t grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              class="h-11 rounded-[14px] am-accent-bg text-white text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
+              class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
               :disabled="saving"
               @click="handleSavePoster"
             >

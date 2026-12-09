@@ -37,10 +37,26 @@ export function isLocalAudioUri(url?: string | null): boolean {
   return /^content:\/\//i.test(clean) || /^file:\/\//i.test(clean) || /^blob:/i.test(clean);
 }
 
+/**
+ * Recognizes authenticated RFC1918 LAN PC Lossless NAS stream URLs served by MELUNE Desktop Connect.
+ * Bypasses KuGou API lookup and SimpleCache so FLAC / Hi-Res / DSD stream at 0 disk cost!
+ */
+export function isLanNasAudioUri(url?: string | null): boolean {
+  const clean = String(url || '').trim();
+  if (!/^http:\/\//i.test(clean)) return false;
+  return /^http:\/\/(?:127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):\d+\/api\/v1\/stream\/local(?:[?#]|$)/i.test(
+    clean,
+  );
+}
+
+export function isDirectAudioUri(url?: string | null): boolean {
+  return isLocalAudioUri(url) || isLanNasAudioUri(url);
+}
+
 export function classifyAudioSourceBucket(sourceTag?: string, isUnblocked?: boolean): string {
   const tag = String(sourceTag || '').trim();
   if (tag === '试听片段' || /试听/i.test(tag)) return 'trial';
-  if (/本地缓存|本地音频|本地无损|本地音乐/i.test(tag)) return 'local';
+  if (/本地缓存|本地音频|本地无损|本地音乐|PC 无损 NAS|PC NAS/i.test(tag)) return 'local';
   if (/酷狗异版|kugou-alt/i.test(tag)) return 'kugou-alt';
   if (/酷我|kuwo/i.test(tag)) return 'kuwo';
   if (/joox/i.test(tag)) return 'joox';
@@ -419,18 +435,19 @@ export async function resolvePlayableStream(
   preferredQuality: AudioQuality = '320',
   options: { enableUnblock?: boolean; bypassCache?: boolean; forceUnblock?: boolean } = {},
 ): Promise<ResolvedStream> {
-  // 0. Local device audio fast-path (content:// or file:// plays 0ms offline directly via Media3 DefaultDataSource)
-  if (isLocalAudioUri(song.resolvedUrl)) {
+  // 0. Local device audio or PC LAN Lossless NAS stream fast-path (0ms direct stream, zero disk duplication!)
+  if (isLocalAudioUri(song.resolvedUrl) || isLanNasAudioUri(song.resolvedUrl)) {
+    const isNas = isLanNasAudioUri(song.resolvedUrl);
     const rawTag = String(song.sourceTag || '').trim();
     const isLossless =
       song.resolvedQuality === 'flac' ||
       song.resolvedQuality === 'high' ||
-      /flac|wav|ape|alac|dsd|无损/i.test(rawTag) ||
-      /\.(flac|wav|ape|alac|dsf|dff)(?:$|\?)/i.test(song.resolvedUrl || '');
+      /flac|wav|ape|alac|dsd|dsf|dff|hi-res|无损/i.test(rawTag) ||
+      /\.(flac|wav|ape|alac|dsf|dff|dsd)(?:$|\?)/i.test(song.resolvedUrl || '');
     return {
       url: song.resolvedUrl!,
       quality: song.resolvedQuality || (isLossless ? 'flac' : '320'),
-      sourceTag: rawTag || (isLossless ? '本地无损 FLAC' : '本地音频'),
+      sourceTag: rawTag || (isNas ? (isLossless ? 'PC 无损 NAS' : 'PC 曲库 NAS') : isLossless ? '本地无损 FLAC' : '本地音频'),
       isUnblocked: false,
       cacheKey: undefined,
     };

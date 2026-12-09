@@ -381,7 +381,7 @@ onUnmounted(() => {
             :class="[
               desktop.sidebarCollapsed ? 'justify-center px-0' : '',
               isRouteActive(item.path)
-                ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                ? 'dt-nav-active'
                 : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]',
             ]"
             :title="desktop.sidebarCollapsed ? item.label : undefined"
@@ -410,7 +410,7 @@ onUnmounted(() => {
             :class="[
               desktop.sidebarCollapsed ? 'justify-center px-0' : '',
               isRouteActive(item.path)
-                ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                ? 'dt-nav-active'
                 : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]',
             ]"
             :title="desktop.sidebarCollapsed ? item.label : undefined"
@@ -439,7 +439,7 @@ onUnmounted(() => {
             :class="[
               desktop.sidebarCollapsed ? 'justify-center px-0' : '',
               isPinnedExtensionActive(ext)
-                ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                ? 'dt-nav-active'
                 : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]',
             ]"
             :title="desktop.sidebarCollapsed ? ext.label : undefined"
@@ -577,7 +577,7 @@ onUnmounted(() => {
               class="w-full h-10 px-2 rounded-[11px] border-0 flex items-center gap-2.5 text-left transition-all cursor-pointer relative"
               :class="[
                 isPlaylistActive(pl)
-                  ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                  ? 'dt-nav-active'
                   : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]',
                 desktop.dragHoverPlaylistId === pl.id ? 'dt-drop-target-active scale-[1.01]' : '',
               ]"
@@ -627,7 +627,7 @@ onUnmounted(() => {
               class="w-full h-10 px-2 rounded-[11px] border-0 flex items-center gap-2.5 text-left transition-all cursor-pointer relative"
               :class="[
                 isPlaylistActive(pl)
-                  ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                  ? 'dt-nav-active'
                   : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]',
                 desktop.dragHoverPlaylistId === pl.id ? 'dt-drop-target-active scale-[1.01]' : '',
               ]"
@@ -678,7 +678,7 @@ onUnmounted(() => {
               class="w-full h-10 px-2 rounded-[11px] border-0 flex items-center gap-2.5 text-left transition-all cursor-pointer relative"
               :class="
                 isPlaylistActive(pl)
-                  ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                  ? 'dt-nav-active'
                   : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
               "
               :title="pl.name"

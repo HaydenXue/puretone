@@ -285,7 +285,7 @@ onUnmounted(() => {
                 class="amm-ring amm-ring-inner"
                 :style="{ transform: `scale(${ring1Scale.toFixed(3)})` }"
               />
-              <div class="relative w-18 h-18 rounded-full am-accent-bg text-white flex items-center justify-center shadow-lg">
+              <div class="relative w-18 h-18 rounded-full am-accent-bg text-[var(--accent-fg)] flex items-center justify-center shadow-lg">
                 <Icon :icon="iconWaveSine" class="w-8 h-8" />
               </div>
             </div>
@@ -312,7 +312,7 @@ onUnmounted(() => {
             </div>
             <button
               type="button"
-              class="h-10 px-5 rounded-full am-accent-bg text-white text-[13.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
+              class="h-10 px-5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
               data-audio-match-retry
               @click="startSession"
             >
@@ -355,7 +355,7 @@ onUnmounted(() => {
 
               <button
                 type="button"
-                class="h-9 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                class="h-9 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
                 @click="handlePlayMatch(item)"
               >
                 <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5" />

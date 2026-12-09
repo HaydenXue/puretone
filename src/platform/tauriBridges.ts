@@ -96,6 +96,34 @@ export interface ConnectPeerInfo {
   lastSeenMs: number;
 }
 
+export interface ConnectNasTrackInput {
+  id: string;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  sizeBytes: number;
+  format: string;
+  mimeType: string;
+  folder?: string;
+  coverFilePath?: string | null;
+  coverDataUrl?: string | null;
+}
+
+export interface ConnectNasTrackMeta {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  sizeBytes: number;
+  format: string;
+  mimeType: string;
+  folder: string;
+  hasCover: boolean;
+}
+
 export interface ConnectServerInfo {
   running: boolean;
   discoveryEnabled: boolean;
@@ -108,6 +136,8 @@ export interface ConnectServerInfo {
   accountFp: string;
   peers: ConnectPeerInfo[];
   connectedClients: ConnectPeerInfo[];
+  nasTrackCount?: number;
+  nasLosslessCount?: number;
 }
 
 export interface ConnectPlaybackSnapshotPayload {
@@ -404,6 +434,9 @@ export const tauriConnectBridge = {
   },
   updateSnapshot(snapshot: ConnectPlaybackSnapshotPayload): Promise<void> {
     return tauriInvoke<void>('echo_connect_update_snapshot', { snapshot });
+  },
+  syncLocalLibrary(tracks: ConnectNasTrackInput[]): Promise<ConnectServerInfo> {
+    return tauriInvoke<ConnectServerInfo>('echo_connect_sync_local_library', { tracks });
   },
   onRemoteCommand(cb: (ev: ConnectRemoteCommandEvent) => void): Promise<() => void> {
     return tauriListen<ConnectRemoteCommandEvent>('echo-connect://remote-command', cb);

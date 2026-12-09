@@ -178,7 +178,7 @@ async function handleCreateAndAdd() {
               <p class="text-[14px] text-[var(--text-secondary)] m-0">{{ t('playlist.needLogin') }}</p>
               <button
                 type="button"
-                class="px-6 h-10 rounded-full am-accent-bg text-white text-[14px] font-semibold border-0 am-tap"
+                class="px-6 h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 am-tap"
                 @click="ui.addToPlaylistSongs = null; ui.loginModalOpen = true"
               >
                 {{ t('home.loginNow') }}
@@ -221,7 +221,7 @@ async function handleCreateAndAdd() {
                     </label>
                     <button
                       type="submit"
-                      class="px-4 h-9 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 inline-flex items-center gap-1 am-tap disabled:opacity-45"
+                      class="px-4 h-9 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 inline-flex items-center gap-1 am-tap disabled:opacity-45"
                       :disabled="creatingAndAdding || !newName.trim()"
                     >
                       <Icon :icon="iconCheck" class="w-4 h-4" />
@@ -255,7 +255,7 @@ async function handleCreateAndAdd() {
                   <div class="w-12 h-12 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 shadow-xs flex items-center justify-center">
                     <div
                       v-if="pl.isFavorite && !pl.coverUrl"
-                      class="w-full h-full am-accent-bg text-white flex items-center justify-center"
+                      class="w-full h-full am-accent-bg text-[var(--accent-fg)] flex items-center justify-center"
                     >
                       <Icon :icon="iconHeartFilled" class="w-5 h-5" />
                     </div>

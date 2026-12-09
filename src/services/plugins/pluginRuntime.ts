@@ -1375,7 +1375,7 @@ class MelunePluginRuntime {
     const entry = this.loaded.get(pluginId);
     if (!entry || entry.lastError) return null;
     if (entry.deviceConnect) {
-      return isDesktopUiMode() ? '/desktop/connect' : '/connect';
+      return isDesktopUiMode() ? '/desktop/connect' : 'sheet:connect';
     }
     if (entry.mediaDownloader && isDesktopUiMode()) {
       return '/desktop/downloads';

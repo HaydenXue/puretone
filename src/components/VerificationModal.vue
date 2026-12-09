@@ -31,7 +31,7 @@ const accounts = useAccountsStore();
           </button>
           <button
             type="button"
-            class="h-11 rounded-[12px] am-accent-bg text-white text-[15px] font-semibold border-0 am-tap"
+            class="h-11 rounded-[12px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 am-tap"
             @click="accounts.resolveVerification(true)"
           >
             重试请求

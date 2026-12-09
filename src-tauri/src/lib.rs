@@ -1036,6 +1036,7 @@ pub fn run() {
             connect::echo_connect_set_device_name,
             connect::echo_connect_rotate_pin,
             connect::echo_connect_update_snapshot,
+            connect::echo_connect_sync_local_library,
             // Desktop Window, MiniPlayer, Floating Lyrics, System & Theme
             echo_sys_launch_flags,
             echo_sys_save_image,

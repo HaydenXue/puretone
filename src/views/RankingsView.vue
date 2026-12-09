@@ -132,7 +132,7 @@ watch(
           class="px-3.5 h-8 rounded-full text-[12.5px] font-semibold shrink-0 am-tap transition-colors"
           :class="
             activeZone === z
-              ? 'am-accent-bg text-white border border-transparent shadow-xs'
+              ? 'am-accent-bg text-[var(--accent-fg)] border border-transparent shadow-xs'
               : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--hairline)]'
           "
           @click="echoSystem.haptic('selection'); activeZone = z"
@@ -152,7 +152,7 @@ watch(
         <p class="text-[14px] text-[var(--text-secondary)] m-0">暂无榜单数据，请检查网络后重试</p>
         <button
           type="button"
-          class="px-4 h-9 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
+          class="px-4 h-9 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
           @click="loadRankings"
         >
           <Icon :icon="iconRefresh" class="w-4 h-4" />

@@ -167,7 +167,7 @@ function platformBadge(cand: UnblockCandidate): string {
               </div>
               <button
                 type="button"
-                class="h-10 px-5 rounded-full am-accent-bg text-white text-[13.5px] font-semibold border-0 am-tap"
+                class="h-10 px-5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 am-tap"
                 @click="openPluginHub"
               >
                 {{ t('sources.goPluginHub') }}
@@ -231,7 +231,7 @@ function platformBadge(cand: UnblockCandidate): string {
                   </button>
                   <button
                     type="button"
-                    class="h-9 px-3 rounded-full am-accent-bg text-white text-[12px] font-semibold border-0 flex items-center gap-1 am-tap"
+                    class="h-9 px-3 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 flex items-center gap-1 am-tap"
                     :disabled="Boolean(applyingId)"
                     @click="pick(cand, true)"
                   >

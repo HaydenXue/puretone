@@ -21,6 +21,7 @@ import { isDesktopRuntime } from '@/platform/runtime';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import DesktopSongTable from '../DesktopSongTable.vue';
 import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
 import {
@@ -34,6 +35,7 @@ import { formatFileSize, importDroppedAudioFiles, localTrackToSong } from '../lo
 const FOLDERS_KV_KEY = 'desktop.localFolders.v1';
 
 const player = usePlayerStore();
+const connect = useConnectStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -253,6 +255,8 @@ async function scanLibrary() {
     tracks.value = res.tracks || [];
     discoveredFolders.value = res.folders || [];
     hasScanned.value = true;
+    // Sync scanned local library immediately to PC Lossless NAS gateway for Mobile streaming
+    void connect.syncPcLocalLibraryToNas(tracks.value);
     // Immediately hydrate offline/cached/large covers + silently auto-match up to 40 missing covers
     void runCoverHydration(true);
   } finally {

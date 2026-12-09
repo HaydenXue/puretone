@@ -140,18 +140,23 @@ async function handleHandoffToPc() {
     return;
   }
   echoSystem.haptic('medium');
+  const capturedMs = Math.max(0, Math.round(player.getInterpolatedTimeMs()));
+  const wasPlaying = player.isPlaying;
+  if (wasPlaying) {
+    await player.togglePlay(false);
+  }
   const ok = await connect.pushHandoffToRemoteHost({
     queue: player.queue,
     currentIndex: Math.max(0, player.currentIndex),
-    positionMs: player.getInterpolatedTimeMs(),
+    positionMs: capturedMs,
     isPlaying: true,
     playMode: player.playMode,
   });
   if (ok) {
-    if (player.isPlaying) void player.togglePlay(false);
-    ui.showToast(`已无缝接力至「${connect.activeRemoteHost.deviceName}」`);
+    ui.showToast(`已精准接力至「${connect.activeRemoteHost.deviceName}」`);
     connect.startRemoteStatusPolling();
   } else {
+    if (wasPlaying) void player.togglePlay(true);
     ui.showToast('接力发送失败，请检查同 Wi-Fi 连接');
   }
 }
@@ -163,11 +168,8 @@ async function handlePullBackToPhone() {
     ui.showToast('电脑当前暂无可拉回的播放队列');
     return;
   }
-  await player.playQueue(res.queue, res.currentIndex, res.playMode);
-  if (res.positionMs > 1500) {
-    setTimeout(() => void player.seek(res.positionMs), 450);
-  }
-  ui.showToast('已无缝拉回手机继续播放');
+  await player.applyHandoffState(res);
+  ui.showToast('已精准拉回手机继续播放');
 }
 
 async function handleSyncLanStats() {
@@ -263,10 +265,7 @@ async function syncWebDavNow() {
               </div>
             </div>
           </div>
-          <span
-            class="px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0"
-            style="background: rgba(52, 199, 89, 0.18); color: #249c43;"
-          >
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold pt-tone-success shrink-0">
             已连接
           </span>
         </div>

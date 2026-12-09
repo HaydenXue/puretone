@@ -73,8 +73,8 @@ const greetingText = computed(() => {
 });
 
 function pluginBadgeClass(tone?: MelunePanelBadge['tone']): string {
-  if (tone === 'success') return 'bg-[#34c759]/14 text-[#239941]';
-  if (tone === 'warning') return 'bg-[#ff9500]/14 text-[#c97200]';
+  if (tone === 'success') return 'pt-tone-success';
+  if (tone === 'warning') return 'pt-tone-warning';
   if (tone === 'accent') return 'bg-[var(--bg-subtle)] am-accent-text';
   return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
@@ -240,7 +240,7 @@ watch(
           </div>
           <button
             type="button"
-            class="px-4 h-9 rounded-full am-accent-bg text-white text-[13.5px] font-semibold border-0 shrink-0 am-tap"
+            class="px-4 h-9 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 shrink-0 am-tap"
             @click="ui.loginModalOpen = true"
           >
             {{ t('home.loginNow') }}
@@ -358,7 +358,7 @@ watch(
           @click="loadPublicDiscovery(true)"
         >
           <span class="text-[13px] text-[var(--text-secondary)]">网络较慢，发现页暂未加载完成</span>
-          <span class="px-3 h-7 rounded-full am-accent-bg text-white text-[12px] font-semibold inline-flex items-center shrink-0">
+          <span class="px-3 h-7 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold inline-flex items-center shrink-0">
             点击重试
           </span>
         </button>

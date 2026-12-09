@@ -228,8 +228,8 @@ function handleQuickUpdate(pluginId: string) {
 }
 
 function badgeClass(tone?: MelunePanelBadge['tone']): string {
-  if (tone === 'success') return 'bg-[#34c759]/14 text-[#239941]';
-  if (tone === 'warning') return 'bg-[#ff9500]/14 text-[#c97200]';
+  if (tone === 'success') return 'pt-tone-success';
+  if (tone === 'warning') return 'pt-tone-warning';
   if (tone === 'accent') return 'bg-[var(--bg-subtle)] am-accent-text';
   return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
@@ -254,7 +254,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           class="h-8.5 rounded-full text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 transition-colors"
           :class="
             activeSubTab === 'installed'
-              ? 'am-accent-bg text-white shadow-xs'
+              ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
               : 'bg-transparent text-[var(--text-secondary)]'
           "
           @click="switchSubTab('installed')"
@@ -274,7 +274,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           class="h-8.5 rounded-full text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 transition-colors"
           :class="
             activeSubTab === 'store'
-              ? 'am-accent-bg text-white shadow-xs'
+              ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
               : 'bg-transparent text-[var(--text-secondary)]'
           "
           @click="switchSubTab('store')"
@@ -306,7 +306,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         class="w-10 h-10 rounded-full shadow-xs border-0 flex items-center justify-center shrink-0 am-tap"
         :class="
           showMenuPanel
-            ? 'am-accent-bg text-white'
+            ? 'am-accent-bg text-[var(--accent-fg)]'
             : 'bg-[var(--bg-card)] text-[var(--text-primary)]'
         "
         :aria-label="t('plugins.hubSettings')"
@@ -321,7 +321,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
       v-if="plugins.safeMode"
       class="rounded-[18px] bg-[#ff9500]/12 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
     >
-      <div class="flex items-center gap-2 min-w-0 text-[12.5px] font-medium text-[#c97200]">
+      <div class="flex items-center gap-2 min-w-0 text-[12.5px] font-medium text-[var(--tone-warning-fg)]">
         <Icon :icon="iconShieldCheck" class="w-4 h-4 shrink-0" />
         <span class="truncate">{{ t('plugins.safeModeActiveBanner') }}</span>
       </div>
@@ -407,7 +407,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             />
             <button
               type="button"
-              class="h-9.5 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+              class="h-9.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
               :disabled="adding || !sourceInput.trim()"
               @click="handleImportSource"
             >
@@ -504,7 +504,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </div>
         <button
           type="button"
-          class="h-8.5 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap"
+          class="h-8.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap"
           :disabled="plugins.updatingAll"
           @click="handleUpdateAll"
         >
@@ -569,7 +569,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               <button
                 v-if="plugins.getAvailableUpdate(item.manifest.id)"
                 type="button"
-                class="h-8 px-3 rounded-full am-accent-bg text-white text-[12px] font-semibold border-0 am-tap"
+                class="h-8 px-3 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 am-tap"
                 @click="handleQuickUpdate(item.manifest.id)"
               >
                 {{ t('plugins.btnUpdate') }}
@@ -611,7 +611,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </p>
         <button
           type="button"
-          class="h-10 px-5 rounded-full am-accent-bg text-white text-[13.5px] font-semibold border-0 am-tap"
+          class="h-10 px-5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 am-tap"
           @click="switchSubTab('store')"
         >
           {{ t('plugins.browseStore') }}
@@ -677,7 +677,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           class="h-8 px-3.5 rounded-full text-[12.5px] font-semibold border-0 shrink-0 am-tap transition-colors"
           :class="
             selectedCategory === cat.id
-              ? 'am-accent-bg text-white shadow-xs'
+              ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
               : 'bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-xs'
           "
           @click="echoSystem.haptic('selection'); selectedCategory = cat.id"
@@ -710,7 +710,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         <p class="text-[12px] text-[var(--text-secondary)] m-0">{{ plugins.defaultLoadError }}</p>
         <button
           type="button"
-          class="h-9.5 px-5 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 am-tap"
+          class="h-9.5 px-5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 am-tap"
           @click="plugins.ensureDefaultRegistryLoaded()"
         >
           {{ t('plugins.retrySync') }}
@@ -759,7 +759,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                 ? 'bg-[#ff9500] text-white'
                 : plugins.getInstalledPlugin(item.manifest.id)
                   ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                  : 'am-accent-bg text-white'
+                  : 'am-accent-bg text-[var(--accent-fg)]'
             "
             @click="handleStoreAction(item)"
           >
@@ -785,7 +785,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         <button
           v-if="!plugins.hasDefaultRegistry"
           type="button"
-          class="h-9.5 px-5 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 am-tap"
+          class="h-9.5 px-5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 am-tap"
           @click="handleRestoreDefault"
         >
           {{ t('plugins.restoreDefaultSource') }}

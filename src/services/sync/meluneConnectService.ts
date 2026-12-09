@@ -4,11 +4,14 @@ import type { PlayMode, Song } from '@/types/music';
 import { isDesktopRuntime } from '@/platform/runtime';
 import {
   tauriConnectBridge,
+  type ConnectNasTrackInput,
+  type ConnectNasTrackMeta,
   type ConnectPeerInfo,
   type ConnectPlaybackSnapshotPayload,
   type ConnectServerInfo,
   type ConnectTrackReceivedEvent,
 } from '@/platform/tauriBridges';
+import type { LocalAudioTrackInfo } from '@/native/echoSystem';
 import { Capacitor } from '@capacitor/core';
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem } from '@/native/echoSystem';
@@ -179,7 +182,19 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     accountFp: '',
     peers: [],
     connectedClients: [],
+    nasTrackCount: 0,
+    nasLosslessCount: 0,
   });
+
+  // Mobile Client-Side Remote PC Lossless NAS Catalog
+  const nasTracks = ref<ConnectNasTrackMeta[]>([]);
+  const nasTotal = ref(0);
+  const nasTotalSizeBytes = ref(0);
+  const nasLosslessCount = ref(0);
+  const nasLoading = ref(false);
+  const nasError = ref('');
+  const nasCoverMap = ref<Record<string, string>>({});
+  const nasCoverInFlight = new Set<string>();
 
   // Mobile / Client-Side Discovered & Paired PC Hosts
   const localClientDeviceId = ref('');
@@ -274,6 +289,42 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   async function pushPcPlaybackSnapshot(snapshot: ConnectPlaybackSnapshotPayload) {
     if (!isDesktopRuntime()) return;
     await tauriConnectBridge.updateSnapshot(snapshot).catch(() => {});
+  }
+
+  async function syncPcLocalLibraryToNas(explicitTracks?: LocalAudioTrackInfo[]) {
+    if (!isDesktopRuntime()) return;
+    try {
+      let sourceTracks = explicitTracks;
+      if (!sourceTracks) {
+        const savedFolders = await echoSystem.kvGetJson<string[]>('desktop.localFolders.v1', []).catch(() => []);
+        const scanRes = await echoSystem.scanLocalAudio({
+          minDurationSec: 5,
+          limit: 4000,
+          excludeRecordings: true,
+          safTreeUris: Array.isArray(savedFolders) && savedFolders.length ? savedFolders : undefined,
+        });
+        sourceTracks = scanRes.tracks || [];
+      }
+      const payload: ConnectNasTrackInput[] = sourceTracks
+        .filter((t) => Boolean(t.id && t.contentUri))
+        .map((t) => ({
+          id: t.id,
+          path: t.contentUri,
+          title: t.title || t.fileName || '未知歌曲',
+          artist: t.artist || '本地音乐',
+          album: t.album || t.folder || 'PC 本地曲库',
+          duration: Math.max(0, Math.round(t.duration || 0)),
+          sizeBytes: Math.max(0, Math.round(t.sizeBytes || 0)),
+          format: String(t.format || 'AUDIO').toUpperCase(),
+          mimeType: t.mimeType || 'application/octet-stream',
+          folder: t.folder || '',
+          coverFilePath: t.coverFilePath || null,
+          coverDataUrl: t.coverDataUrl || null,
+        }));
+      hostInfo.value = await tauriConnectBridge.syncLocalLibrary(payload);
+    } catch {
+      // non-fatal
+    }
   }
 
   function showHandoffSuggestion(banner: Omit<HandoffSuggestionBanner, 'createdAt'>) {
@@ -763,6 +814,103 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     });
   }
 
+  async function fetchRemoteNasLibrary(keyword = ''): Promise<ConnectNasTrackMeta[]> {
+    const host = activeRemoteHost.value;
+    if (!host) {
+      nasTracks.value = [];
+      nasTotal.value = 0;
+      nasTotalSizeBytes.value = 0;
+      nasLosslessCount.value = 0;
+      return [];
+    }
+    nasLoading.value = true;
+    nasError.value = '';
+    try {
+      const q = encodeURIComponent(keyword.trim());
+      const res = await connectLanFetch({
+        method: 'GET',
+        url: `http://${host.hostIp}:${host.port}/api/v1/library/local?q=${q}&offset=0&limit=400`,
+        headers: { Authorization: `Bearer ${host.token}` },
+        callTimeoutMs: 7500,
+      });
+      if (res.status === 200) {
+        const data = JSON.parse(res.body || '{}');
+        if (data.ok && Array.isArray(data.tracks)) {
+          nasTracks.value = data.tracks as ConnectNasTrackMeta[];
+          nasTotal.value = Number(data.total || data.tracks.length);
+          nasTotalSizeBytes.value = Number(data.totalSizeBytes || 0);
+          nasLosslessCount.value = Number(data.losslessCount || 0);
+          return nasTracks.value;
+        }
+      }
+      nasError.value = res.status === 401 ? '配对令牌已失效，请重新扫码配对' : `读取电脑曲库失败 (HTTP ${res.status})`;
+    } catch (err: any) {
+      nasError.value = err?.message || '无法连接电脑曲库，请确认处于同一 Wi-Fi';
+    } finally {
+      nasLoading.value = false;
+    }
+    return [];
+  }
+
+  async function fetchRemoteNasCover(trackId: string): Promise<string> {
+    const cleanId = String(trackId || '').trim();
+    if (!cleanId) return '';
+    if (nasCoverMap.value[cleanId]) return nasCoverMap.value[cleanId];
+    const host = activeRemoteHost.value;
+    if (!host || nasCoverInFlight.has(cleanId)) return '';
+    nasCoverInFlight.add(cleanId);
+    try {
+      const res = await connectLanFetch({
+        method: 'GET',
+        url: `http://${host.hostIp}:${host.port}/api/v1/library/cover?id=${encodeURIComponent(cleanId)}`,
+        headers: { Authorization: `Bearer ${host.token}` },
+        callTimeoutMs: 5000,
+      });
+      if (res.status === 200) {
+        const data = JSON.parse(res.body || '{}');
+        const url = String(data.dataUrl || '').trim();
+        if (url.startsWith('data:image/')) {
+          const keys = Object.keys(nasCoverMap.value);
+          if (keys.length > 160) {
+            const nextMap = { ...nasCoverMap.value };
+            for (const k of keys.slice(0, 40)) delete nextMap[k];
+            nextMap[cleanId] = url;
+            nasCoverMap.value = nextMap;
+          } else {
+            nasCoverMap.value = { ...nasCoverMap.value, [cleanId]: url };
+          }
+          return url;
+        }
+      }
+    } catch {
+      // non-fatal
+    } finally {
+      nasCoverInFlight.delete(cleanId);
+    }
+    return '';
+  }
+
+  function buildNasPlayableSong(track: ConnectNasTrackMeta): Song | null {
+    const host = activeRemoteHost.value;
+    if (!host) return null;
+    const fmt = String(track.format || 'AUDIO').toUpperCase();
+    const isDsd = fmt === 'DSF' || fmt === 'DFF' || fmt === 'DSD';
+    const isLossless = isDsd || fmt === 'FLAC' || fmt === 'WAV' || fmt === 'ALAC' || fmt === 'AIFF';
+    const streamUrl = `http://${host.hostIp}:${host.port}/api/v1/stream/local?id=${encodeURIComponent(track.id)}&token=${encodeURIComponent(host.token)}`;
+    return {
+      id: `nas_${host.deviceId}_${track.id}`,
+      hash: '',
+      title: track.title || '未知歌曲',
+      artist: track.artist || '电脑本地曲库',
+      album: track.album || host.deviceName,
+      duration: Math.max(0, Math.round(track.duration || 0)),
+      coverUrl: nasCoverMap.value[track.id] || '',
+      resolvedUrl: streamUrl,
+      resolvedQuality: isDsd ? 'high' : isLossless ? 'flac' : '320',
+      sourceTag: `PC 无损 NAS · ${fmt}`,
+    };
+  }
+
   // ==================== WEBDAV ACTIONS ====================
 
   async function updateWebDavConfig(patch: Partial<WebDavConfig>) {
@@ -812,6 +960,13 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     webdavSyncing,
     webdavTesting,
     hasLivePeers,
+    nasTracks,
+    nasTotal,
+    nasTotalSizeBytes,
+    nasLosslessCount,
+    nasLoading,
+    nasError,
+    nasCoverMap,
     ensureLocalDeviceId,
     hydrateConfig,
     refreshPcHostInfo,
@@ -820,6 +975,10 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     setDeviceName,
     rotatePin,
     pushPcPlaybackSnapshot,
+    syncPcLocalLibraryToNas,
+    fetchRemoteNasLibrary,
+    fetchRemoteNasCover,
+    buildNasPlayableSong,
     showHandoffSuggestion,
     dismissHandoffSuggestion,
     bindPcConnectHost,

@@ -189,7 +189,7 @@ async function handleSkip() {
             <div class="min-w-0 ml-3">
               <div class="flex items-center flex-wrap">
                 <span class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] mr-1.5">{{ t('update.found') }}</span>
-                <span class="px-2 py-0.5 rounded-full am-accent-bg text-white text-[11px] font-bold mr-1.5">
+                <span class="px-2 py-0.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[11px] font-bold mr-1.5">
                   v{{ info.latestVersion }}
                 </span>
                 <span
@@ -264,7 +264,7 @@ async function handleSkip() {
         <div class="pt-3 am-hairline-t space-y-2 shrink-0">
           <button
             type="button"
-            class="w-full h-12 rounded-[15px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center am-tap"
+            class="w-full h-12 rounded-[15px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center am-tap"
             :disabled="downloading"
             @click="handleDownloadInstall"
           >

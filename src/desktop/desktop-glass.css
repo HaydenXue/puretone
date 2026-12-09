@@ -13,28 +13,28 @@
   --dt-radius-pill: 9999px;
 
   /* Unified Apple Music macOS × iOS 26 MELUNE Light Palette (3-Column 16px Rounded Islands) */
-  --dt-frame-bg: #eef0f5;
-  --dt-frame-rim: rgba(15, 23, 42, 0.11);
-  --dt-panel-bg: #ffffff;
-  --dt-panel-border: rgba(15, 23, 42, 0.085);
-  --dt-panel-shadow: 0 2px 12px rgba(15, 23, 42, 0.048);
-  --dt-window-bg: #eef0f5;
-  --dt-canvas-bg: #ffffff;
+  --dt-frame-bg: #eceff6;
+  --dt-frame-rim: rgba(15, 23, 42, 0.095);
+  --dt-panel-bg: rgba(255, 255, 255, 0.90);
+  --dt-panel-border: rgba(15, 23, 42, 0.068);
+  --dt-panel-shadow: 0 4px 18px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  --dt-window-bg: #eceff6;
+  --dt-canvas-bg: rgba(255, 255, 255, 0.90);
   --dt-canvas-solid: #ffffff;
   --dt-sidebar-bg: rgba(255, 255, 255, 0.72);
   --dt-inspector-bg: rgba(255, 255, 255, 0.78);
-  --dt-dock-bg: var(--lg-capsule-bg, rgba(255, 255, 255, 0.76));
+  --dt-dock-bg: var(--lg-capsule-bg, rgba(255, 255, 255, 0.78));
   --dt-titlebar-bg: transparent;
-  --dt-hairline: var(--hairline, rgba(60, 60, 67, 0.10));
+  --dt-hairline: var(--hairline, rgba(60, 60, 67, 0.095));
   --dt-glass-sidebar-bg: var(--dt-sidebar-bg);
   --dt-glass-inspector-bg: var(--dt-inspector-bg);
   --dt-glass-dock-bg: var(--dt-dock-bg);
-  --dt-glass-card-bg: rgba(255, 255, 255, 0.66);
-  --dt-glass-card-hover: rgba(255, 255, 255, 0.88);
-  --dt-glass-popover-bg: rgba(255, 255, 255, 0.86);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.70);
+  --dt-glass-card-hover: rgba(255, 255, 255, 0.92);
+  --dt-glass-popover-bg: rgba(255, 255, 255, 0.88);
   --dt-glass-pill-bg: rgba(15, 23, 42, 0.052);
-  --dt-glass-border: var(--glass-border, rgba(15, 23, 42, 0.095));
-  --dt-glass-hairline: rgba(15, 23, 42, 0.075);
+  --dt-glass-border: rgba(15, 23, 42, 0.072);
+  --dt-glass-hairline: rgba(15, 23, 42, 0.065);
   --dt-glass-specular: var(--lg-specular, inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 0 0 0.5px rgba(255, 255, 255, 0.45));
   --dt-glass-shadow: var(--pill-shadow, 0 14px 36px rgba(15, 23, 42, 0.11));
   --dt-dock-shadow:
@@ -51,27 +51,27 @@
 
 .dark {
   /* Unified Apple Music macOS × iOS 26 MELUNE Dark Palette (3-Column 16px Rounded Islands) */
-  --dt-frame-bg: #08090c;
-  --dt-frame-rim: rgba(255, 255, 255, 0.10);
-  --dt-panel-bg: #101114;
-  --dt-panel-border: rgba(255, 255, 255, 0.085);
-  --dt-panel-shadow: 0 4px 20px rgba(0, 0, 0, 0.34);
-  --dt-window-bg: #08090c;
-  --dt-canvas-bg: #101114;
+  --dt-frame-bg: #07080b;
+  --dt-frame-rim: rgba(255, 255, 255, 0.09);
+  --dt-panel-bg: rgba(17, 19, 25, 0.86);
+  --dt-panel-border: rgba(255, 255, 255, 0.075);
+  --dt-panel-shadow: 0 8px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --dt-window-bg: #07080b;
+  --dt-canvas-bg: rgba(17, 19, 25, 0.86);
   --dt-canvas-solid: #16171c;
-  --dt-sidebar-bg: rgba(20, 22, 30, 0.74);
-  --dt-inspector-bg: rgba(20, 22, 30, 0.78);
-  --dt-dock-bg: var(--lg-capsule-bg, rgba(26, 28, 38, 0.72));
+  --dt-sidebar-bg: rgba(20, 22, 30, 0.72);
+  --dt-inspector-bg: rgba(20, 22, 30, 0.76);
+  --dt-dock-bg: var(--lg-capsule-bg, rgba(26, 29, 40, 0.74));
   --dt-titlebar-bg: transparent;
-  --dt-hairline: var(--hairline, rgba(255, 255, 255, 0.095));
+  --dt-hairline: var(--hairline, rgba(255, 255, 255, 0.105));
   --dt-glass-sidebar-bg: var(--dt-sidebar-bg);
   --dt-glass-inspector-bg: var(--dt-inspector-bg);
   --dt-glass-dock-bg: var(--dt-dock-bg);
-  --dt-glass-card-bg: rgba(255, 255, 255, 0.055);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.052);
   --dt-glass-card-hover: rgba(255, 255, 255, 0.095);
-  --dt-glass-popover-bg: rgba(24, 26, 36, 0.84);
-  --dt-glass-pill-bg: rgba(255, 255, 255, 0.078);
-  --dt-glass-border: var(--glass-border, rgba(255, 255, 255, 0.13));
+  --dt-glass-popover-bg: rgba(22, 24, 34, 0.88);
+  --dt-glass-pill-bg: rgba(255, 255, 255, 0.082);
+  --dt-glass-border: rgba(255, 255, 255, 0.105);
   --dt-glass-hairline: rgba(255, 255, 255, 0.085);
   --dt-glass-specular: var(--lg-specular, inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.06));
   --dt-glass-shadow: var(--pill-shadow, 0 18px 46px rgba(0, 0, 0, 0.54));
@@ -201,6 +201,8 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
   border: 1px solid var(--dt-panel-border);
   border-radius: var(--dt-radius-panel);
   box-shadow: var(--dt-panel-shadow);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.85)) saturate(var(--lg-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.85)) saturate(var(--lg-sat, 185%));
 }
 
 .dt-inspector-panel {
@@ -216,7 +218,9 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
 html[data-liquid-glass="off"] {
   --lg-blur: 0px;
   --lg-sat: 100%;
-  --dt-ambient-opacity: 0.04;
+  --dt-ambient-opacity: 0.03;
+  --dt-panel-bg: #ffffff;
+  --dt-canvas-bg: #ffffff;
   --dt-sidebar-bg: #ffffff;
   --dt-inspector-bg: #ffffff;
   --dt-dock-bg: #ffffff;
@@ -224,37 +228,65 @@ html[data-liquid-glass="off"] {
 }
 
 html.dark[data-liquid-glass="off"] {
-  --dt-sidebar-bg: #14151a;
-  --dt-inspector-bg: #14151a;
+  --dt-panel-bg: #101114;
+  --dt-canvas-bg: #101114;
+  --dt-sidebar-bg: #14151b;
+  --dt-inspector-bg: #14151b;
   --dt-dock-bg: #181a22;
-  --dt-glass-card-bg: #161820;
+  --dt-glass-card-bg: #171922;
 }
 
 html[data-liquid-glass="frosted"] {
-  --lg-blur: 14px;
-  --lg-sat: 150%;
-  --dt-ambient-opacity: 0.12;
+  --lg-blur: 16px;
+  --lg-sat: 155%;
+  --dt-ambient-opacity: 0.14;
+  --dt-panel-bg: rgba(255, 255, 255, 0.94);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.84);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.86);
+  --dt-dock-bg: rgba(255, 255, 255, 0.86);
 }
 
 html.dark[data-liquid-glass="frosted"] {
-  --dt-ambient-opacity: 0.18;
+  --dt-ambient-opacity: 0.20;
+  --dt-panel-bg: rgba(18, 20, 26, 0.92);
+  --dt-sidebar-bg: rgba(22, 24, 32, 0.84);
+  --dt-inspector-bg: rgba(22, 24, 32, 0.86);
+  --dt-dock-bg: rgba(26, 28, 38, 0.84);
+}
+
+html[data-liquid-glass="liquid"] {
+  --dt-ambient-opacity: 0.20;
+  --dt-panel-bg: rgba(255, 255, 255, 0.88);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.70);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.74);
+  --dt-dock-bg: rgba(255, 255, 255, 0.74);
+}
+
+html.dark[data-liquid-glass="liquid"] {
+  --dt-ambient-opacity: 0.28;
+  --dt-panel-bg: rgba(17, 19, 25, 0.84);
+  --dt-sidebar-bg: rgba(20, 22, 31, 0.70);
+  --dt-inspector-bg: rgba(20, 22, 31, 0.74);
+  --dt-dock-bg: rgba(26, 29, 40, 0.72);
 }
 
 html[data-liquid-glass="crystal"] {
   --lg-blur: 32px;
-  --lg-sat: 230%;
-  --dt-ambient-opacity: 0.24;
-  --dt-sidebar-bg: rgba(255, 255, 255, 0.58);
-  --dt-inspector-bg: rgba(255, 255, 255, 0.64);
-  --dt-dock-bg: rgba(255, 255, 255, 0.66);
-  --dt-glass-card-bg: rgba(255, 255, 255, 0.52);
+  --lg-sat: 235%;
+  --dt-ambient-opacity: 0.28;
+  --dt-panel-bg: rgba(255, 255, 255, 0.76);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.56);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.62);
+  --dt-dock-bg: rgba(255, 255, 255, 0.62);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.54);
 }
 
 html.dark[data-liquid-glass="crystal"] {
-  --dt-ambient-opacity: 0.34;
-  --dt-sidebar-bg: rgba(18, 20, 28, 0.58);
-  --dt-inspector-bg: rgba(18, 20, 28, 0.62);
-  --dt-dock-bg: rgba(24, 26, 38, 0.60);
+  --dt-ambient-opacity: 0.38;
+  --dt-panel-bg: rgba(15, 17, 24, 0.72);
+  --dt-sidebar-bg: rgba(18, 20, 30, 0.56);
+  --dt-inspector-bg: rgba(18, 20, 30, 0.60);
+  --dt-dock-bg: rgba(24, 27, 40, 0.58);
   --dt-glass-card-bg: rgba(255, 255, 255, 0.072);
 }
 
@@ -325,10 +357,32 @@ html.dark[data-liquid-glass="crystal"] {
 .dt-player-dock {
   background: var(--dt-dock-bg);
   border: 0.5px solid var(--dt-glass-border);
-  border-radius: 20px;
+  border-radius: 22px;
   box-shadow: var(--dt-glass-specular), var(--dt-dock-shadow);
   backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 205%));
   -webkit-backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 205%));
+  transition: background 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+/* macOS 26 Tahoe Liquid Active Pill for Sidebar & Master-Detail Lists */
+.dt-nav-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 16%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 11%, transparent) 100%
+  );
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.36), 0 1px 4px rgba(15, 23, 42, 0.05);
+}
+
+.dark .dt-nav-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.04)) 0%,
+    color-mix(in srgb, var(--accent) 16%, transparent) 100%
+  );
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.24);
 }
 
 .dt-popover {
@@ -495,8 +549,8 @@ html.dark[data-liquid-glass="crystal"] {
 
 .dt-glass-card {
   background: var(--dt-glass-card-bg);
-  border: 1px solid var(--dt-glass-border);
-  box-shadow: var(--dt-glass-specular), 0 2px 10px rgba(15, 23, 42, 0.035);
+  border: 0.5px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), 0 4px 16px rgba(15, 23, 42, 0.04);
   backdrop-filter: blur(calc(var(--lg-blur, 20px) * 0.7)) saturate(var(--lg-sat, 175%));
   -webkit-backdrop-filter: blur(calc(var(--lg-blur, 20px) * 0.7)) saturate(var(--lg-sat, 175%));
   transition:
@@ -506,9 +560,13 @@ html.dark[data-liquid-glass="crystal"] {
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.dark .dt-glass-card {
+  box-shadow: var(--dt-glass-specular), 0 6px 22px rgba(0, 0, 0, 0.28);
+}
+
 .dt-glass-pill-control {
   background: var(--dt-glass-pill-bg);
-  border: 1px solid var(--dt-glass-border);
+  border: 0.5px solid var(--dt-glass-border);
   box-shadow: var(--dt-glass-specular);
   backdrop-filter: blur(calc(var(--lg-blur, 16px) * 0.6)) saturate(var(--lg-sat, 170%));
   -webkit-backdrop-filter: blur(calc(var(--lg-blur, 16px) * 0.6)) saturate(var(--lg-sat, 170%));
@@ -517,9 +575,9 @@ html.dark[data-liquid-glass="crystal"] {
 .dt-editorial-hero {
   position: relative;
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: 22px;
   background: var(--dt-glass-card-bg);
-  border: 1px solid var(--dt-glass-border);
+  border: 0.5px solid var(--dt-glass-border);
   box-shadow: var(--dt-glass-specular), var(--dt-card-shadow);
   backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.75)) saturate(var(--lg-sat, 180%));
   -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.75)) saturate(var(--lg-sat, 180%));
@@ -647,6 +705,36 @@ html.dark[data-liquid-glass="crystal"] {
   .dt-stage-pad-x {
     padding-left: 16px !important;
     padding-right: 16px !important;
+  }
+}
+
+/* Container-aware Apple Continuity Connect workbench grid (zero narrow-column text wrap in 3-column shell!) */
+.dt-connect-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.dt-connect-side-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+@container dtstage (max-width: 600px) {
+  .dt-connect-side-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container dtstage (min-width: 960px) {
+  .dt-connect-main-grid {
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  }
+
+  .dt-connect-side-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

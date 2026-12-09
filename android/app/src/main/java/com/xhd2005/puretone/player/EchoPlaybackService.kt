@@ -311,16 +311,19 @@ private class PerItemHeaderDataSource(
 @OptIn(UnstableApi::class)
 private class SchemeRoutingDataSource(
     private val localFactory: () -> DataSource,
+    private val lanFactory: () -> DataSource,
     private val remoteFactory: () -> DataSource,
 ) : DataSource {
     private val transferListeners = ArrayList<TransferListener>()
     private var activeDelegate: DataSource? = null
     private var localSource: DataSource? = null
+    private var lanSource: DataSource? = null
     private var remoteSource: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
         transferListeners.add(transferListener)
         localSource?.addTransferListener(transferListener)
+        lanSource?.addTransferListener(transferListener)
         remoteSource?.addTransferListener(transferListener)
     }
 
@@ -329,6 +332,11 @@ private class SchemeRoutingDataSource(
             localSource ?: localFactory().also { src ->
                 transferListeners.forEach { src.addTransferListener(it) }
                 localSource = src
+            }
+        } else if (LanStreamDataSource.isLanNasStreamUri(dataSpec.uri)) {
+            lanSource ?: lanFactory().also { src ->
+                transferListeners.forEach { src.addTransferListener(it) }
+                lanSource = src
             }
         } else {
             remoteSource ?: remoteFactory().also { src ->
@@ -1178,6 +1186,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val routingDataSourceFactory = DataSource.Factory {
             SchemeRoutingDataSource(
                 localFactory = { localDataSourceFactory.createDataSource() },
+                lanFactory = { LanStreamDataSource() },
                 remoteFactory = { cacheDataSourceFactory.createDataSource() },
             )
         }

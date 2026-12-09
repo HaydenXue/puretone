@@ -715,7 +715,7 @@ onUnmounted(() => {
             desktop.activeDockPopover === 'connect'
               ? 'bg-[var(--dt-selected-row)] am-accent-text'
               : connect.hasLivePeers
-                ? 'bg-transparent text-[#249c43] dark:text-[#4ade80] hover:bg-[var(--dt-hover-row)]'
+                ? 'bg-transparent text-[var(--tone-success-fg)] hover:bg-[var(--dt-hover-row)]'
                 : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
           "
           title="弥音接力 · 多设备联动"

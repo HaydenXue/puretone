@@ -1,19 +1,24 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::SeekFrom;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use dashmap::DashMap;
+use lofty::file::TaggedFileExt;
+use lofty::probe::Probe;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::local_media::sanitize_file_name;
+use crate::local_media::{read_cover_file_as_data_url, sanitize_file_name};
 
 pub const CONNECT_DISCOVERY_PORT: u16 = 43827;
 
@@ -126,6 +131,49 @@ pub struct ConnectPeerInfo {
     pub last_seen_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectNasTrackInput {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: u64,
+    pub size_bytes: u64,
+    pub format: String,
+    pub mime_type: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub cover_file_path: Option<String>,
+    #[serde(default)]
+    pub cover_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectNasTrackMeta {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: u64,
+    pub size_bytes: u64,
+    pub format: String,
+    pub mime_type: String,
+    pub folder: String,
+    pub has_cover: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NasTrackEntry {
+    pub meta: ConnectNasTrackMeta,
+    pub file_path: PathBuf,
+    pub cover_file_path: Option<PathBuf>,
+    pub cover_data_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectServerInfo {
@@ -140,6 +188,8 @@ pub struct ConnectServerInfo {
     pub account_fp: String,
     pub peers: Vec<ConnectPeerInfo>,
     pub connected_clients: Vec<ConnectPeerInfo>,
+    pub nas_track_count: usize,
+    pub nas_lossless_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,12 +230,16 @@ pub struct ConnectState {
     pin: Mutex<String>,
     account_secret: Mutex<String>,
     snapshot: Mutex<ConnectPlaybackSnapshot>,
+    snapshot_updated_at_ms: AtomicU64,
     /// Issued Bearer tokens -> client device info
     authorized_tokens: DashMap<String, ConnectPeerInfo>,
     /// Pending nonces -> unix_ms
     nonces: DashMap<String, u64>,
     /// Discovered LAN peers via UDP broadcast
     discovered_peers: DashMap<String, LanDiscoveryBeacon>,
+    /// Opaque track ID -> PC local audio entry (strictly prevents filesystem path traversal)
+    nas_tracks: DashMap<String, NasTrackEntry>,
+    nas_order: Mutex<Vec<String>>,
     transfer_dir: PathBuf,
 }
 
@@ -259,9 +313,12 @@ impl ConnectState {
             pin: Mutex::new(generate_pin()),
             account_secret: Mutex::new(String::new()),
             snapshot: Mutex::new(ConnectPlaybackSnapshot::default()),
+            snapshot_updated_at_ms: AtomicU64::new(0),
             authorized_tokens: DashMap::new(),
             nonces: DashMap::new(),
             discovered_peers: DashMap::new(),
+            nas_tracks: DashMap::new(),
+            nas_order: Mutex::new(Vec::new()),
             transfer_dir,
         });
 
@@ -437,6 +494,134 @@ impl ConnectState {
         if let Ok(mut g) = self.snapshot.lock() {
             *g = snap;
         }
+        self.snapshot_updated_at_ms.store(now_ms(), Ordering::Release);
+    }
+
+    pub fn live_snapshot(&self) -> ConnectPlaybackSnapshot {
+        let base = self
+            .snapshot
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let updated_at = self.snapshot_updated_at_ms.load(Ordering::Acquire);
+        compute_live_snapshot(&base, updated_at, now_ms())
+    }
+
+    pub fn sync_local_library(&self, tracks: Vec<ConnectNasTrackInput>) {
+        self.nas_tracks.clear();
+        let mut order = Vec::with_capacity(tracks.len());
+        for item in tracks {
+            let clean_id = item.id.trim().to_string();
+            let clean_path = item.path.trim().to_string();
+            if clean_id.is_empty() || clean_path.is_empty() {
+                continue;
+            }
+            let file_path = PathBuf::from(&clean_path);
+            let cover_file_path = item
+                .cover_file_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let cover_data_url = item
+                .cover_data_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| s.starts_with("data:image/"))
+                .map(|s| s.to_string());
+            let format_upper = item.format.trim().to_uppercase();
+            let has_cover = cover_data_url.is_some()
+                || cover_file_path.as_ref().map(|p| p.is_file()).unwrap_or(false)
+                || matches!(format_upper.as_str(), "FLAC" | "MP3" | "M4A" | "ALAC" | "OGG" | "OPUS");
+            let meta = ConnectNasTrackMeta {
+                id: clean_id.clone(),
+                title: item.title,
+                artist: item.artist,
+                album: item.album,
+                duration: item.duration,
+                size_bytes: item.size_bytes,
+                format: if format_upper.is_empty() {
+                    "AUDIO".to_string()
+                } else {
+                    format_upper
+                },
+                mime_type: if item.mime_type.trim().is_empty() {
+                    "application/octet-stream".to_string()
+                } else {
+                    item.mime_type
+                },
+                folder: item.folder,
+                has_cover,
+            };
+            self.nas_tracks.insert(
+                clean_id.clone(),
+                NasTrackEntry {
+                    meta,
+                    file_path,
+                    cover_file_path,
+                    cover_data_url,
+                },
+            );
+            order.push(clean_id);
+        }
+        if let Ok(mut g) = self.nas_order.lock() {
+            *g = order;
+        }
+    }
+
+    pub fn query_nas_library(
+        &self,
+        keyword: &str,
+        offset: usize,
+        limit: usize,
+    ) -> (Vec<ConnectNasTrackMeta>, usize, u64, usize) {
+        let q = keyword.trim().to_lowercase();
+        let order = self
+            .nas_order
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let mut matched = Vec::new();
+        let mut total_size: u64 = 0;
+        let mut lossless_count: usize = 0;
+
+        for id in order {
+            let Some(entry) = self.nas_tracks.get(&id) else {
+                continue;
+            };
+            let m = &entry.meta;
+            if !q.is_empty() {
+                let hit = m.title.to_lowercase().contains(&q)
+                    || m.artist.to_lowercase().contains(&q)
+                    || m.album.to_lowercase().contains(&q)
+                    || m.folder.to_lowercase().contains(&q)
+                    || m.format.to_lowercase().contains(&q);
+                if !hit {
+                    continue;
+                }
+            }
+            total_size = total_size.saturating_add(m.size_bytes);
+            if is_lossless_format(&m.format) {
+                lossless_count += 1;
+            }
+            matched.push(m.clone());
+        }
+        let total = matched.len();
+        let capped_limit = limit.clamp(1, 500);
+        let page = matched
+            .into_iter()
+            .skip(offset)
+            .take(capped_limit)
+            .collect();
+        (page, total, total_size, lossless_count)
+    }
+
+    pub fn get_nas_track(&self, track_id: &str) -> Option<NasTrackEntry> {
+        let clean = track_id.trim();
+        if clean.is_empty() || clean.contains('/') || clean.contains('\\') || clean.contains("..") {
+            return None;
+        }
+        self.nas_tracks.get(clean).map(|e| e.value().clone())
     }
 
     pub fn info(&self) -> ConnectServerInfo {
@@ -482,6 +667,13 @@ impl ConnectState {
             })
             .collect();
 
+        let mut nas_lossless_count = 0usize;
+        for entry in self.nas_tracks.iter() {
+            if is_lossless_format(&entry.value().meta.format) {
+                nas_lossless_count += 1;
+            }
+        }
+
         ConnectServerInfo {
             running: self.running.load(Ordering::Acquire),
             discovery_enabled: self.discovery_enabled.load(Ordering::Acquire),
@@ -498,6 +690,8 @@ impl ConnectState {
             account_fp: compute_account_fingerprint(&secret),
             peers,
             connected_clients,
+            nas_track_count: self.nas_tracks.len(),
+            nas_lossless_count,
         }
     }
 
@@ -801,11 +995,7 @@ async fn handle_http_connection(
     };
 
     if method == "GET" && path == "/api/v1/status" {
-        let snap = state
-            .snapshot
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let snap = state.live_snapshot();
         let device_name = state
             .device_name
             .lock()
@@ -819,6 +1009,7 @@ async fn handle_http_connection(
                 "deviceId": state.device_id,
                 "deviceName": device_name,
                 "playback": snap,
+                "nasTrackCount": state.nas_tracks.len(),
             }),
         )
         .await;
@@ -858,11 +1049,7 @@ async fn handle_http_connection(
     }
 
     if method == "GET" && path == "/api/v1/handoff/pull" {
-        let snap = state
-            .snapshot
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let snap = state.live_snapshot();
         let _ = state.app.emit(
             "echo-connect://handoff-pulled",
             serde_json::json!({
@@ -877,6 +1064,83 @@ async fn handle_http_connection(
                 "ok": true,
                 "playback": snap,
             }),
+        )
+        .await;
+    }
+
+    if method == "GET" && path == "/api/v1/library/local" {
+        let kw = query.get("q").map(String::as_str).unwrap_or("");
+        let offset = query
+            .get("offset")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        let limit = query
+            .get("limit")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(200);
+        let (tracks, total, total_size_bytes, lossless_count) =
+            state.query_nas_library(kw, offset, limit);
+        return send_json(
+            &mut stream,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "total": total,
+                "totalSizeBytes": total_size_bytes,
+                "losslessCount": lossless_count,
+                "tracks": tracks,
+            }),
+        )
+        .await;
+    }
+
+    if method == "GET" && path == "/api/v1/library/cover" {
+        let track_id = query.get("id").map(String::as_str).unwrap_or("");
+        let Some(entry) = state.get_nas_track(track_id) else {
+            return send_json(
+                &mut stream,
+                404,
+                &serde_json::json!({ "ok": false, "error": "曲目不存在" }),
+            )
+            .await;
+        };
+        let data_url = load_nas_cover_data_url(&entry);
+        return send_json(
+            &mut stream,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "dataUrl": data_url.unwrap_or_default(),
+            }),
+        )
+        .await;
+    }
+
+    if (method == "GET" || method == "HEAD") && path == "/api/v1/stream/local" {
+        let track_id = query.get("id").map(String::as_str).unwrap_or("");
+        let Some(entry) = state.get_nas_track(track_id) else {
+            return send_json(
+                &mut stream,
+                404,
+                &serde_json::json!({ "ok": false, "error": "NAS 曲目不存在或已移除" }),
+            )
+            .await;
+        };
+        if !entry.file_path.is_file() {
+            return send_json(
+                &mut stream,
+                404,
+                &serde_json::json!({ "ok": false, "error": "电脑本地音频文件已被移动或删除" }),
+            )
+            .await;
+        }
+        let range_hdr = headers.get("range").map(String::as_str);
+        return stream_local_audio_file(
+            &mut stream,
+            &entry.file_path,
+            &entry.meta.mime_type,
+            range_hdr,
+            method == "HEAD",
         )
         .await;
     }
@@ -1163,6 +1427,180 @@ pub fn echo_connect_update_snapshot(
     connect.update_snapshot(snapshot);
 }
 
+#[tauri::command]
+pub fn echo_connect_sync_local_library(
+    connect: State<'_, Arc<ConnectState>>,
+    tracks: Vec<ConnectNasTrackInput>,
+) -> ConnectServerInfo {
+    connect.sync_local_library(tracks);
+    connect.info()
+}
+
+pub fn is_lossless_format(fmt: &str) -> bool {
+    matches!(
+        fmt.trim().to_uppercase().as_str(),
+        "FLAC" | "WAV" | "ALAC" | "DSF" | "DFF" | "DSD" | "AIFF"
+    )
+}
+
+/// Real-time playback position extrapolation so pulling from PC captures the exact beat at pull time.
+pub fn compute_live_snapshot(
+    snap: &ConnectPlaybackSnapshot,
+    updated_at_ms: u64,
+    current_now_ms: u64,
+) -> ConnectPlaybackSnapshot {
+    let mut out = snap.clone();
+    if snap.is_playing && updated_at_ms > 0 && current_now_ms >= updated_at_ms {
+        let elapsed = current_now_ms.saturating_sub(updated_at_ms).min(2500);
+        let live_pos = snap.position_ms.saturating_add(elapsed);
+        out.position_ms = if snap.duration_ms > 0 {
+            live_pos.min(snap.duration_ms)
+        } else {
+            live_pos
+        };
+    }
+    out
+}
+
+/// RFC 7233 single-range byte parser: returns `Some((start, end_inclusive, is_partial))` or `None` if 416.
+pub fn parse_http_range_header(
+    range_header: Option<&str>,
+    file_size: u64,
+) -> Option<(u64, u64, bool)> {
+    if file_size == 0 {
+        return None;
+    }
+    let Some(raw) = range_header.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some((0, file_size - 1, false));
+    };
+    let spec = raw
+        .strip_prefix("bytes=")
+        .or_else(|| raw.strip_prefix("BYTES="))?
+        .split(',')
+        .next()?
+        .trim();
+    let (start_str, end_str) = spec.split_once('-')?;
+    if start_str.is_empty() {
+        let suffix = end_str.trim().parse::<u64>().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = file_size.saturating_sub(suffix);
+        return Some((start, file_size - 1, true));
+    }
+    let start = start_str.trim().parse::<u64>().ok()?;
+    if start >= file_size {
+        return None;
+    }
+    let end = if end_str.trim().is_empty() {
+        file_size - 1
+    } else {
+        end_str.trim().parse::<u64>().ok()?.min(file_size - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end, true))
+}
+
+fn load_nas_cover_data_url(entry: &NasTrackEntry) -> Option<String> {
+    if let Some(ref cached) = entry.cover_data_url {
+        if !cached.is_empty() {
+            return Some(cached.clone());
+        }
+    }
+    if let Some(ref cp) = entry.cover_file_path {
+        if let Some(url) = read_cover_file_as_data_url(cp) {
+            return Some(url);
+        }
+    }
+    // Extract embedded tag artwork directly for tracks without a cached sidecar cover (<= 1.5MB)
+    let tagged = Probe::open(&entry.file_path).ok()?.read().ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    let pic = tag.pictures().first()?;
+    let bytes = pic.data();
+    if bytes.is_empty() || bytes.len() > 1536 * 1024 {
+        return None;
+    }
+    let mime = pic
+        .mime_type()
+        .map(|m| m.as_str())
+        .unwrap_or("image/jpeg");
+    Some(format!("data:{mime};base64,{}", BASE64.encode(bytes)))
+}
+
+async fn stream_local_audio_file(
+    stream: &mut TcpStream,
+    file_path: &PathBuf,
+    mime_type: &str,
+    range_header: Option<&str>,
+    head_only: bool,
+) -> Result<(), String> {
+    let mut file = tokio::fs::File::open(file_path)
+        .await
+        .map_err(|e| format!("无法打开本地音频文件: {e}"))?;
+    let file_size = file
+        .metadata()
+        .await
+        .map_err(|e| e.to_string())?
+        .len();
+
+    let Some((start, end, is_partial)) = parse_http_range_header(range_header, file_size) else {
+        let head = format!(
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{file_size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).await.map_err(|e| e.to_string())?;
+        return Ok(());
+    };
+
+    let content_len = end - start + 1;
+    let status_line = if is_partial {
+        "HTTP/1.1 206 Partial Content"
+    } else {
+        "HTTP/1.1 200 OK"
+    };
+    let mut head = format!(
+        "{status_line}\r\nContent-Type: {mime_type}\r\nAccept-Ranges: bytes\r\nContent-Length: {content_len}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n"
+    );
+    if is_partial {
+        head.push_str(&format!("Content-Range: bytes {start}-{end}/{file_size}\r\n"));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if head_only {
+        let _ = stream.flush().await;
+        return Ok(());
+    }
+
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    let mut remaining = content_len;
+    let mut buf = vec![0u8; 64 * 1024];
+    while remaining > 0 {
+        let to_read = (remaining as usize).min(buf.len());
+        let n = file.read(&mut buf[..to_read]).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        stream
+            .write_all(&buf[..n])
+            .await
+            .map_err(|e| e.to_string())?;
+        remaining = remaining.saturating_sub(n as u64);
+    }
+    let _ = stream.flush().await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1189,5 +1627,57 @@ mod tests {
         let p_forged = compute_auto_auth_proof(secret_b, "nonce_abc", "phone_1");
         assert!(constant_time_eq(p_valid.as_bytes(), p_valid.as_bytes()));
         assert!(!constant_time_eq(p_valid.as_bytes(), p_forged.as_bytes()));
+    }
+
+    #[test]
+    fn live_snapshot_extrapolates_only_when_playing_and_clamps_to_duration() {
+        let mut snap = ConnectPlaybackSnapshot::default();
+        snap.is_playing = true;
+        snap.position_ms = 60_000;
+        snap.duration_ms = 61_200;
+
+        let live = compute_live_snapshot(&snap, 10_000, 10_950);
+        assert_eq!(live.position_ms, 60_950);
+
+        // Clamps to duration_ms
+        let clamped = compute_live_snapshot(&snap, 10_000, 12_000);
+        assert_eq!(clamped.position_ms, 61_200);
+
+        // Paused snapshot must NEVER drift
+        snap.is_playing = false;
+        let paused = compute_live_snapshot(&snap, 10_000, 11_500);
+        assert_eq!(paused.position_ms, 60_000);
+    }
+
+    #[test]
+    fn http_range_parser_handles_open_ended_closed_suffix_and_invalid() {
+        assert_eq!(parse_http_range_header(None, 1000), Some((0, 999, false)));
+        assert_eq!(
+            parse_http_range_header(Some("bytes=0-499"), 1000),
+            Some((0, 499, true))
+        );
+        assert_eq!(
+            parse_http_range_header(Some("bytes=500-"), 1000),
+            Some((500, 999, true))
+        );
+        assert_eq!(
+            parse_http_range_header(Some("bytes=-200"), 1000),
+            Some((800, 999, true))
+        );
+        assert_eq!(
+            parse_http_range_header(Some("bytes=200-5000"), 1000),
+            Some((200, 999, true))
+        );
+        assert_eq!(parse_http_range_header(Some("bytes=1000-"), 1000), None);
+        assert_eq!(parse_http_range_header(Some("bytes=600-400"), 1000), None);
+        assert_eq!(parse_http_range_header(None, 0), None);
+    }
+
+    #[test]
+    fn lossless_format_detection_covers_dsd_and_flac() {
+        assert!(is_lossless_format("dsf"));
+        assert!(is_lossless_format("DFF"));
+        assert!(is_lossless_format("flac"));
+        assert!(!is_lossless_format("mp3"));
     }
 }

@@ -93,8 +93,8 @@ function resolveHeroBannerClass(tone?: string): string {
 }
 
 function resolveTrackBadgeClass(tone?: string): string {
-  if (tone === 'success') return 'bg-[#34c759]/14 text-[#239941]';
-  if (tone === 'warning') return 'bg-[#ff9500]/14 text-[#c97200]';
+  if (tone === 'success') return 'pt-tone-success';
+  if (tone === 'warning') return 'pt-tone-warning';
   if (tone === 'accent') return 'bg-[var(--accent)]/14 am-accent-text';
   return 'bg-[var(--bg-card)] text-[var(--text-secondary)]';
 }
@@ -288,7 +288,7 @@ onUnmounted(() => {
                 <button
                   v-if="blk.primaryAction"
                   type="button"
-                  class="h-8.5 px-3.5 rounded-full am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center gap-1 shadow-xs shrink-0 am-tap"
+                  class="h-8.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 inline-flex items-center gap-1 shadow-xs shrink-0 am-tap"
                   :disabled="blk.primaryAction.disabled || (Boolean(actingKey) && !blk.primaryAction.allowWhileBusy)"
                   @click="runAction(blk.primaryAction.action, blk.primaryAction.payload, 'compact-primary', Boolean(blk.primaryAction.allowWhileBusy))"
                 >
@@ -347,7 +347,7 @@ onUnmounted(() => {
                 <button
                   v-if="blk.primaryAction"
                   type="button"
-                  class="flex-1 min-w-0 h-10 px-4 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
+                  class="flex-1 min-w-0 h-10 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
                   :disabled="blk.primaryAction.disabled || (Boolean(actingKey) && !blk.primaryAction.allowWhileBusy)"
                   @click="runAction(blk.primaryAction.action, blk.primaryAction.payload, 'hero-primary', Boolean(blk.primaryAction.allowWhileBusy))"
                 >
@@ -381,7 +381,7 @@ onUnmounted(() => {
                   :key="chip.id"
                   type="button"
                   class="pr-filter-chip am-tap"
-                  :class="chip.active ? 'am-accent-bg text-white' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                  :class="chip.active ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
                   :disabled="Boolean(actingKey) && !chip.allowWhileBusy"
                   @click="runAction(chip.action, chip.payload, `chip:${chip.id}`, Boolean(chip.allowWhileBusy))"
                 >
@@ -417,7 +417,7 @@ onUnmounted(() => {
               <button
                 v-if="blk.submitLabel"
                 type="button"
-                class="h-10 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                class="h-10 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
                 :disabled="Boolean(actingKey)"
                 @click="submitTextInput(blk.id, blk.action)"
               >
@@ -572,9 +572,9 @@ onUnmounted(() => {
               class="rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed"
               :class="
                 blk.tone === 'success'
-                  ? 'bg-[#34c759]/12 text-[#239941]'
+                  ? 'pt-tone-success'
                   : blk.tone === 'warning'
-                    ? 'bg-[#ff9500]/12 text-[#c97200]'
+                    ? 'pt-tone-warning'
                     : blk.tone === 'error'
                       ? 'bg-[#ff3b30]/12 text-[#d93025]'
                       : 'bg-[var(--bg-subtle)]/60 text-[var(--text-secondary)]'
@@ -598,7 +598,7 @@ onUnmounted(() => {
               </div>
               <button
                 type="button"
-                class="h-8.5 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                class="h-8.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
                 @click="copyCode(blk.code)"
               >
                 <Icon :icon="iconCopy" class="w-3.5 h-3.5" />
@@ -619,7 +619,7 @@ onUnmounted(() => {
                 class="h-10.5 px-3.5 rounded-full text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap min-w-0"
                 :class="
                   btn.variant === 'primary'
-                    ? 'am-accent-bg text-white shadow-xs'
+                    ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                     : btn.variant === 'danger'
                       ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
@@ -680,7 +680,7 @@ onUnmounted(() => {
                   </button>
                   <button
                     type="button"
-                    class="h-9 px-4.5 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 shrink-0 am-tap"
+                    class="h-9 px-4.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 shrink-0 am-tap"
                     :disabled="Boolean(actingKey)"
                     @click="submitTextInput(blk.id, blk.action)"
                   >
@@ -698,7 +698,7 @@ onUnmounted(() => {
                 />
                 <button
                   type="button"
-                  class="h-10 px-4 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 shrink-0 am-tap"
+                  class="h-10 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 shrink-0 am-tap"
                   :disabled="Boolean(actingKey)"
                   @click="submitTextInput(blk.id, blk.action)"
                 >
@@ -745,7 +745,7 @@ onUnmounted(() => {
                     st.status === 'failed'
                       ? 'text-[#d93025]'
                       : st.status === 'success' || st.status === 'already'
-                        ? 'text-[#239941]'
+                        ? 'text-[var(--tone-success-fg)]'
                         : 'text-[var(--text-secondary)]'
                   "
                 >
@@ -779,7 +779,7 @@ onUnmounted(() => {
                     cell.empty
                       ? ''
                       : cell.isClaimed
-                        ? 'am-accent-bg text-white font-semibold shadow-xs'
+                        ? 'am-accent-bg text-[var(--accent-fg)] font-semibold shadow-xs'
                         : cell.isFailed
                           ? 'bg-[#ff3b30]/14 text-[#d93025]'
                           : cell.isToday
@@ -807,7 +807,7 @@ onUnmounted(() => {
                   class="px-3 py-1.5 rounded-full text-[12px] font-semibold border-0 am-tap"
                   :class="
                     item.active
-                      ? 'am-accent-bg text-white'
+                      ? 'am-accent-bg text-[var(--accent-fg)]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                   "
                   @click="item.action && runAction(item.action, item.payload, `badge:${bi2}`)"
@@ -903,7 +903,7 @@ onUnmounted(() => {
                       class="w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors"
                       :class="
                         item.checked
-                          ? 'am-accent-bg text-white'
+                          ? 'am-accent-bg text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-card)] ring-1 ring-[var(--text-tertiary)]/35 text-transparent'
                       "
                     >
@@ -991,9 +991,9 @@ onUnmounted(() => {
                         class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
                         :class="
                           item.badgeTone === 'success'
-                            ? 'bg-[#34c759]/14 text-[#239941]'
+                            ? 'pt-tone-success'
                             : item.badgeTone === 'warning'
-                              ? 'bg-[#ff9500]/14 text-[#c97200]'
+                              ? 'pt-tone-warning'
                               : item.badgeTone === 'accent'
                                 ? 'am-accent-soft-bg am-accent-text'
                                 : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
@@ -1038,7 +1038,7 @@ onUnmounted(() => {
                           ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
                           : item.variant === 'secondary'
                             ? 'bg-[var(--bg-card)] text-[var(--text-primary)]'
-                            : 'am-accent-bg text-white shadow-xs'
+                            : 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                       "
                       :disabled="item.disabled || Boolean(actingKey)"
                       @click="runAction(item.action, item.payload, `act:${item.id || ai}`)"
@@ -1092,7 +1092,7 @@ onUnmounted(() => {
                         </button>
                         <button
                           type="button"
-                          class="h-8.5 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                          class="h-8.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
                           :disabled="Boolean(actingKey)"
                           @click="submitTextInput(sub.id, sub.action)"
                         >
@@ -1110,7 +1110,7 @@ onUnmounted(() => {
                       />
                       <button
                         type="button"
-                        class="h-9.5 px-3.5 rounded-full am-accent-bg text-white text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                        class="h-9.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
                         :disabled="Boolean(actingKey)"
                         @click="submitTextInput(sub.id, sub.action)"
                       >
@@ -1168,7 +1168,7 @@ onUnmounted(() => {
                       class="h-9.5 px-3 rounded-full text-[12.5px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
                       :class="
                         btn.variant === 'primary'
-                          ? 'am-accent-bg text-white'
+                          ? 'am-accent-bg text-[var(--accent-fg)]'
                           : btn.variant === 'danger'
                             ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
                             : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
@@ -1346,7 +1346,7 @@ onUnmounted(() => {
 }
 
 .pr-step-node.is-done {
-  color: #239941;
+  color: var(--tone-success-fg);
 }
 
 .pr-step-node.is-error {
@@ -1374,7 +1374,7 @@ onUnmounted(() => {
 
 .pr-step-node.is-done .pr-step-dot {
   background: rgba(52, 199, 89, 0.16);
-  color: #239941;
+  color: var(--tone-success-fg);
 }
 
 .pr-tile {

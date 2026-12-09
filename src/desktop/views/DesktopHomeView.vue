@@ -341,7 +341,7 @@ watch(
             </div>
 
             <div
-              class="dt-apple-poster dt-apple-poster-daily relative h-[216px] rounded-[14px] overflow-hidden shadow-[0_10px_28px_rgba(15,23,42,0.12)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.46)] ring-1 ring-inset ring-black/8 dark:ring-white/12 transition-shadow duration-150 group-hover:shadow-[0_16px_38px_rgba(15,23,42,0.20)]"
+              class="dt-apple-poster dt-apple-poster-daily relative h-[220px] rounded-[18px] overflow-hidden shadow-[0_12px_32px_rgba(15,23,42,0.13)] dark:shadow-[0_16px_38px_rgba(0,0,0,0.52)] ring-1 ring-inset ring-black/6 dark:ring-white/12 transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-[0_18px_42px_rgba(15,23,42,0.22)]"
             >
               <!-- Full-bleed cover art if available -->
               <img
@@ -390,7 +390,7 @@ watch(
           <!-- Editorial Magazine Poster 2: Personal FM Radio -->
           <article class="group flex flex-col min-w-0 cursor-pointer" @click="router.push('/fm')">
             <div class="mb-2 min-w-0">
-              <div class="text-[10.5px] font-bold uppercase tracking-[0.09em] text-[#0f9d76] dark:text-[#34d399]">
+              <div class="text-[10.5px] font-bold uppercase tracking-[0.09em] text-[var(--tone-success-fg)]">
                 PERSONAL STATION · LIVE
               </div>
               <div class="text-[15.5px] font-bold text-[var(--text-primary)] truncate leading-snug mt-0.5">
@@ -402,7 +402,7 @@ watch(
             </div>
 
             <div
-              class="dt-apple-poster dt-apple-poster-fm relative h-[216px] rounded-[14px] overflow-hidden shadow-[0_10px_28px_rgba(15,23,42,0.12)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.46)] ring-1 ring-inset ring-black/8 dark:ring-white/12 transition-shadow duration-150 group-hover:shadow-[0_16px_38px_rgba(15,23,42,0.20)]"
+              class="dt-apple-poster dt-apple-poster-fm relative h-[220px] rounded-[18px] overflow-hidden shadow-[0_12px_32px_rgba(15,23,42,0.13)] dark:shadow-[0_16px_38px_rgba(0,0,0,0.52)] ring-1 ring-inset ring-black/6 dark:ring-white/12 transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-[0_18px_42px_rgba(15,23,42,0.22)]"
             >
               <img
                 v-if="fmHeroCover && !fmPosterFailed"

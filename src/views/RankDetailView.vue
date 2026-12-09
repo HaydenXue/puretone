@@ -132,7 +132,7 @@ onMounted(async () => {
         <div class="grid grid-cols-2 gap-3 mt-5 max-w-sm mx-auto">
           <button
             type="button"
-            class="h-11 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
+            class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
             :disabled="!songs.length"
             @click="player.playQueue(songs, 0)"
           >

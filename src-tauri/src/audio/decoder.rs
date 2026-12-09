@@ -600,8 +600,34 @@ pub fn run_playback_source(
     if start_position_ms > 0 {
         if perform_format_seek(&mut format, track_id, start_position_ms) {
             calibrate_next_packet = true;
+            control.reset_timeline(start_position_ms);
+        } else {
+            // Fast packet-skip fallback for unindexed VBR/progressive streams so audio & progress NEVER desync!
+            let mut reached_ms = 0u64;
+            while !control.stop_flag.load(Ordering::Relaxed) {
+                match format.next_packet() {
+                    Ok(pkt) => {
+                        if pkt.track_id() != track_id {
+                            continue;
+                        }
+                        if let Some(tb) = time_base {
+                            let t = tb.calc_time(pkt.ts());
+                            let pkt_ms = t.seconds * 1000 + (t.frac * 1000.0) as u64;
+                            reached_ms = pkt_ms;
+                            if pkt_ms >= start_position_ms {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            decoder.reset();
+            control.reset_timeline(reached_ms);
+            calibrate_next_packet = true;
         }
-        control.reset_timeline(start_position_ms);
     } else {
         control.reset_timeline(0);
     }
@@ -990,8 +1016,34 @@ pub fn decode_source_into_deck(
     if start_position_ms > 0 {
         if perform_format_seek(&mut format, track_id, start_position_ms) {
             calibrate_next_packet = true;
+            control.reset_timeline(start_position_ms);
+        } else {
+            // Fast packet-skip fallback for unindexed VBR/progressive streams so audio & progress NEVER desync!
+            let mut reached_ms = 0u64;
+            while !control.stop_flag.load(Ordering::Relaxed) {
+                match format.next_packet() {
+                    Ok(pkt) => {
+                        if pkt.track_id() != track_id {
+                            continue;
+                        }
+                        if let Some(tb) = time_base {
+                            let t = tb.calc_time(pkt.ts());
+                            let pkt_ms = t.seconds * 1000 + (t.frac * 1000.0) as u64;
+                            reached_ms = pkt_ms;
+                            if pkt_ms >= start_position_ms {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            decoder.reset();
+            control.reset_timeline(reached_ms);
+            calibrate_next_packet = true;
         }
-        control.reset_timeline(start_position_ms);
     } else {
         control.reset_timeline(0);
     }

@@ -118,7 +118,7 @@ async function openRepo() {
         <div v-if="ui.complianceAccepted" class="space-y-2" data-compliance-review-actions>
           <button
             type="button"
-            class="w-full h-11 rounded-[14px] am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap shadow-sm"
+            class="w-full h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 am-tap shadow-sm"
             @click="closeReview"
           >
             {{ t('common.done') }}
@@ -135,7 +135,7 @@ async function openRepo() {
         <div v-else class="space-y-2">
           <button
             type="button"
-            class="w-full h-11 rounded-[14px] am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap shadow-sm"
+            class="w-full h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 am-tap shadow-sm"
             @click="acceptAndClose"
           >
             {{ t('compliance.accept') }}

@@ -132,7 +132,7 @@ function openManageSheet() {
                 </span>
                 <span
                   v-if="installedPlugin?.manifest.platforms?.includes('desktop')"
-                  class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#34c759]/14 text-[#239941]"
+                  class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold pt-tone-success"
                 >
                   {{ t('desktop.plugins.desktopBadge') }}
                 </span>
@@ -168,7 +168,7 @@ function openManageSheet() {
           <div class="text-[15px] font-semibold text-[var(--text-primary)]">扩展未启用或未安装</div>
           <button
             type="button"
-            class="h-9.5 px-4.5 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 am-tap cursor-pointer"
+            class="h-9.5 px-4.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 am-tap cursor-pointer"
             @click="handleBack"
           >
             {{ t('common.back') }}

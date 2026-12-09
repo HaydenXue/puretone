@@ -303,7 +303,7 @@ async function handleUninstall() {
               </div>
               <button
                 type="button"
-                class="h-8 px-3.5 rounded-full am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                class="h-8 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
                 @click="handleSingleUpdateAction"
               >
                 <Icon :icon="iconDownload" class="w-3.5 h-3.5" />
@@ -344,7 +344,7 @@ async function handleUninstall() {
             <button
               v-if="canLaunchPlugin"
               type="button"
-              class="w-full h-11 rounded-full am-accent-bg text-white text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-2 shadow-xs am-tap"
+              class="w-full h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-2 shadow-xs am-tap"
               data-plugin-sheet-open-page-btn
               @click="handleLaunchFromManage"
             >
@@ -397,7 +397,7 @@ async function handleUninstall() {
                   class="h-10 rounded-full text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
                   :class="
                     availableUpdate
-                      ? 'am-accent-bg text-white shadow-xs'
+                      ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                   "
                   :disabled="checkingThis"
@@ -443,7 +443,7 @@ async function handleUninstall() {
                       <div class="text-[11px] text-[var(--text-secondary)]">运行状态</div>
                       <div
                         class="text-[13.5px] font-bold mt-0.5"
-                        :class="diagnostics.loaded ? 'text-[#239941]' : 'text-[var(--text-secondary)]'"
+                        :class="diagnostics.loaded ? 'text-[var(--tone-success-fg)]' : 'text-[var(--text-secondary)]'"
                       >
                         {{ diagnostics.loaded ? '沙箱运行中' : plugins.safeMode ? '安全模式暂停' : '未启用' }}
                       </div>

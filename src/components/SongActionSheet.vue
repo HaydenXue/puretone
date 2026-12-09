@@ -284,7 +284,7 @@ async function copyTitle() {
               <button type="button" class="quick-tile am-tap" @click="toggleFav">
                 <span
                   class="quick-tile-icon"
-                  :class="isFav ? 'am-accent-bg text-white' : 'bg-[#ff375f]/12 text-[#ff375f]'"
+                  :class="isFav ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[#ff375f]/12 text-[#ff375f]'"
                 >
                   <Icon :icon="isFav ? iconHeartFilled : iconHeart" class="w-5 h-5" />
                 </span>
@@ -340,7 +340,7 @@ async function copyTitle() {
                     class="h-8 px-1 rounded-xl text-[12px] font-semibold border-0 am-tap transition-colors tabular-nums truncate"
                     :class="
                       player.playbackSpeed === spd
-                        ? 'am-accent-bg text-white shadow-xs'
+                        ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                     "
                     @click="player.setPlaybackSpeed(spd)"
@@ -370,7 +370,7 @@ async function copyTitle() {
                     class="h-8 px-1 rounded-xl text-[11px] font-semibold border-0 am-tap transition-colors truncate"
                     :class="
                       player.sleepTimerMode === opt.id
-                        ? 'am-accent-bg text-white shadow-xs'
+                        ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                     "
                     @click="player.setSleepTimer(opt.id)"
@@ -400,7 +400,7 @@ async function copyTitle() {
                     class="h-8 px-1.5 rounded-xl text-[11.5px] font-semibold border-0 am-tap transition-colors truncate"
                     :class="
                       settings.keepScreenOnMode === opt.id
-                        ? 'am-accent-bg text-white shadow-xs'
+                        ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                     "
                     :data-keep-screen-opt="opt.id"
@@ -530,7 +530,7 @@ async function copyTitle() {
                   class="h-8 rounded-xl text-[11.5px] font-semibold border-0 am-tap"
                   :class="
                     currentLyricOffsetMs !== 0
-                      ? 'am-accent-bg text-white shadow-xs'
+                      ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                   "
                   @click="resetLyricOffset"

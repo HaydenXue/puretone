@@ -228,7 +228,7 @@ onUnmounted(() => {
         class="song-checkbox w-5.5 h-5.5 rounded-full flex items-center justify-center shrink-0"
         :class="
           selected
-            ? 'is-checked am-accent-bg text-white shadow-xs'
+            ? 'is-checked am-accent-bg text-[var(--accent-fg)] shadow-xs'
             : 'border-2 border-[var(--text-tertiary)]/60 bg-transparent'
         "
       >

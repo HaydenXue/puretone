@@ -480,7 +480,7 @@ async function handleOpenKugouH5() {
           <button
             v-if="!isDesktop"
             type="button"
-            class="mt-4 w-full h-12 rounded-[14px] am-accent-bg text-white text-[15px] font-semibold border-0 flex items-center justify-center gap-2 am-tap"
+            class="mt-4 w-full h-12 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center gap-2 am-tap"
             :disabled="!qrImg"
             @click="handleSameDeviceKugouQr"
           >
@@ -543,7 +543,7 @@ async function handleOpenKugouH5() {
 
           <button
             type="submit"
-            class="w-full h-12 rounded-[14px] am-accent-bg text-white text-[16px] font-semibold border-0 am-tap mt-2"
+            class="w-full h-12 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[16px] font-semibold border-0 am-tap mt-2"
             :disabled="submitting"
           >
             {{ submitting ? '登录中…' : '登录' }}
@@ -559,7 +559,7 @@ async function handleOpenKugouH5() {
           <p v-if="errorMsg" class="text-[13px] text-[#ff3b30] px-1">{{ errorMsg }}</p>
           <button
             type="submit"
-            class="w-full h-12 rounded-[14px] am-accent-bg text-white text-[16px] font-semibold border-0 am-tap mt-2"
+            class="w-full h-12 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[16px] font-semibold border-0 am-tap mt-2"
             :disabled="submitting"
           >
             {{ submitting ? '登录中…' : '登录' }}

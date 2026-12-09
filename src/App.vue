@@ -257,6 +257,17 @@ watch(
 );
 
 watch(
+  () => router.currentRoute.value.path,
+  (path) => {
+    if (!isDesktopUiMode() && path === '/connect') {
+      void router.replace('/home');
+      ui.openConnectSheet();
+    }
+  },
+  { immediate: true },
+);
+
+watch(
   () => network.lastRecoveredAt,
   (ts) => {
     if (!ts) return;

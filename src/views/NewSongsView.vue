@@ -170,7 +170,7 @@ watch(
         <p class="text-[13.5px] text-[var(--text-secondary)] m-0">新歌列表加载失败，请检查网络后重试</p>
         <button
           type="button"
-          class="px-4 h-9 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
+          class="px-4 h-9 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap"
           @click="loadNewSongs"
         >
           <Icon :icon="iconRefresh" class="w-4 h-4" />

@@ -47,8 +47,8 @@ const collectedPlaylists = computed(() => playlistsStore.collectedPlaylists);
 const recentHeroCover = computed(() => player.recentPlays[0]?.coverUrl || '');
 
 function pluginBadgeClass(tone?: 'muted' | 'accent' | 'success' | 'warning'): string {
-  if (tone === 'success') return 'bg-[rgba(52,199,89,0.14)] text-[#239941]';
-  if (tone === 'warning') return 'bg-[rgba(255,149,0,0.14)] text-[#c97200]';
+  if (tone === 'success') return 'pt-tone-success';
+  if (tone === 'warning') return 'pt-tone-warning';
   if (tone === 'accent') return 'bg-[rgba(250,45,72,0.12)] am-accent-text';
   return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
@@ -362,7 +362,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
         <p class="text-[15px] text-[var(--text-secondary)]">{{ t('library.loginPrompt') }}</p>
         <button
           type="button"
-          class="mt-4 px-6 h-10 rounded-full am-accent-bg text-white text-[15px] font-semibold border-0 am-tap"
+          class="mt-4 px-6 h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 am-tap"
           @click="ui.loginModalOpen = true"
         >
           {{ t('home.loginNow') }}
@@ -544,7 +544,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
                 </button>
                 <button
                   type="submit"
-                  class="h-11 rounded-full am-accent-bg text-white text-[14.5px] font-semibold border-0 am-tap disabled:opacity-45 shadow-xs"
+                  class="h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 am-tap disabled:opacity-45 shadow-xs"
                   :disabled="editorSubmitting || !editorName.trim()"
                 >
                   {{

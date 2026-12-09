@@ -331,10 +331,16 @@ export const usePluginsStore = defineStore('plugins', () => {
         detailPluginId.value = '';
         detailCanReturnToPanel.value = false;
         clearPendingReturnToHub();
-        ui.accountSheetOpen = false;
         if (target === 'connect') {
-          void router.push(isDesktopUiMode() ? '/desktop/connect' : '/connect');
+          if (isDesktopUiMode()) {
+            ui.accountSheetOpen = false;
+            void router.push('/desktop/connect');
+          } else {
+            activePanelPluginId.value = '';
+            ui.openConnectSheet();
+          }
         } else if (isDesktopUiMode()) {
+          ui.accountSheetOpen = false;
           void router.push('/desktop/downloads');
         }
       },
@@ -1213,6 +1219,14 @@ export const usePluginsStore = defineStore('plugins', () => {
     if (!getInstalledPlugin(pluginId)) return false;
     const ui = useUiStore();
     const nativeRoute = isPluginActive(pluginId) ? pluginRuntime.getNativeWorkbenchRoute(pluginId) : null;
+    if (nativeRoute === 'sheet:connect') {
+      // Strictly honor native Mobile Bottom Sheet Drawer UX (identical to all other mobile plugins!)
+      detailPluginId.value = '';
+      detailCanReturnToPanel.value = false;
+      activePanelPluginId.value = '';
+      ui.openConnectSheet();
+      return true;
+    }
     if (nativeRoute) {
       if (ui.accountSheetOpen) {
         pendingReturnToHub.value = true;

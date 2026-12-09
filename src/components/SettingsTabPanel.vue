@@ -1020,7 +1020,7 @@ async function handleCopyDiagnostics() {
             <div class="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                class="h-8.5 px-3 rounded-xl am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
                 @click="handlePreviewDesktopLyrics"
               >
                 <Icon :icon="iconEye" class="w-3.5 h-3.5 shrink-0" />
@@ -1159,8 +1159,8 @@ async function handleCopyDiagnostics() {
               class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1"
               :class="
                 notifGranted && batteryUnrestricted
-                  ? 'bg-[#34c759]/14 text-[#239941]'
-                  : 'bg-[#ff9500]/14 text-[#c97200]'
+                  ? 'pt-tone-success'
+                  : 'pt-tone-warning'
               "
             >
               <span
@@ -1185,7 +1185,7 @@ async function handleCopyDiagnostics() {
               <button
                 type="button"
                 class="h-8.5 px-3 rounded-xl text-[12px] font-semibold border-0 am-tap truncate"
-                :class="notifGranted ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]' : 'am-accent-bg text-white'"
+                :class="notifGranted ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]' : 'am-accent-bg text-[var(--accent-fg)]'"
                 @click="handleMediaControlAction"
               >
                 {{ notifGranted ? t('settings.btnNotif') : t('common.open') }}
@@ -1194,7 +1194,7 @@ async function handleCopyDiagnostics() {
                 v-if="notifGranted"
                 type="button"
                 class="h-8.5 px-3 rounded-xl bg-[var(--bg-subtle)] text-[12px] font-semibold border-0 inline-flex items-center justify-center am-tap truncate"
-                :class="batteryUnrestricted ? 'text-[#239941]' : 'text-[#c97200]'"
+                :class="batteryUnrestricted ? 'text-[var(--tone-success-fg)]' : 'text-[var(--tone-warning-fg)]'"
                 @click="handleOpenAppBatterySettings"
               >
                 <span class="w-1.5 h-1.5 rounded-full mr-1.5 shrink-0" :class="batteryUnrestricted ? 'bg-[#34c759]' : 'bg-[#ff9500]'" />
@@ -1268,7 +1268,7 @@ async function handleCopyDiagnostics() {
                     </button>
                     <button
                       type="button"
-                      class="h-7.5 px-2 rounded-xl am-accent-bg text-white text-[11.5px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap"
+                      class="h-7.5 px-2 rounded-xl am-accent-bg text-[var(--accent-fg)] text-[11.5px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap"
                       @click="handleCopyBgDiagnostics"
                     >
                       <Icon :icon="iconCopy" class="w-3.5 h-3.5 shrink-0" />
@@ -1323,7 +1323,7 @@ async function handleCopyDiagnostics() {
               </button>
               <button
                 type="button"
-                class="h-8.5 px-3 rounded-xl am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
+                class="h-8.5 px-3 rounded-xl am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 inline-flex items-center justify-center gap-1 am-tap truncate"
                 :disabled="importingBackup"
                 @click="handleRestoreBackup"
               >
@@ -1380,7 +1380,7 @@ async function handleCopyDiagnostics() {
           <button
             type="button"
             class="h-8.5 px-3.5 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap shrink-0"
-            :class="ui.availableUpdateVersion ? 'am-accent-bg text-white shadow-xs' : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'"
+            :class="ui.availableUpdateVersion ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs' : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'"
             :disabled="checkingUpdate"
             @click="handleCheckUpdate"
           >
@@ -1562,7 +1562,7 @@ async function handleCopyDiagnostics() {
             <!-- Author & Links Card -->
             <div class="rounded-[20px] bg-[var(--bg-subtle)] p-3.5 space-y-2.5" data-about-author-card>
               <div class="flex items-center gap-2.5">
-                <span class="w-9 h-9 rounded-xl am-accent-bg text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
+                <span class="w-9 h-9 rounded-xl am-accent-bg text-[var(--accent-fg)] text-[12px] font-extrabold flex items-center justify-center shrink-0">
                   HX
                 </span>
                 <div class="min-w-0 flex-1">

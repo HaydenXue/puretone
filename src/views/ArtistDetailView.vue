@@ -321,7 +321,7 @@ watch(artistId, () => void bootstrap());
         <div class="flex items-center gap-2.5">
           <button
             type="button"
-            class="flex-1 h-10 px-4 rounded-full am-accent-bg text-white text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 shadow-sm am-tap min-w-0"
+            class="flex-1 h-10 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 shadow-sm am-tap min-w-0"
             :disabled="!songs.length"
             @click="playAllHot"
           >
@@ -546,7 +546,7 @@ watch(artistId, () => void bootstrap());
                 class="px-3 h-7 rounded-full text-[12px] font-semibold border-0 shrink-0 transition-colors am-tap"
                 :class="
                   activeBioSectionIdx === idx
-                    ? 'am-accent-bg text-white shadow-xs'
+                    ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                 "
                 @click="jumpToBioSection(idx)"

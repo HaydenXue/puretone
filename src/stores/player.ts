@@ -21,6 +21,8 @@ import {
   buildAudioCacheKey,
   extractAvailableQualities,
   extractQualityHashesFromPrivilege,
+  isDirectAudioUri,
+  isLanNasAudioUri,
   isLocalAudioUri,
   resolvePlayableStream,
 } from '@/services/playback/urlResolver';
@@ -32,6 +34,7 @@ import {
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
 import { fetchLyricsForSong } from '@/services/playback/krcParser';
 import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl, resolveAccentForeground } from '@/services/playback/coverPalette';
+import { getTrackKey } from '@/services/playback/trackUtils';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   prependSongsToPlaylistSnapshot,
@@ -958,7 +961,7 @@ export const usePlayerStore = defineStore('player', () => {
         let upEffectLabel = '';
         let upEffectFallback = false;
 
-        if (desiredEffect !== 'off' && nextSong.hash && !isLocalAudioUri(nextSong.resolvedUrl)) {
+        if (desiredEffect !== 'off' && nextSong.hash && !isDirectAudioUri(nextSong.resolvedUrl)) {
           const fx = await kugouApi.resolveSongEffectUrl(nextSong, desiredEffect).catch(() => null);
           if (expectedSeq !== trackSeq) return;
           if (fx?.url) {
@@ -1327,7 +1330,7 @@ export const usePlayerStore = defineStore('player', () => {
         durationMs.value = (song.duration || 0) * 1000;
         void refreshCoverPalette(song.coverUrl);
         void loadLyrics(song);
-        if (availableQualities.value.length === 0 && song.hash && !isLocalAudioUri(song.resolvedUrl)) {
+        if (availableQualities.value.length === 0 && song.hash && !isDirectAudioUri(song.resolvedUrl)) {
           void refreshSongAvailableQualities(song, trackSeq);
         }
         pushRecent(song);
@@ -1468,7 +1471,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function refreshSongAvailableQualities(song: Song, expectedSeq: number) {
-    if (!song.hash || isLocalAudioUri(song.resolvedUrl)) return;
+    if (!song.hash || isDirectAudioUri(song.resolvedUrl)) return;
     try {
       const priv = await kugouApi.getSongPrivilegeLite(song.hash, song.albumId);
       if (expectedSeq !== trackSeq) return;
@@ -1562,7 +1565,7 @@ export const usePlayerStore = defineStore('player', () => {
         ? 'off'
         : sanitizeSongEffectId(settingsStore.songEffectId);
 
-      if (!playUrl && desiredEffect !== 'off' && !resumeOptions?.forceUnblock && song.hash && !isLocalAudioUri(song.resolvedUrl)) {
+      if (!playUrl && desiredEffect !== 'off' && !resumeOptions?.forceUnblock && song.hash && !isDirectAudioUri(song.resolvedUrl)) {
         const fx = await kugouApi.resolveSongEffectUrl(song, desiredEffect).catch(() => null);
         if (seq !== trackSeq) return false;
         if (fx?.url) {
@@ -1749,7 +1752,16 @@ export const usePlayerStore = defineStore('player', () => {
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
-  async function playQueue(songs: Song[], startIndex = 0, mode?: PlayMode) {
+  async function playQueue(
+    songs: Song[],
+    startIndex = 0,
+    mode?: PlayMode,
+    options?: {
+      startPositionMs?: number;
+      autoPlay?: boolean;
+      skipCrossfade?: boolean;
+    },
+  ) {
     if (!songs.length) return;
     echoSystem.haptic('light');
     queue.value = [...songs];
@@ -1761,7 +1773,72 @@ export const usePlayerStore = defineStore('player', () => {
       activeFmPoolId.value = -1;
       activeFmStationId.value = '';
     }
-    await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
+    const startPositionMs = Math.max(0, Math.round(options?.startPositionMs || 0));
+    const autoPlay = options?.autoPlay !== false;
+    const skipCrossfade = Boolean(options?.skipCrossfade || startPositionMs > 0);
+    await loadAndPlayCurrent(autoPlay, undefined, {
+      startPositionMs,
+      manualCrossfade: !skipCrossfade,
+    });
+  }
+
+  /**
+   * Millisecond-accurate cross-device handoff receiver (zero blind setTimeout seek!).
+   * - Freezes precisely at the pushed/pulled millisecond so zero lyrics are skipped.
+   * - Reuses the currently loaded stream (0ms seek) when both devices are already on the exact same song.
+   * - Strips stale/device-local resolvedUrl from remote queue items while preserving valid PC NAS LAN URLs.
+   */
+  async function applyHandoffState(payload: {
+    queue: Song[];
+    currentIndex: number;
+    positionMs: number;
+    isPlaying: boolean;
+    playMode?: PlayMode;
+  }): Promise<boolean> {
+    if (!Array.isArray(payload.queue) || payload.queue.length === 0) return false;
+    const sanitizedQueue: Song[] = payload.queue.map((item) => {
+      if (item.resolvedUrl && isLanNasAudioUri(item.resolvedUrl)) {
+        return { ...item };
+      }
+      const copy: Song = { ...item };
+      delete copy.resolvedUrl;
+      return copy;
+    });
+    const safeIdx = Math.max(0, Math.min(Math.round(payload.currentIndex || 0), sanitizedQueue.length - 1));
+    const targetSong = sanitizedQueue[safeIdx];
+    const rawPos = Math.max(0, Math.round(payload.positionMs || 0));
+    const targetDurationMs = Math.max(0, (targetSong?.duration || 0) * 1000);
+    const targetPosMs = targetDurationMs > 2000 ? Math.min(rawPos, targetDurationMs - 500) : rawPos;
+    const shouldPlay = payload.isPlaying !== false;
+    const nextMode = payload.playMode || 'sequence';
+
+    const cur = currentSong.value;
+    const sameTrackLoaded =
+      Boolean(cur && targetSong) &&
+      trackSeq > 0 &&
+      !playbackStalledReason.value &&
+      getTrackKey(cur!) === getTrackKey(targetSong);
+
+    if (sameTrackLoaded) {
+      queue.value = sanitizedQueue;
+      currentIndex.value = safeIdx;
+      playMode.value = nextMode;
+      await seek(targetPosMs, { autoResume: shouldPlay });
+      if (!shouldPlay && isPlaying.value) {
+        await togglePlay(false);
+      } else if (shouldPlay && !isPlaying.value) {
+        await togglePlay(true);
+      }
+      void persistQueue();
+      return true;
+    }
+
+    await playQueue(sanitizedQueue, safeIdx, nextMode, {
+      startPositionMs: targetPosMs,
+      autoPlay: shouldPlay,
+      skipCrossfade: true,
+    });
+    return true;
   }
 
   async function playPersonalFm(override?: {
@@ -2228,7 +2305,7 @@ export const usePlayerStore = defineStore('player', () => {
       return true;
     }
 
-    if (effectId !== 'off' && (!song.hash || isLocalAudioUri(song.resolvedUrl))) {
+    if (effectId !== 'off' && (!song.hash || isDirectAudioUri(song.resolvedUrl))) {
       songEffectOpSeq += 1;
       clearSongEffectTimers();
       songEffectSwitching.value = false;
@@ -2457,6 +2534,7 @@ export const usePlayerStore = defineStore('player', () => {
     hydrate,
     playSong,
     playQueue,
+    applyHandoffState,
     playPersonalFm,
     setPersonalFmPreferences,
     dislikeCurrentFmTrack,

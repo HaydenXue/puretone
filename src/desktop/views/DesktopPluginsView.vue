@@ -304,7 +304,7 @@ onMounted(() => {
             class="p-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors"
             :class="
               selectedPluginId === item.manifest.id
-                ? 'bg-[var(--dt-selected-row)]'
+                ? 'dt-nav-active'
                 : 'hover:bg-[var(--dt-hover-row)]'
             "
             data-desktop-ext-item

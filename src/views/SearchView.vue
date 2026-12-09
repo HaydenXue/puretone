@@ -420,7 +420,7 @@ function openAlbum(al: AlbumSummary) {
               class="px-3.5 h-7.5 rounded-full text-[12px] font-semibold shrink-0 transition-colors am-tap"
               :class="
                 activeHotTabIdx === idx
-                  ? 'am-accent-bg text-white border border-transparent shadow-xs'
+                  ? 'am-accent-bg text-[var(--accent-fg)] border border-transparent shadow-xs'
                   : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--hairline)]'
               "
               @click="echoSystem.haptic('selection'); activeHotTabIdx = idx"

@@ -431,9 +431,9 @@ const kugouListenDurationLabel = computed(() => {
                       class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap"
                       :class="
                         plugins.getBadge(item.manifest.id)?.tone === 'success'
-                          ? 'bg-[#34c759]/14 text-[#239941]'
+                          ? 'pt-tone-success'
                           : plugins.getBadge(item.manifest.id)?.tone === 'warning'
-                            ? 'bg-[#ff9500]/14 text-[#c97200]'
+                            ? 'pt-tone-warning'
                             : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                       "
                     >

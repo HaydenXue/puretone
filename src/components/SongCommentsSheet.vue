@@ -982,7 +982,7 @@ watch(
                 class="rounded-[18px] bg-gradient-to-r from-[var(--accent)]/14 via-[var(--accent)]/6 to-[var(--bg-card)] p-3.5 flex items-center justify-between gap-3 border border-[var(--accent)]/20"
               >
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-9 h-9 rounded-full am-accent-bg text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <div class="w-9 h-9 rounded-full am-accent-bg text-[var(--accent-fg)] flex items-center justify-center shrink-0 shadow-xs">
                     <Icon :icon="iconWaveSine" class="w-4.5 h-4.5" />
                   </div>
                   <div class="min-w-0">
@@ -994,7 +994,7 @@ watch(
                 </div>
                 <button
                   type="button"
-                  class="px-3.5 h-8 rounded-full am-accent-bg text-white text-[12px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                  class="px-3.5 h-8 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
                   @click="playChorusHighlight"
                 >
                   <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5" />
@@ -1103,7 +1103,7 @@ watch(
                   class="px-3.5 h-7.5 rounded-full text-[12px] font-semibold transition-colors shrink-0 am-tap"
                   :class="
                     subMode === opt.id
-                      ? 'am-accent-bg text-white border border-transparent shadow-xs'
+                      ? 'am-accent-bg text-[var(--accent-fg)] border border-transparent shadow-xs'
                       : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--hairline)]'
                   "
                   @click="switchSubMode(opt.id)"
@@ -1121,7 +1121,7 @@ watch(
                   class="px-3 h-7 rounded-full text-[12px] font-semibold border-0 shrink-0 transition-colors inline-flex items-center gap-1 am-tap"
                   :class="
                     selectedHotword === hw.word
-                      ? 'am-accent-bg text-white shadow-xs'
+                      ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                       : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                   "
                   @click="selectHotword(hw.word)"
@@ -1183,7 +1183,7 @@ watch(
                       class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border-0 text-[11px] font-semibold tabular-nums shrink-0 transition-colors am-tap"
                       :class="
                         cmt.liked
-                          ? 'am-accent-bg text-white shadow-xs'
+                          ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                           : 'bg-[var(--bg-subtle)]/75 text-[var(--text-secondary)]'
                       "
                       :disabled="Boolean(likingIds[cmt.id])"
@@ -1352,7 +1352,7 @@ watch(
               />
               <button
                 type="submit"
-                class="px-4 h-10 rounded-full am-accent-bg text-white text-[13px] font-semibold border-0 inline-flex items-center gap-1 am-tap shrink-0 disabled:opacity-45"
+                class="px-4 h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 inline-flex items-center gap-1 am-tap shrink-0 disabled:opacity-45"
                 :disabled="sending || !composerText.trim()"
               >
                 <Icon :icon="iconSend" class="w-3.5 h-3.5" />

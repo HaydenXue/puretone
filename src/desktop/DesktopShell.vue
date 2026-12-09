@@ -387,20 +387,16 @@ async function activatePcConnectRuntime() {
     },
     async onHandoffIncoming(payload, fromName) {
       if (payload.queue.length > 0) {
-        await player.playQueue(payload.queue, payload.currentIndex, payload.playMode || 'sequence');
-        if (payload.positionMs > 1500) {
-          setTimeout(() => void player.seek(payload.positionMs), 420);
-        }
-        if (!payload.isPlaying) {
-          setTimeout(() => void player.togglePlay(false), 500);
-        }
-        ui.showToast(`已从「${fromName}」无缝接力播放`);
+        await player.applyHandoffState(payload);
+        emitPcConnectSnapshotNow();
+        ui.showToast(`已从「${fromName}」精准接力播放`);
       }
     },
     onHandoffPulled(toName) {
       if (player.isPlaying) {
         void player.togglePlay(false);
       }
+      emitPcConnectSnapshotNow();
       ui.showToast(`已无缝流转至「${toName}」继续播放`);
     },
     onStatsMerge(payload, fromName) {
@@ -417,30 +413,43 @@ async function activatePcConnectRuntime() {
     clearInterval(connectSnapTimer);
     connectSnapTimer = null;
   }
+  emitPcConnectSnapshotNow();
+  void connect.syncPcLocalLibraryToNas();
   connectSnapTimer = setInterval(() => {
-    if (!plugins.hasDeviceConnectCapability) return;
-    const s = player.currentSong;
-    const lp = buildDesktopLyricsPayload();
-    void connect.pushPcPlaybackSnapshot({
-      title: s?.title || '',
-      artist: s?.artist || '',
-      album: s?.album || '',
-      coverUrl: s?.coverUrl || '',
-      isPlaying: player.isPlaying,
-      positionMs: Math.round(player.getInterpolatedTimeMs()),
-      durationMs: Math.round(player.durationMs || (s?.duration || 0) * 1000),
-      volume: desktop.muted ? 0 : desktop.volume,
-      playMode: player.playMode,
-      isFavorite: player.isCurrentFavorite,
-      lyricLine: lp.currentLine,
-      nextLyricLine: lp.nextLine,
-      qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
-      queueJson: JSON.stringify(player.queue.slice(0, 120)),
-      currentIndex: player.currentIndex,
-      statsJson: JSON.stringify({ totalSeconds: stats.totalSeconds }),
-    });
-  }, 1000);
+    emitPcConnectSnapshotNow();
+  }, 500);
 }
+
+function emitPcConnectSnapshotNow() {
+  if (!isDesktopRuntime() || !plugins.hasDeviceConnectCapability) return;
+  const s = player.currentSong;
+  const lp = buildDesktopLyricsPayload();
+  void connect.pushPcPlaybackSnapshot({
+    title: s?.title || '',
+    artist: s?.artist || '',
+    album: s?.album || '',
+    coverUrl: s?.coverUrl || '',
+    isPlaying: player.isPlaying,
+    positionMs: Math.round(player.getInterpolatedTimeMs()),
+    durationMs: Math.round(player.durationMs || (s?.duration || 0) * 1000),
+    volume: desktop.muted ? 0 : desktop.volume,
+    playMode: player.playMode,
+    isFavorite: player.isCurrentFavorite,
+    lyricLine: lp.currentLine,
+    nextLyricLine: lp.nextLine,
+    qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
+    queueJson: JSON.stringify(player.queue.slice(0, 120)),
+    currentIndex: player.currentIndex,
+    statsJson: JSON.stringify({ totalSeconds: stats.totalSeconds }),
+  });
+}
+
+watch(
+  () => [player.isPlaying, player.currentSong?.id, player.currentIndex] as const,
+  () => {
+    emitPcConnectSnapshotNow();
+  },
+);
 
 function stopPcConnectRuntime() {
   if (connectSnapTimer !== null) {
