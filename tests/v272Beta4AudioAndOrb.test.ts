@@ -244,7 +244,7 @@ describe('MELUNE v2.7.2-beta.4 Honest Quality Truth, Built-in Song Effects, 4-Ta
     const registryPath = path.resolve(process.cwd(), '../melune-plugins/melune-registry.json');
     if (fs.existsSync(registryPath)) {
       const reg = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-      expect(reg.plugins).toHaveLength(9);
+      expect(reg.plugins).toHaveLength(10);
       expect(reg.plugins.some((p) => p.id === 'melune-karaoke')).toBe(false);
       expect(reg.plugins.some((p) => p.id === 'melune-audio-match' && p.version === '2.0.1')).toBe(true);
     }

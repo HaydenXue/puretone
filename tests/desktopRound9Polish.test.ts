@@ -182,12 +182,11 @@ describe('MELUNE Desktop Round 9 — Native Rounded Corners, Cover Art Restorati
     expect(dl.writeLrc).toBe(false);
 
     const downloadsViewSrc = read('src/desktop/views/DesktopDownloadsView.vue');
-    const downloadsDrawerSrc = read('src/desktop/components/DesktopDownloadSettingsDrawer.vue');
-    expect(downloadsViewSrc).toContain('data-downloads-prefs-bar');
-    expect(downloadsDrawerSrc).toContain('data-downloads-quality-selector');
-    expect(downloadsDrawerSrc).toContain('data-downloads-embed-tags-toggle');
-    expect(downloadsDrawerSrc).toContain('data-downloads-write-lrc-toggle');
-    expect(downloadsDrawerSrc).toContain('data-downloads-link-local-btn');
+    expect(downloadsViewSrc).toContain('data-downloads-overview-strip');
+    expect(downloadsViewSrc).toContain('data-downloads-quality-selector');
+    expect(downloadsViewSrc).toContain('data-downloads-embed-tags-toggle');
+    expect(downloadsViewSrc).toContain('data-downloads-write-lrc-toggle');
+    expect(downloadsViewSrc).toContain('data-downloads-link-local-btn');
 
     const replayViewSrc = read('src/desktop/views/DesktopReplayView.vue');
     expect(replayViewSrc).toContain('data-replay-identity-hero');

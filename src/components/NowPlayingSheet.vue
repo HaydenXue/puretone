@@ -2168,6 +2168,7 @@ onUnmounted(() => {
             </button>
 
             <button
+              v-if="plugins.hasDeviceConnectCapability"
               type="button"
               class="np-tool-btn relative am-tap"
               :class="{ 'is-on': connect.hasLivePeers }"
@@ -2432,6 +2433,7 @@ onUnmounted(() => {
                   <Icon :icon="iconAdjustments" class="w-5.5 h-5.5" />
                 </button>
                 <button
+                  v-if="plugins.hasDeviceConnectCapability"
                   type="button"
                   class="np-tool-btn relative am-tap"
                   :class="{ 'is-on': connect.hasLivePeers }"

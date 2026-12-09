@@ -39,6 +39,7 @@ export interface PluginRuntimeDiagnostics {
   hasLandscapeStage: boolean;
   hasLyricStyle: boolean;
   hasMediaDownloader: boolean;
+  hasDeviceConnect: boolean;
   hasVocalRemover: boolean;
   hasLaunchHook: boolean;
   lastError: string;
@@ -60,7 +61,8 @@ export type MelunePermission =
   | 'lifecycle.launch'
   | 'player.control'
   | 'media.local'
-  | 'media.download';
+  | 'media.download'
+  | 'device.connect';
 
 export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'storage',
@@ -78,6 +80,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'player.control',
   'media.local',
   'media.download',
+  'device.connect',
 ] as const;
 
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
@@ -545,6 +548,24 @@ export interface PluginTrackSummary {
 
 export interface MeluneMediaDownloader {
   enqueueTracks: (songs: Song[], meta?: { playlistName?: string }) => Promise<void> | void;
+  openDesktopWorkbench?: () => void;
+}
+
+export interface MeluneDeviceConnectProvider {
+  openWorkbench?: () => void;
+  getBadge?: () => MelunePanelBadge | null;
+}
+
+export interface MeluneConnectStatusSnapshot {
+  running: boolean;
+  hostIp: string;
+  port: number;
+  pin: string;
+  connectedCount: number;
+  discoveredCount: number;
+  activeRemoteName: string;
+  webdavEnabled: boolean;
+  lastSyncSummary: string;
 }
 
 export type MeluneKaraokeMode = 'off' | 'instrumental';
@@ -678,8 +699,18 @@ export interface MelunePluginContext {
     openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
     openSelfPanel?: () => void;
+    openHostWorkbench?: (target: 'downloads' | 'connect') => void;
     getPlayerShortcutVisible?: () => boolean;
     setPlayerShortcutVisible?: (visible: boolean) => void;
+  };
+  readonly connect?: {
+    activate: () => Promise<void>;
+    deactivate: () => Promise<void>;
+    openWorkbench: () => void;
+    getStatus: () => MeluneConnectStatusSnapshot;
+    syncLanStatsNow: () => Promise<{ ok: boolean; message: string }>;
+    syncWebDavFullNow: () => Promise<{ ok: boolean; message: string }>;
+    scanQrCode: () => Promise<{ cancelled: boolean; content: string; error?: string }>;
   };
   readonly player: {
     getCurrentTrack: () => PluginTrackSummary | null;
@@ -780,6 +811,7 @@ export interface MelunePluginContext {
   readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;
   readonly clearLandscapeStages?: () => void;
   readonly registerMediaDownloader?: (handler: MeluneMediaDownloader) => void;
+  readonly registerDeviceConnect?: (handler: MeluneDeviceConnectProvider) => void;
   readonly registerPlayerAction?: (action: Omit<MelunePlayerFooterAction, 'pluginId'>) => void;
   readonly registerPanel: (provider: MelunePanelProvider) => void;
   readonly onAppLaunch: (handler: () => Promise<void> | void) => void;

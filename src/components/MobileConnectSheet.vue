@@ -6,6 +6,7 @@ import iconX from '@iconify/icons-tabler/x';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconDeviceDesktop from '@iconify/icons-tabler/device-desktop';
 import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconQrcode from '@iconify/icons-tabler/qrcode';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-filled';
@@ -29,6 +30,7 @@ const player = usePlayerStore();
 const ui = useUiStore();
 
 const scanning = ref(false);
+const qrScanning = ref(false);
 const remotePb = computed(() => connect.remoteStatus?.playback || null);
 const pcVolumePct = computed(() => Math.round((remotePb.value?.volume ?? 0.85) * 100));
 
@@ -114,6 +116,29 @@ function openFullConnectPage() {
     ui.nowPlayingOpen = false;
   }
   void router.push('/connect');
+}
+
+async function handleSheetScanQr() {
+  if (qrScanning.value) return;
+  echoSystem.haptic('medium');
+  qrScanning.value = true;
+  try {
+    const qr = await echoSystem.scanQrCode();
+    if (qr.cancelled) {
+      if (qr.error) ui.showToast(qr.error, 3000);
+      return;
+    }
+    const res = await connect.pairByQrContent(qr.content, '弥音手机版');
+    if (res.ok && res.host) {
+      echoSystem.haptic('success');
+      ui.showToast(`已扫码连接「${res.host.deviceName}」`);
+      connect.startRemoteStatusPolling();
+    } else {
+      ui.showToast(res.error || '扫码配对失败，请确认处于同一 Wi-Fi', 3200);
+    }
+  } finally {
+    qrScanning.value = false;
+  }
 }
 </script>
 
@@ -299,10 +324,20 @@ function openFullConnectPage() {
             </div>
 
             <!-- Discovered LAN PCs when not yet connected -->
-            <div v-else class="rounded-2xl p-4 bg-[var(--bg-subtle)] border border-[var(--hairline)] space-y-2.5">
+            <div v-else class="rounded-2xl p-4 bg-[var(--bg-subtle)] border border-[var(--hairline)] space-y-3">
               <div class="text-[13px] font-bold text-[var(--text-primary)]">
                 正在同一 Wi-Fi 寻找弥音 PC…
               </div>
+              <button
+                type="button"
+                class="w-full h-10 rounded-xl border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-bold flex items-center justify-center gap-1.5 am-tap"
+                :disabled="qrScanning"
+                data-mobile-sheet-scan-qr-btn
+                @click="handleSheetScanQr"
+              >
+                <Icon :icon="iconQrcode" class="w-4.5 h-4.5" />
+                <span>{{ qrScanning ? '正在打开相机…' : '扫一扫电脑二维码连接' }}</span>
+              </button>
               <div v-if="connect.discoveredHosts.length" class="space-y-2">
                 <button
                   v-for="peer in connect.discoveredHosts"

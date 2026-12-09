@@ -170,6 +170,7 @@ pub struct ConnectTrackReceivedEvent {
 
 pub struct ConnectState {
     app: AppHandle,
+    services_started: AtomicBool,
     running: AtomicBool,
     discovery_enabled: AtomicBool,
     port: AtomicU16,
@@ -248,8 +249,9 @@ impl ConnectState {
 
         let state = Arc::new(Self {
             app,
+            services_started: AtomicBool::new(false),
             running: AtomicBool::new(false),
-            discovery_enabled: AtomicBool::new(true),
+            discovery_enabled: AtomicBool::new(false),
             port: AtomicU16::new(0),
             device_id,
             device_name: Mutex::new(detect_default_device_name()),
@@ -263,8 +265,18 @@ impl ConnectState {
             transfer_dir,
         });
 
-        Self::start_background_services(state.clone());
+        // Dormant by default (zero bound ports, zero UDP broadcasts) until melune-connect plugin activates it!
         state
+    }
+
+    pub fn ensure_started(state: &Arc<Self>) {
+        if state
+            .services_started
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            Self::start_background_services(state.clone());
+        }
     }
 
     fn start_background_services(state: Arc<Self>) {
@@ -663,6 +675,15 @@ async fn handle_http_connection(
 
     if method == "OPTIONS" {
         return send_response(&mut stream, 204, "text/plain", b"").await;
+    }
+
+    if !state.discovery_enabled.load(Ordering::Relaxed) {
+        return send_json(
+            &mut stream,
+            503,
+            &serde_json::json!({ "ok": false, "error": "弥音接力插件当前未启用" }),
+        )
+        .await;
     }
 
     // Public endpoints: Web Remote HTML + Challenge + Auth
@@ -1115,6 +1136,9 @@ pub fn echo_connect_set_account_secret(connect: State<'_, Arc<ConnectState>>, se
 
 #[tauri::command]
 pub fn echo_connect_set_discovery(connect: State<'_, Arc<ConnectState>>, enabled: bool) -> ConnectServerInfo {
+    if enabled {
+        ConnectState::ensure_started(connect.inner());
+    }
     connect.set_discovery_enabled(enabled);
     connect.info()
 }

@@ -52,6 +52,8 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
 
   it('strictly isolates Android-only & PC-native-superseded plugins while keeping cross-platform plugins', () => {
     const allowedIds = [
+      'melune-connect',
+      'melune-song-download',
       'melune-smart-unblock',
       'melune-lyric-cleaner',
       'melune-daily-checkin',
@@ -67,7 +69,6 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
       'melune-folia',
       'melune-local-music',
       'melune-playlist-import',
-      'melune-song-download',
     ];
     for (const id of blockedIds) {
       expect(DESKTOP_EXCLUDED_PLUGIN_IDS.has(id)).toBe(true);
@@ -86,7 +87,7 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
     ).toBe(false);
     expect(
       isPluginDesktopCompatible(makeManifest({ id: 'dl-ext', hostPermissions: ['media.download'] })),
-    ).toBe(false);
+    ).toBe(true);
 
     const installed: InstalledMelunePlugin[] = [
       {
@@ -139,8 +140,9 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
     expect(getDesktopVisibleRegistryPlugins(registries).map((e) => e.manifest.id)).toEqual([
       'melune-smart-unblock',
       'melune-lyric-cleaner',
+      'melune-song-download',
     ]);
-    expect(getDesktopHiddenMobileCount(registries)).toBe(3);
+    expect(getDesktopHiddenMobileCount(registries)).toBe(2);
   });
 
   it('enforces zero hardcoded plugin IDs or mobile plugin UI imports across src/desktop (while leaving Android untouched)', () => {
@@ -236,7 +238,8 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
 
     const contextMenuSrc = read('src/desktop/DesktopContextMenu.vue');
     expect(contextMenuSrc).toContain('useDesktopDownloadStore');
-    expect(contextMenuSrc).not.toContain('usePluginsStore');
+    expect(contextMenuSrc).toContain('plugins.hasDesktopDownloadCapability');
+    expect(contextMenuSrc).not.toContain('melune-song-download');
   });
 
   it('delivers edge-to-edge full-width bottom player bar, slimmed sidebar footer, Raycast Ctrl+K Command Palette & Apple Music editorial tokens', () => {
@@ -254,8 +257,9 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
 
     const sidebarSrc = read('src/desktop/DesktopSidebar.vue');
     expect(sidebarSrc).toContain('data-sidebar-footer-nav');
-    expect(sidebarSrc).toContain('/desktop/downloads');
-    expect(sidebarSrc).not.toContain('usePluginsStore');
+    expect(sidebarSrc).toContain('data-sidebar-extensions-section');
+    expect(sidebarSrc).not.toContain('melune-song-download');
+    expect(sidebarSrc).not.toContain('melune-connect');
 
     const titlebarSrc = read('src/desktop/DesktopTitlebar.vue');
     expect(titlebarSrc).toContain('data-command-palette-trigger');

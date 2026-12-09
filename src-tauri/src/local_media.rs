@@ -23,7 +23,9 @@ use walkdir::WalkDir;
 
 use crate::http::HttpState;
 
-const AUDIO_EXTENSIONS: [&str; 8] = ["flac", "mp3", "wav", "m4a", "aac", "ogg", "opus", "alac"];
+const AUDIO_EXTENSIONS: [&str; 11] = [
+    "flac", "mp3", "wav", "m4a", "aac", "ogg", "opus", "alac", "dsf", "dff", "dsd",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,6 +185,8 @@ fn mime_for_ext(ext: &str) -> &'static str {
         "aac" => "audio/aac",
         "ogg" => "audio/ogg",
         "opus" => "audio/opus",
+        "dsf" | "dsd" => "audio/dsf",
+        "dff" => "audio/dff",
         _ => "application/octet-stream",
     }
 }
@@ -389,7 +393,33 @@ fn probe_single_audio_file(path: &Path, cover_cache_dir: &Path) -> Option<LocalA
     let mut cover_file_path = None;
     let mut cover_data_url = None;
 
-    if let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) {
+    if crate::audio::dsd::is_dsd_extension(&ext) {
+        if let Some(dsd_meta) = crate::audio::dsd::probe_dsd_metadata(path) {
+            duration = dsd_meta.duration_sec;
+            if let Some(t) = dsd_meta.title {
+                title = t;
+            }
+            if let Some(a) = dsd_meta.artist {
+                artist = a;
+            }
+            if let Some(al) = dsd_meta.album {
+                album = al;
+            }
+            if let Some(pic_bytes) = dsd_meta.cover_bytes {
+                let mime = dsd_meta.cover_mime.as_deref().unwrap_or("image/jpeg");
+                let h = sha256_short(&pic_bytes);
+                cover_file_path = crate::audio::dsd::write_dsd_cover_to_cache(
+                    &pic_bytes,
+                    mime,
+                    &cover_cache_dir,
+                    &h,
+                );
+                if pic_bytes.len() <= MAX_INLINE_COVER_BYTES {
+                    cover_data_url = encode_cover_data_url(&pic_bytes, mime);
+                }
+            }
+        }
+    } else if let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) {
         duration = tagged.properties().duration().as_secs();
         if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
             if let Some(t) = tag.title() {
@@ -431,7 +461,11 @@ fn probe_single_audio_file(path: &Path, cover_cache_dir: &Path) -> Option<LocalA
         folder: folder_name,
         relative_path: full_path,
         mime_type: mime_for_ext(&ext).to_string(),
-        format: ext.to_uppercase(),
+        format: if crate::audio::dsd::is_dsd_extension(&ext) {
+            "DSD".to_string()
+        } else {
+            ext.to_uppercase()
+        },
         date_added,
         cover_file_path,
         cover_data_url,
@@ -717,7 +751,33 @@ pub async fn echo_sys_scan_local_audio(
                 let mut cover_file_path = None;
                 let mut cover_data_url = None;
 
-                if let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) {
+                if crate::audio::dsd::is_dsd_extension(&ext) {
+        if let Some(dsd_meta) = crate::audio::dsd::probe_dsd_metadata(path) {
+            duration = dsd_meta.duration_sec;
+            if let Some(t) = dsd_meta.title {
+                title = t;
+            }
+            if let Some(a) = dsd_meta.artist {
+                artist = a;
+            }
+            if let Some(al) = dsd_meta.album {
+                album = al;
+            }
+            if let Some(pic_bytes) = dsd_meta.cover_bytes {
+                let mime = dsd_meta.cover_mime.as_deref().unwrap_or("image/jpeg");
+                let h = sha256_short(&pic_bytes);
+                cover_file_path = crate::audio::dsd::write_dsd_cover_to_cache(
+                    &pic_bytes,
+                    mime,
+                    &cover_cache_dir,
+                    &h,
+                );
+                if pic_bytes.len() <= MAX_INLINE_COVER_BYTES {
+                    cover_data_url = encode_cover_data_url(&pic_bytes, mime);
+                }
+            }
+        }
+    } else if let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) {
                     duration = tagged.properties().duration().as_secs();
                     if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
                         if let Some(t) = tag.title() {

@@ -12,26 +12,26 @@ export type DesktopPluginPlatformScope = 'desktop-only' | 'cross-platform';
 
 /**
  * Plugins that are strictly Android-only OR superseded by first-class native PC Desktop capabilities
- * (Local Music Library, Native Playlist Importer, Native Rust Audio Downloader, Frameless Desktop Stage).
+ * (Local Music Library, Native Playlist Importer, Frameless Desktop Stage).
+ * Note: Cross-platform Download Manager (`melune-song-download`) & MELUNE Connect (`melune-connect`)
+ * ARE officially supported on PC Desktop as first-class installable plugins!
  */
 export const DESKTOP_EXCLUDED_PLUGIN_IDS = new Set<string>([
   'melune-audio-match',
   'melune-folia',
   'melune-local-music',
   'melune-playlist-import',
-  'melune-song-download',
 ]);
 
 const DESKTOP_EXCLUDED_PERMISSIONS = new Set<MelunePermission>([
   'landscape.stage',
-  'media.local',
-  'media.download',
 ]);
 
 /**
  * Strict PC platform compatibility gate.
- * Keeps cross-platform pure-JS extensions (unblock, lyric cleaner, daily check-in, team VIP, future desktop plugins)
- * while cleanly isolating Android-specific plugins out of the PC Extension Hub.
+ * Keeps cross-platform pure-JS extensions (unblock, lyric cleaner, daily check-in, team VIP,
+ * cross-platform song downloader, MELUNE Connect) while cleanly isolating Android-only plugins
+ * out of the PC Extension Hub.
  */
 export function isPluginDesktopCompatible(manifest: Pick<
   MelunePluginManifest,
@@ -47,8 +47,13 @@ export function isPluginDesktopCompatible(manifest: Pick<
   }
 
   const allPerms = [...(manifest.permissions || []), ...(manifest.hostPermissions || [])];
+  const hasMediaDownload = allPerms.includes('media.download');
   for (const perm of allPerms) {
     if (DESKTOP_EXCLUDED_PERMISSIONS.has(perm)) {
+      return false;
+    }
+    // Exclude local-only MediaStore scanners on PC while permitting hybrid downloaders (e.g. melune-song-download)
+    if (perm === 'media.local' && !hasMediaDownload) {
       return false;
     }
   }

@@ -10,12 +10,14 @@ import iconDevices from '@iconify/icons-tabler/devices';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
+import { usePluginsStore } from '@/stores/plugins';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { echoSystem } from '@/native/echoSystem';
 
 const player = usePlayerStore();
 const ui = useUiStore();
 const network = useNetworkStore();
+const plugins = usePluginsStore();
 const connect = useConnectStore();
 
 const isWeakLoading = computed(
@@ -194,7 +196,7 @@ function onTouchCancel() {
 
     <div class="flex items-center gap-0.5 shrink-0 relative z-[1]" @click.stop>
       <button
-        v-if="connect.hasLivePeers"
+        v-if="plugins.hasDeviceConnectCapability && connect.hasLivePeers"
         type="button"
         class="mini-btn relative am-tap"
         aria-label="弥音接力 · 已发现电脑"

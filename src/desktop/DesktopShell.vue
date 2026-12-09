@@ -11,6 +11,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { isDesktopRuntime, prewarmTauriBindings } from '@/platform/runtime';
@@ -55,6 +56,8 @@ let lyricsCmdChannel: BroadcastChannel | null = null;
 let lyricsSyncChannel: BroadcastChannel | null = null;
 let lastLyricsBroadcastKey = '';
 let autoCollapsedByNarrowInspector = false;
+let autoCollapsedByCompactViewport = false;
+let lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1360;
 const audioFileDragOver = ref(false);
 let audioDragDepth = 0;
 
@@ -102,22 +105,60 @@ async function onShellDrop(e: DragEvent) {
   ui.showToast(t('desktop.local.importedAndPlayed', { count: songs.length }));
 }
 
-function enforceNarrowInspectorBudget() {
+/**
+ * 4-Tier Responsive Window Scaling Engine:
+ * - Compact  (< 1060px / 980x640 Snap): auto-closes inspector on shrink, collapses sidebar < 1020px
+ * - Medium   (1060px - 1259px): mutual exclusion between expanded sidebar & inspector
+ * - Standard (1260px - 1799px): full 3-column 16px rounded island layout
+ * - UltraWide (>= 1800px): expanded stage & dock breathing room (handled via CSS + max-w)
+ */
+function syncResponsiveWindowTier(reason: 'mount' | 'resize' | 'inspector' = 'resize') {
   if (typeof window === 'undefined') return;
-  const isNarrow = window.innerWidth < 1140;
-  if (isNarrow && desktop.inspectorOpen && !desktop.sidebarCollapsed) {
+  const w = window.innerWidth;
+
+  // Entering or mounting in compact tier (< 1060px): auto-close inspector so center stage & dock breathe cleanly
+  if (
+    w < 1060 &&
+    desktop.inspectorOpen &&
+    (reason === 'mount' || (reason === 'resize' && lastViewportWidth >= 1060))
+  ) {
+    desktop.closeInspector();
+  }
+  lastViewportWidth = w;
+
+  if (w < 1020) {
+    if (!desktop.sidebarCollapsed) {
+      desktop.sidebarCollapsed = true;
+      autoCollapsedByCompactViewport = true;
+    }
+    return;
+  }
+
+  if (autoCollapsedByCompactViewport && w >= 1020) {
+    autoCollapsedByCompactViewport = false;
+    if (!(w < 1260 && desktop.inspectorOpen)) {
+      desktop.sidebarCollapsed = false;
+    }
+  }
+
+  const isMediumTight = w < 1260;
+  if (isMediumTight && desktop.inspectorOpen && !desktop.sidebarCollapsed) {
     desktop.sidebarCollapsed = true;
     autoCollapsedByNarrowInspector = true;
-  } else if ((!isNarrow || !desktop.inspectorOpen) && autoCollapsedByNarrowInspector) {
+  } else if ((!isMediumTight || !desktop.inspectorOpen) && autoCollapsedByNarrowInspector) {
     desktop.sidebarCollapsed = false;
     autoCollapsedByNarrowInspector = false;
   }
 }
 
+function onWindowResize() {
+  syncResponsiveWindowTier('resize');
+}
+
 watch(
   () => desktop.inspectorOpen,
   () => {
-    enforceNarrowInspectorBudget();
+    syncResponsiveWindowTier('inspector');
   },
 );
 
@@ -298,10 +339,6 @@ function pushDesktopLyricsSnapshot(force = false) {
 }
 
 function startDesktopLyricsBroadcast() {
-  if (connectSnapTimer !== null) {
-    clearInterval(connectSnapTimer);
-    connectSnapTimer = null;
-  }
   stopDesktopLyricsBroadcast();
   lastLyricsBroadcastKey = '';
   pushDesktopLyricsSnapshot(true);
@@ -326,8 +363,103 @@ function switchCloseToDirectQuit() {
 watch(
   () => accounts.activeAccount?.userid,
   (uid) => {
-    if (isDesktopRuntime()) {
+    if (isDesktopRuntime() && plugins.hasDeviceConnectCapability) {
       void connect.syncAccountFingerprintToPc(uid);
+    }
+  },
+);
+
+async function activatePcConnectRuntime() {
+  if (!isDesktopRuntime()) return;
+  await connect.hydrateConfig();
+  await connect.syncAccountFingerprintToPc(accounts.activeAccount?.userid);
+  await connect.bindPcConnectHost({
+    onRemoteCommand(command, value) {
+      if (command === 'toggle') void player.togglePlay();
+      else if (command === 'play') void player.togglePlay(true);
+      else if (command === 'pause') void player.togglePlay(false);
+      else if (command === 'next') void player.next();
+      else if (command === 'previous') void player.previous(true);
+      else if (command === 'seek' && typeof value === 'number') void player.seek(value);
+      else if (command === 'volume' && typeof value === 'number') desktop.setVolume(value);
+      else if (command === 'favorite' && player.currentSong) void player.toggleFavorite(player.currentSong);
+      else if (command === 'playMode') player.cyclePlayMode();
+    },
+    async onHandoffIncoming(payload, fromName) {
+      if (payload.queue.length > 0) {
+        await player.playQueue(payload.queue, payload.currentIndex, payload.playMode || 'sequence');
+        if (payload.positionMs > 1500) {
+          setTimeout(() => void player.seek(payload.positionMs), 420);
+        }
+        if (!payload.isPlaying) {
+          setTimeout(() => void player.togglePlay(false), 500);
+        }
+        ui.showToast(`已从「${fromName}」无缝接力播放`);
+      }
+    },
+    onHandoffPulled(toName) {
+      if (player.isPlaying) {
+        void player.togglePlay(false);
+      }
+      ui.showToast(`已无缝流转至「${toName}」继续播放`);
+    },
+    onStatsMerge(payload, fromName) {
+      void mergeIncomingLanStatsPayload(payload).then(() => {
+        ui.showToast(`已合并来自「${fromName}」的听歌档案与最近播放`);
+      });
+    },
+    onTrackReceived(ev) {
+      ui.showToast(`收到局域网曲目：${ev.fileName}`);
+    },
+  });
+
+  if (connectSnapTimer !== null) {
+    clearInterval(connectSnapTimer);
+    connectSnapTimer = null;
+  }
+  connectSnapTimer = setInterval(() => {
+    if (!plugins.hasDeviceConnectCapability) return;
+    const s = player.currentSong;
+    const lp = buildDesktopLyricsPayload();
+    void connect.pushPcPlaybackSnapshot({
+      title: s?.title || '',
+      artist: s?.artist || '',
+      album: s?.album || '',
+      coverUrl: s?.coverUrl || '',
+      isPlaying: player.isPlaying,
+      positionMs: Math.round(player.getInterpolatedTimeMs()),
+      durationMs: Math.round(player.durationMs || (s?.duration || 0) * 1000),
+      volume: desktop.muted ? 0 : desktop.volume,
+      playMode: player.playMode,
+      isFavorite: player.isCurrentFavorite,
+      lyricLine: lp.currentLine,
+      nextLyricLine: lp.nextLine,
+      qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
+      queueJson: JSON.stringify(player.queue.slice(0, 120)),
+      currentIndex: player.currentIndex,
+      statsJson: JSON.stringify({ totalSeconds: stats.totalSeconds }),
+    });
+  }, 1000);
+}
+
+function stopPcConnectRuntime() {
+  if (connectSnapTimer !== null) {
+    clearInterval(connectSnapTimer);
+    connectSnapTimer = null;
+  }
+  if (isDesktopRuntime()) {
+    void connect.deactivatePcConnectHost();
+  }
+}
+
+watch(
+  () => plugins.hasDeviceConnectCapability,
+  (enabled) => {
+    if (!isDesktopRuntime()) return;
+    if (enabled) {
+      void activatePcConnectRuntime();
+    } else {
+      stopPcConnectRuntime();
     }
   },
 );
@@ -338,11 +470,7 @@ watch(
     if (visible) {
       startDesktopLyricsBroadcast();
     } else {
-      if (connectSnapTimer !== null) {
-    clearInterval(connectSnapTimer);
-    connectSnapTimer = null;
-  }
-  stopDesktopLyricsBroadcast();
+      stopDesktopLyricsBroadcast();
     }
   },
   { immediate: true },
@@ -387,8 +515,8 @@ onMounted(async () => {
     document.body.classList.add('is-desktop-mode');
   }
   if (typeof window !== 'undefined') {
-    window.addEventListener('resize', enforceNarrowInspectorBudget);
-    enforceNarrowInspectorBudget();
+    window.addEventListener('resize', onWindowResize);
+    syncResponsiveWindowTier('mount');
   }
   settings.applyDesktopVisualPrefs();
   await prewarmTauriBindings();
@@ -431,66 +559,9 @@ onMounted(async () => {
   }
 
   if (isDesktopRuntime()) {
-    void connect.hydrateConfig().then(async () => {
-      await connect.syncAccountFingerprintToPc(accounts.activeAccount?.userid);
-      await connect.bindPcConnectHost({
-        onRemoteCommand(command, value) {
-          if (command === 'toggle') void player.togglePlay();
-          else if (command === 'play') void player.togglePlay(true);
-          else if (command === 'pause') void player.togglePlay(false);
-          else if (command === 'next') void player.next();
-          else if (command === 'previous') void player.previous(true);
-          else if (command === 'seek' && typeof value === 'number') void player.seek(value);
-          else if (command === 'volume' && typeof value === 'number') desktop.setVolume(value);
-          else if (command === 'favorite' && player.currentSong) void player.toggleFavorite(player.currentSong);
-          else if (command === 'playMode') player.cyclePlayMode();
-        },
-        async onHandoffIncoming(payload, fromName) {
-          if (payload.queue.length > 0) {
-            await player.playQueue(payload.queue, payload.currentIndex, payload.playMode || 'sequence');
-            if (payload.positionMs > 1500) {
-              setTimeout(() => void player.seek(payload.positionMs), 420);
-            }
-            if (!payload.isPlaying) {
-              setTimeout(() => void player.togglePlay(false), 500);
-            }
-            ui.showToast(`已从「${fromName}」无缝接力播放`);
-          }
-        },
-        onHandoffPulled(toName) {
-          if (player.isPlaying) {
-            void player.togglePlay(false);
-          }
-          ui.showToast(`已无缝流转至「${toName}」继续播放`);
-        },
-        onTrackReceived(ev) {
-          ui.showToast(`收到局域网曲目：${ev.fileName}`);
-        },
-      });
-    });
-
-    connectSnapTimer = setInterval(() => {
-      const s = player.currentSong;
-      const lp = buildDesktopLyricsPayload();
-      void connect.pushPcPlaybackSnapshot({
-        title: s?.title || '',
-        artist: s?.artist || '',
-        album: s?.album || '',
-        coverUrl: s?.coverUrl || '',
-        isPlaying: player.isPlaying,
-        positionMs: Math.round(player.getInterpolatedTimeMs()),
-        durationMs: Math.round(player.durationMs || (s?.duration || 0) * 1000),
-        volume: desktop.muted ? 0 : desktop.volume,
-        playMode: player.playMode,
-        isFavorite: player.isCurrentFavorite,
-        lyricLine: lp.currentLine,
-        nextLyricLine: lp.nextLine,
-        qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
-        queueJson: JSON.stringify(player.queue.slice(0, 120)),
-        currentIndex: player.currentIndex,
-        statsJson: JSON.stringify({ totalSeconds: stats.totalSeconds }),
-      });
-    }, 1000);
+    if (plugins.hasDeviceConnectCapability) {
+      void activatePcConnectRuntime();
+    }
 
     const lyricsSt = await tauriSystemBridge.getDesktopLyricsState().catch(() => null);
     if (lyricsSt) {
@@ -517,7 +588,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', enforceNarrowInspectorBudget);
+    window.removeEventListener('resize', onWindowResize);
   }
   if (connectSnapTimer !== null) {
     clearInterval(connectSnapTimer);
@@ -590,18 +661,49 @@ onUnmounted(() => {
                 <component
                   :is="resolveDesktopRouteComponent(currentRoute, Component)"
                   :key="currentRoute.meta?.depth ? currentRoute.fullPath : String(currentRoute.name)"
-                  class="w-full h-full"
+                  class="w-full h-full dt-route-enter"
                 />
               </KeepAlive>
             </router-view>
           </div>
+
+          <!-- Plugin-Driven Continuity Handoff Floating Capsule (auto-dismisses after 6.5s) -->
+          <Transition name="dt-popover">
+            <div
+              v-if="plugins.hasDeviceConnectCapability && connect.handoffSuggestion"
+              class="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[92px] z-[35] dt-popover rounded-full pl-2 pr-2.5 py-1.5 flex items-center gap-2.5 max-w-[440px]"
+              data-desktop-handoff-capsule
+            >
+              <img
+                v-if="connect.handoffSuggestion.coverUrl"
+                :src="connect.handoffSuggestion.coverUrl"
+                class="w-7 h-7 rounded-full object-cover shrink-0"
+                alt=""
+              />
+              <div class="min-w-0 text-[11.5px] leading-tight">
+                <div class="font-semibold text-[var(--text-primary)] truncate">
+                  来自「{{ connect.handoffSuggestion.fromDeviceName }}」接力 · {{ connect.handoffSuggestion.title }}
+                </div>
+                <div class="text-[10.5px] text-[var(--text-tertiary)] truncate">
+                  {{ connect.handoffSuggestion.artist }}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="w-6 h-6 rounded-full border-0 bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer shrink-0"
+                @click="connect.dismissHandoffSuggestion()"
+              >
+                <Icon :icon="iconX" class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </Transition>
 
           <!-- Compact Floating Liquid Glass Player Dock Capsule — strictly centered inside center stage (never touches sidebar/inspector!) -->
           <div
             class="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-3"
             data-desktop-centered-dock-host
           >
-            <div class="pointer-events-auto w-full max-w-[780px]">
+            <div class="pointer-events-auto w-full max-w-[780px] 2xl:max-w-[860px]">
               <DesktopPlayerDock />
             </div>
           </div>

@@ -11,9 +11,7 @@ import iconBooks from '@iconify/icons-tabler/books';
 import iconClock from '@iconify/icons-tabler/clock';
 import iconChartBar from '@iconify/icons-tabler/chart-bar';
 import iconCloud from '@iconify/icons-tabler/cloud';
-import iconDevices from '@iconify/icons-tabler/devices';
 import iconFileMusic from '@iconify/icons-tabler/file-music';
-import iconDownload from '@iconify/icons-tabler/download';
 import iconLink from '@iconify/icons-tabler/link';
 import iconPuzzle from '@iconify/icons-tabler/puzzle';
 import iconSettings from '@iconify/icons-tabler/settings';
@@ -37,9 +35,13 @@ import {
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePlayerStore } from '@/stores/player';
 import { useAccountsStore } from '@/stores/accounts';
+import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
+import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import PlaylistCover from '@/components/PlaylistCover.vue';
+import { getDesktopVisibleInstalledPlugins } from './desktopPlugins';
 import { useDesktopStore } from './desktopState';
 import { useDesktopDownloadStore } from './desktopDownloadStore';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
@@ -54,6 +56,8 @@ const router = useRouter();
 const playlistsStore = usePlaylistsStore();
 const player = usePlayerStore();
 const accounts = useAccountsStore();
+const plugins = usePluginsStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
 const downloads = useDesktopDownloadStore();
@@ -78,23 +82,61 @@ const playlistMenu = ref<{
   playlist: PlaylistSummary | null;
 }>({ open: false, x: 0, y: 0, playlist: null });
 
-const discoverNav = computed(() => [
-  { id: 'home', path: '/home', label: t('desktop.nav.home'), icon: iconHome },
-  { id: 'daily', path: '/daily', label: t('desktop.nav.daily'), icon: iconSparkles },
-  { id: 'fm', path: '/fm', label: t('desktop.nav.fm'), icon: iconRadio },
-  { id: 'rankings', path: '/rankings', label: t('desktop.nav.rankings'), icon: iconTrophy },
-  { id: 'new-songs', path: '/new-songs', label: t('desktop.nav.newSongs'), icon: iconDisc },
-]);
+const discoverNav = computed(() =>
+  [
+    { id: 'home', path: '/home', label: t('desktop.nav.home'), icon: iconHome },
+    { id: 'daily', path: '/daily', label: t('desktop.nav.daily'), icon: iconSparkles },
+    { id: 'fm', path: '/fm', label: t('desktop.nav.fm'), icon: iconRadio },
+    { id: 'rankings', path: '/rankings', label: t('desktop.nav.rankings'), icon: iconTrophy },
+    { id: 'new-songs', path: '/new-songs', label: t('desktop.nav.newSongs'), icon: iconDisc },
+  ].filter((item) => settings.isDesktopSidebarItemVisible(item.id)),
+);
 
-const libraryNav = computed(() => [
-  { id: 'library', path: '/library', label: t('desktop.nav.library'), icon: iconBooks },
-  { id: 'local', path: '/desktop/local', label: t('desktop.nav.local'), icon: iconFileMusic },
-  { id: 'downloads', path: '/desktop/downloads', label: t('desktop.nav.downloads'), icon: iconDownload, badge: downloads.activeCount },
-  { id: 'cloud', path: '/desktop/cloud', label: t('desktop.nav.cloud'), icon: iconCloud },
-  { id: 'recent', path: '/recent', label: t('desktop.nav.recent'), icon: iconClock },
-  { id: 'replay', path: '/desktop/replay', label: t('desktop.nav.replay'), icon: iconChartBar },
-  { id: 'connect', path: '/desktop/connect', label: '多端接力', icon: iconDevices, liveDot: connect.hasLivePeers },
-]);
+const libraryNav = computed(() =>
+  [
+    { id: 'library', path: '/library', label: t('desktop.nav.library'), icon: iconBooks },
+    { id: 'local', path: '/desktop/local', label: t('desktop.nav.local'), icon: iconFileMusic },
+    { id: 'cloud', path: '/desktop/cloud', label: t('desktop.nav.cloud'), icon: iconCloud },
+    { id: 'recent', path: '/recent', label: t('desktop.nav.recent'), icon: iconClock },
+    { id: 'replay', path: '/desktop/replay', label: t('desktop.nav.replay'), icon: iconChartBar },
+  ].filter((item) => settings.isDesktopSidebarItemVisible(item.id)),
+);
+
+const pinnedExtensionNav = computed(() => {
+  if (plugins.safeMode) return [];
+  return getDesktopVisibleInstalledPlugins(plugins.installed)
+    .filter((item) => item.enabled && settings.isDesktopPluginPinnedToSidebar(item.manifest))
+    .map((item) => {
+      const id = item.manifest.id;
+      const workbenchRoute = plugins.getPluginWorkbenchRoute(id);
+      const isDownloader = plugins.hasPluginCapability(id, 'media.download');
+      const isConnect = plugins.hasPluginCapability(id, 'device.connect');
+      return {
+        id,
+        label: item.manifest.name,
+        icon: resolvePluginVisual(item.manifest).icon,
+        routePath: workbenchRoute || `/desktop/plugins`,
+        isDirectWorkbench: Boolean(workbenchRoute),
+        badge: isDownloader ? downloads.activeCount : 0,
+        liveDot: isConnect && connect.hasLivePeers,
+      };
+    });
+});
+
+function openPinnedExtension(item: { id: string; routePath: string; isDirectWorkbench: boolean }) {
+  if (item.isDirectWorkbench) {
+    void router.push(item.routePath);
+    return;
+  }
+  void router.push({ path: '/desktop/plugins', query: { select: item.id } });
+}
+
+function isPinnedExtensionActive(item: { id: string; routePath: string; isDirectWorkbench: boolean }): boolean {
+  if (item.isDirectWorkbench) {
+    return route.path === item.routePath;
+  }
+  return route.path === '/desktop/plugins' && String(route.query.select || '') === item.id;
+}
 
 const footerNav = computed(() => [
   { id: 'plugins', path: '/desktop/plugins', label: t('desktop.nav.plugins'), icon: iconPuzzle },
@@ -316,8 +358,9 @@ onUnmounted(() => {
 
 <template>
   <aside
-    class="dt-floating-panel h-full flex flex-col shrink-0 transition-[width] duration-200 ease-out overflow-hidden select-none"
+    class="dt-floating-panel h-full flex flex-col shrink-0 transition-[width] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden select-none"
     :class="desktop.sidebarCollapsed ? 'w-[64px]' : 'w-[220px]'"
+    :style="{ width: desktop.sidebarCollapsed ? '64px' : '220px' }"
     data-desktop-sidebar
   >
     <div class="flex-1 dt-scroll px-2.5 pt-2.5 pb-3 space-y-5">
@@ -351,7 +394,7 @@ onUnmounted(() => {
       </div>
 
       <!-- My Music -->
-      <div>
+      <div v-if="libraryNav.length">
         <div
           v-if="!desktop.sidebarCollapsed"
           class="px-2.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]"
@@ -375,14 +418,44 @@ onUnmounted(() => {
           >
             <Icon :icon="item.icon" class="w-[17px] h-[17px] shrink-0" />
             <span v-if="!desktop.sidebarCollapsed" class="truncate flex-1 text-left">{{ item.label }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Pinned PC Extensions (Dynamic, Plugin-Driven — Zero Core Clutter when empty!) -->
+      <div v-if="pinnedExtensionNav.length" data-sidebar-extensions-section>
+        <div
+          v-if="!desktop.sidebarCollapsed"
+          class="px-2.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]"
+        >
+          扩展工具
+        </div>
+        <div class="space-y-0.5">
+          <button
+            v-for="ext in pinnedExtensionNav"
+            :key="ext.id"
+            type="button"
+            class="w-full h-8.5 px-2.5 rounded-lg border-0 flex items-center gap-2.5 text-[13px] font-medium transition-colors cursor-pointer"
+            :class="[
+              desktop.sidebarCollapsed ? 'justify-center px-0' : '',
+              isPinnedExtensionActive(ext)
+                ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]',
+            ]"
+            :title="desktop.sidebarCollapsed ? ext.label : undefined"
+            data-sidebar-pinned-plugin
+            @click="openPinnedExtension(ext)"
+          >
+            <Icon :icon="ext.icon" class="w-[17px] h-[17px] shrink-0" />
+            <span v-if="!desktop.sidebarCollapsed" class="truncate flex-1 text-left">{{ ext.label }}</span>
             <span
-              v-if="!desktop.sidebarCollapsed && item.badge && item.badge > 0"
+              v-if="!desktop.sidebarCollapsed && ext.badge > 0"
               class="px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-bold tabular-nums leading-none shrink-0"
             >
-              {{ item.badge }}
+              {{ ext.badge }}
             </span>
             <span
-              v-else-if="(item as any).liveDot"
+              v-else-if="ext.liveDot"
               class="w-2 h-2 rounded-full bg-[#34c759] shrink-0"
               title="局域网发现已就绪"
             />
@@ -391,7 +464,7 @@ onUnmounted(() => {
       </div>
 
       <!-- EchoMusic Dual-Category Playlists (Section Toolbar + Full-Width Tab Switcher) -->
-      <div v-if="!desktop.sidebarCollapsed" data-sidebar-playlists-section>
+      <div v-if="!desktop.sidebarCollapsed && settings.isDesktopSidebarItemVisible('playlists')" data-sidebar-playlists-section>
         <div class="px-2 pb-1.5 flex items-center justify-between gap-1">
           <span class="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-tertiary)] select-none">
             {{ t('desktop.nav.playlists') }}

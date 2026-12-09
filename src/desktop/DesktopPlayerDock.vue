@@ -26,6 +26,7 @@ import iconArrowsMaximize from '@iconify/icons-tabler/arrows-maximize';
 import iconMusic from '@iconify/icons-tabler/music';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import { usePlayerStore } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
@@ -39,6 +40,7 @@ import { useConnectStore } from '@/services/sync/meluneConnectService';
 
 const router = useRouter();
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
@@ -161,6 +163,9 @@ const playModeLabel = computed(() => {
 const qualityBadge = computed(() => {
   const sp = player.activeAudioSpec;
   if (sp && sp.codec) {
+    if (sp.codec.toUpperCase().startsWith('DSD')) {
+      return { text: sp.codec.toUpperCase(), accent: true };
+    }
     const hiRes = sp.sampleRate >= 48000 && sp.bitDepth >= 24;
     if (hiRes) return { text: 'Hi-Res', accent: true };
     if (sp.codec === 'FLAC' || sp.codec === 'ALAC' || sp.codec === 'WAV') {
@@ -531,10 +536,13 @@ onUnmounted(() => {
             :title="t('desktop.dock.playPause')"
             @click="player.togglePlay()"
           >
-            <Icon
-              :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-              class="w-[18px] h-[18px]"
-            />
+            <Transition name="dt-icon-morph" mode="out-in">
+              <Icon
+                :key="player.isPlaying ? 'pause' : 'play'"
+                :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                class="w-[18px] h-[18px]"
+              />
+            </Transition>
           </button>
 
           <button
@@ -697,8 +705,9 @@ onUnmounted(() => {
           <Icon :icon="iconMessageCircle" class="w-[17px] h-[17px]" />
         </button>
 
-        <!-- App-Native Zero-Friction MELUNE Connect Device Handoff Button -->
+        <!-- Plugin-Gated MELUNE Connect Device Handoff Button -->
         <button
+          v-if="plugins.hasDeviceConnectCapability"
           ref="connectAnchorRef"
           type="button"
           class="dt-dock-util-btn relative w-8 h-8 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors"
@@ -739,7 +748,7 @@ onUnmounted(() => {
           <Transition name="dt-popover">
             <div
               v-if="deviceMenuOpen"
-              class="dt-popover absolute right-0 bottom-[44px] w-[268px] rounded-[16px] p-2 z-[95]"
+              class="dt-popover dt-popover-origin-br absolute right-0 bottom-[44px] w-[268px] rounded-[16px] p-2 z-[95]"
             >
               <div class="px-2 py-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
                 {{ t('desktop.dock.outputDeviceHeader') }}
@@ -878,6 +887,21 @@ onUnmounted(() => {
 
 @container (max-width: 600px) {
   .dt-dock-vol-slider {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .dt-dock-shell {
+    grid-template-columns: minmax(110px, 0.85fr) minmax(168px, 1.25fr) auto;
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .dt-dock-art {
+    width: 36px;
+    height: 36px;
+  }
+  .dt-dock-vol-wrap {
     display: none;
   }
 }

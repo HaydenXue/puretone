@@ -144,28 +144,23 @@ describe('Round 10 — Native PC Download Manager (echo-music-download v2.4.5 Pa
     expect(store.tasks.some((t) => t.id === s2TaskId)).toBe(false);
   });
 
-  it('wires 4-tile overview strip, 2-tab layout, quick-import cards, and both slide-over drawers', () => {
+  it('wires inline 4-tab workbench, compact overview capsules, inline picker, and inline policy settings', () => {
     const view = readRel('src/desktop/views/DesktopDownloadsView.vue');
-    const picker = readRel('src/desktop/components/DesktopDownloadPickerDrawer.vue');
-    const settingsDrawer = readRel('src/desktop/components/DesktopDownloadSettingsDrawer.vue');
 
     expect(view).toContain('data-downloads-overview-strip');
-    expect(view).toContain('data-downloads-quick-import-cards');
+    expect(view).toContain('data-downloads-tabs');
     expect(view).toContain('data-downloads-batch-toggle');
     expect(view).toContain('data-download-unblock-retry-btn');
-    expect(view).toContain('DesktopDownloadPickerDrawer');
-    expect(view).toContain('DesktopDownloadSettingsDrawer');
-
-    expect(picker).toContain('data-download-picker-drawer');
-    expect(picker).toContain('data-picker-selection-summary');
-    expect(picker).toContain('submitEnqueue(true)');
-    expect(picker).toContain('submitEnqueue(false)');
-
-    expect(settingsDrawer).toContain('data-download-settings-drawer');
-    expect(settingsDrawer).toContain('data-downloads-quality-selector');
-    expect(settingsDrawer).toContain('data-downloads-embed-tags-toggle');
-    expect(settingsDrawer).toContain('data-downloads-write-lrc-toggle');
-    expect(settingsDrawer).toContain('data-downloads-link-local-btn');
+    expect(view).toContain('data-downloads-inline-picker');
+    expect(view).toContain('data-downloads-inline-settings');
+    expect(view).toContain('submitPickerEnqueue(true)');
+    expect(view).toContain('submitPickerEnqueue(false)');
+    expect(view).toContain('data-downloads-quality-selector');
+    expect(view).toContain('data-downloads-embed-tags-toggle');
+    expect(view).toContain('data-downloads-write-lrc-toggle');
+    expect(view).toContain('data-downloads-link-local-btn');
+    expect(view).not.toContain('DesktopDownloadPickerDrawer');
+    expect(view).not.toContain('DesktopDownloadSettingsDrawer');
   });
 });
 

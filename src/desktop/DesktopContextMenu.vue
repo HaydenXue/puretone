@@ -21,6 +21,7 @@ import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -30,6 +31,7 @@ import { useDesktopDownloadStore } from './desktopDownloadStore';
 const router = useRouter();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
+const plugins = usePluginsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
 const desktopDownloads = useDesktopDownloadStore();
@@ -334,8 +336,10 @@ onUnmounted(() => {
       </button>
 
       <button
+        v-if="plugins.hasDesktopDownloadCapability"
         type="button"
         class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+        data-desktop-ctx-download
         @click="triggerDownload"
       >
         <Icon :icon="iconDownload" class="w-4 h-4 text-[var(--text-secondary)]" />

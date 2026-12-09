@@ -18,8 +18,12 @@ import {
 import {
   downloadAndVerifyPluginBundle,
   fetchPluginRegistry,
+  parseLocalPluginBundleJson,
   validatePluginManifest,
 } from '@/services/plugins/registryClient';
+import { isDesktopUiMode } from '@/platform/runtime';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   DEFAULT_PLUGIN_REGISTRY_ID,
@@ -323,6 +327,51 @@ export const usePluginsStore = defineStore('plugins', () => {
         if (!pluginId) return;
         openPlugin(pluginId);
       },
+      openHostWorkbench: (target: 'downloads' | 'connect') => {
+        detailPluginId.value = '';
+        detailCanReturnToPanel.value = false;
+        clearPendingReturnToHub();
+        ui.accountSheetOpen = false;
+        if (target === 'connect') {
+          void router.push(isDesktopUiMode() ? '/desktop/connect' : '/connect');
+        } else if (isDesktopUiMode()) {
+          void router.push('/desktop/downloads');
+        }
+      },
+      activateConnect: async () => {
+        const connect = useConnectStore();
+        await connect.hydrateConfig();
+        if (isDesktopUiMode()) {
+          await connect.setDiscoveryEnabled(true);
+        } else {
+          await connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
+        }
+      },
+      deactivateConnect: async () => {
+        const connect = useConnectStore();
+        if (isDesktopUiMode()) {
+          await connect.deactivatePcConnectHost();
+        } else {
+          connect.stopMobileAutoSynergy();
+        }
+      },
+      getConnectStatus: () => {
+        const connect = useConnectStore();
+        return {
+          running: Boolean(connect.hostInfo.running),
+          hostIp: connect.hostInfo.hostIp || '127.0.0.1',
+          port: connect.hostInfo.port || 43828,
+          pin: connect.hostInfo.pin || '',
+          connectedCount: connect.hostInfo.connectedClients.length,
+          discoveredCount: connect.discoveredHosts.length,
+          activeRemoteName: connect.activeRemoteHost?.deviceName || '',
+          webdavEnabled: Boolean(connect.webdavConfig.enabled),
+          lastSyncSummary: connect.webdavConfig.lastSyncSummary || '',
+        };
+      },
+      syncLanStatsNow: () => executeLanStatsSync(),
+      syncWebDavFullNow: () => executeFullWebDavSync(),
+      scanQrCode: () => echoSystem.scanQrCode(),
       getPlayerShortcutVisible: (pluginId: string) => isPlayerShortcutVisible(pluginId),
       setPlayerShortcutVisible: (pluginId: string, visible: boolean) => {
         void setPlayerShortcutVisible(pluginId, visible);
@@ -402,6 +451,26 @@ export const usePluginsStore = defineStore('plugins', () => {
     void runtimeTick.value;
     return pluginRuntime.hasMediaDownloader();
   });
+
+  const hasDeviceConnectCapability = computed(() => {
+    void runtimeTick.value;
+    return !safeMode.value && pluginRuntime.hasDeviceConnect();
+  });
+
+  const hasDesktopDownloadCapability = computed(() => {
+    void runtimeTick.value;
+    return !safeMode.value && pluginRuntime.hasMediaDownloader();
+  });
+
+  function hasPluginCapability(pluginId: string, cap: 'device.connect' | 'media.download'): boolean {
+    void runtimeTick.value;
+    return pluginRuntime.hasPluginCapability(pluginId, cap);
+  }
+
+  function getPluginWorkbenchRoute(pluginId: string): string | null {
+    void runtimeTick.value;
+    return pluginRuntime.getNativeWorkbenchRoute(pluginId);
+  }
 
   async function enqueueMediaDownload(songs: Song[], playlistName?: string): Promise<boolean> {
     if (safeMode.value || !Array.isArray(songs) || !songs.length) return false;
@@ -999,6 +1068,64 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
   }
 
+  async function installLocalPluginBundle(rawJsonText: string): Promise<boolean> {
+    const ui = useUiStore();
+    try {
+      const parsed = parseLocalPluginBundleJson(rawJsonText);
+      const manifest = parsed.manifest;
+      if (!isAppVersionCompatible(manifest)) {
+        ui.showToast(`「${manifest.name}」需要弥音 v${manifest.minAppVersion} 及以上版本`, 3400);
+        return false;
+      }
+      installingId.value = manifest.id;
+      const now = Date.now();
+      const existingIdx = installed.value.findIndex((p) => p.manifest.id === manifest.id);
+      const existing = existingIdx >= 0 ? installed.value[existingIdx] : null;
+      const record: InstalledMelunePlugin = {
+        manifest: { ...manifest, sha256: parsed.sha256 },
+        code: parsed.code,
+        sourceUrl: `local://${manifest.id}.melune-ext.json`,
+        registryUrl: existing?.registryUrl,
+        enabled: true,
+        installedAt: existing ? existing.installedAt : now,
+        updatedAt: now,
+        grantedPermissions: [...manifest.permissions],
+      };
+      if (existingIdx >= 0) {
+        installed.value.splice(existingIdx, 1, record);
+      } else {
+        installed.value.unshift(record);
+      }
+      await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
+      if (
+        isDefaultLibraryPlugin(record) &&
+        !libraryPinnedIds.value.includes(record.manifest.id) &&
+        !libraryDismissedIds.value.includes(record.manifest.id)
+      ) {
+        libraryPinnedIds.value.push(record.manifest.id);
+        await persistMeta();
+      }
+      if (!safeMode.value) {
+        bindHostBridge();
+        const ok = await pluginRuntime.loadPlugin(record);
+        if (!ok) {
+          const st = pluginRuntime.getPluginRuntimeStatus(record.manifest.id);
+          ui.showToast(st.lastError || '本地插件包导入成功，但初始化异常', 3400);
+          return false;
+        }
+      }
+      echoSystem.haptic('success');
+      ui.showToast(`已从本地导入并启用「${record.manifest.name}」`);
+      return true;
+    } catch (err: any) {
+      ui.showToast(err?.message || '本地插件包解析失败', 3400);
+      return false;
+    } finally {
+      installingId.value = '';
+      runtimeTick.value += 1;
+    }
+  }
+
   async function updateAllAvailablePlugins(): Promise<{ updated: number; failed: number }> {
     if (updatingAll.value) return { updated: 0, failed: 0 };
     updatingAll.value = true;
@@ -1085,6 +1212,20 @@ export const usePluginsStore = defineStore('plugins', () => {
   function openPlugin(pluginId: string): boolean {
     if (!getInstalledPlugin(pluginId)) return false;
     const ui = useUiStore();
+    const nativeRoute = isPluginActive(pluginId) ? pluginRuntime.getNativeWorkbenchRoute(pluginId) : null;
+    if (nativeRoute) {
+      if (ui.accountSheetOpen) {
+        pendingReturnToHub.value = true;
+        pendingReturnTab.value = ui.accountSheetTab || 'plugins';
+        ui.accountSheetOpen = false;
+      } else {
+        pendingReturnToHub.value = false;
+      }
+      detailPluginId.value = '';
+      detailCanReturnToPanel.value = false;
+      void router.push(nativeRoute);
+      return true;
+    }
     if (!isPluginActive(pluginId) || !getStatus(pluginId).hasPanel) {
       // Sheet-stacked management view keeps underlying Plugin Center intact
       openPluginManage(pluginId, false);
@@ -1304,7 +1445,12 @@ export const usePluginsStore = defineStore('plugins', () => {
     hasLandscapeCapability,
     hasPortraitCoverWall,
     hasMediaDownloader,
+    hasDeviceConnectCapability,
+    hasDesktopDownloadCapability,
+    hasPluginCapability,
+    getPluginWorkbenchRoute,
     enqueueMediaDownload,
+    installLocalPluginBundle,
     hasKaraokeCapability,
     karaokeState,
     setKaraokeMode,

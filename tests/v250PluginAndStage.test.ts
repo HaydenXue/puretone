@@ -245,6 +245,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
     const registry = validateRegistryIndex(rawReg);
     expect(registry.plugins.map((p) => p.id).sort()).toEqual([
       'melune-audio-match',
+      'melune-connect',
       'melune-daily-checkin',
       'melune-folia',
       'melune-local-music',

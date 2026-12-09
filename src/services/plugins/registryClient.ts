@@ -9,6 +9,7 @@ import {
   type MelunePermission,
   type MelunePluginEntrySurface,
   type MelunePluginManifest,
+  type MelunePluginPlatform,
   type MelunePluginPresentation,
   type MeluneRegistryIndex,
 } from './types';
@@ -75,6 +76,12 @@ export function validatePluginManifest(raw: unknown): MelunePluginManifest {
   const rawSurface = String(obj.entrySurface || '').trim();
   const entrySurface: MelunePluginEntrySurface | undefined =
     rawSurface === 'library' || rawSurface === 'home' || rawSurface === 'none' ? rawSurface : undefined;
+  const rawPlatforms = Array.isArray(obj.platforms)
+    ? obj.platforms
+        .map((p) => String(p || '').trim().toLowerCase())
+        .filter((p): p is MelunePluginPlatform => p === 'android' || p === 'desktop')
+    : [];
+  const platforms: MelunePluginPlatform[] | undefined = rawPlatforms.length ? rawPlatforms : undefined;
 
   return {
     protocol: MELUNE_EXT_PROTOCOL,
@@ -90,6 +97,7 @@ export function validatePluginManifest(raw: unknown): MelunePluginManifest {
     category,
     presentation,
     entrySurface,
+    platforms,
     entry,
     downloadUrl,
     sha256,
@@ -250,6 +258,37 @@ export function resolvePluginDownloadUrl(manifest: MelunePluginManifest, registr
     throw new Error('插件下载地址必须为 HTTPS');
   }
   return joined;
+}
+
+export function parseLocalPluginBundleJson(rawJsonText: string): {
+  manifest: MelunePluginManifest;
+  code: string;
+  sha256: string;
+} {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(String(rawJsonText || ''));
+  } catch {
+    throw new Error('本地插件包不是有效的 JSON 文件');
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('本地插件包格式无效');
+  }
+  const code = typeof parsed.code === 'string' ? parsed.code : '';
+  if (!code.trim()) {
+    throw new Error('本地插件包缺少可执行的 code 字段');
+  }
+  const actualSha = computeUtf8Sha256Hex(code);
+  const rawManifest = parsed.manifest && typeof parsed.manifest === 'object' ? { ...parsed.manifest } : null;
+  if (!rawManifest) {
+    throw new Error('本地插件包缺少 manifest 清单对象');
+  }
+  if (rawManifest.sha256 && String(rawManifest.sha256).trim().toLowerCase() !== actualSha) {
+    throw new Error('本地插件包 SHA-256 校验不匹配，文件可能已被篡改');
+  }
+  rawManifest.sha256 = actualSha;
+  const manifest = validatePluginManifest(rawManifest);
+  return { manifest, code, sha256: actualSha };
 }
 
 /**

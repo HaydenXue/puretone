@@ -314,6 +314,7 @@ export interface EchoSystemPluginInterface {
     body?: string;
     timeoutMs?: number;
   }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
+  scanQrCode(): Promise<{ scanned: boolean; text: string; content?: string; cancelled: boolean; error?: string }>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -620,7 +621,7 @@ export const echoSystem = {
     if (isDesktopUiMode()) {
       return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.0', versionCode: 45 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.7.4', versionCode: 40 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.0', versionCode: 61 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1229,6 +1230,27 @@ export const echoSystem = {
       };
     }
     return { status: 0, body: '', headers: {} };
+  },
+
+  async scanQrCode(): Promise<{ scanned: boolean; text: string; content: string; cancelled: boolean; error?: string }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.scanQrCode()
+        .then((res) => ({
+          scanned: Boolean(res?.scanned),
+          text: String(res?.text || ''),
+          content: String(res?.text || ''),
+          cancelled: Boolean(res?.cancelled),
+          error: res?.error,
+        }))
+        .catch(() => ({
+          scanned: false,
+          text: '',
+          content: '',
+          cancelled: true,
+          error: '扫码初始化失败，请确认已开启相机权限',
+        }));
+    }
+    return { scanned: false, text: '', content: '', cancelled: true, error: '当前环境不支持相机扫码' };
   },
 
   async saveBackupJsonFile(

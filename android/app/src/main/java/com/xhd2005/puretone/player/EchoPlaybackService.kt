@@ -62,6 +62,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
 import okhttp3.ConnectionPool
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -1181,8 +1182,12 @@ class EchoPlaybackService : MediaLibraryService() {
             )
         }
 
-        val extractorsFactory = DefaultExtractorsFactory()
+        val defaultExtractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+        val extractorsFactory = ExtractorsFactory {
+            val base = defaultExtractors.createExtractors()
+            Array(base.size + 1) { idx -> if (idx == 0) DsdExtractor() else base[idx - 1] }
+        }
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -1257,7 +1262,7 @@ class EchoPlaybackService : MediaLibraryService() {
         deckIdx: Int,
         slotName: String,
         routingDataSourceFactory: DataSource.Factory,
-        extractorsFactory: DefaultExtractorsFactory,
+        extractorsFactory: ExtractorsFactory,
         audioAttributes: AudioAttributes,
     ): PlaybackDeck {
         val dsp = PureToneDspAudioProcessor().apply {

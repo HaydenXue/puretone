@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod convolver;
 pub mod decoder;
+pub mod dsd;
 pub mod dsp;
 pub mod loudness;
 pub mod mixer;

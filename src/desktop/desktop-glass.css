@@ -21,30 +21,30 @@
   --dt-window-bg: #eef0f5;
   --dt-canvas-bg: #ffffff;
   --dt-canvas-solid: #ffffff;
-  --dt-sidebar-bg: rgba(255, 255, 255, 0.80);
-  --dt-inspector-bg: rgba(255, 255, 255, 0.86);
-  --dt-dock-bg: var(--lg-capsule-bg, rgba(255, 255, 255, 0.84));
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.72);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.78);
+  --dt-dock-bg: var(--lg-capsule-bg, rgba(255, 255, 255, 0.76));
   --dt-titlebar-bg: transparent;
   --dt-hairline: var(--hairline, rgba(60, 60, 67, 0.10));
   --dt-glass-sidebar-bg: var(--dt-sidebar-bg);
   --dt-glass-inspector-bg: var(--dt-inspector-bg);
   --dt-glass-dock-bg: var(--dt-dock-bg);
-  --dt-glass-card-bg: rgba(244, 246, 251, 0.72);
-  --dt-glass-card-hover: rgba(237, 240, 248, 0.94);
-  --dt-glass-popover-bg: rgba(255, 255, 255, 0.92);
-  --dt-glass-pill-bg: rgba(15, 23, 42, 0.048);
-  --dt-glass-border: var(--glass-border, rgba(15, 23, 42, 0.085));
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.66);
+  --dt-glass-card-hover: rgba(255, 255, 255, 0.88);
+  --dt-glass-popover-bg: rgba(255, 255, 255, 0.86);
+  --dt-glass-pill-bg: rgba(15, 23, 42, 0.052);
+  --dt-glass-border: var(--glass-border, rgba(15, 23, 42, 0.095));
   --dt-glass-hairline: rgba(15, 23, 42, 0.075);
-  --dt-glass-specular: var(--lg-specular, inset 0 1px 1.5px rgba(255, 255, 255, 0.6));
-  --dt-glass-shadow: var(--pill-shadow, 0 14px 36px rgba(15, 23, 42, 0.10));
+  --dt-glass-specular: var(--lg-specular, inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 0 0 0.5px rgba(255, 255, 255, 0.45));
+  --dt-glass-shadow: var(--pill-shadow, 0 14px 36px rgba(15, 23, 42, 0.11));
   --dt-dock-shadow:
-    0 12px 34px rgba(15, 23, 42, 0.11),
-    0 2px 8px rgba(15, 23, 42, 0.05);
+    0 14px 38px rgba(15, 23, 42, 0.13),
+    0 2px 10px rgba(15, 23, 42, 0.06);
   --dt-card-shadow:
-    0 3px 12px rgba(15, 23, 42, 0.045);
-  --dt-hover-row: rgba(15, 23, 42, 0.045);
-  --dt-selected-row: color-mix(in srgb, var(--accent) 11%, transparent);
-  --dt-ambient-opacity: 0.08;
+    0 6px 20px rgba(15, 23, 42, 0.065);
+  --dt-hover-row: rgba(15, 23, 42, 0.048);
+  --dt-selected-row: color-mix(in srgb, var(--accent) 12%, transparent);
+  --dt-ambient-opacity: 0.16;
   --dt-scrollbar-thumb: rgba(15, 23, 42, 0.16);
   --dt-scrollbar-thumb-hover: rgba(15, 23, 42, 0.34);
 }
@@ -59,30 +59,30 @@
   --dt-window-bg: #08090c;
   --dt-canvas-bg: #101114;
   --dt-canvas-solid: #16171c;
-  --dt-sidebar-bg: rgba(20, 21, 27, 0.86);
-  --dt-inspector-bg: rgba(20, 21, 27, 0.90);
-  --dt-dock-bg: var(--lg-capsule-bg, rgba(28, 30, 38, 0.78));
+  --dt-sidebar-bg: rgba(20, 22, 30, 0.74);
+  --dt-inspector-bg: rgba(20, 22, 30, 0.78);
+  --dt-dock-bg: var(--lg-capsule-bg, rgba(26, 28, 38, 0.72));
   --dt-titlebar-bg: transparent;
-  --dt-hairline: var(--hairline, rgba(255, 255, 255, 0.09));
+  --dt-hairline: var(--hairline, rgba(255, 255, 255, 0.095));
   --dt-glass-sidebar-bg: var(--dt-sidebar-bg);
   --dt-glass-inspector-bg: var(--dt-inspector-bg);
   --dt-glass-dock-bg: var(--dt-dock-bg);
-  --dt-glass-card-bg: rgba(255, 255, 255, 0.045);
-  --dt-glass-card-hover: rgba(255, 255, 255, 0.082);
-  --dt-glass-popover-bg: rgba(28, 30, 38, 0.92);
-  --dt-glass-pill-bg: rgba(255, 255, 255, 0.068);
-  --dt-glass-border: var(--glass-border, rgba(255, 255, 255, 0.11));
-  --dt-glass-hairline: rgba(255, 255, 255, 0.08);
-  --dt-glass-specular: var(--lg-specular, inset 0 0.5px 1.5px rgba(255, 255, 255, 0.14));
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.055);
+  --dt-glass-card-hover: rgba(255, 255, 255, 0.095);
+  --dt-glass-popover-bg: rgba(24, 26, 36, 0.84);
+  --dt-glass-pill-bg: rgba(255, 255, 255, 0.078);
+  --dt-glass-border: var(--glass-border, rgba(255, 255, 255, 0.13));
+  --dt-glass-hairline: rgba(255, 255, 255, 0.085);
+  --dt-glass-specular: var(--lg-specular, inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.06));
   --dt-glass-shadow: var(--pill-shadow, 0 18px 46px rgba(0, 0, 0, 0.54));
   --dt-dock-shadow:
-    0 16px 42px rgba(0, 0, 0, 0.48),
-    0 4px 14px rgba(0, 0, 0, 0.28);
+    0 18px 46px rgba(0, 0, 0, 0.54),
+    0 4px 16px rgba(0, 0, 0, 0.30);
   --dt-card-shadow:
-    0 4px 16px rgba(0, 0, 0, 0.24);
-  --dt-hover-row: rgba(255, 255, 255, 0.062);
-  --dt-selected-row: color-mix(in srgb, var(--accent) 18%, transparent);
-  --dt-ambient-opacity: 0.14;
+    0 6px 22px rgba(0, 0, 0, 0.30);
+  --dt-hover-row: rgba(255, 255, 255, 0.068);
+  --dt-selected-row: color-mix(in srgb, var(--accent) 20%, transparent);
+  --dt-ambient-opacity: 0.24;
   --dt-scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --dt-scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
 }
@@ -190,9 +190,9 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
   background: var(--dt-sidebar-bg);
   border: 1px solid var(--dt-panel-border);
   border-radius: var(--dt-radius-panel);
-  box-shadow: var(--dt-panel-shadow);
-  backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
+  box-shadow: var(--dt-glass-specular), var(--dt-panel-shadow);
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
 }
 
 .dt-stage-surface,
@@ -207,9 +207,55 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
   background: var(--dt-inspector-bg);
   border: 1px solid var(--dt-panel-border);
   border-radius: var(--dt-radius-panel);
-  box-shadow: var(--dt-panel-shadow);
-  backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
+  box-shadow: var(--dt-glass-specular), var(--dt-panel-shadow);
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+}
+
+/* 4-Tier macOS 26 Tahoe Liquid Glass Preset Material Response */
+html[data-liquid-glass="off"] {
+  --lg-blur: 0px;
+  --lg-sat: 100%;
+  --dt-ambient-opacity: 0.04;
+  --dt-sidebar-bg: #ffffff;
+  --dt-inspector-bg: #ffffff;
+  --dt-dock-bg: #ffffff;
+  --dt-glass-card-bg: #f6f7fb;
+}
+
+html.dark[data-liquid-glass="off"] {
+  --dt-sidebar-bg: #14151a;
+  --dt-inspector-bg: #14151a;
+  --dt-dock-bg: #181a22;
+  --dt-glass-card-bg: #161820;
+}
+
+html[data-liquid-glass="frosted"] {
+  --lg-blur: 14px;
+  --lg-sat: 150%;
+  --dt-ambient-opacity: 0.12;
+}
+
+html.dark[data-liquid-glass="frosted"] {
+  --dt-ambient-opacity: 0.18;
+}
+
+html[data-liquid-glass="crystal"] {
+  --lg-blur: 32px;
+  --lg-sat: 230%;
+  --dt-ambient-opacity: 0.24;
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.58);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.64);
+  --dt-dock-bg: rgba(255, 255, 255, 0.66);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.52);
+}
+
+html.dark[data-liquid-glass="crystal"] {
+  --dt-ambient-opacity: 0.34;
+  --dt-sidebar-bg: rgba(18, 20, 28, 0.58);
+  --dt-inspector-bg: rgba(18, 20, 28, 0.62);
+  --dt-dock-bg: rgba(24, 26, 38, 0.60);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.072);
 }
 
 /* Apple Music subtle dynamic top ambient wash inside rounded canvas views */
@@ -449,19 +495,34 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
 
 .dt-glass-card {
   background: var(--dt-glass-card-bg);
-  border: 1px solid var(--dt-hairline);
+  border: 1px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), 0 2px 10px rgba(15, 23, 42, 0.035);
+  backdrop-filter: blur(calc(var(--lg-blur, 20px) * 0.7)) saturate(var(--lg-sat, 175%));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 20px) * 0.7)) saturate(var(--lg-sat, 175%));
   transition:
     background 180ms ease,
     border-color 180ms ease,
+    box-shadow 220ms ease,
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-glass-pill-control {
+  background: var(--dt-glass-pill-bg);
+  border: 1px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular);
+  backdrop-filter: blur(calc(var(--lg-blur, 16px) * 0.6)) saturate(var(--lg-sat, 170%));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 16px) * 0.6)) saturate(var(--lg-sat, 170%));
 }
 
 .dt-editorial-hero {
   position: relative;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--dt-glass-card-bg);
-  border: 1px solid var(--dt-hairline);
+  border: 1px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), var(--dt-card-shadow);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.75)) saturate(var(--lg-sat, 180%));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.75)) saturate(var(--lg-sat, 180%));
 }
 
 /* Crisp 120ms Desktop Tactile Press — NEVER squishes big posters or cards! */
@@ -549,7 +610,10 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
 .dt-settings-group {
   border-radius: 16px;
   background: var(--dt-glass-card-bg);
-  border: 1px solid var(--dt-hairline);
+  border: 1px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), 0 2px 10px rgba(15, 23, 42, 0.03);
+  backdrop-filter: blur(calc(var(--lg-blur, 18px) * 0.65)) saturate(var(--lg-sat, 170%));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 18px) * 0.65)) saturate(var(--lg-sat, 170%));
   overflow: hidden;
 }
 
@@ -579,22 +643,43 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
 }
 
 @container dtstage (max-width: 720px) {
-  .dt-stage-pad {
-    padding-left: 18px !important;
-    padding-right: 18px !important;
+  .dt-stage-pad,
+  .dt-stage-pad-x {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
   }
 }
 
 .dt-cover-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: 16px;
 }
 
 @media (min-width: 1680px) {
+  .dt-stage-container {
+    max-width: 1520px;
+  }
+
   .dt-cover-grid {
     grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
     gap: 20px;
+  }
+}
+
+/* Short-window vertical rhythm (e.g. 980x640 Win11 Snap or 1366x768) */
+@media (max-height: 700px) {
+  .dt-apple-title {
+    font-size: 24px;
+  }
+
+  .dt-page-header {
+    padding-bottom: 12px;
+    gap: 10px;
+  }
+
+  .dt-stage-pad {
+    padding-top: 16px !important;
   }
 }
 
@@ -651,14 +736,101 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
 .dt-inspector-enter-active,
 .dt-inspector-leave-active {
   transition:
-    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dt-inspector-enter-from,
 .dt-inspector-leave-to {
   opacity: 0;
   transform: translate3d(20px, 0, 0) scale(0.985);
+}
+
+/* Non-blocking Apple macOS 150ms route entrance micro-spring */
+@keyframes dtRouteEnter {
+  0% {
+    opacity: 0.01;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dt-route-enter {
+  animation: dtRouteEnter 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Dock track switch micro-slide & play/pause icon morph */
+.dt-track-swap-enter-active {
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-track-swap-leave-active {
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+.dt-track-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+.dt-track-swap-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+
+.dt-icon-morph-enter-active,
+.dt-icon-morph-leave-active {
+  transition: opacity 120ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-icon-morph-enter-from,
+.dt-icon-morph-leave-to {
+  opacity: 0;
+  transform: scale(0.76);
+}
+
+/* Anchor-origin popover transforms */
+.dt-popover-origin-bl {
+  transform-origin: bottom left;
+}
+
+.dt-popover-origin-bc {
+  transform-origin: bottom center;
+}
+
+.dt-popover-origin-br {
+  transform-origin: bottom right;
+}
+
+.dt-popover-origin-tr {
+  transform-origin: top right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-route-enter,
+  .dt-dock-cover-aura.is-playing,
+  .dt-skeleton-shimmer,
+  .dt-eq-wave span,
+  .dt-shortcut-recording {
+    animation: none !important;
+  }
+
+  .dt-workspace-depth,
+  .dt-card-lift,
+  .dt-spring-press,
+  .dt-popover-enter-active,
+  .dt-popover-leave-active,
+  .dt-inspector-enter-active,
+  .dt-inspector-leave-active,
+  .dt-track-swap-enter-active,
+  .dt-track-swap-leave-active,
+  .dt-icon-morph-enter-active,
+  .dt-icon-morph-leave-active {
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @keyframes dtShortcutPulse {

@@ -1,5 +1,6 @@
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem } from '@/native/echoSystem';
+import type { Song } from '@/types/music';
 
 const WEBDAV_CONFIG_KEY = 'sync.webdav.config.v1';
 const WEBDAV_FILE_NAME = 'melune-sync-v1.json';
@@ -69,10 +70,22 @@ export interface DeviceStatsShard {
   updatedAt: number;
 }
 
+export interface SyncedRecentPlayItem {
+  song: Song;
+  playedAt: number;
+}
+
+export interface SyncedLyricOffsetItem {
+  offsetMs: number;
+  updatedAt: number;
+}
+
 export interface MeluneSyncEnvelope {
   schemaVersion: 1;
   updatedAt: number;
   deviceShards: Record<string, DeviceStatsShard>;
+  recentPlays?: SyncedRecentPlayItem[];
+  lyricOffsets?: Record<string, SyncedLyricOffsetItem>;
   preferences?: {
     updatedAt: number;
     eqPreset?: string;
@@ -82,6 +95,9 @@ export interface MeluneSyncEnvelope {
     quality?: string;
     liquidGlassPreset?: string;
     volumeLeveling?: boolean;
+    appearance?: string;
+    accentMode?: string;
+    desktopHiddenSidebarItems?: string[];
   };
 }
 
@@ -131,6 +147,8 @@ export function mergeSyncEnvelopes(
       schemaVersion: 1,
       updatedAt: Math.max(Date.now(), local.updatedAt || 0),
       deviceShards: { ...(local.deviceShards || {}) },
+      recentPlays: Array.isArray(local.recentPlays) ? local.recentPlays.slice(0, 100) : undefined,
+      lyricOffsets: local.lyricOffsets ? { ...local.lyricOffsets } : undefined,
       preferences: local.preferences,
     };
   }
@@ -173,13 +191,54 @@ export function mergeSyncEnvelopes(
 
   const localPrefTime = local.preferences?.updatedAt || 0;
   const remotePrefTime = remote.preferences?.updatedAt || 0;
-  const mergedPrefs =
+  const winnerPrefs =
     remotePrefTime > localPrefTime ? remote.preferences : local.preferences || remote.preferences;
+  const fallbackPrefs = remotePrefTime > localPrefTime ? local.preferences : remote.preferences;
+  const mergedPrefs = winnerPrefs
+    ? {
+        ...winnerPrefs,
+        desktopHiddenSidebarItems:
+          winnerPrefs.desktopHiddenSidebarItems ?? fallbackPrefs?.desktopHiddenSidebarItems,
+      }
+    : undefined;
+
+  // Merge recentPlays deterministically by hash/id keeping newest playedAt (top 100)
+  const recentMap = new Map<string, SyncedRecentPlayItem>();
+  for (const list of [remote.recentPlays || [], local.recentPlays || []]) {
+    for (const item of list) {
+      if (!item?.song) continue;
+      const key = String(item.song.hash || item.song.id || '').trim().toLowerCase();
+      if (!key) continue;
+      const prev = recentMap.get(key);
+      if (!prev || (Number(item.playedAt) || 0) >= (Number(prev.playedAt) || 0)) {
+        recentMap.set(key, { song: item.song, playedAt: Number(item.playedAt) || 0 });
+      }
+    }
+  }
+  const mergedRecent = Array.from(recentMap.values())
+    .sort((a, b) => b.playedAt - a.playedAt)
+    .slice(0, 100);
+
+  // Merge per-song lyricOffsets by latest updatedAt
+  const mergedOffsets: Record<string, SyncedLyricOffsetItem> = {
+    ...(remote.lyricOffsets || {}),
+  };
+  for (const [k, item] of Object.entries(local.lyricOffsets || {})) {
+    const prev = mergedOffsets[k];
+    if (!prev || (Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+      mergedOffsets[k] = {
+        offsetMs: Number(item.offsetMs) || 0,
+        updatedAt: Number(item.updatedAt) || 0,
+      };
+    }
+  }
 
   return {
     schemaVersion: 1,
     updatedAt: Math.max(Date.now(), local.updatedAt || 0, remote.updatedAt || 0),
     deviceShards: mergedShards,
+    recentPlays: mergedRecent.length ? mergedRecent : undefined,
+    lyricOffsets: Object.keys(mergedOffsets).length ? mergedOffsets : undefined,
     preferences: mergedPrefs,
   };
 }

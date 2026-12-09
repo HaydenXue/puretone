@@ -119,6 +119,9 @@ export interface PersistedSettings {
   desktopSpectrumEnabled?: boolean;
   desktopImmersiveMotion?: boolean;
   desktopCustomShortcuts?: Record<string, string>;
+  desktopHiddenSidebarItems?: string[];
+  desktopPinnedPluginIds?: string[];
+  desktopUnpinnedPluginIds?: string[];
 }
 
 const STORAGE_KEY = 'settings.v1';
@@ -179,6 +182,9 @@ const DEFAULTS: PersistedSettings = {
   desktopSpectrumEnabled: true,
   desktopImmersiveMotion: true,
   desktopCustomShortcuts: {},
+  desktopHiddenSidebarItems: [],
+  desktopPinnedPluginIds: [],
+  desktopUnpinnedPluginIds: [],
 };
 
 export function sanitizeDesktopUiScale(raw: unknown): number {
@@ -380,6 +386,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopSpectrumEnabled = ref<boolean>(DEFAULTS.desktopSpectrumEnabled ?? true);
   const desktopImmersiveMotion = ref<boolean>(DEFAULTS.desktopImmersiveMotion ?? true);
   const desktopCustomShortcuts = ref<Record<string, string>>({});
+  const desktopHiddenSidebarItems = ref<string[]>([]);
+  const desktopPinnedPluginIds = ref<string[]>([]);
+  const desktopUnpinnedPluginIds = ref<string[]>([]);
 
   function applyDesktopVisualPrefs() {
     if (typeof document === 'undefined' || !isDesktopUiMode()) return;
@@ -854,6 +863,9 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopSpectrumEnabled: desktopSpectrumEnabled.value,
       desktopImmersiveMotion: desktopImmersiveMotion.value,
       desktopCustomShortcuts: { ...desktopCustomShortcuts.value },
+      desktopHiddenSidebarItems: [...desktopHiddenSidebarItems.value],
+      desktopPinnedPluginIds: [...desktopPinnedPluginIds.value],
+      desktopUnpinnedPluginIds: [...desktopUnpinnedPluginIds.value],
     };
   }
 
@@ -960,6 +972,25 @@ export const useSettingsStore = defineStore('settings', () => {
         ),
       );
     }
+    if (Array.isArray(saved.desktopHiddenSidebarItems)) {
+      desktopHiddenSidebarItems.value = Array.from(
+        new Set(
+          saved.desktopHiddenSidebarItems
+            .map((id) => String(id || '').trim())
+            .filter((id) => Boolean(id) && id !== 'home' && id !== 'library'),
+        ),
+      );
+    }
+    if (Array.isArray(saved.desktopPinnedPluginIds)) {
+      desktopPinnedPluginIds.value = Array.from(
+        new Set(saved.desktopPinnedPluginIds.map((id) => String(id || '').trim()).filter(Boolean)),
+      );
+    }
+    if (Array.isArray(saved.desktopUnpinnedPluginIds)) {
+      desktopUnpinnedPluginIds.value = Array.from(
+        new Set(saved.desktopUnpinnedPluginIds.map((id) => String(id || '').trim()).filter(Boolean)),
+      );
+    }
     if (saved.landscapeDefaultMode !== undefined) {
       landscapeDefaultMode.value = sanitizeLandscapeMode(saved.landscapeDefaultMode);
     }
@@ -1048,6 +1079,63 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
 
+  function isDesktopSidebarItemVisible(itemId: string): boolean {
+    const clean = String(itemId || '').trim();
+    if (!clean || clean === 'home' || clean === 'library') return true;
+    return !desktopHiddenSidebarItems.value.includes(clean);
+  }
+
+  function toggleDesktopSidebarItem(itemId: string) {
+    const clean = String(itemId || '').trim();
+    if (!clean || clean === 'home' || clean === 'library') return;
+    if (desktopHiddenSidebarItems.value.includes(clean)) {
+      desktopHiddenSidebarItems.value = desktopHiddenSidebarItems.value.filter((id) => id !== clean);
+    } else {
+      desktopHiddenSidebarItems.value = [...desktopHiddenSidebarItems.value, clean];
+    }
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function setDesktopHiddenSidebarItems(ids: string[]) {
+    desktopHiddenSidebarItems.value = Array.from(
+      new Set(ids.map((id) => String(id || '').trim()).filter((id) => Boolean(id) && id !== 'home' && id !== 'library')),
+    );
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function resetDesktopSidebarItems() {
+    desktopHiddenSidebarItems.value = [];
+    desktopPinnedPluginIds.value = [];
+    desktopUnpinnedPluginIds.value = [];
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
+  function isDesktopPluginPinnedToSidebar(manifest: { id: string; presentation?: string }): boolean {
+    const id = String(manifest?.id || '').trim();
+    if (!id) return false;
+    if (desktopUnpinnedPluginIds.value.includes(id)) return false;
+    if (desktopPinnedPluginIds.value.includes(id)) return true;
+    return manifest.presentation === 'page';
+  }
+
+  function toggleDesktopPluginSidebarPin(manifest: { id: string; presentation?: string }) {
+    const id = String(manifest?.id || '').trim();
+    if (!id) return;
+    const currentlyPinned = isDesktopPluginPinnedToSidebar(manifest);
+    if (currentlyPinned) {
+      desktopPinnedPluginIds.value = desktopPinnedPluginIds.value.filter((x) => x !== id);
+      if (!desktopUnpinnedPluginIds.value.includes(id)) {
+        desktopUnpinnedPluginIds.value = [...desktopUnpinnedPluginIds.value, id];
+      }
+    } else {
+      desktopUnpinnedPluginIds.value = desktopUnpinnedPluginIds.value.filter((x) => x !== id);
+      if (!desktopPinnedPluginIds.value.includes(id)) {
+        desktopPinnedPluginIds.value = [...desktopPinnedPluginIds.value, id];
+      }
+    }
+    void echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
+  }
+
   return {
     appearance,
     accentMode,
@@ -1112,6 +1200,9 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopSpectrumEnabled,
     desktopImmersiveMotion,
     desktopCustomShortcuts,
+    desktopHiddenSidebarItems,
+    desktopPinnedPluginIds,
+    desktopUnpinnedPluginIds,
     setDesktopAmbientTint,
     setDesktopCloseToTray,
     setDesktopUiScale,
@@ -1119,6 +1210,12 @@ export const useSettingsStore = defineStore('settings', () => {
     resetDesktopUiScale,
     setDesktopShortcut,
     resetDesktopShortcuts,
+    isDesktopSidebarItemVisible,
+    toggleDesktopSidebarItem,
+    setDesktopHiddenSidebarItems,
+    resetDesktopSidebarItems,
+    isDesktopPluginPinnedToSidebar,
+    toggleDesktopPluginSidebarPin,
     applyDesktopVisualPrefs,
     isDark,
     applyThemeClass,

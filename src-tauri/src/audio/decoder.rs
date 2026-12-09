@@ -840,6 +840,17 @@ pub fn decode_file_into_deck(
     on_spec: impl FnOnce(AudioStreamSpec) + Send + 'static,
     on_error: impl FnOnce(String) + Send + 'static,
 ) -> Result<(), String> {
+    if crate::audio::dsd::is_dsd_file(file_path) {
+        return crate::audio::dsd::decode_dsd_file_into_deck(
+            file_path,
+            start_position_ms,
+            out_rate,
+            prod,
+            control,
+            on_spec,
+            on_error,
+        );
+    }
     let byte_len = std::fs::metadata(file_path).ok().map(|m| m.len());
     let file = File::open(file_path).map_err(|e| format!("无法打开音频文件: {e}"))?;
     let ext = file_path

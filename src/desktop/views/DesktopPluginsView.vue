@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconPuzzle from '@iconify/icons-tabler/puzzle';
 import iconRefresh from '@iconify/icons-tabler/refresh';
@@ -11,8 +12,13 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconTerminal2 from '@iconify/icons-tabler/terminal-2';
 import iconInfoCircle from '@iconify/icons-tabler/info-circle';
 import iconX from '@iconify/icons-tabler/x';
+import iconPin from '@iconify/icons-tabler/pin';
+import iconPinnedOff from '@iconify/icons-tabler/pinned-off';
+import iconFileImport from '@iconify/icons-tabler/file-import';
+import iconExternalLink from '@iconify/icons-tabler/external-link';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import PluginPanelRenderer from '@/components/PluginPanelRenderer.vue';
@@ -26,7 +32,10 @@ import {
   type DesktopRegistryPluginEntry,
 } from '../desktopPlugins';
 
+const route = useRoute();
+const router = useRouter();
 const plugins = usePluginsStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -39,6 +48,8 @@ const inspectorMode = ref<InspectorMode>('panel');
 const addRepoOpen = ref(false);
 const repoUrlInput = ref('');
 const addingRepo = ref(false);
+const localBundleInputRef = ref<HTMLInputElement | null>(null);
+const importingBundle = ref(false);
 
 const visibleInstalled = computed(() => getDesktopVisibleInstalledPlugins(plugins.installed));
 const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries));
@@ -67,6 +78,48 @@ const selectedDiagnostics = computed(() =>
 
 const canShowLivePanel = computed(() =>
   Boolean(selectedInstalled.value?.enabled && !plugins.safeMode && selectedStatus.value?.hasPanel),
+);
+
+const selectedWorkbenchRoute = computed(() =>
+  selectedInstalled.value?.enabled && !plugins.safeMode
+    ? plugins.getPluginWorkbenchRoute(selectedInstalled.value.manifest.id)
+    : null,
+);
+
+function triggerLocalBundlePick() {
+  localBundleInputRef.value?.click();
+}
+
+async function handleLocalBundleFileChange(ev: Event) {
+  const input = ev.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (!file) return;
+  importingBundle.value = true;
+  try {
+    const text = await file.text();
+    const ok = await plugins.installLocalPluginBundle(text);
+    if (ok) {
+      activeTab.value = 'installed';
+      if (visibleInstalled.value.length) {
+        selectedPluginId.value = visibleInstalled.value[0].manifest.id;
+      }
+    }
+  } finally {
+    importingBundle.value = false;
+    if (input) input.value = '';
+  }
+}
+
+watch(
+  () => route.query.select,
+  (sel) => {
+    const id = String(sel || '').trim();
+    if (id && visibleInstalled.value.some((p) => p.manifest.id === id)) {
+      activeTab.value = 'installed';
+      selectedPluginId.value = id;
+    }
+  },
+  { immediate: true },
 );
 
 watch(
@@ -155,6 +208,24 @@ onMounted(() => {
             <button type="button" class="dt-ghost-btn" @click="addRepoOpen = !addRepoOpen">
               <Icon :icon="iconPlus" class="w-4 h-4" />
               <span>{{ t('desktop.ext.addSource') }}</span>
+            </button>
+
+            <input
+              ref="localBundleInputRef"
+              type="file"
+              accept=".json,.melune-ext.json,application/json"
+              class="hidden"
+              @change="handleLocalBundleFileChange"
+            />
+            <button
+              type="button"
+              class="dt-ghost-btn"
+              :disabled="importingBundle"
+              data-desktop-import-local-plugin
+              @click="triggerLocalBundlePick"
+            >
+              <Icon :icon="iconFileImport" class="w-4 h-4" />
+              <span>{{ importingBundle ? '导入中…' : '导入本地包' }}</span>
             </button>
 
             <button type="button" class="dt-ghost-btn" :disabled="plugins.busy" @click="handleRefresh">
@@ -253,6 +324,23 @@ onMounted(() => {
                 v{{ item.manifest.version }} · {{ item.manifest.tagline || item.manifest.description }}
               </div>
             </div>
+            <button
+              type="button"
+              class="w-7 h-7 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+              :class="
+                settings.isDesktopPluginPinnedToSidebar(item.manifest)
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text'
+                  : 'bg-transparent text-[var(--text-tertiary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
+              "
+              :title="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? '从侧边栏取消固定' : '固定到侧边栏'"
+              data-desktop-ext-pin-btn
+              @click.stop="settings.toggleDesktopPluginSidebarPin(item.manifest)"
+            >
+              <Icon
+                :icon="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? iconPin : iconPinnedOff"
+                class="w-3.5 h-3.5"
+              />
+            </button>
             <button
               type="button"
               class="dt-switch shrink-0"
@@ -369,7 +457,26 @@ onMounted(() => {
               </div>
             </div>
 
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center flex-wrap gap-1.5">
+              <button
+                v-if="selectedWorkbenchRoute"
+                type="button"
+                class="dt-spring-press h-8 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                data-desktop-ext-open-workbench
+                @click="router.push(selectedWorkbenchRoute)"
+              >
+                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+                <span>打开独立工作台</span>
+              </button>
+              <button
+                type="button"
+                class="dt-ghost-btn"
+                :class="settings.isDesktopPluginPinnedToSidebar(selectedInstalled.manifest) ? '!bg-[var(--dt-selected-row)] !am-accent-text' : ''"
+                @click="settings.toggleDesktopPluginSidebarPin(selectedInstalled.manifest)"
+              >
+                <Icon :icon="iconPin" class="w-4 h-4" />
+                <span>{{ settings.isDesktopPluginPinnedToSidebar(selectedInstalled.manifest) ? '已固定侧边栏' : '固定到侧边栏' }}</span>
+              </button>
               <button
                 v-if="canShowLivePanel"
                 type="button"

@@ -49,6 +49,13 @@ Write-Host "============================================================" -Foreg
 
 Push-Location $ProjectRoot
 try {
+  # Clear stale Cargo build-script icon resource cache so latest squircle icon.ico is ALWAYS embedded
+  $CargoTargetRootPre = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $ProjectRoot 'src-tauri\target' }
+  $StaleBuildDirs = Get-ChildItem -Path (Join-Path $CargoTargetRootPre 'release\build') -Directory -Filter 'melune-desktop-*' -ErrorAction SilentlyContinue
+  foreach ($d in $StaleBuildDirs) {
+    Remove-Item -Recurse -Force $d.FullName -ErrorAction SilentlyContinue
+  }
+
   # 1 & 2. Build production frontend (dist/) + Release Rust binary + NSIS installer in one single LTO pass!
   if (-not $SkipNsis) {
     Write-Host "`n[1/3] Building frontend dist/, Release Rust binary & Windows NSIS Setup installer..." -ForegroundColor Yellow
@@ -97,6 +104,26 @@ try {
   $PortableExe = Join-Path $PortableDir "$ProductName.exe"
   Copy-Item -Path $ReleaseExe -Destination $PortableExe -Force
   Copy-Item -Path $WebView2Dll.FullName -Destination (Join-Path $PortableDir 'WebView2Loader.dll') -Force
+
+  # Verify embedded Windows executable icon is genuinely the rounded-rectangle squircle (NOT legacy circular)
+  Add-Type -AssemblyName System.Drawing
+  $extIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($PortableExe)
+  try {
+    $bmp = $extIcon.ToBitmap()
+    try {
+      $checkX = [int]([Math]::Round($bmp.Width * 0.18))
+      $checkY = [int]([Math]::Round($bmp.Height * 0.18))
+      $cornerPx = $bmp.GetPixel($checkX, $checkY)
+      if ($cornerPx.A -lt 180) {
+        throw "Embedded icon check FAILED: pixel ($checkX,$checkY) alpha=$($cornerPx.A) indicates stale circular icon!"
+      }
+      Write-Host ("  OK  Verified embedded squircle icon inside MELUNE.exe (inset corner RGBA={0},{1},{2},{3})" -f $cornerPx.R, $cornerPx.G, $cornerPx.B, $cornerPx.A) -ForegroundColor Green
+    } finally {
+      $bmp.Dispose()
+    }
+  } finally {
+    $extIcon.Dispose()
+  }
 
   $ReadmeText = @"
 弥音 · MELUNE Desktop v$AppVersion (Windows x64 绿色便携版)

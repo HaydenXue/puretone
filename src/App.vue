@@ -163,8 +163,8 @@ function startOnlineServicesOnce() {
     void plugins.runLaunchHooks();
   }, 2000);
 
-  // Android native zero-friction LAN auto-discovery & same-account PC handshake
-  if (!desktopMode.value) {
+  // Plugin-gated mobile LAN auto-discovery & same-account PC handshake
+  if (!desktopMode.value && plugins.hasDeviceConnectCapability) {
     void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
   }
 
@@ -271,15 +271,27 @@ watch(
   () => [accounts.activeAccount?.userid || '', accounts.activeAccount?.token || '', accounts.activeAccount?.vipType || 0],
   () => {
     player.syncNativeContextAndCatalog(false);
-    if (!desktopMode.value && onlineServicesStarted) {
+    if (!desktopMode.value && onlineServicesStarted && plugins.hasDeviceConnectCapability) {
       void connect.scanLanHostsOnce(accounts.activeAccount?.userid);
+    }
+  },
+);
+
+watch(
+  () => plugins.hasDeviceConnectCapability,
+  (enabled) => {
+    if (desktopMode.value || !onlineServicesStarted) return;
+    if (enabled && !(typeof document !== 'undefined' && document.hidden)) {
+      void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
+    } else {
+      connect.stopMobileAutoSynergy();
     }
   },
 );
 
 function handleMobileConnectVisibility() {
   if (desktopMode.value || !onlineServicesStarted) return;
-  if (document.hidden) {
+  if (document.hidden || !plugins.hasDeviceConnectCapability) {
     connect.stopMobileAutoSynergy();
   } else {
     void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);

@@ -3,10 +3,11 @@ import { echoSystem } from '@/native/echoSystem';
 import { isDesktopRuntime, tauriConvertFileSrc } from '@/platform/runtime';
 import type { AudioQuality, Song } from '@/types/music';
 
-export const LOCAL_AUDIO_EXTENSIONS = ['flac', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'alac'] as const;
+export const LOCAL_AUDIO_EXTENSIONS = ['flac', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'alac', 'dsf', 'dff', 'dsd'] as const;
 const AUDIO_EXT_SET = new Set<string>(LOCAL_AUDIO_EXTENSIONS);
-const LOSSLESS_EXT_SET = new Set<string>(['flac', 'wav', 'alac']);
-const MAX_DROPPED_FILE_BYTES = 200 * 1024 * 1024;
+const LOSSLESS_EXT_SET = new Set<string>(['flac', 'wav', 'alac', 'dsf', 'dff', 'dsd']);
+const DSD_EXT_SET = new Set<string>(['dsf', 'dff', 'dsd']);
+const MAX_DROPPED_FILE_BYTES = 600 * 1024 * 1024;
 
 export function getFileExtension(fileName: string): string {
   const clean = String(fileName || '').trim();

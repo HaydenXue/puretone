@@ -68,6 +68,7 @@ import com.xhd2005.puretone.player.DeviceRom
 import com.xhd2005.puretone.player.DeviceRomDetector
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
+import com.xhd2005.puretone.ui.QrScannerActivity
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedInputStream
@@ -207,6 +208,7 @@ private object SensitiveKvCipher {
         Permission(strings = [Manifest.permission.READ_MEDIA_AUDIO], alias = "audioMedia"),
         Permission(strings = [Manifest.permission.READ_EXTERNAL_STORAGE], alias = "legacyStorage"),
         Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
     ],
 )
 class EchoSystemPlugin : Plugin() {
@@ -3162,6 +3164,51 @@ class EchoSystemPlugin : Plugin() {
             }
         }
 
+        @PluginMethod
+        fun scanQrCode(call: PluginCall) {
+            if (getPermissionState("camera") != PermissionState.GRANTED) {
+                requestPermissionForAlias("camera", call, "onQrCameraPermission")
+                return
+            }
+            launchQrScanner(call)
+        }
+
+        @PermissionCallback
+        private fun onQrCameraPermission(call: PluginCall) {
+            if (getPermissionState("camera") == PermissionState.GRANTED) {
+                launchQrScanner(call)
+            } else {
+                // Still launch scanner so user can pick QR image from Gallery even if camera was declined
+                launchQrScanner(call)
+            }
+        }
+
+        private fun launchQrScanner(call: PluginCall) {
+            val intent = Intent(context, QrScannerActivity::class.java)
+            startActivityForResult(call, intent, "onQrScanResult")
+        }
+
+        @ActivityCallback
+        private fun onQrScanResult(call: PluginCall?, result: ActivityResult) {
+            if (call == null) return
+            if (result.resultCode == Activity.RESULT_OK) {
+                val text = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_TEXT)?.trim().orEmpty()
+                call.resolve(
+                    JSObject()
+                        .put("scanned", text.isNotEmpty())
+                        .put("text", text)
+                        .put("cancelled", false),
+                )
+            } else {
+                call.resolve(
+                    JSObject()
+                        .put("scanned", false)
+                        .put("text", "")
+                        .put("cancelled", true),
+                )
+            }
+        }
+
         private fun decodeHttpChunkedBody(raw: ByteArray): ByteArray {
             val out = ByteArrayOutputStream()
             var pos = 0
@@ -3428,7 +3475,7 @@ class EchoSystemPlugin : Plugin() {
             return digest.joinToString("") { "%02x".format(it) }
         }
 
-        private val AUDIO_EXT_REGEX = Regex("\\.(flac|mp3|m4a|ogg|wav|aac|ape|opus|wma|alac|aiff|dsf|dff)$", RegexOption.IGNORE_CASE)
+        private val AUDIO_EXT_REGEX = Regex("\\.(flac|mp3|m4a|ogg|wav|aac|ape|opus|wma|alac|aiff|dsf|dff|dsd)$", RegexOption.IGNORE_CASE)
         private val EXCLUDED_VOICE_EXT_REGEX = Regex("\\.(amr|awb|3gp|3gpp|mid|midi|slk|silk)$", RegexOption.IGNORE_CASE)
         private val QUALITY_BRACKET_REGEX = Regex(
             "[\\[\\(【（]\\s*(flac|hq|sq|hr|hi-?res|320k|128k|mp3|wav|m4a|lossless|无损|母带|高品|试听|伴奏)?\\s*(flac|hq|sq|hr|hi-?res|320k|128k|lossless|无损|母带|高品)\\s*[\\]\\)】）]",
@@ -3730,7 +3777,7 @@ class EchoSystemPlugin : Plugin() {
                 "ape" -> "APE"
                 "opus" -> "OPUS"
                 "wma" -> "WMA"
-                "dsf", "dff" -> "DSD"
+                "dsf", "dff", "dsd" -> "DSD"
                 else -> {
                     val mime = mimeType?.trim()?.lowercase().orEmpty()
                     when {

@@ -21,6 +21,8 @@ import type {
   MeluneAudioEffectHandler,
   MeluneAudioEffectState,
   MeluneAudioResolverProvider,
+  MeluneConnectStatusSnapshot,
+  MeluneDeviceConnectProvider,
   MeluneKaraokeMode,
   MeluneLandscapeStagePreset,
   MeluneLyricFilter,
@@ -102,6 +104,13 @@ export interface PluginHostBridge {
   openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => boolean | void;
   openPlaylist?: (playlistId: string) => void;
   openPluginPanel?: (pluginId: string) => void;
+  openHostWorkbench?: (target: 'downloads' | 'connect') => void;
+  activateConnect?: () => Promise<void>;
+  deactivateConnect?: () => Promise<void>;
+  getConnectStatus?: () => MeluneConnectStatusSnapshot;
+  syncLanStatsNow?: () => Promise<{ ok: boolean; message: string }>;
+  syncWebDavFullNow?: () => Promise<{ ok: boolean; message: string }>;
+  scanQrCode?: () => Promise<{ cancelled: boolean; content: string; error?: string }>;
   getPlayerShortcutVisible?: (pluginId: string) => boolean;
   setPlayerShortcutVisible?: (pluginId: string, visible: boolean) => void;
 }
@@ -227,6 +236,7 @@ interface LoadedPluginEntry {
   lyricStyles: MeluneLyricStylePreset[];
   panelProvider: MelunePanelProvider | null;
   mediaDownloader: MeluneMediaDownloader | null;
+  deviceConnect: MeluneDeviceConnectProvider | null;
   audioEffectHandler: MeluneAudioEffectHandler | null;
   playerActions: MelunePlayerFooterAction[];
   downloadProgressUnsubs: Array<() => void>;
@@ -377,6 +387,7 @@ class MelunePluginRuntime {
       lyricStyles: [],
       panelProvider: null,
       mediaDownloader: null,
+      deviceConnect: null,
       audioEffectHandler: null,
       playerActions: [],
       downloadProgressUnsubs: [],
@@ -641,6 +652,14 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'ui.panel');
           this.host.openPluginPanel?.(id);
         },
+        openHostWorkbench: (target: 'downloads' | 'connect') => {
+          if (target === 'connect') {
+            this.assertPermission(id, granted, 'device.connect');
+          } else {
+            this.assertPermission(id, granted, 'media.download');
+          }
+          this.host.openHostWorkbench?.(target);
+        },
         getPlayerShortcutVisible: () => {
           return this.host.getPlayerShortcutVisible ? Boolean(this.host.getPlayerShortcutVisible(id)) : true;
         },
@@ -648,6 +667,53 @@ class MelunePluginRuntime {
           this.host.setPlayerShortcutVisible?.(id, Boolean(visible));
           this.emitStatusChange();
           this.emitPanelUpdate(id);
+        },
+      },
+      connect: {
+        activate: async () => {
+          this.assertPermission(id, granted, 'device.connect');
+          await this.host.activateConnect?.();
+          this.emitStatusChange();
+        },
+        deactivate: async () => {
+          this.assertPermission(id, granted, 'device.connect');
+          await this.host.deactivateConnect?.();
+          this.emitStatusChange();
+        },
+        openWorkbench: () => {
+          this.assertPermission(id, granted, 'device.connect');
+          this.host.openHostWorkbench?.('connect');
+        },
+        getStatus: () => {
+          this.assertPermission(id, granted, 'device.connect');
+          if (this.host.getConnectStatus) return this.host.getConnectStatus();
+          return {
+            running: false,
+            hostIp: '127.0.0.1',
+            port: 43828,
+            pin: '',
+            connectedCount: 0,
+            discoveredCount: 0,
+            activeRemoteName: '',
+            webdavEnabled: false,
+            lastSyncSummary: '',
+          };
+        },
+        syncLanStatsNow: async () => {
+          this.assertPermission(id, granted, 'device.connect');
+          return this.host.syncLanStatsNow
+            ? this.host.syncLanStatsNow()
+            : { ok: false, message: '当前环境不支持局域网同步' };
+        },
+        syncWebDavFullNow: async () => {
+          this.assertPermission(id, granted, 'device.connect');
+          return this.host.syncWebDavFullNow
+            ? this.host.syncWebDavFullNow()
+            : { ok: false, message: '尚未配置 WebDAV' };
+        },
+        scanQrCode: async () => {
+          this.assertPermission(id, granted, 'device.connect');
+          return this.host.scanQrCode ? this.host.scanQrCode() : echoSystem.scanQrCode();
         },
       },
       player: {
@@ -902,6 +968,11 @@ class MelunePluginRuntime {
           this.emitStatusChange();
         }
       },
+      registerDeviceConnect: (handler: MeluneDeviceConnectProvider) => {
+        this.assertPermission(id, granted, 'device.connect');
+        entry.deviceConnect = handler || {};
+        this.emitStatusChange();
+      },
       registerPlayerAction: (action: Omit<MelunePlayerFooterAction, 'pluginId'>) => {
         this.assertPermission(id, granted, 'ui.panel');
         if (!action || !action.id || typeof action.onTap !== 'function') return;
@@ -992,6 +1063,7 @@ class MelunePluginRuntime {
       lyricStyles: [],
       panelProvider: null,
       mediaDownloader: null,
+      deviceConnect: null,
       audioEffectHandler: null,
       playerActions: [],
       downloadProgressUnsubs: [],
@@ -1010,6 +1082,13 @@ class MelunePluginRuntime {
     this.loaded.delete(pluginId);
     if (existing.audioEffectHandler) {
       await this.resetVocalRemovalHost();
+    }
+    if (existing.deviceConnect && !this.hasDeviceConnect()) {
+      try {
+        await this.host.deactivateConnect?.();
+      } catch {
+        // non-fatal connect cleanup error
+      }
     }
     for (const unsub of existing.downloadProgressUnsubs) {
       try {
@@ -1056,6 +1135,7 @@ class MelunePluginRuntime {
         hasLandscapeStage: false,
         hasLyricStyle: false,
         hasMediaDownloader: false,
+        hasDeviceConnect: false,
         hasVocalRemover: false,
         hasLaunchHook: false,
         lastError: '',
@@ -1071,6 +1151,7 @@ class MelunePluginRuntime {
       hasLandscapeStage: entry.landscapeStages.length > 0,
       hasLyricStyle: entry.lyricStyles.length > 0,
       hasMediaDownloader: Boolean(entry.mediaDownloader),
+      hasDeviceConnect: Boolean(entry.deviceConnect),
       hasVocalRemover: Boolean(entry.audioEffectHandler),
       hasLaunchHook: entry.launchHooks.length > 0 || entry.authLoginHooks.length > 0,
       lastError: entry.lastError,
@@ -1271,6 +1352,35 @@ class MelunePluginRuntime {
       if (!entry.lastError && entry.mediaDownloader) return true;
     }
     return false;
+  }
+
+  hasDeviceConnect(): boolean {
+    if (this.safeMode) return false;
+    for (const entry of this.loaded.values()) {
+      if (!entry.lastError && entry.deviceConnect) return true;
+    }
+    return false;
+  }
+
+  hasPluginCapability(pluginId: string, capability: 'device.connect' | 'media.download'): boolean {
+    if (this.safeMode) return false;
+    const entry = this.loaded.get(pluginId);
+    if (!entry || entry.lastError) return false;
+    if (capability === 'device.connect') return Boolean(entry.deviceConnect);
+    return Boolean(entry.mediaDownloader);
+  }
+
+  getNativeWorkbenchRoute(pluginId: string): string | null {
+    if (this.safeMode) return null;
+    const entry = this.loaded.get(pluginId);
+    if (!entry || entry.lastError) return null;
+    if (entry.deviceConnect) {
+      return isDesktopUiMode() ? '/desktop/connect' : '/connect';
+    }
+    if (entry.mediaDownloader && isDesktopUiMode()) {
+      return '/desktop/downloads';
+    }
+    return null;
   }
 
   async enqueueMediaDownload(songs: Song[], meta?: { playlistName?: string }): Promise<boolean> {

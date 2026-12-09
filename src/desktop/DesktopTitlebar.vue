@@ -164,7 +164,8 @@ onUnmounted(() => {
     <div class="flex-1 min-w-0 flex items-center justify-center h-full" data-tauri-drag-region>
       <button
         type="button"
-        class="w-full max-w-[360px] h-[30px] px-3.5 rounded-full border border-[var(--dt-panel-border)] bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] flex items-center gap-2 text-left cursor-pointer transition-colors"
+        class="dt-glass-pill-control h-[30px] px-3.5 rounded-full hover:bg-[var(--dt-hover-row)] flex items-center gap-2 text-left cursor-pointer transition-colors"
+        style="width: clamp(170px, 28vw, 400px);"
         data-desktop-search
         data-command-palette-trigger
         @click="desktop.openCommandPalette()"
@@ -242,7 +243,7 @@ onUnmounted(() => {
         <Transition name="dt-popover">
           <div
             v-if="accountPopoverOpen && activeAcc"
-            class="dt-popover absolute right-0 top-[38px] w-[300px] rounded-[20px] p-3.5 z-[95] space-y-3"
+            class="dt-popover dt-popover-origin-tr absolute right-0 top-[38px] w-[300px] rounded-[20px] p-3.5 z-[95] space-y-3"
           >
             <div class="flex items-center gap-3">
               <img

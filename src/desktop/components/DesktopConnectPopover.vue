@@ -23,6 +23,11 @@ const qr = computed(() =>
   buildQrSvgPath(connect.hostInfo.pairingUrl || `http://${connect.hostInfo.hostIp}:${connect.hostInfo.port}/`),
 );
 
+const formattedPin = computed(() => {
+  const raw = String(connect.hostInfo.pin || '').trim();
+  return raw.length === 6 ? `${raw.slice(0, 3)} · ${raw.slice(3)}` : raw || '--- · ---';
+});
+
 function openFullConnectView() {
   desktop.closeDockPopover();
   void router.push('/desktop/connect');
@@ -33,7 +38,7 @@ function openFullConnectView() {
   <Transition name="dt-popover">
     <div
       v-if="open"
-      class="dt-popover w-[320px] rounded-[20px] p-4 space-y-3.5 select-none"
+      class="dt-popover dt-popover-origin-br w-[320px] rounded-[20px] p-4 space-y-3.5 select-none"
       data-desktop-connect-popover
       @mousedown.stop
       @click.stop
@@ -102,7 +107,7 @@ function openFullConnectView() {
               未登录同账号时，用手机相机或弥音扫码即刻连接
             </div>
             <div class="text-[11px] font-mono font-bold am-accent-text">
-              配对码：{{ connect.hostInfo.pin || '------' }}
+              配对码：{{ formattedPin }}
             </div>
           </div>
         </div>

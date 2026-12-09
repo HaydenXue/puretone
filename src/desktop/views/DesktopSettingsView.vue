@@ -42,6 +42,7 @@ import {
   type AudioCacheLimitMb,
   type DesktopFontPreset,
   type DesktopLyricsColorPreset,
+  type LiquidGlassPreset,
 } from '@/stores/settings';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
@@ -179,7 +180,7 @@ const categories = computed<
     icon: iconPalette,
     gradient: 'linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%)',
     keywords:
-      'theme dark light glass accent indigo red scale zoom language ambient hotwords font family pingfang source han harmony lxgw 主题 浅色 深色 强调色 语言 缩放 热搜 字体 排版 苹方 思源 鸿蒙',
+      'theme dark light glass liquid frosted crystal sidebar pin accent indigo red scale zoom language ambient hotwords font family pingfang source han harmony lxgw 主题 浅色 深色 液态玻璃 侧边栏 固定 强调色 语言 缩放 热搜 字体 排版 苹方 思源 鸿蒙',
   },
   {
     id: 'window',
@@ -248,6 +249,27 @@ const themeOptions = computed(() => [
   { id: 'system' as AppearanceMode, label: t('desktop.settings.themeSystem') },
   { id: 'light' as AppearanceMode, label: t('desktop.settings.themeLight') },
   { id: 'dark' as AppearanceMode, label: t('desktop.settings.themeDark') },
+]);
+
+const liquidGlassOptions = computed(() => [
+  { id: 'off' as LiquidGlassPreset, label: '关闭' },
+  { id: 'frosted' as LiquidGlassPreset, label: '柔和磨砂' },
+  { id: 'liquid' as LiquidGlassPreset, label: '液态玻璃' },
+  { id: 'crystal' as LiquidGlassPreset, label: '晶莹折射' },
+]);
+
+const sidebarCustomizableItems = computed(() => [
+  { id: 'home', label: t('desktop.nav.home'), group: '发现音乐', locked: true },
+  { id: 'daily', label: t('desktop.nav.daily'), group: '发现音乐', locked: false },
+  { id: 'fm', label: t('desktop.nav.fm'), group: '发现音乐', locked: false },
+  { id: 'rankings', label: t('desktop.nav.rankings'), group: '发现音乐', locked: false },
+  { id: 'new-songs', label: t('desktop.nav.newSongs'), group: '发现音乐', locked: false },
+  { id: 'library', label: t('desktop.nav.library'), group: '我的音乐', locked: true },
+  { id: 'local', label: t('desktop.nav.local'), group: '我的音乐', locked: false },
+  { id: 'cloud', label: t('desktop.nav.cloud'), group: '我的音乐', locked: false },
+  { id: 'recent', label: t('desktop.nav.recent'), group: '我的音乐', locked: false },
+  { id: 'replay', label: t('desktop.nav.replay'), group: '我的音乐', locked: false },
+  { id: 'playlists', label: t('desktop.nav.playlists'), group: '歌单区域', locked: false },
 ]);
 
 const accentOptions = computed(() => [
@@ -968,6 +990,20 @@ function bandHeightPct(db: number): number {
 
                 <div class="dt-settings-row">
                   <div>
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">液态玻璃材质强度</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">调节侧边栏、底栏与卡片的光学折射通透度（Apple macOS 26 风格）</div>
+                  </div>
+                  <DesktopSegmentedGlider
+                    :model-value="settings.liquidGlassPreset"
+                    :options="liquidGlassOptions"
+                    :compact="true"
+                    data-settings-liquid-glass-selector
+                    @update:model-value="(val) => (settings.liquidGlassPreset = val as LiquidGlassPreset)"
+                  />
+                </div>
+
+                <div class="dt-settings-row">
+                  <div>
                     <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.searchHotwords') }}</div>
                     <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.searchHotwordsSub') }}</div>
                   </div>
@@ -981,6 +1017,89 @@ function bandHeightPct(db: number): number {
                   >
                     <span class="dt-switch-thumb" />
                   </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sidebar Visibility & Pinned Extensions Customizer -->
+            <div class="space-y-2.5" data-settings-sidebar-customizer>
+              <div class="flex items-center justify-between gap-2">
+                <div class="dt-settings-outer-label">侧边栏显示项与已固定扩展</div>
+                <button
+                  type="button"
+                  class="dt-ghost-btn !h-7 !px-2.5 !rounded-full !text-[11.5px]"
+                  @click="settings.resetDesktopSidebarItems()"
+                >
+                  恢复默认
+                </button>
+              </div>
+              <div class="dt-settings-group p-4 space-y-4">
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <button
+                    v-for="item in sidebarCustomizableItems"
+                    :key="item.id"
+                    type="button"
+                    :disabled="item.locked"
+                    class="px-3 py-2.5 rounded-[12px] border flex items-center justify-between gap-2 text-left transition-all"
+                    :class="
+                      item.locked
+                        ? 'border-[var(--dt-hairline)] bg-[var(--bg-subtle)]/55 opacity-75 cursor-default'
+                        : settings.isDesktopSidebarItemVisible(item.id)
+                          ? 'border-[var(--accent)]/45 bg-[var(--accent)]/10 text-[var(--text-primary)] cursor-pointer'
+                          : 'border-[var(--dt-hairline)] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] cursor-pointer'
+                    "
+                    :data-sidebar-toggle-item="item.id"
+                    @click="settings.toggleDesktopSidebarItem(item.id)"
+                  >
+                    <div class="min-w-0">
+                      <div class="text-[12.5px] font-semibold truncate">{{ item.label }}</div>
+                      <div class="text-[10.5px] text-[var(--text-tertiary)]">
+                        {{ item.locked ? '核心常驻' : item.group }}
+                      </div>
+                    </div>
+                    <span
+                      class="w-4.5 h-4.5 rounded-full flex items-center justify-center shrink-0"
+                      :class="
+                        settings.isDesktopSidebarItemVisible(item.id)
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'border border-[var(--dt-panel-border)]'
+                      "
+                    >
+                      <Icon v-if="settings.isDesktopSidebarItemVisible(item.id)" :icon="iconCheck" class="w-3 h-3" />
+                    </span>
+                  </button>
+                </div>
+
+                <div v-if="desktopInstalledPlugins.length" class="pt-3 border-t border-[var(--dt-hairline)] space-y-2">
+                  <div class="text-[11.5px] font-semibold text-[var(--text-secondary)]">
+                    已安装桌面扩展（勾选后显示于侧边栏「扩展工具」区）
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div
+                      v-for="ext in desktopInstalledPlugins"
+                      :key="ext.manifest.id"
+                      class="px-3 py-2.5 rounded-[12px] border border-[var(--dt-hairline)] bg-[var(--dt-glass-pill-bg)] flex items-center justify-between gap-3"
+                    >
+                      <div class="min-w-0">
+                        <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+                          {{ ext.manifest.name }}
+                        </div>
+                        <div class="text-[10.5px] text-[var(--text-tertiary)] truncate">
+                          v{{ ext.manifest.version }} · {{ ext.enabled ? '已启用' : '已停用' }}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        :aria-checked="settings.isDesktopPluginPinnedToSidebar(ext.manifest)"
+                        class="dt-switch shrink-0"
+                        :class="settings.isDesktopPluginPinnedToSidebar(ext.manifest) ? 'is-on' : ''"
+                        @click="settings.toggleDesktopPluginSidebarPin(ext.manifest)"
+                      >
+                        <span class="dt-switch-thumb" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

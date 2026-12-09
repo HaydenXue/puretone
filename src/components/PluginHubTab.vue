@@ -13,6 +13,7 @@ import iconDownload from '@iconify/icons-tabler/download';
 import iconSettings from '@iconify/icons-tabler/settings';
 import iconX from '@iconify/icons-tabler/x';
 import iconCode from '@iconify/icons-tabler/code';
+import iconFileImport from '@iconify/icons-tabler/file-import';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
@@ -50,6 +51,31 @@ const showMenuPanel = ref(false);
 const sourceInput = ref('');
 const adding = ref(false);
 const checkingAll = ref(false);
+const localBundleInputRef = ref<HTMLInputElement | null>(null);
+const importingBundle = ref(false);
+
+function triggerLocalBundlePick() {
+  echoSystem.haptic('light');
+  localBundleInputRef.value?.click();
+}
+
+async function handleLocalBundleFileChange(ev: Event) {
+  const input = ev.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (!file) return;
+  importingBundle.value = true;
+  try {
+    const text = await file.text();
+    const ok = await plugins.installLocalPluginBundle(text);
+    if (ok) {
+      activeSubTab.value = 'installed';
+      showMenuPanel.value = false;
+    }
+  } finally {
+    importingBundle.value = false;
+    if (input) input.value = '';
+  }
+}
 
 interface StoreItem {
   manifest: MelunePluginManifest;
@@ -331,6 +357,35 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           @change="echoSystem.haptic('selection'); plugins.setDeveloperMode(!plugins.developerMode)"
         />
       </label>
+
+      <!-- 1-Tap Local Offline Plugin Bundle Importer (.melune-ext.json) -->
+      <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+            <Icon :icon="iconFileImport" class="w-4.5 h-4.5" />
+          </div>
+          <div class="min-w-0">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地扩展包</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">选择 .melune-ext.json 离线一键安装</div>
+          </div>
+        </div>
+        <input
+          ref="localBundleInputRef"
+          type="file"
+          accept=".json,.melune-ext.json,application/json"
+          class="hidden"
+          @change="handleLocalBundleFileChange"
+        />
+        <button
+          type="button"
+          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+          :disabled="importingBundle"
+          data-mobile-import-local-plugin
+          @click="triggerLocalBundlePick"
+        >
+          {{ importingBundle ? '导入中…' : '选择文件' }}
+        </button>
+      </div>
 
       <!-- Developer-Only Source Manager & Safe Mode -->
       <template v-if="plugins.developerMode">
