@@ -1,14 +1,14 @@
 {
-  "version": "2.8.0-beta.1",
-  "tag": "v2.8.0-beta.1",
-  "channel": "beta",
-  "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.0-beta.1 (Beta)",
-  "publishedAt": "2026-12-09",
-  "releaseNotes": "### 双端深浅色美学重构 · PC 家庭无损音乐 NAS · 毫秒精准播放接力 · 原生 DSD 双端直解\n\n#### 本次亮点\n- **全双端 OLED 深浅色高对比度重构**：全面校准深色模式三级文字、卡片边界、状态徽章与动态取色前景色，彻底消除亮色封面配白字与暗色灰字看不清问题；同时激活 PC 端四档液态玻璃（关闭 / 轻雾 / 液态 / 水晶）光学材质，三栏界面随专辑色晕柔和呼吸。\n- **PC 变身家庭无损音乐 NAS（免下载直连听大碟）**：手机连接同 Wi-Fi 电脑后，在「弥音接力 → 电脑曲库」即可直接浏览电脑本地音乐并零缓存无损直连播放，完整支持 FLAC、Hi-Res、WAV 与 DSD64–256 母带以及真实专辑封面，进度条秒级拖动零占用手机存储。\n- **双端接力毫秒级精准同步**：彻底重构推送与拉回进度链路，推送瞬间定格真实毫秒进度并立即静音源端，目标端直接原子定位起播，解决偶发跳回开头或进度滞后问题；若两端已在播同一首歌则 0 毫秒原地同步。\n- **手机端「弥音接力」回归原生底部抽屉**：统一改为与其他扩展一致的 iOS 26 圆角底部抽屉，内置「接力遥控 / 电脑曲库 / 跨网同步」三段式丝滑切换，告别全屏跳转与冗杂表单；PC 端同步精炼为双分页极简工作台。\n\n#### 体验优化\n- **双端原生支持 DSD 音频**：手机端与电脑端本地曲库全面支持 DSF、DFF、DSD 无损母带扫描、封面解析与实时软解播放。\n- **桌面端交互与质感精修**：升级侧边栏液态高光活动胶囊、首页海报光影与下载管理四标签工作台，并支持把任意已装 PC 扩展固定到侧边栏一键直达。",
-  "htmlUrl": "https://github.com/xhd2005/puretone/releases/tag/v2.8.0-beta.1",
-  "apkFileName": "MELUNE-v2.8.0-beta.1-release.apk",
-  "apkSizeBytes": 8207636,
-  "apkSha256": "d439fef330bf553b513e03479cb9cd4bb236af6fd42c7431e7096ded0118a021",
-  "githubDownloadUrl": "https://github.com/xhd2005/puretone/releases/download/v2.8.0-beta.1/MELUNE-v2.8.0-beta.1-release.apk"
+    "version":  "2.8.1-beta.1",
+    "tag":  "v2.8.1-beta.1",
+    "channel":  "beta",
+    "prerelease":  true,
+    "title":  "弥音 · MELUNE v2.8.1-beta.1 (Beta)",
+    "publishedAt":  "2026-12-09",
+    "releaseNotes":  "### 统一 80vh 可下拉「弥音接力」插件抽屉 · PC 家庭无损音乐 NAS · 深浅色 OLED 高对比度重构 · 毫秒精准接力\n\n#### 本次亮点\n- **安卓「弥音接力」100% 融入统一插件底部抽屉**：在扩展中心点开「弥音接力」现已与其他手机插件完全一致，直接以 80vh 圆角可下拉关闭的底部抽屉呈现（保留彩色图标、热更新条与右上角插件管理/卸载/日志入口），彻底取消全屏跳转；内置「接力遥控 / 电脑曲库 / 跨网同步」三段式丝滑切换，播放页快捷入口亦同步升级为同等 80vh 可下拉抽屉。\n- **全双端 OLED 深浅色高对比度重构**：全面校准深色模式三级文字、卡片边界、状态徽章与动态取色前景色，彻底消除亮色封面配白字与暗色灰字看不清问题；同步修复测试版通道版本号排序，使此前安装 `2.8.0` 的设备切换测试通道后即可立刻检出应用内 OTA 更新。\n- **PC 变身家庭无损音乐 NAS（免下载直听大碟）**：连上同 Wi-Fi 的电脑后，在「弥音接力 → 电脑曲库」即可直接浏览电脑本地曲库并零缓存无损直连播放，完整支持 FLAC、Hi-Res、WAV 与 DSD64–256 母带以及真实专辑封面，进度条秒级拖动零占用手机存储。\n- **双端接力毫秒级精准同步**：彻底重构推送与拉回进度链路，推送瞬间定格真实毫秒进度并立即静音源端，目标端直接原子定位起播，解决偶发跳回开头或进度滞后问题；若两端已在播同一首歌则 0 毫秒原地同步。\n\n#### 校验信息（SHA-256）\n- `MELUNE-v2.8.1-beta.1-release.apk`（ARM64 正式签名版，7.83 MB）：`c04932dfc0681057629cd7e9ac57f91f8e3888852f8527fb6b852ef3c61ac5e2`",
+    "htmlUrl":  "https://github.com/xhd2005/puretone/releases/tag/v2.8.1-beta.1",
+    "apkFileName":  "MELUNE-v2.8.1-beta.1-release.apk",
+    "apkSizeBytes":  8211081,
+    "apkSha256":  "c04932dfc0681057629cd7e9ac57f91f8e3888852f8527fb6b852ef3c61ac5e2",
+    "githubDownloadUrl":  "https://github.com/xhd2005/puretone/releases/download/v2.8.1-beta.1/MELUNE-v2.8.1-beta.1-release.apk"
 }
