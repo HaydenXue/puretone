@@ -6,14 +6,17 @@ import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconDevices from '@iconify/icons-tabler/devices';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { echoSystem } from '@/native/echoSystem';
 
 const player = usePlayerStore();
 const ui = useUiStore();
 const network = useNetworkStore();
+const connect = useConnectStore();
 
 const isWeakLoading = computed(
   () =>
@@ -190,6 +193,17 @@ function onTouchCancel() {
     </Transition>
 
     <div class="flex items-center gap-0.5 shrink-0 relative z-[1]" @click.stop>
+      <button
+        v-if="connect.hasLivePeers"
+        type="button"
+        class="mini-btn relative am-tap"
+        aria-label="弥音接力 · 已发现电脑"
+        data-mini-connect-btn
+        @click="ui.openConnectSheet()"
+      >
+        <Icon :icon="iconDevices" class="w-[19px] h-[19px] text-[#34c759]" />
+        <span class="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[#34c759]" />
+      </button>
       <button
         type="button"
         class="mini-btn am-tap"

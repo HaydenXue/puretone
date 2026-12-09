@@ -307,6 +307,13 @@ export interface EchoSystemPluginInterface {
       lastSeenMs: number;
     }>;
   }>;
+  lanHttpRequest(options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -1204,6 +1211,24 @@ export const echoSystem = {
       return Array.isArray(res?.peers) ? res.peers : [];
     }
     return [];
+  },
+
+  async lanHttpRequest(options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }): Promise<{ status: number; body: string; headers: Record<string, string> }> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.lanHttpRequest(options);
+      return {
+        status: Number(res?.status || 0),
+        body: String(res?.body || ''),
+        headers: (res?.headers as Record<string, string>) || {},
+      };
+    }
+    return { status: 0, body: '', headers: {} };
   },
 
   async saveBackupJsonFile(

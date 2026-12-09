@@ -12,17 +12,17 @@
   --dt-radius-control: 10px;
   --dt-radius-pill: 9999px;
 
-  /* Unified Apple Music macOS × iOS 26 MELUNE Light Palette (Pure Frameless Canvas) */
-  --dt-frame-bg: #ffffff;
-  --dt-frame-rim: rgba(15, 23, 42, 0.10);
+  /* Unified Apple Music macOS × iOS 26 MELUNE Light Palette (3-Column 16px Rounded Islands) */
+  --dt-frame-bg: #eef0f5;
+  --dt-frame-rim: rgba(15, 23, 42, 0.11);
   --dt-panel-bg: #ffffff;
-  --dt-panel-border: var(--hairline, rgba(60, 60, 67, 0.11));
-  --dt-panel-shadow: none;
-  --dt-window-bg: #ffffff;
+  --dt-panel-border: rgba(15, 23, 42, 0.085);
+  --dt-panel-shadow: 0 2px 12px rgba(15, 23, 42, 0.048);
+  --dt-window-bg: #eef0f5;
   --dt-canvas-bg: #ffffff;
   --dt-canvas-solid: #ffffff;
-  --dt-sidebar-bg: rgba(246, 247, 251, 0.86);
-  --dt-inspector-bg: rgba(250, 251, 254, 0.94);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.80);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.86);
   --dt-dock-bg: var(--lg-capsule-bg, rgba(255, 255, 255, 0.84));
   --dt-titlebar-bg: transparent;
   --dt-hairline: var(--hairline, rgba(60, 60, 67, 0.10));
@@ -50,17 +50,17 @@
 }
 
 .dark {
-  /* Unified Apple Music macOS × iOS 26 MELUNE Dark Palette (Pure Frameless Obsidian Canvas) */
-  --dt-frame-bg: #101114;
+  /* Unified Apple Music macOS × iOS 26 MELUNE Dark Palette (3-Column 16px Rounded Islands) */
+  --dt-frame-bg: #08090c;
   --dt-frame-rim: rgba(255, 255, 255, 0.10);
   --dt-panel-bg: #101114;
-  --dt-panel-border: var(--hairline, rgba(255, 255, 255, 0.09));
-  --dt-panel-shadow: none;
-  --dt-window-bg: #101114;
+  --dt-panel-border: rgba(255, 255, 255, 0.085);
+  --dt-panel-shadow: 0 4px 20px rgba(0, 0, 0, 0.34);
+  --dt-window-bg: #08090c;
   --dt-canvas-bg: #101114;
   --dt-canvas-solid: #16171c;
-  --dt-sidebar-bg: rgba(21, 22, 27, 0.86);
-  --dt-inspector-bg: rgba(20, 21, 26, 0.94);
+  --dt-sidebar-bg: rgba(20, 21, 27, 0.86);
+  --dt-inspector-bg: rgba(20, 21, 27, 0.90);
   --dt-dock-bg: var(--lg-capsule-bg, rgba(28, 30, 38, 0.78));
   --dt-titlebar-bg: transparent;
   --dt-hairline: var(--hairline, rgba(255, 255, 255, 0.09));
@@ -188,17 +188,28 @@ body.is-desktop-mode *::-webkit-scrollbar-corner {
 
 .dt-floating-panel {
   background: var(--dt-sidebar-bg);
-  border-right: 0.5px solid var(--dt-hairline);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-panel);
+  box-shadow: var(--dt-panel-shadow);
+  backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
 }
 
 .dt-stage-surface,
 .dt-canvas-panel {
   background: var(--dt-panel-bg);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-panel);
+  box-shadow: var(--dt-panel-shadow);
 }
 
 .dt-inspector-panel {
   background: var(--dt-inspector-bg);
-  border-left: 0.5px solid var(--dt-hairline);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-panel);
+  box-shadow: var(--dt-panel-shadow);
+  backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-sat, 185%));
 }
 
 /* Apple Music subtle dynamic top ambient wash inside rounded canvas views */

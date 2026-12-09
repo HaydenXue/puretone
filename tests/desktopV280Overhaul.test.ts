@@ -71,10 +71,10 @@ describe('MELUNE PC v2.8.0 Flagship Overhaul & Dual-Device Synergy', () => {
     expect(shelf).toContain('@wheel="onShelfWheel"');
   });
 
-  it('unifies desktop visual DNA with mobile Apple Music Liquid Glass and frameless macOS layout', () => {
+  it('unifies desktop visual DNA with mobile Apple Music Liquid Glass and editorial layout', () => {
     const home = readText('src/desktop/views/DesktopHomeView.vue');
-    expect(home).toContain('--ml-hero-blue-bg');
-    expect(home).toContain('--ml-hero-emerald-bg');
+    expect(home).toContain('dt-apple-poster-daily');
+    expect(home).toContain('dt-apple-poster-fm');
     expect(home).toContain('dt-quick-resume-grid');
     expect(home).toContain('DesktopSmartImage');
 
@@ -166,5 +166,49 @@ describe('MELUNE PC v2.8.0 Flagship Overhaul & Dual-Device Synergy', () => {
     const routerTs = readText('src/router/index.ts');
     expect(routerTs).toContain("path: '/desktop/connect'");
     expect(routerTs).toContain("path: '/connect'");
+  });
+
+  it('restores classic 3-column 16px rounded islands, compact centered main-stage dock & Apple Music editorial Home', () => {
+    const shell = readText('src/desktop/DesktopShell.vue');
+    expect(shell).toContain('gap-2.5 px-2.5 pb-2.5');
+    expect(shell).toContain('data-desktop-centered-dock-host');
+    expect(shell).toContain('max-w-[780px]');
+
+    const sidebar = readText('src/desktop/DesktopSidebar.vue');
+    expect(sidebar).not.toContain('pb-[92px]');
+
+    const inspector = readText('src/desktop/DesktopRightInspector.vue');
+    expect(inspector).not.toContain('pb-[90px]');
+
+    const css = readText('src/desktop/desktop-glass.css');
+    expect(css).toContain('border-radius: var(--dt-radius-panel)');
+
+    const home = readText('src/desktop/views/DesktopHomeView.vue');
+    expect(home).toContain('data-desktop-home-editorial-picks');
+    expect(home).toContain('dt-apple-poster-daily');
+    expect(home).toContain('dt-apple-poster-fm');
+  });
+
+  it('ships complete Android v2.8.0 native Connect synergy (MulticastLock, RFC-1918 socket bridge, MobileConnectSheet & squircle icons)', () => {
+    const manifest = readText('android/app/src/main/AndroidManifest.xml');
+    expect(manifest).toContain('android.permission.CHANGE_WIFI_MULTICAST_STATE');
+
+    const kotlin = readText('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
+    expect(kotlin).toContain('createMulticastLock("melune-connect-discovery")');
+    expect(kotlin).toContain('fun lanHttpRequest');
+    expect(kotlin).toContain('isSiteLocalAddress');
+
+    const mobileSheet = readText('src/components/MobileConnectSheet.vue');
+    expect(mobileSheet).toContain('data-mobile-connect-sheet');
+    expect(mobileSheet).not.toContain('color-mix(');
+    expect(mobileSheet).not.toContain('100dvh');
+    expect(mobileSheet).not.toContain('v-html');
+
+    expect(readText('src/components/NowPlayingSheet.vue')).toContain('data-np-connect-btn');
+    expect(readText('src/components/MiniPlayerPill.vue')).toContain('data-mini-connect-btn');
+    expect(readText('src/App.vue')).toContain('MobileConnectSheet');
+    expect(readText('src/App.vue')).toContain('startMobileAutoSynergy');
+    expect(fs.existsSync(path.join(ROOT, 'scripts/make-squircle-icons.ps1'))).toBe(true);
+    expect(fs.statSync(path.join(ROOT, 'src-tauri/icons/icon.ico')).size).toBeGreaterThan(20000);
   });
 });

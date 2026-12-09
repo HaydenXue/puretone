@@ -574,12 +574,12 @@ onUnmounted(() => {
       <!-- Top Frameless Unified Titlebar -->
       <DesktopTitlebar />
 
-      <!-- Pure macOS Apple Music Edge-to-Edge Frameless Workspace (Translucent Sidebar | Pure Frameless Canvas | Slide Inspector) -->
-      <div class="flex-1 min-h-0 flex relative z-10 overflow-hidden" data-desktop-inset-workspace>
-        <!-- Left Translucent Apple Music Sidebar -->
+      <!-- Classic 3-Column 16px Rounded Floating Island Workspace (Full-Height Sidebar | Rounded Editorial Stage + Compact Dock | Rounded Inspector) -->
+      <div class="flex-1 min-h-0 flex gap-2.5 px-2.5 pb-2.5 relative z-10 overflow-hidden" data-desktop-inset-workspace>
+        <!-- Left Full-Height Translucent Rounded Island Sidebar (Zero Dock Overlap!) -->
         <DesktopSidebar />
 
-        <!-- Center Frameless Editorial Canvas (Unified with Mobile Apple Music Pure Canvas) -->
+        <!-- Center Rounded Editorial Canvas + Compact Floating Liquid Glass Player Capsule -->
         <main
           class="dt-content-stage dt-canvas-panel flex-1 min-w-0 h-full relative overflow-hidden flex flex-col"
           data-desktop-rounded-canvas
@@ -595,17 +595,20 @@ onUnmounted(() => {
               </KeepAlive>
             </router-view>
           </div>
+
+          <!-- Compact Floating Liquid Glass Player Dock Capsule — strictly centered inside center stage (never touches sidebar/inspector!) -->
+          <div
+            class="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-3"
+            data-desktop-centered-dock-host
+          >
+            <div class="pointer-events-auto w-full max-w-[780px]">
+              <DesktopPlayerDock />
+            </div>
+          </div>
         </main>
 
-        <!-- Right 4-Tab Translucent Inspector (Now Playing + Lyrics | Queue | Comments | Similar) -->
+        <!-- Right 3rd-Column Translucent Rounded Inspector (Now Playing + Lyrics | Queue | Comments | Similar) -->
         <DesktopRightInspector />
-      </div>
-
-      <!-- Floating Liquid Glass Player Dock Capsule (Shared DNA with MELUNE Mobile MiniPlayer!) -->
-      <div class="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-2.5">
-        <div class="pointer-events-auto w-full">
-          <DesktopPlayerDock />
-        </div>
       </div>
     </div>
 

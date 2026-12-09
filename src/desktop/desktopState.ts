@@ -36,7 +36,7 @@ export interface DesktopContextMenuState {
 
 export const useDesktopStore = defineStore('desktop', () => {
   const sidebarCollapsed = ref(false);
-  const inspectorOpen = ref(false);
+  const inspectorOpen = ref(typeof window !== 'undefined' && window.innerWidth >= 1220);
   const inspectorTab = ref<DesktopInspectorTab>('lyrics');
   const immersiveOpen = ref(false);
   const immersiveMode = ref<DesktopImmersiveMode>('studio');

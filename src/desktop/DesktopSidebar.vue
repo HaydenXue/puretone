@@ -316,11 +316,11 @@ onUnmounted(() => {
 
 <template>
   <aside
-    class="dt-floating-panel h-full pb-[92px] flex flex-col shrink-0 transition-[width] duration-200 ease-out overflow-hidden select-none"
-    :class="desktop.sidebarCollapsed ? 'w-[64px]' : 'w-[228px]'"
+    class="dt-floating-panel h-full flex flex-col shrink-0 transition-[width] duration-200 ease-out overflow-hidden select-none"
+    :class="desktop.sidebarCollapsed ? 'w-[64px]' : 'w-[220px]'"
     data-desktop-sidebar
   >
-    <div class="flex-1 dt-scroll px-2.5 pt-1 pb-3 space-y-5">
+    <div class="flex-1 dt-scroll px-2.5 pt-2.5 pb-3 space-y-5">
       <!-- Discover -->
       <div>
         <div

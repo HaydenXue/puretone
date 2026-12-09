@@ -32,6 +32,7 @@ import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated
 import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconDevices from '@iconify/icons-tabler/devices';
 import type { SongClimaxRange } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -61,6 +62,7 @@ import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
@@ -74,6 +76,7 @@ const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
+const connect = useConnectStore();
 const { t } = useI18n();
 
 const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() => {
@@ -2165,6 +2168,21 @@ onUnmounted(() => {
             </button>
 
             <button
+              type="button"
+              class="np-tool-btn relative am-tap"
+              :class="{ 'is-on': connect.hasLivePeers }"
+              aria-label="弥音接力"
+              data-np-connect-btn
+              @click="ui.openConnectSheet()"
+            >
+              <Icon :icon="iconDevices" class="w-6 h-6" />
+              <span
+                v-if="connect.hasLivePeers"
+                class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759]"
+              />
+            </button>
+
+            <button
               v-for="act in plugins.playerFooterActions"
               :key="`${act.pluginId}:${act.id}`"
               type="button"
@@ -2412,6 +2430,19 @@ onUnmounted(() => {
                   @click="openAudioEffectSheet"
                 >
                   <Icon :icon="iconAdjustments" class="w-5.5 h-5.5" />
+                </button>
+                <button
+                  type="button"
+                  class="np-tool-btn relative am-tap"
+                  :class="{ 'is-on': connect.hasLivePeers }"
+                  aria-label="弥音接力"
+                  @click="ui.openConnectSheet()"
+                >
+                  <Icon :icon="iconDevices" class="w-5.5 h-5.5" />
+                  <span
+                    v-if="connect.hasLivePeers"
+                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759]"
+                  />
                 </button>
                 <button
                   v-for="act in plugins.playerFooterActions"

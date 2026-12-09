@@ -40,11 +40,10 @@ describe('Round 10 — Apple HIG Concentric Geometry & Floating Player Dock', ()
     expect(css).toContain('border-radius: var(--dt-radius-panel);');
   });
 
-  it('upgrades DesktopPlayerDock to a floating 16px frosted capsule with circular utility icons', () => {
+  it('upgrades DesktopPlayerDock to a floating frosted capsule with circular utility icons', () => {
     const dock = readRel('src/desktop/DesktopPlayerDock.vue');
     expect(dock).toContain('data-desktop-floating-dock-capsule');
-    expect(dock).toContain('rounded-[16px]');
-    expect(dock).toContain('px-2 pb-2');
+    expect(dock).toContain('rounded-[18px]');
     // Utility buttons strictly use rounded-full circles rather than square/rounded-xl tiles
     expect(dock).not.toMatch(/dt-dock-util-btn[^"]*rounded-xl/);
     expect(dock).toMatch(/dt-dock-util-btn[^"]*rounded-full/);

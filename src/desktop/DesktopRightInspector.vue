@@ -599,7 +599,7 @@ onUnmounted(() => {
   <Transition name="dt-inspector">
     <aside
       v-if="desktop.inspectorOpen"
-      class="dt-inspector-panel w-[312px] xl:w-[344px] 2xl:w-[368px] h-full pb-[90px] flex flex-col shrink-0 overflow-hidden select-none"
+      class="dt-inspector-panel w-[300px] xl:w-[320px] 2xl:w-[348px] h-full flex flex-col shrink-0 overflow-hidden select-none"
       data-desktop-inspector
     >
       <!-- Top Segmented Switcher -->
@@ -623,77 +623,79 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- Spotify-Style Compact Now Playing Visual Card -->
+      <!-- Apple Music Editorial Now Playing Visual Showcase -->
       <div
         v-if="player.currentSong"
-        class="mx-3 mt-2.5 mb-1 p-2.5 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] flex items-center gap-2.5 shrink-0"
+        class="mx-3 mt-3 mb-1.5 p-3 rounded-[14px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] shrink-0"
         data-inspector-now-playing-card
       >
-        <button
-          type="button"
-          class="group relative w-11 h-11 rounded-[8px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] p-0 shrink-0 cursor-pointer"
-          :title="t('desktop.dock.expandStage')"
-          @click="desktop.openImmersive()"
-        >
-          <img v-if="player.currentSong.coverUrl" :src="player.currentSong.coverUrl" alt="" referrerpolicy="no-referrer" class="w-full h-full object-cover" />
-          <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-            <Icon :icon="iconMusic" class="w-4 h-4" />
-          </div>
-          <span class="absolute inset-0 bg-black/42 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-            <Icon :icon="iconArrowsMaximize" class="w-3.5 h-3.5" />
-          </span>
-        </button>
+        <div class="flex items-center gap-3">
+          <button
+            type="button"
+            class="group relative w-[64px] h-[64px] rounded-[11px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] p-0 shrink-0 cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.22)]"
+            :title="t('desktop.dock.expandStage')"
+            @click="desktop.openImmersive()"
+          >
+            <img v-if="player.currentSong.coverUrl" :src="player.currentSong.coverUrl" alt="" referrerpolicy="no-referrer" class="w-full h-full object-cover transition-transform duration-150 group-hover:scale-105" />
+            <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
+              <Icon :icon="iconMusic" class="w-5 h-5" />
+            </div>
+            <span class="absolute inset-0 bg-black/42 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+              <Icon :icon="iconArrowsMaximize" class="w-4 h-4" />
+            </span>
+          </button>
 
-        <div class="flex-1 min-w-0">
-          <div class="flex items-center gap-1.5 min-w-0">
-            <span class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
-              {{ player.currentSong.title }}
-            </span>
-            <span
-              v-if="currentTrackQualityBadge"
-              class="px-1.5 py-[1px] rounded text-[9px] font-bold bg-[var(--accent)]/14 am-accent-text shrink-0 leading-tight"
-            >
-              {{ currentTrackQualityBadge }}
-            </span>
-          </div>
-          <div class="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-            <button
-              type="button"
-              class="border-0 bg-transparent p-0 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline truncate cursor-pointer"
-              @click="
-                openArtistProfileFromSong(player.currentSong, router, ui, {
-                  resolving: t('artist.resolving'),
-                  notFound: t('artist.notFound'),
-                })
-              "
-            >
-              {{ player.currentSong.artist }}
-            </button>
-            <template v-if="player.currentSong.album">
-              <span class="opacity-45 shrink-0">·</span>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="text-[13.5px] font-bold text-[var(--text-primary)] truncate leading-snug">
+                {{ player.currentSong.title }}
+              </span>
+              <span
+                v-if="currentTrackQualityBadge"
+                class="px-1.5 py-[1px] rounded text-[9px] font-bold bg-[var(--accent)]/14 am-accent-text shrink-0 leading-tight"
+              >
+                {{ currentTrackQualityBadge }}
+              </span>
+            </div>
+            <div class="flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)] truncate mt-1">
               <button
                 type="button"
-                class="border-0 bg-transparent p-0 text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:underline truncate cursor-pointer"
-                @click="openAlbumFromSong(player.currentSong, router, ui, t('album.empty'))"
+                class="border-0 bg-transparent p-0 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline truncate cursor-pointer"
+                @click="
+                  openArtistProfileFromSong(player.currentSong, router, ui, {
+                    resolving: t('artist.resolving'),
+                    notFound: t('artist.notFound'),
+                  })
+                "
               >
-                {{ player.currentSong.album }}
+                {{ player.currentSong.artist }}
               </button>
-            </template>
+              <template v-if="player.currentSong.album">
+                <span class="opacity-45 shrink-0">·</span>
+                <button
+                  type="button"
+                  class="border-0 bg-transparent p-0 text-[11.5px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:underline truncate cursor-pointer"
+                  @click="openAlbumFromSong(player.currentSong, router, ui, t('album.empty'))"
+                >
+                  {{ player.currentSong.album }}
+                </button>
+              </template>
+            </div>
           </div>
-        </div>
 
-        <button
-          type="button"
-          class="w-7.5 h-7.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
-          :title="player.isCurrentFavorite ? t('desktop.dock.unlike') : t('desktop.dock.like')"
-          @click="player.toggleFavorite(player.currentSong)"
-        >
-          <Icon
-            :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
-            class="w-4 h-4"
-            :class="player.isCurrentFavorite ? 'text-[#ff2d55]' : 'text-[var(--text-secondary)]'"
-          />
-        </button>
+          <button
+            type="button"
+            class="w-8 h-8 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            :title="player.isCurrentFavorite ? t('desktop.dock.unlike') : t('desktop.dock.like')"
+            @click="player.toggleFavorite(player.currentSong)"
+          >
+            <Icon
+              :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+              class="w-4 h-4"
+              :class="player.isCurrentFavorite ? 'text-[#ff2d55]' : 'text-[var(--text-secondary)]'"
+            />
+          </button>
+        </div>
       </div>
 
       <!-- Tab 1: Live Synced Lyrics (Clean bottom space since Dock stays inside Center Stage!) -->
@@ -769,10 +771,22 @@ onUnmounted(() => {
 
         <div
           v-if="!player.currentSong"
-          class="flex-1 flex flex-col items-center justify-center gap-2 text-[var(--text-tertiary)] px-6 text-center"
+          class="flex-1 flex flex-col items-center justify-center gap-3 text-[var(--text-tertiary)] px-6 text-center"
         >
-          <Icon :icon="iconMusic" class="w-8 h-8 opacity-50" />
-          <p class="text-[13px]">{{ t('desktop.inspector.emptyLyrics') }}</p>
+          <div class="w-20 h-20 rounded-[16px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] flex items-center justify-center shadow-xs">
+            <Icon :icon="iconMusic" class="w-8 h-8 opacity-45" />
+          </div>
+          <div class="space-y-1">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">等待播放</div>
+            <p class="text-[12px] m-0 leading-relaxed">{{ t('desktop.inspector.emptyLyrics') }}</p>
+          </div>
+          <button
+            type="button"
+            class="mt-1 h-8 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer hover:brightness-108 transition-all"
+            @click="player.playPersonalFm()"
+          >
+            开启私人 FM 漫游
+          </button>
         </div>
         <div v-else class="flex-1 min-h-0 px-2 pb-3">
           <KrcLyricsView

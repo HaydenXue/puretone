@@ -9,8 +9,30 @@ import {
   type ConnectServerInfo,
   type ConnectTrackReceivedEvent,
 } from '@/platform/tauriBridges';
+import { Capacitor } from '@capacitor/core';
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem } from '@/native/echoSystem';
+
+async function connectLanFetch(options: {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+  callTimeoutMs?: number;
+}): Promise<{ status: number; body: string }> {
+  if (Capacitor.isNativePlatform()) {
+    const res = await echoSystem.lanHttpRequest({
+      method: options.method,
+      url: options.url,
+      headers: options.headers,
+      body: options.body,
+      timeoutMs: options.callTimeoutMs || 5000,
+    });
+    return { status: res.status, body: res.body };
+  }
+  const res = await nativeHttpRequest(options);
+  return { status: res.status, body: res.body || '' };
+}
 import {
   DEFAULT_WEBDAV_CONFIG,
   loadWebDavConfig,
@@ -278,7 +300,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const myFp = await sha256Fingerprint24(secret);
     if (!myFp || myFp !== peer.accountFp) return null;
 
-    const chalRes = await nativeHttpRequest({
+    const chalRes = await connectLanFetch({
       method: 'GET',
       url: `${base}/api/v1/challenge`,
       callTimeoutMs: 4000,
@@ -292,7 +314,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const proof = await hmacSha256Hex(secret, `${nonce}:${cid}`);
     if (!proof) return null;
 
-    const authRes = await nativeHttpRequest({
+    const authRes = await connectLanFetch({
       method: 'POST',
       url: `${base}/api/v1/auth/auto`,
       headers: { 'Content-Type': 'application/json' },
@@ -340,7 +362,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     }
     const cid = await ensureLocalDeviceId();
     try {
-      const res = await nativeHttpRequest({
+      const res = await connectLanFetch({
         method: 'POST',
         url: `http://${cleanIp}:${port}/api/v1/auth/pair`,
         headers: { 'Content-Type': 'application/json' },
@@ -401,7 +423,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const host = activeRemoteHost.value;
     if (!host) return null;
     try {
-      const res = await nativeHttpRequest({
+      const res = await connectLanFetch({
         method: 'GET',
         url: `http://${host.hostIp}:${host.port}/api/v1/status`,
         headers: { Authorization: `Bearer ${host.token}` },
@@ -445,7 +467,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const host = activeRemoteHost.value;
     if (!host) return false;
     try {
-      const res = await nativeHttpRequest({
+      const res = await connectLanFetch({
         method: 'POST',
         url: `http://${host.hostIp}:${host.port}/api/v1/control`,
         headers: {
@@ -475,7 +497,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const host = activeRemoteHost.value;
     if (!host) return false;
     try {
-      const res = await nativeHttpRequest({
+      const res = await connectLanFetch({
         method: 'POST',
         url: `http://${host.hostIp}:${host.port}/api/v1/handoff/push`,
         headers: {
@@ -514,7 +536,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence' };
     }
     try {
-      const res = await nativeHttpRequest({
+      const res = await connectLanFetch({
         method: 'GET',
         url: `http://${host.hostIp}:${host.port}/api/v1/handoff/pull`,
         headers: { Authorization: `Bearer ${host.token}` },
@@ -542,6 +564,33 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       // ignore
     }
     return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence' };
+  }
+
+  // ==================== MOBILE FOREGROUND ZERO-FRICTION SYNERGY ====================
+  let mobileSynergyTimer: ReturnType<typeof setInterval> | null = null;
+
+  async function startMobileAutoSynergy(getUserId: () => string | number | null | undefined) {
+    if (isDesktopRuntime()) return;
+    await hydrateConfig();
+    if (!activeRemoteHost.value && pairedHosts.value.length > 0) {
+      activeRemoteHost.value = pairedHosts.value[0];
+    }
+    await echoSystem.startLanDiscovery().catch(() => {});
+    void scanLanHostsOnce(getUserId());
+    if (mobileSynergyTimer) clearInterval(mobileSynergyTimer);
+    mobileSynergyTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void scanLanHostsOnce(getUserId());
+    }, 4500);
+  }
+
+  function stopMobileAutoSynergy() {
+    if (mobileSynergyTimer) {
+      clearInterval(mobileSynergyTimer);
+      mobileSynergyTimer = null;
+    }
+    stopRemoteStatusPolling();
+    void echoSystem.stopLanDiscovery().catch(() => {});
   }
 
   // ==================== WEBDAV ACTIONS ====================
@@ -607,6 +656,8 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     pollActiveRemoteStatus,
     startRemoteStatusPolling,
     stopRemoteStatusPolling,
+    startMobileAutoSynergy,
+    stopMobileAutoSynergy,
     sendRemoteControl,
     pushHandoffToRemoteHost,
     pullHandoffFromRemoteHost,

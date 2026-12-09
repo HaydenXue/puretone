@@ -250,7 +250,7 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
     const dockSrc = read('src/desktop/DesktopPlayerDock.vue');
     expect(dockSrc).toContain('<footer');
     expect(dockSrc).toContain('data-desktop-player-dock');
-    expect(dockSrc).toContain('h-[78px]');
+    expect(dockSrc).toContain('h-[70px]');
 
     const sidebarSrc = read('src/desktop/DesktopSidebar.vue');
     expect(sidebarSrc).toContain('data-sidebar-footer-nav');

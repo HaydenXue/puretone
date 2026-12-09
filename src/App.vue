@@ -13,6 +13,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
 import NowPlayingSheet from '@/components/NowPlayingSheet.vue';
@@ -38,6 +39,7 @@ const LyricPosterModal = defineAsyncComponent(() => import('@/components/LyricPo
 const VerificationModal = defineAsyncComponent(() => import('@/components/VerificationModal.vue'));
 const UpdateModal = defineAsyncComponent(() => import('@/components/UpdateModal.vue'));
 const DesktopUpdateModal = defineAsyncComponent(() => import('@/desktop/components/DesktopUpdateModal.vue'));
+const MobileConnectSheet = defineAsyncComponent(() => import('@/components/MobileConnectSheet.vue'));
 
 const mountedOverlays = reactive({
   portraitWall: false,
@@ -54,6 +56,7 @@ const mountedOverlays = reactive({
   lyricPoster: false,
   verification: false,
   update: false,
+  connect: false,
 });
 
 const router = useRouter();
@@ -64,6 +67,7 @@ const player = usePlayerStore();
 const stats = useStatsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
+const connect = useConnectStore();
 const desktopMode = computed(() => isDesktopUiMode());
 
 // On desktop, redirect legacy mobile account-sheet triggers directly to promoted top-level workbench routes
@@ -159,6 +163,11 @@ function startOnlineServicesOnce() {
     void plugins.runLaunchHooks();
   }, 2000);
 
+  // Android native zero-friction LAN auto-discovery & same-account PC handshake
+  if (!desktopMode.value) {
+    void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
+  }
+
   // Automatic cold-start update check (queues gracefully behind Splash & Compliance modal)
   setTimeout(async () => {
     if (!settings.autoCheckUpdate) return;
@@ -209,6 +218,7 @@ watch(
     lyricPoster: Boolean(ui.lyricPosterSong),
     verification: Boolean(accounts.pendingChallenge),
     update: Boolean(ui.updateReleaseInfo),
+    connect: Boolean(ui.connectSheetOpen),
   }),
   (next) => {
     if (next.portraitWall) mountedOverlays.portraitWall = true;
@@ -225,6 +235,7 @@ watch(
     if (next.lyricPoster) mountedOverlays.lyricPoster = true;
     if (next.verification) mountedOverlays.verification = true;
     if (next.update) mountedOverlays.update = true;
+    if (next.connect) mountedOverlays.connect = true;
   },
   { immediate: true },
 );
@@ -260,10 +271,28 @@ watch(
   () => [accounts.activeAccount?.userid || '', accounts.activeAccount?.token || '', accounts.activeAccount?.vipType || 0],
   () => {
     player.syncNativeContextAndCatalog(false);
+    if (!desktopMode.value && onlineServicesStarted) {
+      void connect.scanLanHostsOnce(accounts.activeAccount?.userid);
+    }
   },
 );
 
+function handleMobileConnectVisibility() {
+  if (desktopMode.value || !onlineServicesStarted) return;
+  if (document.hidden) {
+    connect.stopMobileAutoSynergy();
+  } else {
+    void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
+  }
+}
+
 onUnmounted(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleMobileConnectVisibility);
+  }
+  if (!desktopMode.value) {
+    connect.stopMobileAutoSynergy();
+  }
   if (autoUpdatePromptTimer) {
     clearTimeout(autoUpdatePromptTimer);
     autoUpdatePromptTimer = null;
@@ -290,6 +319,9 @@ function onSplashDone() {
 
 onMounted(async () => {
   network.init();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleMobileConnectVisibility);
+  }
   await ui.initSystemInsets();
   const launchFlags = await echoSystem.getLaunchFlags();
   resolvedAppVersion = launchFlags.versionName || FALLBACK_APP_VERSION;
@@ -407,6 +439,7 @@ onMounted(async () => {
   <VerificationModal v-if="mountedOverlays.verification" />
   <DesktopUpdateModal v-if="mountedOverlays.update && desktopMode" />
   <UpdateModal v-else-if="mountedOverlays.update" />
+  <MobileConnectSheet v-if="mountedOverlays.connect && !desktopMode" />
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
 

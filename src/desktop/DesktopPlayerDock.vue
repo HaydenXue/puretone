@@ -383,13 +383,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <footer class="w-full shrink-0 relative z-30 px-2 pb-2" data-desktop-player-dock>
+  <footer class="w-full shrink-0 relative z-30" data-desktop-player-dock>
     <div
-      class="dt-player-dock dt-dock-shell relative w-full h-[78px] rounded-[16px] select-none"
+      class="dt-player-dock dt-dock-shell relative w-full h-[70px] rounded-[18px] select-none"
       data-desktop-floating-dock-capsule
     >
       <!-- Anchored EchoMusic-style Audio FX & EQ Floating Popover (Zero fullscreen dark scrim!) -->
-      <div class="absolute left-1/2 -translate-x-1/2 bottom-[86px] z-[96] pointer-events-auto">
+      <div class="absolute left-1/2 -translate-x-1/2 bottom-[78px] z-[96] pointer-events-auto">
         <DesktopAudioFxPopover
           :open="desktop.activeDockPopover === 'audioFx'"
           placement="dock"
@@ -398,12 +398,12 @@ onUnmounted(() => {
       </div>
 
       <!-- Anchored Quality / Transition / Speed / Sleep Timer Floating Popover -->
-      <div class="absolute left-5 bottom-[86px] z-[96] pointer-events-auto">
+      <div class="absolute left-2 bottom-[78px] z-[96] pointer-events-auto">
         <DesktopPlaybackOptionsPopover :open="desktop.activeDockPopover === 'playbackOptions'" />
       </div>
 
       <!-- Anchored MELUNE Connect Zero-Friction Device Handoff Popover -->
-      <div class="absolute right-5 bottom-[86px] z-[96] pointer-events-auto">
+      <div class="absolute right-2 bottom-[78px] z-[96] pointer-events-auto">
         <DesktopConnectPopover :open="desktop.activeDockPopover === 'connect'" />
       </div>
       <!-- Left: Artwork (click -> Immersive Stage) with Cover Breathing Aura + Track Info + Heart + Honest Quality Badge -->
@@ -685,7 +685,7 @@ onUnmounted(() => {
 
         <button
           type="button"
-          class="dt-dock-util-btn w-8 h-8 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors"
+          class="dt-dock-util-btn dt-dock-comments-btn w-8 h-8 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors"
           :class="
             desktop.inspectorOpen && desktop.inspectorTab === 'comments'
               ? 'bg-[var(--dt-selected-row)] am-accent-text'
@@ -831,28 +831,36 @@ onUnmounted(() => {
 .dt-dock-shell {
   container-type: inline-size;
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.45fr) minmax(220px, 1fr);
+  grid-template-columns: minmax(176px, 0.95fr) minmax(248px, 1.35fr) auto;
   align-items: center;
-  gap: 16px;
-  padding-inline: 20px;
+  gap: 12px;
+  padding-inline: 14px;
 }
 
-@container (max-width: 900px) {
+.dt-dock-art {
+  width: 46px;
+  height: 46px;
+}
+
+@container (max-width: 740px) {
   .dt-dock-shell {
-    grid-template-columns: minmax(180px, 0.95fr) minmax(240px, 1.35fr) auto;
-    gap: 10px;
-    padding-inline: 14px;
+    grid-template-columns: minmax(144px, 0.9fr) minmax(210px, 1.3fr) auto;
+    gap: 8px;
+    padding-inline: 11px;
   }
   .dt-dock-art {
-    width: 46px;
-    height: 46px;
+    width: 42px;
+    height: 42px;
   }
   .dt-dock-transport-row {
-    gap: 8px;
+    gap: 6px;
   }
   .dt-dock-util-btn {
-    width: 28px;
-    height: 28px;
+    width: 27px;
+    height: 27px;
+  }
+  .dt-dock-comments-btn {
+    display: none;
   }
   .dt-dock-vol-wrap {
     gap: 4px;
@@ -864,7 +872,13 @@ onUnmounted(() => {
     height: 24px;
   }
   .dt-dock-vol-slider {
-    width: 46px;
+    width: 44px;
+  }
+}
+
+@container (max-width: 600px) {
+  .dt-dock-vol-slider {
+    display: none;
   }
 }
 </style>

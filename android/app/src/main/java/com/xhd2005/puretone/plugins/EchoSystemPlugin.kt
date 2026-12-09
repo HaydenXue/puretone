@@ -24,6 +24,7 @@ import android.graphics.drawable.ColorDrawable
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -69,6 +70,7 @@ import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.ui.FluidTransitionCurtainView
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -77,7 +79,9 @@ import java.io.FileOutputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URI
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -223,9 +227,12 @@ class EchoSystemPlugin : Plugin() {
     private val updateDownloadInProgress = AtomicBoolean(false)
     private val updateDownloadCancelled = AtomicBoolean(false)
     private val activeUpdateCall = AtomicReference<okhttp3.Call?>(null)
+    private val lanDiscoveryExecutor = Executors.newSingleThreadExecutor()
+    private val lanHttpExecutor = Executors.newFixedThreadPool(2)
     private val lanDiscoveryRunning = AtomicBoolean(false)
     private val discoveredLanPeers = ConcurrentHashMap<String, JSONObject>()
     private var lanDiscoverySocket: DatagramSocket? = null
+    private var lanMulticastLock: WifiManager.MulticastLock? = null
     private val updateHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
@@ -283,6 +290,17 @@ class EchoSystemPlugin : Plugin() {
         orientationCurtainView = null
         audioMatchRecorder.stop()
         AudioMatchOrbManager.setVisible(context.applicationContext, false)
+        lanDiscoveryRunning.set(false)
+        try {
+            lanDiscoverySocket?.close()
+        } catch (_: Exception) {}
+        lanDiscoverySocket = null
+        try {
+            if (lanMulticastLock?.isHeld == true) lanMulticastLock?.release()
+        } catch (_: Exception) {}
+        lanMulticastLock = null
+        lanDiscoveryExecutor.shutdownNow()
+        lanHttpExecutor.shutdownNow()
         updateExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         if (::dbHelper.isInitialized) {
@@ -2905,8 +2923,19 @@ class EchoSystemPlugin : Plugin() {
         @PluginMethod
         fun startLanDiscovery(call: PluginCall) {
             if (lanDiscoveryRunning.compareAndSet(false, true)) {
-                ioExecutor.execute {
+                lanDiscoveryExecutor.execute {
                     try {
+                        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        if (wifi != null && lanMulticastLock == null) {
+                            val lock = wifi.createMulticastLock("melune-connect-discovery")
+                            lock.setReferenceCounted(false)
+                            try {
+                                lock.acquire()
+                                lanMulticastLock = lock
+                            } catch (_: Exception) {
+                                // non-fatal on restricted ROMs
+                            }
+                        }
                         val sock = DatagramSocket(null)
                         sock.reuseAddress = true
                         sock.soTimeout = 1500
@@ -2938,6 +2967,10 @@ class EchoSystemPlugin : Plugin() {
                             lanDiscoverySocket?.close()
                         } catch (_: Exception) {}
                         lanDiscoverySocket = null
+                        try {
+                            if (lanMulticastLock?.isHeld == true) lanMulticastLock?.release()
+                        } catch (_: Exception) {}
+                        lanMulticastLock = null
                         lanDiscoveryRunning.set(false)
                     }
                 }
@@ -2952,6 +2985,10 @@ class EchoSystemPlugin : Plugin() {
                 lanDiscoverySocket?.close()
             } catch (_: Exception) {}
             lanDiscoverySocket = null
+            try {
+                if (lanMulticastLock?.isHeld == true) lanMulticastLock?.release()
+            } catch (_: Exception) {}
+            lanMulticastLock = null
             call.resolve(JSObject().put("stopped", true))
         }
 
@@ -2975,6 +3012,179 @@ class EchoSystemPlugin : Plugin() {
                 )
             }
             call.resolve(JSObject().put("peers", arr))
+        }
+
+        /**
+         * Strictly scoped RFC-1918 / loopback HTTP/1.1 socket client for MELUNE Connect LAN peers.
+         * Keeps public Internet 100% enforced by network_security_config.xml (cleartextTrafficPermitted="false")
+         * while allowing reliable same-Wi-Fi P2P handoff & remote control on Android 9-16.
+         */
+        @PluginMethod
+        fun lanHttpRequest(call: PluginCall) {
+            val rawUrl = call.getString("url")?.trim().orEmpty()
+            val method = call.getString("method")?.trim()?.uppercase().orEmpty().ifEmpty { "GET" }
+            val headersObj = call.getObject("headers")
+            val bodyStr = call.getString("body") ?: ""
+            val timeoutMs = (call.getInt("timeoutMs") ?: 5000).coerceIn(1000, 15000)
+
+            if (rawUrl.isEmpty()) {
+                call.reject("Missing url")
+                return
+            }
+
+            lanHttpExecutor.execute {
+                try {
+                    val uri = URI(rawUrl)
+                    if (!uri.scheme.equals("http", ignoreCase = true)) {
+                        call.reject("lanHttpRequest only supports local http:// peers")
+                        return@execute
+                    }
+                    val host = uri.host?.trim().orEmpty()
+                    val port = if (uri.port > 0) uri.port else 80
+                    if (host.isEmpty()) {
+                        call.reject("Invalid LAN host")
+                        return@execute
+                    }
+                    val addr = InetAddress.getByName(host)
+                    if (!addr.isSiteLocalAddress && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        call.reject("Blocked non-LAN host: $host")
+                        return@execute
+                    }
+
+                    val pathAndQuery = buildString {
+                        append(if (uri.rawPath.isNullOrEmpty()) "/" else uri.rawPath)
+                        if (!uri.rawQuery.isNullOrEmpty()) {
+                            append('?')
+                            append(uri.rawQuery)
+                        }
+                    }
+                    val bodyBytes = bodyStr.toByteArray(StandardCharsets.UTF_8)
+
+                    val reqBuilder = StringBuilder()
+                    reqBuilder.append("$method $pathAndQuery HTTP/1.1\r\n")
+                    reqBuilder.append("Host: $host:$port\r\n")
+                    reqBuilder.append("Connection: close\r\n")
+                    var hasContentType = false
+                    if (headersObj != null) {
+                        val keys = headersObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = headersObj.optString(k, "")
+                            if (k.equals("Host", true) || k.equals("Connection", true) || k.equals("Content-Length", true)) {
+                                continue
+                            }
+                            if (k.equals("Content-Type", true)) hasContentType = true
+                            reqBuilder.append("$k: $v\r\n")
+                        }
+                    }
+                    if (bodyBytes.isNotEmpty() || method == "POST" || method == "PUT") {
+                        if (!hasContentType) {
+                            reqBuilder.append("Content-Type: application/json; charset=utf-8\r\n")
+                        }
+                        reqBuilder.append("Content-Length: ${bodyBytes.size}\r\n")
+                    }
+                    reqBuilder.append("\r\n")
+
+                    val socket = Socket()
+                    try {
+                        socket.connect(InetSocketAddress(addr, port), timeoutMs)
+                        socket.soTimeout = timeoutMs
+                        val out = socket.getOutputStream()
+                        out.write(reqBuilder.toString().toByteArray(StandardCharsets.UTF_8))
+                        if (bodyBytes.isNotEmpty()) {
+                            out.write(bodyBytes)
+                        }
+                        out.flush()
+
+                        val input = BufferedInputStream(socket.getInputStream())
+                        val rawResp = ByteArrayOutputStream()
+                        val chunk = ByteArray(4096)
+                        while (true) {
+                            val n = input.read(chunk)
+                            if (n <= 0) break
+                            rawResp.write(chunk, 0, n)
+                            if (rawResp.size() > 4 * 1024 * 1024) break
+                        }
+                        val allBytes = rawResp.toByteArray()
+                        var headerEnd = -1
+                        for (i in 0 until allBytes.size - 3) {
+                            if (allBytes[i] == 13.toByte() && allBytes[i + 1] == 10.toByte() &&
+                                allBytes[i + 2] == 13.toByte() && allBytes[i + 3] == 10.toByte()
+                            ) {
+                                headerEnd = i
+                                break
+                            }
+                        }
+                        if (headerEnd < 0) {
+                            call.resolve(JSObject().put("status", 0).put("body", "").put("headers", JSObject()))
+                            return@execute
+                        }
+
+                        val headerText = String(allBytes, 0, headerEnd, StandardCharsets.ISO_8859_1)
+                        val headerLines = headerText.split("\r\n")
+                        val statusLine = headerLines.firstOrNull().orEmpty()
+                        val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+                        val respHeaders = JSObject()
+                        var isChunked = false
+                        for (line in headerLines.drop(1)) {
+                            val colon = line.indexOf(':')
+                            if (colon > 0) {
+                                val hk = line.substring(0, colon).trim().lowercase()
+                                val hv = line.substring(colon + 1).trim()
+                                respHeaders.put(hk, hv)
+                                if (hk == "transfer-encoding" && hv.lowercase().contains("chunked")) {
+                                    isChunked = true
+                                }
+                            }
+                        }
+
+                        val rawBody = allBytes.copyOfRange(headerEnd + 4, allBytes.size)
+                        val decodedBodyBytes = if (isChunked) {
+                            decodeHttpChunkedBody(rawBody)
+                        } else {
+                            rawBody
+                        }
+                        val respBody = String(decodedBodyBytes, StandardCharsets.UTF_8)
+                        call.resolve(
+                            JSObject()
+                                .put("status", statusCode)
+                                .put("body", respBody)
+                                .put("headers", respHeaders),
+                        )
+                    } finally {
+                        try {
+                            socket.close()
+                        } catch (_: Exception) {}
+                    }
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "LAN HTTP request failed")
+                }
+            }
+        }
+
+        private fun decodeHttpChunkedBody(raw: ByteArray): ByteArray {
+            val out = ByteArrayOutputStream()
+            var pos = 0
+            while (pos < raw.size) {
+                var crlf = -1
+                for (i in pos until raw.size - 1) {
+                    if (raw[i] == 13.toByte() && raw[i + 1] == 10.toByte()) {
+                        crlf = i
+                        break
+                    }
+                }
+                if (crlf < 0) break
+                val sizeHex = String(raw, pos, crlf - pos, StandardCharsets.US_ASCII)
+                    .substringBefore(';')
+                    .trim()
+                val chunkLen = sizeHex.toIntOrNull(16) ?: break
+                pos = crlf + 2
+                if (chunkLen <= 0) break
+                val avail = minOf(chunkLen, raw.size - pos)
+                out.write(raw, pos, avail)
+                pos += avail + 2
+            }
+            return out.toByteArray()
         }
 
     companion object {

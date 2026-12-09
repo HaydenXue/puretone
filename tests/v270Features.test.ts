@@ -294,7 +294,7 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
 
     const app = read('src/App.vue');
     const asyncCount = (app.match(/defineAsyncComponent\(/g) || []).length;
-    expect(asyncCount).toBe(15);
+    expect(asyncCount).toBe(16);
     expect(app).toContain('mountedOverlays');
   });
 
@@ -357,10 +357,10 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.7.4-beta.5');
+    expect(pkg.version).toBe('2.8.0');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 60');
-    expect(gradle).toContain('versionName "2.7.4-beta.5"');
+    expect(gradle).toContain('versionCode 61');
+    expect(gradle).toContain('versionName "2.8.0"');
   });
 
   it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
