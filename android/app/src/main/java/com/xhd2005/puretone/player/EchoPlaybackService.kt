@@ -371,9 +371,9 @@ private class ResilientAudioLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(5) 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val ex = loadErrorInfo.exception
         if (ex is HttpDataSource.InvalidResponseCodeException) {
-            // Do not waste seconds retrying expired/forbidden CDN URLs (403/404/410) —
-            // fail fast so onPlayerError triggers immediate fresh-URL recovery at exact timestamp.
-            if (ex.responseCode in setOf(401, 403, 404, 410, 416, 451)) {
+            // Do not waste seconds retrying expired/forbidden CDN or PC NAS URLs (401/403/404/410/503) —
+            // fail fast so onPlayerError triggers immediate fresh-URL recovery or clean user notice.
+            if (ex.responseCode in setOf(401, 403, 404, 410, 416, 451, 503)) {
                 return C.TIME_UNSET
             }
         }
@@ -1688,19 +1688,34 @@ class EchoPlaybackService : MediaLibraryService() {
                     okHttpClient.connectionPool.evictAll()
                 } catch (_: Exception) {
                 }
-                val errMsg = error.message ?: "音频流加载中断"
+                val isLanNas = activeEntry?.url?.let { LanStreamDataSource.isLanNasStreamUri(Uri.parse(it)) } == true
+                val invalidCodeEx = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                val errMsg = if (isLanNas && invalidCodeEx != null) {
+                    "PC NAS HTTP ${invalidCodeEx.responseCode}: ${invalidCodeEx.responseMessage ?: "连接异常"}"
+                } else {
+                    error.message ?: "音频流加载中断"
+                }
                 PlaybackFlightRecorder.record(
                     applicationContext,
                     "PLAYER_ERROR",
-                    "seq=$expectedSeq, code=${error.errorCodeName}, posMs=$savedPosMs, auth=$isAuthExpired",
+                    "seq=$expectedSeq, code=${error.errorCodeName}, posMs=$savedPosMs, auth=$isAuthExpired, lanNas=$isLanNas",
                 )
                 bridgeListener?.onPlaybackRecoveryNeeded(
                     reason = "stream_error",
                     positionMs = savedPosMs,
-                    errorCode = error.errorCodeName,
+                    errorCode = if (isLanNas && invalidCodeEx != null) "LAN_NAS_HTTP_${invalidCodeEx.responseCode}" else error.errorCodeName,
                     message = errMsg,
                     trackSeq = expectedSeq,
                 )
+
+                // For LAN PC NAS streams, do not blindly fall back to KuGou native resolver; let JS handle token refresh / clean stop.
+                if (isLanNas) {
+                    scheduleDelayedLockRelease(BACKGROUND_LOCK_GRACE_MS)
+                    syncWidgetState()
+                    return
+                }
 
                 val isStartOfTrack = isStartOfTrackFailure(savedPosMs)
                 val fallback = Runnable {

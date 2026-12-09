@@ -262,15 +262,15 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
     expect(sidebarSrc).not.toContain('melune-connect');
 
     const titlebarSrc = read('src/desktop/DesktopTitlebar.vue');
-    expect(titlebarSrc).toContain('data-command-palette-trigger');
-    expect(titlebarSrc).toContain('desktop.openCommandPalette()');
+    expect(titlebarSrc).toContain('DesktopSearchPopover');
+    expect(titlebarSrc).not.toContain('desktop.openCommandPalette()');
+
+    const searchPopoverSrc = read('src/desktop/DesktopSearchPopover.vue');
+    expect(searchPopoverSrc).toContain('data-desktop-inline-search');
 
     const shellSrc = read('src/desktop/DesktopShell.vue');
-    expect(shellSrc).toContain('DesktopCommandPalette');
-    expect(shellSrc).toContain('desktop.toggleCommandPalette()');
-
-    const paletteSrc = read('src/desktop/components/DesktopCommandPalette.vue');
-    expect(paletteSrc).toContain('data-desktop-command-palette');
+    expect(shellSrc).toContain('desktop.requestFocusSearch()');
+    expect(shellSrc).not.toContain('<DesktopCommandPalette');
 
     const pluginsViewSrc = read('src/desktop/views/DesktopPluginsView.vue');
     expect(pluginsViewSrc).toContain('data-desktop-plugins-view');

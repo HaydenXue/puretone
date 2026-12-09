@@ -94,6 +94,7 @@ export interface ConnectPeerInfo {
   accountFp: string;
   paired: boolean;
   lastSeenMs: number;
+  online?: boolean;
 }
 
 export interface ConnectNasTrackInput {
@@ -438,6 +439,9 @@ export const tauriConnectBridge = {
   syncLocalLibrary(tracks: ConnectNasTrackInput[]): Promise<ConnectServerInfo> {
     return tauriInvoke<ConnectServerInfo>('echo_connect_sync_local_library', { tracks });
   },
+  disconnectClient(deviceId: string): Promise<ConnectServerInfo> {
+    return tauriInvoke<ConnectServerInfo>('echo_connect_disconnect_client', { deviceId });
+  },
   onRemoteCommand(cb: (ev: ConnectRemoteCommandEvent) => void): Promise<() => void> {
     return tauriListen<ConnectRemoteCommandEvent>('echo-connect://remote-command', cb);
   },
@@ -455,6 +459,9 @@ export const tauriConnectBridge = {
   },
   onPeerConnected(cb: (ev: ConnectPeerInfo) => void): Promise<() => void> {
     return tauriListen<ConnectPeerInfo>('echo-connect://peer-connected', cb);
+  },
+  onPeerDisconnected(cb: (ev: { deviceId: string; deviceName: string; reason?: string }) => void): Promise<() => void> {
+    return tauriListen<{ deviceId: string; deviceName: string; reason?: string }>('echo-connect://peer-disconnected', cb);
   },
 };
 

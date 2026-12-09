@@ -3,19 +3,85 @@ import { echoSystem } from '@/native/echoSystem';
 import { isDesktopRuntime } from '@/platform/runtime';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
-import { useStatsStore } from '@/stores/stats';
+import { useStatsStore, type PeerListeningShard, type SongPlayStat, type StatBucket } from '@/stores/stats';
 import { useConnectStore } from './meluneConnectService';
 import {
-  aggregateMergedListeningSec,
+  type DeviceStatsShard,
   type MeluneSyncEnvelope,
   type SyncedLyricOffsetItem,
 } from './webdavSyncService';
 
 const RECENT_KEY = 'player.recent.v1';
 
+function toDeviceStatsShard(shard: PeerListeningShard): DeviceStatsShard {
+  const dailySeconds: Record<string, number> = {};
+  const dailyPlays: Record<string, number> = {};
+  for (const [day, bucket] of Object.entries(shard.daily || {})) {
+    dailySeconds[day] = Math.max(0, Number(bucket?.seconds) || 0);
+    dailyPlays[day] = Math.max(0, Number(bucket?.plays) || 0);
+  }
+  const songPlayCounts: DeviceStatsShard['songPlayCounts'] = {};
+  for (const [k, item] of Object.entries(shard.songs || {})) {
+    songPlayCounts[k] = {
+      title: item.title,
+      artist: item.artist,
+      coverUrl: item.coverUrl,
+      count: Math.max(0, Number(item.count) || 0),
+      lastPlayedAt: item.lastPlayedAt,
+    };
+  }
+  return {
+    deviceId: shard.deviceId,
+    platform: shard.platform || 'unknown',
+    totalListeningSec: Math.max(0, Number(shard.totalSeconds) || 0),
+    totalPlays: Math.max(0, Number(shard.totalPlays) || 0),
+    dailySeconds,
+    dailyPlays,
+    songPlayCounts,
+    updatedAt: shard.updatedAt || Date.now(),
+  };
+}
+
+function fromDeviceStatsShard(shard: DeviceStatsShard): PeerListeningShard {
+  const daily: Record<string, StatBucket> = {};
+  const allDays = new Set([
+    ...Object.keys(shard.dailySeconds || {}),
+    ...Object.keys(shard.dailyPlays || {}),
+  ]);
+  for (const day of allDays) {
+    daily[day] = {
+      seconds: Math.max(0, Number(shard.dailySeconds?.[day]) || 0),
+      plays: Math.max(0, Number(shard.dailyPlays?.[day]) || 0),
+    };
+  }
+  const songs: Record<string, SongPlayStat> = {};
+  for (const [k, item] of Object.entries(shard.songPlayCounts || {})) {
+    if (!item) continue;
+    songs[k] = {
+      key: k,
+      title: item.title,
+      artist: item.artist,
+      coverUrl: item.coverUrl || '',
+      count: Math.max(0, Number(item.count) || 0),
+      lastPlayedAt: Number(item.lastPlayedAt || shard.updatedAt) || 0,
+    };
+  }
+  return {
+    deviceId: shard.deviceId,
+    platform: shard.platform || 'unknown',
+    totalSeconds: Math.max(0, Number(shard.totalListeningSec) || 0),
+    totalPlays: Math.max(0, Number(shard.totalPlays) || 0),
+    daily,
+    songs,
+    updatedAt: Number(shard.updatedAt) || Date.now(),
+  };
+}
+
 /**
- * Builds a complete local sync envelope covering Replay listening archive,
- * recent plays (up to 100), per-song lyric offsets, and audio/appearance/sidebar preferences.
+ * Builds a lossless CRDT local sync envelope:
+ * - Exports ONLY this device's own listening shard under `deviceShards[selfDeviceId]`
+ *   plus any already-known remote peer shards (ZERO double-counting on repeated syncs!).
+ * - Includes recent plays (up to 100), per-song lyric offsets, and compatible preferences.
  */
 export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
   const connect = useConnectStore();
@@ -24,20 +90,16 @@ export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
   const settings = useSettingsStore();
 
   const devId = await connect.ensureLocalDeviceId();
-  const snap = stats.exportSnapshot();
-  const dailySeconds: Record<string, number> = {};
-  for (const [day, bucket] of Object.entries(snap.daily || {})) {
-    dailySeconds[day] = Number(bucket?.seconds || 0);
+  const platform = isDesktopRuntime() ? 'windows' : 'android';
+  const ownShard = stats.exportOwnShard(devId, platform);
+
+  const deviceShards: Record<string, DeviceStatsShard> = {};
+  for (const [peerId, peerShard] of Object.entries(stats.peerShards || {})) {
+    if (peerId && peerId !== devId && peerShard) {
+      deviceShards[peerId] = toDeviceStatsShard(peerShard);
+    }
   }
-  const songPlayCounts: Record<string, { title: string; artist: string; coverUrl?: string; count: number }> = {};
-  for (const [k, item] of Object.entries(snap.songs || {})) {
-    songPlayCounts[k] = {
-      title: item.title,
-      artist: item.artist,
-      coverUrl: item.coverUrl,
-      count: item.count,
-    };
-  }
+  deviceShards[devId] = toDeviceStatsShard(ownShard);
 
   const now = Date.now();
   const recentPlays = (player.recentPlays || []).slice(0, 100).map((song, idx) => ({
@@ -59,16 +121,7 @@ export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
   return {
     schemaVersion: 1,
     updatedAt: now,
-    deviceShards: {
-      [devId]: {
-        deviceId: devId,
-        platform: isDesktopRuntime() ? 'windows' : 'android',
-        totalListeningSec: stats.totalSeconds,
-        dailySeconds,
-        songPlayCounts,
-        updatedAt: now,
-      },
-    },
+    deviceShards,
     recentPlays,
     lyricOffsets,
     preferences: {
@@ -88,49 +141,28 @@ export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
 }
 
 /**
- * Applies a merged bidirectional sync envelope cleanly back into local Replay stats,
+ * Applies a merged bidirectional CRDT sync envelope cleanly back into local Replay stats
+ * (stored per-device in `peerShards` so Phone + PC ALWAYS add up accurately with 0 double-counting!),
  * recent plays, lyric offsets, and compatible audio/appearance preferences.
  */
 export async function applyMergedSyncEnvelope(merged: MeluneSyncEnvelope): Promise<void> {
+  const connect = useConnectStore();
   const stats = useStatsStore();
   const player = usePlayerStore();
   const settings = useSettingsStore();
 
-  // 1. Merge Replay listening archive (lossless accumulation across device shards)
-  const agg = aggregateMergedListeningSec(merged);
-  const currentSnap = stats.exportSnapshot();
-  const nextDaily = { ...(currentSnap.daily || {}) };
-  for (const [day, sec] of Object.entries(agg.dailyTotals)) {
-    const prev = nextDaily[day] || { seconds: 0, plays: 0 };
-    nextDaily[day] = {
-      seconds: Math.max(prev.seconds, sec),
-      plays: prev.plays,
-    };
-  }
-  const nextSongs = { ...(currentSnap.songs || {}) };
-  for (const shard of Object.values(merged.deviceShards || {})) {
-    for (const [k, item] of Object.entries(shard.songPlayCounts || {})) {
-      const prev = nextSongs[k];
-      if (!prev || item.count > prev.count) {
-        nextSongs[k] = {
-          key: k,
-          title: item.title,
-          artist: item.artist,
-          coverUrl: item.coverUrl || prev?.coverUrl || '',
-          count: Math.max(prev?.count || 0, item.count),
-          lastPlayedAt: prev?.lastPlayedAt || shard.updatedAt || Date.now(),
-        };
-      }
-    }
-  }
-  await stats.importSnapshot({
-    ...currentSnap,
-    totalSeconds: Math.max(currentSnap.totalSeconds, agg.totalSeconds),
-    daily: nextDaily,
-    songs: nextSongs,
-  });
+  const selfId = await connect.ensureLocalDeviceId();
 
-  // 2. Merge recent plays (top 100 deduplicated)
+  // 1. Merge remote device shards losslessly into `stats.peerShards` (NEVER overwrites `own`, NEVER double-counts!)
+  const incomingPeers: Record<string, PeerListeningShard> = {};
+  for (const [devId, shard] of Object.entries(merged.deviceShards || {})) {
+    const cleanId = String(shard?.deviceId || devId || '').trim();
+    if (!cleanId || cleanId === selfId || !shard) continue;
+    incomingPeers[cleanId] = fromDeviceStatsShard({ ...shard, deviceId: cleanId });
+  }
+  await stats.mergePeerShards(incomingPeers, selfId);
+
+  // 2. Merge recent plays (top 120 deduplicated)
   if (Array.isArray(merged.recentPlays) && merged.recentPlays.length > 0) {
     const seen = new Set<string>();
     const combined: Song[] = [];
@@ -194,46 +226,90 @@ export async function executeFullWebDavSync(): Promise<{ ok: boolean; message: s
   return { ok: res.ok, message: res.message };
 }
 
+/**
+ * True bidirectional lossless LAN sync:
+ * Mobile sends its full CRDT envelope -> PC merges Mobile's shard & returns PC's envelope in `statsJson`
+ * -> Mobile immediately merges PC's shard back, so BOTH devices display the exact Phone + PC sum!
+ */
 export async function executeLanStatsSync(): Promise<{ ok: boolean; message: string }> {
   const connect = useConnectStore();
   const stats = useStatsStore();
-  const player = usePlayerStore();
-  const deviceId = await connect.ensureLocalDeviceId();
-  const snap = stats.exportSnapshot();
-  return connect.syncStatsOverLan({
-    deviceId,
+  const envelope = await buildLocalSyncEnvelope();
+  const res = await connect.syncStatsOverLan({
+    envelope,
+    deviceId: await connect.ensureLocalDeviceId(),
     totalSeconds: stats.totalSeconds,
-    daily: snap.daily || {},
-    recentPlays: (player.recentPlays || []).slice(0, 40),
+    daily: stats.daily || {},
+    recentPlays: (envelope.recentPlays || []).slice(0, 60).map((r) => r.song),
   });
+  if (res.ok && res.remoteStatsJson) {
+    try {
+      const parsed = JSON.parse(res.remoteStatsJson);
+      if (parsed && parsed.schemaVersion === 1 && parsed.deviceShards) {
+        await applyMergedSyncEnvelope(parsed as MeluneSyncEnvelope);
+      } else if (parsed && typeof parsed === 'object') {
+        await mergeIncomingLanStatsPayload(parsed);
+      }
+    } catch {
+      // non-fatal if PC snapshot had empty/legacy statsJson
+    }
+    const totalMin = Math.round(stats.totalSeconds / 60);
+    return {
+      ok: true,
+      message: `双端档案已双向累加同步（合计 ${totalMin} 分钟 · ${stats.totalPlays} 次播放）`,
+    };
+  }
+  return { ok: res.ok, message: res.message };
 }
 
 export async function mergeIncomingLanStatsPayload(payload: Record<string, any>): Promise<void> {
-  const stats = useStatsStore();
-  const player = usePlayerStore();
   if (!payload || typeof payload !== 'object') return;
 
-  const snap = stats.exportSnapshot();
-  const remoteDaily = payload.daily && typeof payload.daily === 'object' ? payload.daily : {};
-  const nextDaily = { ...(snap.daily || {}) };
-  let addedSec = 0;
-  for (const [day, rawBucket] of Object.entries(remoteDaily)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !rawBucket || typeof rawBucket !== 'object') continue;
-    const prev = nextDaily[day] || { seconds: 0, plays: 0 };
-    const rSec = Math.max(0, Number((rawBucket as any).seconds) || 0);
-    const rPlays = Math.max(0, Number((rawBucket as any).plays) || 0);
-    if (rSec > prev.seconds) addedSec += rSec - prev.seconds;
-    nextDaily[day] = {
-      seconds: Math.max(prev.seconds, rSec),
-      plays: Math.max(prev.plays, rPlays),
-    };
+  // Prefer v2.8.1+ full CRDT envelope when present (exact additive multi-device sum, 0 double-counting!)
+  if (payload.envelope && payload.envelope.schemaVersion === 1 && payload.envelope.deviceShards) {
+    await applyMergedSyncEnvelope(payload.envelope as MeluneSyncEnvelope);
+    return;
   }
-  const remoteTotal = Math.max(0, Number(payload.totalSeconds) || 0);
-  await stats.importSnapshot({
-    ...snap,
-    totalSeconds: Math.max(snap.totalSeconds + addedSec, remoteTotal),
-    daily: nextDaily,
-  });
+  if (payload.schemaVersion === 1 && payload.deviceShards) {
+    await applyMergedSyncEnvelope(payload as MeluneSyncEnvelope);
+    return;
+  }
+
+  // Backward-compatible fallback for older v2.8.0 clients sending bare `{ deviceId, totalSeconds, daily, recentPlays }`
+  const connect = useConnectStore();
+  const stats = useStatsStore();
+  const player = usePlayerStore();
+  const selfId = await connect.ensureLocalDeviceId();
+  const remoteDevId = String(payload.deviceId || 'remote-peer').trim();
+  if (remoteDevId && remoteDevId !== selfId) {
+    const remoteDaily: Record<string, StatBucket> = {};
+    let dailyPlaysSum = 0;
+    if (payload.daily && typeof payload.daily === 'object') {
+      for (const [day, rawBucket] of Object.entries(payload.daily)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !rawBucket || typeof rawBucket !== 'object') continue;
+        const p = Math.max(0, Number((rawBucket as any).plays) || 0);
+        dailyPlaysSum += p;
+        remoteDaily[day] = {
+          seconds: Math.max(0, Number((rawBucket as any).seconds) || 0),
+          plays: p,
+        };
+      }
+    }
+    await stats.mergePeerShards(
+      {
+        [remoteDevId]: {
+          deviceId: remoteDevId,
+          platform: 'remote',
+          totalSeconds: Math.max(0, Number(payload.totalSeconds) || 0),
+          totalPlays: Math.max(dailyPlaysSum, Number(payload.totalPlays) || 0),
+          daily: remoteDaily,
+          songs: {},
+          updatedAt: Date.now(),
+        },
+      },
+      selfId,
+    );
+  }
 
   if (Array.isArray(payload.recentPlays) && payload.recentPlays.length > 0) {
     const seen = new Set<string>();

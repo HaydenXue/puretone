@@ -117,12 +117,12 @@ describe('MELUNE v2.7.4-beta.3 — Background Survival, Personal FM Fix, Liquid 
   });
 
   it('Pillar 3: Global Liquid Glass 4-tier optical presets produce Chromium 80+ safe CSS tokens', () => {
-    expect(DEFAULT_LIQUID_GLASS_INTENSITY).toBe(65);
-    expect(DEFAULT_LIQUID_GLASS_PRESET).toBe('liquid');
-    expect(sanitizeLiquidGlassIntensity(undefined)).toBe(65);
-    expect(sanitizeLiquidGlassIntensity(null)).toBe(65);
-    expect(sanitizeLiquidGlassIntensity('')).toBe(65);
-    expect(sanitizeLiquidGlassIntensity(Number.NaN)).toBe(65);
+    expect(DEFAULT_LIQUID_GLASS_INTENSITY).toBe(100);
+    expect(DEFAULT_LIQUID_GLASS_PRESET).toBe('crystal');
+    expect(sanitizeLiquidGlassIntensity(undefined)).toBe(100);
+    expect(sanitizeLiquidGlassIntensity(null)).toBe(100);
+    expect(sanitizeLiquidGlassIntensity('')).toBe(100);
+    expect(sanitizeLiquidGlassIntensity(Number.NaN)).toBe(100);
     expect(sanitizeLiquidGlassIntensity(-25)).toBe(0);
     expect(sanitizeLiquidGlassIntensity(150)).toBe(100);
     expect(sanitizeLiquidGlassIntensity('55')).toBe(55);

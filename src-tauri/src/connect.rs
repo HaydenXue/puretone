@@ -14,13 +14,87 @@ use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::local_media::{read_cover_file_as_data_url, sanitize_file_name};
 
 pub const CONNECT_DISCOVERY_PORT: u16 = 43827;
+const CLIENT_ONLINE_TIMEOUT_MS: u64 = 12_000;
+
+/// Normalizes local file paths passed from JS/Tauri (`file://C:/...`, `file:///C:/...`,
+/// URL-encoded paths, or raw OS paths) into a real filesystem `PathBuf` that Windows `is_file()` accepts.
+pub fn normalize_local_audio_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return PathBuf::new();
+    }
+    let stripped = if let Some(rest) = trimmed
+        .strip_prefix("file:///")
+        .or_else(|| trimmed.strip_prefix("FILE:///"))
+    {
+        // On Windows `file:///C:/foo` -> `C:/foo`; on Unix `file:///Users/foo` -> `/Users/foo`
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            rest.to_string()
+        } else if cfg!(target_os = "windows") {
+            rest.to_string()
+        } else {
+            format!("/{rest}")
+        }
+    } else if let Some(rest) = trimmed
+        .strip_prefix("file://")
+        .or_else(|| trimmed.strip_prefix("FILE://"))
+    {
+        let cleaned = rest.strip_prefix("localhost/").unwrap_or(rest);
+        let bytes = cleaned.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            cleaned[1..].to_string()
+        } else {
+            cleaned.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    };
+
+    let direct = PathBuf::from(&stripped);
+    if direct.is_file() || !stripped.contains('%') {
+        return direct;
+    }
+    // Fallback percent-decoding for URL-encoded spaces / CJK characters (e.g. `My%20Song.flac`)
+    let decoded = percent_decode_path(&stripped);
+    let decoded_path = PathBuf::from(&decoded);
+    if decoded_path.is_file() {
+        decoded_path
+    } else {
+        decoded_path
+    }
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let h1 = (bytes[i + 1] as char).to_digit(16);
+            let h2 = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                out.push(((a << 4) | b) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
 
 /// Pure-Rust RFC 2104 HMAC-SHA256 using existing `sha2` crate (zero extra dependencies).
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
@@ -118,7 +192,7 @@ pub struct ConnectPlaybackSnapshot {
     pub stats_json: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectPeerInfo {
     pub device_id: String,
@@ -129,6 +203,41 @@ pub struct ConnectPeerInfo {
     pub account_fp: String,
     pub paired: bool,
     pub last_seen_ms: u64,
+    #[serde(default)]
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedConnectStore {
+    pub device_id: String,
+    pub device_name: String,
+    pub pin: String,
+    #[serde(default)]
+    pub authorized_tokens: HashMap<String, ConnectPeerInfo>,
+}
+
+pub fn load_persisted_connect_store(path: &PathBuf) -> Option<PersistedConnectStore> {
+    let raw = fs::read_to_string(path).ok()?;
+    let parsed: PersistedConnectStore = serde_json::from_str(&raw).ok()?;
+    if parsed.device_id.trim().is_empty() || parsed.pin.trim().is_empty() {
+        return None;
+    }
+    Some(parsed)
+}
+
+pub fn save_persisted_connect_store(path: &PathBuf, store: &PersistedConnectStore) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(path);
+        fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +350,7 @@ pub struct ConnectState {
     nas_tracks: DashMap<String, NasTrackEntry>,
     nas_order: Mutex<Vec<String>>,
     transfer_dir: PathBuf,
+    store_path: PathBuf,
 }
 
 fn now_ms() -> u64 {
@@ -293,13 +403,50 @@ fn detect_default_device_name() -> String {
 
 impl ConnectState {
     pub fn new(app: AppHandle) -> Arc<Self> {
-        let device_id = format!("pc-{}", &generate_token()[..12]);
+        let store_path = app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| {
+                dirs::data_local_dir()
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("MELUNE")
+            })
+            .join("melune_connect_state.json");
+
+        let persisted = load_persisted_connect_store(&store_path);
+        let (device_id, device_name, pin, restored_tokens) = match persisted {
+            Some(saved) => {
+                let name = if saved.device_name.trim().is_empty() {
+                    detect_default_device_name()
+                } else {
+                    saved.device_name
+                };
+                (saved.device_id, name, saved.pin, saved.authorized_tokens)
+            }
+            None => (
+                format!("pc-{}", &generate_token()[..12]),
+                detect_default_device_name(),
+                generate_pin(),
+                HashMap::new(),
+            ),
+        };
+
         let transfer_dir = dirs::audio_dir()
             .or_else(dirs::download_dir)
             .unwrap_or_else(std::env::temp_dir)
             .join("MELUNE")
             .join("Connect");
         let _ = fs::create_dir_all(&transfer_dir);
+
+        let authorized_tokens = DashMap::new();
+        for (tok, mut peer) in restored_tokens {
+            if !tok.trim().is_empty() {
+                // Restored paired phones start offline until they ping /api/v1/status,
+                // while keeping their Bearer token valid across PC restarts!
+                peer.online = false;
+                authorized_tokens.insert(tok, peer);
+            }
+        }
 
         let state = Arc::new(Self {
             app,
@@ -308,22 +455,42 @@ impl ConnectState {
             discovery_enabled: AtomicBool::new(false),
             port: AtomicU16::new(0),
             device_id,
-            device_name: Mutex::new(detect_default_device_name()),
+            device_name: Mutex::new(device_name),
             host_ip: Mutex::new(detect_local_lan_ipv4()),
-            pin: Mutex::new(generate_pin()),
+            pin: Mutex::new(pin),
             account_secret: Mutex::new(String::new()),
             snapshot: Mutex::new(ConnectPlaybackSnapshot::default()),
             snapshot_updated_at_ms: AtomicU64::new(0),
-            authorized_tokens: DashMap::new(),
+            authorized_tokens,
             nonces: DashMap::new(),
             discovered_peers: DashMap::new(),
             nas_tracks: DashMap::new(),
             nas_order: Mutex::new(Vec::new()),
             transfer_dir,
+            store_path,
         });
+        state.persist_store();
 
         // Dormant by default (zero bound ports, zero UDP broadcasts) until melune-connect plugin activates it!
         state
+    }
+
+    fn persist_store(&self) {
+        let mut tokens = HashMap::new();
+        for entry in self.authorized_tokens.iter() {
+            tokens.insert(entry.key().clone(), entry.value().clone());
+        }
+        let store = PersistedConnectStore {
+            device_id: self.device_id.clone(),
+            device_name: self
+                .device_name
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "MELUNE PC".to_string()),
+            pin: self.pin.lock().map(|g| g.clone()).unwrap_or_default(),
+            authorized_tokens: tokens,
+        };
+        let _ = save_persisted_connect_store(&self.store_path, &store);
     }
 
     pub fn ensure_started(state: &Arc<Self>) {
@@ -380,6 +547,26 @@ impl ConnectState {
 
             loop {
                 std::thread::sleep(Duration::from_millis(2500));
+                // Real-time client heartbeat timeout monitor: mark silent phones offline & notify PC UI
+                let now = now_ms();
+                let mut timed_out: Vec<ConnectPeerInfo> = Vec::new();
+                for mut entry in bcast_state.authorized_tokens.iter_mut() {
+                    if entry.online && now.saturating_sub(entry.last_seen_ms) > CLIENT_ONLINE_TIMEOUT_MS {
+                        entry.online = false;
+                        timed_out.push(entry.clone());
+                    }
+                }
+                for peer in timed_out {
+                    let _ = bcast_state.app.emit(
+                        "echo-connect://peer-disconnected",
+                        serde_json::json!({
+                            "deviceId": peer.device_id,
+                            "deviceName": peer.device_name,
+                            "reason": "timeout",
+                        }),
+                    );
+                }
+
                 if !bcast_state.running.load(Ordering::Acquire)
                     || !bcast_state.discovery_enabled.load(Ordering::Acquire)
                 {
@@ -478,6 +665,7 @@ impl ConnectState {
             if let Ok(mut g) = self.device_name.lock() {
                 *g = clean.to_string();
             }
+            self.persist_store();
         }
     }
 
@@ -487,7 +675,55 @@ impl ConnectState {
             *g = next.clone();
         }
         self.authorized_tokens.clear();
+        self.persist_store();
         next
+    }
+
+    pub fn disconnect_by_token(&self, token: &str) -> Option<ConnectPeerInfo> {
+        let removed = self.authorized_tokens.remove(token.trim()).map(|(_, v)| v);
+        if let Some(ref peer) = removed {
+            self.persist_store();
+            let _ = self.app.emit(
+                "echo-connect://peer-disconnected",
+                serde_json::json!({
+                    "deviceId": peer.device_id,
+                    "deviceName": peer.device_name,
+                    "reason": "client_disconnect",
+                }),
+            );
+        }
+        removed
+    }
+
+    pub fn disconnect_client_by_id(&self, device_id: &str) -> Option<ConnectPeerInfo> {
+        let target = device_id.trim();
+        if target.is_empty() {
+            return None;
+        }
+        let mut removed: Option<ConnectPeerInfo> = None;
+        let keys: Vec<String> = self
+            .authorized_tokens
+            .iter()
+            .filter(|e| e.value().device_id == target)
+            .map(|e| e.key().clone())
+            .collect();
+        for k in keys {
+            if let Some((_, peer)) = self.authorized_tokens.remove(&k) {
+                removed = Some(peer);
+            }
+        }
+        if let Some(ref peer) = removed {
+            self.persist_store();
+            let _ = self.app.emit(
+                "echo-connect://peer-disconnected",
+                serde_json::json!({
+                    "deviceId": peer.device_id,
+                    "deviceName": peer.device_name,
+                    "reason": "host_revoked",
+                }),
+            );
+        }
+        removed
     }
 
     pub fn update_snapshot(&self, snap: ConnectPlaybackSnapshot) {
@@ -516,13 +752,13 @@ impl ConnectState {
             if clean_id.is_empty() || clean_path.is_empty() {
                 continue;
             }
-            let file_path = PathBuf::from(&clean_path);
+            let file_path = normalize_local_audio_path(&clean_path);
             let cover_file_path = item
                 .cover_file_path
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(PathBuf::from);
+                .map(normalize_local_audio_path);
             let cover_data_url = item
                 .cover_data_url
                 .as_deref()
@@ -639,10 +875,15 @@ impl ConnectState {
             .unwrap_or_default();
         let pairing_url = format!("http://{host_ip}:{port}/?pin={pin}");
 
+        let now = now_ms();
         let connected_clients: Vec<ConnectPeerInfo> = self
             .authorized_tokens
             .iter()
-            .map(|entry| entry.value().clone())
+            .map(|entry| {
+                let mut c = entry.value().clone();
+                c.online = c.online && now.saturating_sub(c.last_seen_ms) <= CLIENT_ONLINE_TIMEOUT_MS;
+                c
+            })
             .collect();
         let connected_ids: std::collections::HashSet<String> = connected_clients
             .iter()
@@ -663,6 +904,7 @@ impl ConnectState {
                     account_fp: b.account_fp.clone(),
                     paired: connected_ids.contains(&b.device_id),
                     last_seen_ms: b.last_seen_ms,
+                    online: true,
                 }
             })
             .collect();
@@ -782,19 +1024,28 @@ impl ConnectState {
             account_fp: account_fp.to_string(),
             paired: true,
             last_seen_ms: now_ms(),
+            online: true,
         };
         // Deduplicate previous sessions from same device_id
         self.authorized_tokens
             .retain(|_, v| v.device_id != peer.device_id);
         self.authorized_tokens.insert(token.clone(), peer.clone());
+        self.persist_store();
         let _ = self.app.emit("echo-connect://peer-connected", peer);
         token
     }
 
     fn lookup_token(&self, token: &str) -> Option<ConnectPeerInfo> {
         let mut entry = self.authorized_tokens.get_mut(token.trim())?;
+        let was_offline = !entry.online;
         entry.last_seen_ms = now_ms();
-        Some(entry.clone())
+        entry.online = true;
+        let peer = entry.clone();
+        drop(entry);
+        if was_offline {
+            let _ = self.app.emit("echo-connect://peer-connected", &peer);
+        }
+        Some(peer)
     }
 }
 
@@ -993,6 +1244,11 @@ async fn handle_http_connection(
         )
         .await;
     };
+
+    if method == "POST" && path == "/api/v1/auth/disconnect" {
+        let _ = state.disconnect_by_token(&bearer);
+        return send_json(&mut stream, 200, &serde_json::json!({ "ok": true })).await;
+    }
 
     if method == "GET" && path == "/api/v1/status" {
         let snap = state.live_snapshot();
@@ -1436,6 +1692,15 @@ pub fn echo_connect_sync_local_library(
     connect.info()
 }
 
+#[tauri::command]
+pub fn echo_connect_disconnect_client(
+    connect: State<'_, Arc<ConnectState>>,
+    device_id: String,
+) -> ConnectServerInfo {
+    let _ = connect.disconnect_client_by_id(&device_id);
+    connect.info()
+}
+
 pub fn is_lossless_format(fmt: &str) -> bool {
     matches!(
         fmt.trim().to_uppercase().as_str(),
@@ -1679,5 +1944,54 @@ mod tests {
         assert!(is_lossless_format("DFF"));
         assert!(is_lossless_format("flac"));
         assert!(!is_lossless_format("mp3"));
+    }
+
+    #[test]
+    fn normalize_local_audio_path_strips_file_uri_and_decodes_cjk() {
+        assert_eq!(
+            normalize_local_audio_path("file://C:/Users/15907/Music/晴天.flac"),
+            PathBuf::from("C:/Users/15907/Music/晴天.flac")
+        );
+        assert_eq!(
+            normalize_local_audio_path("file:///D:/Audio/My%20Track.dsf"),
+            PathBuf::from("D:/Audio/My Track.dsf")
+        );
+        assert_eq!(
+            normalize_local_audio_path(r"C:\Music\Beyond\旧日的足迹.flac"),
+            PathBuf::from(r"C:\Music\Beyond\旧日的足迹.flac")
+        );
+    }
+
+    #[test]
+    fn persisted_connect_store_roundtrips_device_id_pin_and_tokens() {
+        let tmp_path = std::env::temp_dir().join(format!("melune_connect_test_{}.json", now_ms()));
+        let mut tokens = HashMap::new();
+        tokens.insert(
+            "tok_abc123".to_string(),
+            ConnectPeerInfo {
+                device_id: "mobile-01".to_string(),
+                device_name: "弥音手机版".to_string(),
+                platform: "android".to_string(),
+                host_ip: "10.70.161.100".to_string(),
+                port: 0,
+                account_fp: "fp123".to_string(),
+                paired: true,
+                last_seen_ms: 1_700_000_000_000,
+                online: true,
+            },
+        );
+        let store = PersistedConnectStore {
+            device_id: "pc-fixed-001".to_string(),
+            device_name: "HAYDEN · 弥音 PC".to_string(),
+            pin: "654321".to_string(),
+            authorized_tokens: tokens,
+        };
+        save_persisted_connect_store(&tmp_path, &store).expect("save store");
+        let loaded = load_persisted_connect_store(&tmp_path).expect("load store");
+        let _ = fs::remove_file(&tmp_path);
+        assert_eq!(loaded.device_id, "pc-fixed-001");
+        assert_eq!(loaded.pin, "654321");
+        assert!(loaded.authorized_tokens.contains_key("tok_abc123"));
+        assert_eq!(loaded.authorized_tokens["tok_abc123"].device_id, "mobile-01");
     }
 }

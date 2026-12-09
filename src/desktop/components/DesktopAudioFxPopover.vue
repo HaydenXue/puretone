@@ -43,6 +43,31 @@ const { t } = useI18n();
 const activeTab = ref<FxTab>('song');
 const spatialSub = ref<SpatialSub>('artist');
 const applyingSpatialId = ref('');
+const fxTabDirection = ref<'forward' | 'backward'>('forward');
+const spatialSubDirection = ref<'forward' | 'backward'>('forward');
+
+const FX_TAB_ORDER: FxTab[] = ['song', 'eq', 'spatial', 'market'];
+const SPATIAL_SUB_ORDER: SpatialSub[] = ['artist', 'headphone', 'mine'];
+
+const fxTabTransition = computed(() =>
+  fxTabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+);
+const spatialSubTransition = computed(() =>
+  spatialSubDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+);
+
+function selectFxTab(id: FxTab) {
+  if (activeTab.value === id) return;
+  fxTabDirection.value = FX_TAB_ORDER.indexOf(id) >= FX_TAB_ORDER.indexOf(activeTab.value) ? 'forward' : 'backward';
+  activeTab.value = id;
+}
+
+function selectSpatialSub(id: SpatialSub) {
+  if (spatialSub.value === id) return;
+  spatialSubDirection.value =
+    SPATIAL_SUB_ORDER.indexOf(id) >= SPATIAL_SUB_ORDER.indexOf(spatialSub.value) ? 'forward' : 'backward';
+  spatialSub.value = id;
+}
 
 const artistEffects = ref<SpatialEffectItem[]>([]);
 const loadingArtist = ref(false);
@@ -249,7 +274,7 @@ onMounted(() => {
                 : 'bg-transparent text-[var(--text-primary)]/85 hover:bg-[var(--dt-hover-row)]'
             "
             :data-audiofx-tab="item.id"
-            @click="activeTab = item.id"
+            @click="selectFxTab(item.id)"
           >
             {{ item.label }}
           </button>
@@ -266,10 +291,11 @@ onMounted(() => {
         </button>
       </aside>
 
-      <!-- Right Fluid Workbench Content -->
+      <!-- Right Fluid Workbench Content with Apple Directional Spring Transitions -->
       <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <Transition :name="fxTabTransition" mode="out-in">
         <!-- Tab 1: Song Stem Effects (EchoMusic 3-column card grid) -->
-        <div v-if="activeTab === 'song'" class="flex-1 dt-scroll p-4 space-y-3.5">
+        <div v-if="activeTab === 'song'" key="song" class="flex-1 dt-scroll p-4 space-y-3.5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-[14px] font-bold text-[var(--text-primary)] m-0">
               {{ t('desktop.audioFx.tabSong') }}
@@ -310,7 +336,7 @@ onMounted(() => {
         </div>
 
         <!-- Tab 2: 10-Band Graphic EQ -->
-        <div v-else-if="activeTab === 'eq'" class="flex-1 dt-scroll p-4 space-y-3.5">
+        <div v-else-if="activeTab === 'eq'" key="eq" class="flex-1 dt-scroll p-4 space-y-3.5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-[14px] font-bold text-[var(--text-primary)] m-0">
               {{ t('desktop.audioFx.tabEq') }}
@@ -369,7 +395,7 @@ onMounted(() => {
         </div>
 
         <!-- Tab 3: Spatial Soundstage & Headphones -->
-        <div v-else-if="activeTab === 'spatial'" class="flex-1 dt-scroll p-4 space-y-3">
+        <div v-else-if="activeTab === 'spatial'" key="spatial" class="flex-1 dt-scroll p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5">
               <button
@@ -380,13 +406,13 @@ onMounted(() => {
                 ] as const)"
                 :key="sub.id"
                 type="button"
-                class="h-7 px-2.5 rounded-full border text-[11.5px] font-semibold cursor-pointer"
+                class="h-7 px-2.5 rounded-full border text-[11.5px] font-semibold cursor-pointer transition-all"
                 :class="
                   spatialSub === sub.id
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
                     : 'border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                 "
-                @click="spatialSub = sub.id"
+                @click="selectSpatialSub(sub.id)"
               >
                 {{ sub.label }}
               </button>
@@ -414,7 +440,8 @@ onMounted(() => {
             />
           </div>
 
-          <div v-if="spatialSub === 'artist'">
+          <Transition :name="spatialSubTransition" mode="out-in">
+          <div v-if="spatialSub === 'artist'" key="artist">
             <div v-if="loadingArtist" class="grid grid-cols-2 gap-2">
               <div v-for="i in 6" :key="i" class="h-11 rounded-xl dt-skeleton-shimmer" />
             </div>
@@ -436,7 +463,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-else-if="spatialSub === 'headphone'" class="space-y-2.5">
+          <div v-else-if="spatialSub === 'headphone'" key="headphone" class="space-y-2.5">
             <div class="flex gap-1.5 flex-wrap max-h-[62px] overflow-y-auto dt-scroll">
               <button
                 v-for="b in headphoneBrands.slice(0, 18)"
@@ -472,7 +499,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-else class="grid grid-cols-2 gap-2">
+          <div v-else key="mine" class="grid grid-cols-2 gap-2">
             <button
               v-for="loc in localEffects"
               :key="loc.id"
@@ -491,10 +518,11 @@ onMounted(() => {
               {{ t('search.noResults') }}
             </div>
           </div>
+          </Transition>
         </div>
 
         <!-- Tab 4: Spatial FX Marketplace -->
-        <div v-else class="flex-1 dt-scroll p-4 space-y-3">
+        <div v-else key="market" class="flex-1 dt-scroll p-4 space-y-3">
           <div class="flex items-center gap-2">
             <div class="flex-1 h-8 px-3 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)] flex items-center gap-1.5">
               <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
@@ -548,6 +576,7 @@ onMounted(() => {
             </button>
           </div>
         </div>
+        </Transition>
       </div>
     </div>
   </Transition>

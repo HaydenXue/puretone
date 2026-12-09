@@ -295,7 +295,18 @@ watch(
     if (enabled && !(typeof document !== 'undefined' && document.hidden)) {
       void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
     } else {
-      connect.stopMobileAutoSynergy();
+      connect.stopMobileAutoSynergy({ pluginDisabled: !enabled });
+    }
+  },
+);
+
+watch(
+  () => connect.lastDisconnectNotice?.seq || 0,
+  (seq) => {
+    if (desktopMode.value || !seq) return;
+    const notice = connect.lastDisconnectNotice;
+    if (notice?.message) {
+      ui.showToast(notice.message, 3200);
     }
   },
 );

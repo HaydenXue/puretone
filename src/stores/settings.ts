@@ -68,6 +68,7 @@ export interface PersistedSettings {
   accentMode: AccentThemeMode;
   liquidGlassPreset: LiquidGlassPreset;
   liquidGlassIntensity: number;
+  liquidGlassCrystalMigratedV1?: boolean;
   locale: AppLocale;
   lyricFontSize: LyricFontSize;
   lyricRenderMode: LyricRenderMode;
@@ -426,6 +427,7 @@ export const useSettingsStore = defineStore('settings', () => {
   function applyThemeClass(forceDarkStatusBar = false) {
     if (typeof document === 'undefined') return;
     document.documentElement.classList.toggle('dark', isDark.value);
+    document.documentElement.style.colorScheme = isDark.value ? 'dark' : 'light';
     void echoSystem.setStatusBarStyle(!isDark.value && !forceDarkStatusBar);
   }
 
@@ -598,14 +600,25 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   let hydrated = false;
+  let liquidGlassCrystalMigratedV1 = false;
 
   async function hydrate() {
     const saved = await echoSystem.kvGetJson<Partial<PersistedSettings>>(STORAGE_KEY, {});
     appearance.value = saved.appearance ?? DEFAULTS.appearance;
     accentMode.value = saved.accentMode ?? DEFAULTS.accentMode;
-    liquidGlassPreset.value = sanitizeLiquidGlassPreset(
+    let resolvedGlass = sanitizeLiquidGlassPreset(
       saved.liquidGlassPreset !== undefined ? saved.liquidGlassPreset : saved.liquidGlassIntensity,
     );
+    const alreadyMigrated = saved.liquidGlassCrystalMigratedV1 === true;
+    const shouldMigrateLegacyDefault =
+      !alreadyMigrated &&
+      (saved.liquidGlassPreset === undefined || saved.liquidGlassPreset === 'liquid') &&
+      (saved.liquidGlassIntensity === undefined || Number(saved.liquidGlassIntensity) === 65);
+    if (shouldMigrateLegacyDefault) {
+      resolvedGlass = 'crystal';
+    }
+    liquidGlassCrystalMigratedV1 = true;
+    liquidGlassPreset.value = resolvedGlass;
     liquidGlassIntensity.value = presetToLegacyIntensity(liquidGlassPreset.value);
     locale.value = saved.locale ?? DEFAULTS.locale;
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
@@ -687,6 +700,9 @@ export const useSettingsStore = defineStore('settings', () => {
       void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
     }
     hydrated = true;
+    if (shouldMigrateLegacyDefault || !alreadyMigrated) {
+      void persist();
+    }
     applyThemeClass();
     applyLiquidGlassToDocument(liquidGlassPreset.value, isDark.value);
     applyDesktopVisualPrefs();
@@ -812,6 +828,7 @@ export const useSettingsStore = defineStore('settings', () => {
       accentMode: accentMode.value,
       liquidGlassPreset: sanitizeLiquidGlassPreset(liquidGlassPreset.value),
       liquidGlassIntensity: presetToLegacyIntensity(sanitizeLiquidGlassPreset(liquidGlassPreset.value)),
+      liquidGlassCrystalMigratedV1,
       locale: locale.value,
       lyricFontSize: lyricFontSize.value,
       lyricRenderMode: lyricRenderMode.value,

@@ -57,19 +57,40 @@ watch(
             </div>
 
             <div class="px-4 pt-1 pb-3 flex items-center gap-2.5">
-              <div class="w-10 h-10 rounded-[14px] bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shrink-0 shadow-sm">
+              <div
+                class="w-10 h-10 rounded-[14px] text-white flex items-center justify-center shrink-0 shadow-md"
+                style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
+              >
                 <Icon :icon="iconDevices" class="w-5 h-5" />
               </div>
               <div class="min-w-0 flex-1">
                 <h2 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0">
                   弥音接力
                 </h2>
-                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
-                  {{
-                    connect.activeRemoteHost
-                      ? `已连 ${connect.activeRemoteHost.deviceName}`
-                      : '同 Wi-Fi 零后端直连 · 家庭无损 NAS'
-                  }}
+                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate flex items-center gap-1.5">
+                  <template v-if="connect.activeRemoteHost && connect.connectionState === 'connected'">
+                    <span class="w-1.5 h-1.5 rounded-full bg-[#34c759] shrink-0" />
+                    <span class="truncate">已连 {{ connect.activeRemoteHost.deviceName }}</span>
+                  </template>
+                  <template v-else-if="connect.activeRemoteHost && (connect.connectionState === 'connecting' || connect.connectionState === 'reconnecting')">
+                    <span class="w-1.5 h-1.5 rounded-full bg-[#38bdf8] animate-pulse shrink-0" />
+                    <span class="truncate">正在连接 {{ connect.activeRemoteHost.deviceName }}…</span>
+                  </template>
+                  <template v-else-if="connect.activeRemoteHost">
+                    <span class="w-1.5 h-1.5 rounded-full bg-[#ff9500] shrink-0" />
+                    <span class="truncate">
+                      {{
+                        connect.connectionState === 'auth_expired'
+                          ? '配对令牌已失效 · 需重新扫码'
+                          : connect.connectionState === 'pc_disabled'
+                            ? '电脑端未开启弥音接力'
+                            : `${connect.activeRemoteHost.deviceName} · 已断开`
+                      }}
+                    </span>
+                  </template>
+                  <template v-else>
+                    <span class="truncate">同 Wi-Fi 零后端直连 · 家庭无损 NAS</span>
+                  </template>
                 </div>
               </div>
               <button

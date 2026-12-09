@@ -65,8 +65,10 @@ export interface DeviceStatsShard {
   deviceId: string;
   platform: 'windows' | 'macos' | 'android' | 'web' | string;
   totalListeningSec: number;
+  totalPlays?: number;
   dailySeconds: Record<string, number>;
-  songPlayCounts: Record<string, { title: string; artist: string; coverUrl?: string; count: number }>;
+  dailyPlays?: Record<string, number>;
+  songPlayCounts: Record<string, { title: string; artist: string; coverUrl?: string; count: number; lastPlayedAt?: number }>;
   updatedAt: number;
 }
 
@@ -171,6 +173,10 @@ export function mergeSyncEnvelopes(
       for (const [day, sec] of Object.entries(ls.dailySeconds || {})) {
         daily[day] = Math.max(daily[day] || 0, sec || 0);
       }
+      const dailyPlays: Record<string, number> = { ...(rs.dailyPlays || {}) };
+      for (const [day, plays] of Object.entries(ls.dailyPlays || {})) {
+        dailyPlays[day] = Math.max(dailyPlays[day] || 0, plays || 0);
+      }
       const songs: DeviceStatsShard['songPlayCounts'] = { ...(rs.songPlayCounts || {}) };
       for (const [k, item] of Object.entries(ls.songPlayCounts || {})) {
         const prev = songs[k];
@@ -182,7 +188,9 @@ export function mergeSyncEnvelopes(
         deviceId: devId,
         platform: ls.updatedAt >= rs.updatedAt ? ls.platform : rs.platform,
         totalListeningSec: Math.max(ls.totalListeningSec || 0, rs.totalListeningSec || 0),
+        totalPlays: Math.max(ls.totalPlays || 0, rs.totalPlays || 0),
         dailySeconds: daily,
+        dailyPlays,
         songPlayCounts: songs,
         updatedAt: Math.max(ls.updatedAt || 0, rs.updatedAt || 0),
       };

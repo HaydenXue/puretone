@@ -60,6 +60,18 @@ class MainActivity : BridgeActivity() {
         val deepBackdrop = Color.parseColor("#0B1336")
         window.setBackgroundDrawable(ColorDrawable(deepBackdrop))
         bridge?.webView?.setBackgroundColor(deepBackdrop)
+        bridge?.webView?.let { wv ->
+            // Strictly prevent ColorOS / OriginOS / HyperOS OEM Force Dark from inverting MELUNE's own OLED Dark & Light palettes
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                wv.isForceDarkAllowed = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    wv.settings.isAlgorithmicDarkeningAllowed = false
+                } catch (_: Exception) {
+                }
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val lp = window.attributes
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES

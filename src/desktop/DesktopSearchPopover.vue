@@ -111,9 +111,26 @@ function onDocumentClick(e: MouseEvent) {
 
 function clearInput() {
   query.value = '';
+  inputRef.value?.focus();
   if (route.name === 'search' && route.query.q) {
     void router.replace({ path: '/search' });
   }
+}
+
+function removeHistoryKeyword(kw: string) {
+  const next = history.value.filter((h) => h !== kw);
+  history.value = next;
+  void echoSystem.kvSetJson(SEARCH_HISTORY_KEY, next);
+}
+
+function clearAllHistory() {
+  history.value = [];
+  void echoSystem.kvSetJson(SEARCH_HISTORY_KEY, []);
+}
+
+function closePopover() {
+  open.value = false;
+  inputRef.value?.blur();
 }
 
 watch(
@@ -146,30 +163,40 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="containerRef" class="relative w-[300px] lg:w-[360px]" data-desktop-search>
+  <div
+    ref="containerRef"
+    class="relative"
+    style="width: clamp(190px, 28vw, 400px);"
+    data-desktop-search
+    data-desktop-inline-search
+  >
     <div
-      class="h-[32px] px-3 rounded-full flex items-center gap-2 transition-all border"
+      class="dt-glass-pill-control h-[30px] px-3 rounded-full flex items-center gap-2 transition-all"
       :class="
         open
-          ? 'bg-[var(--bg-card)] border-[var(--accent)] shadow-sm'
-          : 'bg-[var(--bg-subtle)] border-transparent hover:bg-[var(--bg-card)]/70'
+          ? 'ring-2 ring-[var(--accent)]/30 bg-[var(--bg-card)]/95'
+          : 'hover:bg-[var(--dt-hover-row)]'
       "
     >
-      <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+      <Icon
+        :icon="iconSearch"
+        class="w-3.5 h-3.5 shrink-0 transition-colors"
+        :class="open ? 'am-accent-text' : 'text-[var(--text-tertiary)]'"
+      />
       <input
         ref="inputRef"
         v-model="query"
         type="text"
         :placeholder="t('desktop.search.placeholder')"
-        class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+        class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
         @focus="onFocus"
         @keydown.enter.prevent="submitSearch()"
-        @keydown.esc.stop="open = false"
+        @keydown.esc.stop="closePopover"
       />
       <button
         v-if="query"
         type="button"
-        class="w-4 h-4 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+        class="w-4 h-4 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
         :aria-label="t('desktop.search.clear')"
         @click="clearInput"
       >
@@ -177,17 +204,17 @@ onUnmounted(() => {
       </button>
       <kbd
         v-else
-        class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold text-[var(--text-tertiary)] bg-[var(--bg-card)]/70 border border-[var(--hairline)] leading-none select-none"
+        class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-medium text-[var(--text-tertiary)] bg-[var(--dt-canvas-solid)]/65 border border-[var(--dt-hairline)] leading-none select-none shrink-0"
       >
         Ctrl K
       </kbd>
     </div>
 
-    <!-- Floating Tahoe Liquid Glass Instant Search Popover -->
+    <!-- Floating Tahoe Liquid Glass Instant Search Popover (no fullscreen backdrop blur) -->
     <Transition name="dt-popover">
       <div
         v-if="open"
-        class="dt-popover absolute left-0 right-0 top-[40px] rounded-[18px] p-3 z-[90] max-h-[420px] dt-scroll"
+        class="dt-popover dt-popover-origin-top absolute left-0 right-0 top-[38px] rounded-[18px] p-3 z-[90] max-h-[420px] dt-scroll"
       >
         <button
           v-if="query.trim()"
@@ -217,20 +244,41 @@ onUnmounted(() => {
 
         <!-- Recent search history -->
         <div v-if="filteredHistory.length > 0" class="mb-2.5">
-          <div class="px-2 pb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-tertiary)]">
-            <Icon :icon="iconClock" class="w-3.5 h-3.5" />
-            <span>{{ t('desktop.search.recent') }}</span>
+          <div class="px-2 pb-1.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-tertiary)]">
+            <span class="inline-flex items-center gap-1.5">
+              <Icon :icon="iconClock" class="w-3.5 h-3.5" />
+              <span>{{ t('desktop.search.recent') }}</span>
+            </span>
+            <button
+              type="button"
+              class="border-0 bg-transparent text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer px-1"
+              @click="clearAllHistory"
+            >
+              清空
+            </button>
           </div>
           <div class="flex flex-wrap gap-1.5 px-1">
-            <button
+            <span
               v-for="item in filteredHistory"
               :key="item"
-              type="button"
-              class="px-2.5 py-1 rounded-full border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-selected-row)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
-              @click="submitSearch(item)"
+              class="inline-flex items-center rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-selected-row)] transition-colors group"
             >
-              {{ item }}
-            </button>
+              <button
+                type="button"
+                class="pl-2.5 pr-1.5 py-1 border-0 bg-transparent text-[12px] font-medium text-[var(--text-primary)] cursor-pointer"
+                @click="submitSearch(item)"
+              >
+                {{ item }}
+              </button>
+              <button
+                type="button"
+                class="pr-1.5 py-1 border-0 bg-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer flex items-center opacity-70 group-hover:opacity-100"
+                :aria-label="`移除 ${item}`"
+                @click.stop="removeHistoryKeyword(item)"
+              >
+                <Icon :icon="iconX" class="w-3 h-3" />
+              </button>
+            </span>
           </div>
         </div>
 

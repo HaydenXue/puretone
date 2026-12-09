@@ -1,7 +1,7 @@
 export type LiquidGlassPreset = 'off' | 'frosted' | 'liquid' | 'crystal';
 
-export const DEFAULT_LIQUID_GLASS_PRESET: LiquidGlassPreset = 'liquid';
-export const DEFAULT_LIQUID_GLASS_INTENSITY = 65;
+export const DEFAULT_LIQUID_GLASS_PRESET: LiquidGlassPreset = 'crystal';
+export const DEFAULT_LIQUID_GLASS_INTENSITY = 100;
 
 export const LIQUID_GLASS_PRESETS: ReadonlyArray<LiquidGlassPreset> = [
   'off',

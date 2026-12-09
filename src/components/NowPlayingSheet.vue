@@ -779,6 +779,23 @@ const RING_SLOT_IDS: readonly RingSlotId[] = [0, 1, 2];
 const centerSlotId = ref<RingSlotId>(0);
 const slotUrls = ref<[string, string, string]>(['', '', '']);
 const slotEls: Array<HTMLElement | null> = [null, null, null];
+// Reactive locks preventing Vue :style patches from overwriting active 120Hz direct-DOM transforms
+// and preventing recycled off-screen slots from CSS-transitioning across the center!
+const ringGestureLocked = ref(false);
+const ringPostCommitFreeze = ref(false);
+let ringUnfreezeRaf1 = 0;
+let ringUnfreezeRaf2 = 0;
+
+function cancelRingUnfreezeRafs() {
+  if (ringUnfreezeRaf1) {
+    cancelAnimationFrame(ringUnfreezeRaf1);
+    ringUnfreezeRaf1 = 0;
+  }
+  if (ringUnfreezeRaf2) {
+    cancelAnimationFrame(ringUnfreezeRaf2);
+    ringUnfreezeRaf2 = 0;
+  }
+}
 
 function setSlotEl(id: RingSlotId, el: unknown) {
   slotEls[id] = el instanceof HTMLElement ? el : null;
@@ -786,10 +803,14 @@ function setSlotEl(id: RingSlotId, el: unknown) {
 
 const ringAssignment = computed(() => getRingSlotAssignment(centerSlotId.value));
 
-function syncIdleSlotUrls() {
+function syncIdleSlotUrls(preferCurrentSongCover = false) {
   const assign = getRingSlotAssignment(centerSlotId.value);
   const nextUrls: [string, string, string] = [...slotUrls.value];
-  nextUrls[assign.center] = displayedCoverUrl.value || player.currentSong?.coverUrl || '';
+  // When committing a swipe, keep the newly landed center slot's cover (or player.currentSong.coverUrl)
+  // rather than letting a still-decoding displayedCoverUrl revert it to the outgoing song!
+  nextUrls[assign.center] = preferCurrentSongCover
+    ? (player.currentSong?.coverUrl || nextUrls[assign.center] || displayedCoverUrl.value || '')
+    : (displayedCoverUrl.value || player.currentSong?.coverUrl || '');
   nextUrls[assign.prev] = prevQueueSong.value?.coverUrl || '';
   nextUrls[assign.next] = nextQueueSong.value?.coverUrl || '';
   slotUrls.value = nextUrls;
@@ -836,6 +857,7 @@ function clearRingDirectStyles() {
     el.style.removeProperty('transform');
     el.style.removeProperty('opacity');
     el.style.removeProperty('z-index');
+    el.style.removeProperty('visibility');
   }
 }
 
@@ -854,6 +876,7 @@ function paintRingDirect(tx: number) {
     el.style.transition = 'none';
     el.style.transform = transform;
     el.style.opacity = String(opacity);
+    el.style.visibility = opacity > 0.002 ? 'visible' : 'hidden';
     el.style.zIndex = String(zIndex);
   };
 
@@ -864,42 +887,42 @@ function paintRingDirect(tx: number) {
 
 function finishRingSpring() {
   stopRingSpring();
+  cancelRingUnfreezeRafs();
   const committed = ringCommitDir;
   ringCommitDir = null;
   ringDragX = 0;
   ringTargetX = 0;
   ringVelocity = 0;
 
+  // Keep CSS transitions hard-disabled across all 3 slots while rotating centerSlotId
+  // so recycled sibling slot (next-next song) teleports invisibly at 0ms instead of crossing center!
+  ringPostCommitFreeze.value = true;
+
   if (committed) {
     // Rotate ring center in-place: the incoming slot already sitting at tx=0 stays at tx=0!
     centerSlotId.value = rotateRingCenter(centerSlotId.value, committed);
   }
 
-  // Keep transition disabled while Vue commits the rotated idle styles so 0 reverse motion occurs
-  for (const id of RING_SLOT_IDS) {
-    const el = slotEls[id];
-    if (el) el.style.transition = 'none';
-  }
-
   ringSwipeActive = false;
-  syncIdleSlotUrls();
+  syncIdleSlotUrls(Boolean(committed));
+
+  // Release direct-DOM gesture lock: Vue will now commit the exact rotated idle transform/opacity/visibility
+  // onto every slot in one atomic render (NEVER delete transform/opacity after Vue patches!).
+  ringGestureLocked.value = false;
 
   void nextTick(() => {
-    // Flush style snapshot in idle coordinates before releasing inline transition override
-    clearRingDirectStyles();
     for (const id of RING_SLOT_IDS) {
       const el = slotEls[id];
       if (el) {
-        el.style.transition = 'none';
+        el.style.removeProperty('transition');
         void el.offsetWidth;
       }
     }
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        for (const id of RING_SLOT_IDS) {
-          const el = slotEls[id];
-          if (el) el.style.removeProperty('transition');
-        }
+    ringUnfreezeRaf1 = requestAnimationFrame(() => {
+      ringUnfreezeRaf1 = 0;
+      ringUnfreezeRaf2 = requestAnimationFrame(() => {
+        ringUnfreezeRaf2 = 0;
+        ringPostCommitFreeze.value = false;
       });
     });
   });
@@ -986,6 +1009,11 @@ function getSlotIdleStyle(slotId: RingSlotId) {
     height: `${cr.height.toFixed(2)}px`,
   };
 
+  // While direct-DOM 120Hz swipe/spring owns transform/opacity/visibility, keep Vue hands-off!
+  if (ringGestureLocked.value) {
+    return basePos;
+  }
+
   const assign = ringAssignment.value;
   const stride = getPortraitStride();
 
@@ -999,17 +1027,20 @@ function getSlotIdleStyle(slotId: RingSlotId) {
       ...basePos,
       transform: tf.transform,
       opacity: '1',
+      visibility: 'visible' as const,
       zIndex: '24',
-      transition: artworkReadyForTransition.value ? undefined : 'none',
+      pointerEvents: 'auto' as const,
+      transition: artworkReadyForTransition.value && !ringPostCommitFreeze.value ? undefined : 'none',
     };
   }
 
-  // Off-screen sibling slot rests invisibly at -stride / +stride
+  // Off-screen sibling slot rests invisibly at -stride / +stride with zero transition
   const offX = slotId === assign.prev ? -stride : stride;
   return {
     ...basePos,
     transform: `perspective(1000px) translate3d(${offX.toFixed(2)}px, 0, 0) scale3d(0.84, 0.84, 1)`,
     opacity: '0',
+    visibility: 'hidden' as const,
     zIndex: '23',
     pointerEvents: 'none' as const,
     transition: 'none',
@@ -1236,6 +1267,9 @@ watch(
       orientationPhase.value = 'idle';
       detachSlotObserver();
       stopRingSpring();
+      cancelRingUnfreezeRafs();
+      ringGestureLocked.value = false;
+      ringPostCommitFreeze.value = false;
       clearRingDirectStyles();
       ringSwipeActive = false;
       ringCommitDir = null;
@@ -1304,6 +1338,7 @@ onUnmounted(() => {
   detachSlotObserver();
   clearOrientationTransitionTimers();
   stopRingSpring();
+  cancelRingUnfreezeRafs();
   clearLyricsHideTimer();
   cancelQueueDrag();
   clearClimaxRetryTimer();
@@ -1403,11 +1438,15 @@ function onHandleTouchEnd() {
 
 function onCoverTouchStart(e: TouchEvent) {
   if (isLandscape.value || ui.nowPlayingMode !== 'cover') return;
+  cancelRingUnfreezeRafs();
   // If a prior commit spring was still settling, finalize it immediately so rapid flicks feel instant!
   if (ringCommitDir) {
     finishRingSpring();
   } else {
     stopRingSpring();
+    if (ringGestureLocked.value) {
+      finishRingSpring();
+    }
   }
   const touch = e.touches[0];
   if (!touch) return;
@@ -1431,6 +1470,7 @@ function onCoverTouchMove(e: TouchEvent) {
       coverGestureAxis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
       if (coverGestureAxis === 'x') {
         ringSwipeActive = true;
+        ringGestureLocked.value = true;
       } else if (coverGestureAxis === 'y' && dy > 0) {
         isDraggingSheet.value = true;
       }
@@ -1705,6 +1745,7 @@ onUnmounted(() => {
             class="np-shared-artwork"
             :class="{
               'is-center-slot': slotId === centerSlotId,
+              'is-ring-locked': ringGestureLocked || ringPostCommitFreeze,
               'is-paused-depth': slotId === centerSlotId && !player.isPlaying,
             }"
             :style="getSlotIdleStyle(slotId)"
@@ -2738,7 +2779,7 @@ onUnmounted(() => {
   pointer-events: auto;
 }
 
-/* 3 Permanent Ring Artwork Slots: active slot handles Cover <-> Mini hero morph cleanly! */
+/* 3 Permanent Ring Artwork Slots: ONLY active unlocked center slot animates Cover <-> Mini hero morph! */
 .np-shared-artwork {
   position: absolute;
   border-radius: 22px;
@@ -2746,13 +2787,22 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.08);
   transform-origin: center center;
   box-shadow: 0 24px 58px rgba(0, 0, 0, 0.48), 0 8px 20px rgba(0, 0, 0, 0.28);
+  transition: none;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  cursor: pointer;
+}
+
+.np-shared-artwork.is-center-slot:not(.is-ring-locked) {
   transition:
     transform 390ms var(--spring-ease),
     opacity 220ms ease,
     box-shadow 360ms var(--spring-ease);
-  will-change: transform, opacity;
-  backface-visibility: hidden;
-  cursor: pointer;
+}
+
+.np-shared-artwork.is-ring-locked,
+.np-shared-artwork:not(.is-center-slot) {
+  transition: none !important;
 }
 
 .np-shared-artwork.is-paused-depth {

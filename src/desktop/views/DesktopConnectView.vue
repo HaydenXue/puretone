@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconDeviceMobile from '@iconify/icons-tabler/device-mobile';
@@ -13,6 +13,7 @@ import iconFolderOpen from '@iconify/icons-tabler/folder-open';
 import iconServer from '@iconify/icons-tabler/server';
 import iconDisc from '@iconify/icons-tabler/disc';
 import iconArrowRight from '@iconify/icons-tabler/arrow-right';
+import iconPlugOff from '@iconify/icons-tabler/plug-off';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { executeFullWebDavSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
@@ -33,6 +34,7 @@ const accounts = useAccountsStore();
 const ui = useUiStore();
 
 const activeTab = ref<ConnectTab>('lan');
+const tabDirection = ref<'forward' | 'backward'>('forward');
 const syncingNas = ref(false);
 const davStatusMsg = ref('');
 const davStatusOk = ref<boolean | null>(null);
@@ -41,6 +43,25 @@ const tabOptions = [
   { id: 'lan', label: '局域网接力 · 无损 NAS' },
   { id: 'cloud', label: '跨网 WebDAV 云同步' },
 ];
+
+watch(activeTab, (next, prev) => {
+  const prevIdx = tabOptions.findIndex((o) => o.id === prev);
+  const nextIdx = tabOptions.findIndex((o) => o.id === next);
+  tabDirection.value = nextIdx >= prevIdx ? 'forward' : 'backward';
+});
+
+const tabTransitionName = computed(() =>
+  tabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+);
+
+const onlineClientsCount = computed(
+  () => connect.hostInfo.connectedClients.filter((c) => c.online !== false).length,
+);
+
+async function handleDisconnectClient(deviceId: string, deviceName: string) {
+  await connect.disconnectPcClient(deviceId);
+  ui.showToast(`已移除「${deviceName}」的连接授权`);
+}
 
 const qr = computed(() =>
   buildQrSvgPath(connect.hostInfo.pairingUrl || `http://${connect.hostInfo.hostIp}:${connect.hostInfo.port}/`),
@@ -153,8 +174,10 @@ async function handleSyncWebDavNow() {
         </div>
       </header>
 
+      <!-- Apple Directional Spring Tab Transition -->
+      <Transition :name="tabTransitionName" mode="out-in">
       <!-- ================= TAB 1: LAN CONTINUITY + PC LOSSLESS NAS ================= -->
-      <div v-if="activeTab === 'lan'" class="dt-connect-main-grid">
+      <div v-if="activeTab === 'lan'" key="lan" class="dt-connect-main-grid">
         <!-- Left / Top Hero: Apple AirDrop / Continuity QR Studio -->
         <section
           class="dt-editorial-hero rounded-[24px] p-6 space-y-5 min-w-0"
@@ -162,7 +185,10 @@ async function handleSyncWebDavNow() {
         >
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-center gap-3.5 min-w-0">
-              <div class="w-12 h-12 rounded-[15px] bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shadow-sm shrink-0">
+              <div
+                class="w-12 h-12 rounded-[15px] text-white flex items-center justify-center shadow-md shrink-0"
+                style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
+              >
                 <Icon :icon="iconWifi" class="w-6 h-6" />
               </div>
               <div class="min-w-0">
@@ -274,7 +300,10 @@ async function handleSyncWebDavNow() {
           <section class="dt-glass-card rounded-[22px] p-5 space-y-4 min-w-0" data-desktop-connect-nas-card>
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10.5 h-10.5 rounded-[13px] pt-tone-success flex items-center justify-center shrink-0">
+                <div
+                  class="w-10.5 h-10.5 rounded-[13px] text-white flex items-center justify-center shrink-0 shadow-sm"
+                  style="background: linear-gradient(135deg, #10b981 0%, #059669 55%, #06b6d4 100%);"
+                >
                   <Icon :icon="iconServer" class="w-5.5 h-5.5" />
                 </div>
                 <div class="min-w-0">
@@ -334,9 +363,14 @@ async function handleSyncWebDavNow() {
           <section class="dt-glass-card rounded-[22px] p-5 space-y-3.5">
             <div class="flex items-center justify-between gap-2">
               <div class="text-[14px] font-bold text-[var(--text-primary)]">
-                已连接移动设备 ({{ connect.hostInfo.connectedClients.length }})
+                已配对移动设备 ({{ connect.hostInfo.connectedClients.length }})
               </div>
-              <span class="text-[11.5px] text-[var(--text-tertiary)]">同 Wi-Fi 实时在线</span>
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                :class="onlineClientsCount > 0 ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-tertiary)]'"
+              >
+                {{ onlineClientsCount > 0 ? `${onlineClientsCount} 台在线` : '暂无在线' }}
+              </span>
             </div>
 
             <div v-if="connect.hostInfo.connectedClients.length" class="space-y-2">
@@ -346,7 +380,14 @@ async function handleSyncWebDavNow() {
                 class="px-3.5 py-2.5 rounded-[14px] bg-[var(--bg-subtle)] flex items-center justify-between gap-2.5"
               >
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-8.5 h-8.5 rounded-[10px] pt-tone-success flex items-center justify-center shrink-0">
+                  <div
+                    class="w-8.5 h-8.5 rounded-[10px] text-white flex items-center justify-center shrink-0 shadow-xs"
+                    :style="
+                      client.online !== false
+                        ? 'background: linear-gradient(135deg, #22c55e 0%, #10b981 100%);'
+                        : 'background: linear-gradient(135deg, #64748b 0%, #94a3b8 100%);'
+                    "
+                  >
                     <Icon :icon="iconDeviceMobile" class="w-4.5 h-4.5" />
                   </div>
                   <div class="min-w-0">
@@ -358,9 +399,22 @@ async function handleSyncWebDavNow() {
                     </div>
                   </div>
                 </div>
-                <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold pt-tone-success shrink-0">
-                  在线
-                </span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[10.5px] font-bold shrink-0"
+                    :class="client.online !== false ? 'pt-tone-success' : 'pt-tone-warning'"
+                  >
+                    {{ client.online !== false ? '实时在线' : '已离线' }}
+                  </span>
+                  <button
+                    type="button"
+                    class="w-7 h-7 rounded-full border-0 pt-tone-danger flex items-center justify-center cursor-pointer dt-spring-press"
+                    title="断开并移除此设备授权"
+                    @click="handleDisconnectClient(client.deviceId, client.deviceName)"
+                  >
+                    <Icon :icon="iconPlugOff" class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -390,10 +444,13 @@ async function handleSyncWebDavNow() {
       </div>
 
       <!-- ================= TAB 2: CROSS-NETWORK WEBDAV CLOUD SYNC ================= -->
-      <section v-else class="max-w-[780px] dt-glass-card rounded-[24px] p-6 space-y-5" data-desktop-connect-cloud-panel>
+      <section v-else key="cloud" class="max-w-[780px] dt-glass-card rounded-[24px] p-6 space-y-5" data-desktop-connect-cloud-panel>
         <div class="flex items-start justify-between gap-4">
           <div class="flex items-center gap-3.5 min-w-0">
-            <div class="w-11 h-11 rounded-[14px] pt-tone-info flex items-center justify-center shrink-0">
+            <div
+              class="w-11 h-11 rounded-[14px] text-white flex items-center justify-center shrink-0 shadow-sm"
+              style="background: linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%);"
+            >
               <Icon :icon="iconCloud" class="w-5.5 h-5.5" />
             </div>
             <div class="min-w-0">
@@ -522,6 +579,7 @@ async function handleSyncWebDavNow() {
           </button>
         </div>
       </section>
+      </Transition>
     </div>
   </div>
 </template>

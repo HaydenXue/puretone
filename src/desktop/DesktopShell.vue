@@ -11,7 +11,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
-import { mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
+import { buildLocalSyncEnvelope, mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { isDesktopRuntime, prewarmTauriBindings } from '@/platform/runtime';
@@ -25,7 +25,6 @@ import DesktopMiniPlayer from './DesktopMiniPlayer.vue';
 import DesktopContextMenu from './DesktopContextMenu.vue';
 import DesktopMvModal from './components/DesktopMvModal.vue';
 import DesktopImportPlaylistModal from './components/DesktopImportPlaylistModal.vue';
-import DesktopCommandPalette from './components/DesktopCommandPalette.vue';
 import DesktopTrackDiagnosticsModal from './components/DesktopTrackDiagnosticsModal.vue';
 import { resolveDesktopRouteComponent } from './desktopRouteMap';
 import { useDesktopStore } from './desktopState';
@@ -192,13 +191,13 @@ useDesktopShortcuts({
   onVolumeUp: () => desktop.adjustVolume(0.05),
   onVolumeDown: () => desktop.adjustVolume(-0.05),
   onToggleMute: () => desktop.toggleMute(),
-  onFocusSearch: () => desktop.toggleCommandPalette(),
+  onFocusSearch: () => desktop.requestFocusSearch(),
   onFocusPageFilter: () => {
     const name = String(route.name || '');
     if (FILTERABLE_ROUTES.has(name)) {
       desktop.requestFocusPageFilter();
     } else {
-      desktop.openCommandPalette();
+      desktop.requestFocusSearch();
     }
   },
   onLocateCurrent: () => desktop.requestLocateCurrentSong(),
@@ -401,11 +400,25 @@ async function activatePcConnectRuntime() {
     },
     onStatsMerge(payload, fromName) {
       void mergeIncomingLanStatsPayload(payload).then(() => {
-        ui.showToast(`已合并来自「${fromName}」的听歌档案与最近播放`);
+        void refreshCachedPcStatsEnvelope();
+        ui.showToast(`已与「${fromName}」完成听歌档案双向累加同步`);
       });
     },
     onTrackReceived(ev) {
       ui.showToast(`收到局域网曲目：${ev.fileName}`);
+    },
+    onPeerConnected(peer) {
+      ui.showToast(`「${peer.deviceName || '弥音手机端'}」已连接本台电脑`, 2600);
+    },
+    onPeerDisconnected(ev) {
+      const label = ev.deviceName || '移动设备';
+      const msg =
+        ev.reason === 'client_disconnect'
+          ? `「${label}」已主动断开弥音接力连接`
+          : ev.reason === 'host_revoked'
+            ? `已移除设备「${label}」的连接授权`
+            : `「${label}」已离线断开连接`;
+      ui.showToast(msg, 3000);
     },
   });
 
@@ -413,12 +426,33 @@ async function activatePcConnectRuntime() {
     clearInterval(connectSnapTimer);
     connectSnapTimer = null;
   }
+  await refreshCachedPcStatsEnvelope();
   emitPcConnectSnapshotNow();
   void connect.syncPcLocalLibraryToNas();
   connectSnapTimer = setInterval(() => {
     emitPcConnectSnapshotNow();
   }, 500);
 }
+
+let cachedPcStatsEnvelopeJson = '';
+async function refreshCachedPcStatsEnvelope() {
+  if (!isDesktopRuntime()) return;
+  try {
+    const env = await buildLocalSyncEnvelope();
+    cachedPcStatsEnvelopeJson = JSON.stringify(env);
+  } catch {
+    // non-fatal
+  }
+}
+
+watch(
+  () => [stats.totalSeconds, stats.totalPlays, player.recentPlays.length] as const,
+  () => {
+    if (isDesktopRuntime() && plugins.hasDeviceConnectCapability) {
+      void refreshCachedPcStatsEnvelope();
+    }
+  },
+);
 
 function emitPcConnectSnapshotNow() {
   if (!isDesktopRuntime() || !plugins.hasDeviceConnectCapability) return;
@@ -440,7 +474,7 @@ function emitPcConnectSnapshotNow() {
     qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
     queueJson: JSON.stringify(player.queue.slice(0, 120)),
     currentIndex: player.currentIndex,
-    statsJson: JSON.stringify({ totalSeconds: stats.totalSeconds }),
+    statsJson: cachedPcStatsEnvelopeJson || JSON.stringify({ totalSeconds: stats.totalSeconds }),
   });
 }
 
@@ -792,8 +826,7 @@ onUnmounted(() => {
     <!-- Full-Window / Full-Screen Immersive Stage -->
     <DesktopImmersiveStage />
 
-    <!-- Global Desktop Glass Right-Click Menu, Command Palette & Modals -->
-    <DesktopCommandPalette />
+    <!-- Global Desktop Glass Right-Click Menu & Modals -->
     <DesktopContextMenu />
     <DesktopMvModal />
     <DesktopImportPlaylistModal />

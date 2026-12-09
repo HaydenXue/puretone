@@ -61,6 +61,22 @@ export interface PairedConnectHost {
   autoMatched?: boolean;
 }
 
+export type ConnectConnectionState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'auth_expired'
+  | 'pc_disabled'
+  | 'offline';
+
+export interface ConnectDisconnectNotice {
+  deviceName: string;
+  reason: 'auth_expired' | 'pc_disabled' | 'offline' | 'manual' | 'plugin_disabled';
+  message: string;
+  seq: number;
+}
+
 export interface RemoteHostStatus {
   deviceId: string;
   deviceName: string;
@@ -202,24 +218,60 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   const pairedHosts = ref<PairedConnectHost[]>([]);
   const activeRemoteHost = ref<PairedConnectHost | null>(null);
   const remoteStatus = ref<RemoteHostStatus | null>(null);
+  const connectionState = ref<ConnectConnectionState>('disconnected');
+  const connectionNotice = ref('');
+  const lastActionError = ref('');
+  const lastVerifiedAt = ref(0);
+  const lastDisconnectNotice = ref<ConnectDisconnectNotice | null>(null);
   const receivedTracks = ref<ConnectTrackReceivedEvent[]>([]);
   const lastHandoffNotice = ref('');
   const handoffSuggestion = ref<HandoffSuggestionBanner | null>(null);
   let handoffSuggestionTimer: ReturnType<typeof setTimeout> | null = null;
   let pcServiceActive = false;
+  let consecutivePollFailures = 0;
+  let disconnectNoticeSeq = 0;
+  let savedUserIdGetter: (() => string | number | null | undefined) | null = null;
 
   // Cross-Network WebDAV Bidirectional Sync state
   const webdavConfig = ref<WebDavConfig>({ ...DEFAULT_WEBDAV_CONFIG });
   const webdavSyncing = ref(false);
   const webdavTesting = ref(false);
 
+  const isHostOnline = computed(
+    () => Boolean(activeRemoteHost.value) && connectionState.value === 'connected',
+  );
+
   const hasLivePeers = computed(
     () =>
-      hostInfo.value.connectedClients.length > 0 ||
+      hostInfo.value.connectedClients.some((c) => c.online !== false) ||
       hostInfo.value.peers.length > 0 ||
       discoveredHosts.value.length > 0 ||
-      Boolean(activeRemoteHost.value),
+      isHostOnline.value,
   );
+
+  function transitionConnectionState(
+    next: ConnectConnectionState,
+    notice = '',
+    disconnectReason?: ConnectDisconnectNotice['reason'],
+  ) {
+    const prev = connectionState.value;
+    connectionState.value = next;
+    connectionNotice.value = notice;
+    if (
+      prev === 'connected' &&
+      (next === 'offline' || next === 'auth_expired' || next === 'pc_disabled' || next === 'disconnected') &&
+      disconnectReason
+    ) {
+      const hostName = activeRemoteHost.value?.deviceName || '弥音 PC';
+      disconnectNoticeSeq += 1;
+      lastDisconnectNotice.value = {
+        deviceName: hostName,
+        reason: disconnectReason,
+        message: notice || `与「${hostName}」的连接已断开`,
+        seq: disconnectNoticeSeq,
+      };
+    }
+  }
 
   let pcListenersBound = false;
   let hostPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -286,6 +338,11 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     hostInfo.value = await tauriConnectBridge.rotatePin().catch(() => hostInfo.value);
   }
 
+  async function disconnectPcClient(deviceId: string) {
+    if (!isDesktopRuntime() || !deviceId) return;
+    hostInfo.value = await tauriConnectBridge.disconnectClient(deviceId).catch(() => hostInfo.value);
+  }
+
   async function pushPcPlaybackSnapshot(snapshot: ConnectPlaybackSnapshotPayload) {
     if (!isDesktopRuntime()) return;
     await tauriConnectBridge.updateSnapshot(snapshot).catch(() => {});
@@ -306,10 +363,10 @@ export const useConnectStore = defineStore('meluneConnect', () => {
         sourceTracks = scanRes.tracks || [];
       }
       const payload: ConnectNasTrackInput[] = sourceTracks
-        .filter((t) => Boolean(t.id && t.contentUri))
+        .filter((t) => Boolean(t.id && (t.relativePath || t.contentUri)))
         .map((t) => ({
           id: t.id,
-          path: t.contentUri,
+          path: t.relativePath || t.contentUri,
           title: t.title || t.fileName || '未知歌曲',
           artist: t.artist || '本地音乐',
           album: t.album || t.folder || 'PC 本地曲库',
@@ -359,6 +416,8 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     onHandoffPulled: (toName: string) => void;
     onStatsMerge?: (payload: Record<string, any>, fromName: string) => void;
     onTrackReceived?: (ev: ConnectTrackReceivedEvent) => void;
+    onPeerConnected?: (peer: ConnectPeerInfo) => void;
+    onPeerDisconnected?: (ev: { deviceId: string; deviceName: string; reason?: string }) => void;
   }) {
     if (!isDesktopRuntime()) return;
     pcServiceActive = true;
@@ -415,9 +474,15 @@ export const useConnectStore = defineStore('meluneConnect', () => {
         receivedTracks.value = [ev, ...receivedTracks.value].slice(0, 20);
         handlers.onTrackReceived?.(ev);
       });
-      await tauriConnectBridge.onPeerConnected(() => {
+      await tauriConnectBridge.onPeerConnected((peer) => {
         if (!pcServiceActive) return;
         void refreshPcHostInfo();
+        handlers.onPeerConnected?.(peer);
+      });
+      await tauriConnectBridge.onPeerDisconnected((ev) => {
+        if (!pcServiceActive) return;
+        void refreshPcHostInfo();
+        handlers.onPeerDisconnected?.(ev);
       });
     }
 
@@ -568,6 +633,9 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       upsertPairedHost(host);
       await persistPairedHosts();
       activeRemoteHost.value = host;
+      consecutivePollFailures = 0;
+      lastVerifiedAt.value = Date.now();
+      transitionConnectionState('connected', '');
       void pollActiveRemoteStatus();
       return { ok: true, host };
     } catch (err: any) {
@@ -575,36 +643,83 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     }
   }
 
-  function upsertPairedHost(host: PairedConnectHost) {
-    const idx = pairedHosts.value.findIndex((h) => h.deviceId === host.deviceId);
-    if (idx >= 0) {
-      pairedHosts.value[idx] = host;
-    } else {
-      pairedHosts.value.unshift(host);
-    }
+  async function trySilentAutoAuthByAddress(
+    hostIp: string,
+    port: number,
+    userid?: string | number | null,
+    clientDeviceName = '弥音手机端',
+  ): Promise<PairedConnectHost | null> {
+    const uid = userid ?? savedUserIdGetter?.();
+    const secret = deriveAccountConnectSecret(uid);
+    if (!secret) return null;
+    const base = `http://${hostIp}:${port}`;
+    const chalRes = await connectLanFetch({
+      method: 'GET',
+      url: `${base}/api/v1/challenge`,
+      callTimeoutMs: 4000,
+    }).catch(() => null);
+    if (!chalRes || chalRes.status !== 200) return null;
+    const chal = JSON.parse(chalRes.body || '{}');
+    const nonce = String(chal.nonce || '');
+    const remoteFp = String(chal.accountFp || '');
+    if (!nonce || !remoteFp) return null;
+    const myFp = await sha256Fingerprint24(secret);
+    if (!myFp || myFp !== remoteFp) return null;
+
+    const cid = await ensureLocalDeviceId();
+    const proof = await hmacSha256Hex(secret, `${nonce}:${cid}`);
+    if (!proof) return null;
+
+    const authRes = await connectLanFetch({
+      method: 'POST',
+      url: `${base}/api/v1/auth/auto`,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce,
+        clientDeviceId: cid,
+        clientDeviceName,
+        platform: isDesktopRuntime() ? 'desktop' : 'android',
+        proof,
+      }),
+      callTimeoutMs: 5000,
+    }).catch(() => null);
+    if (!authRes || authRes.status !== 200) return null;
+    const authJson = JSON.parse(authRes.body || '{}');
+    if (!authJson.ok || !authJson.token) return null;
+
+    const paired: PairedConnectHost = {
+      deviceId: String(authJson.deviceId || chal.deviceId || `pc-${hostIp}`),
+      deviceName: String(authJson.deviceName || chal.deviceName || `MELUNE PC (${hostIp})`),
+      platform: String(chal.platform || 'windows'),
+      hostIp,
+      port,
+      token: String(authJson.token),
+      accountFp: remoteFp,
+      lastSeenAt: Date.now(),
+      autoMatched: true,
+    };
+    upsertPairedHost(paired);
+    await persistPairedHosts();
+    return paired;
   }
 
-  async function scanLanHostsOnce(userid?: string | number | null) {
-    if (isDesktopRuntime()) return;
-    const peers = await echoSystem.getDiscoveredLanPeers().catch(() => []);
-    discoveredHosts.value = peers;
-    for (const p of peers) {
-      const auto = await trySilentAutoConnectPeer(p, userid).catch(() => null);
-      if (auto && !activeRemoteHost.value) {
-        activeRemoteHost.value = auto;
-      }
-    }
-  }
-
-  async function pollActiveRemoteStatus(): Promise<RemoteHostStatus | null> {
+  async function verifyOrReconnectActiveHost(
+    userid?: string | number | null,
+    options: { silentFailureThreshold?: number } = {},
+  ): Promise<boolean> {
     const host = activeRemoteHost.value;
-    if (!host) return null;
+    if (!host) {
+      transitionConnectionState('disconnected', '');
+      return false;
+    }
+    const failThreshold = Math.max(1, options.silentFailureThreshold ?? 1);
+    const uid = userid ?? savedUserIdGetter?.();
     try {
       const res = await connectLanFetch({
         method: 'GET',
         url: `http://${host.hostIp}:${host.port}/api/v1/status`,
         headers: { Authorization: `Bearer ${host.token}` },
-        callTimeoutMs: 4500,
+        callTimeoutMs: 4200,
       });
       if (res.status === 200) {
         const data = JSON.parse(res.body || '{}');
@@ -614,13 +729,131 @@ export const useConnectStore = defineStore('meluneConnect', () => {
             deviceName: String(data.deviceName || host.deviceName),
             playback: data.playback as ConnectPlaybackSnapshotPayload,
           };
-          return remoteStatus.value;
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          if (data.deviceName && host.deviceName !== data.deviceName) {
+            host.deviceName = String(data.deviceName);
+          }
+          transitionConnectionState('connected', '');
+          return true;
         }
       }
+      if (res.status === 401) {
+        // Attempt transparent same-account HMAC re-handshake before reporting expired token
+        const refreshed = await trySilentAutoAuthByAddress(host.hostIp, host.port, uid).catch(() => null);
+        if (refreshed) {
+          activeRemoteHost.value = refreshed;
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          transitionConnectionState('connected', '');
+          void pollActiveRemoteStatus();
+          return true;
+        }
+        remoteStatus.value = null;
+        transitionConnectionState(
+          'auth_expired',
+          '配对令牌已失效，请重新扫码配对',
+          'auth_expired',
+        );
+        return false;
+      }
+      if (res.status === 503) {
+        remoteStatus.value = null;
+        transitionConnectionState(
+          'pc_disabled',
+          '电脑端已停用「弥音接力」插件或关闭发现服务',
+          'pc_disabled',
+        );
+        return false;
+      }
     } catch {
-      // non-fatal
+      // network unreachable / refused / timeout
     }
-    return null;
+
+    consecutivePollFailures += 1;
+    if (consecutivePollFailures < failThreshold && connectionState.value === 'connected') {
+      transitionConnectionState('reconnecting', '连接波动，正在尝试重新连接电脑…');
+      return false;
+    }
+    remoteStatus.value = null;
+    transitionConnectionState(
+      'offline',
+      `与「${host.deviceName}」连接已断开，请确认电脑端已启动且处于同一 Wi-Fi`,
+      'offline',
+    );
+    return false;
+  }
+
+  async function disconnectActiveHost(forget = false): Promise<void> {
+    const host = activeRemoteHost.value;
+    if (host) {
+      await connectLanFetch({
+        method: 'POST',
+        url: `http://${host.hostIp}:${host.port}/api/v1/auth/disconnect`,
+        headers: { Authorization: `Bearer ${host.token}` },
+        callTimeoutMs: 2500,
+      }).catch(() => {});
+      if (forget) {
+        pairedHosts.value = pairedHosts.value.filter(
+          (h) => h.deviceId !== host.deviceId && !(h.hostIp === host.hostIp && h.port === host.port),
+        );
+        await persistPairedHosts();
+      }
+    }
+    stopRemoteStatusPolling();
+    activeRemoteHost.value = null;
+    remoteStatus.value = null;
+    nasTracks.value = [];
+    nasTotal.value = 0;
+    nasError.value = '';
+    consecutivePollFailures = 0;
+    transitionConnectionState('disconnected', '', 'manual');
+  }
+
+  function upsertPairedHost(host: PairedConnectHost) {
+    const idx = pairedHosts.value.findIndex(
+      (h) => h.deviceId === host.deviceId || (h.hostIp === host.hostIp && h.port === host.port),
+    );
+    if (idx >= 0) {
+      pairedHosts.value[idx] = host;
+    } else {
+      pairedHosts.value.unshift(host);
+    }
+  }
+
+  async function scanLanHostsOnce(userid?: string | number | null) {
+    if (isDesktopRuntime()) return;
+    const uid = userid ?? savedUserIdGetter?.();
+    const peers = await echoSystem.getDiscoveredLanPeers().catch(() => []);
+    discoveredHosts.value = peers;
+    let promoted = false;
+    for (const p of peers) {
+      const auto = await trySilentAutoConnectPeer(p, uid).catch(() => null);
+      if (auto) {
+        const shouldAdopt =
+          !activeRemoteHost.value ||
+          connectionState.value !== 'connected' ||
+          activeRemoteHost.value.hostIp === auto.hostIp;
+        if (shouldAdopt) {
+          activeRemoteHost.value = auto;
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          transitionConnectionState('connected', '');
+          promoted = true;
+          void pollActiveRemoteStatus();
+          break;
+        }
+      }
+    }
+    if (!promoted && activeRemoteHost.value && connectionState.value !== 'connected') {
+      await verifyOrReconnectActiveHost(uid, { silentFailureThreshold: 1 });
+    }
+  }
+
+  async function pollActiveRemoteStatus(): Promise<RemoteHostStatus | null> {
+    if (!activeRemoteHost.value) return null;
+    const ok = await verifyOrReconnectActiveHost(savedUserIdGetter?.(), { silentFailureThreshold: 2 });
+    return ok ? remoteStatus.value : null;
   }
 
   function startRemoteStatusPolling() {
@@ -630,7 +863,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       if (activeRemoteHost.value) {
         void pollActiveRemoteStatus();
       }
-    }, 1400);
+    }, 1800);
   }
 
   function stopRemoteStatusPolling() {
@@ -640,26 +873,58 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     }
   }
 
-  async function sendRemoteControl(command: string, value?: unknown): Promise<boolean> {
-    const host = activeRemoteHost.value;
+  async function sendRemoteControl(
+    command: string,
+    value?: unknown,
+    options?: { skipImmediatePoll?: boolean },
+  ): Promise<boolean> {
+    let host = activeRemoteHost.value;
     if (!host) return false;
-    try {
-      const res = await connectLanFetch({
-        method: 'POST',
-        url: `http://${host.hostIp}:${host.port}/api/v1/control`,
-        headers: {
-          Authorization: `Bearer ${host.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ command, value }),
-        callTimeoutMs: 4500,
-      });
-      if (res.status === 200) {
-        setTimeout(() => void pollActiveRemoteStatus(), 180);
-        return true;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await connectLanFetch({
+          method: 'POST',
+          url: `http://${host.hostIp}:${host.port}/api/v1/control`,
+          headers: {
+            Authorization: `Bearer ${host.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ command, value }),
+          callTimeoutMs: 4500,
+        });
+        if (res.status === 200) {
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          if (connectionState.value !== 'connected') {
+            transitionConnectionState('connected', '');
+          }
+          if (!options?.skipImmediatePoll) {
+            setTimeout(() => void pollActiveRemoteStatus(), 200);
+          }
+          return true;
+        }
+        if (res.status === 401 && attempt === 0) {
+          const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+          if (recovered && activeRemoteHost.value) {
+            host = activeRemoteHost.value;
+            continue;
+          }
+        }
+        if (res.status === 401) {
+          lastActionError.value = '配对令牌已失效，请重新扫码配对';
+          transitionConnectionState('auth_expired', lastActionError.value, 'auth_expired');
+        } else if (res.status === 503) {
+          lastActionError.value = '电脑端未开启「弥音接力」插件';
+          transitionConnectionState('pc_disabled', lastActionError.value, 'pc_disabled');
+        }
+        return false;
+      } catch {
+        lastActionError.value = `无法连接到「${host.deviceName}」，请确认电脑已启动且处于同一 Wi-Fi`;
+        if (attempt === 0) {
+          await verifyOrReconnectActiveHost(savedUserIdGetter?.(), { silentFailureThreshold: 1 });
+        }
+        return false;
       }
-    } catch {
-      // ignore
     }
     return false;
   }
@@ -671,31 +936,59 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     isPlaying: boolean;
     playMode: PlayMode;
   }): Promise<boolean> {
-    const host = activeRemoteHost.value;
-    if (!host) return false;
-    try {
-      const res = await connectLanFetch({
-        method: 'POST',
-        url: `http://${host.hostIp}:${host.port}/api/v1/handoff/push`,
-        headers: {
-          Authorization: `Bearer ${host.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          queue: payload.queue.slice(0, 150),
-          currentIndex: payload.currentIndex,
-          positionMs: payload.positionMs,
-          isPlaying: payload.isPlaying,
-          playMode: payload.playMode,
-        }),
-        callTimeoutMs: 8000,
-      });
-      if (res.status === 200) {
-        setTimeout(() => void pollActiveRemoteStatus(), 250);
-        return true;
+    let host = activeRemoteHost.value;
+    if (!host) {
+      lastActionError.value = '尚未连接任何电脑设备';
+      return false;
+    }
+    lastActionError.value = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await connectLanFetch({
+          method: 'POST',
+          url: `http://${host.hostIp}:${host.port}/api/v1/handoff/push`,
+          headers: {
+            Authorization: `Bearer ${host.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            queue: payload.queue.slice(0, 150),
+            currentIndex: payload.currentIndex,
+            positionMs: payload.positionMs,
+            isPlaying: payload.isPlaying,
+            playMode: payload.playMode,
+          }),
+          callTimeoutMs: 8000,
+        });
+        if (res.status === 200) {
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          transitionConnectionState('connected', '');
+          setTimeout(() => void pollActiveRemoteStatus(), 250);
+          return true;
+        }
+        if (res.status === 401 && attempt === 0) {
+          const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+          if (recovered && activeRemoteHost.value) {
+            host = activeRemoteHost.value;
+            continue;
+          }
+        }
+        if (res.status === 401) {
+          lastActionError.value = '配对令牌已失效，请重新扫码配对';
+          transitionConnectionState('auth_expired', lastActionError.value, 'auth_expired');
+        } else if (res.status === 503) {
+          lastActionError.value = '电脑端已停用「弥音接力」插件';
+          transitionConnectionState('pc_disabled', lastActionError.value, 'pc_disabled');
+        } else {
+          lastActionError.value = `推送失败 (HTTP ${res.status})`;
+        }
+        return false;
+      } catch {
+        lastActionError.value = `电脑「${host.deviceName}」已离线或不在同一 Wi-Fi`;
+        transitionConnectionState('offline', lastActionError.value, 'offline');
+        return false;
       }
-    } catch {
-      // ignore
     }
     return false;
   }
@@ -707,40 +1000,67 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     positionMs: number;
     isPlaying: boolean;
     playMode: PlayMode;
+    error?: string;
   }> {
-    const host = activeRemoteHost.value;
+    let host = activeRemoteHost.value;
     if (!host) {
-      return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence' };
+      return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: '尚未连接任何电脑设备' };
     }
-    try {
-      const res = await connectLanFetch({
-        method: 'GET',
-        url: `http://${host.hostIp}:${host.port}/api/v1/handoff/pull`,
-        headers: { Authorization: `Bearer ${host.token}` },
-        callTimeoutMs: 7000,
-      });
-      if (res.status === 200) {
-        const data = JSON.parse(res.body || '{}');
-        const pb = data.playback || {};
-        let queue: Song[] = [];
-        try {
-          queue = JSON.parse(pb.queueJson || '[]');
-        } catch {
-          queue = [];
+    lastActionError.value = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await connectLanFetch({
+          method: 'GET',
+          url: `http://${host.hostIp}:${host.port}/api/v1/handoff/pull`,
+          headers: { Authorization: `Bearer ${host.token}` },
+          callTimeoutMs: 7000,
+        });
+        if (res.status === 200) {
+          const data = JSON.parse(res.body || '{}');
+          const pb = data.playback || {};
+          let queue: Song[] = [];
+          try {
+            queue = JSON.parse(pb.queueJson || '[]');
+          } catch {
+            queue = [];
+          }
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          transitionConnectionState('connected', '');
+          return {
+            ok: queue.length > 0,
+            queue,
+            currentIndex: Math.max(0, Number(pb.currentIndex ?? 0)),
+            positionMs: Math.max(0, Number(pb.positionMs ?? 0)),
+            isPlaying: pb.isPlaying !== false,
+            playMode: (pb.playMode as PlayMode) || 'sequence',
+            error: queue.length > 0 ? undefined : '电脑当前暂无可拉回的播放队列',
+          };
         }
-        return {
-          ok: queue.length > 0,
-          queue,
-          currentIndex: Math.max(0, Number(pb.currentIndex ?? 0)),
-          positionMs: Math.max(0, Number(pb.positionMs ?? 0)),
-          isPlaying: pb.isPlaying !== false,
-          playMode: (pb.playMode as PlayMode) || 'sequence',
-        };
+        if (res.status === 401 && attempt === 0) {
+          const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+          if (recovered && activeRemoteHost.value) {
+            host = activeRemoteHost.value;
+            continue;
+          }
+        }
+        if (res.status === 401) {
+          lastActionError.value = '配对令牌已失效，请重新扫码配对';
+          transitionConnectionState('auth_expired', lastActionError.value, 'auth_expired');
+        } else if (res.status === 503) {
+          lastActionError.value = '电脑端已停用「弥音接力」插件';
+          transitionConnectionState('pc_disabled', lastActionError.value, 'pc_disabled');
+        } else {
+          lastActionError.value = `拉取队列失败 (HTTP ${res.status})`;
+        }
+        return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: lastActionError.value };
+      } catch {
+        lastActionError.value = `电脑「${host.deviceName}」已离线或不在同一 Wi-Fi`;
+        transitionConnectionState('offline', lastActionError.value, 'offline');
+        return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: lastActionError.value };
       }
-    } catch {
-      // ignore
     }
-    return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence' };
+    return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: lastActionError.value || '拉取失败' };
   }
 
   // ==================== MOBILE FOREGROUND ZERO-FRICTION SYNERGY ====================
@@ -748,54 +1068,112 @@ export const useConnectStore = defineStore('meluneConnect', () => {
 
   async function startMobileAutoSynergy(getUserId: () => string | number | null | undefined) {
     if (isDesktopRuntime()) return;
+    savedUserIdGetter = getUserId;
     await hydrateConfig();
     if (!activeRemoteHost.value && pairedHosts.value.length > 0) {
       activeRemoteHost.value = pairedHosts.value[0];
+      transitionConnectionState('connecting', '正在重新连接上次配对的电脑…');
     }
     await echoSystem.startLanDiscovery().catch(() => {});
+    if (activeRemoteHost.value) {
+      void verifyOrReconnectActiveHost(getUserId(), { silentFailureThreshold: 1 });
+    }
     void scanLanHostsOnce(getUserId());
     if (mobileSynergyTimer) clearInterval(mobileSynergyTimer);
     mobileSynergyTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       void scanLanHostsOnce(getUserId());
+      if (activeRemoteHost.value && connectionState.value === 'connected') {
+        void pollActiveRemoteStatus();
+      }
     }, 4500);
   }
 
-  function stopMobileAutoSynergy() {
+  function stopMobileAutoSynergy(options?: { pluginDisabled?: boolean }) {
     if (mobileSynergyTimer) {
       clearInterval(mobileSynergyTimer);
       mobileSynergyTimer = null;
     }
     stopRemoteStatusPolling();
     void echoSystem.stopLanDiscovery().catch(() => {});
+    if (options?.pluginDisabled) {
+      const host = activeRemoteHost.value;
+      if (host) {
+        void connectLanFetch({
+          method: 'POST',
+          url: `http://${host.hostIp}:${host.port}/api/v1/auth/disconnect`,
+          headers: { Authorization: `Bearer ${host.token}` },
+          callTimeoutMs: 2000,
+        }).catch(() => {});
+      }
+      activeRemoteHost.value = null;
+      remoteStatus.value = null;
+      transitionConnectionState('disconnected', '「弥音接力」插件已停用，已断开多端连接', 'plugin_disabled');
+    }
   }
 
   async function syncStatsOverLan(payload: {
+    envelope?: MeluneSyncEnvelope;
     deviceId: string;
     totalSeconds: number;
     daily: Record<string, { seconds: number; plays: number }>;
     recentPlays?: Song[];
-  }): Promise<{ ok: boolean; message: string }> {
-    const host = activeRemoteHost.value;
+  }): Promise<{ ok: boolean; message: string; remoteStatsJson?: string }> {
+    let host = activeRemoteHost.value;
     if (!host) return { ok: false, message: '尚未连接任何电脑设备' };
-    try {
-      const res = await connectLanFetch({
-        method: 'POST',
-        url: `http://${host.hostIp}:${host.port}/api/v1/sync/stats`,
-        headers: {
-          Authorization: `Bearer ${host.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        callTimeoutMs: 6500,
-      });
-      if (res.status === 200) {
-        return { ok: true, message: `已将听歌档案与最近播放推送至「${host.deviceName}」` };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await connectLanFetch({
+          method: 'POST',
+          url: `http://${host.hostIp}:${host.port}/api/v1/sync/stats`,
+          headers: {
+            Authorization: `Bearer ${host.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          callTimeoutMs: 6500,
+        });
+        if (res.status === 200) {
+          let remoteStatsJson = '';
+          try {
+            const parsed = JSON.parse(res.body || '{}');
+            if (typeof parsed.statsJson === 'string') {
+              remoteStatsJson = parsed.statsJson;
+            }
+          } catch {
+            // ignore
+          }
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          transitionConnectionState('connected', '');
+          return {
+            ok: true,
+            message: `已与「${host.deviceName}」完成听歌档案双向累加同步`,
+            remoteStatsJson,
+          };
+        }
+        if (res.status === 401 && attempt === 0) {
+          const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+          if (recovered && activeRemoteHost.value) {
+            host = activeRemoteHost.value;
+            continue;
+          }
+        }
+        if (res.status === 401) {
+          transitionConnectionState('auth_expired', '配对令牌已失效，请重新扫码配对', 'auth_expired');
+          return { ok: false, message: '配对令牌已失效，请重新扫码配对' };
+        }
+        if (res.status === 503) {
+          transitionConnectionState('pc_disabled', '电脑端已停用「弥音接力」插件', 'pc_disabled');
+          return { ok: false, message: '电脑端已停用「弥音接力」插件' };
+        }
+        return { ok: false, message: `同步失败 (HTTP ${res.status})` };
+      } catch (err: any) {
+        transitionConnectionState('offline', `电脑「${host.deviceName}」已离线`, 'offline');
+        return { ok: false, message: err?.message || '局域网档案同步失败，请确认电脑已启动' };
       }
-      return { ok: false, message: `同步失败 (HTTP ${res.status})` };
-    } catch (err: any) {
-      return { ok: false, message: err?.message || '局域网档案同步失败' };
     }
+    return { ok: false, message: '局域网档案同步失败' };
   }
 
   async function pairByQrContent(
@@ -815,7 +1193,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   }
 
   async function fetchRemoteNasLibrary(keyword = ''): Promise<ConnectNasTrackMeta[]> {
-    const host = activeRemoteHost.value;
+    let host = activeRemoteHost.value;
     if (!host) {
       nasTracks.value = [];
       nasTotal.value = 0;
@@ -827,25 +1205,47 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     nasError.value = '';
     try {
       const q = encodeURIComponent(keyword.trim());
-      const res = await connectLanFetch({
-        method: 'GET',
-        url: `http://${host.hostIp}:${host.port}/api/v1/library/local?q=${q}&offset=0&limit=400`,
-        headers: { Authorization: `Bearer ${host.token}` },
-        callTimeoutMs: 7500,
-      });
-      if (res.status === 200) {
-        const data = JSON.parse(res.body || '{}');
-        if (data.ok && Array.isArray(data.tracks)) {
-          nasTracks.value = data.tracks as ConnectNasTrackMeta[];
-          nasTotal.value = Number(data.total || data.tracks.length);
-          nasTotalSizeBytes.value = Number(data.totalSizeBytes || 0);
-          nasLosslessCount.value = Number(data.losslessCount || 0);
-          return nasTracks.value;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const res = await connectLanFetch({
+          method: 'GET',
+          url: `http://${host.hostIp}:${host.port}/api/v1/library/local?q=${q}&offset=0&limit=400`,
+          headers: { Authorization: `Bearer ${host.token}` },
+          callTimeoutMs: 7500,
+        });
+        if (res.status === 200) {
+          const data = JSON.parse(res.body || '{}');
+          if (data.ok && Array.isArray(data.tracks)) {
+            nasTracks.value = data.tracks as ConnectNasTrackMeta[];
+            nasTotal.value = Number(data.total || data.tracks.length);
+            nasTotalSizeBytes.value = Number(data.totalSizeBytes || 0);
+            nasLosslessCount.value = Number(data.losslessCount || 0);
+            consecutivePollFailures = 0;
+            lastVerifiedAt.value = Date.now();
+            transitionConnectionState('connected', '');
+            return nasTracks.value;
+          }
         }
+        if (res.status === 401 && attempt === 0) {
+          const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+          if (recovered && activeRemoteHost.value) {
+            host = activeRemoteHost.value;
+            continue;
+          }
+        }
+        if (res.status === 401) {
+          nasError.value = '配对令牌已失效，请重新扫码配对';
+          transitionConnectionState('auth_expired', nasError.value, 'auth_expired');
+        } else if (res.status === 503) {
+          nasError.value = '电脑端已停用「弥音接力」插件，请在电脑端重新开启';
+          transitionConnectionState('pc_disabled', nasError.value, 'pc_disabled');
+        } else {
+          nasError.value = `读取电脑曲库失败 (HTTP ${res.status})`;
+        }
+        return [];
       }
-      nasError.value = res.status === 401 ? '配对令牌已失效，请重新扫码配对' : `读取电脑曲库失败 (HTTP ${res.status})`;
     } catch (err: any) {
-      nasError.value = err?.message || '无法连接电脑曲库，请确认处于同一 Wi-Fi';
+      nasError.value = err?.message || '无法连接电脑曲库，请确认电脑已启动并处于同一 Wi-Fi';
+      transitionConnectionState('offline', nasError.value, 'offline');
     } finally {
       nasLoading.value = false;
     }
@@ -953,6 +1353,12 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     pairedHosts,
     activeRemoteHost,
     remoteStatus,
+    connectionState,
+    connectionNotice,
+    lastActionError,
+    lastVerifiedAt,
+    lastDisconnectNotice,
+    isHostOnline,
     receivedTracks,
     lastHandoffNotice,
     handoffSuggestion,
@@ -974,6 +1380,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     setDiscoveryEnabled,
     setDeviceName,
     rotatePin,
+    disconnectPcClient,
     pushPcPlaybackSnapshot,
     syncPcLocalLibraryToNas,
     fetchRemoteNasLibrary,
@@ -984,6 +1391,8 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     bindPcConnectHost,
     deactivatePcConnectHost,
     trySilentAutoConnectPeer,
+    verifyOrReconnectActiveHost,
+    disconnectActiveHost,
     pairWithHostByPin,
     pairByQrContent,
     syncStatsOverLan,

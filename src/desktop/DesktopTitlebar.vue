@@ -21,7 +21,7 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconUserPlus from '@iconify/icons-tabler/user-plus';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconChartBar from '@iconify/icons-tabler/chart-bar';
-import iconSearch from '@iconify/icons-tabler/search';
+import DesktopSearchPopover from './DesktopSearchPopover.vue';
 import { useSettingsStore } from '@/stores/settings';
 import { useAccountsStore } from '@/stores/accounts';
 import { useUiStore } from '@/stores/ui';
@@ -160,24 +160,9 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Center: Raycast / Spotlight Command Palette Trigger + Drag Region -->
+    <!-- Center: Inline Liquid Glass Search Pill + Lightweight Popover -->
     <div class="flex-1 min-w-0 flex items-center justify-center h-full" data-tauri-drag-region>
-      <button
-        type="button"
-        class="dt-glass-pill-control h-[30px] px-3.5 rounded-full hover:bg-[var(--dt-hover-row)] flex items-center gap-2 text-left cursor-pointer transition-colors"
-        style="width: clamp(170px, 28vw, 400px);"
-        data-desktop-search
-        data-command-palette-trigger
-        @click="desktop.openCommandPalette()"
-      >
-        <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
-        <span class="flex-1 min-w-0 text-[12px] text-[var(--text-tertiary)] truncate">
-          {{ t('desktop.cmdk.triggerPlaceholder') }}
-        </span>
-        <kbd class="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium text-[var(--text-tertiary)] bg-[var(--dt-canvas-solid)]/65 border border-[var(--dt-hairline)] leading-none shrink-0">
-          Ctrl K
-        </kbd>
-      </button>
+      <DesktopSearchPopover />
     </div>
 
     <!-- Right: Optional Fullscreen + MiniPlayer + Theme + Liquid Glass Account Popover + Window Controls -->

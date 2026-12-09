@@ -45,7 +45,10 @@ function openFullConnectView() {
     >
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <div class="w-8 h-8 rounded-[10px] bg-[var(--accent)]/14 am-accent-text flex items-center justify-center shrink-0">
+          <div
+            class="w-8.5 h-8.5 rounded-[10px] text-white flex items-center justify-center shrink-0 shadow-xs"
+            style="background: linear-gradient(135deg, #4f7cff 0%, #6d5dfc 55%, #38bdf8 100%);"
+          >
             <Icon :icon="iconDevices" class="w-4.5 h-4.5" />
           </div>
           <div class="min-w-0">
@@ -77,14 +80,20 @@ function openFullConnectView() {
           <div
             v-for="c in connect.hostInfo.connectedClients"
             :key="c.deviceId"
-            class="px-2.5 py-2 rounded-[11px] bg-[#34c759]/10 border border-[#34c759]/25 flex items-center gap-2.5"
+            class="px-2.5 py-2 rounded-[11px] flex items-center gap-2.5"
+            :class="c.online !== false ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
           >
-            <Icon :icon="iconDeviceMobile" class="w-4 h-4 text-[var(--tone-success-fg)] shrink-0" />
+            <Icon :icon="iconDeviceMobile" class="w-4 h-4 shrink-0" />
             <div class="min-w-0 flex-1">
               <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{{ c.deviceName }}</div>
-              <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ c.hostIp }} · 已连接遥控/接力</div>
+              <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
+                {{ c.hostIp }} · {{ c.online !== false ? '实时在线遥控/接力' : '已离线（保留配对）' }}
+              </div>
             </div>
-            <span class="w-2 h-2 rounded-full bg-[#34c759] shrink-0" />
+            <span
+              class="w-2 h-2 rounded-full shrink-0"
+              :class="c.online !== false ? 'bg-[#34c759]' : 'bg-[#f59e0b]'"
+            />
           </div>
         </div>
 

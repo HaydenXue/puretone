@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Pure-vector Apple macOS Big Sur / Tahoe style Rounded-Rectangle (Squircle) Windows icon generator.
   Renders the official MELUNE PureToneMark crescent-moon musical note SVG path at 1024px via WPF
@@ -19,8 +19,8 @@ $NoteMainPathData   = 'M53.16,54.41 L53.16,30.16 C53.16,26.58 56.11,24.05 59.70,
 
 function Render-MasterSquircle1024 {
   $S = 1024.0
-  # Apple macOS Big Sur / Tahoe standard ~8% safe inset so drop shadow & rounded corners breathe cleanly
-  $pad = [Math]::Round($S * 0.08)
+  # Crisp 4% bleed so Windows 16px/32px taskbar & 48px/64px desktop icons show unmistakable macOS squircle corners
+  $pad = [Math]::Round($S * 0.04)
   $box = $S - ($pad * 2.0)
   $radius = $box * 0.225
 
@@ -30,13 +30,13 @@ function Render-MasterSquircle1024 {
     $rect = New-Object System.Windows.Rect($pad, $pad, $box, $box)
     $squircleGeo = New-Object System.Windows.Media.RectangleGeometry($rect, $radius, $radius)
 
-    # 1. Soft macOS contact elevation shadow beneath the squircle tile
-    for ($i = 5; $i -ge 1; $i--) {
-      $spread = $i * 5.0
-      $dy = $i * 4.5
-      $alpha = [byte]([Math]::Round(24 / $i))
-      $shadowRect = New-Object System.Windows.Rect(($pad - $spread * 0.35), ($pad + $dy), ($box + $spread * 0.7), ($box + $spread * 0.35))
-      $shadowGeo = New-Object System.Windows.Media.RectangleGeometry($shadowRect, ($radius + $spread * 0.2), ($radius + $spread * 0.2))
+    # 1. Subtle crisp contact elevation shadow strictly inside the 4% bleed margin
+    for ($i = 3; $i -ge 1; $i--) {
+      $spread = $i * 3.0
+      $dy = $i * 4.0
+      $alpha = [byte]([Math]::Round(22 / $i))
+      $shadowRect = New-Object System.Windows.Rect(($pad - $spread * 0.25), ($pad + $dy), ($box + $spread * 0.5), ($box + $spread * 0.25))
+      $shadowGeo = New-Object System.Windows.Media.RectangleGeometry($shadowRect, ($radius + $spread * 0.15), ($radius + $spread * 0.15))
       $shadowBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb($alpha, 6, 11, 30))
       $dc.DrawGeometry($shadowBrush, $null, $shadowGeo)
     }
@@ -149,16 +149,78 @@ function Save-Png([System.Drawing.Image]$master, [int]$size, [string]$destPath) 
   }
 }
 
+function Convert-BitmapToIcoDibBytes([System.Drawing.Bitmap]$bmp) {
+  $w = $bmp.Width
+  $h = $bmp.Height
+  $andStride = [int]([Math]::Ceiling($w / 32.0) * 4)
+  $xorSize = $w * $h * 4
+  $andSize = $andStride * $h
+
+  $ms = New-Object System.IO.MemoryStream
+  $bw = New-Object System.IO.BinaryWriter($ms)
+  try {
+    # BITMAPINFOHEADER (40 bytes) — standard Windows 32-bit BGRA ICO DIB
+    $bw.Write([UInt32]40)                 # biSize
+    $bw.Write([Int32]$w)                  # biWidth
+    $bw.Write([Int32]($h * 2))            # biHeight (XOR + AND)
+    $bw.Write([UInt16]1)                  # biPlanes
+    $bw.Write([UInt16]32)                 # biBitCount
+    $bw.Write([UInt32]0)                  # biCompression (BI_RGB)
+    $bw.Write([UInt32]($xorSize + $andSize)) # biSizeImage
+    $bw.Write([Int32]0)                   # biXPelsPerMeter
+    $bw.Write([Int32]0)                   # biYPelsPerMeter
+    $bw.Write([UInt32]0)                  # biClrUsed
+    $bw.Write([UInt32]0)                  # biClrImportant
+
+    # Bottom-up 32-bit BGRA XOR pixel rows
+    $xorBuf = New-Object byte[] $xorSize
+    $andBuf = New-Object byte[] $andSize
+    $dstOff = 0
+    for ($y = $h - 1; $y -ge 0; $y--) {
+      $andRowBase = ($h - 1 - $y) * $andStride
+      for ($x = 0; $x -lt $w; $x++) {
+        $px = $bmp.GetPixel($x, $y)
+        $xorBuf[$dstOff]     = $px.B
+        $xorBuf[$dstOff + 1] = $px.G
+        $xorBuf[$dstOff + 2] = $px.R
+        $xorBuf[$dstOff + 3] = $px.A
+        $dstOff += 4
+        if ($px.A -eq 0) {
+          $byteIdx = $andRowBase + ($x -shr 3)
+          $bitMask = 1 -shl (7 - ($x -band 7))
+          $andBuf[$byteIdx] = [byte]($andBuf[$byteIdx] -bor $bitMask)
+        }
+      }
+    }
+    $bw.Write($xorBuf)
+    $bw.Write($andBuf)
+    $bw.Flush()
+    return $ms.ToArray()
+  } finally {
+    $bw.Dispose()
+    $ms.Dispose()
+  }
+}
+
 function Save-MultiSizeIco([System.Drawing.Image]$master, [int[]]$sizes, [string]$destPath) {
-  $pngFrames = @()
+  # Official Microsoft ICO spec: 16..128 as uncompressed 32-bit BGRA DIB + AND mask; 256 as PNG
+  $frames = @()
   foreach ($sz in $sizes) {
     $bmp = Resize-IconBitmap $master $sz
-    $ms = New-Object System.IO.MemoryStream
     try {
-      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-      $pngFrames += ,@($sz, $ms.ToArray())
+      if ($sz -ge 256) {
+        $ms = New-Object System.IO.MemoryStream
+        try {
+          $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          $frames += ,@($sz, $ms.ToArray())
+        } finally {
+          $ms.Dispose()
+        }
+      } else {
+        $dibBytes = Convert-BitmapToIcoDibBytes $bmp
+        $frames += ,@($sz, $dibBytes)
+      }
     } finally {
-      $ms.Dispose()
       $bmp.Dispose()
     }
   }
@@ -168,10 +230,10 @@ function Save-MultiSizeIco([System.Drawing.Image]$master, [int[]]$sizes, [string
   try {
     $bw.Write([UInt16]0)
     $bw.Write([UInt16]1)
-    $bw.Write([UInt16]$pngFrames.Count)
+    $bw.Write([UInt16]$frames.Count)
 
-    $offset = 6 + (16 * $pngFrames.Count)
-    foreach ($frame in $pngFrames) {
+    $offset = 6 + (16 * $frames.Count)
+    foreach ($frame in $frames) {
       $sz = [int]$frame[0]
       $bytes = [byte[]]$frame[1]
       $dimByte = if ($sz -ge 256) { [byte]0 } else { [byte]$sz }
@@ -185,7 +247,7 @@ function Save-MultiSizeIco([System.Drawing.Image]$master, [int[]]$sizes, [string
       $bw.Write([UInt32]$offset)
       $offset += $bytes.Length
     }
-    foreach ($frame in $pngFrames) {
+    foreach ($frame in $frames) {
       $bw.Write([byte[]]$frame[1])
     }
   } finally {

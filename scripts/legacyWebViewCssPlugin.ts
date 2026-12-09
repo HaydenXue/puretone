@@ -186,9 +186,44 @@ export function unwrapCssLayers(css: string): string {
   return out;
 }
 
+function splitTopLevelCommas(input: string): string[] {
+  const parts: string[] = [];
+  let depthParen = 0;
+  let depthBracket = 0;
+  let inStr: string | null = null;
+  let start = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inStr) {
+      if (ch === '\\') i += 1;
+      else if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '(') depthParen += 1;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if (ch === '[') depthBracket += 1;
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1);
+    else if (ch === ',' && depthParen === 0 && depthBracket === 0) {
+      parts.push(input.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(input.slice(start));
+  return parts;
+}
+
 /**
  * Unwraps `:where(...)` selectors so Chromium 80-87 WebView doesn't discard Tailwind v4's
  * `space-y-*`, `divide-y`, `divide-*`, or base reset rules.
+ *
+ * CRITICAL: Multi-branch `:where(A, B)` attached to a prefix selector (such as Tailwind v4's
+ * `.dark\:text-\[\#4ade80\]:where(.dark,.dark *)`) MUST distribute the prefix/suffix across
+ * every branch — naive stripping turns it into `.dark\:...dark, .dark *` which hijacks EVERY
+ * element inside `.dark`!
  */
 export function unwrapWhereSelectors(css: string): string {
   // Handle known base reset patterns with comma lists cleanly first
@@ -201,30 +236,95 @@ export function unwrapWhereSelectors(css: string): string {
     .replace(/\[hidden\]:where\(:not\(\[hidden=until-found\]\)\)/g, '[hidden]')
     .replace(/:-moz-focusring:where\(:not\(iframe\)\)/g, ':-moz-focusring');
 
-  // Unwrap remaining single-argument `:where(...)` via balanced paren scan
-  let result = '';
-  let i = 0;
-  while (i < out.length) {
-    if (out.slice(i, i + 7) === ':where(') {
-      let depth = 0;
-      let j = i + 6;
-      for (; j < out.length; j += 1) {
-        if (out[j] === '(') depth += 1;
-        else if (out[j] === ')') {
-          depth -= 1;
-          if (depth === 0) break;
+  // Iteratively unwrap remaining `:where(...)` while distributing multi-branch selector lists safely
+  let guard = 0;
+  while (out.includes(':where(') && guard < 12) {
+    guard += 1;
+    let result = '';
+    let i = 0;
+    let changed = false;
+
+    while (i < out.length) {
+      if (out.slice(i, i + 7) === ':where(') {
+        let depth = 0;
+        let j = i + 6;
+        for (; j < out.length; j += 1) {
+          if (out[j] === '(') depth += 1;
+          else if (out[j] === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        if (depth === 0) {
+          const inner = out.slice(i + 7, j);
+          const branches = splitTopLevelCommas(inner).map((b) => b.trim()).filter(Boolean);
+          if (branches.length <= 1) {
+            result += branches[0] ?? '';
+            i = j + 1;
+            changed = true;
+            continue;
+          }
+
+          // Multi-branch `:where(A, B)`: find enclosing selector prefix (in `result`) and suffix (after `j`)
+          let prefixStart = result.length;
+          let pDepth = 0;
+          let bDepth = 0;
+          while (prefixStart > 0) {
+            const c = result[prefixStart - 1];
+            if (c === ')') pDepth += 1;
+            else if (c === '(') pDepth = Math.max(0, pDepth - 1);
+            else if (c === ']') bDepth += 1;
+            else if (c === '[') bDepth = Math.max(0, bDepth - 1);
+            else if (pDepth === 0 && bDepth === 0 && (c === '{' || c === '}' || c === ',' || c === ';')) {
+              break;
+            }
+            prefixStart -= 1;
+          }
+          const prefix = result.slice(prefixStart);
+
+          let suffixEnd = j + 1;
+          let spDepth = 0;
+          let sbDepth = 0;
+          while (suffixEnd < out.length) {
+            const c = out[suffixEnd];
+            if (c === '(') spDepth += 1;
+            else if (c === ')') spDepth = Math.max(0, spDepth - 1);
+            else if (c === '[') sbDepth += 1;
+            else if (c === ']') sbDepth = Math.max(0, sbDepth - 1);
+            else if (spDepth === 0 && sbDepth === 0 && (c === '{' || c === '}' || c === ',' || c === ';')) {
+              break;
+            }
+            suffixEnd += 1;
+          }
+          const suffix = out.slice(j + 1, suffixEnd);
+
+          const trimmedPrefix = prefix.trimStart();
+          const leadingWs = prefix.slice(0, prefix.length - trimmedPrefix.length);
+          const expanded = branches
+            .map((branch) => {
+              if (trimmedPrefix && /(?:^|[\s>+~])\*$/.test(branch)) {
+                // e.g. prefix `.foo` + branch `.dark *` -> `.dark .foo` (NEVER bare `.dark *`!)
+                return `${branch.slice(0, -1)}${trimmedPrefix}${suffix}`;
+              }
+              return `${trimmedPrefix}${branch}${suffix}`;
+            })
+            .join(',');
+
+          result = result.slice(0, prefixStart) + leadingWs + expanded;
+          i = suffixEnd;
+          changed = true;
+          continue;
         }
       }
-      if (depth === 0) {
-        result += out.slice(i + 7, j);
-        i = j + 1;
-        continue;
-      }
+      result += out[i];
+      i += 1;
     }
-    result += out[i];
-    i += 1;
+
+    out = result;
+    if (!changed) break;
   }
-  return result;
+
+  return out;
 }
 
 /**
@@ -251,20 +351,23 @@ export function downlevelLayoutAndTransforms(css: string): string {
     '$1transform:scale(var(--tw-scale-x,1),var(--tw-scale-y,1))',
   );
 
-  // 3. Improve Tailwind v4 `bg-[var(--accent)]/14|15|16` fallback on Chrome < 111 (where color-mix isn't supported)
-  // so it falls back to a subtle translucent accent instead of 100% solid opaque blue!
+  // 3. Improve Tailwind v4 `bg-[var(--accent)]/10..25` fallback on Chrome < 111 (where color-mix isn't supported)
+  // so it falls back to a subtle translucent accent instead of 100% solid opaque blue —
+  // while NEVER corrupting a comma-grouped solid `.bg-[var(--accent)]` selector before it!
   out = out.replace(
-    /(\.bg-\\\[var\\\(--accent\\\)\\\]\\\/(1[0-9]|2[0-5]))\{background-color:var\(--accent\)\}/g,
-    (_m, sel: string, pctStr: string) => {
+    /(,)?(\.bg-\\\[var\\\(--accent\\\)\\\]\\\/(1[0-9]|2[0-5]))\{background-color:var\(--accent\)\}/g,
+    (_m, comma: string | undefined, sel: string, pctStr: string) => {
       const alpha = (Number(pctStr) / 100).toFixed(2);
-      return `${sel}{background-color:rgba(52,86,190,${alpha})}`;
+      const closePreceding = comma ? '{background-color:var(--accent)}' : '';
+      return `${closePreceding}${sel}{background-color:rgba(52,86,190,${alpha})}`;
     },
   );
   out = out.replace(
-    /(\.border-\\\[var\\\(--accent\\\)\\\]\\\/(20|30|40))\{border-color:var\(--accent\)\}/g,
-    (_m, sel: string, pctStr: string) => {
+    /(,)?(\.border-\\\[var\\\(--accent\\\)\\\]\\\/(1[0-9]|2[0-9]|3[0-9]|4[0-9]))\{border-color:var\(--accent\)\}/g,
+    (_m, comma: string | undefined, sel: string, pctStr: string) => {
       const alpha = (Number(pctStr) / 100).toFixed(2);
-      return `${sel}{border-color:rgba(52,86,190,${alpha})}`;
+      const closePreceding = comma ? '{border-color:var(--accent)}' : '';
+      return `${closePreceding}${sel}{border-color:rgba(52,86,190,${alpha})}`;
     },
   );
 

@@ -1187,6 +1187,52 @@ export const usePlayerStore = defineStore('player', () => {
       const ui = useUiStore();
       const targetPosMs = ev.positionMs || currentTimeMs.value;
       try {
+        // Dedicated fast-fail / token-heal branch for PC Lossless NAS LAN streams
+        if (isLanNasAudioUri(song.resolvedUrl)) {
+          const rawErr = `${ev.errorCode || ''} ${ev.message || ''}`;
+          const isAuthFail = /401|unauthorized/i.test(rawErr);
+          if (isAuthFail && recoveryAttemptsForCurrentTrack === 0) {
+            recoveryAttemptsForCurrentTrack = 1;
+            const { useConnectStore } = await import('@/services/sync/meluneConnectService');
+            const { useAccountsStore } = await import('@/stores/accounts');
+            const connectStore = useConnectStore();
+            const accountsStore = useAccountsStore();
+            const reconnected = await connectStore.verifyOrReconnectActiveHost(accountsStore.activeAccount?.userid);
+            const freshToken = connectStore.activeRemoteHost?.token;
+            if (reconnected && freshToken && song.resolvedUrl) {
+              try {
+                const parsed = new URL(song.resolvedUrl);
+                parsed.searchParams.set('token', freshToken);
+                song.resolvedUrl = parsed.toString();
+                const ok = await loadAndPlayCurrent(true, undefined, {
+                  startPositionMs: targetPosMs,
+                  bypassCache: true,
+                  isRecovery: true,
+                });
+                if (ok) return;
+              } catch {
+                // fall through to clean notice
+              }
+            }
+          }
+          isPlaying.value = false;
+          isBuffering.value = false;
+          isResolving.value = false;
+          clearBufferingSlowTimer();
+          clearResolvingSlowTimer();
+          needsRecoveryResumeOnPlay = true;
+          playbackStalledReason.value = 'error';
+          const nasMsg = /401|unauthorized/i.test(rawErr)
+            ? '电脑配对令牌已失效，请在「弥音接力」重新扫码配对'
+            : /503/i.test(rawErr)
+              ? '电脑端已关闭「弥音接力」插件，请重新开启'
+              : /404/i.test(rawErr)
+                ? '电脑本地文件已移动或尚未同步索引，请在电脑端刷新本地曲库'
+                : '电脑无损 NAS 连接中断，请确认与电脑处于同一 Wi-Fi';
+          ui.showToast(nasMsg, 3600);
+          return;
+        }
+
         while (currentSong.value?.id === song.id) {
           const canAutoSkip =
             queue.value.length > 1 && autoSkipStreak < Math.min(MAX_AUTO_SKIP_STREAK, queue.value.length - 1);

@@ -54,6 +54,18 @@ type MarketSortId = 2 | 3 | 1;
 const activeTab = ref<SheetTab>('songEffect');
 const spatialSubTab = ref<SpatialSubTab>('artist');
 const showCustomEqSliders = ref(settings.eqPreset === 'custom');
+const sheetTabDirection = ref<'forward' | 'backward'>('forward');
+const spatialSubDirection = ref<'forward' | 'backward'>('forward');
+
+const SHEET_TAB_ORDER: SheetTab[] = ['songEffect', 'spatial', 'engine', 'eq'];
+const SPATIAL_SUB_ORDER: SpatialSubTab[] = ['mine', 'artist', 'headphone', 'market'];
+
+const sheetTabTransition = computed(() =>
+  sheetTabDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+);
+const spatialSubTransition = computed(() =>
+  spatialSubDirection.value === 'forward' ? 'pt-tab-forward' : 'pt-tab-backward',
+);
 
 const tabOptions = computed<Array<{ id: SheetTab; label: string }>>(() => [
   { id: 'songEffect', label: t('audio.tabSongEffect') },
@@ -98,8 +110,20 @@ const tabUnderlineStyle = computed(() => {
 
 function selectSheetTab(id: SheetTab) {
   if (activeTab.value === id) return;
+  const fromIdx = SHEET_TAB_ORDER.indexOf(activeTab.value);
+  const toIdx = SHEET_TAB_ORDER.indexOf(id);
+  sheetTabDirection.value = toIdx >= fromIdx ? 'forward' : 'backward';
   echoSystem.haptic('selection');
   activeTab.value = id;
+}
+
+function selectSpatialSubTab(id: SpatialSubTab) {
+  if (spatialSubTab.value === id) return;
+  const fromIdx = SPATIAL_SUB_ORDER.indexOf(spatialSubTab.value);
+  const toIdx = SPATIAL_SUB_ORDER.indexOf(id);
+  spatialSubDirection.value = toIdx >= fromIdx ? 'forward' : 'backward';
+  echoSystem.haptic('selection');
+  spatialSubTab.value = id;
 }
 
 async function onSelectSongEffect(id: SongEffectId) {
@@ -587,11 +611,13 @@ watch(
             </div>
           </div>
 
-          <!-- Single Unified Scrollable Body (Zero Nested Scroll + Paint Containment + v-show Keep-Alive) -->
-          <div class="flex-1 min-h-0 overflow-y-auto am-scroll space-y-3 pb-2 aes-body-stage">
+          <!-- Single Unified Scrollable Body with Apple Directional Spring Tab Transitions -->
+          <div class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden am-scroll space-y-3 pb-2 aes-body-stage">
+            <Transition :name="sheetTabTransition" mode="out-in">
             <!-- ==================== TAB 1: BUILT-IN SONG EFFECTS (ECHOMUSIC STYLE) ==================== -->
             <div
-              v-show="activeTab === 'songEffect'"
+              v-if="activeTab === 'songEffect'"
+              key="songEffect"
               class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
               data-audio-tab-song-effect
             >
@@ -663,7 +689,8 @@ watch(
 
             <!-- ==================== TAB 3: LOUDNESS & TRANSITIONS ==================== -->
             <div
-              v-show="activeTab === 'engine'"
+              v-else-if="activeTab === 'engine'"
+              key="engine"
               class="space-y-3"
               data-audio-tab-engine
             >
@@ -677,7 +704,8 @@ watch(
 
             <!-- ==================== TAB 4: LOW-KEY 10-BAND EQ WORKBENCH ==================== -->
             <div
-              v-show="activeTab === 'eq'"
+              v-else-if="activeTab === 'eq'"
+              key="eq"
               class="rounded-[20px] bg-[var(--bg-card)] px-4 py-4 space-y-3.5 shadow-xs"
               data-audio-tab-eq
             >
@@ -778,7 +806,7 @@ watch(
             </div>
 
             <!-- ==================== TAB 2: REDESIGNED SPATIAL EFFECTS ==================== -->
-            <div v-show="activeTab === 'spatial'" class="space-y-3" data-audio-tab-spatial>
+            <div v-else-if="activeTab === 'spatial'" key="spatial" class="space-y-3" data-audio-tab-spatial>
               <!-- Ultra-Compact Single-Row Active Bar (Slider expands ONLY when active!) -->
               <div class="rounded-[18px] bg-[var(--bg-card)] px-3.5 py-2.5 space-y-2.5 shadow-xs">
                 <div class="flex items-center justify-between gap-2">
@@ -850,7 +878,7 @@ watch(
                       ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
                       : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                   "
-                  @click="echoSystem.haptic('selection'); spatialSubTab = sub.id"
+                  @click="selectSpatialSubTab(sub.id)"
                 >
                   {{ sub.label }}
                   <span v-if="sub.id === 'mine' && localEffects.length" class="ml-0.5 opacity-80">
@@ -859,8 +887,9 @@ watch(
                 </button>
               </div>
 
+              <Transition :name="spatialSubTransition" mode="out-in">
               <!-- Sub-Tab 1: Saved / Imported Effects -->
-              <div v-show="spatialSubTab === 'mine'" class="space-y-2" data-spatial-panel-mine>
+              <div v-if="spatialSubTab === 'mine'" key="mine" class="space-y-2" data-spatial-panel-mine>
                 <div
                   v-if="!localEffects.length"
                   class="rounded-[18px] bg-[var(--bg-card)] px-4 py-8 text-center space-y-2"
@@ -918,7 +947,7 @@ watch(
               </div>
 
               <!-- Sub-Tab 2: Online Artist Effects -->
-              <div v-show="spatialSubTab === 'artist'" class="space-y-2" data-spatial-panel-artist>
+              <div v-else-if="spatialSubTab === 'artist'" key="artist" class="space-y-2" data-spatial-panel-artist>
                 <div v-if="loadingArtist" class="py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
                   {{ t('audio.spatialLoading') }}
                 </div>
@@ -989,7 +1018,7 @@ watch(
               </div>
 
               <!-- Sub-Tab 3: Headphone Profiles (Search + Single-Row Brand Rail + Expandable 54 Brands) -->
-              <div v-show="spatialSubTab === 'headphone'" class="space-y-2.5" data-spatial-panel-headphone>
+              <div v-else-if="spatialSubTab === 'headphone'" key="headphone" class="space-y-2.5" data-spatial-panel-headphone>
                 <div v-if="loadingHeadphone" class="py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
                   {{ t('audio.spatialLoading') }}
                 </div>
@@ -1152,7 +1181,7 @@ watch(
               </div>
 
               <!-- Sub-Tab 4: Creator Effects Marketplace (1200+ Community Effects) -->
-              <div v-show="spatialSubTab === 'market'" class="space-y-2.5" data-spatial-panel-market>
+              <div v-else-if="spatialSubTab === 'market'" key="market" class="space-y-2.5" data-spatial-panel-market>
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-1.5">
                     <button
@@ -1271,7 +1300,9 @@ watch(
                   </button>
                 </div>
               </div>
+              </Transition>
             </div>
+            </Transition>
           </div>
         </div>
       </div>

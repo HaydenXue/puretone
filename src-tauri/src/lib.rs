@@ -902,6 +902,13 @@ pub fn run() {
             app.manage(updater_state);
             app.manage(connect_state);
 
+            // Explicitly bind crisp 256px rounded-rectangle squircle icon at runtime so Windows Taskbar & Alt-Tab
+            // never fall back to stale shell IconCache entries.
+            if let Some(win) = app.get_webview_window("main") {
+                let icon = tauri::include_image!("icons/128x128@2x.png");
+                let _ = win.set_icon(icon);
+            }
+
             // Apply native Windows 11 DWM rounded corners & subtle OS vibrancy (fails gracefully on Win10)
             #[cfg(target_os = "windows")]
             if let Some(win) = app.get_webview_window("main") {
@@ -1037,6 +1044,7 @@ pub fn run() {
             connect::echo_connect_rotate_pin,
             connect::echo_connect_update_snapshot,
             connect::echo_connect_sync_local_library,
+            connect::echo_connect_disconnect_client,
             // Desktop Window, MiniPlayer, Floating Lyrics, System & Theme
             echo_sys_launch_flags,
             echo_sys_save_image,

@@ -11,7 +11,7 @@ const ROOT = process.cwd();
 describe('v2.8.0-beta.1 — OLED Dark Contrast, Liquid Glass 4-Tier Activation, PC Lossless NAS & Handoff Sync', () => {
   it('defines Tailwind v4 @custom-variant dark and semantic WCAG-AA OLED status variables without color-mix()', () => {
     const css = readFileSync(join(ROOT, 'src/styles/apple-music.css'), 'utf8');
-    expect(css).toContain('@custom-variant dark (&:where(.dark, .dark *));');
+    expect(css).toContain('@custom-variant dark (.dark &);');
     expect(css).toContain('--tone-success-fg: #4ade80;');
     expect(css).toContain('--tone-warning-fg: #fbbf24;');
     expect(css).toContain('--text-tertiary: #8e909e;');

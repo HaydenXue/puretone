@@ -21,6 +21,24 @@ export interface StatBucket {
   plays: number;
 }
 
+export interface OwnListeningStatsBucket {
+  totalSeconds: number;
+  totalPlays: number;
+  daily: Record<string, StatBucket>;
+  songs: Record<string, SongPlayStat>;
+  artists: Record<string, number>;
+}
+
+export interface PeerListeningShard {
+  deviceId: string;
+  platform?: string;
+  totalSeconds: number;
+  totalPlays: number;
+  daily: Record<string, StatBucket>;
+  songs: Record<string, SongPlayStat>;
+  updatedAt: number;
+}
+
 export interface PersistedListeningStatsV2 {
   version: 2;
   todayDate: string;
@@ -33,6 +51,8 @@ export interface PersistedListeningStatsV2 {
   hourly: StatBucket[];
   songs: Record<string, SongPlayStat>;
   artists: Record<string, number>;
+  own?: OwnListeningStatsBucket;
+  peerShards?: Record<string, PeerListeningShard>;
 }
 
 export interface DayChartPoint {
@@ -212,7 +232,85 @@ export const useStatsStore = defineStore('stats', () => {
   const songs = ref<Record<string, SongPlayStat>>({});
   const artists = ref<Record<string, number>>({});
 
+  // Lossless per-device CRDT state: `own*` records ONLY this device's listening,
+  // while `peerShards[deviceId]` stores each remote device's shard so Phone + PC
+  // ALWAYS sum losslessly with ZERO double-counting across repeated LAN/WebDAV syncs!
+  const ownTotalSeconds = ref(0);
+  const ownTotalPlays = ref(0);
+  const ownDaily = ref<Record<string, StatBucket>>({});
+  const ownSongs = ref<Record<string, SongPlayStat>>({});
+  const ownArtists = ref<Record<string, number>>({});
+  const peerShards = ref<Record<string, PeerListeningShard>>({});
+
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function recomputeAggregatedFromShards() {
+    const today = formatLocalDate();
+    let sumTotalSec = Math.max(0, Number(ownTotalSeconds.value) || 0);
+    let sumTotalPlays = Math.max(0, Number(ownTotalPlays.value) || 0);
+    const mergedDaily: Record<string, StatBucket> = {};
+    for (const [day, b] of Object.entries(ownDaily.value || {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+      mergedDaily[day] = {
+        seconds: Math.max(0, Number(b?.seconds) || 0),
+        plays: Math.max(0, Number(b?.plays) || 0),
+      };
+    }
+    const mergedSongs: Record<string, SongPlayStat> = {};
+    for (const [k, s] of Object.entries(ownSongs.value || {})) {
+      mergedSongs[k] = { ...s };
+    }
+    const mergedArtists: Record<string, number> = { ...(ownArtists.value || {}) };
+
+    for (const shard of Object.values(peerShards.value || {})) {
+      if (!shard || typeof shard !== 'object') continue;
+      sumTotalSec += Math.max(0, Number(shard.totalSeconds) || 0);
+      sumTotalPlays += Math.max(0, Number(shard.totalPlays) || 0);
+      for (const [day, b] of Object.entries(shard.daily || {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !b) continue;
+        const prev = mergedDaily[day] || { seconds: 0, plays: 0 };
+        mergedDaily[day] = {
+          seconds: prev.seconds + Math.max(0, Number(b.seconds) || 0),
+          plays: prev.plays + Math.max(0, Number(b.plays) || 0),
+        };
+      }
+      for (const [k, item] of Object.entries(shard.songs || {})) {
+        if (!item) continue;
+        const addCount = Math.max(0, Number(item.count) || 0);
+        const prev = mergedSongs[k];
+        if (prev) {
+          mergedSongs[k] = {
+            ...prev,
+            coverUrl: prev.coverUrl || item.coverUrl || '',
+            count: prev.count + addCount,
+            lastPlayedAt: Math.max(prev.lastPlayedAt || 0, Number(item.lastPlayedAt) || 0),
+          };
+        } else {
+          mergedSongs[k] = {
+            key: k,
+            title: item.title,
+            artist: item.artist,
+            coverUrl: item.coverUrl || '',
+            count: addCount,
+            lastPlayedAt: Number(item.lastPlayedAt) || 0,
+          };
+        }
+        const primaryArtist = String(item.artist || '').split(/[/、&,，]/)[0]?.trim();
+        if (primaryArtist && primaryArtist !== '未知歌手' && addCount > 0) {
+          mergedArtists[primaryArtist] = (mergedArtists[primaryArtist] || 0) + addCount;
+        }
+      }
+    }
+
+    daily.value = pruneDailyBuckets(mergedDaily, 35);
+    todayDate.value = today;
+    todaySeconds.value = daily.value[today]?.seconds ?? 0;
+    todayPlays.value = daily.value[today]?.plays ?? 0;
+    totalSeconds.value = Math.max(todaySeconds.value, sumTotalSec);
+    totalPlays.value = Math.max(todayPlays.value, sumTotalPlays);
+    songs.value = mergedSongs;
+    artists.value = mergedArtists;
+  }
 
   function ensureTodayFresh() {
     const today = formatLocalDate();
@@ -227,15 +325,81 @@ export const useStatsStore = defineStore('stats', () => {
     }
   }
 
-  function exportSnapshot(): PersistedListeningStatsV2 {
-    const trimmedSongs: Record<string, SongPlayStat> = {};
-    Object.values(songs.value)
+  function trimSongMap(map: Record<string, SongPlayStat>, max = 120): Record<string, SongPlayStat> {
+    const trimmed: Record<string, SongPlayStat> = {};
+    Object.values(map)
       .sort((a, b) => b.count - a.count || b.lastPlayedAt - a.lastPlayedAt)
-      .slice(0, 120)
+      .slice(0, max)
       .forEach((s) => {
-        trimmedSongs[s.key] = s;
+        trimmed[s.key] = s;
       });
+    return trimmed;
+  }
 
+  function exportOwnShard(deviceId: string, platform: string): PeerListeningShard {
+    return {
+      deviceId,
+      platform,
+      totalSeconds: Math.max(0, Number(ownTotalSeconds.value) || 0),
+      totalPlays: Math.max(0, Number(ownTotalPlays.value) || 0),
+      daily: pruneDailyBuckets({ ...ownDaily.value }, 35),
+      songs: trimSongMap(ownSongs.value, 120),
+      updatedAt: Date.now(),
+    };
+  }
+
+  async function mergePeerShards(
+    incoming: Record<string, PeerListeningShard>,
+    selfDeviceId: string,
+  ): Promise<{ mergedDevices: number }> {
+    const nextPeers: Record<string, PeerListeningShard> = { ...peerShards.value };
+    let mergedDevices = 0;
+    for (const [rawId, shard] of Object.entries(incoming || {})) {
+      const devId = String(shard?.deviceId || rawId || '').trim();
+      if (!devId || devId === selfDeviceId || !shard) continue;
+      const prev = nextPeers[devId];
+      const nextDaily: Record<string, StatBucket> = { ...(prev?.daily || {}) };
+      for (const [day, b] of Object.entries(shard.daily || {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !b) continue;
+        const p = nextDaily[day] || { seconds: 0, plays: 0 };
+        nextDaily[day] = {
+          seconds: Math.max(p.seconds, Math.max(0, Number(b.seconds) || 0)),
+          plays: Math.max(p.plays, Math.max(0, Number(b.plays) || 0)),
+        };
+      }
+      const nextSongs: Record<string, SongPlayStat> = { ...(prev?.songs || {}) };
+      for (const [k, item] of Object.entries(shard.songs || {})) {
+        if (!item) continue;
+        const p = nextSongs[k];
+        if (!p || item.count >= p.count) {
+          nextSongs[k] = {
+            key: k,
+            title: item.title,
+            artist: item.artist,
+            coverUrl: item.coverUrl || p?.coverUrl || '',
+            count: Math.max(p?.count || 0, Math.max(0, Number(item.count) || 0)),
+            lastPlayedAt: Math.max(p?.lastPlayedAt || 0, Number(item.lastPlayedAt) || 0),
+          };
+        }
+      }
+      nextPeers[devId] = {
+        deviceId: devId,
+        platform: shard.platform || prev?.platform || 'unknown',
+        totalSeconds: Math.max(prev?.totalSeconds || 0, Math.max(0, Number(shard.totalSeconds) || 0)),
+        totalPlays: Math.max(prev?.totalPlays || 0, Math.max(0, Number(shard.totalPlays) || 0)),
+        daily: pruneDailyBuckets(nextDaily, 35),
+        songs: trimSongMap(nextSongs, 120),
+        updatedAt: Math.max(prev?.updatedAt || 0, Number(shard.updatedAt) || Date.now()),
+      };
+      mergedDevices += 1;
+    }
+    peerShards.value = nextPeers;
+    recomputeAggregatedFromShards();
+    await echoSystem.kvSetJson(STATS_KEY_V2, exportSnapshot());
+    return { mergedDevices };
+  }
+
+  function exportSnapshot(): PersistedListeningStatsV2 {
     return {
       version: 2,
       todayDate: todayDate.value,
@@ -246,8 +410,16 @@ export const useStatsStore = defineStore('stats', () => {
       daily: pruneDailyBuckets({ ...daily.value }, 35),
       hourlyDate: hourlyDate.value,
       hourly: normalizeHourly(hourly.value),
-      songs: trimmedSongs,
+      songs: trimSongMap(songs.value, 120),
       artists: { ...artists.value },
+      own: {
+        totalSeconds: ownTotalSeconds.value,
+        totalPlays: ownTotalPlays.value,
+        daily: pruneDailyBuckets({ ...ownDaily.value }, 35),
+        songs: trimSongMap(ownSongs.value, 120),
+        artists: { ...ownArtists.value },
+      },
+      peerShards: { ...peerShards.value },
     };
   }
 
@@ -278,16 +450,37 @@ export const useStatsStore = defineStore('stats', () => {
       };
     }
 
-    daily.value = pruneDailyBuckets(cleanDaily, 35);
-    todayDate.value = today;
-    todaySeconds.value = daily.value[today]?.seconds ?? 0;
-    todayPlays.value = daily.value[today]?.plays ?? 0;
-    hourlyDate.value = today;
-    hourly.value = raw.hourlyDate === today ? normalizeHourly(raw.hourly) : createEmptyHourlyBuckets();
-    totalSeconds.value = Math.max(todaySeconds.value, Number(raw.totalSeconds) || 0);
-    totalPlays.value = Math.max(todayPlays.value, Number(raw.totalPlays) || 0);
-    songs.value = raw.songs && typeof raw.songs === 'object' ? { ...raw.songs } : {};
-    artists.value = raw.artists && typeof raw.artists === 'object' ? { ...raw.artists } : {};
+    const cleanOwnSource = raw.own && typeof raw.own === 'object' ? raw.own : null;
+    if (cleanOwnSource) {
+      const cleanOwnDaily: Record<string, StatBucket> = {};
+      for (const [k, v] of Object.entries(cleanOwnSource.daily || {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !v || typeof v !== 'object') continue;
+        cleanOwnDaily[k] = {
+          seconds: Math.max(0, Number(v.seconds) || 0),
+          plays: Math.max(0, Number(v.plays) || 0),
+        };
+      }
+      ownDaily.value = pruneDailyBuckets(cleanOwnDaily, 35);
+      ownTotalSeconds.value = Math.max(0, Number(cleanOwnSource.totalSeconds) || 0);
+      ownTotalPlays.value = Math.max(0, Number(cleanOwnSource.totalPlays) || 0);
+      ownSongs.value = cleanOwnSource.songs && typeof cleanOwnSource.songs === 'object' ? { ...cleanOwnSource.songs } : {};
+      ownArtists.value = cleanOwnSource.artists && typeof cleanOwnSource.artists === 'object' ? { ...cleanOwnSource.artists } : {};
+      peerShards.value = raw.peerShards && typeof raw.peerShards === 'object' ? { ...raw.peerShards } : {};
+      hourlyDate.value = today;
+      hourly.value = raw.hourlyDate === today ? normalizeHourly(raw.hourly) : createEmptyHourlyBuckets();
+      recomputeAggregatedFromShards();
+    } else {
+      // Legacy snapshot without `own`: treat existing local archive cleanly as this device's own shard
+      ownDaily.value = pruneDailyBuckets(cleanDaily, 35);
+      ownTotalSeconds.value = Math.max(cleanDaily[today]?.seconds ?? 0, Number(raw.totalSeconds) || 0);
+      ownTotalPlays.value = Math.max(cleanDaily[today]?.plays ?? 0, Number(raw.totalPlays) || 0);
+      ownSongs.value = raw.songs && typeof raw.songs === 'object' ? { ...raw.songs } : {};
+      ownArtists.value = raw.artists && typeof raw.artists === 'object' ? { ...raw.artists } : {};
+      peerShards.value = raw.peerShards && typeof raw.peerShards === 'object' ? { ...raw.peerShards } : {};
+      hourlyDate.value = today;
+      hourly.value = raw.hourlyDate === today ? normalizeHourly(raw.hourly) : createEmptyHourlyBuckets();
+      recomputeAggregatedFromShards();
+    }
     await echoSystem.kvSetJson(STATS_KEY_V2, exportSnapshot());
   }
 
@@ -316,13 +509,11 @@ export const useStatsStore = defineStore('stats', () => {
     const today = todayDate.value;
     const h = new Date().getHours();
 
-    todayPlays.value += 1;
-    totalPlays.value += 1;
-
-    const prevDay = daily.value[today] || { seconds: 0, plays: 0 };
-    daily.value = {
-      ...daily.value,
-      [today]: { seconds: prevDay.seconds, plays: prevDay.plays + 1 },
+    const prevOwnDay = ownDaily.value[today] || { seconds: 0, plays: 0 };
+    ownTotalPlays.value += 1;
+    ownDaily.value = {
+      ...ownDaily.value,
+      [today]: { seconds: prevOwnDay.seconds, plays: prevOwnDay.plays + 1 },
     };
 
     const nextHours = hourly.value.slice();
@@ -330,20 +521,21 @@ export const useStatsStore = defineStore('stats', () => {
     hourly.value = nextHours;
 
     const key = song.hash ? song.hash.toLowerCase() : song.id;
-    const prev = songs.value[key];
-    songs.value[key] = {
+    const prevOwnSong = ownSongs.value[key];
+    ownSongs.value[key] = {
       key,
       title: song.title,
       artist: song.artist,
-      coverUrl: song.coverUrl || prev?.coverUrl || '',
-      count: (prev?.count || 0) + 1,
+      coverUrl: song.coverUrl || prevOwnSong?.coverUrl || '',
+      count: (prevOwnSong?.count || 0) + 1,
       lastPlayedAt: Date.now(),
     };
 
     const primaryArtist = song.artist.split(/[/、&,，]/)[0]?.trim();
     if (primaryArtist && primaryArtist !== '未知歌手') {
-      artists.value[primaryArtist] = (artists.value[primaryArtist] || 0) + 1;
+      ownArtists.value[primaryArtist] = (ownArtists.value[primaryArtist] || 0) + 1;
     }
+    recomputeAggregatedFromShards();
     schedulePersist();
   }
 
@@ -353,19 +545,18 @@ export const useStatsStore = defineStore('stats', () => {
     const today = todayDate.value;
     const h = new Date().getHours();
 
-    todaySeconds.value += deltaSec;
-    totalSeconds.value += deltaSec;
-
-    const prevDay = daily.value[today] || { seconds: 0, plays: 0 };
-    daily.value = {
-      ...daily.value,
-      [today]: { seconds: prevDay.seconds + deltaSec, plays: prevDay.plays },
+    const prevOwnDay = ownDaily.value[today] || { seconds: 0, plays: 0 };
+    ownTotalSeconds.value += deltaSec;
+    ownDaily.value = {
+      ...ownDaily.value,
+      [today]: { seconds: prevOwnDay.seconds + deltaSec, plays: prevOwnDay.plays },
     };
 
     const nextHours = hourly.value.slice();
     nextHours[h] = { seconds: nextHours[h].seconds + deltaSec, plays: nextHours[h].plays };
     hourly.value = nextHours;
 
+    recomputeAggregatedFromShards();
     schedulePersist();
   }
 
@@ -416,9 +607,12 @@ export const useStatsStore = defineStore('stats', () => {
     today24HourSeries,
     topSongs,
     topArtist,
+    peerShards,
     hydrate,
     recordSongPlay,
     addListeningDeltaSec,
+    exportOwnShard,
+    mergePeerShards,
     exportSnapshot,
     importSnapshot,
   };

@@ -18,7 +18,7 @@ const read = (rel: string) => fs.readFileSync(path.join(rootDir, rel), 'utf-8');
 
 describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playlist Layout & Full-Chain iOS 26 Springs', () => {
   it('Pillar 1: 4-tier optical Liquid Glass presets deliver unmistakable contrast, bottom-veil refraction fade & legacy migration', () => {
-    expect(DEFAULT_LIQUID_GLASS_PRESET).toBe('liquid');
+    expect(DEFAULT_LIQUID_GLASS_PRESET).toBe('crystal');
     expect(LIQUID_GLASS_PRESETS).toEqual(['off', 'frosted', 'liquid', 'crystal']);
 
     // String sanitization + backward-compatible numeric intensity migration
@@ -34,8 +34,8 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
     expect(sanitizeLiquidGlassPreset(80)).toBe('liquid');
     expect(sanitizeLiquidGlassPreset(81)).toBe('crystal');
     expect(sanitizeLiquidGlassPreset(100)).toBe('crystal');
-    expect(sanitizeLiquidGlassPreset(undefined)).toBe('liquid');
-    expect(sanitizeLiquidGlassPreset('unknown')).toBe('liquid');
+    expect(sanitizeLiquidGlassPreset(undefined)).toBe('crystal');
+    expect(sanitizeLiquidGlassPreset('unknown')).toBe('crystal');
 
     expect(presetToLegacyIntensity('off')).toBe(0);
     expect(presetToLegacyIntensity('frosted')).toBe(35);
@@ -173,10 +173,10 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
   it('aligns v2.7.4-beta.5 metadata & App Store structured CHANGELOG cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.8.1-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.1');
-    expect(gradle).toContain('versionCode 63');
-    expect(gradle).toContain('versionName "2.8.1-beta.1"');
+    expect(pkg.version).toBe('2.8.1-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.2');
+    expect(gradle).toContain('versionCode 64');
+    expect(gradle).toContain('versionName "2.8.1-beta.2"');
 
     const changelog = read('CHANGELOG.md');
     for (const ver of ['2.7.4-beta.4', '2.7.4-beta.5']) {

@@ -3,8 +3,10 @@ package com.xhd2005.puretone.player
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -70,8 +72,8 @@ class LanStreamDataSource : BaseDataSource(/* isNetwork = */ true) {
         val sock = Socket()
         try {
             sock.tcpNoDelay = true
-            sock.soTimeout = 20_000
-            sock.connect(InetSocketAddress(addr, port), 8_000)
+            sock.soTimeout = 15_000
+            sock.connect(InetSocketAddress(addr, port), 5_000)
 
             val out = sock.getOutputStream()
             out.write(req.toString().toByteArray(StandardCharsets.UTF_8))
@@ -82,9 +84,6 @@ class LanStreamDataSource : BaseDataSource(/* isNetwork = */ true) {
             val lines = headerBlock.split("\r\n")
             val statusLine = lines.firstOrNull().orEmpty()
             val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
-            if (statusCode != 200 && statusCode != 206) {
-                throw IOException("PC NAS returned HTTP $statusCode ($statusLine)")
-            }
 
             val parsedHeaders = HashMap<String, MutableList<String>>()
             var contentLength = C.LENGTH_UNSET.toLong()
@@ -98,6 +97,17 @@ class LanStreamDataSource : BaseDataSource(/* isNetwork = */ true) {
                 if (key.equals("Content-Length", ignoreCase = true)) {
                     contentLength = value.toLongOrNull() ?: contentLength
                 }
+            }
+
+            if (statusCode != 200 && statusCode != 206) {
+                throw HttpDataSource.InvalidResponseCodeException(
+                    statusCode,
+                    statusLine,
+                    IOException("PC NAS returned HTTP $statusCode ($statusLine)"),
+                    parsedHeaders,
+                    dataSpec,
+                    Util.EMPTY_BYTE_ARRAY,
+                )
             }
 
             // If server ignored Range and returned 200 OK while caller requested a non-zero offset, skip cleanly.
