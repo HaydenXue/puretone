@@ -336,8 +336,17 @@ export const usePluginsStore = defineStore('plugins', () => {
             ui.accountSheetOpen = false;
             void router.push('/desktop/connect');
           } else {
-            activePanelPluginId.value = '';
-            ui.openConnectSheet();
+            const connectPlugin = installed.value.find(
+              (item) => item.enabled && pluginRuntime.hasPluginCapability(item.manifest.id, 'device.connect'),
+            );
+            if (connectPlugin) {
+              detailMode.value = 'panel';
+              detailCanReturnToPanel.value = false;
+              detailPluginId.value = connectPlugin.manifest.id;
+            } else {
+              activePanelPluginId.value = '';
+              ui.openConnectSheet();
+            }
           }
         } else if (isDesktopUiMode()) {
           ui.accountSheetOpen = false;
@@ -1184,6 +1193,9 @@ export const usePluginsStore = defineStore('plugins', () => {
   }
 
   function resolvePluginPresentation(pluginId: string): MelunePluginPresentation {
+    if (!isDesktopUiMode() && pluginRuntime.hasPluginCapability(pluginId, 'device.connect')) {
+      return 'sheet';
+    }
     const manifest = getInstalledPlugin(pluginId)?.manifest;
     if (manifest?.presentation === 'page' || manifest?.presentation === 'sheet') {
       return manifest.presentation;
@@ -1219,14 +1231,6 @@ export const usePluginsStore = defineStore('plugins', () => {
     if (!getInstalledPlugin(pluginId)) return false;
     const ui = useUiStore();
     const nativeRoute = isPluginActive(pluginId) ? pluginRuntime.getNativeWorkbenchRoute(pluginId) : null;
-    if (nativeRoute === 'sheet:connect') {
-      // Strictly honor native Mobile Bottom Sheet Drawer UX (identical to all other mobile plugins!)
-      detailPluginId.value = '';
-      detailCanReturnToPanel.value = false;
-      activePanelPluginId.value = '';
-      ui.openConnectSheet();
-      return true;
-    }
     if (nativeRoute) {
       if (ui.accountSheetOpen) {
         pendingReturnToHub.value = true;

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyLiquidGlassToDocument } from '@/utils/liquidGlassTheme';
 import { isDirectAudioUri, isLanNasAudioUri, resolvePlayableStream } from '@/services/playback/urlResolver';
+import { compareSemver } from '@/services/update/updateService';
 import type { Song } from '@/types/music';
 
 const ROOT = process.cwd();
@@ -60,23 +61,36 @@ describe('v2.8.0-beta.1 — OLED Dark Contrast, Liquid Glass 4-Tier Activation, 
     expect(violations).toEqual([]);
   });
 
-  it('keeps Mobile MELUNE Connect inside the unified native bottom-sheet drawer (never full-screen route jump)', () => {
+  it('keeps Mobile MELUNE Connect unified inside the 80vh swipe-down PluginDetailSheet & MobileConnectSheet drawers (never full-screen route jump)', () => {
     const runtimeSrc = readFileSync(join(ROOT, 'src/services/plugins/pluginRuntime.ts'), 'utf8');
     const pluginsStoreSrc = readFileSync(join(ROOT, 'src/stores/plugins.ts'), 'utf8');
+    const detailSheetSrc = readFileSync(join(ROOT, 'src/components/PluginDetailSheet.vue'), 'utf8');
     const sheetSrc = readFileSync(join(ROOT, 'src/components/MobileConnectSheet.vue'), 'utf8');
+    const panelSrc = readFileSync(join(ROOT, 'src/components/MobileConnectPanel.vue'), 'utf8');
 
-    expect(runtimeSrc).toContain("isDesktopUiMode() ? '/desktop/connect' : 'sheet:connect'");
-    expect(pluginsStoreSrc).toContain("if (nativeRoute === 'sheet:connect')");
-    expect(pluginsStoreSrc).toContain('ui.openConnectSheet()');
+    expect(runtimeSrc).toContain("if (entry.deviceConnect && isDesktopUiMode())");
+    expect(pluginsStoreSrc).toContain("if (!isDesktopUiMode() && pluginRuntime.hasPluginCapability(pluginId, 'device.connect'))");
+    expect(detailSheetSrc).toContain('<MobileConnectPanel');
+    expect(detailSheetSrc).toContain('h-[80vh]');
+    expect(sheetSrc).toContain('useDraggableSheet');
+    expect(sheetSrc).toContain('h-[80vh]');
+    expect(sheetSrc).toContain('<MobileConnectPanel');
     expect(sheetSrc).not.toContain("router.push('/connect')");
-    expect(sheetSrc).toContain('data-mobile-connect-tabs');
-    expect(sheetSrc).toContain('data-mobile-nas-browser');
+    expect(panelSrc).toContain('data-mobile-connect-tabs');
+    expect(panelSrc).toContain('data-mobile-nas-browser');
+    expect(panelSrc).not.toContain('color-mix(');
   });
 
-  it('eliminates blind setTimeout(seek) handoff races across DesktopShell, MobileConnectSheet, and MeluneConnectView', () => {
+  it('orders 2.8.1-beta.1 strictly above local 2.8.0 and 2.8.0-beta.1 under SemVer 2.0 so both devices receive OTA updates', () => {
+    expect(compareSemver('2.8.1-beta.1', '2.8.0')).toBeGreaterThan(0);
+    expect(compareSemver('2.8.1-beta.1', '2.8.0-beta.1')).toBeGreaterThan(0);
+    expect(compareSemver('2.8.1-beta.1', '2.7.4')).toBeGreaterThan(0);
+  });
+
+  it('eliminates blind setTimeout(seek) handoff races across DesktopShell, MobileConnectPanel, and MeluneConnectView', () => {
     const files = [
       'src/desktop/DesktopShell.vue',
-      'src/components/MobileConnectSheet.vue',
+      'src/components/MobileConnectPanel.vue',
       'src/views/MeluneConnectView.vue',
     ];
     for (const rel of files) {

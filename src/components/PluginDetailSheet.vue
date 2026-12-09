@@ -19,6 +19,7 @@ import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
 import { PLUGIN_PERMISSION_META, pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import PluginPanelRenderer from './PluginPanelRenderer.vue';
+import MobileConnectPanel from './MobileConnectPanel.vue';
 
 const plugins = usePluginsStore();
 const ui = useUiStore();
@@ -49,16 +50,19 @@ const libraryPinned = computed(() => (plugin.value ? plugins.isLibraryPinned(plu
 const isPagePresentation = computed(() =>
   plugin.value ? plugins.resolvePluginPresentation(plugin.value.manifest.id) === 'page' : false,
 );
+const isDeviceConnectPlugin = computed(() =>
+  Boolean(plugin.value && plugins.hasPluginCapability(plugin.value.manifest.id, 'device.connect')),
+);
 const canPinToLibrary = computed(() => {
   if (!plugin.value) return false;
-  if (isPagePresentation.value) return true;
+  if (isPagePresentation.value || isDeviceConnectPlugin.value) return true;
   return Boolean(diagnostics.value?.hasPanel || plugins.getStatus(plugin.value.manifest.id).hasPanel);
 });
 const canLaunchPlugin = computed(() => {
   if (!plugin.value) return false;
   return (
     plugins.isPluginActive(plugin.value.manifest.id) &&
-    Boolean(diagnostics.value?.hasPanel || plugins.getStatus(plugin.value.manifest.id).hasPanel)
+    Boolean(isDeviceConnectPlugin.value || diagnostics.value?.hasPanel || plugins.getStatus(plugin.value.manifest.id).hasPanel)
   );
 });
 
@@ -335,6 +339,11 @@ async function handleUninstall() {
                 点击右上角「···」即可启用或管理本插件。
               </p>
             </div>
+            <MobileConnectPanel
+              v-else-if="isDeviceConnectPlugin"
+              :active="isOpen && !isManageMode"
+              @close="plugins.closePluginDetail()"
+            />
             <PluginPanelRenderer v-else :plugin-id="plugin.manifest.id" />
           </template>
 
