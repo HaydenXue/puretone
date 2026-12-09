@@ -114,7 +114,7 @@ const searchQuery = ref('');
 const deviceMenuOpen = ref(false);
 const importInputRef = ref<HTMLInputElement | null>(null);
 
-const appVersion = ref('2.7.4');
+const appVersion = ref('2.8.0');
 const audioCacheStats = ref<AudioCacheStats>({
   usedBytes: 0,
   maxBytes: 2048 * 1024 * 1024,
@@ -157,7 +157,7 @@ watch(
 onMounted(async () => {
   void refreshCacheStats();
   void desktop.refreshOutputDevices();
-  appVersion.value = await getCurrentAppVersion().catch(() => '2.7.4');
+  appVersion.value = await getCurrentAppVersion().catch(() => '2.8.0');
 });
 
 async function refreshCacheStats() {
@@ -851,6 +851,23 @@ function bandHeightPct(db: number): number {
               </div>
 
               <div class="dt-settings-group">
+                <div class="dt-settings-row">
+                  <div>
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">液态玻璃光学材质</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">与弥音手机版同源的 4 档 Apple Liquid Glass 质感</div>
+                  </div>
+                  <DesktopSegmentedGlider
+                    :model-value="settings.liquidGlassPreset"
+                    :options="[
+                      { id: 'off', label: '关闭' },
+                      { id: 'frosted', label: '磨砂' },
+                      { id: 'liquid', label: '液态' },
+                      { id: 'crystal', label: '晶透' },
+                    ]"
+                    @update:model-value="(val) => (settings.liquidGlassPreset = val as any)"
+                  />
+                </div>
+
                 <div class="dt-settings-row">
                   <span class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.themeMode') }}</span>
                   <DesktopSegmentedGlider
@@ -1852,15 +1869,25 @@ function bandHeightPct(db: number): number {
                   <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 line-clamp-2">{{ updateResult.releaseNotes }}</div>
                 </div>
                 <div v-else class="text-[var(--text-primary)]">{{ updateCheckedNotice }}</div>
-                <button
-                  v-if="updateResult?.hasUpdate"
-                  type="button"
-                  class="dt-ghost-btn !h-8 !px-3 !rounded-full !text-[12px]"
-                  @click="echoSystem.openExternalUrl(updateResult.htmlUrl)"
-                >
-                  <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
-                  <span>{{ t('desktop.settings.githubSource') }}</span>
-                </button>
+                <div v-if="updateResult?.hasUpdate" class="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    class="h-8 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-108 text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    data-settings-open-inapp-updater
+                    @click="ui.updateReleaseInfo = updateResult"
+                  >
+                    <Icon :icon="iconDownload" class="w-3.5 h-3.5" />
+                    <span>应用内更新</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="dt-ghost-btn !h-8 !px-3 !rounded-full !text-[12px]"
+                    @click="echoSystem.openExternalUrl(updateResult.htmlUrl)"
+                  >
+                    <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+                    <span>{{ t('desktop.settings.githubSource') }}</span>
+                  </button>
+                </div>
               </div>
 
               <div class="dt-settings-group">

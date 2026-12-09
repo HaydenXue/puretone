@@ -11,6 +11,7 @@ import iconBooks from '@iconify/icons-tabler/books';
 import iconClock from '@iconify/icons-tabler/clock';
 import iconChartBar from '@iconify/icons-tabler/chart-bar';
 import iconCloud from '@iconify/icons-tabler/cloud';
+import iconDevices from '@iconify/icons-tabler/devices';
 import iconFileMusic from '@iconify/icons-tabler/file-music';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconLink from '@iconify/icons-tabler/link';
@@ -41,6 +42,7 @@ import { useI18n } from '@/i18n';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import { useDesktopStore } from './desktopState';
 import { useDesktopDownloadStore } from './desktopDownloadStore';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import {
   canDropSongsIntoPlaylist,
   filterDropSongsForCloudPlaylist,
@@ -55,6 +57,7 @@ const accounts = useAccountsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
 const downloads = useDesktopDownloadStore();
+const connect = useConnectStore();
 const { t } = useI18n();
 
 type SidebarPlaylistTab = 'created' | 'collected';
@@ -90,6 +93,7 @@ const libraryNav = computed(() => [
   { id: 'cloud', path: '/desktop/cloud', label: t('desktop.nav.cloud'), icon: iconCloud },
   { id: 'recent', path: '/recent', label: t('desktop.nav.recent'), icon: iconClock },
   { id: 'replay', path: '/desktop/replay', label: t('desktop.nav.replay'), icon: iconChartBar },
+  { id: 'connect', path: '/desktop/connect', label: '多端接力', icon: iconDevices, liveDot: connect.hasLivePeers },
 ]);
 
 const footerNav = computed(() => [
@@ -312,7 +316,7 @@ onUnmounted(() => {
 
 <template>
   <aside
-    class="dt-floating-panel h-full flex flex-col shrink-0 transition-[width] duration-200 ease-out overflow-hidden select-none"
+    class="dt-floating-panel h-full pb-[92px] flex flex-col shrink-0 transition-[width] duration-200 ease-out overflow-hidden select-none"
     :class="desktop.sidebarCollapsed ? 'w-[64px]' : 'w-[228px]'"
     data-desktop-sidebar
   >
@@ -377,6 +381,11 @@ onUnmounted(() => {
             >
               {{ item.badge }}
             </span>
+            <span
+              v-else-if="(item as any).liveDot"
+              class="w-2 h-2 rounded-full bg-[#34c759] shrink-0"
+              title="局域网发现已就绪"
+            />
           </button>
         </div>
       </div>
@@ -650,6 +659,12 @@ onUnmounted(() => {
       >
         <Icon :icon="item.icon" class="w-4 h-4 shrink-0" />
         <span v-if="!desktop.sidebarCollapsed" class="truncate">{{ item.label }}</span>
+        <span
+          v-if="item.id === 'settings' && ui.availableUpdateVersion"
+          class="w-2 h-2 rounded-full bg-[#ff3b30] shrink-0"
+          :title="`发现新版本 v${ui.availableUpdateVersion}`"
+          data-sidebar-update-dot
+        />
       </button>
     </div>
 

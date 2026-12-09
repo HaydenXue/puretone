@@ -14,7 +14,7 @@ import type { BoxRect } from '@/utils/heroMorph';
 
 export type DesktopInspectorTab = 'lyrics' | 'queue' | 'comments' | 'similar';
 export type DesktopImmersiveMode = 'studio' | 'centered';
-export type DesktopDockPopover = 'none' | 'audioFx' | 'playbackOptions';
+export type DesktopDockPopover = 'none' | 'audioFx' | 'playbackOptions' | 'connect';
 
 export function sanitizeDesktopImmersiveMode(mode: unknown): DesktopImmersiveMode {
   return mode === 'centered' ? 'centered' : 'studio';
@@ -45,6 +45,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   const commandPaletteOpen = ref(false);
   const mvModalSong = ref<Song | null>(null);
   const importModalOpen = ref(false);
+  const diagnosticsModalOpen = ref(false);
   const activeDockPopover = ref<DesktopDockPopover>('none');
   const searchInputFocusedSeq = ref(0);
   const locateCurrentSeq = ref(0);
@@ -179,6 +180,15 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function closeImportModal() {
     importModalOpen.value = false;
+  }
+
+  function openDiagnosticsModal() {
+    closeDockPopover();
+    diagnosticsModalOpen.value = true;
+  }
+
+  function closeDiagnosticsModal() {
+    diagnosticsModalOpen.value = false;
   }
 
   function toggleDockPopover(kind: Exclude<DesktopDockPopover, 'none'>) {
@@ -354,6 +364,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     commandPaletteOpen,
     mvModalSong,
     importModalOpen,
+    diagnosticsModalOpen,
     activeDockPopover,
     searchInputFocusedSeq,
     locateCurrentSeq,
@@ -383,6 +394,8 @@ export const useDesktopStore = defineStore('desktop', () => {
     closeMvModal,
     openImportModal,
     closeImportModal,
+    openDiagnosticsModal,
+    closeDiagnosticsModal,
     toggleDockPopover,
     closeDockPopover,
     requestFocusSearch,

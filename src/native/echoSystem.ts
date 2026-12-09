@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { isDesktopRuntime, tauriConvertFileSrc } from '@/platform/runtime';
+import { isDesktopRuntime, isDesktopUiMode, tauriConvertFileSrc } from '@/platform/runtime';
 import { tauriSystemBridge } from '@/platform/tauriBridges';
 
 export interface SafeAreaInsets {
@@ -293,6 +293,20 @@ export interface EchoSystemPluginInterface {
   notifyAudioMatchResult(options: { title: string; artist?: string }): Promise<{ ok: boolean }>;
   setAudioMatchOrbVisible(options: { visible: boolean }): Promise<{ ok: boolean; visible: boolean; hasPermission: boolean }>;
   updateAudioMatchOrbState(options: AudioMatchOrbStatePayload): Promise<{ ok: boolean }>;
+  startLanDiscovery(): Promise<{ started: boolean }>;
+  stopLanDiscovery(): Promise<{ stopped: boolean }>;
+  getDiscoveredLanPeers(): Promise<{
+    peers: Array<{
+      deviceId: string;
+      deviceName: string;
+      platform: string;
+      hostIp: string;
+      port: number;
+      accountFp: string;
+      paired: boolean;
+      lastSeenMs: number;
+    }>;
+  }>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -589,12 +603,15 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.7.4',
-        versionCode: 40,
+        versionName: '2.8.0',
+        versionCode: 45,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
+    }
+    if (isDesktopUiMode()) {
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.0', versionCode: 45 };
     }
     return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.7.4', versionCode: 40 };
   },
@@ -1154,6 +1171,39 @@ export const echoSystem = {
       return EchoSystemNative.openOemBackgroundSettings().catch(() => ({ opened: false }));
     }
     return { opened: false };
+  },
+
+  async startLanDiscovery(): Promise<{ started: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.startLanDiscovery().catch(() => ({ started: false }));
+    }
+    return { started: false };
+  },
+
+  async stopLanDiscovery(): Promise<{ stopped: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.stopLanDiscovery().catch(() => ({ stopped: false }));
+    }
+    return { stopped: true };
+  },
+
+  async getDiscoveredLanPeers(): Promise<
+    Array<{
+      deviceId: string;
+      deviceName: string;
+      platform: string;
+      hostIp: string;
+      port: number;
+      accountFp: string;
+      paired: boolean;
+      lastSeenMs: number;
+    }>
+  > {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.getDiscoveredLanPeers().catch(() => ({ peers: [] }));
+      return Array.isArray(res?.peers) ? res.peers : [];
+    }
+    return [];
   },
 
   async saveBackupJsonFile(

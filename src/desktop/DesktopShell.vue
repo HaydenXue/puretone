@@ -4,10 +4,13 @@ import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconX from '@iconify/icons-tabler/x';
 import iconUpload from '@iconify/icons-tabler/upload';
+import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
+import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { isDesktopRuntime, prewarmTauriBindings } from '@/platform/runtime';
@@ -22,6 +25,7 @@ import DesktopContextMenu from './DesktopContextMenu.vue';
 import DesktopMvModal from './components/DesktopMvModal.vue';
 import DesktopImportPlaylistModal from './components/DesktopImportPlaylistModal.vue';
 import DesktopCommandPalette from './components/DesktopCommandPalette.vue';
+import DesktopTrackDiagnosticsModal from './components/DesktopTrackDiagnosticsModal.vue';
 import { resolveDesktopRouteComponent } from './desktopRouteMap';
 import { useDesktopStore } from './desktopState';
 import { useDesktopShortcuts } from './useDesktopShortcuts';
@@ -31,11 +35,14 @@ import './desktop-glass.css';
 
 const route = useRoute();
 const router = useRouter();
+const accounts = useAccountsStore();
 const player = usePlayerStore();
 const plugins = usePluginsStore();
 const settings = useSettingsStore();
+const stats = useStatsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
+const connect = useConnectStore();
 const { t } = useI18n();
 useDesktopOverlayScrollbars();
 
@@ -43,6 +50,7 @@ let unlistenWindowState: (() => void) | null = null;
 let unlistenLyricsState: (() => void) | null = null;
 let unlistenTrayHint: (() => void) | null = null;
 let lyricsSyncTimer: ReturnType<typeof setInterval> | null = null;
+let connectSnapTimer: ReturnType<typeof setInterval> | null = null;
 let lyricsCmdChannel: BroadcastChannel | null = null;
 let lyricsSyncChannel: BroadcastChannel | null = null;
 let lastLyricsBroadcastKey = '';
@@ -232,6 +240,7 @@ function buildDesktopLyricsPayload(): DesktopLyricsSyncPayload {
       fontSize: settings.desktopLyricsFontSize,
       colorPreset: settings.desktopLyricsColor,
       accentColor,
+      lyricOffsetMs: offsetMs,
     };
   }
 
@@ -289,6 +298,10 @@ function pushDesktopLyricsSnapshot(force = false) {
 }
 
 function startDesktopLyricsBroadcast() {
+  if (connectSnapTimer !== null) {
+    clearInterval(connectSnapTimer);
+    connectSnapTimer = null;
+  }
   stopDesktopLyricsBroadcast();
   lastLyricsBroadcastKey = '';
   pushDesktopLyricsSnapshot(true);
@@ -311,12 +324,25 @@ function switchCloseToDirectQuit() {
 }
 
 watch(
+  () => accounts.activeAccount?.userid,
+  (uid) => {
+    if (isDesktopRuntime()) {
+      void connect.syncAccountFingerprintToPc(uid);
+    }
+  },
+);
+
+watch(
   () => desktop.desktopLyricsState.visible,
   (visible) => {
     if (visible) {
       startDesktopLyricsBroadcast();
     } else {
-      stopDesktopLyricsBroadcast();
+      if (connectSnapTimer !== null) {
+    clearInterval(connectSnapTimer);
+    connectSnapTimer = null;
+  }
+  stopDesktopLyricsBroadcast();
     }
   },
   { immediate: true },
@@ -366,8 +392,19 @@ onMounted(async () => {
   }
   settings.applyDesktopVisualPrefs();
   await prewarmTauriBindings();
-  // Sync saved desktop volume into Rust engine immediately on startup
+  // Sync saved desktop volume, transition mode & LUFS loudness into Rust engine immediately on startup
   void echoPlayer.setVolume?.(desktop.muted ? 0 : desktop.volume);
+  void echoPlayer.setTransitionConfig?.({
+    mode: settings.transitionMode,
+    durationMs: settings.transitionDurationMs,
+    beatSync: settings.transitionBeatSync,
+    fadeInEnabled: settings.playbackFadeInEnabled,
+    fadeInMs: settings.playbackFadeInMs,
+  });
+  void echoPlayer.setLoudnessConfig?.({
+    enabled: settings.volumeLeveling,
+    targetLufs: settings.volumeTargetLufs,
+  });
   await desktop.syncWindowState();
   await desktop.refreshOutputDevices();
 
@@ -379,10 +416,82 @@ onMounted(async () => {
       if (action === 'togglePlay') void player.togglePlay();
       else if (action === 'next') void player.next();
       else if (action === 'previous') void player.previous();
+      else if (action === 'offsetBack' || action === 'offsetForward' || action === 'offsetReset') {
+        const s = player.currentSong;
+        if (!s) return;
+        const key = s.hash ? s.hash.toLowerCase() : s.id;
+        if (action === 'offsetReset') {
+          settings.resetLyricOffset(key);
+        } else {
+          settings.adjustLyricOffset(key, action === 'offsetForward' ? 500 : -500);
+        }
+        pushDesktopLyricsSnapshot(true);
+      }
     };
   }
 
   if (isDesktopRuntime()) {
+    void connect.hydrateConfig().then(async () => {
+      await connect.syncAccountFingerprintToPc(accounts.activeAccount?.userid);
+      await connect.bindPcConnectHost({
+        onRemoteCommand(command, value) {
+          if (command === 'toggle') void player.togglePlay();
+          else if (command === 'play') void player.togglePlay(true);
+          else if (command === 'pause') void player.togglePlay(false);
+          else if (command === 'next') void player.next();
+          else if (command === 'previous') void player.previous(true);
+          else if (command === 'seek' && typeof value === 'number') void player.seek(value);
+          else if (command === 'volume' && typeof value === 'number') desktop.setVolume(value);
+          else if (command === 'favorite' && player.currentSong) void player.toggleFavorite(player.currentSong);
+          else if (command === 'playMode') player.cyclePlayMode();
+        },
+        async onHandoffIncoming(payload, fromName) {
+          if (payload.queue.length > 0) {
+            await player.playQueue(payload.queue, payload.currentIndex, payload.playMode || 'sequence');
+            if (payload.positionMs > 1500) {
+              setTimeout(() => void player.seek(payload.positionMs), 420);
+            }
+            if (!payload.isPlaying) {
+              setTimeout(() => void player.togglePlay(false), 500);
+            }
+            ui.showToast(`已从「${fromName}」无缝接力播放`);
+          }
+        },
+        onHandoffPulled(toName) {
+          if (player.isPlaying) {
+            void player.togglePlay(false);
+          }
+          ui.showToast(`已无缝流转至「${toName}」继续播放`);
+        },
+        onTrackReceived(ev) {
+          ui.showToast(`收到局域网曲目：${ev.fileName}`);
+        },
+      });
+    });
+
+    connectSnapTimer = setInterval(() => {
+      const s = player.currentSong;
+      const lp = buildDesktopLyricsPayload();
+      void connect.pushPcPlaybackSnapshot({
+        title: s?.title || '',
+        artist: s?.artist || '',
+        album: s?.album || '',
+        coverUrl: s?.coverUrl || '',
+        isPlaying: player.isPlaying,
+        positionMs: Math.round(player.getInterpolatedTimeMs()),
+        durationMs: Math.round(player.durationMs || (s?.duration || 0) * 1000),
+        volume: desktop.muted ? 0 : desktop.volume,
+        playMode: player.playMode,
+        isFavorite: player.isCurrentFavorite,
+        lyricLine: lp.currentLine,
+        nextLyricLine: lp.nextLine,
+        qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
+        queueJson: JSON.stringify(player.queue.slice(0, 120)),
+        currentIndex: player.currentIndex,
+        statsJson: JSON.stringify({ totalSeconds: stats.totalSeconds }),
+      });
+    }, 1000);
+
     const lyricsSt = await tauriSystemBridge.getDesktopLyricsState().catch(() => null);
     if (lyricsSt) {
       desktop.desktopLyricsState = lyricsSt;
@@ -409,6 +518,10 @@ onMounted(async () => {
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', enforceNarrowInspectorBudget);
+  }
+  if (connectSnapTimer !== null) {
+    clearInterval(connectSnapTimer);
+    connectSnapTimer = null;
   }
   stopDesktopLyricsBroadcast();
   if (typeof document !== 'undefined') {
@@ -461,37 +574,39 @@ onUnmounted(() => {
       <!-- Top Frameless Unified Titlebar -->
       <DesktopTitlebar />
 
-      <!-- Inset Rounded 3-Column Workspace (Embedded Sidebar | 14px Rounded Main Canvas | 14px Rounded Inspector) -->
-      <div class="flex-1 min-h-0 flex gap-2 pr-2 pb-2 relative z-10 overflow-hidden" data-desktop-inset-workspace>
-        <!-- Left Embedded Translucent Sidebar -->
+      <!-- Pure macOS Apple Music Edge-to-Edge Frameless Workspace (Translucent Sidebar | Pure Frameless Canvas | Slide Inspector) -->
+      <div class="flex-1 min-h-0 flex relative z-10 overflow-hidden" data-desktop-inset-workspace>
+        <!-- Left Translucent Apple Music Sidebar -->
         <DesktopSidebar />
 
-        <!-- Center 14px Rounded Editorial Canvas -->
+        <!-- Center Frameless Editorial Canvas (Unified with Mobile Apple Music Pure Canvas) -->
         <main
           class="dt-content-stage dt-canvas-panel flex-1 min-w-0 h-full relative overflow-hidden flex flex-col"
           data-desktop-rounded-canvas
         >
           <div class="flex-1 min-h-0 relative overflow-hidden">
             <router-view v-slot="{ Component, route: currentRoute }">
-              <Transition name="dt-page" mode="out-in">
-                <KeepAlive include="DesktopHomeView,DesktopLibraryView,DesktopSearchView">
-                  <component
-                    :is="resolveDesktopRouteComponent(currentRoute, Component)"
-                    :key="currentRoute.meta?.depth ? currentRoute.fullPath : String(currentRoute.name)"
-                    class="w-full h-full"
-                  />
-                </KeepAlive>
-              </Transition>
+              <KeepAlive include="DesktopHomeView,DesktopLibraryView,DesktopSearchView">
+                <component
+                  :is="resolveDesktopRouteComponent(currentRoute, Component)"
+                  :key="currentRoute.meta?.depth ? currentRoute.fullPath : String(currentRoute.name)"
+                  class="w-full h-full"
+                />
+              </KeepAlive>
             </router-view>
           </div>
         </main>
 
-        <!-- Right 14px Rounded 4-Tab Inspector (Spotify Now Playing + Lyrics | Queue | Comments | Similar) -->
+        <!-- Right 4-Tab Translucent Inspector (Now Playing + Lyrics | Queue | Comments | Similar) -->
         <DesktopRightInspector />
       </div>
 
-      <!-- Full-Width Edge-to-Edge Frosted Bottom Player Bar (Never Squeezed!) -->
-      <DesktopPlayerDock />
+      <!-- Floating Liquid Glass Player Dock Capsule (Shared DNA with MELUNE Mobile MiniPlayer!) -->
+      <div class="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-2.5">
+        <div class="pointer-events-auto w-full">
+          <DesktopPlayerDock />
+        </div>
+      </div>
     </div>
 
     <!-- First-Time Minimized-to-Tray Gentle Liquid Glass Hint Card -->
@@ -568,5 +683,6 @@ onUnmounted(() => {
     <DesktopContextMenu />
     <DesktopMvModal />
     <DesktopImportPlaylistModal />
+    <DesktopTrackDiagnosticsModal />
   </div>
 </template>

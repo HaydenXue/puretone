@@ -41,6 +41,7 @@ pub struct HttpState {
     client_follow: Client,
     client_no_redirect: Client,
     in_flight: DashMap<String, CancellationToken>,
+    image_cache: DashMap<String, String>,
 }
 
 impl HttpState {
@@ -64,7 +65,57 @@ impl HttpState {
             client_follow,
             client_no_redirect,
             in_flight: DashMap::new(),
+            image_cache: DashMap::new(),
         })
+    }
+
+    pub async fn proxy_image_data_url(&self, raw_url: &str) -> Result<String, String> {
+        let clean = raw_url.trim();
+        if !clean.starts_with("http://") && !clean.starts_with("https://") {
+            return Err("Invalid image URL".to_string());
+        }
+        if let Some(cached) = self.image_cache.get(clean) {
+            return Ok(cached.value().clone());
+        }
+
+        let resp = self
+            .client_follow
+            .get(clean)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            )
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Image fetch failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Image HTTP {}", resp.status()));
+        }
+
+        let mime = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.split(';').next().unwrap_or("image/jpeg").trim().to_lowercase())
+            .filter(|m| m.starts_with("image/"))
+            .unwrap_or_else(|| "image/jpeg".to_string());
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Image read failed: {e}"))?;
+        if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 {
+            return Err("Invalid image byte length".to_string());
+        }
+
+        let data_url = format!("data:{mime};base64,{}", BASE64.encode(&bytes));
+        if self.image_cache.len() >= 180 {
+            self.image_cache.clear();
+        }
+        self.image_cache.insert(clean.to_string(), data_url.clone());
+        Ok(data_url)
     }
 
     pub fn client_for_downloads(&self) -> Client {
@@ -191,6 +242,14 @@ pub async fn echo_http_request(
 #[tauri::command]
 pub fn echo_http_cancel(state: State<'_, HttpState>, request_id: String) {
     state.cancel(&request_id);
+}
+
+#[tauri::command]
+pub async fn echo_sys_proxy_image(
+    state: State<'_, HttpState>,
+    url: String,
+) -> Result<String, String> {
+    state.proxy_image_data_url(&url).await
 }
 
 #[cfg(test)]

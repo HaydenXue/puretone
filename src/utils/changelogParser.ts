@@ -29,7 +29,7 @@ export function extractVersionChangelog(markdown: string, version: string): stri
   const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const lines = source.split('\n');
   const exactRe = normalized
-    ? new RegExp(`^##\\s+v?${escaped}(?:\\s|$|\\()`)
+    ? new RegExp(`^##\\s+(?:desktop-)?v?${escaped}(?:\\s|$|\\()`)
     : /^##\s+/;
 
   let startIdx = lines.findIndex((line) => exactRe.test(line.trim()));

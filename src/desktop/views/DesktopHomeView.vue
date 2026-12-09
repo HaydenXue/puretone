@@ -5,7 +5,6 @@ import { Icon } from '@iconify/vue';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconHistory from '@iconify/icons-tabler/history';
-import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconRadio from '@iconify/icons-tabler/radio';
 import iconRefresh from '@iconify/icons-tabler/refresh';
@@ -32,9 +31,11 @@ import { usePlaylistsStore } from '@/stores/playlists';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
+import PlaylistCover from '@/components/PlaylistCover.vue';
 import { useDesktopStore } from '../desktopState';
 import DesktopCoverCard from '../components/DesktopCoverCard.vue';
 import DesktopHorizontalShelf from '../components/DesktopHorizontalShelf.vue';
+import DesktopSmartImage from '../components/DesktopSmartImage.vue';
 
 defineOptions({ name: 'DesktopHomeView' });
 
@@ -54,6 +55,9 @@ const topPlaylists = ref<PlaylistSummary[]>([]);
 const followNewSongs = ref<Song[]>([]);
 const playlists = computed(() => playlistsStore.playlists);
 const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
+const quickPlaylists = computed(() =>
+  playlists.value.filter((p) => !p.isFavorite).slice(0, 2),
+);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
 const refreshing = ref(false);
@@ -273,457 +277,518 @@ watch(
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto dt-scroll px-7 pt-5 pb-28 select-none dt-stage-pad relative" data-desktop-home-view>
+  <div class="h-full overflow-y-auto overflow-x-hidden dt-scroll px-8 pt-6 pb-32 select-none relative" data-desktop-home-view>
     <div class="dt-ambient-top-glow" aria-hidden="true" />
-    <div class="dt-stage-container relative z-10">
-      <!-- macOS Apple Music Editorial Greeting Header -->
-    <header class="flex items-end justify-between gap-4 pb-4 border-b border-[var(--hairline)]">
-      <div class="min-w-0">
-        <div class="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--text-tertiary)] mb-1">
-          {{ todayLabel }}
-        </div>
-        <h1 class="dt-apple-title truncate">
-          {{ greetingText }}
-        </h1>
-      </div>
-
-      <div class="flex items-center gap-2 shrink-0 pb-0.5">
-        <button
-          v-if="!accounts.isLoggedIn"
-          type="button"
-          class="dt-spring-press h-8.5 px-4 rounded-[10px] border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-92 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs"
-          @click="ui.loginModalOpen = true"
-        >
-          <Icon :icon="iconUser" class="w-3.5 h-3.5" />
-          <span>{{ t('desktop.home.loginSyncBtn') }}</span>
-        </button>
-
-        <button
-          type="button"
-          class="w-8.5 h-8.5 rounded-full border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors"
-          :title="t('desktop.home.refresh')"
-          :disabled="refreshing"
-          @click="loadHomeData(true)"
-        >
-          <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': refreshing }" />
-        </button>
-      </div>
-    </header>
-
-    <!-- 1. Apple Music Top Picks Poster Strip (Symmetric 2x2 or 4x1 — Never 3+1 Orphan!) -->
-    <section class="dt-home-picks-grid mt-6 grid gap-4" data-desktop-home-quick-picks>
-      <!-- Pick 1: Daily Mix -->
-      <div
-        class="dt-spring-press group relative h-[216px] rounded-[16px] overflow-hidden cursor-pointer shadow-[0_12px_32px_rgba(15,23,42,0.14)] ring-1 ring-inset ring-black/[0.08] dark:ring-white/[0.12] bg-gradient-to-br from-[#e83d5f] via-[#a61c46] to-[#3c0f24]"
-        @click="router.push('/daily')"
-      >
-        <img
-          v-if="dailyHeroCover"
-          :src="dailyHeroCover"
-          alt=""
-          class="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
-        />
-        <div class="absolute inset-0 bg-gradient-to-t from-black/78 via-black/18 to-black/10" />
-        <div class="absolute top-3.5 left-3.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/88 drop-shadow">
-          <Icon :icon="iconSparkles" class="w-3.5 h-3.5" />
-          <span>{{ todayLabel }}</span>
-        </div>
-        <div class="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[17px] font-extrabold tracking-tight text-white truncate drop-shadow-sm">
-              {{ t('home.dailyCurated') }}
-            </div>
-            <div class="text-[12px] text-white/78 truncate mt-0.5">
-              {{ dailySongs.length ? t('desktop.home.dailyReady', { count: dailySongs.length }) : t('desktop.home.dailyFallback') }}
-            </div>
+    <div class="dt-stage-container relative z-10 min-w-0">
+      <!-- Unified Apple Music Editorial Greeting Header -->
+      <header class="flex items-end justify-between gap-4 pb-4 border-b border-[var(--hairline)]">
+        <div class="min-w-0">
+          <div class="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--text-tertiary)] mb-1">
+            {{ todayLabel }}
           </div>
+          <h1 class="dt-apple-title truncate">
+            {{ greetingText }}
+          </h1>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0 pb-0.5">
+          <button
+            v-if="!accounts.isLoggedIn"
+            type="button"
+            class="h-8.5 px-4 rounded-[10px] border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-108 active:scale-[0.985] text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all duration-120"
+            @click="ui.loginModalOpen = true"
+          >
+            <Icon :icon="iconUser" class="w-3.5 h-3.5" />
+            <span>{{ t('desktop.home.loginSyncBtn') }}</span>
+          </button>
+
           <button
             type="button"
-            class="dt-spring-press w-9 h-9 rounded-full border border-white/30 bg-white/20 text-white hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] backdrop-blur-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all cursor-pointer shrink-0 shadow"
-            :title="t('desktop.hero.playAll')"
-            @click.stop="dailySongs.length ? player.playQueue(dailySongs, 0) : router.push('/daily')"
+            class="w-8.5 h-8.5 rounded-full border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors duration-120"
+            :title="t('desktop.home.refresh')"
+            :disabled="refreshing"
+            @click="loadHomeData(true)"
           >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
+            <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': refreshing }" />
           </button>
         </div>
-      </div>
+      </header>
 
-      <!-- Pick 2: Personal FM -->
-      <div
-        class="dt-spring-press group relative h-[216px] rounded-[16px] overflow-hidden cursor-pointer shadow-[0_12px_32px_rgba(15,23,42,0.14)] ring-1 ring-inset ring-black/[0.08] dark:ring-white/[0.12] bg-gradient-to-br from-[#167360] via-[#124559] to-[#0b1f33]"
-        @click="router.push('/fm')"
-      >
-        <img
-          v-if="fmHeroCover"
-          :src="fmHeroCover"
-          alt=""
-          class="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
-        />
-        <div class="absolute inset-0 bg-gradient-to-t from-black/78 via-black/18 to-black/10" />
-        <div class="absolute top-3.5 left-3.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/88 drop-shadow">
-          <Icon :icon="iconRadio" class="w-3.5 h-3.5" />
-          <span>STATION</span>
-        </div>
-        <div class="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[17px] font-extrabold tracking-tight text-white truncate drop-shadow-sm">
-              {{ t('home.fmTitle') }}
-            </div>
-            <div class="text-[12px] text-white/78 truncate mt-0.5">{{ player.fmSummaryLabel }}</div>
+      <!-- 1. Quick Resume Compact Capsule Grid (Spotify × Apple Music Instant Access) -->
+      <section class="dt-quick-resume-grid mt-5 grid gap-2.5" data-desktop-home-quick-picks>
+        <!-- Favorite Music -->
+        <div
+          v-if="favoritePlaylist"
+          class="group h-[58px] rounded-[12px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] border border-[var(--hairline)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+          @click="openPlaylist(favoritePlaylist)"
+        >
+          <div class="w-[58px] h-[58px] shrink-0 overflow-hidden bg-gradient-to-br from-[#ff375f] to-[#be123c] flex items-center justify-center">
+            <Icon :icon="iconHeartFilled" class="w-6 h-6 text-white drop-shadow-xs" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ favoritePlaylist.name }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('desktop.home.favCount', { count: favoritePlaylist.trackCount }) }}</div>
           </div>
           <button
             type="button"
-            class="dt-spring-press w-9 h-9 rounded-full border border-white/30 bg-white/20 text-white hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] backdrop-blur-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all cursor-pointer shrink-0 shadow"
-            title="开始漫游电台"
-            @click.stop="player.playPersonalFm()"
-          >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
-          </button>
-        </div>
-      </div>
-
-      <!-- Pick 3: Favorite Music (or Official Rankings if guest) -->
-      <div
-        v-if="favoritePlaylist"
-        class="dt-spring-press group relative h-[216px] rounded-[16px] overflow-hidden cursor-pointer shadow-[0_12px_32px_rgba(15,23,42,0.14)] ring-1 ring-inset ring-black/[0.08] dark:ring-white/[0.12] bg-gradient-to-br from-[#ff2d55] via-[#be123c] to-[#4c0519]"
-        @click="openPlaylist(favoritePlaylist)"
-      >
-        <img
-          v-if="favoritePlaylist.coverUrl"
-          :src="favoritePlaylist.coverUrl"
-          alt=""
-          class="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
-        />
-        <div class="absolute inset-0 bg-gradient-to-t from-black/78 via-black/18 to-black/10" />
-        <div class="absolute top-3.5 left-3.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/88 drop-shadow">
-          <Icon :icon="iconHeartFilled" class="w-3.5 h-3.5 text-[#ff5c7c]" />
-          <span>FAVORITES</span>
-        </div>
-        <div class="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[17px] font-extrabold tracking-tight text-white truncate drop-shadow-sm">
-              {{ favoritePlaylist.name }}
-            </div>
-            <div class="text-[12px] text-white/78 truncate mt-0.5">
-              {{ t('desktop.home.favCount', { count: favoritePlaylist.trackCount }) }}
-            </div>
-          </div>
-          <button
-            type="button"
-            class="dt-spring-press w-9 h-9 rounded-full border border-white/30 bg-white/20 text-white hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] backdrop-blur-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all cursor-pointer shrink-0 shadow"
+            class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
             :title="t('desktop.hero.playAll')"
             @click.stop="quickPlayPlaylist(favoritePlaylist)"
           >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
+            <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
           </button>
         </div>
-      </div>
-      <div
-        v-else
-        class="dt-spring-press group relative h-[216px] rounded-[16px] overflow-hidden cursor-pointer shadow-[0_12px_32px_rgba(15,23,42,0.14)] ring-1 ring-inset ring-black/[0.08] dark:ring-white/[0.12] bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#172554]"
-        @click="router.push('/rankings')"
-      >
-        <img
-          v-if="rankCharts[0]?.coverUrl"
-          :src="rankCharts[0].coverUrl"
-          alt=""
-          class="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
-        />
-        <div class="absolute inset-0 bg-gradient-to-t from-black/78 via-black/18 to-black/10" />
-        <div class="absolute top-3.5 left-3.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/88 drop-shadow">
-          <Icon :icon="iconTrophy" class="w-3.5 h-3.5" />
-          <span>CHARTS</span>
-        </div>
-        <div class="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[17px] font-extrabold tracking-tight text-white truncate drop-shadow-sm">
-              {{ t('desktop.home.chartsTitle') }}
-            </div>
-            <div class="text-[12px] text-white/78 truncate mt-0.5">
-              {{ t('desktop.home.chartsCount', { count: rankCharts.length || 55 }) }}
-            </div>
-          </div>
-          <button
-            type="button"
-            class="dt-spring-press w-9 h-9 rounded-full border border-white/30 bg-white/20 text-white hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] backdrop-blur-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all cursor-pointer shrink-0 shadow"
-            :title="t('desktop.hero.playAll')"
-            @click.stop="rankCharts[0] ? quickPlayRank(rankCharts[0]) : router.push('/rankings')"
-          >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
-          </button>
-        </div>
-      </div>
 
-      <!-- Pick 4: Recently Played -->
-      <div
-        class="dt-spring-press group relative h-[216px] rounded-[16px] overflow-hidden cursor-pointer shadow-[0_12px_32px_rgba(15,23,42,0.14)] ring-1 ring-inset ring-black/[0.08] dark:ring-white/[0.12] bg-gradient-to-br from-[#4f46e5] via-[#3730a3] to-[#1e1b4b]"
-        @click="router.push('/recent')"
-      >
-        <img
-          v-if="recentHeroCover"
-          :src="recentHeroCover"
-          alt=""
-          class="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
-        />
-        <div class="absolute inset-0 bg-gradient-to-t from-black/78 via-black/18 to-black/10" />
-        <div class="absolute top-3.5 left-3.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/88 drop-shadow">
-          <Icon :icon="iconHistory" class="w-3.5 h-3.5" />
-          <span>RECENT</span>
-        </div>
-        <div class="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[17px] font-extrabold tracking-tight text-white truncate drop-shadow-sm">
-              {{ t('home.recentPlays') }}
-            </div>
-            <div class="text-[12px] text-white/78 truncate mt-0.5">
+        <!-- Recently Played -->
+        <div
+          class="group h-[58px] rounded-[12px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] border border-[var(--hairline)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+          @click="router.push('/recent')"
+        >
+          <div class="w-[58px] h-[58px] shrink-0 overflow-hidden">
+            <DesktopSmartImage :src="recentHeroCover" fallback-icon="music" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ t('home.recentPlays') }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">
               {{ player.recentPlays.length ? t('desktop.home.recentCount', { count: player.recentPlays.length }) : t('desktop.home.recentFallback') }}
             </div>
           </div>
           <button
             type="button"
-            class="dt-spring-press w-9 h-9 rounded-full border border-white/30 bg-white/20 text-white hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] backdrop-blur-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all cursor-pointer shrink-0 shadow"
+            class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
             :title="t('desktop.hero.playAll')"
             @click.stop="player.recentPlays.length ? player.playQueue(player.recentPlays, 0) : router.push('/recent')"
           >
-            <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
+            <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
           </button>
         </div>
-      </div>
-    </section>
 
-    <!-- Weak Network Retry Banner -->
-    <section
-      v-if="discoveryFailed && !loadingDiscovery && !rankCharts.length && !newSongs.length"
-      class="mt-5 rounded-[14px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 flex items-center justify-between gap-3"
-    >
-      <span class="text-[13px] text-[var(--text-secondary)]">{{ t('desktop.home.discoveryRetry') }}</span>
-      <button
-        type="button"
-        class="h-7.5 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
-        @click="loadPublicDiscovery(true)"
-      >
-        {{ t('common.retry') }}
-      </button>
-    </section>
-
-    <!-- 2. Your Playlists Gallery (Apple Music Horizontal Shelf) -->
-    <div v-if="playlists.length" class="mt-9" data-desktop-home-playlists>
-      <DesktopHorizontalShelf
-        :title="t('home.yourPlaylists')"
-        :action-label="`${t('desktop.home.viewAll')} (${playlists.length})`"
-        :clickable-title="true"
-        @title-click="router.push('/library')"
-        @action-click="router.push('/library')"
-      >
-        <div v-for="pl in playlists.slice(0, 14)" :key="pl.id" class="w-[178px] shrink-0">
-          <DesktopCoverCard
-            :title="pl.name"
-            :subtitle="t('common.totalSongs', { count: pl.trackCount })"
-            :playlist-key="getPlaylistCacheKey(pl)"
-            :cover-url="pl.coverUrl"
-            @open="openPlaylist(pl)"
-            @play="quickPlayPlaylist(pl)"
-          />
+        <!-- Official Rankings Shortcut -->
+        <div
+          class="group h-[58px] rounded-[12px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] border border-[var(--hairline)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+          @click="router.push('/rankings')"
+        >
+          <div class="w-[58px] h-[58px] shrink-0 overflow-hidden">
+            <DesktopSmartImage :src="rankCharts[0]?.coverUrl" fallback-icon="trophy" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ t('desktop.home.chartsTitle') }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('desktop.home.chartsCount', { count: rankCharts.length || 55 }) }}</div>
+          </div>
+          <button
+            type="button"
+            class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
+            :title="t('desktop.hero.playAll')"
+            @click.stop="rankCharts[0] ? quickPlayRank(rankCharts[0]) : router.push('/rankings')"
+          >
+            <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
+          </button>
         </div>
-      </DesktopHorizontalShelf>
-    </div>
 
-    <!-- 3. Official Rankings Gallery (Apple Music Horizontal Shelf) -->
-    <div v-if="rankCharts.length || loadingDiscovery" class="mt-9" data-desktop-home-rankings>
-      <DesktopHorizontalShelf
-        :title="t('desktop.home.officialCharts')"
-        :action-label="t('desktop.home.allCharts', { count: rankCharts.length || 55 })"
-        :clickable-title="true"
-        @title-click="router.push('/rankings')"
-        @action-click="router.push('/rankings')"
+        <!-- Top 2 User Playlists (or Quick Discover Shortcuts) -->
+        <div
+          v-for="pl in quickPlaylists"
+          :key="`quick-${pl.id}`"
+          class="group h-[58px] rounded-[12px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] border border-[var(--hairline)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+          @click="openPlaylist(pl)"
+        >
+          <div class="w-[58px] h-[58px] shrink-0 overflow-hidden">
+            <PlaylistCover :playlist-key="getPlaylistCacheKey(pl)" :cover-url="pl.coverUrl" :alt="pl.name" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ pl.name }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('common.totalSongs', { count: pl.trackCount }) }}</div>
+          </div>
+          <button
+            type="button"
+            class="w-8 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shrink-0 shadow-sm"
+            :title="t('desktop.hero.playAll')"
+            @click.stop="quickPlayPlaylist(pl)"
+          >
+            <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
+          </button>
+        </div>
+
+        <!-- Personal History / Replay Shortcut if < 6 capsules -->
+        <div
+          v-if="!favoritePlaylist || quickPlaylists.length < 2"
+          class="group h-[58px] rounded-[12px] bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] border border-[var(--hairline)] flex items-center gap-3 pr-3 overflow-hidden cursor-pointer transition-colors duration-120"
+          @click="router.push('/desktop/replay')"
+        >
+          <div class="w-[58px] h-[58px] shrink-0 overflow-hidden bg-gradient-to-br from-[#3456be] to-[#6b96ff] flex items-center justify-center">
+            <Icon :icon="iconHistory" class="w-6 h-6 text-white" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">听歌档案 · Replay</div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">查看年度旋律与统计</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Unified MELUNE Editorial Hero Duo (Identical --ml-hero-* Pastel Light / Obsidian Dark DNA as Mobile!) -->
+      <section class="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Editorial Hero 1: Daily Curated Mix -->
+        <div
+          class="group relative rounded-[20px] p-5 overflow-hidden cursor-pointer transition-shadow duration-150 flex items-center gap-5"
+          style="background: var(--ml-hero-blue-bg); border: 1px solid var(--ml-hero-border); box-shadow: var(--ml-hero-shadow);"
+          @click="router.push('/daily')"
+        >
+          <div class="w-[116px] h-[116px] rounded-[14px] overflow-hidden shrink-0 shadow-md ring-1 ring-inset ring-black/8 dark:ring-white/14">
+            <DesktopSmartImage :src="dailyHeroCover" fallback-icon="music" />
+          </div>
+
+          <div class="min-w-0 flex-1 flex flex-col justify-between self-stretch py-0.5">
+            <div>
+              <span
+                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider"
+                style="background: var(--ml-hero-pill-bg); color: var(--ml-hero-pill-fg); border: 1px solid var(--ml-hero-pill-border);"
+              >
+                <Icon :icon="iconSparkles" class="w-3 h-3" />
+                <span>{{ todayLabel }} · DAILY MIX</span>
+              </span>
+              <h2
+                class="mt-2 mb-0.5 text-[20px] font-extrabold tracking-tight truncate"
+                style="color: var(--ml-hero-title);"
+              >
+                {{ t('home.dailyCurated') }}
+              </h2>
+              <p class="m-0 text-[12.5px] truncate" style="color: var(--ml-hero-sub);">
+                {{ dailySongs.length ? t('desktop.home.dailyReady', { count: dailySongs.length }) : t('desktop.home.dailyFallback') }}
+              </p>
+            </div>
+
+            <div class="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                class="h-8 px-4 rounded-full border-0 text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:brightness-106 active:scale-[0.985] transition-all duration-120 shadow-xs"
+                style="background: var(--ml-hero-btn-primary-bg); color: var(--ml-hero-btn-primary-fg);"
+                @click.stop="dailySongs.length ? player.playQueue(dailySongs, 0) : router.push('/daily')"
+              >
+                <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5" />
+                <span>{{ t('desktop.hero.playAll') }}</span>
+              </button>
+              <span
+                v-if="dailySongs[0]"
+                class="text-[11.5px] truncate"
+                style="color: var(--ml-hero-muted);"
+              >
+                {{ dailySongs[0].title }} · {{ dailySongs[0].artist }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Editorial Hero 2: Personal FM Radio -->
+        <div
+          class="group relative rounded-[20px] p-5 overflow-hidden cursor-pointer transition-shadow duration-150 flex items-center gap-5"
+          style="background: var(--ml-hero-emerald-bg); border: 1px solid var(--ml-hero-border); box-shadow: var(--ml-hero-shadow);"
+          @click="router.push('/fm')"
+        >
+          <div class="w-[116px] h-[116px] rounded-[14px] overflow-hidden shrink-0 shadow-md ring-1 ring-inset ring-black/8 dark:ring-white/14">
+            <DesktopSmartImage :src="fmHeroCover" fallback-icon="radio" />
+          </div>
+
+          <div class="min-w-0 flex-1 flex flex-col justify-between self-stretch py-0.5">
+            <div>
+              <span
+                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider"
+                style="background: var(--ml-hero-pill-bg); color: var(--ml-hero-pill-fg); border: 1px solid var(--ml-hero-pill-border);"
+              >
+                <Icon :icon="iconRadio" class="w-3 h-3" />
+                <span>PERSONAL STATION</span>
+              </span>
+              <h2
+                class="mt-2 mb-0.5 text-[20px] font-extrabold tracking-tight truncate"
+                style="color: var(--ml-hero-title);"
+              >
+                {{ t('home.fmTitle') }}
+              </h2>
+              <p class="m-0 text-[12.5px] truncate" style="color: var(--ml-hero-sub);">
+                {{ player.fmSummaryLabel }}
+              </p>
+            </div>
+
+            <div class="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                class="h-8 px-4 rounded-full border-0 text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:brightness-106 active:scale-[0.985] transition-all duration-120 shadow-xs"
+                style="background: var(--ml-hero-btn-primary-bg); color: var(--ml-hero-btn-primary-fg);"
+                @click.stop="player.playPersonalFm()"
+              >
+                <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5" />
+                <span>开始漫游电台</span>
+              </button>
+              <button
+                type="button"
+                class="h-8 px-3.5 rounded-full text-[12px] font-semibold cursor-pointer transition-colors duration-120"
+                style="background: var(--ml-hero-btn-sec-bg); color: var(--ml-hero-btn-sec-fg); border: 1px solid var(--ml-hero-btn-sec-border);"
+                @click.stop="router.push('/fm')"
+              >
+                切换风格
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Weak Network Retry Banner -->
+      <section
+        v-if="discoveryFailed && !loadingDiscovery && !rankCharts.length && !newSongs.length"
+        class="mt-5 rounded-[14px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 flex items-center justify-between gap-3"
       >
-        <template v-if="loadingDiscovery && !rankCharts.length">
-          <div v-for="i in 6" :key="i" class="w-[178px] shrink-0 space-y-2">
-            <div class="aspect-square rounded-[11px] dt-skeleton-shimmer" />
-            <div class="h-3.5 w-3/4 rounded dt-skeleton-shimmer" />
-          </div>
-        </template>
-        <template v-else>
-          <div v-for="chart in rankCharts.slice(0, 14)" :key="chart.rankId" class="w-[178px] shrink-0">
-            <DesktopCoverCard
-              :title="chart.name"
-              :subtitle="chart.previewSongs[0] ? `1. ${chart.previewSongs[0].title}` : chart.updateFrequency || '官方实时榜'"
-              :cover-url="chart.coverUrl"
-              :badge="chart.updateFrequency"
-              fallback-icon="trophy"
-              @open="openRank(chart)"
-              @play="quickPlayRank(chart)"
-            />
-          </div>
-        </template>
-      </DesktopHorizontalShelf>
-    </div>
-
-    <!-- 4. New Song Express — Compact 2-Column PC Track Grid -->
-    <section v-if="newSongs.length || loadingDiscovery" class="mt-8" data-desktop-home-new-songs>
-      <div class="flex items-center justify-between mb-3.5">
+        <span class="text-[13px] text-[var(--text-secondary)]">{{ t('desktop.home.discoveryRetry') }}</span>
         <button
           type="button"
-          class="flex items-center gap-1 bg-transparent border-0 p-0 text-[17px] font-bold tracking-tight text-[var(--text-primary)] hover:am-accent-text cursor-pointer transition-colors"
-          @click="router.push('/new-songs')"
+          class="h-7.5 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
+          @click="loadPublicDiscovery(true)"
         >
-          <span>{{ t('desktop.home.newSongs') }}</span>
-          <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)]" />
+          {{ t('common.retry') }}
         </button>
-        <div class="flex items-center gap-3">
+      </section>
+
+      <!-- 3. Your Playlists Gallery (Zero-Broken-Cover Horizontal Shelf) -->
+      <div v-if="playlists.length" class="mt-9" data-desktop-home-playlists>
+        <DesktopHorizontalShelf
+          :title="t('home.yourPlaylists')"
+          :action-label="`${t('desktop.home.viewAll')} (${playlists.length})`"
+          :clickable-title="true"
+          @title-click="router.push('/library')"
+          @action-click="router.push('/library')"
+        >
+          <div v-for="pl in playlists.slice(0, 14)" :key="pl.id" class="w-[172px] shrink-0">
+            <DesktopCoverCard
+              :title="pl.name"
+              :subtitle="t('common.totalSongs', { count: pl.trackCount })"
+              :playlist-key="getPlaylistCacheKey(pl)"
+              :cover-url="pl.coverUrl"
+              @open="openPlaylist(pl)"
+              @play="quickPlayPlaylist(pl)"
+            />
+          </div>
+        </DesktopHorizontalShelf>
+      </div>
+
+      <!-- 4. Official Rankings Rich Top-3 Preview Shelf -->
+      <div v-if="rankCharts.length || loadingDiscovery" class="mt-9" data-desktop-home-rankings>
+        <DesktopHorizontalShelf
+          :title="t('desktop.home.officialCharts')"
+          :action-label="t('desktop.home.allCharts', { count: rankCharts.length || 55 })"
+          :clickable-title="true"
+          @title-click="router.push('/rankings')"
+          @action-click="router.push('/rankings')"
+        >
+          <template v-if="loadingDiscovery && !rankCharts.length">
+            <div v-for="i in 4" :key="i" class="w-[292px] h-[132px] shrink-0 rounded-[14px] dt-skeleton-shimmer" />
+          </template>
+          <template v-else>
+            <div
+              v-for="chart in rankCharts.slice(0, 10)"
+              :key="chart.rankId"
+              class="group w-[296px] shrink-0 rounded-[14px] p-3 bg-[var(--dt-glass-card-bg)] hover:bg-[var(--dt-glass-card-hover)] border border-[var(--hairline)] flex items-center gap-3.5 cursor-pointer transition-colors duration-120"
+              @click="openRank(chart)"
+            >
+              <div class="relative w-[96px] h-[96px] rounded-[11px] overflow-hidden shrink-0 shadow-xs">
+                <DesktopSmartImage :src="chart.coverUrl" :alt="chart.name" fallback-icon="trophy" />
+                <button
+                  type="button"
+                  class="absolute right-1.5 bottom-1.5 w-7.5 h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-95 transition-all duration-120 cursor-pointer shadow"
+                  :title="t('desktop.hero.playAll')"
+                  @click.stop="quickPlayRank(chart)"
+                >
+                  <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
+                </button>
+              </div>
+              <div class="min-w-0 flex-1 space-y-1.5">
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-[14px] font-bold text-[var(--text-primary)] truncate group-hover:am-accent-text transition-colors duration-120">
+                    {{ chart.name }}
+                  </span>
+                  <span
+                    v-if="chart.updateFrequency"
+                    class="text-[10px] font-semibold text-[var(--text-tertiary)] shrink-0"
+                  >
+                    {{ chart.updateFrequency }}
+                  </span>
+                </div>
+                <div v-if="chart.previewSongs.length" class="space-y-1">
+                  <div
+                    v-for="(ps, pIdx) in chart.previewSongs.slice(0, 3)"
+                    :key="pIdx"
+                    class="text-[11.5px] text-[var(--text-secondary)] truncate"
+                  >
+                    <span class="font-bold text-[var(--text-primary)] mr-1 tabular-nums">{{ pIdx + 1 }}</span>
+                    <span>{{ ps.title }}</span>
+                    <span v-if="ps.artist" class="text-[var(--text-tertiary)]"> - {{ ps.artist }}</span>
+                  </div>
+                </div>
+                <div v-else class="text-[11.5px] text-[var(--text-tertiary)]">
+                  {{ chart.intro || '官方实时热播榜单' }}
+                </div>
+              </div>
+            </div>
+          </template>
+        </DesktopHorizontalShelf>
+      </div>
+
+      <!-- 5. New Song Express — Crisp 2-Column PC Track Grid -->
+      <section v-if="newSongs.length || loadingDiscovery" class="mt-9" data-desktop-home-new-songs>
+        <div class="flex items-center justify-between mb-3.5">
           <button
-            v-if="newSongs.length"
             type="button"
-            class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors"
-            @click="player.playQueue(newSongs, 0)"
+            class="dt-apple-section-title inline-flex items-center gap-1 bg-transparent border-0 p-0 hover:am-accent-text cursor-pointer transition-colors duration-120"
+            @click="router.push('/new-songs')"
+          >
+            <span>{{ t('desktop.home.newSongs') }}</span>
+            <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)]" />
+          </button>
+          <div class="flex items-center gap-3 shrink-0">
+            <button
+              v-if="newSongs.length"
+              type="button"
+              class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors duration-120"
+              @click="player.playQueue(newSongs, 0)"
+            >
+              <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3 am-accent-text" />
+              <span>{{ t('desktop.hero.playAll') }}</span>
+            </button>
+            <button
+              type="button"
+              class="text-[12.5px] font-semibold am-accent-text hover:underline bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap"
+              @click="router.push('/new-songs')"
+            >
+              {{ t('desktop.home.moreNewSongs') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="loadingDiscovery && !newSongs.length" class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+          <div v-for="i in 6" :key="i" class="h-[56px] rounded-[11px] dt-skeleton-shimmer" />
+        </div>
+
+        <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-1">
+          <div
+            v-for="(song, idx) in newSongs.slice(0, 10)"
+            :key="song.hash || `${song.id}-${idx}`"
+            class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120"
+            @click="player.playQueue(newSongs, idx)"
+            @contextmenu.prevent="onNewSongContextMenu(song, $event)"
+          >
+            <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">
+              <DesktopSmartImage :src="song.coverUrl" :alt="song.title" />
+              <div class="absolute inset-0 bg-black/38 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-120">
+                <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 text-white" />
+              </div>
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                  {{ song.title }}
+                </span>
+                <span
+                  v-if="qualityTag(song)"
+                  class="px-1.5 py-0.5 rounded text-[9px] font-bold leading-none bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
+                >
+                  {{ qualityTag(song) }}
+                </span>
+              </div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ song.artist }}<template v-if="song.album"> · {{ song.album }}</template>
+              </div>
+            </div>
+
+            <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
+              {{ formatDuration(song.duration) }}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Recently Played Gallery -->
+      <div v-if="player.recentPlays.length" class="mt-9" data-desktop-home-recent>
+        <DesktopHorizontalShelf
+          :title="t('home.recentPlays')"
+          :action-label="t('desktop.home.viewAll')"
+          :clickable-title="true"
+          @title-click="router.push('/recent')"
+          @action-click="router.push('/recent')"
+        >
+          <div v-for="(song, idx) in player.recentPlays.slice(0, 12)" :key="`${song.id}-${idx}`" class="w-[172px] shrink-0">
+            <DesktopCoverCard
+              :title="song.title"
+              :subtitle="song.artist"
+              :cover-url="song.coverUrl"
+              @open="player.playSong(song)"
+              @play="player.playSong(song)"
+            />
+          </div>
+        </DesktopHorizontalShelf>
+      </div>
+
+      <!-- 7. Curated Top Playlist Plaza -->
+      <div v-if="topPlaylists.length" class="mt-9" data-desktop-home-top-playlists>
+        <DesktopHorizontalShelf :title="t('desktop.home.topPlaylistsTitle')">
+          <div v-for="pl in topPlaylists.slice(0, 14)" :key="`plaza-${pl.id}`" class="w-[172px] shrink-0">
+            <DesktopCoverCard
+              :title="pl.name"
+              :subtitle="pl.creator || t('common.totalSongs', { count: pl.trackCount })"
+              :playlist-key="getPlaylistCacheKey(pl)"
+              :cover-url="pl.coverUrl"
+              @open="openPlaylist(pl)"
+              @play="quickPlayPlaylist(pl)"
+            />
+          </div>
+        </DesktopHorizontalShelf>
+      </div>
+
+      <!-- 8. Followed Artists New Releases -->
+      <section v-if="accounts.isLoggedIn && followNewSongs.length" class="mt-9" data-desktop-home-follow-new>
+        <div class="flex items-center justify-between mb-3.5">
+          <h2 class="dt-apple-section-title">
+            {{ t('desktop.home.followNewTitle') }}
+          </h2>
+          <button
+            type="button"
+            class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors duration-120"
+            @click="player.playQueue(followNewSongs, 0)"
           >
             <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3 am-accent-text" />
             <span>{{ t('desktop.hero.playAll') }}</span>
           </button>
-          <button
-            type="button"
-            class="text-[12.5px] font-semibold am-accent-text hover:underline bg-transparent border-0 p-0 cursor-pointer"
-            @click="router.push('/new-songs')"
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-1">
+          <div
+            v-for="(song, idx) in followNewSongs.slice(0, 8)"
+            :key="`fnew-${song.hash || song.id}-${idx}`"
+            class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120"
+            @click="player.playQueue(followNewSongs, idx)"
+            @contextmenu.prevent="onNewSongContextMenu(song, $event)"
           >
-            {{ t('desktop.home.moreNewSongs') }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="loadingDiscovery && !newSongs.length" class="grid grid-cols-1 lg:grid-cols-2 gap-2">
-        <div v-for="i in 6" :key="i" class="h-[56px] rounded-[12px] dt-skeleton-shimmer" />
-      </div>
-
-      <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-1">
-        <div
-          v-for="(song, idx) in newSongs.slice(0, 10)"
-          :key="song.hash || `${song.id}-${idx}`"
-          class="group h-[58px] px-2.5 rounded-[12px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors"
-          @click="player.playQueue(newSongs, idx)"
-          @contextmenu.prevent="onNewSongContextMenu(song, $event)"
-        >
-          <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0">
-            <img v-if="song.coverUrl" :src="song.coverUrl" :alt="song.title" loading="lazy" class="w-full h-full object-cover" />
-            <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-              <Icon :icon="iconMusic" class="w-4.5 h-4.5" />
+            <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">
+              <DesktopSmartImage :src="song.coverUrl" :alt="song.title" />
             </div>
-            <div class="absolute inset-0 bg-black/38 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-              <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 text-white" />
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ song.title }}</div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">{{ song.artist }}</div>
             </div>
+            <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
+              {{ formatDuration(song.duration) }}
+            </span>
           </div>
-
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
-                {{ song.title }}
-              </span>
-              <span
-                v-if="qualityTag(song)"
-                class="px-1.5 py-0.5 rounded text-[9px] font-bold leading-none bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
-              >
-                {{ qualityTag(song) }}
-              </span>
-            </div>
-            <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-              {{ song.artist }}<template v-if="song.album"> · {{ song.album }}</template>
-            </div>
-          </div>
-
-          <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
-            {{ formatDuration(song.duration) }}
-          </span>
         </div>
-      </div>
-    </section>
-
-    <!-- 5. Recently Played Gallery (Apple Music Horizontal Shelf) -->
-    <div v-if="player.recentPlays.length" class="mt-9" data-desktop-home-recent>
-      <DesktopHorizontalShelf
-        :title="t('home.recentPlays')"
-        :action-label="t('desktop.home.viewAll')"
-        :clickable-title="true"
-        @title-click="router.push('/recent')"
-        @action-click="router.push('/recent')"
-      >
-        <div v-for="(song, idx) in player.recentPlays.slice(0, 12)" :key="`${song.id}-${idx}`" class="w-[178px] shrink-0">
-          <DesktopCoverCard
-            :title="song.title"
-            :subtitle="song.artist"
-            :cover-url="song.coverUrl"
-            @open="player.playSong(song)"
-            @play="player.playSong(song)"
-          />
-        </div>
-      </DesktopHorizontalShelf>
-    </div>
-
-    <!-- 6. EchoMusic Curated Top Playlist Plaza (Apple Music Horizontal Shelf) -->
-    <div v-if="topPlaylists.length" class="mt-9" data-desktop-home-top-playlists>
-      <DesktopHorizontalShelf :title="t('desktop.home.topPlaylistsTitle')">
-        <div v-for="pl in topPlaylists.slice(0, 14)" :key="`plaza-${pl.id}`" class="w-[178px] shrink-0">
-          <DesktopCoverCard
-            :title="pl.name"
-            :subtitle="pl.creator || t('common.totalSongs', { count: pl.trackCount })"
-            :playlist-key="getPlaylistCacheKey(pl)"
-            :cover-url="pl.coverUrl"
-            @open="openPlaylist(pl)"
-            @play="quickPlayPlaylist(pl)"
-          />
-        </div>
-      </DesktopHorizontalShelf>
-    </div>
-
-    <!-- 7. Followed Artists New Releases -->
-    <section v-if="accounts.isLoggedIn && followNewSongs.length" class="mt-8" data-desktop-home-follow-new>
-      <div class="flex items-center justify-between mb-3.5">
-        <h2 class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] m-0">
-          {{ t('desktop.home.followNewTitle') }}
-        </h2>
-        <button
-          type="button"
-          class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer dt-spring-press"
-          @click="player.playQueue(followNewSongs, 0)"
-        >
-          <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3 am-accent-text" />
-          <span>{{ t('desktop.hero.playAll') }}</span>
-        </button>
-      </div>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-1">
-        <div
-          v-for="(song, idx) in followNewSongs.slice(0, 8)"
-          :key="`fnew-${song.hash || song.id}-${idx}`"
-          class="group h-[58px] px-2.5 rounded-[12px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors"
-          @click="player.playQueue(followNewSongs, idx)"
-          @contextmenu.prevent="onNewSongContextMenu(song, $event)"
-        >
-          <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0">
-            <img v-if="song.coverUrl" :src="song.coverUrl" :alt="song.title" loading="lazy" class="w-full h-full object-cover" />
-            <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-              <Icon :icon="iconMusic" class="w-4.5 h-4.5" />
-            </div>
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ song.title }}</div>
-            <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">{{ song.artist }}</div>
-          </div>
-          <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
-            {{ formatDuration(song.duration) }}
-          </span>
-        </div>
-      </div>
-    </section>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.dt-home-picks-grid {
+.dt-quick-resume-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-@container dtstage (min-width: 860px) {
-  .dt-home-picks-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@container dtstage (min-width: 820px) {
+  .dt-quick-resume-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 </style>

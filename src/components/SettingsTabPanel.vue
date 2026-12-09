@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
+import iconDevices from '@iconify/icons-tabler/devices';
 import iconActivity from '@iconify/icons-tabler/activity';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconAppWindow from '@iconify/icons-tabler/app-window';
@@ -78,6 +80,7 @@ const emit = defineEmits<{
   (e: 'switch-to-plugins'): void;
 }>();
 
+const router = useRouter();
 const settings = useSettingsStore();
 const stats = useStatsStore();
 const plugins = usePluginsStore();
@@ -609,9 +612,36 @@ async function handleCopyDiagnostics() {
   await echoSystem.copyToClipboard(infoLines.join('\n'));
   ui.showToast(t('about.diagnosticsCopied'));
 }
+function openMobileConnectCenter() {
+  echoSystem.haptic('light');
+  ui.accountSheetOpen = false;
+  void router.push('/connect');
+}
+
 </script>
 
 <template>
+  <!-- Group 0: App-Native Zero-Friction MELUNE Connect (Mobile <-> PC Handoff & WebDAV Sync) -->
+  <section class="space-y-2 mb-4" data-mobile-settings-connect-entry>
+    <button
+      type="button"
+      class="w-full rounded-[18px] p-3.5 border flex items-center gap-3 text-left active:scale-[0.985] transition-transform"
+      style="background: var(--ml-hero-blue-bg); border-color: var(--ml-hero-border);"
+      @click="openMobileConnectCenter"
+    >
+      <div class="w-10 h-10 rounded-[12px] bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shrink-0 shadow-xs">
+        <Icon :icon="iconDevices" class="w-5 h-5" />
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="text-[14px] font-bold truncate" style="color: var(--ml-hero-title);">弥音接力 · PC 多端联动</div>
+        <div class="text-[11.5px] truncate mt-0.5" style="color: var(--ml-hero-sub);">
+          同 Wi-Fi 自动发现电脑一键接力、无线遥控与 WebDAV 同步
+        </div>
+      </div>
+      <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 opacity-60 shrink-0" style="color: var(--ml-hero-title);" />
+    </button>
+  </section>
+
   <!-- Group 1: 外观与体验 (Visual Theme Cards, Swatch Accent Cards, Folded Language & Haptics) -->
   <section class="space-y-2">
     <div class="st-group-head">

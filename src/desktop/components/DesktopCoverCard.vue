@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
-import iconMusic from '@iconify/icons-tabler/music';
-import iconDisc from '@iconify/icons-tabler/disc';
-import iconTrophy from '@iconify/icons-tabler/trophy';
-import iconUser from '@iconify/icons-tabler/user';
 import PlaylistCover from '@/components/PlaylistCover.vue';
+import DesktopSmartImage from './DesktopSmartImage.vue';
 
 withDefaults(
   defineProps<{
@@ -39,7 +36,7 @@ const emit = defineEmits<{
 
 <template>
   <div
-    class="group min-w-0 flex flex-col cursor-pointer select-none dt-spring-press"
+    class="group min-w-0 flex flex-col cursor-pointer select-none"
     role="button"
     tabindex="0"
     data-desktop-cover-card
@@ -47,8 +44,8 @@ const emit = defineEmits<{
     @keydown.enter.prevent="emit('open')"
   >
     <div
-      class="relative aspect-square w-full overflow-hidden bg-[var(--bg-subtle)] shadow-[0_6px_20px_rgba(15,23,42,0.10)] group-hover:shadow-[0_14px_32px_rgba(15,23,42,0.18)] transition-all duration-300"
-      :class="circle ? 'rounded-full' : 'rounded-[11px]'"
+      class="relative aspect-square w-full overflow-hidden bg-[var(--bg-subtle)] shadow-[0_4px_14px_rgba(15,23,42,0.08)] dark:shadow-[0_6px_18px_rgba(0,0,0,0.34)] group-hover:shadow-[0_10px_26px_rgba(15,23,42,0.16)] dark:group-hover:shadow-[0_12px_28px_rgba(0,0,0,0.5)] transition-shadow duration-150"
+      :class="circle ? 'rounded-full' : 'rounded-[12px]'"
     >
       <PlaylistCover
         v-if="playlistKey && !circle"
@@ -56,59 +53,43 @@ const emit = defineEmits<{
         :cover-url="coverUrl"
         :fallback-covers="fallbackCovers"
         :alt="title"
-        class="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.045]"
+        class="w-full h-full transition-transform duration-200 ease-out group-hover:scale-[1.025]"
       />
-      <img
-        v-else-if="coverUrl"
+      <DesktopSmartImage
+        v-else
         :src="coverUrl"
         :alt="title"
-        loading="lazy"
-        class="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
+        :fallback-icon="fallbackIcon"
+        img-class="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.025]"
       />
-      <div
-        v-else
-        class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)] bg-gradient-to-br from-[var(--bg-subtle)] to-[var(--bg-card)]"
-      >
-        <Icon
-          :icon="
-            fallbackIcon === 'user'
-              ? iconUser
-              : fallbackIcon === 'disc'
-                ? iconDisc
-                : fallbackIcon === 'trophy'
-                  ? iconTrophy
-                  : iconMusic
-          "
-          class="w-9 h-9 opacity-70"
-        />
-      </div>
 
       <!-- Subtle top-left badge -->
       <span
         v-if="badge && !circle"
-        class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold text-white bg-black/52 backdrop-blur-md border border-white/20 max-w-[calc(100%-16px)] truncate shadow-xs"
+        class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold text-white bg-black/58 max-w-[calc(100%-16px)] truncate"
       >
         {{ badge }}
       </span>
 
-      <!-- Subtle optical hairline rim (Apple Music borderless cover feel) -->
+      <!-- Hairline inner optical rim -->
       <div
         v-if="!circle"
-        class="pointer-events-none absolute inset-0 rounded-[11px] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.10]"
+        class="pointer-events-none absolute inset-0 rounded-[12px] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.10]"
       />
-      <!-- Hover subtle bottom vignette + translucent Apple Music floating play button -->
+
+      <!-- Crisp 120ms hover vignette + tactile play button (no sluggish backdrop-blur-xl per card!) -->
       <div
         v-if="showPlay && !circle"
-        class="absolute inset-0 bg-gradient-to-t from-black/32 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
+        class="absolute inset-0 bg-gradient-to-t from-black/36 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-120 pointer-events-none"
       />
       <button
         v-if="showPlay && !circle"
         type="button"
-        class="dt-spring-press absolute right-2.5 bottom-2.5 w-8.5 h-8.5 rounded-full border border-white/30 bg-black/42 text-white hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] backdrop-blur-xl shadow-[0_6px_18px_rgba(0,0,0,0.28)] flex items-center justify-center opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 transition-all duration-200 cursor-pointer"
+        class="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 active:scale-95 shadow-[0_6px_16px_rgba(0,0,0,0.28)] flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-120 cursor-pointer"
         aria-label="立即播放"
         @click.stop="emit('play')"
       >
-        <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 translate-x-[0.5px]" />
+        <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
       </button>
     </div>
 
@@ -117,7 +98,7 @@ const emit = defineEmits<{
       :class="circle ? 'text-center px-1' : 'px-0.5'"
     >
       <div
-        class="text-[13px] font-semibold text-[var(--text-primary)] truncate leading-snug group-hover:am-accent-text transition-colors"
+        class="text-[13px] font-semibold text-[var(--text-primary)] truncate leading-snug group-hover:am-accent-text transition-colors duration-120"
       >
         {{ title }}
       </div>

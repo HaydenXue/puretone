@@ -6,12 +6,50 @@ import { kugouApi } from '@/services/kugou/kugouEngine';
 const COVER_CACHE_KEY = 'playlist.covers.v1';
 
 const PLACEHOLDER_COVER_RE =
-  /(default\.jpg|default_playlist|default_album|default_cover|20130807185439172736|nopic|no_pic|blank\.png)/i;
+  /(default\.jpg|default_playlist|default_album|default_cover|20130807185439172736|nopic|no_pic|blank\.png|placeholder)/i;
+
+const KNOWN_BROKEN_HOST_RE = /mobileservice\.bssdl\.kugou\.com\/(?:null|undefined)?$/i;
+
+export function normalizeCoverUrl(url?: string | null, size = 400): string {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('data:image/') || raw.startsWith('asset://') || raw.startsWith('http://asset.localhost/')) {
+    return raw;
+  }
+  let u = raw
+    .replace(/\{size\}/gi, String(size))
+    .replace(/%7Bsize%7D/gi, String(size));
+  if (u.startsWith('//')) {
+    u = `https:${u}`;
+  } else if (u.startsWith('http://')) {
+    u = `https://${u.slice(7)}`;
+  }
+  return u;
+}
+
+const runtimeBrokenUrls = reactive(new Set<string>());
+
+export function markCoverUrlBroken(url?: string | null): void {
+  const norm = normalizeCoverUrl(url);
+  if (norm) runtimeBrokenUrls.add(norm);
+}
+
+export function isCoverUrlMarkedBroken(url?: string | null): boolean {
+  const norm = normalizeCoverUrl(url);
+  return Boolean(norm && runtimeBrokenUrls.has(norm));
+}
 
 export function isValidCoverUrl(url?: string | null): boolean {
-  const u = String(url || '').trim();
-  if (!u || !/^https?:\/\//i.test(u)) return false;
+  const u = normalizeCoverUrl(url);
+  if (!u) return false;
+  if (u.startsWith('data:image/') || u.startsWith('asset://') || u.startsWith('http://asset.localhost/')) {
+    return true;
+  }
+  if (!/^https?:\/\//i.test(u)) return false;
+  if (u.includes('{size}') || u.includes('%7Bsize%7D')) return false;
   if (PLACEHOLDER_COVER_RE.test(u)) return false;
+  if (KNOWN_BROKEN_HOST_RE.test(u)) return false;
+  if (runtimeBrokenUrls.has(u)) return false;
   return true;
 }
 
@@ -23,10 +61,11 @@ export function extractDistinctCoversFromSongs(songs: Song[], limit = 4): string
   const out: string[] = [];
   const seen = new Set<string>();
   for (const s of songs) {
-    if (!isValidCoverUrl(s.coverUrl)) continue;
-    if (seen.has(s.coverUrl)) continue;
-    seen.add(s.coverUrl);
-    out.push(s.coverUrl);
+    const norm = normalizeCoverUrl(s.coverUrl);
+    if (!isValidCoverUrl(norm)) continue;
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(norm);
     if (out.length >= limit) break;
   }
   return out;
@@ -45,7 +84,10 @@ export async function hydratePlaylistCoverCache(): Promise<void> {
     if (saved && typeof saved === 'object') {
       for (const [k, v] of Object.entries(saved)) {
         if (Array.isArray(v)) {
-          const valid = v.filter(isValidCoverUrl).slice(0, 4);
+          const valid = v
+            .map((item) => normalizeCoverUrl(item))
+            .filter(isValidCoverUrl)
+            .slice(0, 4);
           if (valid.length) reactiveCoverMap[k] = valid;
         }
       }
@@ -63,13 +105,33 @@ async function persistCoverCache(): Promise<void> {
   await echoSystem.kvSetJson(COVER_CACHE_KEY, plain);
 }
 
+export function evictBrokenPlaylistCover(playlistKey: string, brokenUrl: string): void {
+  const norm = normalizeCoverUrl(brokenUrl);
+  if (norm) {
+    runtimeBrokenUrls.add(norm);
+  }
+  if (!playlistKey) return;
+  const cached = reactiveCoverMap[playlistKey];
+  if (!Array.isArray(cached) || !cached.length) return;
+  const filtered = cached.filter((u) => normalizeCoverUrl(u) !== norm && isValidCoverUrl(u));
+  if (filtered.length !== cached.length) {
+    if (filtered.length > 0) {
+      reactiveCoverMap[playlistKey] = filtered;
+    } else {
+      delete reactiveCoverMap[playlistKey];
+    }
+    void persistCoverCache();
+  }
+}
+
 export function getResolvedPlaylistCovers(playlistKey: string, explicitCoverUrl?: string): string[] {
-  if (isValidCoverUrl(explicitCoverUrl)) {
-    return [explicitCoverUrl!.trim()];
+  const normExplicit = normalizeCoverUrl(explicitCoverUrl);
+  if (isValidCoverUrl(normExplicit)) {
+    return [normExplicit];
   }
   const cached = reactiveCoverMap[playlistKey];
   if (Array.isArray(cached) && cached.length > 0) {
-    return cached;
+    return cached.filter(isValidCoverUrl);
   }
   return [];
 }
@@ -93,8 +155,8 @@ export async function backfillMissingPlaylistCovers(playlists: PlaylistSummary[]
     if (isValidCoverUrl(pl.coverUrl)) return false;
     const key = getPlaylistCacheKey(pl);
     if (!key || inFlight.has(key)) return false;
-    const existing = reactiveCoverMap[key];
-    return !existing || existing.length < 1;
+    const existing = reactiveCoverMap[key]?.filter(isValidCoverUrl) || [];
+    return existing.length < 1;
   });
 
   if (!targets.length) return;
@@ -113,7 +175,7 @@ export async function backfillMissingPlaylistCovers(playlists: PlaylistSummary[]
           globalCollectionId: pl.globalCollectionId || pl.id,
           listId: pl.listId,
           page: 1,
-          pagesize: 10,
+          pagesize: 12,
         });
         const covers = extractDistinctCoversFromSongs(page.songs, 4);
         if (covers.length > 0) {

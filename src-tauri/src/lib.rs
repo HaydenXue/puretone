@@ -1,7 +1,9 @@
 mod audio;
+mod connect;
 mod http;
 mod local_media;
 mod storage;
+mod updater;
 
 use std::fs;
 use std::path::PathBuf;
@@ -22,9 +24,11 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use audio::{AudioEngineState, MediaCommandEvent};
+use connect::ConnectState;
 use http::HttpState;
 use local_media::{sanitize_file_name, DownloadState};
 use storage::StorageState;
+use updater::UpdaterState;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,7 +102,7 @@ impl DesktopAppState {
     }
 }
 
-fn exit_app_cleanly(app: &AppHandle) {
+pub(crate) fn exit_app_cleanly(app: &AppHandle) {
     if let Some(audio) = app.try_state::<Arc<AudioEngineState>>() {
         audio.stop();
     }
@@ -880,14 +884,23 @@ pub fn run() {
             #[cfg(not(target_os = "windows"))]
             let hwnd_raw: Option<usize> = None;
 
-            let audio_state = Arc::new(AudioEngineState::new(handle.clone(), &cache_dir, hwnd_raw)?);
+            let audio_state = Arc::new(AudioEngineState::new(
+                handle.clone(),
+                &cache_dir,
+                &data_dir,
+                hwnd_raw,
+            )?);
             AudioEngineState::spawn_time_ticker(audio_state.clone());
+            let updater_state = UpdaterState::new();
+            let connect_state = ConnectState::new(handle.clone());
 
             app.manage(http_state);
             app.manage(storage_state);
             app.manage(download_state);
             app.manage(desktop_state);
             app.manage(audio_state);
+            app.manage(updater_state);
+            app.manage(connect_state);
 
             // Apply native Windows 11 DWM rounded corners & subtle OS vibrancy (fails gracefully on Win10)
             #[cfg(target_os = "windows")]
@@ -957,9 +970,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // Zero-CORS HTTP
+            // Zero-CORS HTTP & Headerless Cover Proxy
             http::echo_http_request,
             http::echo_http_cancel,
+            http::echo_sys_proxy_image,
             // Encrypted SQLite KV & Snapshot Cache
             storage::echo_sys_kv_get,
             storage::echo_sys_kv_set,
@@ -976,8 +990,11 @@ pub fn run() {
             local_media::echo_sys_read_cover_data_url,
             local_media::echo_sys_download_audio,
             local_media::echo_sys_cancel_download,
-            // Pure-Rust Native Audio Engine v2 (Frame-accurate clock + Zero-latency seek flush)
+            // Pure-Rust Native Audio Engine v3 (Persistent Dual-Deck Crossfade/Gapless, Lookahead, LUFS & Partitioned FFT Spatial DSP)
             audio::echo_player_load,
+            audio::echo_player_crossfade_load,
+            audio::echo_player_sync_upcoming,
+            audio::echo_player_clear_next,
             audio::echo_player_play,
             audio::echo_player_pause,
             audio::echo_player_fade_out_pause,
@@ -986,9 +1003,18 @@ pub fn run() {
             audio::echo_player_set_volume,
             audio::echo_player_set_speed,
             audio::echo_player_set_repeat_one,
+            audio::echo_player_set_transition_config,
+            audio::echo_player_set_loudness_config,
+            audio::echo_player_get_loudness_stats,
+            audio::echo_player_get_audio_spec,
             audio::echo_player_set_eq_preset,
             audio::echo_player_set_eq_bands,
             audio::echo_player_set_output_gain,
+            audio::echo_player_apply_spatial_effect,
+            audio::echo_player_set_spatial_wet_mix,
+            audio::echo_player_clear_spatial_effect,
+            audio::echo_player_list_local_spatial_effects,
+            audio::echo_player_import_local_spatial_effect,
             audio::echo_player_update_metadata,
             audio::echo_player_get_state,
             audio::echo_player_cache_stats,
@@ -998,6 +1024,18 @@ pub fn run() {
             audio::echo_player_clear_cache,
             audio::echo_player_list_devices,
             audio::echo_player_set_device,
+            // Native In-App Desktop Self-Updater (Multi-Mirror + SHA-256 + NSIS/Portable)
+            updater::echo_sys_get_install_mode,
+            updater::echo_sys_download_desktop_update,
+            updater::echo_sys_cancel_desktop_update,
+            updater::echo_sys_install_desktop_update,
+            // App-Native Zero-Friction MELUNE Connect (UDP Auto-Discovery + HTTP + HMAC Handshake + Built-in Web Remote)
+            connect::echo_connect_get_info,
+            connect::echo_connect_set_account_secret,
+            connect::echo_connect_set_discovery,
+            connect::echo_connect_set_device_name,
+            connect::echo_connect_rotate_pin,
+            connect::echo_connect_update_snapshot,
             // Desktop Window, MiniPlayer, Floating Lyrics, System & Theme
             echo_sys_launch_flags,
             echo_sys_save_image,

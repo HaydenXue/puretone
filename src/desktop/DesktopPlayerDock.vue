@@ -20,6 +20,7 @@ import iconVolume from '@iconify/icons-tabler/volume';
 import iconVolume2 from '@iconify/icons-tabler/volume-2';
 import iconVolume3 from '@iconify/icons-tabler/volume-3';
 import iconHeadphones from '@iconify/icons-tabler/headphones';
+import iconDevices from '@iconify/icons-tabler/devices';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconArrowsMaximize from '@iconify/icons-tabler/arrows-maximize';
 import iconMusic from '@iconify/icons-tabler/music';
@@ -31,13 +32,17 @@ import { useI18n } from '@/i18n';
 import { useDesktopStore } from './desktopState';
 import DesktopAudioFxPopover from './components/DesktopAudioFxPopover.vue';
 import DesktopPlaybackOptionsPopover from './components/DesktopPlaybackOptionsPopover.vue';
+import DesktopConnectPopover from './components/DesktopConnectPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
+import DesktopSmartImage from './components/DesktopSmartImage.vue';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 
 const router = useRouter();
 const player = usePlayerStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
+const connect = useConnectStore();
 const { t } = useI18n();
 
 const scrubbing = ref(false);
@@ -47,6 +52,7 @@ const deviceMenuOpen = ref(false);
 const devicePopoverRef = ref<HTMLElement | null>(null);
 const audioFxAnchorRef = ref<HTMLElement | null>(null);
 const qualityAnchorRef = ref<HTMLElement | null>(null);
+const connectAnchorRef = ref<HTMLElement | null>(null);
 const scrubberRef = ref<HTMLElement | null>(null);
 const volumeSliderRef = ref<HTMLElement | null>(null);
 const dockArtRef = ref<HTMLElement | null>(null);
@@ -153,11 +159,31 @@ const playModeLabel = computed(() => {
 });
 
 const qualityBadge = computed(() => {
+  const sp = player.activeAudioSpec;
+  if (sp && sp.codec) {
+    const hiRes = sp.sampleRate >= 48000 && sp.bitDepth >= 24;
+    if (hiRes) return { text: 'Hi-Res', accent: true };
+    if (sp.codec === 'FLAC' || sp.codec === 'ALAC' || sp.codec === 'WAV') {
+      return { text: sp.codec, accent: true };
+    }
+    return { text: sp.bitrateKbps >= 256 ? 'HQ' : sp.codec, accent: false };
+  }
   const q = player.activeStreamQuality || settings.quality;
   if (q === 'high') return { text: 'Hi-Res', accent: true };
   if (q === 'flac') return { text: 'FLAC', accent: true };
   if (q === '320') return { text: 'HQ', accent: false };
   return { text: '128k', accent: false };
+});
+
+const qualityTooltip = computed(() => {
+  const sp = player.activeAudioSpec;
+  if (sp && sp.codec) {
+    const sr = sp.sampleRate ? `${(sp.sampleRate / 1000).toFixed(sp.sampleRate % 1000 === 0 ? 0 : 1)}kHz` : '';
+    const bits = sp.bitDepth ? `${sp.bitDepth}bit` : '';
+    const kbps = sp.bitrateKbps ? `${sp.bitrateKbps}kbps` : '';
+    return [sp.codec, sr, bits, kbps].filter(Boolean).join(' · ');
+  }
+  return t('desktop.playback.qualityBtnHint');
 });
 
 const hasAnyAudioFxActive = computed(
@@ -304,6 +330,14 @@ function togglePlaybackOptionsPopover() {
   desktop.toggleDockPopover('playbackOptions');
 }
 
+function toggleConnectPopover() {
+  deviceMenuOpen.value = false;
+  desktop.toggleDockPopover('connect');
+  if (desktop.activeDockPopover === 'connect') {
+    void connect.refreshPcHostInfo();
+  }
+}
+
 async function pickOutputDevice(deviceId: string, name: string) {
   const ok = await desktop.selectOutputDevice(deviceId);
   deviceMenuOpen.value = false;
@@ -326,6 +360,12 @@ function onGlobalClick(e: MouseEvent) {
   } else if (desktop.activeDockPopover === 'playbackOptions' && target) {
     const insideAnchor = qualityAnchorRef.value?.contains(target);
     const insidePopover = (target as HTMLElement)?.closest?.('[data-desktop-playback-options-popover]');
+    if (!insideAnchor && !insidePopover) {
+      desktop.closeDockPopover();
+    }
+  } else if (desktop.activeDockPopover === 'connect' && target) {
+    const insideAnchor = connectAnchorRef.value?.contains(target);
+    const insidePopover = (target as HTMLElement)?.closest?.('[data-desktop-connect-popover]');
     if (!insideAnchor && !insidePopover) {
       desktop.closeDockPopover();
     }
@@ -357,9 +397,14 @@ onUnmounted(() => {
         />
       </div>
 
-      <!-- Anchored Quality / Speed / Sleep Timer Floating Popover -->
+      <!-- Anchored Quality / Transition / Speed / Sleep Timer Floating Popover -->
       <div class="absolute left-5 bottom-[86px] z-[96] pointer-events-auto">
         <DesktopPlaybackOptionsPopover :open="desktop.activeDockPopover === 'playbackOptions'" />
+      </div>
+
+      <!-- Anchored MELUNE Connect Zero-Friction Device Handoff Popover -->
+      <div class="absolute right-5 bottom-[86px] z-[96] pointer-events-auto">
+        <DesktopConnectPopover :open="desktop.activeDockPopover === 'connect'" />
       </div>
       <!-- Left: Artwork (click -> Immersive Stage) with Cover Breathing Aura + Track Info + Heart + Honest Quality Badge -->
       <div class="min-w-0 flex items-center gap-3">
@@ -379,11 +424,11 @@ onUnmounted(() => {
             :title="t('desktop.dock.expandStage')"
             @click="song && desktop.openImmersive(undefined, dockArtRef, dockMetaRef)"
           >
-            <img
+            <DesktopSmartImage
               v-if="song?.coverUrl"
               :src="song.coverUrl"
-              alt=""
-              class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+              :alt="song.title"
+              img-class="w-full h-full object-cover transition-transform duration-150 group-hover:scale-105"
             />
             <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
               <Icon :icon="iconMusic" class="w-5 h-5" />
@@ -417,7 +462,7 @@ onUnmounted(() => {
                     ? 'border-[var(--accent)]/25 bg-[var(--accent)]/14 am-accent-text hover:bg-[var(--accent)]/22'
                     : 'border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               "
-              :title="t('desktop.playback.qualityBtnHint')"
+              :title="qualityTooltip"
               data-dock-quality-btn
               @click.stop="togglePlaybackOptionsPopover"
             >
@@ -650,6 +695,29 @@ onUnmounted(() => {
           @click="desktop.toggleInspector('comments')"
         >
           <Icon :icon="iconMessageCircle" class="w-[17px] h-[17px]" />
+        </button>
+
+        <!-- App-Native Zero-Friction MELUNE Connect Device Handoff Button -->
+        <button
+          ref="connectAnchorRef"
+          type="button"
+          class="dt-dock-util-btn relative w-8 h-8 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors"
+          :class="
+            desktop.activeDockPopover === 'connect'
+              ? 'bg-[var(--dt-selected-row)] am-accent-text'
+              : connect.hasLivePeers
+                ? 'bg-transparent text-[#249c43] dark:text-[#4ade80] hover:bg-[var(--dt-hover-row)]'
+                : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
+          "
+          title="弥音接力 · 多设备联动"
+          data-dock-connect-btn
+          @click.stop="toggleConnectPopover"
+        >
+          <Icon :icon="iconDevices" class="w-[17px] h-[17px]" />
+          <span
+            v-if="connect.hasLivePeers"
+            class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-2 ring-[var(--bg-canvas)]"
+          />
         </button>
 
         <!-- Output Device Switcher -->

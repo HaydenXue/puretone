@@ -199,6 +199,16 @@ export interface LoudnessStatsEvent {
   levelingEnabled: boolean;
 }
 
+export interface AudioStreamSpecEvent {
+  codec: string;
+  sampleRate: number;
+  bitDepth: number;
+  bitrateKbps: number;
+  channels: number;
+  outputSampleRate: number;
+  trackSeq: number;
+}
+
 export interface AudioCacheStats {
   usedBytes: number;
   maxBytes: number;
@@ -580,6 +590,9 @@ export const echoPlayer = {
     return getWebFallback().load(options);
   },
   async syncUpcomingTracks(tracks: UpcomingNativeTrack[]) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.syncUpcomingTracks(tracks).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.syncUpcomingTracks({ tracks }).catch(() => {});
     }
@@ -605,6 +618,7 @@ export const echoPlayer = {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.prepareNext(options);
   },
   async clearNext() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.clearNext().catch(() => {});
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.clearNext();
   },
   async play() {
@@ -696,6 +710,34 @@ export const echoPlayer = {
     wetMix?: number;
   }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }> {
     const wetMix = Math.max(0, Math.min(1, Number(options.wetMix ?? 1)));
+    if (isDesktopRuntime()) {
+      const candidates = [
+        ...(options.url ? [options.url] : []),
+        ...(Array.isArray(options.urls) ? options.urls : []),
+        ...(options.source === 'local' ? [options.id] : []),
+      ].filter(Boolean);
+      let lastErr = '空间音效脉冲地址不可用';
+      for (const candidate of candidates) {
+        try {
+          const res = await withBridgeTimeout(
+            tauriPlayerBridge.applySpatialEffect({
+              id: options.id,
+              name: options.name,
+              urlOrPath: candidate,
+              wetMix,
+            }),
+            22000,
+            '空间音效脉冲加载超时，请检查网络后重试',
+          );
+          if (res?.ok) {
+            return { ok: true, id: res.activeId || options.id, name: res.activeName || options.name };
+          }
+        } catch (err: any) {
+          lastErr = err?.message || String(err || lastErr);
+        }
+      }
+      return { ok: false, error: lastErr };
+    }
     if (Capacitor.isNativePlatform()) {
       return withBridgeTimeout(
         EchoPlayerNative.applySpatialEffect({ ...options, wetMix }),
@@ -710,16 +752,32 @@ export const echoPlayer = {
   },
   async setSpatialEffectWetMix(wetMix: number) {
     const clean = Math.max(0, Math.min(1, Number(wetMix ?? 1)));
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setSpatialWetMix(clean).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setSpatialEffectWetMix({ wetMix: clean }).catch(() => {});
     }
   },
   async clearSpatialEffect() {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.clearSpatialEffect().catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.clearSpatialEffect().catch(() => {});
     }
   },
   async listLocalSpatialEffects(): Promise<LocalSpatialEffectItem[]> {
+    if (isDesktopRuntime()) {
+      const items = await tauriPlayerBridge.listLocalSpatialEffects().catch(() => []);
+      return items.map((it) => ({
+        id: it.id,
+        name: it.name,
+        source: 'local',
+        sizeBytes: it.sizeBytes,
+        addedAt: Date.now(),
+      }));
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoPlayerNative.listLocalSpatialEffects().catch(() => ({ items: [] }));
       return Array.isArray(res?.items) ? res.items : [];
@@ -735,6 +793,29 @@ export const echoPlayer = {
     return true;
   },
   async importLocalSpatialEffect(): Promise<ImportedSpatialEffectResult> {
+    if (isDesktopRuntime()) {
+      try {
+        const entry = await tauriPlayerBridge.importLocalSpatialEffect();
+        if (!entry) {
+          return { ok: false, cancelled: true };
+        }
+        return {
+          ok: true,
+          cancelled: false,
+          id: entry.id,
+          name: entry.name,
+          source: 'local',
+          sizeBytes: entry.sizeBytes,
+          addedAt: Date.now(),
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          cancelled: false,
+          error: err?.message || '导入 .irs/.wav 脉冲文件失败',
+        };
+      }
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.importLocalSpatialEffect().catch((err: any) => ({
         ok: false,
@@ -742,14 +823,14 @@ export const echoPlayer = {
         error: err?.message || '导入失败',
       }));
     }
-    return { ok: false, cancelled: false, error: '仅 Android 客户端支持本地导入 .irs/.wav 脉冲文件' };
+    return { ok: false, cancelled: false, error: '当前环境不支持本地导入 .irs/.wav 脉冲文件' };
   },
   async setVocalRemovalConfig(options: VocalRemovalConfigPayload) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVocalRemovalConfig(options).catch(() => {});
   },
   async crossfadeToTrack(options: Parameters<EchoPlayerPluginInterface['crossfadeToTrack']>[0]) {
     if (isDesktopRuntime()) {
-      return withBridgeTimeout(tauriPlayerBridge.load(options), 12000, '切换曲目超时，请重试');
+      return withBridgeTimeout(tauriPlayerBridge.crossfadeLoad(options), 12000, '切换曲目超时，请重试');
     }
     if (Capacitor.isNativePlatform()) {
       return withBridgeTimeout(EchoPlayerNative.crossfadeToTrack(options), 12000, '切换曲目超时，请重试');
@@ -757,12 +838,34 @@ export const echoPlayer = {
     return getWebFallback().load(options);
   },
   async setTransitionConfig(options: TransitionConfigPayload) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setTransitionConfig(options.mode, options.durationMs).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionConfig(options).catch(() => {});
   },
   async setTransitionFadeMs(fadeMs: number) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setTransitionConfig('crossfade', fadeMs).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionFadeMs({ fadeMs }).catch(() => {});
   },
   async setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent> {
+    if (isDesktopRuntime()) {
+      await tauriPlayerBridge.setLoudnessConfig(options.enabled, options.targetLufs).catch(() => {});
+      const st = await tauriPlayerBridge.getLoudnessStats().catch(() => ({
+        enabled: options.enabled,
+        targetLufs: options.targetLufs,
+        measuredLufs: options.targetLufs,
+        appliedGainDb: 0,
+      }));
+      return {
+        measuredLufs: st.measuredLufs,
+        targetLufs: st.targetLufs,
+        appliedGainDb: st.appliedGainDb,
+        integratedLufs: st.measuredLufs,
+        levelingEnabled: st.enabled,
+      };
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setLoudnessConfig(options).catch(() => ({
         measuredLufs: options.targetLufs,
@@ -781,6 +884,21 @@ export const echoPlayer = {
     };
   },
   async getLoudnessStats(): Promise<LoudnessStatsEvent> {
+    if (isDesktopRuntime()) {
+      const st = await tauriPlayerBridge.getLoudnessStats().catch(() => ({
+        enabled: false,
+        targetLufs: -14,
+        measuredLufs: -14,
+        appliedGainDb: 0,
+      }));
+      return {
+        measuredLufs: st.measuredLufs,
+        targetLufs: st.targetLufs,
+        appliedGainDb: st.appliedGainDb,
+        integratedLufs: st.measuredLufs,
+        levelingEnabled: st.enabled,
+      };
+    }
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.getLoudnessStats().catch(() => ({
         measuredLufs: -14,
@@ -799,7 +917,16 @@ export const echoPlayer = {
     };
   },
   async setVolumeLeveling(enabled: boolean) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setLoudnessConfig(enabled, -14).catch(() => {});
+    }
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolumeLeveling({ enabled }).catch(() => {});
+  },
+  async getAudioSpec(): Promise<AudioStreamSpecEvent | null> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.getAudioSpec().catch(() => null);
+    }
+    return null;
   },
   async updateMetadata(metadata: PlayerTrackMetadata) {
     if (isDesktopRuntime()) return tauriPlayerBridge.updateMetadata(metadata).catch(() => {});
@@ -955,6 +1082,9 @@ export const echoPlayer = {
     return getWebFallback().on('mediaCommand', cb);
   },
   async onTrackAutoAdvanced(cb: (ev: TrackAutoAdvancedEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onTrackAutoAdvanced(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('trackAutoAdvanced', cb);
       return () => void h.remove();
@@ -972,9 +1102,18 @@ export const echoPlayer = {
     return () => {};
   },
   async onLoudnessStats(cb: (ev: LoudnessStatsEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onLoudnessStats(cb);
+    }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('loudnessStats', cb);
       return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onAudioSpec(cb: (ev: AudioStreamSpecEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onAudioSpec(cb);
     }
     return () => {};
   },

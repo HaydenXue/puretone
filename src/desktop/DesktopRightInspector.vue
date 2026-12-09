@@ -599,7 +599,7 @@ onUnmounted(() => {
   <Transition name="dt-inspector">
     <aside
       v-if="desktop.inspectorOpen"
-      class="dt-inspector-panel w-[312px] xl:w-[344px] 2xl:w-[368px] h-full flex flex-col shrink-0 overflow-hidden select-none"
+      class="dt-inspector-panel w-[312px] xl:w-[344px] 2xl:w-[368px] h-full pb-[90px] flex flex-col shrink-0 overflow-hidden select-none"
       data-desktop-inspector
     >
       <!-- Top Segmented Switcher -->
@@ -635,7 +635,7 @@ onUnmounted(() => {
           :title="t('desktop.dock.expandStage')"
           @click="desktop.openImmersive()"
         >
-          <img v-if="player.currentSong.coverUrl" :src="player.currentSong.coverUrl" alt="" class="w-full h-full object-cover" />
+          <img v-if="player.currentSong.coverUrl" :src="player.currentSong.coverUrl" alt="" referrerpolicy="no-referrer" class="w-full h-full object-cover" />
           <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
             <Icon :icon="iconMusic" class="w-4 h-4" />
           </div>

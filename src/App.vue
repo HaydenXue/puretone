@@ -37,6 +37,7 @@ const PluginInstallModal = defineAsyncComponent(() => import('@/components/Plugi
 const LyricPosterModal = defineAsyncComponent(() => import('@/components/LyricPosterModal.vue'));
 const VerificationModal = defineAsyncComponent(() => import('@/components/VerificationModal.vue'));
 const UpdateModal = defineAsyncComponent(() => import('@/components/UpdateModal.vue'));
+const DesktopUpdateModal = defineAsyncComponent(() => import('@/desktop/components/DesktopUpdateModal.vue'));
 
 const mountedOverlays = reactive({
   portraitWall: false,
@@ -404,7 +405,8 @@ onMounted(async () => {
   <PluginInstallModal v-if="mountedOverlays.pluginInstall" />
   <LyricPosterModal v-if="mountedOverlays.lyricPoster" />
   <VerificationModal v-if="mountedOverlays.verification" />
-  <UpdateModal v-if="mountedOverlays.update" />
+  <DesktopUpdateModal v-if="mountedOverlays.update && desktopMode" />
+  <UpdateModal v-else-if="mountedOverlays.update" />
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
 

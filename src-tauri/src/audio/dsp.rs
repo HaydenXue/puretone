@@ -1,5 +1,8 @@
 use std::f64::consts::PI;
 
+use super::convolver::{DecodedImpulse, SpatialConvolver};
+use super::loudness::{LoudnessProcessor, LoudnessStats};
+
 pub const EQ_BAND_FREQUENCIES: [f64; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
@@ -102,11 +105,11 @@ impl BiquadState {
     }
 }
 
-/// 32-bit Float DSP Processor modeled directly after Android `PureToneDspAudioProcessor`:
-/// - 10-band Peaking Biquad EQ (31Hz .. 16kHz)
-/// - 512-point logarithmic frequency-response headroom anti-clipping compensation
-/// - Output gain (dB) + volume + smooth cosine fade-in/out + soft limiter
-/// - Clean extension slots reserved for Phase 2A Partitioned FFT Convolver & ITU-R BS.1770 LUFS
+/// Flagship 32-bit Float DSP Processor (100% feature parity with Android `PureToneDspAudioProcessor`):
+/// - 10-band Peaking Biquad EQ (31Hz .. 16kHz) + 512-point logarithmic headroom guard
+/// - Real-time Uniformly Partitioned FFT Spatial Convolver (.irs / .wav / KuGou IR plaza)
+/// - Real-time ITU-R BS.1770-4 K-Weighted LUFS Loudness Leveler (Normal & Night Sleep Comfort)
+/// - Smooth cosine S-curve fade-in/out + output gain (dB) + volume + tanh soft limiter
 pub struct MeluneDspProcessor {
     sample_rate: f64,
     eq_bands_db: [f32; 10],
@@ -117,15 +120,20 @@ pub struct MeluneDspProcessor {
     headroom_linear: f32,
     output_gain_db: f32,
     volume: f32,
-    fade_gain: f32,
+    fade_start: f32,
     fade_target: f32,
+    fade_progress: f32,
     fade_step_per_frame: f32,
+    fade_gain: f32,
+    convolver: SpatialConvolver,
+    loudness: LoudnessProcessor,
 }
 
 impl MeluneDspProcessor {
     pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8_000);
         let mut dsp = Self {
-            sample_rate: sample_rate.max(8000) as f64,
+            sample_rate: sr as f64,
             eq_bands_db: [0.0; 10],
             eq_active: false,
             coeffs: [BiquadCoeffs::default(); 10],
@@ -134,26 +142,39 @@ impl MeluneDspProcessor {
             headroom_linear: 1.0,
             output_gain_db: 0.0,
             volume: 1.0,
-            fade_gain: 1.0,
+            fade_start: 1.0,
             fade_target: 1.0,
+            fade_progress: 1.0,
             fade_step_per_frame: 0.0,
+            fade_gain: 1.0,
+            convolver: SpatialConvolver::new(sr),
+            loudness: LoudnessProcessor::new(sr),
         };
         dsp.recompute_filters();
         dsp
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
-        let sr = sample_rate.max(8000) as f64;
+        let sr_u32 = sample_rate.max(8_000);
+        let sr = sr_u32 as f64;
         if (sr - self.sample_rate).abs() > 1.0 {
             self.sample_rate = sr;
             self.reset_states();
             self.recompute_filters();
+            self.convolver.set_sample_rate(sr_u32);
+            self.loudness.set_sample_rate(sr_u32);
         }
     }
 
     pub fn reset_states(&mut self) {
         self.states_l = [BiquadState::default(); 10];
         self.states_r = [BiquadState::default(); 10];
+        self.convolver.reset_states();
+        self.loudness.reset_filters();
+    }
+
+    pub fn reset_for_new_track(&mut self) {
+        self.loudness.reset_for_new_track();
     }
 
     pub fn set_eq_bands(&mut self, bands: &[f32]) {
@@ -180,15 +201,56 @@ impl MeluneDspProcessor {
         };
     }
 
+    pub fn set_loudness_config(
+        &mut self,
+        enabled: bool,
+        target_lufs: f32,
+        max_boost_db: f32,
+        max_cut_db: f32,
+    ) {
+        self.loudness
+            .set_config(enabled, target_lufs, max_boost_db, max_cut_db);
+    }
+
+    pub fn loudness_stats(&self) -> LoudnessStats {
+        self.loudness.stats()
+    }
+
+    pub fn apply_spatial_impulse(
+        &mut self,
+        id: String,
+        name: String,
+        impulse: DecodedImpulse,
+        wet_mix: f32,
+    ) {
+        self.convolver.load_impulse(id, name, impulse, wet_mix);
+    }
+
+    pub fn set_spatial_wet_mix(&mut self, wet_mix: f32) {
+        self.convolver.set_wet_mix(wet_mix);
+    }
+
+    pub fn clear_spatial(&mut self) {
+        self.convolver.clear();
+    }
+
+    pub fn spatial_info(&self) -> (Option<String>, Option<String>, f32) {
+        self.convolver.active_info()
+    }
+
+    /// Smooth cosine S-curve fade (`0.5 - 0.5 * cos(π * t)`).
     pub fn start_fade(&mut self, target: f32, duration_ms: u32) {
         let clamped = target.clamp(0.0, 1.0);
+        self.fade_start = self.fade_gain;
         self.fade_target = clamped;
         if duration_ms == 0 {
             self.fade_gain = clamped;
+            self.fade_progress = 1.0;
             self.fade_step_per_frame = 0.0;
         } else {
             let frames = ((self.sample_rate * duration_ms as f64) / 1000.0).max(1.0) as f32;
-            self.fade_step_per_frame = (clamped - self.fade_gain) / frames;
+            self.fade_progress = 0.0;
+            self.fade_step_per_frame = 1.0 / frames;
         }
     }
 
@@ -212,7 +274,6 @@ impl MeluneDspProcessor {
             return;
         }
 
-        // 512-point logarithmic frequency sweep from 20 Hz to Nyquist * 0.94 for peak headroom guard
         let f_min = 20.0_f64;
         let f_max = (self.sample_rate * 0.47).max(4000.0);
         let log_min = f_min.ln();
@@ -232,7 +293,6 @@ impl MeluneDspProcessor {
         }
 
         let peak_linear = max_gain_sq.sqrt().max(1.0);
-        // Reserve 0.5 dB safety margin above peak EQ boost so boosted bands never clip
         self.headroom_linear = (1.0 / (peak_linear * 1.06)).clamp(0.12, 1.0) as f32;
     }
 
@@ -248,39 +308,52 @@ impl MeluneDspProcessor {
         }
     }
 
-    /// Process interleaved stereo f32 samples in-place.
+    /// Process interleaved stereo f32 samples in-place across the full audiophile DSP chain:
+    /// 1. 10-band Peaking Biquad EQ + 512-pt headroom protection
+    /// 2. Uniformly Partitioned FFT Spatial Convolver
+    /// 3. ITU-R BS.1770-4 LUFS Loudness Leveler
+    /// 4. Cosine fade envelope + output gain + volume + tanh soft limiter
     pub fn process_stereo_interleaved(&mut self, samples: &mut [f32]) {
-        let output_linear = 10f32.powf(self.output_gain_db / 20.0);
-        let static_gain = self.headroom_linear * output_linear * self.volume;
-
-        for frame in samples.chunks_exact_mut(2) {
-            if self.fade_step_per_frame != 0.0 {
-                self.fade_gain += self.fade_step_per_frame;
-                if (self.fade_step_per_frame > 0.0 && self.fade_gain >= self.fade_target)
-                    || (self.fade_step_per_frame < 0.0 && self.fade_gain <= self.fade_target)
-                {
-                    self.fade_gain = self.fade_target;
-                    self.fade_step_per_frame = 0.0;
-                }
-            }
-
-            let mut l = frame[0] as f64;
-            let mut r = frame[1] as f64;
-
-            if self.eq_active {
+        // Stage 1: 10-band Biquad EQ (in double precision)
+        if self.eq_active {
+            let hr = self.headroom_linear as f64;
+            for frame in samples.chunks_exact_mut(2) {
+                let mut l = frame[0] as f64;
+                let mut r = frame[1] as f64;
                 for i in 0..10 {
                     l = self.states_l[i].process(l, &self.coeffs[i]);
                     r = self.states_r[i].process(r, &self.coeffs[i]);
                 }
+                frame[0] = (l * hr) as f32;
+                frame[1] = (r * hr) as f32;
             }
+        }
 
-            // Phase 2A slots:
-            // 1. Partitioned FFT Convolver (ConvolverDsp)
-            // 2. ITU-R BS.1770 LUFS bidirectional leveler
+        // Stage 2: Partitioned FFT Spatial Convolver
+        self.convolver.process_stereo_interleaved(samples);
 
-            let gain = static_gain * self.fade_gain;
-            frame[0] = Self::soft_limit((l as f32) * gain);
-            frame[1] = Self::soft_limit((r as f32) * gain);
+        // Stage 3: ITU-R BS.1770-4 LUFS Loudness Leveler
+        self.loudness.process_stereo_interleaved(samples);
+
+        // Stage 4: Output gain + volume + cosine S-curve fade + soft limiter
+        let output_linear = 10f32.powf(self.output_gain_db / 20.0);
+        let base_gain = output_linear * self.volume;
+
+        for frame in samples.chunks_exact_mut(2) {
+            if self.fade_step_per_frame > 0.0 {
+                self.fade_progress += self.fade_step_per_frame;
+                if self.fade_progress >= 1.0 {
+                    self.fade_progress = 1.0;
+                    self.fade_gain = self.fade_target;
+                    self.fade_step_per_frame = 0.0;
+                } else {
+                    let s = 0.5 - 0.5 * (std::f32::consts::PI * self.fade_progress).cos();
+                    self.fade_gain = self.fade_start + (self.fade_target - self.fade_start) * s;
+                }
+            }
+            let gain = base_gain * self.fade_gain;
+            frame[0] = Self::soft_limit(frame[0] * gain);
+            frame[1] = Self::soft_limit(frame[1] * gain);
         }
     }
 }
@@ -309,5 +382,17 @@ mod tests {
         for s in buf {
             assert!(s.abs() <= 1.0, "output sample clipped: {s}");
         }
+    }
+
+    #[test]
+    fn cosine_fade_reaches_target_smoothly() {
+        let mut dsp = MeluneDspProcessor::new(48_000);
+        dsp.start_fade(0.0, 0);
+        dsp.start_fade(1.0, 10); // 480 frames
+        let mut buf = vec![0.5_f32; 500 * 2];
+        dsp.process_stereo_interleaved(&mut buf);
+        assert!(buf[0].abs() < 0.02);
+        assert!((buf[240 * 2] - 0.25).abs() < 0.04);
+        assert!((buf[495 * 2] - 0.5).abs() < 0.01);
     }
 }

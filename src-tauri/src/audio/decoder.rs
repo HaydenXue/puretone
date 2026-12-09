@@ -20,6 +20,7 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
 
 use super::dsp::MeluneDspProcessor;
+use super::mixer::{AudioStreamSpec, DeckControl};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,7 +238,7 @@ pub fn list_output_devices(selected_id: Option<&str>) -> Vec<DesktopAudioOutputD
     out
 }
 
-fn resolve_output_device(preferred_id: Option<&str>) -> Result<Device, String> {
+pub(crate) fn resolve_output_device(preferred_id: Option<&str>) -> Result<Device, String> {
     let host = cpal::default_host();
     if let Some(pref) = preferred_id.filter(|s| !s.trim().is_empty()) {
         if let Ok(devices) = host.output_devices() {
@@ -736,6 +737,376 @@ pub fn run_playback_source(
         let in_frames = interleaved.len() / ch.max(src_channels.min(ch));
 
         // High-precision linear interpolation resampler + mono-to-stereo upmix
+        let mut aborted_for_seek = false;
+        while resample_pos < in_frames as f64 {
+            if control.stop_flag.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            if control.seek_request_ms.load(Ordering::Acquire) != u64::MAX {
+                aborted_for_seek = true;
+                break;
+            }
+            let idx = resample_pos.floor() as usize;
+            let frac = (resample_pos - idx as f64) as f32;
+
+            let (l0, r0) = if idx == 0 {
+                (prev_l, prev_r)
+            } else {
+                let base = (idx - 1) * ch;
+                let l = interleaved.get(base).copied().unwrap_or(0.0);
+                let r = if ch >= 2 {
+                    interleaved.get(base + 1).copied().unwrap_or(l)
+                } else {
+                    l
+                };
+                (l, r)
+            };
+            let base1 = idx * ch;
+            let l1 = interleaved.get(base1).copied().unwrap_or(l0);
+            let r1 = if ch >= 2 {
+                interleaved.get(base1 + 1).copied().unwrap_or(l1)
+            } else {
+                l1
+            };
+
+            let out_l = l0 + (l1 - l0) * frac;
+            let out_r = r0 + (r1 - r0) * frac;
+
+            while prod.vacant_len() < 2 {
+                if control.stop_flag.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                if control.seek_request_ms.load(Ordering::Acquire) != u64::MAX {
+                    aborted_for_seek = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            if aborted_for_seek {
+                break;
+            }
+            let _ = prod.try_push(out_l);
+            let _ = prod.try_push(out_r);
+
+            resample_pos += step;
+        }
+
+        if aborted_for_seek {
+            continue;
+        }
+
+        if in_frames > 0 {
+            let last_base = (in_frames - 1) * ch;
+            prev_l = interleaved.get(last_base).copied().unwrap_or(0.0);
+            prev_r = if ch >= 2 {
+                interleaved.get(last_base + 1).copied().unwrap_or(prev_l)
+            } else {
+                prev_l
+            };
+        }
+        resample_pos -= in_frames as f64;
+    }
+}
+
+pub fn codec_type_label(codec: symphonia::core::codecs::CodecType) -> String {
+    use symphonia::core::codecs::*;
+    match codec {
+        CODEC_TYPE_FLAC => "FLAC".to_string(),
+        CODEC_TYPE_ALAC => "ALAC".to_string(),
+        CODEC_TYPE_MP3 => "MP3".to_string(),
+        CODEC_TYPE_AAC => "AAC".to_string(),
+        CODEC_TYPE_VORBIS => "OGG".to_string(),
+        CODEC_TYPE_OPUS => "OPUS".to_string(),
+        CODEC_TYPE_PCM_S16LE
+        | CODEC_TYPE_PCM_S16BE
+        | CODEC_TYPE_PCM_S24LE
+        | CODEC_TYPE_PCM_S24BE
+        | CODEC_TYPE_PCM_S32LE
+        | CODEC_TYPE_PCM_S32BE
+        | CODEC_TYPE_PCM_F32LE
+        | CODEC_TYPE_PCM_F32BE => "WAV".to_string(),
+        _ => "AUDIO".to_string(),
+    }
+}
+
+/// Decodes a local audio file directly into a DualDeckMixer ringbuf producer (persistent cpal output stream).
+pub fn decode_file_into_deck(
+    file_path: &Path,
+    audio_track_index: Option<i32>,
+    start_position_ms: u64,
+    out_rate: u32,
+    prod: ringbuf::HeapProd<f32>,
+    control: Arc<DeckControl>,
+    on_spec: impl FnOnce(AudioStreamSpec) + Send + 'static,
+    on_error: impl FnOnce(String) + Send + 'static,
+) -> Result<(), String> {
+    let byte_len = std::fs::metadata(file_path).ok().map(|m| m.len());
+    let file = File::open(file_path).map_err(|e| format!("无法打开音频文件: {e}"))?;
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| *e != "bin" && *e != "part");
+    decode_source_into_deck(
+        Box::new(file),
+        ext,
+        byte_len,
+        audio_track_index,
+        start_position_ms,
+        out_rate,
+        prod,
+        control,
+        on_spec,
+        on_error,
+    )
+}
+
+/// Decodes any Symphonia `MediaSource` (cached file or progressive stream) into a DualDeckMixer ringbuf producer.
+/// Signals `control.eof_reached = true` upon natural EOF so the persistent mixer executes 0ms gapless handoff
+/// or clean end-of-track callbacks without ever tearing down the hardware audio stream.
+pub fn decode_source_into_deck(
+    source: Box<dyn MediaSource>,
+    hint_ext: Option<&str>,
+    known_byte_len: Option<u64>,
+    audio_track_index: Option<i32>,
+    start_position_ms: u64,
+    out_rate: u32,
+    mut prod: ringbuf::HeapProd<f32>,
+    control: Arc<DeckControl>,
+    on_spec: impl FnOnce(AudioStreamSpec) + Send + 'static,
+    on_error: impl FnOnce(String) + Send + 'static,
+) -> Result<(), String> {
+    let source_byte_len = known_byte_len.or_else(|| source.byte_len());
+    let mss = MediaSourceStream::new(source, Default::default());
+
+    let mut hint = Hint::new();
+    if let Some(ext) = hint_ext {
+        if !ext.is_empty() && ext != "bin" && ext != "part" {
+            hint.with_extension(ext);
+        }
+    }
+
+    let probed = match symphonia::default::get_probe().format(
+        &hint,
+        mss,
+        &FormatOptions::default(),
+        &MetadataOptions::default(),
+    ) {
+        Ok(p) => p,
+        Err(e) => {
+            let msg = format!("音频容器解析失败: {e}");
+            on_error(msg.clone());
+            return Err(msg);
+        }
+    };
+
+    let mut format = probed.format;
+    let selected_track = match audio_track_index
+        .filter(|&idx| idx >= 0)
+        .and_then(|idx| {
+            format
+                .tracks()
+                .iter()
+                .filter(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
+                .nth(idx as usize)
+        })
+        .or_else(|| format.default_track())
+    {
+        Some(t) => t,
+        None => {
+            let msg = "音频文件中未发现有效音轨".to_string();
+            on_error(msg.clone());
+            return Err(msg);
+        }
+    };
+    let track_id = selected_track.id;
+    let codec_params = selected_track.codec_params.clone();
+    let src_channels = codec_params.channels.map(|c| c.count()).unwrap_or(2).max(1);
+    let time_base = codec_params.time_base;
+
+    let probed_duration_ms = compute_probed_duration_ms(
+        codec_params.n_frames,
+        codec_params.time_base,
+        codec_params.sample_rate,
+    );
+    let existing_dur = control.duration_ms.load(Ordering::Relaxed);
+    let is_suspicious_tiny_probe = existing_dur >= 30_000 && probed_duration_ms < 10_000;
+    let effective_dur_ms = if probed_duration_ms >= 3_000 && !is_suspicious_tiny_probe {
+        control
+            .duration_ms
+            .store(probed_duration_ms, Ordering::Relaxed);
+        probed_duration_ms
+    } else {
+        existing_dur
+    };
+
+    let codec_label = codec_type_label(codec_params.codec);
+    let src_sr = codec_params.sample_rate.unwrap_or(44_100);
+    let bit_depth = codec_params
+        .bits_per_sample
+        .or(codec_params.bits_per_coded_sample)
+        .unwrap_or(16) as u16;
+    let bitrate_kbps = match (source_byte_len, effective_dur_ms) {
+        (Some(bytes), dur_ms) if bytes > 0 && dur_ms >= 1_000 => {
+            ((bytes as u128 * 8) / (dur_ms as u128)).clamp(32, 12_000) as u32
+        }
+        _ => 0,
+    };
+
+    let probed_spec = AudioStreamSpec {
+        codec: codec_label,
+        sample_rate: src_sr,
+        bit_depth,
+        bitrate_kbps,
+        channels: src_channels as u16,
+        output_sample_rate: out_rate.max(8_000),
+        track_seq: control.track_seq,
+    };
+    control.set_spec(probed_spec.clone());
+    on_spec(probed_spec);
+
+    let mut decoder = match symphonia::default::get_codecs()
+        .make(&codec_params, &DecoderOptions::default())
+    {
+        Ok(d) => d,
+        Err(e) => {
+            let msg = format!("不支持的音频编码格式: {e}");
+            on_error(msg.clone());
+            return Err(msg);
+        }
+    };
+
+    let mut calibrate_next_packet = false;
+    if start_position_ms > 0 {
+        if perform_format_seek(&mut format, track_id, start_position_ms) {
+            calibrate_next_packet = true;
+        }
+        control.reset_timeline(start_position_ms);
+    } else {
+        control.reset_timeline(0);
+    }
+
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut resample_pos: f64 = 0.0;
+    let mut prev_l: f32 = 0.0;
+    let mut prev_r: f32 = 0.0;
+
+    loop {
+        if control.stop_flag.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+
+        let pending_seek = control.seek_request_ms.swap(u64::MAX, Ordering::AcqRel);
+        if pending_seek != u64::MAX {
+            if perform_format_seek(&mut format, track_id, pending_seek) {
+                decoder.reset();
+                resample_pos = 0.0;
+                prev_l = 0.0;
+                prev_r = 0.0;
+                control.eof_reached.store(false, Ordering::Release);
+                control.reset_timeline(pending_seek);
+                control.flush_generation.fetch_add(1, Ordering::AcqRel);
+                calibrate_next_packet = true;
+            }
+        }
+
+        // Allow pre-filling the ring buffer even while staged (not yet playing) up to comfortable headroom
+        if !control.playing.load(Ordering::Relaxed) && prod.occupied_len() >= 16_384 {
+            thread::sleep(Duration::from_millis(16));
+            continue;
+        }
+
+        if prod.vacant_len() < 4096 {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+
+        let packet = match format.next_packet() {
+            Ok(pkt) => pkt,
+            Err(SymphoniaError::IoError(ref io_err))
+                if io_err.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                if control.repeat_one.load(Ordering::Relaxed) {
+                    perform_format_seek(&mut format, track_id, 0);
+                    decoder.reset();
+                    resample_pos = 0.0;
+                    prev_l = 0.0;
+                    prev_r = 0.0;
+                    control.reset_timeline(0);
+                    continue;
+                }
+                control.eof_reached.store(true, Ordering::Release);
+                // Keep thread alive briefly while buffer drains in case the user seeks back before end
+                while !control.stop_flag.load(Ordering::Relaxed) && prod.occupied_len() > 0 {
+                    if control.seek_request_ms.load(Ordering::Acquire) != u64::MAX {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(12));
+                }
+                if control.seek_request_ms.load(Ordering::Acquire) != u64::MAX {
+                    continue;
+                }
+                return Ok(());
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(err) => {
+                let msg = format!("音频解码异常: {err}");
+                on_error(msg.clone());
+                return Err(msg);
+            }
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(err) => {
+                let msg = format!("音频帧解码失败: {err}");
+                on_error(msg.clone());
+                return Err(msg);
+            }
+        };
+
+        let spec = *decoded.spec();
+        let ch = spec.channels.count().max(1);
+        let frame_count = decoded.frames();
+        if frame_count == 0 {
+            continue;
+        }
+
+        if calibrate_next_packet {
+            calibrate_next_packet = false;
+            if let Some(tb) = time_base {
+                let t = tb.calc_time(packet.ts());
+                let actual_ms = t.seconds * 1000 + (t.frac * 1000.0) as u64;
+                let expected = control.timeline_base_ms.load(Ordering::Acquire);
+                if actual_ms > 0 && actual_ms.abs_diff(expected) <= 15_000 {
+                    control.reset_timeline(actual_ms);
+                }
+            }
+        }
+
+        if sample_buf
+            .as_ref()
+            .map(|b| b.capacity() < decoded.capacity())
+            .unwrap_or(true)
+        {
+            sample_buf = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+        }
+
+        let sbuf = sample_buf.as_mut().unwrap();
+        sbuf.copy_interleaved_ref(decoded);
+        let interleaved = sbuf.samples();
+
+        let speed = (control.speed_milli.load(Ordering::Relaxed) as f64 / 1000.0).clamp(0.5, 2.0);
+        let step = (spec.rate.max(8000) as f64 * speed) / out_rate.max(8000) as f64;
+        let in_frames = interleaved.len() / ch.max(src_channels.min(ch));
+
         let mut aborted_for_seek = false;
         while resample_pos < in_frames as f64 {
             if control.stop_flag.load(Ordering::Relaxed) {

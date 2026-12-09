@@ -1,25 +1,38 @@
 pub mod cache;
+pub mod convolver;
 pub mod decoder;
 pub mod dsp;
+pub mod loudness;
+pub mod mixer;
 pub mod smtc;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::http::HttpState;
 use cache::{AudioCacheStats, DiskAudioCache, PreparedStreamMedia, ProgressiveStreamState};
+use convolver::{
+    decode_impulse_bytes, decode_impulse_file, import_local_spatial_ir, list_local_spatial_irs,
+    LocalSpatialEffectEntry,
+};
 use decoder::{
-    list_output_devices, run_playback_file, run_playback_source, DesktopAudioOutputDevice,
-    SharedAudioControl,
+    decode_file_into_deck, decode_source_into_deck, list_output_devices, resolve_output_device,
+    DesktopAudioOutputDevice,
 };
 use dsp::preset_bands;
+use loudness::LoudnessStats;
+use mixer::{
+    create_deck_ringbuf, open_persistent_output_stream, AudioStreamSpec, DeckControl, DeckEnvelope,
+    MixerDeckSlot, MixerSharedState, TransitionMode,
+};
 use smtc::SystemMediaControls;
 use symphonia::core::io::MediaSource;
 
@@ -33,7 +46,7 @@ pub struct PlayerTrackMetadata {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerLoadOptions {
     pub url: String,
@@ -46,6 +59,19 @@ pub struct PlayerLoadOptions {
     pub start_position_ms: Option<u64>,
     pub is_recovery: Option<bool>,
     pub variant_id: Option<String>,
+    pub audio_track_index: Option<i32>,
+    pub crossfade_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpcomingTrackPayload {
+    pub media_id: String,
+    pub queue_index: i64,
+    pub url: String,
+    pub headers: Option<HashMap<String, String>>,
+    pub metadata: PlayerTrackMetadata,
+    pub cache_key: Option<String>,
     pub audio_track_index: Option<i32>,
 }
 
@@ -108,6 +134,15 @@ pub struct PlaybackRecoveryEvent {
     pub track_seq: u64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackAutoAdvancedEvent {
+    pub queue_index: i64,
+    pub track_seq: u64,
+    pub media_id: String,
+    pub transition_mode: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OkResult {
@@ -132,6 +167,26 @@ pub struct ClearedResult {
     pub cleared: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpatialApplyResult {
+    pub ok: bool,
+    pub active_id: Option<String>,
+    pub active_name: Option<String>,
+    pub wet_mix: f32,
+}
+
+enum OutputThreadMsg {
+    Ensure {
+        preferred_device: Option<String>,
+        reply: mpsc::Sender<Result<u32, String>>,
+    },
+    Rebuild {
+        preferred_device: Option<String>,
+        reply: mpsc::Sender<Result<u32, String>>,
+    },
+}
+
 enum SmtcMsg {
     Metadata {
         title: String,
@@ -147,10 +202,20 @@ enum SmtcMsg {
     Stopped,
 }
 
+#[derive(Debug, Clone)]
+struct PreparedUpcomingItem {
+    payload: UpcomingTrackPayload,
+    local_file: PathBuf,
+    staged_seq: Option<u64>,
+}
+
 pub struct AudioEngineState {
     app: AppHandle,
     cache: Arc<DiskAudioCache>,
-    active_control: Mutex<Option<Arc<SharedAudioControl>>>,
+    spatial_ir_dir: PathBuf,
+    mixer: Arc<MixerSharedState>,
+    output_tx: Mutex<mpsc::Sender<OutputThreadMsg>>,
+    active_control: Mutex<Option<Arc<DeckControl>>>,
     active_file: Mutex<Option<PathBuf>>,
     active_stream: Mutex<Option<Arc<ProgressiveStreamState>>>,
     active_audio_track_index: Mutex<Option<i32>>,
@@ -162,12 +227,75 @@ pub struct AudioEngineState {
     repeat_one: AtomicBool,
     eq_bands: Mutex<[f32; 10]>,
     output_gain_db: Mutex<f32>,
+    transition_mode: Mutex<TransitionMode>,
+    transition_fade_ms: AtomicU32,
+    upcoming_ready: Mutex<Option<PreparedUpcomingItem>>,
+    auto_crossfade_armed_seq: AtomicU64,
     smtc_tx: Mutex<Option<mpsc::Sender<SmtcMsg>>>,
 }
 
 impl AudioEngineState {
-    pub fn new(app: AppHandle, cache_root: &Path, hwnd_raw: Option<usize>) -> Result<Self, String> {
+    pub fn new(
+        app: AppHandle,
+        cache_root: &Path,
+        data_root: &Path,
+        hwnd_raw: Option<usize>,
+    ) -> Result<Self, String> {
         let cache = Arc::new(DiskAudioCache::open(cache_root)?);
+        let spatial_ir_dir = data_root.join("spatial_irs");
+        let _ = std::fs::create_dir_all(&spatial_ir_dir);
+
+        let mixer = Arc::new(MixerSharedState::new(48_000));
+
+        // Dedicated OS thread owning the !Send cpal::Stream (WASAPI COM thread-safe!)
+        let (output_tx, output_rx) = mpsc::channel::<OutputThreadMsg>();
+        let out_mixer = mixer.clone();
+        thread::spawn(move || {
+            let mut active_stream: Option<mixer::PersistentAudioOutput> = None;
+            while let Ok(msg) = output_rx.recv() {
+                match msg {
+                    OutputThreadMsg::Ensure {
+                        preferred_device,
+                        reply,
+                    } => {
+                        if let Some(existing) = active_stream.as_ref() {
+                            let _ = reply.send(Ok(existing.sample_rate));
+                            continue;
+                        }
+                        let res = resolve_output_device(preferred_device.as_deref())
+                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
+                        match res {
+                            Ok(out) => {
+                                let sr = out.sample_rate;
+                                active_stream = Some(out);
+                                let _ = reply.send(Ok(sr));
+                            }
+                            Err(e) => {
+                                let _ = reply.send(Err(e));
+                            }
+                        }
+                    }
+                    OutputThreadMsg::Rebuild {
+                        preferred_device,
+                        reply,
+                    } => {
+                        active_stream.take();
+                        let res = resolve_output_device(preferred_device.as_deref())
+                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
+                        match res {
+                            Ok(out) => {
+                                let sr = out.sample_rate;
+                                active_stream = Some(out);
+                                let _ = reply.send(Ok(sr));
+                            }
+                            Err(e) => {
+                                let _ = reply.send(Err(e));
+                            }
+                        }
+                    }
+                }
+            }
+        });
 
         // Dedicated thread for OS media controls (Windows SMTC / macOS NowPlaying)
         let (smtc_tx, smtc_rx) = mpsc::channel::<SmtcMsg>();
@@ -206,6 +334,9 @@ impl AudioEngineState {
         Ok(Self {
             app,
             cache,
+            spatial_ir_dir,
+            mixer,
+            output_tx: Mutex::new(output_tx),
             active_control: Mutex::new(None),
             active_file: Mutex::new(None),
             active_stream: Mutex::new(None),
@@ -218,46 +349,300 @@ impl AudioEngineState {
             repeat_one: AtomicBool::new(false),
             eq_bands: Mutex::new([0.0; 10]),
             output_gain_db: Mutex::new(0.0),
+            transition_mode: Mutex::new(TransitionMode::Fade),
+            transition_fade_ms: AtomicU32::new(2600),
+            upcoming_ready: Mutex::new(None),
+            auto_crossfade_armed_seq: AtomicU64::new(0),
             smtc_tx: Mutex::new(Some(smtc_tx)),
         })
     }
 
+    fn ensure_output_stream(&self) -> Result<u32, String> {
+        let pref = self.preferred_device.lock().ok().and_then(|g| g.clone());
+        let (tx, rx) = mpsc::channel();
+        self.output_tx
+            .lock()
+            .map_err(|_| "音频输出线程锁异常".to_string())?
+            .send(OutputThreadMsg::Ensure {
+                preferred_device: pref,
+                reply: tx,
+            })
+            .map_err(|_| "音频输出线程已停止".to_string())?;
+        rx.recv().map_err(|_| "音频输出响应超时".to_string())?
+    }
+
+    fn rebuild_output_stream(&self) -> Result<u32, String> {
+        let pref = self.preferred_device.lock().ok().and_then(|g| g.clone());
+        let (tx, rx) = mpsc::channel();
+        self.output_tx
+            .lock()
+            .map_err(|_| "音频输出线程锁异常".to_string())?
+            .send(OutputThreadMsg::Rebuild {
+                preferred_device: pref,
+                reply: tx,
+            })
+            .map_err(|_| "音频输出线程已停止".to_string())?;
+        rx.recv().map_err(|_| "音频输出响应超时".to_string())?
+    }
+
     pub fn spawn_time_ticker(engine: Arc<Self>) {
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_millis(120));
-            let ctrl = engine
-                .active_control
-                .lock()
-                .ok()
-                .and_then(|g| g.clone());
-            if let Some(c) = ctrl {
-                let is_playing = c.playing.load(Ordering::Relaxed);
-                if !is_playing {
-                    continue;
+        // Wire gapless promotion callback from real-time mixer -> JS track-auto-advanced event
+        {
+            let eng_gap = engine.clone();
+            if let Ok(mut slots) = engine.mixer.decks.lock() {
+                slots.on_gapless_promoted = Some(Box::new(move |new_seq| {
+                    let eng = eng_gap.clone();
+                    thread::spawn(move || {
+                        eng.handle_gapless_promoted(new_seq);
+                    });
+                }));
+            }
+        }
+
+        thread::spawn(move || {
+            let mut tick_count: u64 = 0;
+            loop {
+                thread::sleep(Duration::from_millis(100));
+                tick_count = tick_count.wrapping_add(1);
+
+                let ctrl = engine.active_control.lock().ok().and_then(|g| g.clone());
+                if let Some(c) = ctrl {
+                    let is_playing = c.playing.load(Ordering::Relaxed);
+                    if !is_playing {
+                        continue;
+                    }
+                    let pos = c.current_position_ms();
+                    let dur = c.duration_ms.load(Ordering::Relaxed);
+                    let seq = c.track_seq;
+                    let energy =
+                        (engine.mixer.rms_energy_milli.load(Ordering::Relaxed) as f32 / 1000.0)
+                            .clamp(0.0, 1.0);
+                    let spectrum = engine.mixer.snapshot_spectrum(true);
+                    let sampled_at = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+
+                    let _ = engine.app.emit(
+                        "echo-player://time-update",
+                        PlayerTimeEvent {
+                            current_time_ms: pos,
+                            duration_ms: dur,
+                            is_playing,
+                            track_seq: seq,
+                            sampled_at,
+                            energy,
+                            spectrum,
+                        },
+                    );
+
+                    // Emit real-time LUFS telemetry every ~600ms
+                    if tick_count % 6 == 0 {
+                        if let Ok(dsp) = engine.mixer.dsp.lock() {
+                            let _ = engine
+                                .app
+                                .emit("echo-player://loudness-stats", dsp.loudness_stats());
+                        }
+                    }
+
+                    // Check automatic Crossfade / Gapless lookahead trigger near track end!
+                    if !engine.repeat_one.load(Ordering::Relaxed) && dur >= 15_000 {
+                        let remaining_ms = dur.saturating_sub(pos);
+                        engine.maybe_trigger_auto_transition(seq, remaining_ms);
+                    }
                 }
-                let pos = c.current_position_ms();
-                let dur = c.duration_ms.load(Ordering::Relaxed);
-                let seq = engine.track_seq.load(Ordering::Relaxed);
-                let energy = (c.rms_energy_milli.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0);
-                let spectrum = c.snapshot_spectrum();
-                let sampled_at = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
-                let _ = engine.app.emit(
-                    "echo-player://time-update",
-                    PlayerTimeEvent {
-                        current_time_ms: pos,
-                        duration_ms: dur,
-                        is_playing,
-                        track_seq: seq,
-                        sampled_at,
-                        energy,
-                        spectrum,
-                    },
-                );
             }
         });
+    }
+
+    fn handle_gapless_promoted(&self, promoted_seq: u64) {
+        let upcoming_opt = self.upcoming_ready.lock().ok().and_then(|mut g| {
+            if g.as_ref().and_then(|u| u.staged_seq) == Some(promoted_seq) {
+                g.take()
+            } else {
+                None
+            }
+        });
+
+        let new_primary_ctrl = self
+            .mixer
+            .decks
+            .lock()
+            .ok()
+            .and_then(|slots| slots.primary.as_ref().map(|d| d.control.clone()));
+
+        if let Some(ctrl) = new_primary_ctrl {
+            self.track_seq.store(promoted_seq, Ordering::Relaxed);
+            if let Ok(mut g) = self.active_control.lock() {
+                *g = Some(ctrl.clone());
+            }
+            if let Ok(mut dsp) = self.mixer.dsp.lock() {
+                dsp.reset_for_new_track();
+            }
+            let _ = self.app.emit("echo-player://audio-spec", ctrl.get_spec());
+        }
+
+        if let Some(item) = upcoming_opt {
+            if let Ok(mut fg) = self.active_file.lock() {
+                *fg = Some(item.local_file);
+            }
+            self.update_metadata(item.payload.metadata.clone());
+            let _ = self.app.emit(
+                "echo-player://track-auto-advanced",
+                TrackAutoAdvancedEvent {
+                    queue_index: item.payload.queue_index,
+                    track_seq: promoted_seq,
+                    media_id: item.payload.media_id,
+                    transition_mode: "gapless".to_string(),
+                },
+            );
+        }
+    }
+
+    fn maybe_trigger_auto_transition(&self, active_seq: u64, remaining_ms: u64) {
+        let mode = self
+            .transition_mode
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(TransitionMode::Fade);
+        if mode != TransitionMode::Crossfade && mode != TransitionMode::Gapless {
+            return;
+        }
+        if self.auto_crossfade_armed_seq.load(Ordering::Acquire) == active_seq {
+            return;
+        }
+
+        let fade_ms = self.transition_fade_ms.load(Ordering::Relaxed).clamp(800, 12_000) as u64;
+        let trigger_window_ms = if mode == TransitionMode::Crossfade {
+            fade_ms
+        } else {
+            // Stage Gapless deck ~4.5 seconds before EOF so its ringbuf is 100% pre-filled!
+            4_500
+        };
+
+        if remaining_ms > trigger_window_ms || remaining_ms < 250 {
+            return;
+        }
+
+        let candidate = self
+            .upcoming_ready
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        let Some(item) = candidate else {
+            return;
+        };
+        if !item.local_file.exists() {
+            return;
+        }
+        if self
+            .auto_crossfade_armed_seq
+            .swap(active_seq, Ordering::AcqRel)
+            == active_seq
+        {
+            return;
+        }
+
+        let next_seq = active_seq.saturating_add(1);
+        let out_rate = self
+            .mixer
+            .output_sample_rate
+            .load(Ordering::Relaxed)
+            .max(8_000);
+
+        if mode == TransitionMode::Gapless {
+            // Pre-open Deck B silently in staged_gapless slot — mixer promotes on exact EOF sample!
+            let ctrl = self.prepare_deck_control(
+                next_seq,
+                out_rate,
+                0,
+                item.payload.metadata.duration_ms.unwrap_or(0),
+                false, // Decoder pre-fills ringbuf, mixer flips playing=true on sample 0 of Deck B
+            );
+            let (prod, cons) = create_deck_ringbuf();
+            let app_end = self.app.clone();
+            let app_err = self.app.clone();
+            let app_spec = self.app.clone();
+
+            let slot = MixerDeckSlot::new(
+                cons,
+                ctrl.clone(),
+                DeckEnvelope::unity(),
+                Some(Box::new(move || {
+                    let _ = app_end.emit(
+                        "echo-player://state-change",
+                        PlayerStateEvent {
+                            is_playing: false,
+                            is_buffering: false,
+                            ended: true,
+                            track_seq: next_seq,
+                        },
+                    );
+                })),
+            );
+
+            if let Ok(mut slots) = self.mixer.decks.lock() {
+                slots.staged_gapless = Some(slot);
+            }
+            if let Ok(mut up) = self.upcoming_ready.lock() {
+                if let Some(u) = up.as_mut() {
+                    u.staged_seq = Some(next_seq);
+                }
+            }
+
+            let file_path = item.local_file.clone();
+            let track_idx = item.payload.audio_track_index.filter(|&i| i >= 0);
+            thread::spawn(move || {
+                let _ = decode_file_into_deck(
+                    &file_path,
+                    track_idx,
+                    0,
+                    out_rate,
+                    prod,
+                    ctrl,
+                    move |spec| {
+                        let _ = app_spec.emit("echo-player://audio-spec", spec);
+                    },
+                    move |msg| {
+                        let _ = app_err.emit(
+                            "echo-player://error",
+                            PlayerErrorEvent {
+                                code: "RUST_GAPLESS_ERROR".to_string(),
+                                message: msg,
+                                track_seq: next_seq,
+                            },
+                        );
+                    },
+                );
+            });
+            return;
+        }
+
+        // Crossfade mode: overlap Deck A fading out with Deck B fading in right now!
+        let fade_u32 = (remaining_ms.min(fade_ms)).clamp(500, 12_000) as u32;
+        self.track_seq.store(next_seq, Ordering::Relaxed);
+        if let Ok(mut up) = self.upcoming_ready.lock() {
+            up.take();
+        }
+        self.start_file_on_mixer(
+            item.local_file,
+            item.payload.audio_track_index.filter(|&i| i >= 0),
+            next_seq,
+            0,
+            item.payload.metadata.duration_ms.unwrap_or(0),
+            true,
+            Some(fade_u32),
+        );
+        self.update_metadata(item.payload.metadata);
+        let _ = self.app.emit(
+            "echo-player://track-auto-advanced",
+            TrackAutoAdvancedEvent {
+                queue_index: item.payload.queue_index,
+                track_seq: next_seq,
+                media_id: item.payload.media_id,
+                transition_mode: "crossfade".to_string(),
+            },
+        );
     }
 
     pub fn is_playing(&self) -> bool {
@@ -288,7 +673,7 @@ impl AudioEngineState {
         );
     }
 
-    fn stop_active_decoder(&self) {
+    fn stop_all_decks(&self) {
         if let Ok(mut sguard) = self.active_stream.lock() {
             if let Some(prev_stream) = sguard.take() {
                 prev_stream.cancel();
@@ -300,15 +685,31 @@ impl AudioEngineState {
                 prev.stop_flag.store(true, Ordering::Relaxed);
             }
         }
+        if let Ok(mut slots) = self.mixer.decks.lock() {
+            if let Some(d) = slots.primary.take() {
+                d.control.playing.store(false, Ordering::Relaxed);
+                d.control.stop_flag.store(true, Ordering::Relaxed);
+            }
+            if let Some(d) = slots.fading_out.take() {
+                d.control.playing.store(false, Ordering::Relaxed);
+                d.control.stop_flag.store(true, Ordering::Relaxed);
+            }
+            if let Some(d) = slots.staged_gapless.take() {
+                d.control.playing.store(false, Ordering::Relaxed);
+                d.control.stop_flag.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
-    fn prepare_control(
+    fn prepare_deck_control(
         &self,
+        seq: u64,
+        out_rate: u32,
         start_position_ms: u64,
         expected_duration_ms: u64,
         auto_play: bool,
-    ) -> Arc<SharedAudioControl> {
-        let ctrl = Arc::new(SharedAudioControl::new());
+    ) -> Arc<DeckControl> {
+        let ctrl = Arc::new(DeckControl::new(seq, out_rate));
         ctrl.playing.store(auto_play, Ordering::Relaxed);
         ctrl.repeat_one
             .store(self.repeat_one.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -318,23 +719,87 @@ impl AudioEngineState {
         let speed = *self.speed.lock().unwrap_or_else(|e| e.into_inner());
         ctrl.speed_milli
             .store((speed * 1000.0).round() as u64, Ordering::Relaxed);
-
-        if let Ok(mut dsp) = ctrl.dsp.lock() {
-            let vol = *self.volume.lock().unwrap_or_else(|e| e.into_inner());
-            let bands = *self.eq_bands.lock().unwrap_or_else(|e| e.into_inner());
-            let gain = *self.output_gain_db.lock().unwrap_or_else(|e| e.into_inner());
-            dsp.set_volume(vol);
-            dsp.set_eq_bands(&bands);
-            dsp.set_output_gain_db(gain);
-            if auto_play {
-                dsp.start_fade(0.0, 0);
-                dsp.start_fade(1.0, 220);
-            }
-        }
         ctrl
     }
 
-    fn start_file_playback(
+    fn install_deck_slot(
+        &self,
+        slot: MixerDeckSlot,
+        out_rate: u32,
+        crossfade_ms_override: Option<u32>,
+    ) {
+        let mode = self
+            .transition_mode
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(TransitionMode::Fade);
+
+        let effective_xfade_ms = match crossfade_ms_override {
+            Some(ms) if ms > 0 => ms.clamp(120, 12_000),
+            _ => match mode {
+                TransitionMode::Off => 0,
+                TransitionMode::Fade => 320,
+                TransitionMode::Gapless => 40,
+                TransitionMode::Crossfade => self
+                    .transition_fade_ms
+                    .load(Ordering::Relaxed)
+                    .clamp(500, 12_000),
+            },
+        };
+
+        if let Ok(mut slots) = self.mixer.decks.lock() {
+            // Drop any previously staged gapless deck
+            if let Some(stale) = slots.staged_gapless.take() {
+                stale.control.playing.store(false, Ordering::Relaxed);
+                stale.control.stop_flag.store(true, Ordering::Relaxed);
+            }
+
+            let had_playing_primary = slots
+                .primary
+                .as_ref()
+                .map(|p| p.control.playing.load(Ordering::Relaxed))
+                .unwrap_or(false);
+
+            if had_playing_primary && effective_xfade_ms >= 80 {
+                // Stop any older fading-out deck, move current primary into fading_out with equal-power fade-out!
+                if let Some(older) = slots.fading_out.take() {
+                    older.control.playing.store(false, Ordering::Relaxed);
+                    older.control.stop_flag.store(true, Ordering::Relaxed);
+                }
+                if let Some(mut prev_primary) = slots.primary.take() {
+                    prev_primary.on_ended = None; // Suppress ended event from outgoing crossfade track
+                    prev_primary.envelope = DeckEnvelope::fade_out(effective_xfade_ms, out_rate);
+                    slots.fading_out = Some(prev_primary);
+                }
+                let mut incoming = slot;
+                incoming.envelope = DeckEnvelope::fade_in(effective_xfade_ms, out_rate);
+                slots.primary = Some(incoming);
+            } else {
+                if let Some(prev) = slots.primary.take() {
+                    prev.control.playing.store(false, Ordering::Relaxed);
+                    prev.control.stop_flag.store(true, Ordering::Relaxed);
+                }
+                if let Some(older) = slots.fading_out.take() {
+                    older.control.playing.store(false, Ordering::Relaxed);
+                    older.control.stop_flag.store(true, Ordering::Relaxed);
+                }
+                let mut incoming = slot;
+                incoming.envelope = if mode == TransitionMode::Off {
+                    DeckEnvelope::unity()
+                } else {
+                    DeckEnvelope::fade_in(160, out_rate)
+                };
+                slots.primary = Some(incoming);
+            }
+        }
+
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.reset_for_new_track();
+            dsp.start_fade(1.0, 0);
+        }
+    }
+
+    fn start_file_on_mixer(
         &self,
         file_path: PathBuf,
         audio_track_index: Option<i32>,
@@ -342,9 +807,56 @@ impl AudioEngineState {
         start_position_ms: u64,
         expected_duration_ms: u64,
         auto_play: bool,
+        crossfade_ms_override: Option<u32>,
     ) {
-        self.stop_active_decoder();
-        let ctrl = self.prepare_control(start_position_ms, expected_duration_ms, auto_play);
+        let out_rate = match self.ensure_output_stream() {
+            Ok(sr) => sr,
+            Err(err) => {
+                self.is_buffering.store(false, Ordering::Relaxed);
+                self.emit_state(false, false, false, seq);
+                let _ = self.app.emit(
+                    "echo-player://error",
+                    PlayerErrorEvent {
+                        code: "AUDIO_OUTPUT_ERROR".to_string(),
+                        message: err,
+                        track_seq: seq,
+                    },
+                );
+                return;
+            }
+        };
+
+        let ctrl = self.prepare_deck_control(
+            seq,
+            out_rate,
+            start_position_ms,
+            expected_duration_ms,
+            auto_play,
+        );
+        let (prod, cons) = create_deck_ringbuf();
+
+        let app_end = self.app.clone();
+        let app_err = self.app.clone();
+        let app_spec = self.app.clone();
+
+        let slot = MixerDeckSlot::new(
+            cons,
+            ctrl.clone(),
+            DeckEnvelope::unity(),
+            Some(Box::new(move || {
+                let _ = app_end.emit(
+                    "echo-player://state-change",
+                    PlayerStateEvent {
+                        is_playing: false,
+                        is_buffering: false,
+                        ended: true,
+                        track_seq: seq,
+                    },
+                );
+            })),
+        );
+
+        self.install_deck_slot(slot, out_rate, crossfade_ms_override);
 
         if let Ok(mut guard) = self.active_control.lock() {
             *guard = Some(ctrl.clone());
@@ -356,14 +868,6 @@ impl AudioEngineState {
             *tguard = audio_track_index;
         }
 
-        let preferred_device = self
-            .preferred_device
-            .lock()
-            .ok()
-            .and_then(|g| g.clone());
-        let app_end = self.app.clone();
-        let app_err = self.app.clone();
-
         self.is_buffering.store(false, Ordering::Relaxed);
         self.emit_state(auto_play, false, false, seq);
         self.send_smtc(SmtcMsg::Playback {
@@ -372,22 +876,15 @@ impl AudioEngineState {
         });
 
         thread::spawn(move || {
-            let _ = run_playback_file(
+            let _ = decode_file_into_deck(
                 &file_path,
                 audio_track_index,
-                preferred_device.as_deref(),
                 start_position_ms,
+                out_rate,
+                prod,
                 ctrl,
-                move || {
-                    let _ = app_end.emit(
-                        "echo-player://state-change",
-                        PlayerStateEvent {
-                            is_playing: false,
-                            is_buffering: false,
-                            ended: true,
-                            track_seq: seq,
-                        },
-                    );
+                move |spec| {
+                    let _ = app_spec.emit("echo-player://audio-spec", spec);
                 },
                 move |msg| {
                     let _ = app_err.emit(
@@ -403,7 +900,7 @@ impl AudioEngineState {
         });
     }
 
-    fn start_progressive_playback(
+    fn start_progressive_on_mixer(
         &self,
         source: Box<dyn MediaSource>,
         shared: Arc<ProgressiveStreamState>,
@@ -412,9 +909,57 @@ impl AudioEngineState {
         start_position_ms: u64,
         expected_duration_ms: u64,
         auto_play: bool,
+        crossfade_ms_override: Option<u32>,
     ) {
-        self.stop_active_decoder();
-        let ctrl = self.prepare_control(start_position_ms, expected_duration_ms, auto_play);
+        let out_rate = match self.ensure_output_stream() {
+            Ok(sr) => sr,
+            Err(err) => {
+                shared.cancel();
+                self.is_buffering.store(false, Ordering::Relaxed);
+                self.emit_state(false, false, false, seq);
+                let _ = self.app.emit(
+                    "echo-player://error",
+                    PlayerErrorEvent {
+                        code: "AUDIO_OUTPUT_ERROR".to_string(),
+                        message: err,
+                        track_seq: seq,
+                    },
+                );
+                return;
+            }
+        };
+
+        let ctrl = self.prepare_deck_control(
+            seq,
+            out_rate,
+            start_position_ms,
+            expected_duration_ms,
+            auto_play,
+        );
+        let (prod, cons) = create_deck_ringbuf();
+
+        let app_end = self.app.clone();
+        let app_err = self.app.clone();
+        let app_spec = self.app.clone();
+
+        let slot = MixerDeckSlot::new(
+            cons,
+            ctrl.clone(),
+            DeckEnvelope::unity(),
+            Some(Box::new(move || {
+                let _ = app_end.emit(
+                    "echo-player://state-change",
+                    PlayerStateEvent {
+                        is_playing: false,
+                        is_buffering: false,
+                        ended: true,
+                        track_seq: seq,
+                    },
+                );
+            })),
+        );
+
+        self.install_deck_slot(slot, out_rate, crossfade_ms_override);
 
         if let Ok(mut guard) = self.active_control.lock() {
             *guard = Some(ctrl.clone());
@@ -429,14 +974,6 @@ impl AudioEngineState {
             *tguard = audio_track_index;
         }
 
-        let preferred_device = self
-            .preferred_device
-            .lock()
-            .ok()
-            .and_then(|g| g.clone());
-        let app_end = self.app.clone();
-        let app_err = self.app.clone();
-
         self.is_buffering.store(false, Ordering::Relaxed);
         self.emit_state(auto_play, false, false, seq);
         self.send_smtc(SmtcMsg::Playback {
@@ -445,23 +982,17 @@ impl AudioEngineState {
         });
 
         thread::spawn(move || {
-            let _ = run_playback_source(
+            let _ = decode_source_into_deck(
                 source,
                 None,
+                None,
                 audio_track_index,
-                preferred_device.as_deref(),
                 start_position_ms,
+                out_rate,
+                prod,
                 ctrl,
-                move || {
-                    let _ = app_end.emit(
-                        "echo-player://state-change",
-                        PlayerStateEvent {
-                            is_playing: false,
-                            is_buffering: false,
-                            ended: true,
-                            track_seq: seq,
-                        },
-                    );
+                move |spec| {
+                    let _ = app_spec.emit("echo-player://audio-spec", spec);
                 },
                 move |msg| {
                     let _ = app_err.emit(
@@ -477,10 +1008,39 @@ impl AudioEngineState {
         });
     }
 
-    pub async fn load(&self, http: &HttpState, options: PlayerLoadOptions) -> Result<(), String> {
+    pub async fn load(
+        &self,
+        http: &HttpState,
+        options: PlayerLoadOptions,
+        is_crossfade: bool,
+    ) -> Result<(), String> {
         let seq = options.track_seq;
         self.track_seq.store(seq, Ordering::Relaxed);
-        self.stop_active_decoder();
+        self.auto_crossfade_armed_seq.store(0, Ordering::Release);
+
+        let xfade_override = if is_crossfade {
+            Some(
+                options
+                    .crossfade_ms
+                    .unwrap_or_else(|| self.transition_fade_ms.load(Ordering::Relaxed))
+                    .clamp(250, 12_000),
+            )
+        } else {
+            options.crossfade_ms
+        };
+
+        // Keep old track playing while new track buffers when crossfading!
+        if xfade_override.unwrap_or(0) == 0 {
+            let mode = self
+                .transition_mode
+                .lock()
+                .map(|g| *g)
+                .unwrap_or(TransitionMode::Fade);
+            if mode == TransitionMode::Off {
+                self.stop_all_decks();
+            }
+        }
+
         self.is_buffering.store(true, Ordering::Relaxed);
         self.emit_state(false, true, false, seq);
 
@@ -514,13 +1074,14 @@ impl AudioEngineState {
             if self.track_seq.load(Ordering::Relaxed) != seq {
                 return Ok(());
             }
-            self.start_file_playback(
+            self.start_file_on_mixer(
                 local_path,
                 track_idx,
                 seq,
                 start_pos,
                 expected_dur,
                 auto_play,
+                xfade_override,
             );
             return Ok(());
         }
@@ -547,7 +1108,15 @@ impl AudioEngineState {
 
         match prepared {
             Ok(PreparedStreamMedia::CachedFile(path)) => {
-                self.start_file_playback(path, track_idx, seq, start_pos, expected_dur, auto_play);
+                self.start_file_on_mixer(
+                    path,
+                    track_idx,
+                    seq,
+                    start_pos,
+                    expected_dur,
+                    auto_play,
+                    xfade_override,
+                );
                 Ok(())
             }
             Ok(PreparedStreamMedia::Progressive {
@@ -567,7 +1136,7 @@ impl AudioEngineState {
                         },
                     );
                 }
-                self.start_progressive_playback(
+                self.start_progressive_on_mixer(
                     Box::new(source),
                     shared,
                     track_idx,
@@ -575,6 +1144,7 @@ impl AudioEngineState {
                     start_pos,
                     expected_dur,
                     auto_play,
+                    xfade_override,
                 );
                 Ok(())
             }
@@ -596,12 +1166,88 @@ impl AudioEngineState {
         }
     }
 
+    pub fn sync_upcoming_tracks(
+        engine: Arc<Self>,
+        http: reqwest::Client,
+        tracks: Vec<UpcomingTrackPayload>,
+    ) {
+        if tracks.is_empty() {
+            engine.clear_upcoming();
+            return;
+        }
+        let expected_seq = engine.track_seq.load(Ordering::Relaxed);
+        // Pre-warm the next 2 tracks in background into DiskAudioCache so next / crossfade / gapless has 0ms wait!
+        tauri::async_runtime::spawn(async move {
+            for (idx, item) in tracks.into_iter().take(2).enumerate() {
+                if engine.track_seq.load(Ordering::Relaxed) != expected_seq {
+                    return;
+                }
+                let raw_url = item.url.trim();
+                let local_opt = if let Some(stripped) = raw_url.strip_prefix("file://") {
+                    url::Url::parse(raw_url)
+                        .ok()
+                        .and_then(|u| u.to_file_path().ok())
+                        .or_else(|| Some(PathBuf::from(stripped.trim_start_matches('/'))))
+                } else if Path::new(raw_url).exists() {
+                    Some(PathBuf::from(raw_url))
+                } else {
+                    None
+                };
+
+                let resolved_path = if let Some(p) = local_opt.filter(|p| p.exists()) {
+                    Some(p)
+                } else {
+                    engine
+                        .cache
+                        .fetch_or_get(
+                            &http,
+                            raw_url,
+                            item.headers.as_ref(),
+                            item.cache_key.as_deref(),
+                            item.metadata.duration_ms,
+                        )
+                        .await
+                        .ok()
+                        .map(|f| f.local_path)
+                };
+
+                if engine.track_seq.load(Ordering::Relaxed) != expected_seq {
+                    return;
+                }
+                if idx == 0 {
+                    if let Some(local_file) = resolved_path {
+                        if let Ok(mut g) = engine.upcoming_ready.lock() {
+                            *g = Some(PreparedUpcomingItem {
+                                payload: item,
+                                local_file,
+                                staged_seq: None,
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn clear_upcoming(&self) {
+        if let Ok(mut g) = self.upcoming_ready.lock() {
+            g.take();
+        }
+        if let Ok(mut slots) = self.mixer.decks.lock() {
+            if let Some(stale) = slots.staged_gapless.take() {
+                stale.control.playing.store(false, Ordering::Relaxed);
+                stale.control.stop_flag.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn play(&self) {
         let seq = self.track_seq.load(Ordering::Relaxed);
         if let Ok(guard) = self.active_control.lock() {
             if let Some(ctrl) = guard.as_ref() {
-                if let Ok(mut dsp) = ctrl.dsp.lock() {
-                    dsp.start_fade(1.0, 140);
+                if let Ok(mut dsp) = self.mixer.dsp.lock() {
+                    dsp.start_fade(0.0, 0);
+                    dsp.start_fade(1.0, 120);
                 }
                 ctrl.playing.store(true, Ordering::Relaxed);
                 let pos = ctrl.current_position_ms();
@@ -631,20 +1277,20 @@ impl AudioEngineState {
 
     pub async fn fade_out_and_pause(&self, duration_ms: u32) {
         let ms = duration_ms.clamp(50, 5000);
-        if let Ok(guard) = self.active_control.lock() {
-            if let Some(ctrl) = guard.as_ref() {
-                if let Ok(mut dsp) = ctrl.dsp.lock() {
-                    dsp.start_fade(0.0, ms);
-                }
-            }
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.start_fade(0.0, ms);
         }
         tokio::time::sleep(Duration::from_millis(ms as u64)).await;
         self.pause();
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.start_fade(1.0, 0);
+        }
     }
 
     pub fn stop(&self) {
         let seq = self.track_seq.load(Ordering::Relaxed);
-        self.stop_active_decoder();
+        self.clear_upcoming();
+        self.stop_all_decks();
         self.is_buffering.store(false, Ordering::Relaxed);
         self.emit_state(false, false, false, seq);
         self.send_smtc(SmtcMsg::Stopped);
@@ -655,10 +1301,17 @@ impl AudioEngineState {
         if let Ok(guard) = self.active_control.lock() {
             if let Some(ctrl) = guard.as_ref() {
                 let clamped = ctrl.request_seek(position_ms);
+                self.auto_crossfade_armed_seq.store(0, Ordering::Release);
+                if let Ok(mut dsp) = self.mixer.dsp.lock() {
+                    dsp.start_fade(0.0, 0);
+                    dsp.start_fade(1.0, 35);
+                }
                 let is_playing = ctrl.playing.load(Ordering::Relaxed);
                 let dur = ctrl.duration_ms.load(Ordering::Relaxed);
-                let energy = (ctrl.rms_energy_milli.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0);
-                let spectrum = ctrl.snapshot_spectrum();
+                let energy =
+                    (self.mixer.rms_energy_milli.load(Ordering::Relaxed) as f32 / 1000.0)
+                        .clamp(0.0, 1.0);
+                let spectrum = self.mixer.snapshot_spectrum(is_playing);
                 let sampled_at = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map(|d| d.as_millis() as u64)
@@ -688,12 +1341,8 @@ impl AudioEngineState {
         if let Ok(mut v) = self.volume.lock() {
             *v = clamped;
         }
-        if let Ok(guard) = self.active_control.lock() {
-            if let Some(ctrl) = guard.as_ref() {
-                if let Ok(mut dsp) = ctrl.dsp.lock() {
-                    dsp.set_volume(clamped);
-                }
-            }
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.set_volume(clamped);
         }
     }
 
@@ -718,6 +1367,61 @@ impl AudioEngineState {
         }
     }
 
+    pub fn set_transition_config(&self, mode: &str, fade_ms: Option<u32>) {
+        let parsed = TransitionMode::from_str(mode);
+        if let Ok(mut m) = self.transition_mode.lock() {
+            *m = parsed;
+        }
+        if let Some(ms) = fade_ms {
+            self.transition_fade_ms
+                .store(ms.clamp(200, 12_000), Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_loudness_config(
+        &self,
+        enabled: bool,
+        target_lufs: f32,
+        max_boost_db: f32,
+        max_cut_db: f32,
+    ) {
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.set_loudness_config(enabled, target_lufs, max_boost_db, max_cut_db);
+            let _ = self
+                .app
+                .emit("echo-player://loudness-stats", dsp.loudness_stats());
+        }
+    }
+
+    pub fn get_loudness_stats(&self) -> LoudnessStats {
+        self.mixer
+            .dsp
+            .lock()
+            .map(|d| d.loudness_stats())
+            .unwrap_or(LoudnessStats {
+                enabled: false,
+                target_lufs: -14.0,
+                measured_lufs: -23.0,
+                applied_gain_db: 0.0,
+            })
+    }
+
+    pub fn get_audio_spec(&self) -> AudioStreamSpec {
+        self.active_control
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|c| c.get_spec()))
+            .unwrap_or_else(|| AudioStreamSpec {
+                output_sample_rate: self
+                    .mixer
+                    .output_sample_rate
+                    .load(Ordering::Relaxed)
+                    .max(8_000),
+                track_seq: self.track_seq.load(Ordering::Relaxed),
+                ..Default::default()
+            })
+    }
+
     pub fn set_eq_bands(&self, bands: &[f32]) {
         let mut arr = [0.0_f32; 10];
         for i in 0..10 {
@@ -726,12 +1430,8 @@ impl AudioEngineState {
         if let Ok(mut guard) = self.eq_bands.lock() {
             *guard = arr;
         }
-        if let Ok(guard) = self.active_control.lock() {
-            if let Some(ctrl) = guard.as_ref() {
-                if let Ok(mut dsp) = ctrl.dsp.lock() {
-                    dsp.set_eq_bands(&arr);
-                }
-            }
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.set_eq_bands(&arr);
         }
     }
 
@@ -744,13 +1444,95 @@ impl AudioEngineState {
         if let Ok(mut g) = self.output_gain_db.lock() {
             *g = clean;
         }
-        if let Ok(guard) = self.active_control.lock() {
-            if let Some(ctrl) = guard.as_ref() {
-                if let Ok(mut dsp) = ctrl.dsp.lock() {
-                    dsp.set_output_gain_db(clean);
-                }
-            }
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.set_output_gain_db(clean);
         }
+    }
+
+    pub async fn apply_spatial_effect(
+        &self,
+        http: &HttpState,
+        id: String,
+        name: String,
+        url_or_path: String,
+        wet_mix: f32,
+    ) -> Result<SpatialApplyResult, String> {
+        let trimmed = url_or_path.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("空间音效脉冲源为空".to_string());
+        }
+
+        let impulse = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            let client = http.client_for_downloads();
+            let resp = client
+                .get(&trimmed)
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .map_err(|e| format!("下载空间脉冲文件失败: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("空间脉冲下载返回 HTTP {}", resp.status()));
+            }
+            let bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| format!("读取空间脉冲响应失败: {e}"))?
+                .to_vec();
+            let ext = trimmed
+                .split('?')
+                .next()
+                .and_then(|u| Path::new(u).extension())
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_string());
+            tauri::async_runtime::spawn_blocking(move || {
+                decode_impulse_bytes(bytes, ext.as_deref())
+            })
+            .await
+            .map_err(|e| format!("解码空间脉冲异常: {e}"))??
+        } else {
+            let local_path = if let Some(stripped) = trimmed.strip_prefix("local:") {
+                self.spatial_ir_dir.join(stripped)
+            } else if let Some(stripped) = trimmed.strip_prefix("file://") {
+                url::Url::parse(&trimmed)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok())
+                    .unwrap_or_else(|| PathBuf::from(stripped.trim_start_matches('/')))
+            } else {
+                PathBuf::from(&trimmed)
+            };
+            tauri::async_runtime::spawn_blocking(move || decode_impulse_file(&local_path))
+                .await
+                .map_err(|e| format!("解码本地空间脉冲异常: {e}"))??
+        };
+
+        let clean_wet = wet_mix.clamp(0.0, 1.0);
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.apply_spatial_impulse(id.clone(), name.clone(), impulse, clean_wet);
+            let (aid, aname, wet) = dsp.spatial_info();
+            return Ok(SpatialApplyResult {
+                ok: true,
+                active_id: aid,
+                active_name: aname,
+                wet_mix: wet,
+            });
+        }
+        Err("空间卷积器锁异常".to_string())
+    }
+
+    pub fn set_spatial_wet_mix(&self, wet_mix: f32) {
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.set_spatial_wet_mix(wet_mix);
+        }
+    }
+
+    pub fn clear_spatial_effect(&self) {
+        if let Ok(mut dsp) = self.mixer.dsp.lock() {
+            dsp.clear_spatial();
+        }
+    }
+
+    pub fn list_local_spatial_effects(&self) -> Vec<LocalSpatialEffectEntry> {
+        list_local_spatial_irs(&self.spatial_ir_dir)
     }
 
     pub fn update_metadata(&self, meta: PlayerTrackMetadata) {
@@ -781,7 +1563,10 @@ impl AudioEngineState {
         if let Ok(mut pref) = self.preferred_device.lock() {
             *pref = if clean.is_empty() { None } else { Some(clean) };
         }
-        // Seamless hot-switch if a track is currently active (cached file OR committed progressive stream)
+        let Ok(_sr) = self.rebuild_output_stream() else {
+            return false;
+        };
+        // Re-align active track cleanly on the new hardware sample rate
         let active_info = {
             let file_opt = self
                 .active_file
@@ -810,7 +1595,7 @@ impl AudioEngineState {
         };
         if let Some((path, track_idx, pos, dur, was_playing)) = active_info {
             let seq = self.track_seq.load(Ordering::Relaxed);
-            self.start_file_playback(path, track_idx, seq, pos, dur, was_playing);
+            self.start_file_on_mixer(path, track_idx, seq, pos, dur, was_playing, Some(0));
         }
         true
     }
@@ -849,7 +1634,30 @@ pub async fn echo_player_load(
     http: State<'_, HttpState>,
     options: PlayerLoadOptions,
 ) -> Result<(), String> {
-    audio.load(&http, options).await
+    audio.load(&http, options, false).await
+}
+
+#[tauri::command]
+pub async fn echo_player_crossfade_load(
+    audio: State<'_, Arc<AudioEngineState>>,
+    http: State<'_, HttpState>,
+    options: PlayerLoadOptions,
+) -> Result<(), String> {
+    audio.load(&http, options, true).await
+}
+
+#[tauri::command]
+pub fn echo_player_sync_upcoming(
+    audio: State<'_, Arc<AudioEngineState>>,
+    http: State<'_, HttpState>,
+    tracks: Vec<UpcomingTrackPayload>,
+) {
+    AudioEngineState::sync_upcoming_tracks(Arc::clone(&audio), http.client_for_downloads(), tracks);
+}
+
+#[tauri::command]
+pub fn echo_player_clear_next(audio: State<'_, Arc<AudioEngineState>>) {
+    audio.clear_upcoming();
 }
 
 #[tauri::command]
@@ -897,6 +1705,45 @@ pub fn echo_player_set_repeat_one(audio: State<'_, Arc<AudioEngineState>>, enabl
 }
 
 #[tauri::command]
+pub fn echo_player_set_transition_config(
+    audio: State<'_, Arc<AudioEngineState>>,
+    mode: String,
+    fade_ms: Option<u32>,
+) {
+    audio.set_transition_config(&mode, fade_ms);
+}
+
+#[tauri::command]
+pub fn echo_player_set_loudness_config(
+    audio: State<'_, Arc<AudioEngineState>>,
+    enabled: bool,
+    target_lufs: Option<f32>,
+    max_boost_db: Option<f32>,
+    max_cut_db: Option<f32>,
+) {
+    audio.set_loudness_config(
+        enabled,
+        target_lufs.unwrap_or(-14.0),
+        max_boost_db.unwrap_or(6.0),
+        max_cut_db.unwrap_or(-12.0),
+    );
+}
+
+#[tauri::command]
+pub fn echo_player_get_loudness_stats(
+    audio: State<'_, Arc<AudioEngineState>>,
+) -> LoudnessStats {
+    audio.get_loudness_stats()
+}
+
+#[tauri::command]
+pub fn echo_player_get_audio_spec(
+    audio: State<'_, Arc<AudioEngineState>>,
+) -> AudioStreamSpec {
+    audio.get_audio_spec()
+}
+
+#[tauri::command]
 pub fn echo_player_set_eq_preset(audio: State<'_, Arc<AudioEngineState>>, preset: String) {
     audio.set_eq_preset(&preset);
 }
@@ -909,6 +1756,72 @@ pub fn echo_player_set_eq_bands(audio: State<'_, Arc<AudioEngineState>>, bands: 
 #[tauri::command]
 pub fn echo_player_set_output_gain(audio: State<'_, Arc<AudioEngineState>>, gain_db: f32) {
     audio.set_output_gain_db(gain_db);
+}
+
+#[tauri::command]
+pub async fn echo_player_apply_spatial_effect(
+    audio: State<'_, Arc<AudioEngineState>>,
+    http: State<'_, HttpState>,
+    id: String,
+    name: String,
+    url_or_path: String,
+    wet_mix: Option<f32>,
+) -> Result<SpatialApplyResult, String> {
+    audio
+        .apply_spatial_effect(&http, id, name, url_or_path, wet_mix.unwrap_or(0.65))
+        .await
+}
+
+#[tauri::command]
+pub fn echo_player_set_spatial_wet_mix(audio: State<'_, Arc<AudioEngineState>>, wet_mix: f32) {
+    audio.set_spatial_wet_mix(wet_mix);
+}
+
+#[tauri::command]
+pub fn echo_player_clear_spatial_effect(audio: State<'_, Arc<AudioEngineState>>) {
+    audio.clear_spatial_effect();
+}
+
+#[tauri::command]
+pub async fn echo_player_list_local_spatial_effects(
+    audio: State<'_, Arc<AudioEngineState>>,
+) -> Result<Vec<LocalSpatialEffectEntry>, String> {
+    let eng = Arc::clone(&audio);
+    tauri::async_runtime::spawn_blocking(move || eng.list_local_spatial_effects())
+        .await
+        .map_err(|e| format!("读取本地空间脉冲列表失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn echo_player_import_local_spatial_effect(
+    app: AppHandle,
+    audio: State<'_, Arc<AudioEngineState>>,
+) -> Result<Option<LocalSpatialEffectEntry>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Impulse Response (.irs / .wav / .flac)", &["irs", "wav", "flac", "ogg"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let picked = rx.await.map_err(|_| "文件选择框已关闭".to_string())?;
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let raw = file_path.to_string();
+    let src = if let Some(stripped) = raw.strip_prefix("file://") {
+        url::Url::parse(&raw)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+            .unwrap_or_else(|| PathBuf::from(stripped.trim_start_matches('/')))
+    } else {
+        PathBuf::from(raw)
+    };
+    let store_dir = audio.spatial_ir_dir.clone();
+    let entry = tauri::async_runtime::spawn_blocking(move || import_local_spatial_ir(&src, &store_dir))
+        .await
+        .map_err(|e| format!("导入空间脉冲异常: {e}"))??;
+    Ok(Some(entry))
 }
 
 #[tauri::command]

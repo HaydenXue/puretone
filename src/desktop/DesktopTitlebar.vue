@@ -124,7 +124,7 @@ onUnmounted(() => {
           data-titlebar-about-pill
           @click="router.push({ path: '/desktop/settings', query: { cat: 'about' } })"
         >
-          v2.7
+          v2.8
         </button>
       </div>
 

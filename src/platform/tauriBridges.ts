@@ -2,7 +2,9 @@ import { tauriInvoke, tauriListen } from './runtime';
 import type { NativeHttpRequestOptions, NativeHttpResponse } from '@/native/echoHttp';
 import type {
   AudioCacheStats,
+  AudioStreamSpecEvent,
   EqPresetId,
+  LoudnessStatsEvent,
   MediaCommandEvent,
   PlaybackRecoveryEvent,
   PlayerErrorEvent,
@@ -10,6 +12,8 @@ import type {
   PlayerStateSnapshot,
   PlayerTimeEvent,
   PlayerTrackMetadata,
+  TrackAutoAdvancedEvent,
+  UpcomingNativeTrack,
 } from '@/native/echoPlayer';
 import type {
   AppLaunchFlags,
@@ -29,6 +33,120 @@ export interface DesktopAudioOutputDevice {
   name: string;
   isDefault: boolean;
   isSelected: boolean;
+}
+
+export interface DesktopLocalSpatialEntry {
+  id: string;
+  name: string;
+  path: string;
+  sizeBytes: number;
+}
+
+export interface DesktopSpatialApplyResult {
+  ok: boolean;
+  activeId?: string | null;
+  activeName?: string | null;
+  wetMix: number;
+}
+
+export interface DesktopInstallModeInfo {
+  mode: 'installed' | 'portable' | string;
+  exePath: string;
+  installDir: string;
+  canSelfInstall: boolean;
+}
+
+export interface DesktopUpdateProgressEvent {
+  stage: 'downloading' | 'verifying' | 'ready' | 'error' | 'cancelled' | string;
+  version: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBytesPerSec: number;
+  activeMirrorLabel: string;
+  filePath?: string | null;
+  sha256?: string | null;
+  verified: boolean;
+  message?: string | null;
+}
+
+export interface DesktopUpdateDownloadResult {
+  ok: boolean;
+  filePath?: string | null;
+  sha256?: string | null;
+  verified: boolean;
+  mirrorLabel?: string | null;
+  error?: string | null;
+}
+
+export interface DesktopUpdateInstallResult {
+  launched: boolean;
+  mode: string;
+  message: string;
+}
+
+export interface ConnectPeerInfo {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  hostIp: string;
+  port: number;
+  accountFp: string;
+  paired: boolean;
+  lastSeenMs: number;
+}
+
+export interface ConnectServerInfo {
+  running: boolean;
+  discoveryEnabled: boolean;
+  deviceId: string;
+  deviceName: string;
+  hostIp: string;
+  port: number;
+  pin: string;
+  pairingUrl: string;
+  accountFp: string;
+  peers: ConnectPeerInfo[];
+  connectedClients: ConnectPeerInfo[];
+}
+
+export interface ConnectPlaybackSnapshotPayload {
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  playMode: string;
+  isFavorite: boolean;
+  lyricLine: string;
+  nextLyricLine: string;
+  qualityLabel: string;
+  queueJson: string;
+  currentIndex: number;
+  statsJson: string;
+}
+
+export interface ConnectRemoteCommandEvent {
+  command: string;
+  value?: unknown;
+  fromDeviceId: string;
+  fromDeviceName: string;
+}
+
+export interface ConnectHandoffEvent {
+  payload: Record<string, any>;
+  fromDeviceId: string;
+  fromDeviceName: string;
+}
+
+export interface ConnectTrackReceivedEvent {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  fromDeviceName: string;
 }
 
 export type DesktopWindowAction = 'minimize' | 'toggleMaximize' | 'close' | 'hideToTray' | 'toggleFullscreen';
@@ -58,6 +176,7 @@ export interface DesktopLyricsSyncPayload {
   fontSize: 'standard' | 'large' | 'xlarge';
   colorPreset: 'dynamic' | 'white' | 'gold' | 'cyan';
   accentColor: string;
+  lyricOffsetMs?: number;
 }
 
 export const tauriHttpBridge = {
@@ -66,6 +185,9 @@ export const tauriHttpBridge = {
   },
   cancel(requestId: string): Promise<void> {
     return tauriInvoke<void>('echo_http_cancel', { requestId });
+  },
+  proxyImageDataUrl(url: string): Promise<string> {
+    return tauriInvoke<string>('echo_sys_proxy_image', { url });
   },
 };
 
@@ -82,8 +204,41 @@ export const tauriPlayerBridge = {
     isRecovery?: boolean;
     variantId?: string;
     audioTrackIndex?: number;
+    crossfadeMs?: number;
   }): Promise<void> {
     return tauriInvoke<void>('echo_player_load', { options });
+  },
+  crossfadeLoad(options: {
+    url: string;
+    headers?: Record<string, string>;
+    metadata: PlayerTrackMetadata;
+    autoPlay?: boolean;
+    trackSeq: number;
+    cacheKey?: string;
+    queueIndex?: number;
+    startPositionMs?: number;
+    isRecovery?: boolean;
+    variantId?: string;
+    audioTrackIndex?: number;
+    crossfadeMs?: number;
+  }): Promise<void> {
+    return tauriInvoke<void>('echo_player_crossfade_load', { options });
+  },
+  syncUpcomingTracks(tracks: UpcomingNativeTrack[]): Promise<void> {
+    return tauriInvoke<void>('echo_player_sync_upcoming', {
+      tracks: tracks.map((t) => ({
+        mediaId: t.mediaId,
+        queueIndex: t.queueIndex,
+        url: t.url,
+        headers: t.headers,
+        metadata: t.metadata,
+        cacheKey: t.cacheKey,
+        audioTrackIndex: t.audioTrackIndex,
+      })),
+    });
+  },
+  clearNext(): Promise<void> {
+    return tauriInvoke<void>('echo_player_clear_next');
   },
   play(): Promise<void> {
     return tauriInvoke<void>('echo_player_play');
@@ -109,6 +264,33 @@ export const tauriPlayerBridge = {
   setRepeatOne(enabled: boolean): Promise<void> {
     return tauriInvoke<void>('echo_player_set_repeat_one', { enabled });
   },
+  setTransitionConfig(mode: string, fadeMs?: number): Promise<void> {
+    return tauriInvoke<void>('echo_player_set_transition_config', { mode, fadeMs });
+  },
+  setLoudnessConfig(
+    enabled: boolean,
+    targetLufs = -14,
+    maxBoostDb = 6,
+    maxCutDb = -12,
+  ): Promise<void> {
+    return tauriInvoke<void>('echo_player_set_loudness_config', {
+      enabled,
+      targetLufs,
+      maxBoostDb,
+      maxCutDb,
+    });
+  },
+  getLoudnessStats(): Promise<{
+    enabled: boolean;
+    targetLufs: number;
+    measuredLufs: number;
+    appliedGainDb: number;
+  }> {
+    return tauriInvoke('echo_player_get_loudness_stats');
+  },
+  getAudioSpec(): Promise<AudioStreamSpecEvent> {
+    return tauriInvoke<AudioStreamSpecEvent>('echo_player_get_audio_spec');
+  },
   setEqPreset(preset: EqPresetId): Promise<void> {
     return tauriInvoke<void>('echo_player_set_eq_preset', { preset });
   },
@@ -117,6 +299,26 @@ export const tauriPlayerBridge = {
   },
   setOutputGainDb(gainDb: number): Promise<void> {
     return tauriInvoke<void>('echo_player_set_output_gain', { gainDb });
+  },
+  applySpatialEffect(options: {
+    id: string;
+    name: string;
+    urlOrPath: string;
+    wetMix?: number;
+  }): Promise<DesktopSpatialApplyResult> {
+    return tauriInvoke<DesktopSpatialApplyResult>('echo_player_apply_spatial_effect', options);
+  },
+  setSpatialWetMix(wetMix: number): Promise<void> {
+    return tauriInvoke<void>('echo_player_set_spatial_wet_mix', { wetMix });
+  },
+  clearSpatialEffect(): Promise<void> {
+    return tauriInvoke<void>('echo_player_clear_spatial_effect');
+  },
+  listLocalSpatialEffects(): Promise<DesktopLocalSpatialEntry[]> {
+    return tauriInvoke<DesktopLocalSpatialEntry[]>('echo_player_list_local_spatial_effects');
+  },
+  importLocalSpatialEffect(): Promise<DesktopLocalSpatialEntry | null> {
+    return tauriInvoke<DesktopLocalSpatialEntry | null>('echo_player_import_local_spatial_effect');
   },
   updateMetadata(metadata: PlayerTrackMetadata): Promise<void> {
     return tauriInvoke<void>('echo_player_update_metadata', { metadata });
@@ -160,6 +362,67 @@ export const tauriPlayerBridge = {
   onPlaybackRecovery(cb: (ev: PlaybackRecoveryEvent) => void): Promise<() => void> {
     return tauriListen<PlaybackRecoveryEvent>('echo-player://playback-recovery', cb);
   },
+  onTrackAutoAdvanced(cb: (ev: TrackAutoAdvancedEvent) => void): Promise<() => void> {
+    return tauriListen<TrackAutoAdvancedEvent>('echo-player://track-auto-advanced', cb);
+  },
+  onLoudnessStats(cb: (ev: LoudnessStatsEvent) => void): Promise<() => void> {
+    return tauriListen<{
+      enabled: boolean;
+      targetLufs: number;
+      measuredLufs: number;
+      appliedGainDb: number;
+    }>('echo-player://loudness-stats', (raw) => {
+      cb({
+        measuredLufs: raw.measuredLufs,
+        targetLufs: raw.targetLufs,
+        appliedGainDb: raw.appliedGainDb,
+        integratedLufs: raw.measuredLufs,
+        levelingEnabled: raw.enabled,
+      });
+    });
+  },
+  onAudioSpec(cb: (ev: AudioStreamSpecEvent) => void): Promise<() => void> {
+    return tauriListen<AudioStreamSpecEvent>('echo-player://audio-spec', cb);
+  },
+};
+
+export const tauriConnectBridge = {
+  getInfo(): Promise<ConnectServerInfo> {
+    return tauriInvoke<ConnectServerInfo>('echo_connect_get_info');
+  },
+  setAccountSecret(secret: string): Promise<void> {
+    return tauriInvoke<void>('echo_connect_set_account_secret', { secret });
+  },
+  setDiscovery(enabled: boolean): Promise<ConnectServerInfo> {
+    return tauriInvoke<ConnectServerInfo>('echo_connect_set_discovery', { enabled });
+  },
+  setDeviceName(name: string): Promise<ConnectServerInfo> {
+    return tauriInvoke<ConnectServerInfo>('echo_connect_set_device_name', { name });
+  },
+  rotatePin(): Promise<ConnectServerInfo> {
+    return tauriInvoke<ConnectServerInfo>('echo_connect_rotate_pin');
+  },
+  updateSnapshot(snapshot: ConnectPlaybackSnapshotPayload): Promise<void> {
+    return tauriInvoke<void>('echo_connect_update_snapshot', { snapshot });
+  },
+  onRemoteCommand(cb: (ev: ConnectRemoteCommandEvent) => void): Promise<() => void> {
+    return tauriListen<ConnectRemoteCommandEvent>('echo-connect://remote-command', cb);
+  },
+  onHandoffIncoming(cb: (ev: ConnectHandoffEvent) => void): Promise<() => void> {
+    return tauriListen<ConnectHandoffEvent>('echo-connect://handoff-incoming', cb);
+  },
+  onHandoffPulled(cb: (ev: { toDeviceId: string; toDeviceName: string }) => void): Promise<() => void> {
+    return tauriListen('echo-connect://handoff-pulled', cb);
+  },
+  onStatsMerge(cb: (ev: ConnectHandoffEvent) => void): Promise<() => void> {
+    return tauriListen<ConnectHandoffEvent>('echo-connect://stats-merge', cb);
+  },
+  onTrackReceived(cb: (ev: ConnectTrackReceivedEvent) => void): Promise<() => void> {
+    return tauriListen<ConnectTrackReceivedEvent>('echo-connect://track-received', cb);
+  },
+  onPeerConnected(cb: (ev: ConnectPeerInfo) => void): Promise<() => void> {
+    return tauriListen<ConnectPeerInfo>('echo-connect://peer-connected', cb);
+  },
 };
 
 export const tauriSystemBridge = {
@@ -183,6 +446,29 @@ export const tauriSystemBridge = {
   },
   getLaunchFlags(): Promise<AppLaunchFlags> {
     return tauriInvoke<AppLaunchFlags>('echo_sys_launch_flags');
+  },
+  getInstallMode(): Promise<DesktopInstallModeInfo> {
+    return tauriInvoke<DesktopInstallModeInfo>('echo_sys_get_install_mode');
+  },
+  downloadDesktopUpdate(options: {
+    version: string;
+    fileName: string;
+    expectedSha256?: string;
+    candidates: Array<{ url: string; label: string }>;
+  }): Promise<DesktopUpdateDownloadResult> {
+    return tauriInvoke<DesktopUpdateDownloadResult>('echo_sys_download_desktop_update', { options });
+  },
+  cancelDesktopUpdate(): Promise<boolean> {
+    return tauriInvoke<boolean>('echo_sys_cancel_desktop_update');
+  },
+  installDesktopUpdate(filePath?: string, silent = false): Promise<DesktopUpdateInstallResult> {
+    return tauriInvoke<DesktopUpdateInstallResult>('echo_sys_install_desktop_update', {
+      filePath: filePath || null,
+      silent,
+    });
+  },
+  onDesktopUpdateProgress(cb: (ev: DesktopUpdateProgressEvent) => void): Promise<() => void> {
+    return tauriListen<DesktopUpdateProgressEvent>('echo-system://desktop-update-progress', cb);
   },
   pickLocalAudioFolder(): Promise<PickedLocalFolderResult> {
     return tauriInvoke<PickedLocalFolderResult>('echo_sys_pick_audio_folder');

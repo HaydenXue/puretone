@@ -22,20 +22,20 @@ import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { extractVersionChangelog } from '@/utils/changelogParser';
 import { useI18n } from '@/i18n';
-import changelogMd from '../../../CHANGELOG.md?raw';
+import changelogMd from '../../../CHANGELOG-DESKTOP.md?raw';
 
 const { t } = useI18n();
 const ui = useUiStore();
 const settings = useSettingsStore();
 const plugins = usePluginsStore();
 
-const appVersion = ref('2.7.4');
+const appVersion = ref('2.8.0');
 const showChangelog = ref(false);
 
 const currentChangelogBody = computed(() => extractVersionChangelog(changelogMd, appVersion.value));
 
 onMounted(async () => {
-  appVersion.value = await getCurrentAppVersion().catch(() => '2.7.4');
+  appVersion.value = await getCurrentAppVersion().catch(() => '2.8.0');
 });
 
 async function openUrl(url: string) {

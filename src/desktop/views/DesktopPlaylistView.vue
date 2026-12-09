@@ -5,6 +5,9 @@ import { Icon } from '@iconify/vue';
 import iconSearch from '@iconify/icons-tabler/search';
 import iconX from '@iconify/icons-tabler/x';
 import iconCurrentLocation from '@iconify/icons-tabler/current-location';
+import iconFileExport from '@iconify/icons-tabler/file-export';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
+import { isDesktopRuntime } from '@/platform/runtime';
 import type { PlaylistActionContext, PlaylistSortMode, Song } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import {
@@ -271,6 +274,39 @@ async function bootstrapPlaylist() {
   }
 }
 
+async function exportPlaylistJson() {
+  if (!filteredSongs.value.length) return;
+  const payload = JSON.stringify(
+    {
+      format: 'melune-playlist-v1',
+      exportedAt: new Date().toISOString(),
+      name: name.value,
+      description: description.value,
+      trackCount: filteredSongs.value.length,
+      songs: filteredSongs.value.map((s) => ({
+        title: s.title,
+        artist: s.artist,
+        album: s.album,
+        hash: s.hash,
+        duration: s.duration,
+      })),
+    },
+    null,
+    2,
+  );
+  if (isDesktopRuntime()) {
+    const res = await tauriSystemBridge.saveTextFile(`${name.value || 'playlist'}.json`, payload).catch(() => null);
+    if (res?.saved) ui.showToast('歌单已导出为 JSON 文件');
+  } else {
+    const blob = new Blob([payload], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name.value || 'playlist'}.json`;
+    a.click();
+    ui.showToast('歌单已导出');
+  }
+}
+
 watch(
   () => desktop.pageFilterFocusSeq,
   (seq) => {
@@ -290,7 +326,7 @@ onUnmounted(() => {
   <div ref="scrollRef" class="h-full overflow-y-auto dt-scroll select-none relative" data-desktop-playlist-view>
     <!-- Ambient Top Cover Aura -->
     <div v-if="heroCover" class="absolute inset-x-0 top-0 h-[280px] overflow-hidden pointer-events-none z-0">
-      <img :src="heroCover" alt="" class="w-full h-full object-cover scale-125 blur-3xl opacity-[0.14]" />
+      <img :src="heroCover" alt="" referrerpolicy="no-referrer" class="w-full h-full object-cover scale-125 blur-3xl opacity-[0.14]" />
       <div
         class="absolute inset-0"
         style="background: linear-gradient(180deg, transparent 0%, var(--dt-canvas-solid) 95%);"
@@ -348,16 +384,29 @@ onUnmounted(() => {
           </kbd>
         </div>
 
-        <button
-          type="button"
-          class="dt-liquid-pill h-9 px-3.5 rounded-full text-[12px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-          :title="`${t('desktop.table.locateCurrent')} (Ctrl+L)`"
-          data-desktop-playlist-locate-btn
-          @click="triggerLocateCurrent"
-        >
-          <Icon :icon="iconCurrentLocation" class="w-4 h-4 am-accent-text" />
-          <span>{{ t('desktop.table.locateCurrent') }}</span>
-        </button>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            v-if="filteredSongs.length > 0"
+            type="button"
+            class="dt-liquid-pill h-9 px-3.5 rounded-full text-[12px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            title="导出歌单曲目 JSON"
+            @click="exportPlaylistJson"
+          >
+            <Icon :icon="iconFileExport" class="w-4 h-4 text-[var(--text-secondary)]" />
+            <span>导出歌单</span>
+          </button>
+
+          <button
+            type="button"
+            class="dt-liquid-pill h-9 px-3.5 rounded-full text-[12px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            :title="`${t('desktop.table.locateCurrent')} (Ctrl+L)`"
+            data-desktop-playlist-locate-btn
+            @click="triggerLocateCurrent"
+          >
+            <Icon :icon="iconCurrentLocation" class="w-4 h-4 am-accent-text" />
+            <span>{{ t('desktop.table.locateCurrent') }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="loading && !songs.length" class="px-8 space-y-2 pb-28 dt-stage-pad">

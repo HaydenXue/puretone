@@ -127,6 +127,18 @@ const router = createRouter({
       component: () => import('@/desktop/views/DesktopSimilarView.vue'),
       meta: { tab: 'home', depth: 1, title: 'Similar' },
     },
+    {
+      path: '/desktop/connect',
+      name: 'desktop-connect',
+      component: () => import('@/desktop/views/DesktopConnectView.vue'),
+      meta: { tab: 'library', depth: 0, title: 'Connect' },
+    },
+    {
+      path: '/connect',
+      name: 'mobile-connect',
+      component: () => import('@/views/MeluneConnectView.vue'),
+      meta: { tab: 'library', depth: 1, title: 'Connect' },
+    },
   ],
 });
 

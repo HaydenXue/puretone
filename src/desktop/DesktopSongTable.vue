@@ -24,6 +24,7 @@ import { useDesktopDownloadStore } from './desktopDownloadStore';
 import { useDesktopStore } from './desktopState';
 import { computeDesktopTableSelection, MELUNE_DRAG_MIME } from './useDesktopDragToPlaylist';
 import { useDesktopVirtualList } from './useDesktopVirtualList';
+import DesktopSmartImage from './components/DesktopSmartImage.vue';
 
 type SortColumn = 'default' | 'title' | 'artist' | 'album' | 'duration';
 type SortDir = 'asc' | 'desc';
@@ -569,17 +570,8 @@ defineExpose({
 
           <!-- Artwork + Song Title + Quality / VIP Badges -->
           <div class="flex items-center gap-3 min-w-0">
-            <div class="w-9 h-9 rounded-[8px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 shadow-xs">
-              <img
-                v-if="entry.song.coverUrl"
-                :src="entry.song.coverUrl"
-                alt=""
-                loading="lazy"
-                class="w-full h-full object-cover"
-              />
-              <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-                <Icon :icon="iconMusic" class="w-4 h-4" />
-              </div>
+            <div class="w-9 h-9 rounded-[8px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 shadow-xs">
+              <DesktopSmartImage :src="entry.song.coverUrl" :alt="entry.song.title" />
             </div>
 
             <div class="min-w-0 flex items-center gap-1.5">

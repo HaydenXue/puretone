@@ -294,7 +294,7 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
 
     const app = read('src/App.vue');
     const asyncCount = (app.match(/defineAsyncComponent\(/g) || []).length;
-    expect(asyncCount).toBe(14);
+    expect(asyncCount).toBe(15);
     expect(app).toContain('mountedOverlays');
   });
 

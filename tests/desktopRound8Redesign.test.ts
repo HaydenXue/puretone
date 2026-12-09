@@ -274,9 +274,9 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
     expect(pluginsViewSrc).toContain('getDesktopVisibleInstalledPlugins');
 
     const css = read('src/desktop/desktop-glass.css');
-    expect(css).toContain('#0e0e11');
-    expect(css).toContain('#18181b');
-    expect(css).toContain('#ededf1');
+    expect(css).toContain('#101114');
+    expect(css).toContain('#16171c');
+    expect(css).toContain('var(--lg-capsule-bg');
     expect(css).toContain('.dt-page-header');
     expect(css).toContain('.dt-ghost-btn');
 

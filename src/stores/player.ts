@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, SongClimaxRange, UnblockCandidate } from '@/types/music';
 import {
   echoPlayer,
+  type AudioStreamSpecEvent,
   type LoudnessStatsEvent,
   type NativeCatalogTrackPayload,
   type UpcomingNativeTrack,
@@ -167,7 +168,7 @@ export const usePlayerStore = defineStore('player', () => {
   const sleepGuardActive = ref(false);
   let sleepInterval: ReturnType<typeof setInterval> | null = null;
 
-  // Real-time ITU-R BS.1770 loudness telemetry streamed from PureToneDspAudioProcessor
+  // Real-time ITU-R BS.1770 loudness telemetry streamed from PureToneDspAudioProcessor / Rust DSP
   const loudnessTelemetry = ref<LoudnessStatsEvent>({
     measuredLufs: -11,
     targetLufs: -11,
@@ -175,6 +176,9 @@ export const usePlayerStore = defineStore('player', () => {
     integratedLufs: -70,
     levelingEnabled: false,
   });
+
+  // Honest real-time Symphonia decoded audio stream specification (codec, sampleRate, bitDepth, bitrateKbps)
+  const activeAudioSpec = ref<AudioStreamSpecEvent | null>(null);
 
   // High-frequency monotonic sub-millisecond interpolation anchor for 120Hz KRC karaoke
   const lastSampleTimeMs = ref(0);
@@ -1261,6 +1265,13 @@ export const usePlayerStore = defineStore('player', () => {
     if (typeof echoPlayer.onLoudnessStats === 'function') {
       await echoPlayer.onLoudnessStats((ev) => {
         loudnessTelemetry.value = ev;
+      });
+    }
+
+    if (typeof echoPlayer.onAudioSpec === 'function') {
+      await echoPlayer.onAudioSpec((spec) => {
+        if (!spec || spec.trackSeq < trackSeq) return;
+        activeAudioSpec.value = spec;
       });
     }
 
@@ -2442,6 +2453,7 @@ export const usePlayerStore = defineStore('player', () => {
     sleepTimerBadge,
     sleepGuardActive,
     loudnessTelemetry,
+    activeAudioSpec,
     hydrate,
     playSong,
     playQueue,

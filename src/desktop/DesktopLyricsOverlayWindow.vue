@@ -41,6 +41,7 @@ const colorThemes = [
 ] as const;
 const themeIdx = ref(0);
 const isLocked = ref(false);
+const lyricOffsetMs = ref(0);
 
 let unlistenSync: (() => void) | null = null;
 let cmdChannel: BroadcastChannel | null = null;
@@ -96,6 +97,9 @@ function applyPayload(payload: DesktopLyricsSyncPayload) {
   progress.value = Number.isFinite(payload.lineProgress) ? payload.lineProgress : 0;
   isPlaying.value = Boolean(payload.isPlaying);
   isLocked.value = Boolean(payload.locked);
+  if (typeof payload.lyricOffsetMs === 'number' && Number.isFinite(payload.lyricOffsetMs)) {
+    lyricOffsetMs.value = payload.lyricOffsetMs;
+  }
   if (payload.accentColor) {
     dynamicAccent.value = payload.accentColor;
   }
@@ -111,7 +115,7 @@ function applyPayload(payload: DesktopLyricsSyncPayload) {
   }
 }
 
-function sendRemoteCommand(action: 'previous' | 'togglePlay' | 'next') {
+function sendRemoteCommand(action: 'previous' | 'togglePlay' | 'next' | 'offsetBack' | 'offsetForward' | 'offsetReset') {
   try {
     cmdChannel?.postMessage({ action });
   } catch {
@@ -224,6 +228,36 @@ onUnmounted(() => {
           @click="sendRemoteCommand('next')"
         >
           <Icon :icon="iconPlayerTrackNextFilled" class="w-3.5 h-3.5" />
+        </button>
+
+        <div class="w-px h-3.5 bg-white/15 mx-0.5" />
+
+        <button
+          type="button"
+          class="h-5 px-1.5 rounded-full border-0 bg-white/10 hover:bg-white/22 text-white text-[10px] font-bold cursor-pointer"
+          title="歌词提前 0.5 秒"
+          @click="sendRemoteCommand('offsetBack')"
+        >
+          -0.5s
+        </button>
+
+        <button
+          v-if="lyricOffsetMs !== 0"
+          type="button"
+          class="h-5 px-1.5 rounded-full border-0 bg-[var(--accent,#6b96ff)]/80 hover:bg-[var(--accent,#6b96ff)] text-white text-[10px] font-bold tabular-nums cursor-pointer"
+          title="点击重置歌词时间偏移"
+          @click="sendRemoteCommand('offsetReset')"
+        >
+          {{ lyricOffsetMs > 0 ? `+${(lyricOffsetMs / 1000).toFixed(1)}s` : `${(lyricOffsetMs / 1000).toFixed(1)}s` }}
+        </button>
+
+        <button
+          type="button"
+          class="h-5 px-1.5 rounded-full border-0 bg-white/10 hover:bg-white/22 text-white text-[10px] font-bold cursor-pointer"
+          title="歌词延后 0.5 秒"
+          @click="sendRemoteCommand('offsetForward')"
+        >
+          +0.5s
         </button>
 
         <div class="w-px h-3.5 bg-white/15 mx-0.5" />

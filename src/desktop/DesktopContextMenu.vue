@@ -17,6 +17,7 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconMovie from '@iconify/icons-tabler/movie';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconPhoto from '@iconify/icons-tabler/photo';
+import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
@@ -157,6 +158,11 @@ function openLyricPoster() {
   ui.lyricPosterSong = target;
 }
 
+function openTrackDiagnostics() {
+  close();
+  desktop.openDiagnosticsModal();
+}
+
 function triggerDownload() {
   if (!song.value) return;
   void desktopDownloads.enqueueSongs(selectedSongs.value);
@@ -295,6 +301,16 @@ onUnmounted(() => {
       >
         <Icon :icon="iconPhoto" class="w-4 h-4 text-[var(--text-secondary)]" />
         <span>{{ t('desktop.stage.lyricPoster') }}</span>
+      </button>
+
+      <button
+        v-if="!isBatch"
+        type="button"
+        class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+        @click="openTrackDiagnostics"
+      >
+        <Icon :icon="iconWaveSine" class="w-4 h-4 text-[var(--text-secondary)]" />
+        <span>音轨规格与 DSP 诊断</span>
       </button>
 
       <button

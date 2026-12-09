@@ -75,7 +75,11 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
 import java.net.URI
+import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -219,6 +223,9 @@ class EchoSystemPlugin : Plugin() {
     private val updateDownloadInProgress = AtomicBoolean(false)
     private val updateDownloadCancelled = AtomicBoolean(false)
     private val activeUpdateCall = AtomicReference<okhttp3.Call?>(null)
+    private val lanDiscoveryRunning = AtomicBoolean(false)
+    private val discoveredLanPeers = ConcurrentHashMap<String, JSONObject>()
+    private var lanDiscoverySocket: DatagramSocket? = null
     private val updateHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
@@ -2894,6 +2901,81 @@ class EchoSystemPlugin : Plugin() {
                 .put("target", openedTarget),
         )
     }
+
+        @PluginMethod
+        fun startLanDiscovery(call: PluginCall) {
+            if (lanDiscoveryRunning.compareAndSet(false, true)) {
+                ioExecutor.execute {
+                    try {
+                        val sock = DatagramSocket(null)
+                        sock.reuseAddress = true
+                        sock.soTimeout = 1500
+                        sock.bind(InetSocketAddress(43827))
+                        lanDiscoverySocket = sock
+                        val buf = ByteArray(2048)
+                        while (lanDiscoveryRunning.get()) {
+                            try {
+                                val pkt = DatagramPacket(buf, buf.size)
+                                sock.receive(pkt)
+                                val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
+                                val obj = JSONObject(text)
+                                if (obj.optString("app") == "melune" && obj.optString("deviceId").isNotEmpty()) {
+                                    val ip = obj.optString("hostIp").ifEmpty { pkt.address?.hostAddress.orEmpty() }
+                                    obj.put("hostIp", ip)
+                                    obj.put("lastSeenMs", System.currentTimeMillis())
+                                    discoveredLanPeers[obj.optString("deviceId")] = obj
+                                }
+                            } catch (_: Exception) {
+                                // socket timeout or malformed packet
+                            }
+                            val cutoff = System.currentTimeMillis() - 15000L
+                            discoveredLanPeers.entries.removeIf { it.value.optLong("lastSeenMs", 0L) < cutoff }
+                        }
+                    } catch (_: Exception) {
+                        // non-fatal on restricted networks
+                    } finally {
+                        try {
+                            lanDiscoverySocket?.close()
+                        } catch (_: Exception) {}
+                        lanDiscoverySocket = null
+                        lanDiscoveryRunning.set(false)
+                    }
+                }
+            }
+            call.resolve(JSObject().put("started", true))
+        }
+
+        @PluginMethod
+        fun stopLanDiscovery(call: PluginCall) {
+            lanDiscoveryRunning.set(false)
+            try {
+                lanDiscoverySocket?.close()
+            } catch (_: Exception) {}
+            lanDiscoverySocket = null
+            call.resolve(JSObject().put("stopped", true))
+        }
+
+        @PluginMethod
+        fun getDiscoveredLanPeers(call: PluginCall) {
+            val cutoff = System.currentTimeMillis() - 15000L
+            discoveredLanPeers.entries.removeIf { it.value.optLong("lastSeenMs", 0L) < cutoff }
+            val arr = JSArray()
+            for (entry in discoveredLanPeers.values) {
+                arr.put(
+                    JSObject().apply {
+                        put("deviceId", entry.optString("deviceId"))
+                        put("deviceName", entry.optString("deviceName"))
+                        put("platform", entry.optString("platform", "windows"))
+                        put("hostIp", entry.optString("hostIp"))
+                        put("port", entry.optInt("port", 43828))
+                        put("accountFp", entry.optString("accountFp"))
+                        put("paired", false)
+                        put("lastSeenMs", entry.optLong("lastSeenMs", System.currentTimeMillis()))
+                    },
+                )
+            }
+            call.resolve(JSObject().put("peers", arr))
+        }
 
     companion object {
         private const val DOWNLOAD_UA =

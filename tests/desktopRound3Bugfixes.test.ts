@@ -106,7 +106,7 @@ describe('MELUNE Desktop Round 3 — Bugfixes, macOS HIG, i18n & PC Plugins Guar
 
     const shell = readText('src/desktop/DesktopShell.vue');
     expect(shell).toContain('<DesktopMiniPlayer v-if="desktop.miniPlayerMode" />');
-    expect(shell).toContain('<Transition name="dt-page" mode="out-in">');
+    expect(shell).toContain('<KeepAlive');
     expect(shell).toContain('echoPlayer.setVolume');
   });
 

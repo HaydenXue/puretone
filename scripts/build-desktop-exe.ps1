@@ -63,7 +63,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Cargo Release build failed (exit $LASTEXITCODE)" }
   }
 
-  $TargetReleaseDir = Join-Path $ProjectRoot 'src-tauri\target\release'
+  $CargoTargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $ProjectRoot 'src-tauri\target' }
+  $TargetReleaseDir = Join-Path $CargoTargetRoot 'release'
   $ReleaseExe = Join-Path $TargetReleaseDir 'melune-desktop.exe'
   if (-not (Test-Path $ReleaseExe)) {
     throw "Expected Release binary not found at $ReleaseExe"
@@ -118,9 +119,16 @@ try {
 "@
   Set-Content -Path (Join-Path $PortableDir '使用说明.txt') -Value $ReadmeText -Encoding UTF8
 
+  # Compress Portable folder into .zip deliverable
+  $PortableZip = Join-Path $ReleaseOutDir "$PortableDirName.zip"
+  if (Test-Path $PortableZip) {
+    Remove-Item -Force $PortableZip
+  }
+  Compress-Archive -Path (Join-Path $PortableDir '*') -DestinationPath $PortableZip -CompressionLevel Optimal
+
   # 4. Copy NSIS Setup installer & compute SHA-256 checksums
   Write-Host "`n[4/4] Archiving deliverables and generating SHA256SUMS.txt..." -ForegroundColor Yellow
-  $ArtifactsToHash = @($PortableExe)
+  $ArtifactsToHash = @($PortableExe, $PortableZip)
 
   if (-not $SkipNsis) {
     $NsisBundleDir = Join-Path $TargetReleaseDir 'bundle\nsis'
