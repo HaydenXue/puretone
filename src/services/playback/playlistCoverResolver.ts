@@ -21,7 +21,10 @@ export function normalizeCoverUrl(url?: string | null, size = 400): string {
     .replace(/%7Bsize%7D/gi, String(size));
   if (u.startsWith('//')) {
     u = `https:${u}`;
-  } else if (u.startsWith('http://')) {
+  } else if (
+    u.startsWith('http://') &&
+    !/^http:\/\/(127\.0\.0\.1|localhost|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u)
+  ) {
     u = `https://${u.slice(7)}`;
   }
   return u;

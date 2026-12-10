@@ -67,6 +67,18 @@ let lineAlphas = new Float32Array(0);
 let activeIndex = -1;
 let hoverIndex = -1;
 let lastTouchEndAt = 0;
+
+// Desktop hover timestamp seek badge (never rendered on touch!)
+const hoverPreview = ref<{ visible: boolean; topPx: number; timeLabel: string }>({
+  visible: false,
+  topPx: 0,
+  timeLabel: '',
+});
+
+function formatHoverMs(ms: number): string {
+  const s = Math.max(0, Math.floor((ms || 0) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
 let displayTimeMs = -1;
 let userScrolling = false;
 let isTouching = false;
@@ -497,12 +509,24 @@ function onCanvasClick(e: MouseEvent) {
 }
 
 function onCanvasMouseMove(e: MouseEvent) {
+  if (Date.now() - lastTouchEndAt < 600) return;
   const canvas = canvasRef.value;
   if (!canvas || !docLayout) return;
   const rect = canvas.getBoundingClientRect();
   const localY = e.clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
   const nextHover = hit ? hit.index : -1;
+  if (hit && player.lyrics.lines[hit.index]) {
+    const lineMs = Math.max(0, player.lyrics.lines[hit.index].startMs - lyricOffsetMs.value);
+    const centerY = hit.y - scrollY + Math.min(hit.height * 0.5, 20);
+    hoverPreview.value = {
+      visible: centerY > 24 && centerY < viewportH - 24,
+      topPx: Math.round(centerY),
+      timeLabel: formatHoverMs(lineMs),
+    };
+  } else if (hoverPreview.value.visible) {
+    hoverPreview.value = { visible: false, topPx: 0, timeLabel: '' };
+  }
   if (nextHover !== hoverIndex) {
     hoverIndex = nextHover;
     drawNow();
@@ -510,6 +534,9 @@ function onCanvasMouseMove(e: MouseEvent) {
 }
 
 function onCanvasMouseLeave() {
+  if (hoverPreview.value.visible) {
+    hoverPreview.value = { visible: false, topPx: 0, timeLabel: '' };
+  }
   if (hoverIndex !== -1) {
     hoverIndex = -1;
     drawNow();
@@ -719,6 +746,18 @@ onUnmounted(() => {
       @mouseleave="onCanvasMouseLeave"
       @click="onCanvasClick"
     />
+
+    <!-- Desktop Hover Timestamp Seek Indicator Pill (Click anywhere on hovered line to seek) -->
+    <div
+      v-if="hoverPreview.visible"
+      class="krc-hover-seek-pill pointer-events-none"
+      :class="props.theme === 'light' ? 'is-light' : 'is-dark'"
+      :style="{ top: `${hoverPreview.topPx}px` }"
+      data-lyric-hover-seek-pill
+    >
+      <span class="krc-hover-seek-dot">▶</span>
+      <span class="tabular-nums">{{ hoverPreview.timeLabel }}</span>
+    </div>
   </div>
 </template>
 
@@ -768,6 +807,41 @@ onUnmounted(() => {
 
 .krc-dots span:nth-child(3) {
   animation-delay: 0.4s;
+}
+
+.krc-hover-seek-pill {
+  position: absolute;
+  right: 12px;
+  transform: translateY(-50%);
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: top 110ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+  z-index: 4;
+}
+
+.krc-hover-seek-pill.is-dark {
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.krc-hover-seek-pill.is-light {
+  background: rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  color: var(--text-primary);
+}
+
+.krc-hover-seek-dot {
+  font-size: 8.5px;
+  opacity: 0.85;
 }
 
 @keyframes krc-pulse {

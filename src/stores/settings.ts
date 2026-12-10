@@ -124,6 +124,7 @@ export interface PersistedSettings {
   desktopPinnedPluginIds?: string[];
   desktopUnpinnedPluginIds?: string[];
   connectAllowControlled?: boolean;
+  connectPhoneHostMigratedV285?: boolean;
   connectExclusivePlayback?: boolean;
   connectContinuePromptEnabled?: boolean;
 }
@@ -393,10 +394,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopHiddenSidebarItems = ref<string[]>([]);
   const desktopPinnedPluginIds = ref<string[]>([]);
   const desktopUnpinnedPluginIds = ref<string[]>([]);
-  const defaultConnectAllowControlled =
-    isDesktopRuntime() ||
-    (typeof window !== 'undefined' && Math.min(window.innerWidth || 0, window.innerHeight || 0) >= 600);
+  const defaultConnectAllowControlled = true;
   const connectAllowControlled = ref<boolean>(defaultConnectAllowControlled);
+  const connectPhoneHostMigratedV285 = ref<boolean>(true);
   const connectExclusivePlayback = ref<boolean>(true);
   const connectContinuePromptEnabled = ref<boolean>(true);
 
@@ -705,10 +705,14 @@ export const useSettingsStore = defineStore('settings', () => {
             ),
           )
         : {};
+    const alreadyMigratedPhoneHostV285 = saved.connectPhoneHostMigratedV285 === true;
+    connectPhoneHostMigratedV285.value = true;
     connectAllowControlled.value =
-      typeof saved.connectAllowControlled === 'boolean'
-        ? saved.connectAllowControlled
-        : defaultConnectAllowControlled;
+      !alreadyMigratedPhoneHostV285 && !isDesktopRuntime()
+        ? true
+        : typeof saved.connectAllowControlled === 'boolean'
+          ? saved.connectAllowControlled
+          : defaultConnectAllowControlled;
     connectExclusivePlayback.value =
       typeof saved.connectExclusivePlayback === 'boolean' ? saved.connectExclusivePlayback : true;
     connectContinuePromptEnabled.value =
@@ -717,7 +721,7 @@ export const useSettingsStore = defineStore('settings', () => {
       void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
     }
     hydrated = true;
-    if (shouldMigrateLegacyDefault || !alreadyMigrated) {
+    if (shouldMigrateLegacyDefault || !alreadyMigrated || !alreadyMigratedPhoneHostV285) {
       void persist();
     }
     applyThemeClass();
@@ -904,6 +908,7 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopPinnedPluginIds: [...desktopPinnedPluginIds.value],
       desktopUnpinnedPluginIds: [...desktopUnpinnedPluginIds.value],
       connectAllowControlled: connectAllowControlled.value,
+      connectPhoneHostMigratedV285: connectPhoneHostMigratedV285.value,
       connectExclusivePlayback: connectExclusivePlayback.value,
       connectContinuePromptEnabled: connectContinuePromptEnabled.value,
     };

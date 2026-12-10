@@ -30,16 +30,17 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconServer from '@iconify/icons-tabler/server';
 import iconPlugOff from '@iconify/icons-tabler/plug-off';
 import iconAlertTriangle from '@iconify/icons-tabler/alert-triangle';
+import iconPlaylist from '@iconify/icons-tabler/playlist';
 import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import {
   formatDevicePlatformLabel,
   getDefaultLocalClientName,
   useConnectStore,
-  type PairedConnectHost,
+  type SelectableConnectPeer,
 } from '@/services/sync/meluneConnectService';
 import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
-import type { ConnectNasTrackMeta, ConnectPeerInfo } from '@/platform/tauriBridges';
+import type { ConnectNasTrackMeta } from '@/platform/tauriBridges';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
@@ -84,6 +85,7 @@ const pairingManual = ref(false);
 const disconnecting = ref(false);
 const hostQrExpanded = ref(false);
 const syncingLocalHostLib = ref(false);
+const remoteQueueExpanded = ref(false);
 
 // Interactive Remote Progress Scrubber state (optimistic drag, zero poll jump!)
 const seekTrackRef = ref<HTMLElement | null>(null);
@@ -118,18 +120,13 @@ const localSelfLabel = computed(() => {
   return name.includes('平板') ? '平板' : '手机';
 });
 
-const allSelectablePeers = computed<Array<(PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }>>(() => {
-  const map = new Map<string, (PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }>();
-  for (const h of connect.pairedHosts) {
-    if (h.deviceId) map.set(h.deviceId, { ...h, isPaired: true });
-  }
-  for (const d of connect.discoveredHosts) {
-    if (!d.deviceId || d.deviceId === connect.hostInfo.deviceId) continue;
-    const prev = map.get(d.deviceId);
-    map.set(d.deviceId, { ...d, isPaired: Boolean(prev?.isPaired) });
-  }
-  return Array.from(map.values());
-});
+const allSelectablePeers = computed<SelectableConnectPeer[]>(() => connect.uniqueSelectablePeers);
+
+const unconnectedDiscoveredPeers = computed<SelectableConnectPeer[]>(() =>
+  connect.uniqueSelectablePeers.filter(
+    (p) => !(isLiveConnected.value && connect.activeRemoteHost?.deviceId === p.deviceId),
+  ),
+);
 
 const localHostQr = computed(() =>
   buildQrSvgPath(
@@ -209,7 +206,7 @@ function onSeekPointerEnd(e: PointerEvent) {
   void connect.sendRemoteControl('seek', targetMs);
 }
 
-async function handleSelectPeerChip(peer: (PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }) {
+async function handleSelectPeerChip(peer: SelectableConnectPeer) {
   if (connect.activeRemoteHost?.deviceId === peer.deviceId && isLiveConnected.value) return;
   echoSystem.haptic('selection');
   const ok = await connect.selectTargetHost(peer, accounts.activeAccount?.userid);
@@ -525,7 +522,7 @@ async function handlePushToPc() {
 
 async function handlePullToPhone() {
   echoSystem.haptic('medium');
-  const res = await connect.pullHandoffFromRemoteHost();
+  const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
   if (!res.ok || !res.queue.length) {
     ui.showToast(res.error || '电脑当前暂无可拉回的队列', 3000);
     return;
@@ -533,6 +530,11 @@ async function handlePullToPhone() {
   await player.applyHandoffState(res);
   ui.showToast('已精准拉回手机继续播放');
   emit('close');
+}
+
+async function handlePlayRemoteQueueIndex(index: number) {
+  echoSystem.haptic('light');
+  await connect.sendRemoteControl('playIndex', index);
 }
 
 async function handlePlayNasTrack(index: number) {
@@ -640,21 +642,6 @@ async function handleManualPair() {
   }
 }
 
-async function handleConnectPeer(peer: { hostIp: string; port: number; deviceName: string }) {
-  echoSystem.haptic('light');
-  await connect.scanLanHostsOnce(accounts.activeAccount?.userid);
-  if (isLiveConnected.value && connect.activeRemoteHost) {
-    ui.showToast(`已连接「${connect.activeRemoteHost.deviceName}」`);
-    connect.startRemoteStatusPolling();
-    void refreshNasLibrary();
-  } else {
-    manualIp.value = peer.hostIp;
-    manualPort.value = peer.port;
-    manualOpen.value = true;
-    ui.showToast(`已填入 ${peer.deviceName}，请输入 6 位配对码或直接扫码`);
-  }
-}
-
 async function handleSyncLanStats() {
   if (lanStatsSyncing.value) return;
   lanStatsSyncing.value = true;
@@ -729,109 +716,108 @@ async function handleSyncWebDavNow() {
         :class="paneTransition.getPaneClass(0)"
         :aria-hidden="activeTabIndex !== 0"
       >
-        <!-- Multi-Device Peer Switcher Rail (Phone ↔ Tablet ↔ PC 1-Tap Switch) -->
+        <!-- Multi-Device Peer Switcher Rail (Only shown when 2+ distinct devices or not yet connected) -->
         <div
-          v-if="allSelectablePeers.length > 0"
+          v-if="allSelectablePeers.length > 1 || (!isLiveConnected && allSelectablePeers.length > 0)"
           class="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar"
           data-mobile-connect-peer-switcher
         >
           <button
             v-for="peer in allSelectablePeers"
-            :key="peer.deviceId"
+            :key="`${peer.deviceId}-${peer.hostIp}`"
             type="button"
             class="h-8.5 px-3 rounded-full border-0 inline-flex items-center gap-1.5 text-[12px] font-semibold shrink-0 am-tap transition-colors"
             :class="
               connect.activeRemoteHost?.deviceId === peer.deviceId && isLiveConnected
-                ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-xs'
                 : 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
             "
             @click="handleSelectPeerChip(peer)"
           >
             <Icon :icon="getPlatformIcon(peer.platform)" class="w-3.5 h-3.5 shrink-0" />
-            <span class="max-w-[120px] truncate">{{ peer.deviceName }}</span>
+            <span class="max-w-[132px] truncate">{{ peer.deviceName }}</span>
             <span
               v-if="connect.activeRemoteHost?.deviceId === peer.deviceId && isLiveConnected"
-              class="w-1.5 h-1.5 rounded-full bg-white/90 shrink-0"
+              class="w-1.5 h-1.5 rounded-full bg-[#34c759] shrink-0"
             />
           </button>
         </div>
 
-        <!-- STATE A: VERIFIED LIVE CONNECTED -->
+        <!-- STATE A: VERIFIED LIVE CONNECTED — UNIFIED APPLE AIRPLAY HERO CONSOLE -->
         <template v-if="isLiveConnected && connect.activeRemoteHost">
-          <!-- Card 1: Clean Apple Device Status Group -->
           <section
-            class="rounded-[22px] bg-[var(--bg-card)] px-4 py-3.5 shadow-xs flex items-center justify-between gap-2.5"
+            class="rounded-[24px] bg-[var(--bg-card)] p-4 space-y-3.5 shadow-xs"
             data-mobile-connect-active-host
           >
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
-                <Icon :icon="getPlatformIcon(connect.activeRemoteHost.platform)" class="w-5 h-5" />
+            <!-- Compact Single-Line Connected Device Strip (Zero Duplicate Cards!) -->
+            <div class="flex items-center justify-between gap-2 pb-2.5 am-hairline-b">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-[#34c759] shrink-0" />
+                <Icon :icon="getPlatformIcon(connect.activeRemoteHost.platform)" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                <span class="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                  {{ connect.activeRemoteHost.deviceName }}
+                </span>
+                <span class="text-[11px] font-mono text-[var(--text-tertiary)] truncate shrink-0">
+                  {{ connect.activeRemoteHost.hostIp }}
+                </span>
               </div>
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-full bg-[#34c759] shrink-0" />
-                  <span class="text-[14.5px] font-bold text-[var(--text-primary)] truncate">
-                    {{ connect.activeRemoteHost.deviceName }}
-                  </span>
-                </div>
-                <div class="text-[11.5px] font-mono text-[var(--text-secondary)] truncate mt-0.5">
-                  {{ connect.activeRemoteHost.hostIp }}:{{ connect.activeRemoteHost.port }}
-                  <span v-if="connect.activeRemoteHost.autoMatched"> · 免密</span>
-                </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span
+                  class="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                  :class="remotePb?.isPlaying ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                >
+                  {{ remotePb?.isPlaying ? '播放中' : '已暂停' }}
+                </span>
+                <button
+                  type="button"
+                  class="w-7 h-7 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center am-tap"
+                  aria-label="刷新设备状态"
+                  @click="refreshScan"
+                >
+                  <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': scanning }" />
+                </button>
               </div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold pt-tone-success">
-                已互联
-              </span>
-              <button
-                type="button"
-                class="w-8 h-8 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center am-tap"
-                aria-label="刷新设备状态"
-                @click="refreshScan"
-              >
-                <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': scanning }" />
-              </button>
-            </div>
-          </section>
 
-          <!-- Card 2: Apple Minimalist Now Playing + Transport + Volume + Handoff -->
-          <section class="rounded-[22px] bg-[var(--bg-card)] p-4 space-y-4 shadow-xs">
-            <div v-if="remotePb?.title" class="space-y-2.5 pb-3.5 am-hairline-b">
+            <!-- Now Playing Artwork + Dual-Line Lyrics + Scrubber -->
+            <div v-if="remotePb?.title" class="space-y-2.5">
               <div class="flex items-center gap-3">
                 <img
                   v-if="remotePb.coverUrl"
                   :src="remotePb.coverUrl"
                   alt=""
                   referrerpolicy="no-referrer"
-                  class="w-11 h-11 rounded-[12px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
+                  class="w-12 h-12 rounded-[13px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
                 />
                 <div
                   v-else
-                  class="w-11 h-11 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+                  class="w-12 h-12 rounded-[13px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0"
                 >
-                  <Icon :icon="iconDisc" class="w-5 h-5" />
+                  <Icon :icon="iconDisc" class="w-5.5 h-5.5" />
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                  <div class="text-[15px] font-bold text-[var(--text-primary)] truncate">
                     {{ remotePb.title }}
                   </div>
-                  <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                  <div class="text-[12.5px] text-[var(--text-secondary)] truncate mt-0.5">
                     {{ remotePb.artist || `${remotePlatformLabel}正在播放` }}
                   </div>
                 </div>
-                <span
-                  class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0"
-                  :class="remotePb.isPlaying ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                <button
+                  type="button"
+                  class="w-9 h-9 rounded-full border-0 bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 am-tap"
+                  :class="remotePb?.isFavorite ? 'text-[#ff2d55]' : 'text-[var(--text-secondary)]'"
+                  aria-label="收藏"
+                  @click="echoSystem.haptic('light'); connect.sendRemoteControl('favorite')"
                 >
-                  {{ remotePb.isPlaying ? '播放中' : '已暂停' }}
-                </span>
+                  <Icon :icon="remotePb?.isFavorite ? iconHeartFilled : iconHeart" class="w-4.5 h-4.5" />
+                </button>
               </div>
 
               <!-- Live Dual-Line Lyrics Preview -->
               <div
                 v-if="remotePb.lyricLine || remotePb.nextLyricLine"
-                class="rounded-[12px] bg-[var(--bg-subtle)]/75 px-3 py-2 space-y-0.5"
+                class="rounded-[13px] bg-[var(--bg-subtle)]/75 px-3 py-2 space-y-0.5"
                 data-mobile-connect-lyrics
               >
                 <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
@@ -842,7 +828,7 @@ async function handleSyncWebDavNow() {
                 </div>
               </div>
 
-              <!-- Interactive Remote Progress Scrubber -->
+              <!-- Interactive Remote Progress Scrubber (Apple Neutral High-Contrast Fill) -->
               <div v-if="remotePb.durationMs > 0" class="space-y-1 select-none" data-mobile-connect-scrubber>
                 <div
                   ref="seekTrackRef"
@@ -862,7 +848,7 @@ async function handleSyncWebDavNow() {
                     :class="isDraggingSeek ? 'h-2.5' : 'h-1.5'"
                   >
                     <div
-                      class="h-full rounded-full am-accent-bg"
+                      class="h-full rounded-full bg-[var(--text-primary)]"
                       :style="{
                         width: `${displaySeekPct}%`,
                         transition: isDraggingSeek ? 'none' : 'width 180ms linear',
@@ -876,12 +862,15 @@ async function handleSyncWebDavNow() {
                 </div>
               </div>
             </div>
+            <div v-else class="py-2 text-center text-[12.5px] text-[var(--text-secondary)]">
+              {{ connect.activeRemoteHost.deviceName }} 当前暂无播放歌曲，可直接推送队列接力
+            </div>
 
-            <!-- Single-Row Minimal Apple Transport -->
-            <div class="flex items-center justify-around py-0.5">
+            <!-- Single-Row Minimal Apple Control Center Transport (Monochrome High-Contrast, Zero Neon Glare) -->
+            <div class="flex items-center justify-center gap-6 py-0.5">
               <button
                 type="button"
-                class="w-10 h-10 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center am-tap"
+                class="w-10.5 h-10.5 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center am-tap"
                 aria-label="上一曲"
                 @click="echoSystem.haptic('light'); connect.sendRemoteControl('previous')"
               >
@@ -889,7 +878,7 @@ async function handleSyncWebDavNow() {
               </button>
               <button
                 type="button"
-                class="w-12.5 h-12.5 rounded-full border-0 am-accent-bg flex items-center justify-center am-tap shadow-sm"
+                class="w-13 h-13 rounded-full border-0 bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center am-tap shadow-sm"
                 aria-label="播放暂停"
                 @click="echoSystem.haptic('medium'); connect.sendRemoteControl('toggle')"
               >
@@ -900,24 +889,15 @@ async function handleSyncWebDavNow() {
               </button>
               <button
                 type="button"
-                class="w-10 h-10 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center am-tap"
+                class="w-10.5 h-10.5 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center am-tap"
                 aria-label="下一曲"
                 @click="echoSystem.haptic('light'); connect.sendRemoteControl('next')"
               >
                 <Icon :icon="iconPlayerTrackNextFilled" class="w-4.5 h-4.5" />
               </button>
-              <button
-                type="button"
-                class="w-10 h-10 rounded-full border-0 bg-[var(--bg-subtle)] flex items-center justify-center am-tap"
-                :class="remotePb?.isFavorite ? 'text-[#ff2d55]' : 'text-[var(--text-secondary)]'"
-                aria-label="收藏"
-                @click="echoSystem.haptic('light'); connect.sendRemoteControl('favorite')"
-              >
-                <Icon :icon="remotePb?.isFavorite ? iconHeartFilled : iconHeart" class="w-4.5 h-4.5" />
-              </button>
             </div>
 
-            <!-- 120Hz Silky Apple Capsule Volume Slider (Optimistic + Zero Snap-back!) -->
+            <!-- 120Hz Silky Apple Capsule Volume Slider (Crisp Neutral Bar — Zero Garish Yellow!) -->
             <div class="flex items-center gap-3 select-none">
               <button
                 type="button"
@@ -935,7 +915,7 @@ async function handleSyncWebDavNow() {
                 ref="volumeTrackRef"
                 class="relative flex-1 h-8 flex items-center cursor-pointer touch-none"
                 role="slider"
-                aria-label="电脑音量"
+                aria-label="远端音量"
                 :aria-valuenow="localVolumePct"
                 aria-valuemin="0"
                 aria-valuemax="100"
@@ -950,7 +930,7 @@ async function handleSyncWebDavNow() {
                   :class="isDraggingVolume ? 'h-3' : 'h-2'"
                 >
                   <div
-                    class="h-full rounded-full am-accent-bg"
+                    class="h-full rounded-full bg-[var(--text-primary)]"
                     :style="{
                       width: `${localVolumePct}%`,
                       transition: isDraggingVolume ? 'none' : 'width 140ms cubic-bezier(0.25, 1, 0.5, 1)',
@@ -967,7 +947,7 @@ async function handleSyncWebDavNow() {
             <div class="grid grid-cols-2 gap-2.5 pt-0.5">
               <button
                 type="button"
-                class="h-10.5 rounded-full border-0 am-accent-bg text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+                class="h-10.5 rounded-full border-0 bg-[var(--text-primary)] text-[var(--bg-canvas)] text-[13px] font-semibold flex items-center justify-center gap-1.5 am-tap"
                 data-mobile-connect-push
                 @click="handlePushToPc"
               >
@@ -983,6 +963,52 @@ async function handleSyncWebDavNow() {
                 <Icon :icon="iconArrowDownLeft" class="w-4 h-4 shrink-0" />
                 <span>拉回{{ localSelfLabel }}听</span>
               </button>
+            </div>
+
+            <!-- Expandable Remote Up-Next Queue Drawer -->
+            <div v-if="connect.parsedRemoteQueue.length > 0" class="pt-2 am-hairline-t">
+              <button
+                type="button"
+                class="w-full py-1 border-0 bg-transparent flex items-center justify-between text-[12px] font-semibold text-[var(--text-secondary)] am-tap"
+                @click="remoteQueueExpanded = !remoteQueueExpanded"
+              >
+                <span class="inline-flex items-center gap-1.5">
+                  <Icon :icon="iconPlaylist" class="w-4 h-4" />
+                  <span>{{ remotePlatformLabel }}待播队列 ({{ connect.parsedRemoteQueue.length }})</span>
+                </span>
+                <Icon
+                  :icon="iconChevronDown"
+                  class="w-4 h-4 transition-transform duration-200"
+                  :class="remoteQueueExpanded ? 'rotate-180' : ''"
+                />
+              </button>
+              <div v-if="remoteQueueExpanded" class="mt-2 max-h-[190px] overflow-y-auto space-y-1">
+                <button
+                  v-for="(song, idx) in connect.parsedRemoteQueue.slice(0, 30)"
+                  :key="`${song.id}-${idx}`"
+                  type="button"
+                  class="w-full px-2.5 py-2 rounded-[11px] border-0 flex items-center justify-between gap-2 text-left am-tap"
+                  :class="
+                    idx === (remotePb?.currentIndex ?? -1)
+                      ? 'bg-[var(--bg-subtle)] font-bold'
+                      : 'bg-transparent'
+                  "
+                  @click="handlePlayRemoteQueueIndex(idx)"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[12.5px] text-[var(--text-primary)] truncate">
+                      {{ idx + 1 }}. {{ song.title }}
+                    </div>
+                    <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ song.artist }}</div>
+                  </div>
+                  <span
+                    v-if="idx === (remotePb?.currentIndex ?? -1)"
+                    class="text-[10.5px] font-semibold pt-tone-success px-2 py-0.5 rounded-full shrink-0"
+                  >
+                    当前
+                  </span>
+                </button>
+              </div>
             </div>
           </section>
 
@@ -1186,14 +1212,14 @@ async function handleSyncWebDavNow() {
           </button>
         </section>
 
-        <!-- Discovered LAN Peers -->
+        <!-- Other Unconnected LAN Peers (Never duplicates the already-connected device!) -->
         <section
-          v-if="connect.discoveredHosts.length > 0"
+          v-if="unconnectedDiscoveredPeers.length > 0"
           class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden shadow-xs"
         >
           <div class="px-4 py-2.5 flex items-center justify-between am-hairline-b">
             <span class="text-[12px] font-semibold text-[var(--text-secondary)]">
-              同 Wi-Fi 发现的电脑 ({{ connect.discoveredHosts.length }})
+              附近其他可接力设备 ({{ unconnectedDiscoveredPeers.length }})
             </span>
             <button
               type="button"
@@ -1205,14 +1231,14 @@ async function handleSyncWebDavNow() {
           </div>
           <div class="divide-y divide-[var(--hairline)]">
             <button
-              v-for="peer in connect.discoveredHosts"
-              :key="peer.deviceId"
+              v-for="peer in unconnectedDiscoveredPeers"
+              :key="`${peer.deviceId}-${peer.hostIp}`"
               type="button"
               class="w-full px-4 py-3 border-0 bg-transparent flex items-center justify-between gap-2.5 text-left am-row-press"
-              @click="handleConnectPeer(peer)"
+              @click="handleSelectPeerChip(peer)"
             >
               <div class="flex items-center gap-3 min-w-0">
-                <div class="w-9 h-9 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
+                <div class="w-9 h-9 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
                   <Icon :icon="getPlatformIcon(peer.platform)" class="w-4.5 h-4.5" />
                 </div>
                 <div class="min-w-0">
@@ -1224,7 +1250,7 @@ async function handleSyncWebDavNow() {
                   </div>
                 </div>
               </div>
-              <span class="px-3 py-1 rounded-full text-[11.5px] font-semibold am-accent-bg shrink-0">
+              <span class="px-3 py-1 rounded-full text-[11.5px] font-semibold bg-[var(--text-primary)] text-[var(--bg-canvas)] shrink-0">
                 连接
               </span>
             </button>
@@ -1249,7 +1275,7 @@ async function handleSyncWebDavNow() {
                   {{
                     settings.connectAllowControlled
                       ? `${connect.hostInfo.hostIp}:${connect.hostInfo.port} · 可被手机/平板/电脑控制`
-                      : '开启后其他设备可发现并遥控本机（平板默认开启）'
+                      : '开启后电脑与其他设备可发现本机并双向续播（默认开启）'
                   }}
                 </div>
               </div>
@@ -1328,7 +1354,7 @@ async function handleSyncWebDavNow() {
           <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
             <div class="min-w-0">
               <div class="text-[13px] font-semibold text-[var(--text-primary)]">智能续播提醒胶囊</div>
-              <div class="text-[11px] text-[var(--text-secondary)] mt-0.5">检测到其他设备正在播放而本机未播时，弹出「继续播放」胶囊</div>
+              <div class="text-[11px] text-[var(--text-secondary)] mt-0.5">检测到其他设备正在播放或刚刚暂停（15 分钟内）时，顶部弹出续播胶囊</div>
             </div>
             <input
               type="checkbox"

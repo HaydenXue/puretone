@@ -297,6 +297,11 @@ function openAccountSection(section: 'plugins' | 'settings') {
     max-width: 680px;
     margin: 0 auto;
   }
+
+  .tabbar-holder,
+  .bottom-veil {
+    display: none !important;
+  }
 }
 
 .tabbar-holder {

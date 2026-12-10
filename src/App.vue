@@ -105,7 +105,21 @@ let pendingOpenPluginIdOnConsent = '';
 let removeAfterEachHook: (() => void) | null = null;
 let mobileHostSnapTimer: ReturnType<typeof setInterval> | null = null;
 let cachedMobileStatsEnvelopeJson = '';
+let mobileLastPausedAtMs = 0;
+let mobileIslandTouchStartY = 0;
 const pullingContinueMobile = ref(false);
+
+function onContinueIslandTouchStart(e: TouchEvent) {
+  mobileIslandTouchStartY = e.touches[0]?.clientY ?? 0;
+}
+
+function onContinueIslandTouchEnd(e: TouchEvent) {
+  const endY = e.changedTouches[0]?.clientY ?? mobileIslandTouchStartY;
+  if (endY - mobileIslandTouchStartY < -28) {
+    echoSystem.haptic('light');
+    connect.dismissContinuePlayingPrompt();
+  }
+}
 
 function resolveMobileLyricPreview(): { currentLine: string; nextLine: string } {
   const lines = player.lyrics.lines;
@@ -165,6 +179,8 @@ function emitMobileHostSnapshotNow() {
     queueJson: JSON.stringify(player.queue.slice(0, 120)),
     currentIndex: player.currentIndex,
     statsJson: cachedMobileStatsEnvelopeJson || JSON.stringify({ totalSeconds: stats.totalSeconds }),
+    pausedAtMs: player.isPlaying ? 0 : mobileLastPausedAtMs,
+    updatedAtMs: Date.now(),
   });
 }
 
@@ -183,6 +199,11 @@ async function activateMobileHostRuntime() {
       else if (command === 'seek' && typeof value === 'number') void player.seek(value);
       else if (command === 'favorite' && player.currentSong) void player.toggleFavorite(player.currentSong);
       else if (command === 'playMode') player.cyclePlayMode();
+      else if (command === 'playIndex' && typeof value === 'number') {
+        const idx = Math.max(0, Math.min(player.queue.length - 1, Math.round(value)));
+        if (player.queue[idx]) void player.playQueue(player.queue, idx);
+      }
+      setTimeout(() => emitMobileHostSnapshotNow(), 120);
     },
     async onHandoffIncoming(payload, fromName) {
       if (payload.queue.length > 0) {
@@ -208,6 +229,23 @@ async function activateMobileHostRuntime() {
         void refreshCachedMobileStatsEnvelope();
         ui.showToast(`已与「${fromName}」完成听歌档案双向累加同步`);
       });
+    },
+    onTrackReceived(ev) {
+      ui.showToast(`已无线接收来自「${ev.fromDeviceName}」的《${ev.fileName}》`, 3200);
+      if (ev.autoPlay && ev.path) {
+        const cleanTitle = ev.fileName.replace(/\.[^.]+$/, '') || ev.fileName;
+        void player.playSong({
+          id: `lan_recv_${Date.now()}`,
+          hash: '',
+          title: cleanTitle,
+          artist: ev.fromDeviceName || '局域网直传',
+          album: '弥音无线传歌',
+          duration: 0,
+          coverUrl: '',
+          resolvedUrl: ev.path,
+          sourceTag: '无线传歌 · 无损直放',
+        });
+      }
     },
     onPeerConnected(peer) {
       ui.showToast(`「${peer.deviceName || '弥音设备'}」已连接本机`, 2600);
@@ -247,7 +285,7 @@ async function handleContinueFromRemoteOnMobile() {
   try {
     echoSystem.haptic('medium');
     const sourceName = connect.continuePlayingPrompt?.deviceName || connect.activeRemoteHost?.deviceName || '其他设备';
-    const res = await connect.pullHandoffFromRemoteHost();
+    const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
     if (res.ok && res.queue.length > 0) {
       connect.dismissContinuePlayingPrompt();
       await player.applyHandoffState(res);
@@ -327,6 +365,11 @@ function startOnlineServicesOnce() {
   // Plugin-gated mobile LAN auto-discovery, symmetric host mode & smart linkage
   connect.configureSmartBehavior({
     isLocalPlaying: () => player.isPlaying,
+    getLocalTrackKey: () => {
+      const s = player.currentSong;
+      return s ? `${s.title.trim().toLowerCase()}::${String(s.artist || '').trim().toLowerCase()}` : '';
+    },
+    getLocalPositionMs: () => Math.round(player.getInterpolatedTimeMs()),
     isContinuePromptEnabled: () => settings.connectContinuePromptEnabled,
     isExclusivePlaybackEnabled: () => settings.connectExclusivePlayback,
     getUserId: () => accounts.activeAccount?.userid,
@@ -480,12 +523,27 @@ watch(
 
 watch(
   () => player.isPlaying,
-  (playing) => {
+  (playing, prevPlaying) => {
     if (desktopMode.value) return;
     if (playing) {
+      mobileLastPausedAtMs = 0;
       void connect.notifyLocalPlaybackStarted();
     } else {
+      if (prevPlaying || (player.currentSong && mobileLastPausedAtMs === 0)) {
+        mobileLastPausedAtMs = Date.now();
+      }
       connect.evaluateContinuePlayingPrompt(false);
+    }
+    emitMobileHostSnapshotNow();
+  },
+);
+
+watch(
+  () => [player.currentSong?.id, player.currentIndex] as const,
+  () => {
+    if (desktopMode.value) return;
+    if (!player.isPlaying && player.currentSong) {
+      mobileLastPausedAtMs = Date.now();
     }
     emitMobileHostSnapshotNow();
   },
@@ -678,7 +736,7 @@ onMounted(async () => {
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
 
-  <!-- Smart Continue-Playing Floating Liquid Glass Capsule (Mobile / Tablet) -->
+  <!-- Smart Continue-Playing Dynamic-Island Floating Pill (Mobile / Tablet Top Anchor, Swipe-Up to Dismiss) -->
   <Transition name="am-toast">
     <div
       v-if="
@@ -687,32 +745,43 @@ onMounted(async () => {
         plugins.hasDeviceConnectCapability &&
         connect.continuePlayingPrompt &&
         !ui.nowPlayingOpen &&
-        !ui.connectSheetOpen
+        !ui.connectSheetOpen &&
+        !ui.toastMessage &&
+        network.isOnline
       "
       data-mobile-continue-capsule
-      class="fixed left-3 right-3 z-[72] rounded-full lg-capsule px-2.5 py-2 flex items-center gap-2.5 shadow-lg"
-      :style="{
-        bottom: player.currentSong
-          ? 'calc(var(--safe-bottom) + 128px)'
-          : 'calc(var(--safe-bottom) + 74px)',
-      }"
+      class="fixed left-1/2 -translate-x-1/2 z-[76] w-[min(92vw,376px)] rounded-full lg-capsule pl-2 pr-2 py-1.5 flex items-center gap-2.5 shadow-lg"
+      style="top: calc(var(--safe-top) + 10px);"
+      @touchstart.passive="onContinueIslandTouchStart"
+      @touchend.passive="onContinueIslandTouchEnd"
     >
-      <img
-        v-if="connect.continuePlayingPrompt.coverUrl"
-        :src="connect.continuePlayingPrompt.coverUrl"
-        alt=""
-        referrerpolicy="no-referrer"
-        class="w-9 h-9 rounded-full object-cover shrink-0 shadow-xs bg-[var(--bg-subtle)]"
-      />
-      <div
-        v-else
-        class="w-9 h-9 rounded-full bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
-      >
-        <Icon :icon="iconDevices" class="w-4.5 h-4.5" />
+      <div class="relative shrink-0">
+        <img
+          v-if="connect.continuePlayingPrompt.coverUrl"
+          :src="connect.continuePlayingPrompt.coverUrl"
+          alt=""
+          referrerpolicy="no-referrer"
+          class="w-8.5 h-8.5 rounded-full object-cover shadow-xs bg-[var(--bg-subtle)]"
+        />
+        <div
+          v-else
+          class="w-8.5 h-8.5 rounded-full bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center"
+        >
+          <Icon :icon="iconDevices" class="w-4 h-4" />
+        </div>
+        <span
+          class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-[1.5px] border-[var(--bg-canvas)]"
+          :class="connect.continuePlayingPrompt.remoteState === 'playing' ? 'bg-[#34c759]' : 'bg-[#ff9f0a]'"
+        />
       </div>
       <div class="min-w-0 flex-1 leading-tight">
-        <div class="text-[11px] font-semibold am-accent-text truncate">
-          继续播放 · {{ formatDevicePlatformLabel(connect.continuePlayingPrompt.platform) }}「{{ connect.continuePlayingPrompt.deviceName }}」
+        <div class="flex items-center gap-1.5 text-[10.5px] font-semibold text-[var(--text-secondary)] truncate">
+          <span class="am-accent-text shrink-0">
+            {{ connect.continuePlayingPrompt.remoteState === 'playing' ? '正在播放' : '刚刚暂停' }}
+          </span>
+          <span class="truncate">
+            · {{ formatDevicePlatformLabel(connect.continuePlayingPrompt.platform) }}「{{ connect.continuePlayingPrompt.deviceName }}」
+          </span>
         </div>
         <div class="text-[12.5px] font-bold text-[var(--text-primary)] truncate mt-0.5">
           {{ connect.continuePlayingPrompt.title }}
@@ -723,17 +792,17 @@ onMounted(async () => {
       </div>
       <button
         type="button"
-        class="h-8 px-3 rounded-full border-0 am-accent-bg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 am-tap"
+        class="h-7.5 px-3 rounded-full border-0 bg-[var(--text-primary)] text-[var(--bg-canvas)] text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 am-tap"
         :disabled="pullingContinueMobile"
         data-mobile-continue-btn
         @click="handleContinueFromRemoteOnMobile"
       >
-        <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5" />
-        <span>{{ pullingContinueMobile ? '接力中' : '继续播放' }}</span>
+        <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3" />
+        <span>{{ pullingContinueMobile ? '接力中' : '继续' }}</span>
       </button>
       <button
         type="button"
-        class="w-7 h-7 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 am-tap"
+        class="w-6.5 h-6.5 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 am-tap"
         aria-label="关闭续播提示"
         @click="connect.dismissContinuePlayingPrompt()"
       >

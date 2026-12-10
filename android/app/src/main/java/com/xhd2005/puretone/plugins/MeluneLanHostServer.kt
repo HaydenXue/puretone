@@ -1,9 +1,14 @@
 package com.xhd2005.puretone.plugins
 
+import android.content.ContentValues
 import android.content.Context
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +16,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
@@ -391,16 +397,6 @@ class MeluneLanHostServer(
                 }
             }
 
-            val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 8 * 1024 * 1024)
-            val bodyBytes = ByteArray(contentLen)
-            var readSoFar = 0
-            while (readSoFar < contentLen) {
-                val n = input.read(bodyBytes, readSoFar, contentLen - readSoFar)
-                if (n <= 0) break
-                readSoFar += n
-            }
-            val bodyStr = String(bodyBytes, 0, readSoFar, StandardCharsets.UTF_8)
-
             val qIdx = rawTarget.indexOf('?')
             val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
             val query = parseQuery(if (qIdx >= 0) rawTarget.substring(qIdx + 1) else "")
@@ -415,6 +411,43 @@ class MeluneLanHostServer(
                 sendJson(out, 503, JSONObject().put("ok", false).put("error", "设备当前未开启被控接力"))
                 return
             }
+
+            // Streaming binary track upload (up to 256 MB FLAC/DSD — zero RAM buffering!)
+            if (method == "POST" && path == "/api/v1/transfer/track") {
+                val authHdr = headers["authorization"].orEmpty()
+                val bearer = if (authHdr.startsWith("Bearer ", ignoreCase = true)) {
+                    authHdr.substring(7).trim()
+                } else {
+                    query["token"].orEmpty().trim()
+                }
+                val peer = lookupToken(bearer)
+                if (peer == null) {
+                    sendJson(out, 401, JSONObject().put("ok", false).put("error", "未授权，请重新配对"))
+                    return
+                }
+                val streamLen = (headers["content-length"]?.toLongOrNull() ?: 0L).coerceIn(0L, 256L * 1024L * 1024L)
+                if (streamLen <= 0L) {
+                    sendJson(out, 400, JSONObject().put("ok", false).put("error", "传输音频内容为空"))
+                    return
+                }
+                socket.soTimeout = 60_000
+                val rawName = query["name"].orEmpty().ifEmpty {
+                    URLDecoder.decode(headers["x-file-name"].orEmpty(), "UTF-8")
+                }
+                val autoPlay = query["autoPlay"] == "1" || query["autoPlay"].equals("true", ignoreCase = true)
+                receiveStreamedTrack(input, out, streamLen, rawName, autoPlay, peer)
+                return
+            }
+
+            val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 8 * 1024 * 1024)
+            val bodyBytes = ByteArray(contentLen)
+            var readSoFar = 0
+            while (readSoFar < contentLen) {
+                val n = input.read(bodyBytes, readSoFar, contentLen - readSoFar)
+                if (n <= 0) break
+                readSoFar += n
+            }
+            val bodyStr = String(bodyBytes, 0, readSoFar, StandardCharsets.UTF_8)
 
             if (method == "GET" && path == "/api/v1/challenge") {
                 val nonce = randomHex(12)
@@ -528,10 +561,17 @@ class MeluneLanHostServer(
 
                 method == "POST" && path == "/api/v1/control" -> {
                     val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                    val cmd = parsed.optString("command")
+                    if (cmd == "volume" && parsed.has("value")) {
+                        val rawVol = parsed.optDouble("value", Double.NaN)
+                        if (!rawVol.isNaN()) {
+                            applySystemMediaVolume(rawVol.toFloat())
+                        }
+                    }
                     emitEvent(
                         "remote-command",
                         JSONObject().apply {
-                            put("command", parsed.optString("command"))
+                            put("command", cmd)
                             if (parsed.has("value")) put("value", parsed.opt("value"))
                             put("fromDeviceId", peer.deviceId)
                             put("fromDeviceName", peer.deviceName)
@@ -715,10 +755,135 @@ class MeluneLanHostServer(
         return peer
     }
 
+    private fun readSystemMediaVolumeRatio(): Double {
+        return try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 1.0
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+            cur.toDouble() / max.toDouble()
+        } catch (_: Exception) {
+            1.0
+        }
+    }
+
+    private fun applySystemMediaVolume(ratio: Float) {
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = Math.round(ratio.coerceIn(0f, 1f) * max).coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        } catch (_: Exception) {
+            // non-fatal
+        }
+    }
+
+    private fun receiveStreamedTrack(
+        input: BufferedInputStream,
+        out: OutputStream,
+        totalBytes: Long,
+        rawFileName: String,
+        autoPlay: Boolean,
+        peer: PeerClient,
+    ) {
+        val safeName = sanitizeReceivedFileName(rawFileName)
+        val ext = safeName.substringAfterLast('.', "").uppercase()
+        val mime = guessMimeType(ext)
+        try {
+            var savedUriStr = ""
+            var written = 0L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, safeName)
+                    put(MediaStore.Audio.Media.MIME_TYPE, mime)
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/MELUNE")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+                val resolver = appContext.contentResolver
+                val itemUri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("无法写入系统音乐目录")
+                try {
+                    resolver.openOutputStream(itemUri)?.use { dst ->
+                        val buf = ByteArray(64 * 1024)
+                        var remaining = totalBytes
+                        while (remaining > 0L) {
+                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                            val n = input.read(buf, 0, toRead)
+                            if (n <= 0) break
+                            dst.write(buf, 0, n)
+                            written += n.toLong()
+                            remaining -= n.toLong()
+                        }
+                        dst.flush()
+                    } ?: throw IllegalStateException("无法打开写入流")
+                    val doneVals = ContentValues().apply {
+                        put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(itemUri, doneVals, null, null)
+                    savedUriStr = itemUri.toString()
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(itemUri, null, null) }
+                    throw e
+                }
+            } else {
+                val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+                    ?: File(appContext.filesDir, "Music")
+                val targetDir = File(baseDir, "MELUNE").apply { mkdirs() }
+                val targetFile = File(targetDir, safeName)
+                FileOutputStream(targetFile).use { dst ->
+                    val buf = ByteArray(64 * 1024)
+                    var remaining = totalBytes
+                    while (remaining > 0L) {
+                        val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                        val n = input.read(buf, 0, toRead)
+                        if (n <= 0) break
+                        dst.write(buf, 0, n)
+                        written += n.toLong()
+                        remaining -= n.toLong()
+                    }
+                    dst.flush()
+                }
+                savedUriStr = Uri.fromFile(targetFile).toString()
+                runCatching {
+                    MediaScannerConnection.scanFile(appContext, arrayOf(targetFile.absolutePath), arrayOf(mime), null)
+                }
+            }
+
+            emitEvent(
+                "track-received",
+                JSONObject().apply {
+                    put("fileName", safeName)
+                    put("path", savedUriStr)
+                    put("sizeBytes", written)
+                    put("fromDeviceName", peer.deviceName)
+                    put("autoPlay", autoPlay)
+                },
+            )
+            sendJson(
+                out,
+                200,
+                JSONObject().apply {
+                    put("ok", true)
+                    put("fileName", safeName)
+                    put("path", savedUriStr)
+                    put("sizeBytes", written)
+                },
+            )
+        } catch (e: Exception) {
+            sendJson(out, 500, JSONObject().put("ok", false).put("error", e.message ?: "保存音频失败"))
+        }
+    }
+
+    private fun sanitizeReceivedFileName(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_").trim('.')
+        return if (cleaned.isNotEmpty()) cleaned else "melune_track_${System.currentTimeMillis()}.flac"
+    }
+
     private fun computeLiveSnapshot(): JSONObject {
         val copy = JSONObject(playbackSnapshot.toString())
         val isPlaying = copy.optBoolean("isPlaying", false)
         val updatedAt = snapshotUpdatedAtMs.get()
+        copy.put("updatedAtMs", updatedAt)
+        copy.put("volume", readSystemMediaVolumeRatio())
         if (isPlaying && updatedAt > 0L) {
             val elapsed = (System.currentTimeMillis() - updatedAt).coerceIn(0L, 12_000L)
             val basePos = copy.optLong("positionMs", 0L).coerceAtLeast(0L)

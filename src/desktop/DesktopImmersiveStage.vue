@@ -169,7 +169,35 @@ onUnmounted(() => {
 const stageModes = computed<Array<{ id: DesktopImmersiveMode; label: string }>>(() => [
   { id: 'studio', label: t('desktop.stage.modeStudio') },
   { id: 'centered', label: t('desktop.stage.modeCentered') },
+  { id: 'vinyl', label: '黑胶舞台' },
 ]);
+
+const currentTrackOffsetKey = computed(() => {
+  const s = player.currentSong;
+  return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
+});
+
+const currentLyricOffsetMs = computed(() =>
+  currentTrackOffsetKey.value ? settings.getLyricOffset(currentTrackOffsetKey.value) : 0,
+);
+
+const currentLyricOffsetLabel = computed(() => {
+  const sec = currentLyricOffsetMs.value / 1000;
+  if (Math.abs(sec) < 0.01) return '0.0s';
+  return `${sec > 0 ? '+' : ''}${sec.toFixed(1)}s`;
+});
+
+function nudgeLyricOffset(deltaMs: number) {
+  if (!currentTrackOffsetKey.value) return;
+  const next = settings.adjustLyricOffset(currentTrackOffsetKey.value, deltaMs);
+  ui.showToast(`歌词偏移已调整为 ${next >= 0 ? '+' : ''}${(next / 1000).toFixed(1)}s`);
+}
+
+function resetCurrentLyricOffset() {
+  if (!currentTrackOffsetKey.value) return;
+  settings.resetLyricOffset(currentTrackOffsetKey.value);
+  ui.showToast('已重置本曲歌词偏移');
+}
 
 const stageCoverSlotRef = ref<HTMLElement | null>(null);
 const stageMetaSlotRef = ref<HTMLElement | null>(null);
@@ -538,6 +566,37 @@ function onScrubCancel() {
         </div>
 
         <div class="flex items-center gap-2">
+          <!-- Single-Track Lyric Offset Fine-Tuner Pill (-0.5s / 0.0s / +0.5s) -->
+          <div
+            v-if="player.currentSong"
+            class="h-9 px-1.5 rounded-full border border-white/16 bg-white/10 backdrop-blur-xl inline-flex items-center gap-0.5 text-[11px] font-semibold text-white/90"
+            title="单曲歌词时间轴微调（点击中间重置）"
+            data-stage-lyric-offset-pill
+          >
+            <button
+              type="button"
+              class="h-6.5 px-2 rounded-full border-0 bg-transparent hover:bg-white/16 text-white/85 cursor-pointer tabular-nums"
+              @click.stop="nudgeLyricOffset(-500)"
+            >
+              −0.5s
+            </button>
+            <button
+              type="button"
+              class="h-6.5 px-1.5 rounded-full border-0 bg-transparent hover:bg-white/14 cursor-pointer tabular-nums min-w-[38px] text-center"
+              :class="currentLyricOffsetMs !== 0 ? 'text-[#ffd60a] font-bold' : 'text-white/65'"
+              @click.stop="resetCurrentLyricOffset"
+            >
+              {{ currentLyricOffsetLabel }}
+            </button>
+            <button
+              type="button"
+              class="h-6.5 px-2 rounded-full border-0 bg-transparent hover:bg-white/16 text-white/85 cursor-pointer tabular-nums"
+              @click.stop="nudgeLyricOffset(500)"
+            >
+              +0.5s
+            </button>
+          </div>
+
           <button
             v-if="player.currentSong"
             type="button"
@@ -780,7 +839,169 @@ function onScrubCancel() {
           </div>
         </div>
 
-        <!-- Mode 2: Centered Pure Lyrics (Apple Music / Poetry Stage) -->
+        <!-- Mode 2: Spinning Vinyl Record Turntable Stage (EchoMusic / Audiophile Vinyl Showcase) -->
+        <div
+          v-else-if="desktop.immersiveMode === 'vinyl'"
+          class="w-full max-w-[1280px] h-full px-10 pb-8 grid grid-cols-12 gap-12 items-center"
+          data-stage-vinyl-view
+        >
+          <div class="col-span-5 flex flex-col items-center justify-center relative">
+            <!-- Luminous Turntable Aura -->
+            <div
+              class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[58%] w-[410px] h-[410px] rounded-full pointer-events-none blur-[80px] transition-all duration-700"
+              :style="{
+                background: `radial-gradient(circle, var(--stage-accent) 0%, var(--stage-fluid-1) 46%, transparent 74%)`,
+                opacity: player.isPlaying ? String((0.32 + Number(player.audioEnergy || 0) * 0.36).toFixed(3)) : '0.16',
+              }"
+            />
+
+            <!-- Turntable Platter + Metallic Tonearm -->
+            <div ref="stageCoverSlotRef" class="relative z-10 w-[332px] h-[332px] xl:w-[374px] xl:h-[374px] flex items-center justify-center">
+              <!-- Metallic Tonearm (pivots gracefully onto disc when playing) -->
+              <svg
+                viewBox="0 0 120 180"
+                class="dt-vinyl-tonearm absolute -top-4 -right-2 w-[96px] h-[144px] z-20 pointer-events-none"
+                :class="player.isPlaying ? 'is-engaged' : 'is-parked'"
+                aria-hidden="true"
+              >
+                <circle cx="88" cy="24" r="16" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.42)" stroke-width="2" />
+                <circle cx="88" cy="24" r="6" fill="rgba(255,255,255,0.85)" />
+                <path d="M88 24 L74 114 L46 146" fill="none" stroke="url(#tonearmGrad)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+                <rect x="34" y="138" width="16" height="24" rx="4" transform="rotate(38 42 150)" fill="#e2e8f0" stroke="#475569" stroke-width="1.5" />
+                <defs>
+                  <linearGradient id="tonearmGrad" x1="88" y1="24" x2="46" y2="146" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f8fafc" />
+                    <stop offset="55%" stop-color="#cbd5e1" />
+                    <stop offset="100%" stop-color="#94a3b8" />
+                  </linearGradient>
+                </defs>
+              </svg>
+
+              <!-- Outer Glass Rim + Spinning Vinyl Disc -->
+              <div class="w-[308px] h-[308px] xl:w-[348px] xl:h-[348px] rounded-full p-2.5 bg-white/10 border border-white/18 backdrop-blur-xl shadow-2xl flex items-center justify-center">
+                <div
+                  class="dt-vinyl-disc w-full h-full rounded-full flex items-center justify-center relative"
+                  :class="player.isPlaying ? 'is-spinning' : 'is-paused'"
+                >
+                  <!-- Center Album Label -->
+                  <div class="w-[56%] h-[56%] rounded-full overflow-hidden border-[3px] border-black/80 shadow-xl relative bg-[#111520]">
+                    <img v-if="displayedCoverUrl" :src="displayedCoverUrl" alt="" class="w-full h-full object-cover" />
+                    <div v-else class="w-full h-full flex items-center justify-center text-white/40">
+                      <Icon :icon="iconMusic" class="w-12 h-12" />
+                    </div>
+                    <!-- Spindle Center Hole -->
+                    <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-[#0b0d14] border-2 border-white/35 shadow-inner" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div ref="stageMetaSlotRef" class="relative z-10 w-full max-w-[376px] mt-5">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <h2 class="text-[22px] font-bold tracking-tight truncate m-0 leading-snug">
+                    {{ player.currentSong?.title || t('app.fullName') }}
+                  </h2>
+                  <p class="text-[14px] text-white/70 truncate mt-1 mb-0 font-medium">
+                    {{ player.currentSong?.artist || '' }}
+                  </p>
+                </div>
+                <button
+                  v-if="player.currentSong"
+                  type="button"
+                  class="w-9 h-9 rounded-full border border-white/12 bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0 transition-colors dt-spring-press"
+                  @click="player.toggleFavorite(player.currentSong)"
+                >
+                  <Icon
+                    :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+                    class="w-5 h-5"
+                    :class="player.isCurrentFavorite ? 'text-[#ff3b6b]' : 'text-white/82'"
+                  />
+                </button>
+              </div>
+
+              <!-- 60fps Draggable Scrubber -->
+              <div class="mt-4">
+                <div
+                  ref="stageScrubberRef"
+                  class="group relative h-5 flex items-center cursor-pointer touch-none"
+                  @pointerdown="onScrubDown"
+                  @pointermove="onScrubMove"
+                  @pointerup="onScrubUp"
+                  @pointercancel="onScrubCancel"
+                  @pointerleave="hoverRatio = null"
+                >
+                  <div class="relative w-full h-1.5 group-hover:h-2 rounded-full bg-white/18 overflow-hidden transition-all">
+                    <div
+                      v-if="climaxSpan"
+                      class="absolute top-0 bottom-0 rounded-full pointer-events-none"
+                      :style="{
+                        left: climaxSpan.leftPct,
+                        width: climaxSpan.widthPct,
+                        background: 'color-mix(in srgb, var(--stage-accent) 62%, rgba(255, 255, 255, 0.35))',
+                      }"
+                    />
+                    <div
+                      class="relative z-[1] h-full rounded-full transition-none"
+                      :style="{
+                        width: `${(progressRatio * 100).toFixed(3)}%`,
+                        background: 'linear-gradient(90deg, var(--stage-accent), #ffffff)',
+                      }"
+                    />
+                  </div>
+                </div>
+                <div class="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-white/55">
+                  <span>{{ formatTime(displayedCurrentMs) }}</span>
+                  <button
+                    v-if="climaxSpan"
+                    type="button"
+                    class="h-5.5 px-2.5 rounded-full border border-white/18 bg-white/10 hover:bg-white/20 text-white/90 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    @click="player.jumpToClimax()"
+                  >
+                    <Icon :icon="iconSparkles" class="w-3 h-3" />
+                    <span>{{ t('desktop.climax.jump') }} {{ formatTime(climaxSpan.startMs) }}</span>
+                  </button>
+                  <span>{{ formatTime(durationMs) }}</span>
+                </div>
+              </div>
+
+              <!-- Transport -->
+              <div class="mt-4 flex items-center justify-center gap-7">
+                <button
+                  type="button"
+                  class="w-10 h-10 rounded-full border-0 bg-transparent hover:bg-white/12 text-white flex items-center justify-center cursor-pointer"
+                  @click="player.previous()"
+                >
+                  <Icon :icon="iconPlayerTrackPrevFilled" class="w-6 h-6" />
+                </button>
+                <button
+                  type="button"
+                  class="w-13 h-13 rounded-full border-0 bg-white text-[#10131e] hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer shadow-xl"
+                  @click="player.togglePlay()"
+                >
+                  <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-6 h-6" />
+                </button>
+                <button
+                  type="button"
+                  class="w-10 h-10 rounded-full border-0 bg-transparent hover:bg-white/12 text-white flex items-center justify-center cursor-pointer"
+                  @click="player.next()"
+                >
+                  <Icon :icon="iconPlayerTrackNextFilled" class="w-6 h-6" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div ref="stageLyricsColRef" class="col-span-7 h-full py-4 min-h-0">
+            <KrcLyricsView
+              v-if="stageContentReady"
+              :active="desktop.immersiveOpen && desktop.immersiveMode === 'vinyl'"
+              theme="dark"
+            />
+          </div>
+        </div>
+
+        <!-- Mode 3: Centered Pure Lyrics (Apple Music / Poetry Stage) -->
         <div
           v-else
           class="w-full max-w-[940px] h-full px-8 pb-6 flex flex-col"
@@ -883,3 +1104,48 @@ function onScrubCancel() {
     </div>
   </Transition>
 </template>
+
+<style scoped>
+.dt-vinyl-disc {
+  background:
+    radial-gradient(circle at center, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 32%, transparent 33%),
+    repeating-radial-gradient(
+      circle at center,
+      #141720 0px,
+      #141720 2px,
+      #0c0e15 3px,
+      #1a1e2a 4px
+    );
+  box-shadow:
+    inset 0 0 28px rgba(0, 0, 0, 0.82),
+    0 24px 64px rgba(0, 0, 0, 0.62);
+  animation: dt-vinyl-rotate 22s linear infinite;
+}
+
+.dt-vinyl-disc.is-paused {
+  animation-play-state: paused;
+}
+
+.dt-vinyl-tonearm {
+  transform-origin: 73% 14%;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.48));
+}
+
+.dt-vinyl-tonearm.is-engaged {
+  transform: rotate(0deg);
+}
+
+.dt-vinyl-tonearm.is-parked {
+  transform: rotate(-28deg);
+}
+
+@keyframes dt-vinyl-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+</style>

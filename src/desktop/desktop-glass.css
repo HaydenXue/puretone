@@ -100,20 +100,29 @@ body.is-desktop-mode {
    in either light or dark mode. Actual scrolling feedback is rendered by a fixed GPU
    overlay pill managed by `useDesktopOverlayScrollbars.ts`.
    ============================================================================ */
+body.is-desktop-mode,
 body.is-desktop-mode *,
 body.is-desktop-mode .am-scroll,
 .dt-scroll {
   scrollbar-width: none !important;
+  scrollbar-gutter: auto !important;
   -ms-overflow-style: none !important;
 }
 
 body.is-desktop-mode *::-webkit-scrollbar,
 body.is-desktop-mode .am-scroll::-webkit-scrollbar,
-.dt-scroll::-webkit-scrollbar {
+.dt-scroll::-webkit-scrollbar,
+body.is-desktop-mode *::-webkit-scrollbar-track,
+body.is-desktop-mode *::-webkit-scrollbar-thumb,
+body.is-desktop-mode *::-webkit-scrollbar-corner,
+.dt-scroll::-webkit-scrollbar-track,
+.dt-scroll::-webkit-scrollbar-thumb,
+.dt-scroll::-webkit-scrollbar-corner {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
   background: transparent !important;
+  border: 0 !important;
 }
 
 .dt-floating-scrollbar {

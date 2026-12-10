@@ -163,15 +163,25 @@ const playModeLabel = computed(() => {
 const qualityBadge = computed(() => {
   const sp = player.activeAudioSpec;
   if (sp && sp.codec) {
-    if (sp.codec.toUpperCase().startsWith('DSD')) {
-      return { text: sp.codec.toUpperCase(), accent: true };
+    const codecUpper = sp.codec.toUpperCase();
+    if (codecUpper.startsWith('DSD')) {
+      return { text: codecUpper, accent: true };
     }
-    const hiRes = sp.sampleRate >= 48000 && sp.bitDepth >= 24;
-    if (hiRes) return { text: 'Hi-Res', accent: true };
-    if (sp.codec === 'FLAC' || sp.codec === 'ALAC' || sp.codec === 'WAV') {
-      return { text: sp.codec, accent: true };
+    const srShort = sp.sampleRate
+      ? `${(sp.sampleRate / 1000).toFixed(sp.sampleRate % 1000 === 0 ? 0 : 1)}k`
+      : '';
+    const bitShort = sp.bitDepth ? `${sp.bitDepth}b` : '';
+    const specTail = [srShort, bitShort].filter(Boolean).join('/');
+    if (sp.sampleRate >= 48000 && sp.bitDepth >= 24) {
+      return { text: specTail ? `${codecUpper} · ${specTail}` : 'Hi-Res', accent: true };
     }
-    return { text: sp.bitrateKbps >= 256 ? 'HQ' : sp.codec, accent: false };
+    if (codecUpper === 'FLAC' || codecUpper === 'ALAC' || codecUpper === 'WAV') {
+      return { text: specTail ? `${codecUpper} · ${specTail}` : codecUpper, accent: true };
+    }
+    if (sp.bitrateKbps >= 256) {
+      return { text: `HQ · ${sp.bitrateKbps}k`, accent: false };
+    }
+    return { text: codecUpper, accent: false };
   }
   const q = player.activeStreamQuality || settings.quality;
   if (q === 'high') return { text: 'Hi-Res', accent: true };

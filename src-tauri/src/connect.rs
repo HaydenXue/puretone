@@ -190,6 +190,10 @@ pub struct ConnectPlaybackSnapshot {
     pub queue_json: String,
     pub current_index: i64,
     pub stats_json: String,
+    #[serde(default)]
+    pub paused_at_ms: u64,
+    #[serde(default)]
+    pub updated_at_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1714,6 +1718,121 @@ pub fn echo_connect_disconnect_client(
     connect.info()
 }
 
+/// Streams a local audio file (FLAC/DSD/MP3/etc.) directly from disk to a peer MELUNE device
+/// over raw HTTP/1.1 TCP in 64 KB chunks (zero WebView Base64 overhead, constant memory).
+#[tauri::command]
+pub async fn echo_connect_send_local_track(
+    file_path: String,
+    file_name: String,
+    host_ip: String,
+    port: u16,
+    token: String,
+    auto_play: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let path = normalize_local_audio_path(&file_path);
+    if !path.is_file() {
+        return Err("本地音频文件不存在或无法读取".to_string());
+    }
+    let safe_name = sanitize_file_name(
+        if file_name.trim().is_empty() {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("track.audio")
+        } else {
+            file_name.trim()
+        },
+    );
+    let mut file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|e| format!("打开本地音频失败: {e}"))?;
+    let file_size = file
+        .metadata()
+        .await
+        .map_err(|e| e.to_string())?
+        .len();
+    if file_size == 0 || file_size > 256 * 1024 * 1024 {
+        return Err("音频文件为空或超过 256 MB 局域网传输上限".to_string());
+    }
+
+    let addr = format!("{}:{}", host_ip.trim(), port);
+    let mut stream = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(&addr))
+        .await
+        .map_err(|_| "连接远端设备超时".to_string())?
+        .map_err(|e| format!("无法连接到远端设备 ({addr}): {e}"))?;
+
+    let encoded_name = percent_encode_query(&safe_name);
+    let auto_flag = if auto_play.unwrap_or(false) { "1" } else { "0" };
+    let head = format!(
+        "POST /api/v1/transfer/track?name={encoded_name}&autoPlay={auto_flag} HTTP/1.1\r\n\
+         Host: {addr}\r\n\
+         Authorization: Bearer {}\r\n\
+         Content-Type: application/octet-stream\r\n\
+         X-File-Name: {encoded_name}\r\n\
+         Content-Length: {file_size}\r\n\
+         Connection: close\r\n\r\n",
+        token.trim()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .map_err(|e| format!("发送请求头失败: {e}"))?;
+
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .await
+            .map_err(|e| format!("读取本地文件失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        stream
+            .write_all(&buf[..n])
+            .await
+            .map_err(|e| format!("写入远端设备失败: {e}"))?;
+    }
+    let _ = stream.flush().await;
+
+    let mut resp_buf = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(15), stream.read_to_end(&mut resp_buf)).await;
+    let resp_text = String::from_utf8_lossy(&resp_buf);
+    let status_code = resp_text
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let body_part = resp_text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.trim())
+        .unwrap_or("{}");
+    if status_code == 200 {
+        let parsed = serde_json::from_str::<serde_json::Value>(body_part).unwrap_or_else(|_| {
+            serde_json::json!({ "ok": true, "fileName": safe_name, "sizeBytes": file_size })
+        });
+        Ok(parsed)
+    } else {
+        let err_msg = serde_json::from_str::<serde_json::Value>(body_part)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(|s| s.to_string()))
+            .unwrap_or_else(|| format!("远端接收失败 (HTTP {status_code})"));
+        Err(err_msg)
+    }
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        let ch = *b as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
 pub fn is_lossless_format(fmt: &str) -> bool {
     matches!(
         fmt.trim().to_uppercase().as_str(),
@@ -1728,6 +1847,7 @@ pub fn compute_live_snapshot(
     current_now_ms: u64,
 ) -> ConnectPlaybackSnapshot {
     let mut out = snap.clone();
+    out.updated_at_ms = updated_at_ms;
     if snap.is_playing && updated_at_ms > 0 && current_now_ms >= updated_at_ms {
         let elapsed = current_now_ms.saturating_sub(updated_at_ms).min(2500);
         let live_pos = snap.position_ms.saturating_add(elapsed);

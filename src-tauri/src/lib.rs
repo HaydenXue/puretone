@@ -282,6 +282,10 @@ fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyr
     .resizable(true)
     .focused(false);
 
+    #[cfg(target_os = "windows")]
+    let builder = builder
+        .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar");
+
     if let Ok(win) = builder.build() {
         let locked = app
             .try_state::<DesktopAppState>()
@@ -701,6 +705,28 @@ async fn echo_sys_set_mini_mode(app: AppHandle, enabled: bool) -> Result<Desktop
     Ok(set_mini_mode_internal(&app, enabled))
 }
 
+#[tauri::command]
+async fn echo_sys_set_mini_size(app: AppHandle, height: f64) -> Result<(), String> {
+    if let Some(ds) = app.try_state::<DesktopAppState>() {
+        if !ds.mini_mode.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let clamped_h = height.clamp(112.0, 440.0);
+        let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, clamped_h)));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn echo_sys_set_mini_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_always_on_top(enabled);
+    }
+    Ok(enabled)
+}
+
 /// Async command prevents Windows WebView2 main-thread deadlock when building secondary windows.
 #[tauri::command]
 async fn echo_sys_desktop_lyrics_toggle(
@@ -844,6 +870,10 @@ fn ensure_tray_menu_window(app: &AppHandle, show_at: Option<(f64, f64)>) {
     .resizable(false)
     .visible(visible)
     .focused(visible);
+
+    #[cfg(target_os = "windows")]
+    let builder = builder
+        .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar");
 
     if let Ok(win) = builder.build() {
         let app_ev = app.clone();
@@ -1332,6 +1362,7 @@ pub fn run() {
             connect::echo_connect_update_snapshot,
             connect::echo_connect_sync_local_library,
             connect::echo_connect_disconnect_client,
+            connect::echo_connect_send_local_track,
             // Desktop Window, MiniPlayer, Floating Lyrics, System & Theme
             echo_sys_launch_flags,
             echo_sys_save_image,
@@ -1343,6 +1374,8 @@ pub fn run() {
             echo_sys_window_state,
             echo_sys_window_action,
             echo_sys_set_mini_mode,
+            echo_sys_set_mini_size,
+            echo_sys_set_mini_always_on_top,
             echo_sys_desktop_lyrics_toggle,
             echo_sys_desktop_lyrics_set_locked,
             echo_sys_desktop_lyrics_reset_pos,

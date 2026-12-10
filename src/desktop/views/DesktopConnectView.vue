@@ -25,10 +25,20 @@ import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-f
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
+import iconVolume from '@iconify/icons-tabler/volume';
+import iconVolumeOff from '@iconify/icons-tabler/volume-off';
+import iconRepeat from '@iconify/icons-tabler/repeat';
+import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
+import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
+import iconPlaylist from '@iconify/icons-tabler/playlist';
+import iconSend from '@iconify/icons-tabler/send';
+import iconHistory from '@iconify/icons-tabler/history';
+import iconSearch from '@iconify/icons-tabler/search';
+import iconCornerDownRight from '@iconify/icons-tabler/corner-down-right';
 import {
   formatDevicePlatformLabel,
   useConnectStore,
-  type PairedConnectHost,
+  type SelectableConnectPeer,
 } from '@/services/sync/meluneConnectService';
 import { executeFullWebDavSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
@@ -36,14 +46,18 @@ import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
-import { echoSystem } from '@/native/echoSystem';
+import { echoSystem, type LocalAudioTrackInfo } from '@/native/echoSystem';
 import { tauriSystemBridge, type ConnectPeerInfo } from '@/platform/tauriBridges';
+import type { PlayMode } from '@/types/music';
 import { buildQrSvgPath } from '@/utils/qrSvg';
 import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
 
 defineOptions({ name: 'DesktopConnectView' });
 
 type ConnectTab = 'lan' | 'cloud';
+type RemoteSubTab = 'queue' | 'transfer' | 'nas';
+
+const LOCAL_FOLDERS_KV_KEY = 'desktop.localFolders.v1';
 
 const router = useRouter();
 const connect = useConnectStore();
@@ -57,36 +71,63 @@ const tabDirection = ref<'forward' | 'backward'>('forward');
 const syncingNas = ref(false);
 const davStatusMsg = ref('');
 const davStatusOk = ref<boolean | null>(null);
-const remoteNasOpen = ref(false);
+const remoteSubTab = ref<RemoteSubTab>('queue');
 const pinTargetPeer = ref<ConnectPeerInfo | null>(null);
 const pinInput = ref('');
 const pairingPeer = ref(false);
 
-// Interactive remote progress scrubber for PC controlling Phone/Tablet
+// PC Local tracks picker for One-Click Wireless Transfer (FLAC/DSD -> Phone/Tablet)
+const pcLocalTracks = ref<LocalAudioTrackInfo[]>([]);
+const loadingLocalTracks = ref(false);
+const transferSearch = ref('');
+const transferAutoPlay = ref(true);
+const transferringPath = ref('');
+
+// Interactive remote progress scrubber & 120Hz volume slider for PC controlling Phone/Tablet
 const pcSeekTrackRef = ref<HTMLElement | null>(null);
 const pcDraggingSeek = ref(false);
 const pcDragSeekMs = ref(0);
 let pcSeekHoldUntil = 0;
+
+const pcVolTrackRef = ref<HTMLElement | null>(null);
+const pcRemoteVolPct = ref(80);
+const pcDraggingVol = ref(false);
+let pcVolHoldUntil = 0;
+let pcVolSendTimer: ReturnType<typeof setTimeout> | null = null;
+let pcLastVolSentAt = 0;
+let pcPendingVolPct: number | null = null;
 
 const remotePb = computed(() => connect.remoteStatus?.playback || null);
 const remotePlatformLabel = computed(() =>
   formatDevicePlatformLabel(connect.activeRemoteHost?.platform || 'android-phone'),
 );
 
-const nearbyRemotePeers = computed<Array<(PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }>>(() => {
-  const map = new Map<string, (PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }>();
-  for (const h of connect.pairedHosts) {
-    if (h.deviceId && h.deviceId !== connect.hostInfo.deviceId) {
-      map.set(h.deviceId, { ...h, isPaired: true });
-    }
-  }
-  for (const d of connect.discoveredHosts) {
-    if (!d.deviceId || d.deviceId === connect.hostInfo.deviceId) continue;
-    const prev = map.get(d.deviceId);
-    map.set(d.deviceId, { ...d, isPaired: Boolean(prev?.isPaired) });
-  }
-  return Array.from(map.values());
+const nearbyRemotePeers = computed<SelectableConnectPeer[]>(() => connect.uniqueSelectablePeers);
+
+const filteredTransferTracks = computed<LocalAudioTrackInfo[]>(() => {
+  const q = transferSearch.value.trim().toLowerCase();
+  const list = pcLocalTracks.value;
+  if (!q) return list.slice(0, 40);
+  return list
+    .filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.fileName.toLowerCase().includes(q) ||
+        t.format.toLowerCase().includes(q),
+    )
+    .slice(0, 40);
 });
+
+watch(
+  () => remotePb.value?.volume,
+  (vol) => {
+    if (typeof vol !== 'number' || !Number.isFinite(vol)) return;
+    if (pcDraggingVol.value || Date.now() < pcVolHoldUntil) return;
+    pcRemoteVolPct.value = Math.max(0, Math.min(100, Math.round(vol * 100)));
+  },
+  { immediate: true },
+);
 
 const pcDisplaySeekMs = computed(() => {
   const dur = Math.max(0, Number(remotePb.value?.durationMs || 0));
@@ -146,7 +187,128 @@ function onPcSeekPointerEnd(e: PointerEvent) {
   void connect.sendRemoteControl('seek', pcDragSeekMs.value);
 }
 
-async function handleSelectRemotePeer(peer: (PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }) {
+function schedulePcRemoteVol(pct: number, immediate = false) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  pcPendingVolPct = clamped;
+  const elapsed = Date.now() - pcLastVolSentAt;
+  const flush = () => {
+    if (pcVolSendTimer) {
+      clearTimeout(pcVolSendTimer);
+      pcVolSendTimer = null;
+    }
+    if (pcPendingVolPct === null) return;
+    const target = pcPendingVolPct;
+    pcPendingVolPct = null;
+    pcLastVolSentAt = Date.now();
+    void connect.sendRemoteControl('volume', target / 100, { skipImmediatePoll: true });
+  };
+  if (immediate || elapsed >= 80) flush();
+  else if (!pcVolSendTimer) pcVolSendTimer = setTimeout(flush, 80 - elapsed);
+}
+
+function computePcVolPct(clientX: number): number {
+  const el = pcVolTrackRef.value;
+  if (!el) return pcRemoteVolPct.value;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0) return pcRemoteVolPct.value;
+  return Math.round(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * 100);
+}
+
+function onPcVolPointerDown(e: PointerEvent) {
+  (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+  pcDraggingVol.value = true;
+  pcVolHoldUntil = Date.now() + 900;
+  pcRemoteVolPct.value = computePcVolPct(e.clientX);
+  schedulePcRemoteVol(pcRemoteVolPct.value, false);
+}
+
+function onPcVolPointerMove(e: PointerEvent) {
+  if (!pcDraggingVol.value) return;
+  pcVolHoldUntil = Date.now() + 900;
+  const next = computePcVolPct(e.clientX);
+  if (next !== pcRemoteVolPct.value) {
+    pcRemoteVolPct.value = next;
+    schedulePcRemoteVol(next, false);
+  }
+}
+
+function onPcVolPointerEnd(e: PointerEvent) {
+  if (!pcDraggingVol.value) return;
+  (e.currentTarget as HTMLElement | null)?.releasePointerCapture?.(e.pointerId);
+  pcDraggingVol.value = false;
+  pcVolHoldUntil = Date.now() + 900;
+  schedulePcRemoteVol(pcRemoteVolPct.value, true);
+}
+
+function getPlayModeIcon(mode?: string) {
+  if (mode === 'shuffle') return iconArrowsShuffle;
+  if (mode === 'repeat-one') return iconRepeatOnce;
+  return iconRepeat;
+}
+
+function getPlayModeLabel(mode?: string): string {
+  if (mode === 'shuffle') return '随机播放';
+  if (mode === 'repeat-one') return '单曲循环';
+  return '列表循环';
+}
+
+async function handleCycleRemotePlayMode() {
+  const cur = (remotePb.value?.playMode || 'sequence') as PlayMode;
+  const next: PlayMode = cur === 'sequence' ? 'shuffle' : cur === 'shuffle' ? 'repeat-one' : 'sequence';
+  const ok = await connect.sendRemoteControl('playMode', next);
+  if (ok) ui.showToast(`已将${remotePlatformLabel.value}切换为${getPlayModeLabel(next)}`);
+}
+
+async function handlePushCurrentSongNext() {
+  if (!player.currentSong) {
+    ui.showToast('当前电脑暂无正在播放的歌曲');
+    return;
+  }
+  const ok = await connect.pushSongNextToRemoteHost(player.currentSong);
+  if (ok) {
+    ui.showToast(`已将「${player.currentSong.title}」插播至${remotePlatformLabel.value}下一首`);
+  } else {
+    ui.showToast(connect.lastActionError || '插播失败');
+  }
+}
+
+async function loadPcLocalTracksForTransfer(force = false) {
+  if (loadingLocalTracks.value || (!force && pcLocalTracks.value.length > 0)) return;
+  loadingLocalTracks.value = true;
+  try {
+    let folders: string[] = [];
+    try {
+      const parsed = await echoSystem.kvGetJson<string[]>(LOCAL_FOLDERS_KV_KEY, []);
+      if (Array.isArray(parsed)) folders = parsed.filter((s): s is string => typeof s === 'string');
+    } catch {}
+    const res = await echoSystem.scanLocalAudio({ includeFolders: folders });
+    pcLocalTracks.value = res.tracks || [];
+  } finally {
+    loadingLocalTracks.value = false;
+  }
+}
+
+async function handleTransferLocalTrack(track: LocalAudioTrackInfo) {
+  if (connect.transferringTrack) return;
+  transferringPath.value = track.contentUri || track.id;
+  try {
+    const res = await connect.sendLocalTrackToActiveHost({
+      filePath: track.contentUri,
+      fileName: track.fileName || `${track.title}.${track.format.toLowerCase()}`,
+      autoPlay: transferAutoPlay.value,
+    });
+    ui.showToast(res.message, 3200);
+  } finally {
+    transferringPath.value = '';
+  }
+}
+
+function formatActivityTime(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+async function handleSelectRemotePeer(peer: SelectableConnectPeer) {
   const ok = await connect.selectTargetHost(peer, accounts.activeAccount?.userid);
   if (ok) {
     pinTargetPeer.value = null;
@@ -206,7 +368,7 @@ async function handlePushPcQueueToPeer() {
 }
 
 async function handlePullPeerQueueToPc() {
-  const res = await connect.pullHandoffFromRemoteHost();
+  const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
   if (!res.ok || !res.queue.length) {
     ui.showToast(res.error || '对方当前暂无可拉回的队列');
     return;
@@ -215,10 +377,12 @@ async function handlePullPeerQueueToPc() {
   ui.showToast(`已从「${connect.activeRemoteHost?.deviceName || '远端设备'}」拉回电脑继续播放`);
 }
 
-async function handleToggleRemoteNas() {
-  remoteNasOpen.value = !remoteNasOpen.value;
-  if (remoteNasOpen.value && connect.nasTracks.length === 0) {
+async function handleSwitchRemoteSubTab(next: RemoteSubTab) {
+  remoteSubTab.value = next;
+  if (next === 'nas' && connect.nasTracks.length === 0) {
     await connect.fetchRemoteNasLibrary('');
+  } else if (next === 'transfer' && pcLocalTracks.value.length === 0) {
+    await loadPcLocalTracksForTransfer();
   }
 }
 
@@ -286,6 +450,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   connect.stopRemoteStatusPolling();
+  if (pcVolSendTimer) clearTimeout(pcVolSendTimer);
 });
 
 async function handleRefreshNasIndex(silent = false) {
@@ -508,7 +673,7 @@ async function handleSyncWebDavNow() {
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[13px] bg-[var(--bg-subtle)]/55">
               <div class="min-w-0">
                 <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">智能续播提醒胶囊</div>
-                <div class="text-[11px] text-[var(--text-secondary)]">手机或平板正在播放而电脑未播时，底部自动弹出「立即接力」提示</div>
+                <div class="text-[11px] text-[var(--text-secondary)]">手机或平板正在播放或刚刚暂停（15 分钟内）时，底部自动浮出「立即接力」胶囊</div>
               </div>
               <button
                 type="button"
@@ -648,45 +813,65 @@ async function handleSyncWebDavNow() {
               </button>
             </div>
 
-            <!-- Live Connected Remote Device Mini Console -->
+            <!-- Live Connected Remote Device Continuity 2.0 Console -->
             <div
               v-if="connect.activeRemoteHost && connect.isHostOnline"
-              class="rounded-[16px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] p-3.5 space-y-3"
+              class="rounded-[18px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] p-4 space-y-3.5"
               data-desktop-remote-control-card
             >
+              <!-- Track Hero + Status Pill -->
               <div class="flex items-center gap-3">
                 <img
                   v-if="remotePb?.coverUrl"
                   :src="remotePb.coverUrl"
                   alt=""
                   referrerpolicy="no-referrer"
-                  class="w-11 h-11 rounded-[10px] object-cover shrink-0 bg-[var(--bg-card)]"
+                  class="w-12 h-12 rounded-[11px] object-cover shrink-0 bg-[var(--bg-card)] shadow-xs"
                 />
                 <div
                   v-else
-                  class="w-11 h-11 rounded-[10px] bg-[var(--bg-card)] am-accent-text flex items-center justify-center shrink-0"
+                  class="w-12 h-12 rounded-[11px] bg-[var(--bg-card)] am-accent-text flex items-center justify-center shrink-0"
                 >
-                  <Icon :icon="getPeerIcon(connect.activeRemoteHost.platform)" class="w-5 h-5" />
+                  <Icon :icon="getPeerIcon(connect.activeRemoteHost.platform)" class="w-5.5 h-5.5" />
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="text-[13px] font-bold text-[var(--text-primary)] truncate">
-                    {{ remotePb?.title || `${connect.activeRemoteHost.deviceName} · 已就绪` }}
+                  <div class="flex items-center gap-2">
+                    <span class="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
+                      {{ remotePb?.title || `${connect.activeRemoteHost.deviceName} · 已就绪` }}
+                    </span>
+                    <span
+                      class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                      :class="remotePb?.isPlaying ? 'pt-tone-success' : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'"
+                    >
+                      {{ remotePb?.isPlaying ? '播放中' : '已暂停' }}
+                    </span>
                   </div>
-                  <div class="text-[11.5px] text-[var(--text-secondary)] truncate">
-                    {{ remotePb?.lyricLine || remotePb?.artist || `${connect.activeRemoteHost.hostIp}:${connect.activeRemoteHost.port}` }}
-                  </div>
-                  <div v-if="remotePb?.nextLyricLine" class="text-[10.5px] text-[var(--text-tertiary)] truncate">
-                    {{ remotePb.nextLyricLine }}
+                  <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{ remotePb?.artist || `${connect.activeRemoteHost.hostIp}:${connect.activeRemoteHost.port}` }}
                   </div>
                 </div>
                 <button
                   type="button"
-                  class="w-7 h-7 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[#ff3b30] flex items-center justify-center cursor-pointer shrink-0"
+                  class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[#ff3b30] flex items-center justify-center cursor-pointer shrink-0"
                   title="断开反向遥控"
                   @click="connect.disconnectActiveHost(false)"
                 >
                   <Icon :icon="iconPlugOff" class="w-3.5 h-3.5" />
                 </button>
+              </div>
+
+              <!-- Large Dual-Line Live Synced Lyrics Stage -->
+              <div
+                v-if="remotePb?.lyricLine || remotePb?.nextLyricLine"
+                class="rounded-[12px] bg-[var(--bg-card)]/85 border border-[var(--hairline)] px-3.5 py-2.5 space-y-0.5"
+                data-desktop-remote-lyrics
+              >
+                <div class="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                  {{ remotePb.lyricLine || '♪' }}
+                </div>
+                <div v-if="remotePb.nextLyricLine" class="text-[11.5px] text-[var(--text-secondary)] truncate">
+                  {{ remotePb.nextLyricLine }}
+                </div>
               </div>
 
               <!-- Interactive Progress Scrubber -->
@@ -703,25 +888,35 @@ async function handleSyncWebDavNow() {
                     <div class="h-full rounded-full bg-[var(--accent)]" :style="{ width: `${pcDisplaySeekPct}%` }" />
                   </div>
                 </div>
-                <div class="flex justify-between text-[10px] font-mono text-[var(--text-tertiary)] tabular-nums">
+                <div class="flex justify-between text-[10.5px] font-mono text-[var(--text-tertiary)] tabular-nums">
                   <span>{{ formatMsClock(pcDisplaySeekMs) }}</span>
                   <span>{{ formatMsClock(remotePb.durationMs) }}</span>
                 </div>
               </div>
 
-              <!-- Transport + Push/Pull Handoff -->
-              <div class="flex items-center justify-between gap-2">
+              <!-- Transport + Mode + Favorite + Handoff -->
+              <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex items-center gap-1.5">
                   <button
                     type="button"
+                    class="w-8 h-8 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer dt-spring-press"
+                    :title="`切换${remotePlatformLabel}播放模式（当前：${getPlayModeLabel(remotePb?.playMode)}）`"
+                    @click="handleCycleRemotePlayMode"
+                  >
+                    <Icon :icon="getPlayModeIcon(remotePb?.playMode)" class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     class="w-8 h-8 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer dt-spring-press"
+                    title="上一曲"
                     @click="connect.sendRemoteControl('previous')"
                   >
                     <Icon :icon="iconPlayerTrackPrevFilled" class="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    class="w-9 h-9 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center cursor-pointer dt-spring-press"
+                    class="w-9.5 h-9.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center cursor-pointer dt-spring-press shadow-xs"
+                    title="播放 / 暂停"
                     @click="connect.sendRemoteControl('toggle')"
                   >
                     <Icon :icon="remotePb?.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-4 h-4" />
@@ -729,6 +924,7 @@ async function handleSyncWebDavNow() {
                   <button
                     type="button"
                     class="w-8 h-8 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer dt-spring-press"
+                    title="下一曲"
                     @click="connect.sendRemoteControl('next')"
                   >
                     <Icon :icon="iconPlayerTrackNextFilled" class="w-3.5 h-3.5" />
@@ -737,12 +933,13 @@ async function handleSyncWebDavNow() {
                     type="button"
                     class="w-8 h-8 rounded-full border-0 bg-[var(--bg-card)] flex items-center justify-center cursor-pointer dt-spring-press"
                     :class="remotePb?.isFavorite ? 'text-[#ff2d55]' : 'text-[var(--text-secondary)]'"
+                    title="收藏 / 取消收藏"
                     @click="connect.sendRemoteControl('favorite')"
                   >
                     <Icon :icon="remotePb?.isFavorite ? iconHeartFilled : iconHeart" class="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     class="h-8 px-2.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer dt-spring-press"
@@ -762,40 +959,211 @@ async function handleSyncWebDavNow() {
                 </div>
               </div>
 
-              <!-- Remote Phone/Tablet Local NAS Browser -->
-              <div class="pt-1 border-t border-[var(--hairline)]">
+              <!-- 120Hz Remote Media Volume Slider (PC controlling Phone/Tablet AudioManager) -->
+              <div class="flex items-center gap-2.5 select-none" data-desktop-remote-volume>
                 <button
                   type="button"
-                  class="w-full h-7.5 px-2.5 rounded-[10px] border-0 bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[11.5px] font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
-                  @click="handleToggleRemoteNas"
+                  class="w-6.5 h-6.5 rounded-full border-0 bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer"
+                  :title="`${remotePlatformLabel}静音切换`"
+                  @click="
+                    pcRemoteVolPct = pcRemoteVolPct > 0 ? 0 : 75;
+                    pcVolHoldUntil = Date.now() + 900;
+                    schedulePcRemoteVol(pcRemoteVolPct, true);
+                  "
                 >
-                  <span>直听{{ remotePlatformLabel }}本地曲库</span>
-                  <span class="text-[11px] text-[var(--text-secondary)]">
-                    {{ remoteNasOpen ? '收起' : connect.nasTotal > 0 ? `${connect.nasTotal} 首` : '展开' }}
-                  </span>
+                  <Icon :icon="pcRemoteVolPct === 0 ? iconVolumeOff : iconVolume" class="w-4 h-4" />
                 </button>
-                <div v-if="remoteNasOpen" class="mt-2 max-h-[180px] overflow-y-auto space-y-1">
-                  <div v-if="connect.nasLoading" class="text-[11.5px] text-[var(--text-secondary)] py-3 text-center">
+                <div
+                  ref="pcVolTrackRef"
+                  class="flex-1 h-5 flex items-center cursor-pointer touch-none"
+                  role="slider"
+                  :aria-label="`${remotePlatformLabel}音量`"
+                  :aria-valuenow="pcRemoteVolPct"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  @pointerdown="onPcVolPointerDown"
+                  @pointermove="onPcVolPointerMove"
+                  @pointerup="onPcVolPointerEnd"
+                  @pointercancel="onPcVolPointerEnd"
+                >
+                  <div class="w-full h-1.5 rounded-full bg-[var(--bg-card)] overflow-hidden">
+                    <div
+                      class="h-full rounded-full bg-[var(--accent)]"
+                      :style="{
+                        width: `${pcRemoteVolPct}%`,
+                        transition: pcDraggingVol ? 'none' : 'width 140ms ease',
+                      }"
+                    />
+                  </div>
+                </div>
+                <span class="w-9 text-right text-[11px] font-mono text-[var(--text-secondary)] tabular-nums shrink-0">
+                  {{ pcRemoteVolPct }}%
+                </span>
+              </div>
+
+              <!-- Connect 2.0 Interactive Workbench Sub-Tabs: Remote Queue | Wireless Transfer | Remote NAS -->
+              <div class="pt-2 border-t border-[var(--hairline)] space-y-2.5">
+                <div class="grid grid-cols-3 gap-1.5 p-1 rounded-[12px] bg-[var(--bg-card)]/80" data-desktop-connect-subtabs>
+                  <button
+                    type="button"
+                    class="h-7.5 px-2 rounded-[9px] border-0 text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                    :class="remoteSubTab === 'queue' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'"
+                    @click="handleSwitchRemoteSubTab('queue')"
+                  >
+                    <Icon :icon="iconPlaylist" class="w-3.5 h-3.5 shrink-0" />
+                    <span class="truncate">待播队列 ({{ connect.parsedRemoteQueue.length }})</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7.5 px-2 rounded-[9px] border-0 text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                    :class="remoteSubTab === 'transfer' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'"
+                    @click="handleSwitchRemoteSubTab('transfer')"
+                  >
+                    <Icon :icon="iconSend" class="w-3.5 h-3.5 shrink-0" />
+                    <span class="truncate">无线传歌</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7.5 px-2 rounded-[9px] border-0 text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                    :class="remoteSubTab === 'nas' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'"
+                    @click="handleSwitchRemoteSubTab('nas')"
+                  >
+                    <Icon :icon="iconServer" class="w-3.5 h-3.5 shrink-0" />
+                    <span class="truncate">{{ remotePlatformLabel }}曲库</span>
+                  </button>
+                </div>
+
+                <!-- Sub-Tab 1: Live Remote Up-Next Queue Viewer & Click-to-Play -->
+                <div v-if="remoteSubTab === 'queue'" class="space-y-1.5" data-desktop-remote-queue>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-semibold text-[var(--text-secondary)]">
+                      点击任意曲目即可遥控{{ remotePlatformLabel }}秒切
+                    </span>
+                    <button
+                      v-if="player.currentSong"
+                      type="button"
+                      class="h-6.5 px-2.5 rounded-full border-0 bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[11px] font-semibold am-accent-text inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      @click="handlePushCurrentSongNext"
+                    >
+                      <Icon :icon="iconCornerDownRight" class="w-3 h-3" />
+                      <span>插播当前歌</span>
+                    </button>
+                  </div>
+                  <div v-if="!connect.parsedRemoteQueue.length" class="py-4 text-center text-[11.5px] text-[var(--text-secondary)]">
+                    {{ remotePlatformLabel }}当前队列为空，点击「推给{{ remotePlatformLabel }}」可立即推送
+                  </div>
+                  <div v-else class="max-h-[200px] overflow-y-auto dt-scroll space-y-1">
+                    <button
+                      v-for="(song, idx) in connect.parsedRemoteQueue.slice(0, 40)"
+                      :key="`${song.id}-${idx}`"
+                      type="button"
+                      class="w-full px-2.5 py-1.5 rounded-[10px] border-0 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                      :class="
+                        idx === (remotePb?.currentIndex ?? -1)
+                          ? 'bg-[var(--bg-card)] ring-1 ring-[var(--accent)]/40'
+                          : 'bg-[var(--bg-card)]/65 hover:bg-[var(--dt-hover-row)]'
+                      "
+                      @click="connect.sendRemoteControl('playIndex', idx)"
+                    >
+                      <div class="min-w-0 flex-1">
+                        <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                          <span class="text-[10.5px] font-mono text-[var(--text-tertiary)] mr-1.5">{{ idx + 1 }}</span>
+                          {{ song.title }}
+                        </div>
+                        <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ song.artist }}</div>
+                      </div>
+                      <span
+                        v-if="idx === (remotePb?.currentIndex ?? -1)"
+                        class="px-1.5 py-0.5 rounded-full text-[10px] font-bold pt-tone-success shrink-0"
+                      >
+                        当前
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Sub-Tab 2: One-Click Wireless Local Track Transfer (PC FLAC/DSD -> Phone Music/MELUNE/) -->
+                <div v-else-if="remoteSubTab === 'transfer'" class="space-y-2" data-desktop-wireless-transfer>
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="relative flex-1 min-w-0">
+                      <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        v-model="transferSearch"
+                        type="text"
+                        placeholder="搜索电脑本地 FLAC / DSD 传给对方…"
+                        class="w-full h-7.5 pl-8 pr-2.5 rounded-[9px] bg-[var(--bg-card)] border border-[var(--hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                      />
+                    </div>
+                    <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] shrink-0 cursor-pointer">
+                      <input v-model="transferAutoPlay" type="checkbox" class="accent-[var(--accent)]" />
+                      <span>传完即播</span>
+                    </label>
+                    <button
+                      type="button"
+                      class="w-7.5 h-7.5 rounded-[9px] border-0 bg-[var(--bg-card)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer shrink-0"
+                      title="重新扫描本地音乐"
+                      @click="loadPcLocalTracksForTransfer(true)"
+                    >
+                      <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingLocalTracks }" />
+                    </button>
+                  </div>
+
+                  <div v-if="loadingLocalTracks" class="py-4 text-center text-[11.5px] text-[var(--text-secondary)]">
+                    正在加载电脑本地曲目…
+                  </div>
+                  <div v-else-if="!filteredTransferTracks.length" class="py-4 text-center text-[11.5px] text-[var(--text-secondary)]">
+                    暂无电脑本地音频，请先在左侧「本地音乐」添加曲库目录
+                  </div>
+                  <div v-else class="max-h-[195px] overflow-y-auto dt-scroll space-y-1">
+                    <div
+                      v-for="track in filteredTransferTracks"
+                      :key="track.contentUri || track.id"
+                      class="px-2.5 py-1.5 rounded-[10px] bg-[var(--bg-card)] flex items-center justify-between gap-2"
+                    >
+                      <div class="min-w-0 flex-1">
+                        <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">{{ track.title }}</div>
+                        <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
+                          {{ track.artist }} · {{ track.format.toUpperCase() }}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="h-7 px-2.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 dt-spring-press"
+                        :disabled="connect.transferringTrack"
+                        @click="handleTransferLocalTrack(track)"
+                      >
+                        <Icon :icon="iconSend" class="w-3 h-3" />
+                        <span>{{ transferringPath === (track.contentUri || track.id) ? '传输中…' : '无线传歌' }}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Sub-Tab 3: Stream Remote Phone/Tablet Local NAS Library on PC -->
+                <div v-else class="space-y-1.5" data-desktop-remote-nas>
+                  <div v-if="connect.nasLoading" class="text-[11.5px] text-[var(--text-secondary)] py-4 text-center">
                     读取远端本地曲库中…
                   </div>
-                  <div v-else-if="!connect.nasTracks.length" class="text-[11.5px] text-[var(--text-secondary)] py-3 text-center">
+                  <div v-else-if="!connect.nasTracks.length" class="text-[11.5px] text-[var(--text-secondary)] py-4 text-center">
                     对方暂无共享本地曲目
                   </div>
-                  <button
-                    v-for="(t, idx) in connect.nasTracks.slice(0, 40)"
-                    :key="t.id"
-                    type="button"
-                    class="w-full px-2.5 py-1.5 rounded-[9px] border-0 bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] flex items-center justify-between gap-2 text-left cursor-pointer"
-                    @click="handlePlayRemoteNasTrackOnPc(idx)"
-                  >
-                    <div class="min-w-0">
-                      <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">{{ t.title }}</div>
-                      <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ t.artist }}</div>
-                    </div>
-                    <span class="px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold pt-tone-success shrink-0">
-                      {{ t.format }}
-                    </span>
-                  </button>
+                  <div v-else class="max-h-[195px] overflow-y-auto dt-scroll space-y-1">
+                    <button
+                      v-for="(t, idx) in connect.nasTracks.slice(0, 40)"
+                      :key="t.id"
+                      type="button"
+                      class="w-full px-2.5 py-1.5 rounded-[9px] border-0 bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] flex items-center justify-between gap-2 text-left cursor-pointer"
+                      @click="handlePlayRemoteNasTrackOnPc(idx)"
+                    >
+                      <div class="min-w-0">
+                        <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">{{ t.title }}</div>
+                        <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ t.artist }}</div>
+                      </div>
+                      <span class="px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold pt-tone-success shrink-0">
+                        {{ t.format }}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -883,6 +1251,39 @@ async function handleSyncWebDavNow() {
                 <span class="text-[12.5px] font-medium text-[var(--text-primary)] truncate">{{ item.fileName }}</span>
                 <Icon :icon="iconFolderOpen" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
               </button>
+            </div>
+            <!-- Continuity Activity Timeline Card -->
+            <div class="pt-3 border-t border-[var(--dt-hairline)] space-y-2" data-desktop-connect-activity-log>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                  <Icon :icon="iconHistory" class="w-3.5 h-3.5 am-accent-text" />
+                  <span>接力动态时间线</span>
+                </span>
+                <span class="text-[10.5px] text-[var(--text-tertiary)] tabular-nums">
+                  {{ connect.activityLog.length }} 条记录
+                </span>
+              </div>
+              <div v-if="connect.activityLog.length" class="space-y-1.5 max-h-[160px] overflow-y-auto dt-scroll">
+                <div
+                  v-for="entry in connect.activityLog.slice(0, 12)"
+                  :key="entry.id"
+                  class="px-3 py-2 rounded-[11px] bg-[var(--bg-subtle)]/70 flex items-center justify-between gap-2"
+                >
+                  <div class="min-w-0">
+                    <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                      {{ entry.title }}
+                      <span class="font-normal text-[var(--text-secondary)]"> · {{ entry.deviceName }}</span>
+                    </div>
+                    <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ entry.subtitle }}</div>
+                  </div>
+                  <span class="text-[10.5px] font-mono text-[var(--text-tertiary)] shrink-0 tabular-nums">
+                    {{ formatActivityTime(entry.at) }}
+                  </span>
+                </div>
+              </div>
+              <div v-else class="px-3 py-2.5 rounded-[11px] bg-[var(--bg-subtle)]/50 text-[11.5px] text-[var(--text-secondary)]">
+                推歌、拉回、插播下一首或无线传歌后，实时动态会记录在这里。
+              </div>
             </div>
           </section>
         </div>

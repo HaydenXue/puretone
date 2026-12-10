@@ -1,29 +1,108 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconDeviceMobile from '@iconify/icons-tabler/device-mobile';
+import iconDeviceTablet from '@iconify/icons-tabler/device-tablet';
+import iconDeviceDesktop from '@iconify/icons-tabler/device-desktop';
 import iconCloud from '@iconify/icons-tabler/cloud';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconArrowUpRight from '@iconify/icons-tabler/arrow-up-right';
 import iconArrowDownLeft from '@iconify/icons-tabler/arrow-down-left';
-import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
+import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
+import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
+import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-filled';
+import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
+import iconVolume from '@iconify/icons-tabler/volume';
+import iconDisc from '@iconify/icons-tabler/disc';
+import {
+  formatDevicePlatformLabel,
+  useConnectStore,
+  type SelectableConnectPeer,
+} from '@/services/sync/meluneConnectService';
+import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { buildQrSvgPath } from '@/utils/qrSvg';
 import { useDesktopStore } from '../desktopState';
 
-defineProps<{
+const props = defineProps<{
   open: boolean;
 }>();
 
 const router = useRouter();
 const connect = useConnectStore();
+const accounts = useAccountsStore();
 const player = usePlayerStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
+
+const scanning = ref(false);
+const localVolPct = ref(80);
+let volHoldUntil = 0;
+
+const remotePb = computed(() => connect.remoteStatus?.playback || null);
+
+watch(
+  () => remotePb.value?.volume,
+  (v) => {
+    if (typeof v !== 'number' || !Number.isFinite(v) || Date.now() < volHoldUntil) return;
+    localVolPct.value = Math.max(0, Math.min(100, Math.round(v * 100)));
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      void connect.refreshPcHostInfo();
+      void connect.scanLanHostsOnce(accounts.activeAccount?.userid);
+      if (connect.activeRemoteHost) {
+        void connect.pollActiveRemoteStatus();
+      }
+    }
+  },
+);
+
+function getPeerIcon(platform?: string) {
+  const p = String(platform || '').toLowerCase();
+  if (p.includes('tablet') || p.includes('ipad')) return iconDeviceTablet;
+  if (p.includes('win') || p.includes('mac') || p.includes('desktop')) return iconDeviceDesktop;
+  if (p.includes('phone') || p === 'android' || p === 'ios') return iconDeviceMobile;
+  return iconDevices;
+}
+
+async function refreshAll() {
+  scanning.value = true;
+  try {
+    await connect.refreshPcHostInfo();
+    await connect.scanLanHostsOnce(accounts.activeAccount?.userid);
+    if (connect.activeRemoteHost) await connect.pollActiveRemoteStatus();
+  } finally {
+    scanning.value = false;
+  }
+}
+
+async function selectPeer(peer: SelectableConnectPeer) {
+  const ok = await connect.selectTargetHost(peer, accounts.activeAccount?.userid);
+  if (ok) {
+    ui.showToast(`已切换控制「${peer.deviceName}」`);
+  } else {
+    openFullConnectView();
+    ui.showToast(connect.lastActionError || `请在接力页输入「${peer.deviceName}」的 6 位配对码`, 2800);
+  }
+}
+
+function onVolumeInput(e: Event) {
+  const val = Number((e.target as HTMLInputElement).value);
+  if (!Number.isFinite(val)) return;
+  localVolPct.value = val;
+  volHoldUntil = Date.now() + 900;
+  void connect.sendRemoteControl('volume', val / 100, { skipImmediatePoll: true });
+}
 
 async function quickPushToActivePeer() {
   if (!connect.activeRemoteHost || !player.queue.length) {
@@ -43,7 +122,7 @@ async function quickPushToActivePeer() {
 }
 
 async function quickPullFromActivePeer() {
-  const res = await connect.pullHandoffFromRemoteHost();
+  const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
   if (!res.ok || !res.queue.length) {
     ui.showToast(res.error || '对方暂无可拉回的播放队列');
     return;
@@ -71,113 +150,154 @@ function openFullConnectView() {
   <Transition name="dt-popover">
     <div
       v-if="open"
-      class="dt-popover dt-popover-origin-br w-[320px] rounded-[20px] p-4 space-y-3.5 select-none"
+      class="dt-popover dt-popover-origin-br w-[356px] rounded-[22px] p-4 space-y-3 select-none"
       data-desktop-connect-popover
       @mousedown.stop
       @click.stop
     >
+      <!-- Header -->
       <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
+        <div class="flex items-center gap-2.5 min-w-0">
           <div
-            class="w-8.5 h-8.5 rounded-[10px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+            class="w-8.5 h-8.5 rounded-[11px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
           >
             <Icon :icon="iconDevices" class="w-4.5 h-4.5" />
           </div>
           <div class="min-w-0">
-            <div class="text-[13.5px] font-bold text-[var(--text-primary)] truncate">弥音接力 · MELUNE Connect</div>
+            <div class="text-[13.5px] font-bold text-[var(--text-primary)] truncate">弥音接力 2.0</div>
             <div class="text-[11px] text-[var(--text-secondary)] truncate">
-              {{ connect.hostInfo.accountFp ? '同 Wi-Fi 同账号自动免密就绪' : '同 Wi-Fi 扫码即刻接力与遥控' }}
+              {{ connect.hostInfo.accountFp ? '同 Wi-Fi 同账号自动免密互联' : '同 Wi-Fi 扫码即刻接力与遥控' }}
             </div>
           </div>
         </div>
         <button
           type="button"
           class="w-7 h-7 rounded-full border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-          title="刷新状态"
-          @click="connect.refreshPcHostInfo()"
+          title="扫描与刷新设备"
+          @click="refreshAll"
         >
-          <Icon :icon="iconRefresh" class="w-3.5 h-3.5" />
+          <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': scanning }" />
         </button>
       </div>
 
-      <!-- Connected Mobile Devices -->
-      <div class="space-y-1.5">
-        <div class="text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
-          局域网设备 ({{ connect.hostInfo.connectedClients.length }})
-        </div>
-        <div
-          v-if="connect.hostInfo.connectedClients.length"
-          class="space-y-1.5"
+      <!-- Deduplicated Nearby / Paired Peers Switcher -->
+      <div v-if="connect.uniqueSelectablePeers.length" class="flex flex-wrap gap-1.5" data-desktop-popover-peers>
+        <button
+          v-for="peer in connect.uniqueSelectablePeers"
+          :key="peer.deviceId"
+          type="button"
+          class="h-7.5 px-2.5 rounded-full border-0 inline-flex items-center gap-1.5 text-[11.5px] font-semibold cursor-pointer dt-spring-press"
+          :class="
+            connect.activeRemoteHost?.deviceId === peer.deviceId && connect.isHostOnline
+              ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-xs'
+              : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]'
+          "
+          @click="selectPeer(peer)"
         >
-          <div
-            v-for="c in connect.hostInfo.connectedClients"
-            :key="c.deviceId"
-            class="px-2.5 py-2 rounded-[11px] flex items-center gap-2.5"
-            :class="c.online !== false ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-          >
-            <Icon :icon="iconDeviceMobile" class="w-4 h-4 shrink-0" />
-            <div class="min-w-0 flex-1">
-              <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{{ c.deviceName }}</div>
-              <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
-                {{ c.hostIp }} · {{ c.online !== false ? '实时在线遥控/接力' : '已离线（保留配对）' }}
-              </div>
-            </div>
-            <span
-              class="w-2 h-2 rounded-full shrink-0"
-              :class="c.online !== false ? 'bg-[#34c759]' : 'bg-[#f59e0b]'"
-            />
-          </div>
-        </div>
-
-        <div
-          v-else
-          class="p-3 rounded-[13px] bg-[var(--dt-glass-card-bg)] border border-[var(--hairline)] flex items-center gap-3"
-        >
-          <div class="w-[74px] h-[74px] rounded-[10px] bg-white p-1.5 shrink-0 shadow-xs">
-            <svg
-              :viewBox="`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`"
-              class="w-full h-full block"
-              shape-rendering="crispEdges"
-            >
-              <path :d="qr.path" fill="#0b0d14" />
-            </svg>
-          </div>
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="text-[12px] font-semibold text-[var(--text-primary)]">手机打开弥音自动发现</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">
-              未登录同账号时，用手机相机或弥音扫码即刻连接
-            </div>
-            <div class="text-[11px] font-mono font-bold am-accent-text">
-              配对码：{{ formattedPin }}
-            </div>
-          </div>
-        </div>
+          <Icon :icon="getPeerIcon(peer.platform)" class="w-3.5 h-3.5 shrink-0" />
+          <span class="max-w-[130px] truncate">{{ peer.deviceName }}</span>
+          <span
+            v-if="connect.activeRemoteHost?.deviceId === peer.deviceId && connect.isHostOnline"
+            class="w-1.5 h-1.5 rounded-full bg-[#34c759] shrink-0"
+          />
+        </button>
       </div>
 
-      <!-- Quick Push / Pull Handoff Bar when actively connected to a Phone / Tablet Host -->
+      <!-- Mini Full-Featured Remote Console (Active Peer Connected) -->
       <div
         v-if="connect.activeRemoteHost && connect.isHostOnline"
-        class="p-2.5 rounded-[13px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] space-y-2"
+        class="p-3 rounded-[16px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] space-y-2.5"
         data-desktop-popover-active-remote
       >
-        <div class="flex items-center justify-between gap-2 text-[11.5px]">
-          <span class="font-semibold text-[var(--text-primary)] truncate">
-            目标{{ formatDevicePlatformLabel(connect.activeRemoteHost.platform) }}：{{ connect.activeRemoteHost.deviceName }}
+        <div class="flex items-center gap-2.5">
+          <img
+            v-if="remotePb?.coverUrl"
+            :src="remotePb.coverUrl"
+            alt=""
+            referrerpolicy="no-referrer"
+            class="w-10 h-10 rounded-[10px] object-cover shrink-0 bg-[var(--bg-card)] shadow-xs"
+          />
+          <div
+            v-else
+            class="w-10 h-10 rounded-[10px] bg-[var(--bg-card)] am-accent-text flex items-center justify-center shrink-0"
+          >
+            <Icon :icon="iconDisc" class="w-5 h-5" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[12.5px] font-bold text-[var(--text-primary)] truncate">
+              {{ remotePb?.title || `${connect.activeRemoteHost.deviceName} · 待机` }}
+            </div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">
+              {{ remotePb?.lyricLine || remotePb?.artist || `${formatDevicePlatformLabel(connect.activeRemoteHost.platform)}已互联` }}
+            </div>
+          </div>
+          <span
+            class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+            :class="remotePb?.isPlaying ? 'pt-tone-success' : 'pt-tone-warning'"
+          >
+            {{ remotePb?.isPlaying ? '播放中' : '已暂停' }}
           </span>
-          <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold pt-tone-success shrink-0">在线</span>
         </div>
-        <div class="grid grid-cols-2 gap-1.5">
+
+        <!-- Mini Transport + Volume -->
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer dt-spring-press"
+              title="上一首"
+              @click="connect.sendRemoteControl('previous')"
+            >
+              <Icon :icon="iconPlayerTrackPrevFilled" class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              class="w-8.5 h-8.5 rounded-full border-0 bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center cursor-pointer dt-spring-press"
+              title="播放 / 暂停"
+              @click="connect.sendRemoteControl('toggle')"
+            >
+              <Icon :icon="remotePb?.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer dt-spring-press"
+              title="下一首"
+              @click="connect.sendRemoteControl('next')"
+            >
+              <Icon :icon="iconPlayerTrackNextFilled" class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-1 max-w-[140px]">
+            <Icon :icon="iconVolume" class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <input
+              type="range"
+              min="0"
+              max="100"
+              :value="localVolPct"
+              aria-label="远端音量"
+              class="flex-1 h-1 accent-[var(--accent)] cursor-pointer"
+              @input="onVolumeInput"
+            />
+            <span class="text-[10px] font-mono text-[var(--text-tertiary)] w-7 text-right tabular-nums">
+              {{ localVolPct }}%
+            </span>
+          </div>
+        </div>
+
+        <!-- One-Tap Push / Pull Handoff -->
+        <div class="grid grid-cols-2 gap-2">
           <button
             type="button"
-            class="h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
+            class="h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
             @click="quickPushToActivePeer"
           >
             <Icon :icon="iconArrowUpRight" class="w-3.5 h-3.5" />
-            <span>推给对方播</span>
+            <span>推给{{ formatDevicePlatformLabel(connect.activeRemoteHost.platform) }}</span>
           </button>
           <button
             type="button"
-            class="h-7.5 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
+            class="h-8 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
             @click="quickPullFromActivePeer"
           >
             <Icon :icon="iconArrowDownLeft" class="w-3.5 h-3.5" />
@@ -186,18 +306,43 @@ function openFullConnectView() {
         </div>
       </div>
 
-      <!-- WebDAV Cross-Network Summary -->
+      <!-- Compact QR Pairing Fallback when no active remote peer -->
+      <div
+        v-else
+        class="p-3 rounded-[14px] bg-[var(--dt-glass-card-bg)] border border-[var(--hairline)] flex items-center gap-3"
+      >
+        <div class="w-[72px] h-[72px] rounded-[10px] bg-white p-1.5 shrink-0 shadow-xs">
+          <svg
+            :viewBox="`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`"
+            class="w-full h-full block"
+            shape-rendering="crispEdges"
+          >
+            <path :d="qr.path" fill="#0b0d14" />
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="text-[12px] font-semibold text-[var(--text-primary)]">同 Wi-Fi 自动发现三端</div>
+          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">
+            打开手机/平板弥音自动免密互认，或直接扫码配对
+          </div>
+          <div class="text-[11px] font-mono font-bold am-accent-text">
+            配对码：{{ formattedPin }}
+          </div>
+        </div>
+      </div>
+
+      <!-- Open Full Workbench -->
       <button
         type="button"
-        class="w-full px-3 py-2.5 rounded-[12px] border border-[var(--hairline)] bg-[var(--bg-subtle)]/55 hover:bg-[var(--dt-hover-row)] flex items-center justify-between gap-2 cursor-pointer transition-colors duration-120"
+        class="w-full px-3 py-2.5 rounded-[13px] border border-[var(--hairline)] bg-[var(--bg-subtle)]/55 hover:bg-[var(--dt-hover-row)] flex items-center justify-between gap-2 cursor-pointer transition-colors duration-120"
         @click="openFullConnectView"
       >
         <div class="flex items-center gap-2 min-w-0">
           <Icon :icon="iconCloud" class="w-4 h-4 am-accent-text shrink-0" />
           <div class="min-w-0 text-left">
-            <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">打开多端接力与 WebDAV 同步中心</div>
+            <div class="text-[12px] font-semibold text-[var(--text-primary)] truncate">打开完整接力工作台（队列 / 无线传歌 / NAS）</div>
             <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
-              {{ connect.webdavConfig.lastSyncSummary || '坚果云 / Alist / NAS 跨网自动合并听歌档案' }}
+              {{ connect.webdavConfig.lastSyncSummary || '远端队列点播 · 局域网无损传歌 · WebDAV 跨网同步' }}
             </div>
           </div>
         </div>

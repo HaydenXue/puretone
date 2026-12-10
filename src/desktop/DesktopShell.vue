@@ -377,6 +377,11 @@ async function activatePcConnectRuntime() {
   if (!isDesktopRuntime()) return;
   connect.configureSmartBehavior({
     isLocalPlaying: () => player.isPlaying,
+    getLocalTrackKey: () => {
+      const s = player.currentSong;
+      return s ? `${s.title.trim().toLowerCase()}::${String(s.artist || '').trim().toLowerCase()}` : '';
+    },
+    getLocalPositionMs: () => Math.round(player.getInterpolatedTimeMs()),
     isContinuePromptEnabled: () => settings.connectContinuePromptEnabled,
     isExclusivePlaybackEnabled: () => settings.connectExclusivePlayback,
     getUserId: () => accounts.activeAccount?.userid,
@@ -394,6 +399,11 @@ async function activatePcConnectRuntime() {
       else if (command === 'volume' && typeof value === 'number') desktop.setVolume(value);
       else if (command === 'favorite' && player.currentSong) void player.toggleFavorite(player.currentSong);
       else if (command === 'playMode') player.cyclePlayMode();
+      else if (command === 'playIndex' && typeof value === 'number') {
+        const idx = Math.max(0, Math.min(player.queue.length - 1, Math.round(value)));
+        if (player.queue[idx]) void player.playQueue(player.queue, idx);
+      }
+      setTimeout(() => emitPcConnectSnapshotNow(), 120);
     },
     async onHandoffIncoming(payload, fromName) {
       if (payload.queue.length > 0) {
@@ -451,6 +461,7 @@ async function activatePcConnectRuntime() {
 }
 
 let cachedPcStatsEnvelopeJson = '';
+let pcLastPausedAtMs = 0;
 async function refreshCachedPcStatsEnvelope() {
   if (!isDesktopRuntime()) return;
   try {
@@ -491,15 +502,21 @@ function emitPcConnectSnapshotNow() {
     queueJson: JSON.stringify(player.queue.slice(0, 120)),
     currentIndex: player.currentIndex,
     statsJson: cachedPcStatsEnvelopeJson || JSON.stringify({ totalSeconds: stats.totalSeconds }),
+    pausedAtMs: player.isPlaying ? 0 : pcLastPausedAtMs,
+    updatedAtMs: Date.now(),
   });
 }
 
 watch(
   () => player.isPlaying,
-  (playing) => {
+  (playing, prevPlaying) => {
     if (playing) {
+      pcLastPausedAtMs = 0;
       void connect.notifyLocalPlaybackStarted();
     } else {
+      if (prevPlaying || (player.currentSong && pcLastPausedAtMs === 0)) {
+        pcLastPausedAtMs = Date.now();
+      }
       connect.evaluateContinuePlayingPrompt(false);
     }
     emitPcConnectSnapshotNow();
@@ -509,6 +526,9 @@ watch(
 watch(
   () => [player.currentSong?.id, player.currentIndex] as const,
   () => {
+    if (!player.isPlaying && player.currentSong) {
+      pcLastPausedAtMs = Date.now();
+    }
     emitPcConnectSnapshotNow();
   },
 );
@@ -518,7 +538,7 @@ async function handleContinueFromRemoteOnDesktop() {
   pullingContinueDesktop.value = true;
   try {
     const sourceName = connect.continuePlayingPrompt?.deviceName || connect.activeRemoteHost?.deviceName || '移动设备';
-    const res = await connect.pullHandoffFromRemoteHost();
+    const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
     if (res.ok && res.queue.length > 0) {
       connect.dismissContinuePlayingPrompt();
       await player.applyHandoffState(res);
@@ -848,30 +868,44 @@ onUnmounted(() => {
             </router-view>
           </div>
 
-          <!-- Smart Continue-Playing Floating Capsule (Phone / Tablet currently playing -> 1-click resume on PC) -->
+          <!-- Smart Continue-Playing Floating Capsule (Phone / Tablet Playing or Recently Paused <=15m -> 1-click resume on PC) -->
           <Transition name="dt-popover">
             <div
               v-if="plugins.hasDeviceConnectCapability && connect.continuePlayingPrompt && !connect.handoffSuggestion"
-              class="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[92px] z-[35] dt-popover rounded-full pl-2 pr-2 py-1.5 flex items-center gap-2.5 max-w-[490px]"
+              class="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[92px] z-[35] dt-popover rounded-full pl-2 pr-2 py-1.5 flex items-center gap-2.5 max-w-[520px]"
               data-desktop-continue-capsule
             >
-              <img
-                v-if="connect.continuePlayingPrompt.coverUrl"
-                :src="connect.continuePlayingPrompt.coverUrl"
-                class="w-7.5 h-7.5 rounded-full object-cover shrink-0 bg-[var(--bg-subtle)]"
-                alt=""
-              />
-              <div
-                v-else
-                class="w-7.5 h-7.5 rounded-full bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
-              >
-                <Icon :icon="iconDevices" class="w-4 h-4" />
+              <div class="relative shrink-0">
+                <img
+                  v-if="connect.continuePlayingPrompt.coverUrl"
+                  :src="connect.continuePlayingPrompt.coverUrl"
+                  class="w-8 h-8 rounded-full object-cover bg-[var(--bg-subtle)]"
+                  alt=""
+                />
+                <div
+                  v-else
+                  class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center"
+                >
+                  <Icon :icon="iconDevices" class="w-4 h-4" />
+                </div>
+                <span
+                  class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-[1.5px] border-[var(--bg-canvas)]"
+                  :class="connect.continuePlayingPrompt.remoteState === 'playing' ? 'bg-[#34c759]' : 'bg-[#ff9f0a]'"
+                />
               </div>
               <div class="min-w-0 text-[11.5px] leading-tight">
-                <div class="font-semibold text-[var(--text-primary)] truncate">
-                  继续播放{{ formatDevicePlatformLabel(connect.continuePlayingPrompt.platform) }}「{{ connect.continuePlayingPrompt.deviceName }}」
+                <div class="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
+                  <span
+                    class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
+                    :class="connect.continuePlayingPrompt.remoteState === 'playing' ? 'pt-tone-success' : 'pt-tone-warning'"
+                  >
+                    {{ connect.continuePlayingPrompt.remoteState === 'playing' ? '正在播放' : '刚刚暂停' }}
+                  </span>
+                  <span class="truncate">
+                    继续播放{{ formatDevicePlatformLabel(connect.continuePlayingPrompt.platform) }}「{{ connect.continuePlayingPrompt.deviceName }}」
+                  </span>
                 </div>
-                <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
+                <div class="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
                   {{ connect.continuePlayingPrompt.title }}
                   <span v-if="connect.continuePlayingPrompt.artist"> · {{ connect.continuePlayingPrompt.artist }}</span>
                 </div>

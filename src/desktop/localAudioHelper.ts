@@ -55,6 +55,8 @@ export function localTrackToSong(track: LocalAudioTrackInfo): Song {
     resolvedUrl: track.contentUri,
     resolvedQuality: quality,
     sourceTag: isLossless ? `本地无损 ${fmt}` : `本地音频 ${fmt}`,
+    localFilePath: track.contentUri || undefined,
+    localFileName: track.fileName || undefined,
   };
 }
 

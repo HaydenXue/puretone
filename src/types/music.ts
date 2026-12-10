@@ -36,6 +36,9 @@ export interface Song {
   resolvedUrl?: string;
   resolvedQuality?: AudioQuality;
   resolvedHeaders?: Record<string, string>;
+  /** Desktop local filesystem path for wireless LAN transfer */
+  localFilePath?: string;
+  localFileName?: string;
 }
 
 export interface PlaylistSummary {
@@ -63,6 +66,7 @@ export interface PlaylistActionContext {
   isOwner: boolean;
   isFavorite: boolean;
   onTrackRemoved?: (song: Song) => void;
+  onTracksRemoved?: (songs: Song[]) => void;
 }
 
 export interface LyricWord {

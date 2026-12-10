@@ -70,6 +70,8 @@ export function getDefaultLocalClientName(): string {
   return '弥音手机端';
 }
 
+export const PAUSE_CONTINUE_WINDOW_MS = 15 * 60 * 1000;
+
 export interface ContinuePlayingPrompt {
   deviceId: string;
   deviceName: string;
@@ -79,6 +81,97 @@ export interface ContinuePlayingPrompt {
   coverUrl: string;
   positionMs: number;
   durationMs: number;
+  remoteState: 'playing' | 'paused';
+  pausedAtMs?: number;
+}
+
+export interface ConnectActivityEntry {
+  id: string;
+  kind: 'push' | 'pull' | 'insert_next' | 'transfer' | 'connect' | 'disconnect';
+  title: string;
+  subtitle: string;
+  deviceName: string;
+  at: number;
+}
+
+export type SelectableConnectPeer = (PairedConnectHost | ConnectPeerInfo) & {
+  isPaired: boolean;
+  isLiveDiscovered?: boolean;
+};
+
+/**
+ * Deduplicates paired & discovered LAN peers across `deviceId`, `hostIp:port`, and legacy random-ID
+ * duplicates sharing the same device name & platform, preferring live discovered entries while
+ * retaining paired token/status metadata.
+ */
+export function dedupeConnectPeers(
+  pairedList: readonly PairedConnectHost[],
+  discoveredList: readonly ConnectPeerInfo[],
+  selfDeviceId = '',
+): SelectableConnectPeer[] {
+  const results: SelectableConnectPeer[] = [];
+  const normKey = (name?: string, plat?: string) =>
+    `${String(name || '').trim().toLowerCase()}::${formatDevicePlatformLabel(plat)}`;
+  const addrKey = (ip?: string, port?: number) => {
+    const cleanIp = String(ip || '').trim();
+    const p = Number(port || 0);
+    return cleanIp && p > 0 ? `${cleanIp}:${p}` : '';
+  };
+
+  const findExistingIndex = (cand: {
+    deviceId?: string;
+    hostIp?: string;
+    port?: number;
+    deviceName?: string;
+    platform?: string;
+  }): number => {
+    const cid = String(cand.deviceId || '').trim();
+    const cAddr = addrKey(cand.hostIp, cand.port);
+    const cName = normKey(cand.deviceName, cand.platform);
+    return results.findIndex((item) => {
+      if (cid && item.deviceId === cid) return true;
+      const iAddr = addrKey(item.hostIp, item.port);
+      if (cAddr && iAddr && cAddr === iAddr) return true;
+      if (cand.deviceName?.trim() && item.deviceName?.trim() && cName === normKey(item.deviceName, item.platform)) {
+        return true;
+      }
+      return false;
+    });
+  };
+
+  // Seed discovered (live) peers first so their fresh deviceId & IP take priority
+  for (const d of discoveredList) {
+    if (!d?.deviceId || (selfDeviceId && d.deviceId === selfDeviceId)) continue;
+    const idx = findExistingIndex(d);
+    if (idx >= 0) {
+      results[idx] = { ...results[idx], ...d, isPaired: results[idx].isPaired, isLiveDiscovered: true };
+    } else {
+      results.push({ ...d, isPaired: false, isLiveDiscovered: true });
+    }
+  }
+
+  // Merge paired hosts (retaining paired flag + token if live entry matched, or appending offline paired host)
+  for (const h of pairedList) {
+    if (!h?.deviceId || (selfDeviceId && h.deviceId === selfDeviceId)) continue;
+    const idx = findExistingIndex(h);
+    if (idx >= 0) {
+      const live = results[idx];
+      results[idx] = {
+        ...h,
+        ...live,
+        // Keep the live discovered deviceId/hostIp/port when online so stale pre-v2.8.1 IDs collapse cleanly
+        deviceId: live.deviceId || h.deviceId,
+        hostIp: live.hostIp || h.hostIp,
+        port: live.port || h.port,
+        isPaired: true,
+        isLiveDiscovered: live.isLiveDiscovered,
+      };
+    } else {
+      results.push({ ...h, isPaired: true, isLiveDiscovered: false });
+    }
+  }
+
+  return results;
 }
 import {
   DEFAULT_WEBDAV_CONFIG,
@@ -271,8 +364,14 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   const lastHandoffNotice = ref('');
   const handoffSuggestion = ref<HandoffSuggestionBanner | null>(null);
   const continuePlayingPrompt = ref<ContinuePlayingPrompt | null>(null);
+  const activityLog = ref<ConnectActivityEntry[]>([]);
+  const transferringTrack = ref(false);
   const dismissedContinueKeys = new Set<string>();
+  // Tracks observed remote pause timestamps for legacy hosts that don't yet emit `pausedAtMs`
+  const observedRemotePauseAt = new Map<string, { trackKey: string; pausedAtMs: number; wasPlaying: boolean }>();
   let localIsPlayingGetter: (() => boolean) | null = null;
+  let localTrackKeyGetter: (() => string) | null = null;
+  let localPositionMsGetter: (() => number) | null = null;
   let continuePromptEnabledGetter: (() => boolean) | null = null;
   let exclusivePlaybackEnabledGetter: (() => boolean) | null = null;
   let lastExclusivePauseAt = 0;
@@ -284,6 +383,32 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   let consecutivePollFailures = 0;
   let disconnectNoticeSeq = 0;
   let savedUserIdGetter: (() => string | number | null | undefined) | null = null;
+
+  function recordActivity(entry: Omit<ConnectActivityEntry, 'id' | 'at'>) {
+    activityLog.value = [
+      {
+        ...entry,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        at: Date.now(),
+      },
+      ...activityLog.value,
+    ].slice(0, 20);
+  }
+
+  const uniqueSelectablePeers = computed<SelectableConnectPeer[]>(() =>
+    dedupeConnectPeers(pairedHosts.value, discoveredHosts.value, hostInfo.value.deviceId),
+  );
+
+  const parsedRemoteQueue = computed<Song[]>(() => {
+    const raw = remoteStatus.value?.playback?.queueJson;
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as Song[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Cross-Network WebDAV Bidirectional Sync state
   const webdavConfig = ref<WebDavConfig>({ ...DEFAULT_WEBDAV_CONFIG });
@@ -351,7 +476,26 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       loadWebDavConfig(),
     ]);
     if (Array.isArray(savedHosts)) {
-      pairedHosts.value = savedHosts;
+      // Collapse any legacy duplicate paired entries sharing hostIp:port or deviceName+platform
+      const sorted = [...savedHosts].sort((a, b) => Number(b.lastSeenAt || 0) - Number(a.lastSeenAt || 0));
+      const deduped: PairedConnectHost[] = [];
+      for (const item of sorted) {
+        if (!item?.deviceId) continue;
+        const dup = deduped.some(
+          (e) =>
+            e.deviceId === item.deviceId ||
+            (e.hostIp && item.hostIp && e.hostIp === item.hostIp && e.port === item.port) ||
+            (e.deviceName &&
+              item.deviceName &&
+              e.deviceName.trim().toLowerCase() === item.deviceName.trim().toLowerCase() &&
+              formatDevicePlatformLabel(e.platform) === formatDevicePlatformLabel(item.platform)),
+        );
+        if (!dup) deduped.push(item);
+      }
+      pairedHosts.value = deduped;
+      if (deduped.length !== savedHosts.length) {
+        void persistPairedHosts();
+      }
     }
     webdavConfig.value = savedDav;
   }
@@ -362,14 +506,29 @@ export const useConnectStore = defineStore('meluneConnect', () => {
 
   function configureSmartBehavior(opts: {
     isLocalPlaying?: () => boolean;
+    getLocalTrackKey?: () => string;
+    getLocalPositionMs?: () => number;
     isContinuePromptEnabled?: () => boolean;
     isExclusivePlaybackEnabled?: () => boolean;
     getUserId?: () => string | number | null | undefined;
   }) {
     if (opts.isLocalPlaying) localIsPlayingGetter = opts.isLocalPlaying;
+    if (opts.getLocalTrackKey) localTrackKeyGetter = opts.getLocalTrackKey;
+    if (opts.getLocalPositionMs) localPositionMsGetter = opts.getLocalPositionMs;
     if (opts.isContinuePromptEnabled) continuePromptEnabledGetter = opts.isContinuePromptEnabled;
     if (opts.isExclusivePlaybackEnabled) exclusivePlaybackEnabledGetter = opts.isExclusivePlaybackEnabled;
     if (opts.getUserId) savedUserIdGetter = opts.getUserId;
+  }
+
+  function buildContinueDismissKey(
+    deviceId: string,
+    title: string,
+    artist: string,
+    remoteState: 'playing' | 'paused',
+    pausedAtMs?: number,
+  ): string {
+    const pauseBucket = remoteState === 'paused' ? Math.floor((pausedAtMs || 0) / 10_000) : 'play';
+    return `${deviceId}:${title}:${artist}:${remoteState}:${pauseBucket}`;
   }
 
   function evaluateContinuePlayingPrompt(localPlayingOverride?: boolean) {
@@ -383,13 +542,60 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       !host ||
       connectionState.value !== 'connected' ||
       !pb ||
-      !pb.isPlaying ||
       !pb.title?.trim()
     ) {
       continuePlayingPrompt.value = null;
       return;
     }
-    const key = `${host.deviceId}:${pb.title}:${pb.artist}`;
+
+    const now = Date.now();
+    const remoteTrackKey = `${pb.title.trim().toLowerCase()}::${String(pb.artist || '').trim().toLowerCase()}`;
+    const prevObs = observedRemotePauseAt.get(host.deviceId);
+    let effectivePausedAt = Number(pb.pausedAtMs || 0);
+
+    if (pb.isPlaying) {
+      observedRemotePauseAt.set(host.deviceId, { trackKey: remoteTrackKey, pausedAtMs: 0, wasPlaying: true });
+    } else {
+      if (effectivePausedAt <= 0) {
+        if (prevObs && prevObs.wasPlaying) {
+          effectivePausedAt = now;
+        } else if (prevObs && prevObs.trackKey === remoteTrackKey && prevObs.pausedAtMs > 0) {
+          effectivePausedAt = prevObs.pausedAtMs;
+        } else if (Number(pb.updatedAtMs || 0) > 0 && now - Number(pb.updatedAtMs) <= PAUSE_CONTINUE_WINDOW_MS) {
+          effectivePausedAt = Number(pb.updatedAtMs);
+        }
+      }
+      observedRemotePauseAt.set(host.deviceId, {
+        trackKey: remoteTrackKey,
+        pausedAtMs: effectivePausedAt,
+        wasPlaying: false,
+      });
+    }
+
+    // Trigger when remote is PLAYING OR recently PAUSED within 15 minutes
+    const isRecentlyPaused =
+      !pb.isPlaying &&
+      effectivePausedAt > 0 &&
+      now - effectivePausedAt <= PAUSE_CONTINUE_WINDOW_MS &&
+      (Number(pb.durationMs || 0) > 0 || Number(pb.positionMs || 0) > 0);
+
+    if (!pb.isPlaying && !isRecentlyPaused) {
+      continuePlayingPrompt.value = null;
+      return;
+    }
+
+    // If both devices are paused on the exact same song within 3s of each other, avoid redundant nagging
+    if (!pb.isPlaying && localTrackKeyGetter) {
+      const localKey = localTrackKeyGetter();
+      const localPos = localPositionMsGetter ? localPositionMsGetter() : -1;
+      if (localKey && localKey === remoteTrackKey && localPos >= 0 && Math.abs(localPos - Number(pb.positionMs || 0)) < 3000) {
+        continuePlayingPrompt.value = null;
+        return;
+      }
+    }
+
+    const remoteState: 'playing' | 'paused' = pb.isPlaying ? 'playing' : 'paused';
+    const key = buildContinueDismissKey(host.deviceId, pb.title, pb.artist || '', remoteState, effectivePausedAt);
     if (dismissedContinueKeys.has(key)) {
       continuePlayingPrompt.value = null;
       return;
@@ -403,13 +609,17 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       coverUrl: pb.coverUrl || '',
       positionMs: Number(pb.positionMs || 0),
       durationMs: Number(pb.durationMs || 0),
+      remoteState,
+      pausedAtMs: effectivePausedAt || undefined,
     };
   }
 
   function dismissContinuePlayingPrompt() {
     const cur = continuePlayingPrompt.value;
     if (cur) {
-      dismissedContinueKeys.add(`${cur.deviceId}:${cur.title}:${cur.artist}`);
+      dismissedContinueKeys.add(
+        buildContinueDismissKey(cur.deviceId, cur.title, cur.artist, cur.remoteState, cur.pausedAtMs),
+      );
     }
     continuePlayingPrompt.value = null;
   }
@@ -564,6 +774,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     onHandoffPulled: (toName: string) => void;
     onQueueInsertNext?: (song: Song, fromName: string) => void;
     onStatsMerge?: (payload: Record<string, any>, fromName: string) => void;
+    onTrackReceived?: (ev: ConnectTrackReceivedEvent & { autoPlay?: boolean }) => void;
     onPeerConnected?: (peer: ConnectPeerInfo) => void;
     onPeerDisconnected?: (ev: { deviceId: string; deviceName: string; reason?: string }) => void;
   }) {
@@ -605,11 +816,39 @@ export const useConnectStore = defineStore('meluneConnect', () => {
         }
       } else if (ev.type === 'stats-merge') {
         handlers.onStatsMerge?.((d.payload || {}) as Record<string, any>, String(d.fromDeviceName || '远端设备'));
+      } else if (ev.type === 'track-received') {
+        const rec = {
+          fileName: String(d.fileName || ''),
+          path: String(d.path || ''),
+          sizeBytes: Number(d.sizeBytes || 0),
+          fromDeviceName: String(d.fromDeviceName || '弥音电脑端'),
+          autoPlay: Boolean(d.autoPlay),
+        };
+        receivedTracks.value = [rec, ...receivedTracks.value].slice(0, 20);
+        recordActivity({
+          kind: 'transfer',
+          title: `收到无线无损曲目`,
+          subtitle: rec.fileName,
+          deviceName: rec.fromDeviceName,
+        });
+        handlers.onTrackReceived?.(rec);
       } else if (ev.type === 'peer-connected') {
         void refreshPcHostInfo();
+        recordActivity({
+          kind: 'connect',
+          title: '设备已连接本机',
+          subtitle: String(d.hostIp || ''),
+          deviceName: String(d.deviceName || '弥音设备'),
+        });
         handlers.onPeerConnected?.(d as unknown as ConnectPeerInfo);
       } else if (ev.type === 'peer-disconnected') {
         void refreshPcHostInfo();
+        recordActivity({
+          kind: 'disconnect',
+          title: '设备已断开',
+          subtitle: String(d.reason || ''),
+          deviceName: String(d.deviceName || '远端设备'),
+        });
         handlers.onPeerDisconnected?.({
           deviceId: String(d.deviceId || ''),
           deviceName: String(d.deviceName || '远端设备'),
@@ -752,17 +991,36 @@ export const useConnectStore = defineStore('meluneConnect', () => {
           ev.fromDeviceName,
         );
         lastHandoffNotice.value = `已从「${ev.fromDeviceName}」无缝接力播放`;
+        recordActivity({
+          kind: 'pull',
+          title: `收到接力播放`,
+          subtitle: activeSong ? `${activeSong.title} · ${activeSong.artist}` : `${queue.length} 首队列`,
+          deviceName: ev.fromDeviceName || '弥音设备',
+        });
       });
       await tauriConnectBridge.onHandoffPulled((ev) => {
         if (!pcServiceActive) return;
         handlers.onHandoffPulled(ev.toDeviceName);
         lastHandoffNotice.value = `已流转至「${ev.toDeviceName}」继续播放`;
+        recordActivity({
+          kind: 'push',
+          title: '播放已流转出去',
+          subtitle: `继续在「${ev.toDeviceName}」播放`,
+          deviceName: ev.toDeviceName || '弥音设备',
+        });
       });
       await tauriConnectBridge.onQueueInsertNext((ev) => {
         if (!pcServiceActive) return;
         const p = (ev.payload || {}) as Record<string, any>;
         if (p.song && typeof p.song === 'object') {
-          handlers.onQueueInsertNext?.(p.song as Song, ev.fromDeviceName || '弥音设备');
+          const s = p.song as Song;
+          recordActivity({
+            kind: 'insert_next',
+            title: '对方插播下一首',
+            subtitle: `${s.title} · ${s.artist}`,
+            deviceName: ev.fromDeviceName || '弥音设备',
+          });
+          handlers.onQueueInsertNext?.(s, ev.fromDeviceName || '弥音设备');
         }
       });
       await tauriConnectBridge.onStatsMerge((ev) => {
@@ -772,16 +1030,34 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       await tauriConnectBridge.onTrackReceived((ev) => {
         if (!pcServiceActive) return;
         receivedTracks.value = [ev, ...receivedTracks.value].slice(0, 20);
+        recordActivity({
+          kind: 'transfer',
+          title: '收到无线无损曲目',
+          subtitle: ev.fileName,
+          deviceName: ev.fromDeviceName || '弥音设备',
+        });
         handlers.onTrackReceived?.(ev);
       });
       await tauriConnectBridge.onPeerConnected((peer) => {
         if (!pcServiceActive) return;
         void refreshPcHostInfo();
+        recordActivity({
+          kind: 'connect',
+          title: '设备已连接本机',
+          subtitle: peer.hostIp || '',
+          deviceName: peer.deviceName || '弥音设备',
+        });
         handlers.onPeerConnected?.(peer);
       });
       await tauriConnectBridge.onPeerDisconnected((ev) => {
         if (!pcServiceActive) return;
         void refreshPcHostInfo();
+        recordActivity({
+          kind: 'disconnect',
+          title: '设备已断开',
+          subtitle: ev.reason || '',
+          deviceName: ev.deviceName || '弥音设备',
+        });
         handlers.onPeerDisconnected?.(ev);
       });
     }
@@ -797,7 +1073,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
           }
         });
       }
-    }, 3500);
+    }, 2400);
   }
 
   async function deactivatePcConnectHost() {
@@ -1121,14 +1397,20 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   }
 
   function upsertPairedHost(host: PairedConnectHost) {
-    const idx = pairedHosts.value.findIndex(
-      (h) => h.deviceId === host.deviceId || (h.hostIp === host.hostIp && h.port === host.port),
+    const cleanName = host.deviceName.trim().toLowerCase();
+    const platLabel = formatDevicePlatformLabel(host.platform);
+    // Remove ALL matching legacy/duplicate entries by deviceId, hostIp:port, or identical deviceName+platform
+    const filtered = pairedHosts.value.filter(
+      (h) =>
+        h.deviceId !== host.deviceId &&
+        !(h.hostIp && host.hostIp && h.hostIp === host.hostIp && h.port === host.port) &&
+        !(
+          cleanName &&
+          h.deviceName.trim().toLowerCase() === cleanName &&
+          formatDevicePlatformLabel(h.platform) === platLabel
+        ),
     );
-    if (idx >= 0) {
-      pairedHosts.value[idx] = host;
-    } else {
-      pairedHosts.value.unshift(host);
-    }
+    pairedHosts.value = [host, ...filtered];
   }
 
   async function scanLanHostsOnce(userid?: string | number | null) {
@@ -1213,6 +1495,12 @@ export const useConnectStore = defineStore('meluneConnect', () => {
           consecutivePollFailures = 0;
           lastVerifiedAt.value = Date.now();
           transitionConnectionState('connected', '');
+          recordActivity({
+            kind: 'insert_next',
+            title: '推送下一首',
+            subtitle: `${song.title} · ${song.artist}`,
+            deviceName: host.deviceName,
+          });
           return true;
         }
         if (res.status === 401 && attempt === 0) {
@@ -1346,6 +1634,13 @@ export const useConnectStore = defineStore('meluneConnect', () => {
           consecutivePollFailures = 0;
           lastVerifiedAt.value = Date.now();
           transitionConnectionState('connected', '');
+          const curSong = payload.queue[payload.currentIndex] || payload.queue[0];
+          recordActivity({
+            kind: 'push',
+            title: '推送队列接力',
+            subtitle: curSong ? `${curSong.title} · ${curSong.artist}` : `${payload.queue.length} 首队列`,
+            deviceName: host.deviceName,
+          });
           setTimeout(() => void pollActiveRemoteStatus(), 250);
           return true;
         }
@@ -1375,7 +1670,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     return false;
   }
 
-  async function pullHandoffFromRemoteHost(): Promise<{
+  async function pullHandoffFromRemoteHost(options?: { forceAutoPlay?: boolean }): Promise<{
     ok: boolean;
     queue: Song[];
     currentIndex: number;
@@ -1386,7 +1681,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   }> {
     let host = activeRemoteHost.value;
     if (!host) {
-      return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: '尚未连接任何电脑设备' };
+      return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: '尚未连接任何设备' };
     }
     lastActionError.value = '';
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1409,14 +1704,24 @@ export const useConnectStore = defineStore('meluneConnect', () => {
           consecutivePollFailures = 0;
           lastVerifiedAt.value = Date.now();
           transitionConnectionState('connected', '');
+          const targetIdx = Math.max(0, Number(pb.currentIndex ?? 0));
+          const pulledSong = queue[targetIdx] || queue[0];
+          if (queue.length > 0) {
+            recordActivity({
+              kind: 'pull',
+              title: '拉回队列续播',
+              subtitle: pulledSong ? `${pulledSong.title} · ${pulledSong.artist}` : `${queue.length} 首队列`,
+              deviceName: host.deviceName,
+            });
+          }
           return {
             ok: queue.length > 0,
             queue,
-            currentIndex: Math.max(0, Number(pb.currentIndex ?? 0)),
+            currentIndex: targetIdx,
             positionMs: Math.max(0, Number(pb.positionMs ?? 0)),
-            isPlaying: pb.isPlaying !== false,
+            isPlaying: options?.forceAutoPlay ? true : pb.isPlaying !== false,
             playMode: (pb.playMode as PlayMode) || 'sequence',
-            error: queue.length > 0 ? undefined : '电脑当前暂无可拉回的播放队列',
+            error: queue.length > 0 ? undefined : '对方当前暂无可拉回的播放队列',
           };
         }
         if (res.status === 401 && attempt === 0) {
@@ -1445,8 +1750,60 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     return { ok: false, queue: [], currentIndex: 0, positionMs: 0, isPlaying: false, playMode: 'sequence', error: lastActionError.value || '拉取失败' };
   }
 
+  async function sendLocalTrackToActiveHost(options: {
+    filePath: string;
+    fileName: string;
+    autoPlay?: boolean;
+  }): Promise<{ ok: boolean; message: string }> {
+    if (!isDesktopRuntime()) {
+      return { ok: false, message: '无线传歌目前仅支持从 PC 推送至手机/平板' };
+    }
+    let host = activeRemoteHost.value;
+    if (!host) {
+      return { ok: false, message: '请先在「弥音接力」中连接手机或平板' };
+    }
+    transferringTrack.value = true;
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const res = await tauriConnectBridge.sendLocalTrack({
+            filePath: options.filePath,
+            fileName: options.fileName,
+            hostIp: host.hostIp,
+            port: host.port,
+            token: host.token,
+            autoPlay: Boolean(options.autoPlay),
+          });
+          if (res?.ok) {
+            recordActivity({
+              kind: 'transfer',
+              title: options.autoPlay ? '无线传歌并直播' : '无线传歌至对方曲库',
+              subtitle: res.fileName || options.fileName,
+              deviceName: host.deviceName,
+            });
+            return { ok: true, message: `已将「${res.fileName || options.fileName}」无线传至「${host.deviceName}」` };
+          }
+        } catch (err: any) {
+          const msg = String(err?.message || err || '');
+          if (msg.includes('401') && attempt === 0) {
+            const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+            if (recovered && activeRemoteHost.value) {
+              host = activeRemoteHost.value;
+              continue;
+            }
+          }
+          return { ok: false, message: msg || '无线传歌失败，请确认手机/平板处于同一 Wi-Fi' };
+        }
+      }
+      return { ok: false, message: '无线传歌失败' };
+    } finally {
+      transferringTrack.value = false;
+    }
+  }
+
   // ==================== MOBILE FOREGROUND ZERO-FRICTION SYNERGY ====================
   let mobileSynergyTimer: ReturnType<typeof setInterval> | null = null;
+  let mobileFocusRefreshHandler: (() => void) | null = null;
 
   async function startMobileAutoSynergy(getUserId: () => string | number | null | undefined) {
     if (isDesktopRuntime()) return;
@@ -1454,7 +1811,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     await hydrateConfig();
     if (!activeRemoteHost.value && pairedHosts.value.length > 0) {
       activeRemoteHost.value = pairedHosts.value[0];
-      transitionConnectionState('connecting', '正在重新连接上次配对的电脑…');
+      transitionConnectionState('connecting', '正在重新连接上次配对的设备…');
     }
     await echoSystem.startLanDiscovery().catch(() => {});
     if (activeRemoteHost.value) {
@@ -1468,13 +1825,30 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       if (activeRemoteHost.value && connectionState.value === 'connected') {
         void pollActiveRemoteStatus();
       }
-    }, 4500);
+    }, 2400);
+    if (typeof document !== 'undefined' && !mobileFocusRefreshHandler) {
+      mobileFocusRefreshHandler = () => {
+        if (!document.hidden) {
+          void scanLanHostsOnce(getUserId());
+          if (activeRemoteHost.value) {
+            void pollActiveRemoteStatus();
+          }
+        }
+      };
+      document.addEventListener('visibilitychange', mobileFocusRefreshHandler);
+      window.addEventListener('focus', mobileFocusRefreshHandler);
+    }
   }
 
   function stopMobileAutoSynergy(options?: { pluginDisabled?: boolean }) {
     if (mobileSynergyTimer) {
       clearInterval(mobileSynergyTimer);
       mobileSynergyTimer = null;
+    }
+    if (mobileFocusRefreshHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', mobileFocusRefreshHandler);
+      window.removeEventListener('focus', mobileFocusRefreshHandler);
+      mobileFocusRefreshHandler = null;
     }
     stopRemoteStatusPolling();
     void echoSystem.stopLanDiscovery().catch(() => {});
@@ -1746,6 +2120,10 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     lastHandoffNotice,
     handoffSuggestion,
     continuePlayingPrompt,
+    activityLog,
+    transferringTrack,
+    uniqueSelectablePeers,
+    parsedRemoteQueue,
     webdavConfig,
     webdavSyncing,
     webdavTesting,
@@ -1798,6 +2176,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     sendRemoteControl,
     pushHandoffToRemoteHost,
     pullHandoffFromRemoteHost,
+    sendLocalTrackToActiveHost,
     updateWebDavConfig,
     testWebDav,
     runWebDavSync,

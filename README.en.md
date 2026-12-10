@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="MELUNE v2.7.3 Banner">
+    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="MELUNE v2.8 Windows PC × Android Phone × Tablet Hero Banner">
   </a>
 </p>
 
@@ -17,7 +17,7 @@
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>Official Website (melune.eu.cc)</strong></a> ·
   📱 <a href="https://github.com/HaydenXue/puretone/releases/latest"><strong>Download Android (APK)</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><strong>Download Windows PC (desktop-v2.7.4)</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases"><strong>Download Windows PC (~5 MB)</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">Official Plugins Registry</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">Discussions</a> ·
   🐛 <a href="https://github.com/HaydenXue/puretone/issues">Issues &amp; Feedback</a>
@@ -27,7 +27,7 @@
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars"></a>
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://github.com/HaydenXue/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/HaydenXue/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases"><img src="https://img.shields.io/badge/Desktop%20Release-v2.8-3456be?logo=windows" alt="Desktop v2.8 Release"></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
   <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
@@ -55,28 +55,38 @@
 
 ## 🖼️ Cross-Platform Screenshots
 
-### Windows PC Desktop (Tauri v2 · Apple HIG Concentric Radii)
+### Windows PC Desktop (Tauri v2 · Apple HIG Liquid Glass)
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/desktop-dark.webp" alt="PC Desktop OLED Dark & 16px Floating Glass Dock" /><br />
-      <sub><strong>OLED Dark Mode · 16px Floating Frosted Dock + macOS 7-Pane Settings &amp; Native Backup Center</strong></sub>
+      <img src="docs/screenshots/desktop-dark.webp" alt="PC Desktop OLED Dark 3-Column Liquid Glass Home" /><br />
+      <sub><strong>OLED Dark 3-Column Home · 16px Floating Frosted Dock &amp; Zero-Gutter Scroll</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/desktop-light.webp" alt="PC Desktop Light Air Glass Mode" /><br />
-      <sub><strong>Light Air Glass Mode · 16px Concentric Canvas + Visual Storage Distribution Bar</strong></sub>
+      <img src="docs/screenshots/desktop-light.webp" alt="PC Desktop Light Air Glass Home" /><br />
+      <sub><strong>Light Air Glass Home · Live Decoded Audio Spec Badge &amp; 120Hz Lyrics Rail</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-vinyl.webp" alt="PC Immersive Spinning Vinyl Turntable Stage" /><br />
+      <sub><strong>Immersive Vinyl Turntable Stage · Animated Tonearm, ±0.5s Lyric Offset &amp; Climax Jump</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-connect.webp" alt="PC MELUNE Connect 2.0 Continuity Workbench" /><br />
+      <sub><strong>MELUNE Connect 2.0 · Remote Queue Control, Wireless FLAC/DSD Transfer &amp; Lossless NAS</strong></sub>
     </td>
   </tr>
 </table>
 
-### Phone Core Experience
+### Android Phone Core Experience
 
 <table>
   <tr>
     <td align="center" width="25%">
       <img src="docs/screenshots/home-light.webp" alt="Liquid Glass Light Home" /><br />
-      <sub><strong>Liquid Glass Light Home</strong></sub>
+      <sub><strong>Crystal Glass Light Home</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/home-dark.webp" alt="OLED Dark Home" /><br />
@@ -87,11 +97,15 @@
       <sub><strong>Fluid Cover Now Playing</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/audio-workbench.webp" alt="4-Tab Audio & Spatial Workbench" /><br />
-      <sub><strong>4-Tab Audio Workbench</strong></sub>
+      <img src="docs/screenshots/mobile-connect.webp" alt="MELUNE Connect 2.0 AirPlay Remote Drawer" /><br />
+      <sub><strong>Connect 2.0 Remote Drawer</strong></sub>
     </td>
   </tr>
   <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/audio-workbench.webp" alt="4-Tab Audio & Spatial Workbench" /><br />
+      <sub><strong>4-Tab Audio Workbench</strong></sub>
+    </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/fm-light.webp" alt="Pastel Vinyl Personal FM" /><br />
       <sub><strong>Pastel Vinyl Personal FM</strong></sub>
@@ -103,10 +117,6 @@
     <td align="center" width="25%">
       <img src="docs/screenshots/plugins-hub.webp" alt="melune-ext/v1 Extension Store" /><br />
       <sub><strong>Sandboxed Extension Store</strong></sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/folia-honeycomb.webp" alt="Cover World Spherical Honeycomb Wall" /><br />
-      <sub><strong>Cover World · Honeycomb Wall</strong></sub>
     </td>
   </tr>
 </table>
@@ -142,12 +152,11 @@
 
 ## ✨ Core Features
 
-### 💻 Windows PC Desktop (`desktop-v2.7.4` · Tauri v2 + Pure-Rust Audio Engine)
-- **Pure-Rust Progressive Native Audio Engine**: Built on `Symphonia` (FLAC / MP3 / OGG / WAV / M4A / Matroska multi-track) + `cpal` low-latency audio output + `lofty` metadata/artwork tagging, delivering **192 KB instant stream startup**, zero-latency seek flush, 10-band 32-bit DSP EQ with 512-point anti-clipping headroom, Windows 11 DWM native rounded corners, SMTC media controls, system tray mini-mode, and an independent transparent floating desktop lyrics overlay.
-- **Apple HIG 16px Concentric Visual System & Desktop Workbench**: Unified `16px / 12px / 10px / pill` concentric radii with a floating `16px` frosted bottom player dock in both OLED Dark and Light Air Glass themes; includes `Ctrl+K` Spotlight command palette, live audio spectrum, chorus climax markers, custom desktop shortcut recorder, drag-to-playlist, and 2,000+ track virtualized tables.
-- **Instant Personal FM Switching, Minimalist Replay & Cloud/Local Library**: Switching roam modes or genre pools atomically replaces the active queue (race-guarded) with a live *Up Next in Personal FM* preview & one-click refresh; minimalist Apple ID × Replay profile backed by OS Credential Manager encrypted multi-account storage; full KuGou Cloud Drive & 4-view Local Music Library with 3-tier embedded/sidecar cover extraction.
-- **Native High-Concurrency PC Download Manager**: 4-tile compact overview strip + 2-tab view (*Active* / *Completed*) + 480px slide-over playlist picker & 440px policy settings drawer; supports 1–4 concurrency, 3 filename formats, automatic playlist subfolders, skip-existing deduplication, embedded lossless cover/tags, bilingual `.LRC` export, and one-click alternate-source retry.
-- **macOS 7-Category Settings & Native Backup Center**: Consolidated 7-pane preferences featuring a visual multi-segment storage distribution bar, native Rust OS Save-File dialog for token-free JSON backup export, and dual restore via `.json` file picker or live-validated JSON paste box.
+### 💻 Windows PC Desktop (`v2.8` · Tauri v2 + Pure-Rust Dual-Deck Engine)
+- **Pure-Rust Dual-Deck Gapless Audio Engine (~5 MB Installer)**: Powered by `Symphonia` + native **DSD64–256 decoding** + `cpal` direct audio output + 10-band 32-bit EQ + FFT spatial convolver + ITU-R BS.1770 loudness leveling, backed by a **4.0s weak-network ring buffer with 2.2s rebuffer hysteresis & HTTP Range resume** plus automatic Bluetooth A2DP hot-plug routing.
+- **Apple HIG Liquid Glass 3-Column & Immersive Vinyl Stage**: Unified 16px concentric radii, real decoded spec badge (`FLAC · 96k/24b` / `DSD128`) with unified Audio/EQ/Output popover, zero-gutter scrollbars, **Studio / Centered / Spinning Vinyl Turntable Stage (animated tonearm)**, single-track `±0.5s` lyric offset tuner, hover timestamp seek pills, custom Liquid Glass tray console, and an expandable MiniPlayer with dual-line lyrics & Up-Next queue.
+- **Power-User Playlist & Table Workbench**: Persistent column header sorting, **multi-select floating batch action dock** (Select All / Invert / Play Next / Batch Add to Playlist / Batch Download / Push to Device / Batch Remove), **one-click playlist duplicate scanner & cleaner**, `Ctrl+K` Spotlight palette, drag-to-playlist, and 2,000+ track virtualized tables.
+- **3-Device Symmetric MELUNE Connect 2.0 & Lossless Music NAS**: Zero-backend LAN sync across Phone, Tablet & PC with same-account HMAC auto-pairing, live remote Up-Next queue control, **one-click wireless FLAC/DSD track transfer to Android**, smart Continue-Playing capsules (even within 15 min of pausing), Exclusive Playback, and direct lossless NAS streaming.
 
 ### 📱 Android Phone & Tablet (Capacitor 7 + Jetpack Media3)
 

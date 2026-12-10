@@ -6,6 +6,8 @@ import iconSearch from '@iconify/icons-tabler/search';
 import iconX from '@iconify/icons-tabler/x';
 import iconCurrentLocation from '@iconify/icons-tabler/current-location';
 import iconFileExport from '@iconify/icons-tabler/file-export';
+import iconChecks from '@iconify/icons-tabler/checks';
+import iconTrash from '@iconify/icons-tabler/trash';
 import { tauriSystemBridge } from '@/platform/tauriBridges';
 import { isDesktopRuntime } from '@/platform/runtime';
 import type { PlaylistActionContext, PlaylistSortMode, Song } from '@/types/music';
@@ -32,6 +34,7 @@ import DesktopPlaylistHero from '../DesktopPlaylistHero.vue';
 import DesktopSongTable from '../DesktopSongTable.vue';
 import { useDesktopDownloadStore } from '../desktopDownloadStore';
 import { useDesktopStore } from '../desktopState';
+import { findPlaylistDuplicates } from '../playlistUtils';
 
 defineOptions({ name: 'DesktopPlaylistView' });
 
@@ -88,8 +91,25 @@ const syncing = ref(false);
 const syncProgressCount = ref(0);
 const sortMode = ref<PlaylistSortMode>(isFavorite.value ? 'newest' : 'default');
 const searchQuery = ref('');
+const dedupeModalOpen = ref(false);
+const deduping = ref(false);
 
 let abortSignal = { aborted: false };
+
+const duplicateReport = computed(() => findPlaylistDuplicates(songs.value));
+
+function applyRemovedTracksLocally(removedSongs: Song[]) {
+  if (!removedSongs.length) return;
+  const removedFileIds = new Set(removedSongs.map((s) => Number(s.fileId || 0)).filter((n) => n > 0));
+  const removedRefs = new Set(removedSongs);
+  songs.value = songs.value.filter((s) => {
+    if (removedRefs.has(s)) return false;
+    if (s.fileId && removedFileIds.has(Number(s.fileId))) return false;
+    return true;
+  });
+  totalCount.value = Math.max(0, songs.value.length);
+  void writePlaylistSnapshot(cacheKey.value, songs.value, totalCount.value, storePlaylist.value?.totalVer);
+}
 
 const playlistContext = computed<PlaylistActionContext | null>(() => {
   if (!isOwner.value && !isFavorite.value) return null;
@@ -99,8 +119,42 @@ const playlistContext = computed<PlaylistActionContext | null>(() => {
     name: name.value,
     isOwner: isOwner.value,
     isFavorite: isFavorite.value,
+    onTrackRemoved(removedSong) {
+      applyRemovedTracksLocally([removedSong]);
+    },
+    onTracksRemoved(removedSongs) {
+      applyRemovedTracksLocally(removedSongs);
+    },
   };
 });
+
+async function handleRemoveAllDuplicates() {
+  const dupes = duplicateReport.value.duplicateSongs.filter((s) => Boolean(s.fileId));
+  if (!dupes.length || !isOwner.value || !(listId.value || id.value) || deduping.value) return;
+  deduping.value = true;
+  try {
+    const removed = await playlistsStore.removeSongsFromPlaylist(
+      {
+        id: listId.value || id.value,
+        listId: listId.value || id.value,
+        isFavorite: isFavorite.value,
+        globalCollectionId: id.value,
+      },
+      dupes,
+    );
+    if (removed > 0) {
+      applyRemovedTracksLocally(dupes);
+      ui.showToast(`已清理 ${removed} 首重复歌曲`);
+      dedupeModalOpen.value = false;
+    } else {
+      ui.showToast('未发现可清理的重复曲目');
+    }
+  } catch (e: any) {
+    ui.showToast(e?.message || '去重失败，请稍后重试');
+  } finally {
+    deduping.value = false;
+  }
+}
 
 const heroCover = computed(
   () => getResolvedPlaylistCovers(cacheKey.value, storePlaylist.value?.coverUrl || queryCover.value || '')[0] || '',
@@ -443,7 +497,24 @@ onUnmounted(() => {
           </kbd>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            v-if="songs.length > 1"
+            type="button"
+            class="dt-liquid-pill h-9 px-3.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            :class="
+              duplicateReport.duplicateSongs.length > 0
+                ? 'text-[var(--text-primary)] border-[var(--accent)]/45 hover:border-[var(--accent)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            "
+            title="扫描歌单中的重复曲目并一键去重"
+            data-desktop-playlist-dedupe-btn
+            @click="dedupeModalOpen = true"
+          >
+            <Icon :icon="iconChecks" class="w-4 h-4" :class="duplicateReport.duplicateSongs.length > 0 ? 'am-accent-text' : ''" />
+            <span>{{ duplicateReport.duplicateSongs.length > 0 ? `查重 (${duplicateReport.duplicateSongs.length})` : '歌单查重' }}</span>
+          </button>
+
           <button
             v-if="filteredSongs.length > 0"
             type="button"
@@ -477,10 +548,84 @@ onUnmounted(() => {
         ref="tableRef"
         :songs="filteredSongs"
         :playlist-context="playlistContext"
+        :sort-persist-key="cacheKey"
         :scroll-container="scrollRef"
         :empty-text="searchQuery.trim() ? t('playlist.notFound', { query: searchQuery }) : t('desktop.table.empty')"
         @play="(_, idx) => playSongAt(idx)"
       />
     </div>
+
+    <!-- Playlist Duplicate Finder & One-Click Remover Sheet -->
+    <Transition name="dt-popover">
+      <div
+        v-if="dedupeModalOpen"
+        class="fixed inset-0 z-[130] bg-black/40 backdrop-blur-sm flex items-center justify-center p-6"
+        data-desktop-playlist-dedupe-modal
+        @click.self="dedupeModalOpen = false"
+      >
+        <div class="dt-popover w-[480px] max-w-full max-h-[75vh] rounded-[22px] p-5 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="m-0 text-[16px] font-bold text-[var(--text-primary)]">歌单重复曲目扫描</h3>
+              <p class="m-0 mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                {{
+                  duplicateReport.groups.length > 0
+                    ? `发现 ${duplicateReport.groups.length} 组重复，共 ${duplicateReport.duplicateSongs.length} 首多余副本（自动保留最高音质版本）`
+                    : '太干净了！当前歌单未发现重复曲目'
+                }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="w-7.5 h-7.5 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+              @click="dedupeModalOpen = false"
+            >
+              <Icon :icon="iconX" class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div v-if="duplicateReport.groups.length > 0" class="flex-1 min-h-0 overflow-y-auto dt-scroll space-y-2 pr-1">
+            <div
+              v-for="group in duplicateReport.groups"
+              :key="group.key"
+              class="px-3.5 py-2.5 rounded-[14px] bg-[var(--bg-subtle)]/75 flex items-center justify-between gap-3"
+            >
+              <div class="min-w-0">
+                <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                  {{ group.keep.title }}
+                </div>
+                <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                  {{ group.keep.artist }}<span v-if="group.keep.album"> · {{ group.keep.album }}</span>
+                </div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold pt-tone-warning shrink-0 tabular-nums">
+                重复 ×{{ group.duplicates.length + 1 }}
+              </span>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              class="h-9 px-4 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold cursor-pointer"
+              @click="dedupeModalOpen = false"
+            >
+              关闭
+            </button>
+            <button
+              v-if="duplicateReport.duplicateSongs.length > 0 && isOwner"
+              type="button"
+              class="h-9 px-4 rounded-full border-0 bg-[#e5484d] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer dt-spring-press disabled:opacity-50"
+              :disabled="deduping"
+              data-desktop-playlist-dedupe-confirm
+              @click="handleRemoveAllDuplicates"
+            >
+              <Icon :icon="iconTrash" class="w-4 h-4" />
+              <span>{{ deduping ? '正在清理…' : `一键移除 ${duplicateReport.duplicateSongs.length} 首重复` }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>

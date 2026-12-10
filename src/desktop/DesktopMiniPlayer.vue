@@ -12,6 +12,11 @@ import iconPictureInPictureOff from '@iconify/icons-tabler/picture-in-picture-of
 import iconMinus from '@iconify/icons-tabler/minus';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconVolume from '@iconify/icons-tabler/volume';
+import iconPlaylist from '@iconify/icons-tabler/playlist';
+import iconPin from '@iconify/icons-tabler/pin';
+import iconPinFilled from '@iconify/icons-tabler/pin-filled';
+import { isDesktopRuntime } from '@/platform/runtime';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
 import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
 import { useDesktopStore } from './desktopState';
@@ -27,6 +32,8 @@ const scrubbing = ref(false);
 const scrubRatio = ref(0);
 const progressBarRef = ref<HTMLElement | null>(null);
 const volumeHudVisible = ref(false);
+const queueExpanded = ref(false);
+const alwaysOnTop = ref(true);
 let volumeHudTimer: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
 
@@ -63,17 +70,22 @@ onUnmounted(() => {
   if (volumeHudTimer !== null) clearTimeout(volumeHudTimer);
 });
 
-const activeLyricText = computed(() => {
+const activeLyricPair = computed(() => {
   const lines = player.lyrics.lines;
-  if (!lines.length) return '';
+  if (!lines.length) return { current: '', next: '' };
   const tMs = smoothTimeMs.value;
-  let active = lines[0];
+  let activeIdx = 0;
   for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i].startMs <= tMs + 140) active = lines[i];
+    if (lines[i].startMs <= tMs + 140) activeIdx = i;
     else break;
   }
-  return active?.text?.trim() || '';
+  return {
+    current: lines[activeIdx]?.text?.trim() || '',
+    next: lines[activeIdx + 1]?.text?.trim() || '',
+  };
 });
+
+const activeLyricText = computed(() => activeLyricPair.value.current);
 
 const subtitleText = computed(() => {
   if (!song.value) return t('app.slogan');
@@ -82,6 +94,25 @@ const subtitleText = computed(() => {
   }
   return song.value.artist || t('app.slogan');
 });
+
+function toggleMiniQueue() {
+  queueExpanded.value = !queueExpanded.value;
+  if (isDesktopRuntime()) {
+    void tauriSystemBridge.setMiniWindowHeight(queueExpanded.value ? 344 : 126).catch(() => {});
+  }
+}
+
+function toggleAlwaysOnTop() {
+  alwaysOnTop.value = !alwaysOnTop.value;
+  if (isDesktopRuntime()) {
+    void tauriSystemBridge.setMiniAlwaysOnTop(alwaysOnTop.value).catch(() => {});
+  }
+}
+
+function playMiniQueueAt(index: number) {
+  if (index < 0 || index >= player.queue.length) return;
+  void player.playQueue(player.queue, index);
+}
 
 const progressPct = computed(() => {
   if (scrubbing.value) return Math.max(0, Math.min(100, scrubRatio.value * 100));
@@ -175,7 +206,7 @@ function onWheelVolume(e: WheelEvent) {
 
     <!-- Main Row -->
     <div
-      class="relative z-10 flex-1 min-h-0 px-3.5 py-3 flex items-center gap-3"
+      class="relative z-10 shrink-0 h-[116px] px-3.5 py-2.5 flex items-center gap-3"
       data-tauri-drag-region
       @dblclick="desktop.setMiniMode(false)"
     >
@@ -197,8 +228,8 @@ function onWheelVolume(e: WheelEvent) {
         </div>
       </button>
 
-      <!-- Track Meta + Live Lyric + Controls -->
-      <div class="flex-1 min-w-0 flex flex-col justify-between h-[76px]">
+      <!-- Track Meta + Dual-Line Live Lyric + Controls -->
+      <div class="flex-1 min-w-0 flex flex-col justify-between h-[84px]">
         <div class="flex items-start justify-between gap-2" data-tauri-drag-region>
           <div class="min-w-0">
             <div class="text-[13.5px] font-bold text-[var(--text-primary)] truncate leading-tight">
@@ -211,9 +242,44 @@ function onWheelVolume(e: WheelEvent) {
             >
               {{ subtitleText }}
             </div>
+            <div
+              v-if="activeLyricPair.next && player.isPlaying"
+              class="text-[10px] text-[var(--text-tertiary)] truncate leading-tight"
+              data-mini-next-lyric
+            >
+              {{ activeLyricPair.next }}
+            </div>
           </div>
 
           <div class="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              class="w-6 h-6 rounded-md border-0 flex items-center justify-center cursor-pointer transition-colors"
+              :class="
+                alwaysOnTop
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text'
+                  : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)]'
+              "
+              :title="alwaysOnTop ? '取消窗口置顶' : '窗口始终置顶'"
+              data-mini-pin-btn
+              @click.stop="toggleAlwaysOnTop"
+            >
+              <Icon :icon="alwaysOnTop ? iconPinFilled : iconPin" class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              class="w-6 h-6 rounded-md border-0 flex items-center justify-center cursor-pointer transition-colors"
+              :class="
+                queueExpanded
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text'
+                  : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)]'
+              "
+              :title="queueExpanded ? '收起待播队列' : '展开待播队列'"
+              data-mini-queue-toggle
+              @click.stop="toggleMiniQueue"
+            >
+              <Icon :icon="iconPlaylist" class="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               class="w-6 h-6 rounded-md border-0 flex items-center justify-center cursor-pointer transition-colors"
@@ -292,6 +358,40 @@ function onWheelVolume(e: WheelEvent) {
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- Expandable Frosted Glass Mini Up-Next Queue Drawer -->
+    <div
+      v-if="queueExpanded"
+      class="relative z-10 flex-1 min-h-0 border-t border-[var(--hairline)] px-2.5 py-2 overflow-y-auto dt-scroll space-y-1"
+      data-mini-queue-drawer
+      @wheel.stop
+    >
+      <div class="px-1.5 pb-0.5 flex items-center justify-between text-[10.5px] font-semibold text-[var(--text-tertiary)]">
+        <span>待播队列</span>
+        <span class="tabular-nums">{{ player.queue.length }} 首</span>
+      </div>
+      <div v-if="!player.queue.length" class="py-6 text-center text-[11.5px] text-[var(--text-tertiary)]">
+        暂无待播歌曲
+      </div>
+      <button
+        v-for="(item, idx) in player.queue.slice(0, 24)"
+        :key="`${item.id}-${idx}`"
+        type="button"
+        class="w-full px-2 py-1.5 rounded-[9px] border-0 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+        :class="
+          idx === player.currentIndex
+            ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+            : 'bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+        "
+        @click.stop="playMiniQueueAt(idx)"
+      >
+        <div class="min-w-0 flex-1">
+          <div class="text-[11.5px] truncate">{{ item.title }}</div>
+          <div class="text-[10px] text-[var(--text-secondary)] truncate">{{ item.artist }}</div>
+        </div>
+        <span v-if="idx === player.currentIndex" class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+      </button>
     </div>
 
     <!-- Draggable Progress Edge with Climax Segment -->

@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="彌音 · MELUNE v2.7.3 Banner">
+    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="彌音 · MELUNE v2.8 Windows PC × Android 手機 × 平板三端旗艦海報">
   </a>
 </p>
 
@@ -17,7 +17,7 @@
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>官方網站（melune.eu.cc）</strong></a> ·
   📱 <a href="https://github.com/HaydenXue/puretone/releases/latest"><strong>下載 Android 版（APK）</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><strong>下載 Windows PC 版（desktop-v2.7.4）</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases"><strong>下載 Windows PC 版（~5 MB）</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">官方擴充外掛源</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">社群討論</a> ·
   🐛 <a href="https://github.com/HaydenXue/puretone/issues">回饋與建議</a>
@@ -27,7 +27,7 @@
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars"></a>
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://github.com/HaydenXue/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/HaydenXue/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases"><img src="https://img.shields.io/badge/Desktop%20Release-v2.8-3456be?logo=windows" alt="Desktop v2.8 Release"></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
   <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
@@ -42,28 +42,38 @@
 
 ## 🖼️ 全端介面預覽
 
-### Windows PC 桌面端（Tauri v2 · Apple HIG 同心圓角）
+### Windows PC 桌面端（Tauri v2 · Apple HIG 同心圓角與液態玻璃）
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/desktop-dark.webp" alt="PC 桌面端 OLED 深色模式與 16px 懸浮底欄" /><br />
-      <sub><strong>OLED 深色模式 · 16px 同心懸浮玻璃底欄 + macOS 7 大設定與原生備份中心</strong></sub>
+      <img src="docs/screenshots/desktop-dark.webp" alt="PC 桌面端 OLED 深色三欄液態玻璃主頁" /><br />
+      <sub><strong>OLED 深色三欄主頁 · 16px 懸浮玻璃底欄 + 零白邊捲動條</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/desktop-light.webp" alt="PC 桌面端淺色空氣玻璃模式" /><br />
-      <sub><strong>淺色空氣玻璃模式 · 16px 同心圓角主畫布 + 即時空間分佈條</strong></sub>
+      <img src="docs/screenshots/desktop-light.webp" alt="PC 桌面端淺色空氣玻璃三欄主頁" /><br />
+      <sub><strong>淺色空氣玻璃主頁 · 即時解碼規格徽章 + 120Hz 側欄詞軸</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-vinyl.webp" alt="PC 沉浸全螢幕黑膠唱片舞台" /><br />
+      <sub><strong>沉浸黑膠唱片舞台 · 金屬唱臂連動 + 詞軸偏移微調與高潮直跳</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-connect.webp" alt="PC 彌音接力 2.0 區域網路協同工作台" /><br />
+      <sub><strong>彌音接力 2.0 · 三端免密互聯 / 待播佇列遙控 / FLAC·DSD 無線傳歌</strong></sub>
     </td>
   </tr>
 </table>
 
-### 手機端核心體驗
+### Android 手機端核心體驗
 
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/screenshots/home-light.webp" alt="淺色液態玻璃主頁" /><br />
-      <sub><strong>淺色液態玻璃主頁</strong></sub>
+      <img src="docs/screenshots/home-light.webp" alt="淺色晶透液態玻璃主頁" /><br />
+      <sub><strong>淺色晶透玻璃主頁</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/home-dark.webp" alt="深色 OLED 主頁" /><br />
@@ -74,26 +84,26 @@
       <sub><strong>封面流體播放頁</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/audio-workbench.webp" alt="4 標籤音訊與空間音效工作台" /><br />
-      <sub><strong>4 標籤音訊工作台</strong></sub>
+      <img src="docs/screenshots/mobile-connect.webp" alt="彌音接力 2.0 極簡遙控抽屜" /><br />
+      <sub><strong>彌音接力 2.0 遙控抽屜</strong></sub>
     </td>
   </tr>
   <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/audio-workbench.webp" alt="4 標籤音訊與空間音效工作台" /><br />
+      <sub><strong>4 標籤音訊工作台</strong></sub>
+    </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/fm-light.webp" alt="淺彩黑膠私人 FM" /><br />
       <sub><strong>淺彩黑膠私人 FM</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/stats-7d.webp" alt="Replay 淺彩檔案卡與聽歌洞察" /><br />
-      <sub><strong>Replay 檔案與聽歌洞察</strong></sub>
+      <sub><strong>Replay 檔案與洞察</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/plugins-hub.webp" alt="melune-ext/v1 擴充外掛商店" /><br />
       <sub><strong>沙盒擴充外掛商店</strong></sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/folia-honeycomb.webp" alt="封面視界球面蜂巢歌手牆" /><br />
-      <sub><strong>封面視界 · 球面蜂巢牆</strong></sub>
     </td>
   </tr>
 </table>
@@ -129,12 +139,11 @@
 
 ## ✨ 核心特性
 
-### 💻 Windows PC 桌面端（`desktop-v2.7.4` · Tauri v2 + 純 Rust 音訊引擎）
-- **純 Rust 漸進串流原生音訊引擎**：基於 `Symphonia`（FLAC / MP3 / OGG / WAV / M4A / Matroska 多音軌）+ `cpal` 低延遲音效卡直出 + `lofty` 中繼資料/封面讀寫，達成 **192 KB 極速邊下邊播**、零延遲 Seek 沖刷、10 段 32-bit DSP 等化器與 512 點防削波淨空保護；內建 Windows 11 DWM 原生圓角視窗、SMTC 系統媒體控制、系統匣迷你模式與獨立透明懸浮桌面歌詞窗。
-- **Apple HIG 16px 同心圓角視覺與桌面工作台**：全域統一 `16px / 12px / 10px / pill` 同心圓角與底部 `16px` 懸浮玻璃播放艙，深色 OLED / 淺色空氣玻璃雙態對比度全綠；配備 `Ctrl+K` Spotlight 全域命令面板、即時音訊頻譜、高潮副歌進度標記、自訂桌面快捷鍵錄製、拖曳入歌單與 2,000+ 曲目虛擬捲動表格。
-- **私人 FM 秒切佇列、極簡個人中心與雲盤/本機全覆蓋**：切換漫遊模式與曲風池即刻防競態替換播放佇列並展示「目前 FM 待播預覽 + 換一批」；Apple ID × Replay 極簡個人中心與 Windows 認證管理員硬體級加密多帳號工作階段；完整支援我的酷狗雲盤與本機音樂庫（專輯 / 歌手 / 資料夾 4 檢視與 3 級封面提取補全）。
-- **原生高併發 PC 下載管理器**：4 格狀態概覽條 + `正在下載 / 已下載` 雙 Tab + 480px 歌單挑歌側滑抽屜 + 440px 下載策略抽屜；支援 1–4 併發、三種命名格式、按歌單建子目錄、智慧略過已下載、無損封面/標籤內嵌、雙語 `.LRC` 產生與一鍵換源重下。
-- **macOS 7 大偏好設定與原生備份中心**：將設定整合為 7 大充實分區，內建橫向分段儲存分佈條、Rust 原生系統檔案儲存對話框匯出脫敏 JSON 備份（零 Cookie/Token），支援「選擇 `.json` 檔案 + 直接貼上 JSON 文字即時校驗」雙路徑還原。
+### 💻 Windows PC 桌面端（`v2.8` · Tauri v2 + 純 Rust 雙卡座音訊引擎）
+- **純 Rust 雙卡座無縫音訊引擎（~5 MB 極輕安裝）**：基於 `Symphonia`（FLAC / MP3 / OGG / WAV / M4A / Matroska）+ 原生 **DSD64–256 解碼** + `cpal` 音效卡直出 + 10 段 32-bit DSP EQ + FFT 空間捲積 + ITU-R BS.1770 響度均衡；內建 **4.0 秒弱網環形緩衝 + 2.2 秒滯回防抖 + HTTP Range 斷點續傳** 與藍牙 A2DP 熱插拔自動切換。
+- **Apple HIG 液態玻璃三欄與沉浸黑膠舞台**：全域 16px 同心圓角與底部即時解碼規格（`FLAC · 96k/24b` / `DSD128`）懸浮玻璃底欄，零白邊原生捲動條；支援 **雙欄沉浸 / 純享居中 / 黑膠唱片舞台（金屬唱臂連動）**、單曲詞軸偏移微調（`±0.5s`）、歌詞懸停時間戳直跳、一體化音效卡/EQ/音效快捷面板、液態玻璃系統匣控制台與可展開待播佇列的置頂迷你懸浮窗。
+- **高效歌單管理與批次處理工作台**：支援欄首點擊排序記憶、**曲目表格批次多選浮條**（全選 / 反選 / 下一首播 / 批次入歌單 / 批次下載 / 推給裝置 / 批次移出）、**歌單重複曲目掃描與一鍵清理**、`Ctrl+K` Spotlight 命令面板、拖曳入歌單與高併發本機下載管理器。
+- **三端對稱「彌音接力 2.0」與家庭無損 NAS**：零後端區域網路直連手機 / 平板 / 電腦，支援同帳號 HMAC 免密互認、遠端待播佇列秒切、**FLAC / DSD 無線直傳手機曲庫**、15 分鐘內暫停亦可觸發的智慧續播提醒膠囊、自動獨佔播放與家庭無損 NAS 零佔用串流。
 
 ### 📱 Android 手機 & 平板端（Capacitor 7 + Jetpack Media3）
 

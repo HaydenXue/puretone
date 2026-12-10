@@ -15,20 +15,33 @@ import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
 import iconMessageCircle from '@iconify/icons-tabler/message-circle';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconX from '@iconify/icons-tabler/x';
+import iconCheck from '@iconify/icons-tabler/check';
+import iconChecks from '@iconify/icons-tabler/checks';
+import iconTrash from '@iconify/icons-tabler/trash';
+import iconDevices from '@iconify/icons-tabler/devices';
 import type { PlaylistActionContext, Song } from '@/types/music';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { usePlayerStore } from '@/stores/player';
+import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDesktopDownloadStore } from './desktopDownloadStore';
 import { useDesktopStore } from './desktopState';
+import {
+  readTableSortPref,
+  writeTableSortPref,
+  type DesktopTableSortColumn,
+  type DesktopTableSortDir,
+} from './playlistUtils';
 import { computeDesktopTableSelection, MELUNE_DRAG_MIME } from './useDesktopDragToPlaylist';
 import { useDesktopVirtualList } from './useDesktopVirtualList';
 import DesktopSmartImage from './components/DesktopSmartImage.vue';
 
-type SortColumn = 'default' | 'title' | 'artist' | 'album' | 'duration';
-type SortDir = 'asc' | 'desc';
+type SortColumn = DesktopTableSortColumn;
+type SortDir = DesktopTableSortDir;
 
 const ROW_HEIGHT = 52;
 
@@ -41,6 +54,7 @@ const props = withDefaults(
     showRankMedal?: boolean;
     showLocateFab?: boolean;
     scrollContainer?: HTMLElement | null;
+    sortPersistKey?: string;
   }>(),
   {
     playlistContext: null,
@@ -49,6 +63,7 @@ const props = withDefaults(
     showRankMedal: false,
     showLocateFab: true,
     scrollContainer: null,
+    sortPersistKey: '',
   },
 );
 
@@ -58,6 +73,9 @@ const emit = defineEmits<{
 
 const router = useRouter();
 const player = usePlayerStore();
+const playlistsStore = usePlaylistsStore();
+const plugins = usePluginsStore();
+const connect = useConnectStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
@@ -68,14 +86,29 @@ const tableRootRef = ref<HTMLElement | null>(null);
 const rowsAnchorRef = ref<HTMLElement | null>(null);
 const externalScrollRef = computed(() => props.scrollContainer || null);
 
+const batchMode = ref(false);
+const batchRemoving = ref(false);
 const selectedKeys = ref<Set<string>>(new Set());
 const anchorKey = ref('');
 const focusedIdx = ref(-1);
 const pulseKey = ref('');
 let pulseTimer: ReturnType<typeof setTimeout> | null = null;
 
-const sortColumn = ref<SortColumn>('default');
-const sortDir = ref<SortDir>('asc');
+const resolvedSortPersistKey = computed(
+  () => props.sortPersistKey || props.playlistContext?.globalCollectionId || props.playlistContext?.listId || '',
+);
+
+const initialSortPref = readTableSortPref(resolvedSortPersistKey.value);
+const sortColumn = ref<SortColumn>(initialSortPref.column);
+const sortDir = ref<SortDir>(initialSortPref.dir);
+
+watch(resolvedSortPersistKey, (nextKey) => {
+  const pref = readTableSortPref(nextKey);
+  sortColumn.value = pref.column;
+  sortDir.value = pref.dir;
+  selectedKeys.value = new Set();
+  batchMode.value = false;
+});
 
 function toggleColumnSort(col: Exclude<SortColumn, 'default'>) {
   if (sortColumn.value !== col) {
@@ -87,11 +120,13 @@ function toggleColumnSort(col: Exclude<SortColumn, 'default'>) {
     sortColumn.value = 'default';
     sortDir.value = 'asc';
   }
+  writeTableSortPref(resolvedSortPersistKey.value, sortColumn.value, sortDir.value);
 }
 
 function resetSort() {
   sortColumn.value = 'default';
   sortDir.value = 'asc';
+  writeTableSortPref(resolvedSortPersistKey.value, 'default', 'asc');
 }
 
 const displayedRows = computed(() => {
@@ -184,9 +219,49 @@ function getSelectedSongList(fallbackSong: Song, fallbackKey: string): Song[] {
   return out.length > 0 ? out : [fallbackSong];
 }
 
+const showSelectionCheckboxes = computed(() => batchMode.value || selectedKeys.value.size > 1);
+const canBatchPushRemote = computed(
+  () => Boolean(plugins.hasDeviceConnectCapability && connect.isHostOnline && connect.activeRemoteHost),
+);
+const canBatchRemoveFromPlaylist = computed(() =>
+  Boolean(props.playlistContext?.isOwner && props.playlistContext?.listId),
+);
+
 function clearSelection() {
   selectedKeys.value = new Set();
   anchorKey.value = '';
+  batchMode.value = false;
+}
+
+function toggleBatchMode() {
+  if (batchMode.value) {
+    clearSelection();
+  } else {
+    batchMode.value = true;
+  }
+}
+
+function selectAllRows() {
+  selectedKeys.value = new Set(orderedKeys.value);
+  batchMode.value = true;
+}
+
+function invertSelection() {
+  const next = new Set<string>();
+  for (const k of orderedKeys.value) {
+    if (!selectedKeys.value.has(k)) next.add(k);
+  }
+  selectedKeys.value = next;
+  batchMode.value = true;
+}
+
+function toggleSingleRowCheckbox(key: string) {
+  const next = new Set(selectedKeys.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  selectedKeys.value = next;
+  anchorKey.value = key;
+  batchMode.value = true;
 }
 
 function batchPlayNext() {
@@ -210,6 +285,52 @@ function batchDownload() {
   if (!list.length) return;
   void desktopDownloads.enqueueSongs(list);
   clearSelection();
+}
+
+async function batchPushNextToRemote() {
+  const list = getSelectedSongs();
+  if (!list.length || !connect.activeRemoteHost) return;
+  const targetName = connect.activeRemoteHost.deviceName;
+  let pushed = 0;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const ok = await connect.pushSongNextToRemoteHost(list[i]);
+    if (ok) pushed += 1;
+  }
+  if (pushed > 0) {
+    ui.showToast(`已将 ${pushed} 首歌曲推至「${targetName}」下一首播放`);
+    clearSelection();
+  } else {
+    ui.showToast(connect.lastActionError || '推送失败');
+  }
+}
+
+async function batchRemoveFromPlaylist() {
+  const ctx = props.playlistContext;
+  if (!ctx?.isOwner || !ctx.listId || batchRemoving.value) return;
+  const removable = getSelectedSongs().filter((s) => Boolean(s.fileId));
+  if (!removable.length) {
+    ui.showToast('所选曲目暂无可移出的歌单记录');
+    return;
+  }
+  batchRemoving.value = true;
+  try {
+    const removed = await playlistsStore.removeSongsFromPlaylist(
+      { id: ctx.listId, listId: ctx.listId, isFavorite: ctx.isFavorite, globalCollectionId: ctx.globalCollectionId },
+      removable,
+    );
+    if (removed > 0) {
+      ctx.onTracksRemoved?.(removable);
+      if (!ctx.onTracksRemoved && ctx.onTrackRemoved) {
+        for (const s of removable) ctx.onTrackRemoved(s);
+      }
+      ui.showToast(t('playlist.removedToast', { count: removed }));
+      clearSelection();
+    }
+  } catch (e: any) {
+    ui.showToast(e?.message || t('playlist.actionFailed'));
+  } finally {
+    batchRemoving.value = false;
+  }
 }
 
 function quickPlayNext(song: Song) {
@@ -241,6 +362,10 @@ function triggerPlayRow(song: Song, originalIndex: number) {
 function onRowClick(song: Song, originalIndex: number, displayIdx: number, e: MouseEvent) {
   focusedIdx.value = displayIdx;
   const key = songRowKey(song, originalIndex);
+  if (batchMode.value && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    toggleSingleRowCheckbox(key);
+    return;
+  }
   const res = computeDesktopTableSelection({
     orderedIds: orderedKeys.value,
     currentSelected: selectedKeys.value,
@@ -371,6 +496,8 @@ watch(
 defineExpose({
   locateCurrentSong,
   scrollToIndex: virtual.scrollToIndex,
+  toggleBatchMode,
+  clearSelection,
 });
 </script>
 
@@ -382,28 +509,47 @@ defineExpose({
     data-desktop-song-table
     @keydown="onTableKeydown"
   >
-    <!-- Floating Multi-Select Batch Action Pill -->
+    <!-- Floating Liquid Glass Multi-Select Batch Action Dock -->
     <Transition name="dt-popover">
       <div
-        v-if="selectedKeys.size > 1"
-        class="dt-popover sticky top-2 z-20 mb-2 mx-auto w-fit px-3.5 py-1.5 rounded-full flex items-center gap-2.5 text-[12px]"
+        v-if="batchMode || selectedKeys.size > 1"
+        class="dt-popover sticky top-2 z-20 mb-2 mx-auto w-fit max-w-full px-3.5 py-1.5 rounded-full flex items-center flex-wrap gap-1.5 text-[12px]"
         data-desktop-table-batch-bar
       >
-        <span class="font-bold am-accent-text tabular-nums">
+        <span class="font-bold am-accent-text tabular-nums px-1">
           {{ t('desktop.table.batchSelected', { count: selectedKeys.size }) }}
         </span>
-        <span class="w-px h-3.5 bg-[var(--hairline)]" />
         <button
           type="button"
-          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          class="h-6.5 px-2 rounded-full border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          data-batch-select-all
+          @click="selectAllRows"
+        >
+          全选
+        </button>
+        <button
+          type="button"
+          class="h-6.5 px-2 rounded-full border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          data-batch-invert-select
+          @click="invertSelection"
+        >
+          反选
+        </button>
+        <span class="w-px h-3.5 bg-[var(--hairline)] mx-0.5" />
+        <button
+          type="button"
+          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          :disabled="selectedKeys.size === 0"
           @click="batchPlayNext"
         >
           <Icon :icon="iconPlayerTrackNext" class="w-3.5 h-3.5 am-accent-text" />
           <span>{{ t('desktop.table.batchPlayNext') }}</span>
         </button>
         <button
+          v-if="plugins.hasDesktopDownloadCapability"
           type="button"
-          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          :disabled="selectedKeys.size === 0"
           data-batch-download-btn
           @click="batchDownload"
         >
@@ -412,11 +558,34 @@ defineExpose({
         </button>
         <button
           type="button"
-          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          :disabled="selectedKeys.size === 0"
           @click="batchAddToPlaylist"
         >
           <Icon :icon="iconPlaylistAdd" class="w-3.5 h-3.5 am-accent-text" />
           <span>{{ t('desktop.table.batchAddToPlaylist') }}</span>
+        </button>
+        <button
+          v-if="canBatchPushRemote"
+          type="button"
+          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          :disabled="selectedKeys.size === 0"
+          data-batch-push-remote-btn
+          @click="batchPushNextToRemote"
+        >
+          <Icon :icon="iconDevices" class="w-3.5 h-3.5 am-accent-text" />
+          <span>推给设备</span>
+        </button>
+        <button
+          v-if="canBatchRemoveFromPlaylist"
+          type="button"
+          class="h-7 px-2.5 rounded-full border-0 bg-transparent hover:bg-[#e5484d]/12 text-[#e5484d] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          :disabled="selectedKeys.size === 0 || batchRemoving"
+          data-batch-remove-btn
+          @click="batchRemoveFromPlaylist"
+        >
+          <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+          <span>{{ batchRemoving ? '移出中…' : '移出歌单' }}</span>
         </button>
         <button
           type="button"
@@ -429,19 +598,31 @@ defineExpose({
       </div>
     </Transition>
 
-    <!-- Sticky Sortable Column Header (macOS Apple Music Crisp Hairline Header) -->
+    <!-- Sticky Sortable Column Header (macOS Apple Music Crisp Hairline Header + Batch Toggle) -->
     <div
       class="dt-table-grid sticky top-0 z-10 grid items-center gap-3 px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-tertiary)] border-b border-[var(--hairline)] bg-[var(--dt-canvas-solid)]/88 backdrop-blur-xl"
     >
-      <button
-        type="button"
-        class="text-center border-0 bg-transparent p-0 cursor-pointer hover:text-[var(--text-primary)] transition-colors"
-        :class="sortColumn === 'default' ? 'text-[var(--text-secondary)]' : 'am-accent-text'"
-        :title="t('desktop.table.sortDefault')"
-        @click="resetSort"
-      >
-        #
-      </button>
+      <div class="flex items-center justify-center gap-1">
+        <button
+          type="button"
+          class="w-6 h-6 rounded-md border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center justify-center cursor-pointer transition-colors"
+          :class="showSelectionCheckboxes ? 'am-accent-text' : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'"
+          :title="batchMode ? '退出批量多选' : '开启批量多选（也可 Ctrl/Shift 点击）'"
+          data-desktop-table-batch-toggle
+          @click="toggleBatchMode"
+        >
+          <Icon :icon="iconChecks" class="w-3.5 h-3.5" />
+        </button>
+        <button
+          v-if="sortColumn !== 'default'"
+          type="button"
+          class="text-center border-0 bg-transparent p-0 cursor-pointer am-accent-text text-[11px] font-bold"
+          :title="t('desktop.table.sortDefault')"
+          @click="resetSort"
+        >
+          #
+        </button>
+      </div>
 
       <button
         type="button"
@@ -541,8 +722,23 @@ defineExpose({
           @dragstart="onRowDragStart(entry.song, entry.originalIndex, $event)"
           @dragend="onRowDragEnd"
         >
-          <!-- # / Medal / Hover Play Button / Active Equalizer -->
+          <!-- # / Batch Checkbox / Medal / Hover Play Button / Active Equalizer -->
           <div class="flex items-center justify-center">
+            <button
+              v-if="showSelectionCheckboxes"
+              type="button"
+              class="w-4.5 h-4.5 rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors"
+              :class="
+                selectedKeys.has(songRowKey(entry.song, entry.originalIndex))
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'border-[var(--hairline)] bg-[var(--bg-card)] text-transparent hover:border-[var(--accent)]'
+              "
+              aria-label="选择歌曲"
+              @click.stop="toggleSingleRowCheckbox(songRowKey(entry.song, entry.originalIndex))"
+            >
+              <Icon :icon="iconCheck" class="w-3 h-3" />
+            </button>
+            <template v-else>
             <button
               type="button"
               class="w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--text-primary)] hidden group-hover:flex items-center justify-center cursor-pointer transition-colors"
@@ -575,6 +771,7 @@ defineExpose({
                 {{ displayIdx + 1 }}
               </span>
             </div>
+            </template>
           </div>
 
           <!-- Artwork + Song Title + Quality / VIP Badges -->

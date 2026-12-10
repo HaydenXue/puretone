@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="弥音 · MELUNE v2.7.3 Banner">
+    <img src="docs/screenshots/hero-banner.webp" width="100%" alt="弥音 · MELUNE v2.8 Windows PC × Android 手机 × 平板三端旗舰海报">
   </a>
 </p>
 
@@ -27,7 +27,7 @@
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars"></a>
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://github.com/HaydenXue/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/HaydenXue/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases"><img src="https://img.shields.io/badge/Desktop%20Release-v2.8-3456be?logo=windows" alt="Desktop v2.8 Release"></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
   <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
@@ -57,28 +57,38 @@
 
 ## 🖼️ 全端界面预览
 
-### Windows PC 桌面端（Tauri v2 · Apple HIG 同心圆角）
+### Windows PC 桌面端（Tauri v2 · Apple HIG 同心圆角与液态玻璃）
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/desktop-dark.webp" alt="PC 桌面端 OLED 深色模式与 16px 悬浮底栏" /><br />
-      <sub><strong>OLED 深色模式 · 16px 同心悬浮玻璃底栏 + macOS 7 大设置与原生备份中心</strong></sub>
+      <img src="docs/screenshots/desktop-dark.webp" alt="PC 桌面端 OLED 深色三栏液态玻璃主页" /><br />
+      <sub><strong>OLED 深色三栏主页 · 16px 悬浮玻璃底栏 + 零白边滚动条</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/desktop-light.webp" alt="PC 桌面端浅色空气玻璃模式" /><br />
-      <sub><strong>浅色空气玻璃模式 · 16px 同心圆角主画布 + 实时空间分布条</strong></sub>
+      <img src="docs/screenshots/desktop-light.webp" alt="PC 桌面端浅色空气玻璃三栏主页" /><br />
+      <sub><strong>浅色空气玻璃主页 · 实时解码规格徽章 + 120Hz 侧栏词轴</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-vinyl.webp" alt="PC 沉浸全屏黑胶唱片舞台" /><br />
+      <sub><strong>沉浸黑胶唱片舞台 · 金属唱臂联动 + 词轴偏移微调与高潮直跳</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-connect.webp" alt="PC 弥音接力 2.0 局域网协同工作台" /><br />
+      <sub><strong>弥音接力 2.0 · 三端免密互联 / 待播队列遥控 / FLAC·DSD 无线传歌</strong></sub>
     </td>
   </tr>
 </table>
 
-### 手机端核心体验
+### Android 手机端核心体验
 
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/screenshots/home-light.webp" alt="浅色液态玻璃主页" /><br />
-      <sub><strong>浅色液态玻璃主页</strong></sub>
+      <img src="docs/screenshots/home-light.webp" alt="浅色晶透液态玻璃主页" /><br />
+      <sub><strong>浅色晶透玻璃主页</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/home-dark.webp" alt="深色 OLED 主页" /><br />
@@ -89,26 +99,26 @@
       <sub><strong>封面流体播放页</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/audio-workbench.webp" alt="4 标签音频与空间音效工作台" /><br />
-      <sub><strong>4 标签音频工作台</strong></sub>
+      <img src="docs/screenshots/mobile-connect.webp" alt="弥音接力 2.0 极简遥控抽屉" /><br />
+      <sub><strong>弥音接力 2.0 遥控抽屉</strong></sub>
     </td>
   </tr>
   <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/audio-workbench.webp" alt="4 标签音频与空间音效工作台" /><br />
+      <sub><strong>4 标签音频工作台</strong></sub>
+    </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/fm-light.webp" alt="浅彩黑胶私人 FM" /><br />
       <sub><strong>浅彩黑胶私人 FM</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/stats-7d.webp" alt="Replay 浅彩档案卡与听歌洞察" /><br />
-      <sub><strong>Replay 档案与听歌洞察</strong></sub>
+      <sub><strong>Replay 档案与洞察</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/plugins-hub.webp" alt="melune-ext/v1 扩展插件商店" /><br />
       <sub><strong>沙箱扩展插件商店</strong></sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/folia-honeycomb.webp" alt="封面视界球面蜂窝歌手墙" /><br />
-      <sub><strong>封面视界 · 球面蜂窝墙</strong></sub>
     </td>
   </tr>
 </table>
@@ -144,12 +154,11 @@
 
 ## ✨ 核心特性
 
-### 💻 Windows PC 桌面端（`desktop-v2.7.4` · Tauri v2 + 纯 Rust 音频引擎）
-- **纯 Rust 渐进流式原生音频引擎**：基于 `Symphonia`（FLAC / MP3 / OGG / WAV / M4A / Matroska 多音轨）+ `cpal` 低延迟声卡直出 + `lofty` 元数据/封面读写，实现 **192 KB 极速边下边播**、零延迟 Seek 冲刷、10 段 32-bit DSP 均衡器与 512 点防削波净空保护；内置 Windows 11 DWM 原生圆角窗口、SMTC 系统媒体控制、系统托盘迷你模式与独立透明悬浮桌面歌词窗。
-- **Apple HIG 16px 同心圆角视觉与桌面工作台**：全局统一 `16px / 12px / 10px / pill` 同心圆角与底部 `16px` 悬浮玻璃播放舱，深色 OLED / 浅色空气玻璃双态对比度全绿；配备 `Ctrl+K` Spotlight 全局命令面板、实时音频频谱、高潮副歌进度标记、自定义桌面快捷键录制、拖拽入歌单与 2,000+ 曲目虚拟滚动表格。
-- **私人 FM 秒切队列、极简个人中心与云盘/本地全覆盖**：切换漫游模式与曲风池即刻防竞态替换播放队列并展示「当前 FM 待播预览 + 换一批」；Apple ID × Replay 极简个人中心与 Windows 凭据管理器硬件级加密多账号会话；完整接入我的酷狗云盘与本地音乐库（专辑 / 歌手 / 文件夹 4 视图与 3 级封面提取补全）。
-- **原生高并发 PC 下载管理器**：4 格状态概览条 + `正在下载 / 已下载` 双 Tab + 480px 歌单挑歌侧滑抽屉 + 440px 下载策略抽屉；支持 1–4 并发、三种命名格式、按歌单建子目录、智能跳过已下载、无损封面/标签内嵌、双语 `.LRC` 生成与一键换源重下。
-- **macOS 7 大偏好设置与原生备份中心**：将配置整合为 7 大充实分区，内置横向分段存储分布条、Rust 原生系统文件保存对话框导出脱敏 JSON 备份（零 Cookie/Token），支持「选择 `.json` 文件 + 直接粘贴 JSON 文本实时校验」双路径恢复。
+### 💻 Windows PC 桌面端（`v2.8` · Tauri v2 + 纯 Rust 双卡座音频引擎）
+- **纯 Rust 双卡座无缝音频引擎（~5 MB 极轻安装）**：基于 `Symphonia`（FLAC / MP3 / OGG / WAV / M4A / Matroska）+ 原生 **DSD64–256 解码** + `cpal` 声卡直出 + 10 段 32-bit DSP EQ + FFT 空间卷积 + ITU-R BS.1770 响度均衡；内置 **4.0 秒弱网环形缓冲 + 2.2 秒滞回防抖 + HTTP Range 断点续传** 与蓝牙 A2DP 热插拔自动切换（规避 HFP 单声道低音质）。
+- **Apple HIG 液态玻璃三栏与沉浸黑胶舞台**：全局 16px 同心圆角与底部实时解码规格（`FLAC · 96k/24b` / `DSD128`）悬浮玻璃底栏，零白边原生滚动条；支持 **双栏沉浸 / 纯享居中 / 黑胶唱片舞台（金属唱臂联动）**、单曲词轴偏移微调（`±0.5s`）、歌词悬停时间戳直跳、一体化声卡/EQ/音效快捷面板、液态玻璃托盘右键控制台，以及支持双行歌词与展开待播队列的置顶迷你悬浮窗。
+- **高效歌单管理与批处理工作台**：支持列头点击排序记忆、**曲目表格批量多选浮条**（全选 / 反选 / 下一首播 / 批量入歌单 / 批量下载 / 推给设备 / 批量移出）、**歌单重复曲目智能扫描与一键清理**、`Ctrl+K` Spotlight 命令面板、拖拽入歌单、2,000+ 曲目虚拟滚动与高并发本地下载管理器。
+- **三端对称「弥音接力 2.0」与家庭无损 NAS**：零后端局域网直连手机 / 平板 / 电脑，支持同账号 HMAC 免密互认、远端待播队列秒切、**FLAC / DSD 无线直传手机曲库**、15 分钟内暂停也可触发的智能续播提醒胶囊（手机顶部灵动岛胶囊 / PC 底部玻璃胶囊）、自动独占播放与家庭无损 NAS 零占用直连串流。
 
 ### 📱 Android 手机 & 平板端（Capacitor 7 + Jetpack Media3）
 

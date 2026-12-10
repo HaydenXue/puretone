@@ -55,7 +55,7 @@ import {
   type OrientationTransitionPhase,
 } from '@/utils/orientationTransition';
 import { shouldKeepNowPlayingScreenOn } from '@/utils/keepScreenOnPolicy';
-import { useDecodedCover } from '@/composables/useDecodedCover';
+import { preloadAndDecodeImage, useDecodedCover } from '@/composables/useDecodedCover';
 import { useResponsiveViewport } from '@/composables/useResponsiveViewport';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
@@ -372,21 +372,10 @@ const nextQueueSong = computed(() => {
   return player.queue[(player.currentIndex + 1) % len] || null;
 });
 
-// Background pre-decode adjacent covers so frame 1 of horizontal drag is 100% crisp
-const predecodedUrls = new Set<string>();
+// Background pre-decode adjacent covers into shared decodedUrlCache so frame 1 of swipe & post-commit handoff are 100% crisp
 function preloadCoverImage(url?: string) {
-  if (!url || predecodedUrls.has(url) || typeof Image === 'undefined') return;
-  predecodedUrls.add(url);
-  if (predecodedUrls.size > 48) {
-    const first = predecodedUrls.values().next().value;
-    if (first) predecodedUrls.delete(first);
-  }
-  const img = new Image();
-  img.decoding = 'async';
-  img.src = url;
-  if (typeof img.decode === 'function') {
-    void img.decode().catch(() => {});
-  }
+  if (!url) return;
+  void preloadAndDecodeImage(url, 3000);
 }
 
 watch(
@@ -799,22 +788,46 @@ function cancelRingUnfreezeRafs() {
 }
 
 function setSlotEl(id: RingSlotId, el: unknown) {
-  slotEls[id] = el instanceof HTMLElement ? el : null;
-  if (slotEls[id] && !ringSwipeActive && !ringCommitDir && !ringGestureLocked.value) {
+  const nextEl = el instanceof HTMLElement ? el : null;
+  // Vue 3 invokes inline function refs on EVERY component re-render (e.g. toggling Play/Pause).
+  // Ignoring identical DOM references preserves CSS spring transitions (`scale3d(0.84) <-> scale3d(1)`)!
+  if (slotEls[id] === nextEl) return;
+  slotEls[id] = nextEl;
+  if (nextEl && !ringSwipeActive && !ringCommitDir && !ringGestureLocked.value) {
     applyRingIdleTransforms(true);
   }
 }
 
 const ringAssignment = computed(() => getRingSlotAssignment(centerSlotId.value));
+// Locks the landed center artwork URL until `displayedCoverUrl` finishes decoding the committed song
+let pendingCommitCenterUrl = '';
+let pendingCommitClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearPendingCommitCenterLock() {
+  pendingCommitCenterUrl = '';
+  if (pendingCommitClearTimer) {
+    clearTimeout(pendingCommitClearTimer);
+    pendingCommitClearTimer = null;
+  }
+}
 
 function syncIdleSlotUrls(preferCurrentSongCover = false) {
   const assign = getRingSlotAssignment(centerSlotId.value);
   const nextUrls: [string, string, string] = [...slotUrls.value];
-  // When committing a swipe, keep the newly landed center slot's cover (or player.currentSong.coverUrl)
-  // rather than letting a still-decoding displayedCoverUrl revert it to the outgoing song!
-  nextUrls[assign.center] = preferCurrentSongCover
-    ? (player.currentSong?.coverUrl || nextUrls[assign.center] || displayedCoverUrl.value || '')
-    : (displayedCoverUrl.value || player.currentSong?.coverUrl || '');
+  const currentCover = player.currentSong?.coverUrl || '';
+  if (pendingCommitCenterUrl && (displayedCoverUrl.value === pendingCommitCenterUrl || currentCover !== pendingCommitCenterUrl)) {
+    // Once decoded cache catches up (or user switched track elsewhere), release commit lock
+    if (displayedCoverUrl.value === pendingCommitCenterUrl) {
+      clearPendingCommitCenterLock();
+    }
+  }
+  if (preferCurrentSongCover) {
+    nextUrls[assign.center] = currentCover || pendingCommitCenterUrl || nextUrls[assign.center] || displayedCoverUrl.value || '';
+  } else if (pendingCommitCenterUrl) {
+    nextUrls[assign.center] = pendingCommitCenterUrl;
+  } else {
+    nextUrls[assign.center] = displayedCoverUrl.value || currentCover || '';
+  }
   nextUrls[assign.prev] = prevQueueSong.value?.coverUrl || '';
   nextUrls[assign.next] = nextQueueSong.value?.coverUrl || '';
   slotUrls.value = nextUrls;
@@ -857,6 +870,7 @@ function clearRingDirectStyles() {
   for (const id of RING_SLOT_IDS) {
     const el = slotEls[id];
     if (!el) continue;
+    el.style.removeProperty('display');
     el.style.removeProperty('transition');
     el.style.removeProperty('transform');
     el.style.removeProperty('opacity');
@@ -867,8 +881,7 @@ function clearRingDirectStyles() {
 
 /**
  * Writes synchronized GPU transforms directly to the 3 inner ring card DOM nodes (0 Vue VDOM diff!).
- * Because Vue NEVER binds `:style` on `slotEls[id]`, Vue can NEVER wipe `transform/opacity/visibility`
- * mid-swipe (permanently fixing the "next-next cover flashes in center" race condition!).
+ * Unused opposite sibling is strictly `display: none` so it has NO compositor layer and can NEVER flash!
  */
 function paintRingDirect(tx: number) {
   const assign = getRingSlotAssignment(centerSlotId.value);
@@ -881,10 +894,19 @@ function paintRingDirect(tx: number) {
     if (!el) return;
     const visible = opacity > 0.002;
     el.style.transition = 'none';
+    if (!visible) {
+      el.style.display = 'none';
+      el.style.opacity = '0';
+      el.style.visibility = 'hidden';
+      el.style.zIndex = '22';
+      el.style.pointerEvents = 'none';
+      return;
+    }
+    el.style.display = '';
     el.style.transform = transform;
-    el.style.opacity = visible ? String(opacity) : '0';
-    el.style.visibility = visible ? 'visible' : 'hidden';
-    el.style.zIndex = String(visible ? zIndex : 22);
+    el.style.opacity = String(opacity);
+    el.style.visibility = 'visible';
+    el.style.zIndex = String(zIndex);
     el.style.pointerEvents = id === assign.center ? 'auto' : 'none';
   };
 
@@ -895,7 +917,7 @@ function paintRingDirect(tx: number) {
 
 /**
  * Imperatively positions all 3 inner ring cards in their idle state (Cover <-> Mini morph for center,
- * off-screen invisible parking for prev/next siblings). Never competes with Vue `:style` patching!
+ * `display: none` invisible parking for prev/next siblings). Never competes with Vue `:style` patching!
  */
 function applyRingIdleTransforms(disableTransition = false) {
   const hr = stageRect.value;
@@ -906,6 +928,7 @@ function applyRingIdleTransforms(disableTransition = false) {
       const el = slotEls[id];
       if (!el) continue;
       el.style.transition = 'none';
+      el.style.display = 'none';
       el.style.opacity = '0';
       el.style.visibility = 'hidden';
       el.style.pointerEvents = 'none';
@@ -926,6 +949,7 @@ function applyRingIdleTransforms(disableTransition = false) {
     const el = slotEls[id];
     if (!el) continue;
     if (id === assign.center) {
+      el.style.display = '';
       el.style.transition = freezeNow ? 'none' : '';
       el.style.transform = centerTf.transform;
       el.style.opacity = '1';
@@ -935,6 +959,7 @@ function applyRingIdleTransforms(disableTransition = false) {
     } else {
       const offX = id === assign.prev ? -stride : stride;
       el.style.transition = 'none';
+      el.style.display = 'none';
       el.style.transform = `perspective(1000px) translate3d(${offX.toFixed(2)}px, 0, 0) scale3d(0.84, 0.84, 1)`;
       el.style.opacity = '0';
       el.style.visibility = 'hidden';
@@ -954,40 +979,58 @@ function finishRingSpring() {
   ringTargetX = 0;
   ringVelocity = 0;
 
-  // Keep CSS transitions hard-disabled across all 3 slots while rotating centerSlotId
-  // so recycled sibling slot (next-next song) teleports invisibly at 0ms instead of crossing center!
+  // Keep CSS transitions hard-disabled across all 3 slots during atomic ring rotation
   ringPostCommitFreeze.value = true;
 
   if (committed) {
-    // Immediately hide & lock the soon-to-be-recycled sibling slot BEFORE its URL changes!
-    const recycledId = committed === 'next' ? oldAssign.prev : oldAssign.next;
-    const recycledEl = slotEls[recycledId];
-    if (recycledEl) {
-      recycledEl.style.transition = 'none';
-      recycledEl.style.opacity = '0';
-      recycledEl.style.visibility = 'hidden';
-      recycledEl.style.zIndex = '22';
+    // 1. Immediately hide BOTH outgoing slots (old center + old opposite sibling) via display:none BEFORE track commit
+    const landedId = committed === 'next' ? oldAssign.next : oldAssign.prev;
+    for (const id of RING_SLOT_IDS) {
+      if (id === landedId) continue;
+      const outEl = slotEls[id];
+      if (outEl) {
+        outEl.style.transition = 'none';
+        outEl.style.display = 'none';
+        outEl.style.opacity = '0';
+        outEl.style.visibility = 'hidden';
+        outEl.style.zIndex = '22';
+      }
     }
-    // Rotate ring center in-place: the incoming slot already sitting at tx=0 stays at tx=0!
+    // 2. Lock landed artwork URL so `displayedCoverUrl` decoding can never revert the landed slot back to the outgoing cover
+    const landedUrl = slotUrls.value[landedId] || '';
+    clearPendingCommitCenterLock();
+    if (landedUrl) {
+      pendingCommitCenterUrl = landedUrl;
+      pendingCommitClearTimer = setTimeout(() => {
+        clearPendingCommitCenterLock();
+      }, 1400);
+    }
+    // 3. Rotate ring center in-place: the incoming card already sitting at tx=0 stays at tx=0 with ZERO flash!
     centerSlotId.value = rotateRingCenter(centerSlotId.value, committed);
+    // 4. Defer track switch UNTIL the incoming card has physically landed -> ±2 covers mathematically CANNOT appear mid-slide!
+    if (committed === 'next') void player.next();
+    else void player.previous(true);
   }
 
   ringSwipeActive = false;
   ringGestureLocked.value = false;
 
-  // Synchronously park all 3 slots in their rotated idle transforms with transition=none BEFORE updating URLs!
+  // Synchronously park center at tx=0 and BOTH off-screen siblings as display:none BEFORE updating hidden sibling URLs!
   applyRingIdleTransforms(true);
-  syncIdleSlotUrls(Boolean(committed));
 
   void nextTick(() => {
     for (const id of RING_SLOT_IDS) {
       const el = slotEls[id];
-      if (el) {
+      if (el && id === centerSlotId.value) {
         void el.offsetWidth;
       }
     }
     ringUnfreezeRaf1 = requestAnimationFrame(() => {
       ringUnfreezeRaf1 = 0;
+      // Populate hidden off-screen sibling URLs ONLY after both siblings are committed as display:none!
+      if (!ringSwipeActive && !ringCommitDir) {
+        syncIdleSlotUrls(Boolean(committed));
+      }
       ringUnfreezeRaf2 = requestAnimationFrame(() => {
         ringUnfreezeRaf2 = 0;
         ringPostCommitFreeze.value = false;
@@ -1003,7 +1046,8 @@ function stepRingSpring(now: number) {
   const dt = ringRafLast > 0 ? (now - ringRafLast) / 1000 : 1 / 120;
   ringRafLast = now;
 
-  const step = stepCriticallyDampedSpring(ringDragX, ringTargetX, ringVelocity, dt, 16.5, 0.5, 10);
+  // Crisp 150-190ms critically damped settle so deferred audio commit feels instantaneous
+  const step = stepCriticallyDampedSpring(ringDragX, ringTargetX, ringVelocity, dt, 20.5, 0.75, 14);
   ringDragX = step.position;
   ringVelocity = step.velocity;
   paintRingDirect(ringDragX);
@@ -1018,7 +1062,7 @@ function stepRingSpring(now: number) {
 watch(
   () => [displayedCoverUrl.value, prevQueueSong.value?.coverUrl, nextQueueSong.value?.coverUrl],
   () => {
-    if (!ringSwipeActive && !ringCommitDir) {
+    if (!ringSwipeActive && !ringCommitDir && !ringPostCommitFreeze.value) {
       syncIdleSlotUrls();
     }
   },
@@ -1263,6 +1307,7 @@ watch(
       detachSlotObserver();
       stopRingSpring();
       cancelRingUnfreezeRafs();
+      clearPendingCommitCenterLock();
       ringGestureLocked.value = false;
       ringPostCommitFreeze.value = false;
       clearRingDirectStyles();
@@ -1334,6 +1379,7 @@ onUnmounted(() => {
   clearOrientationTransitionTimers();
   stopRingSpring();
   cancelRingUnfreezeRafs();
+  clearPendingCommitCenterLock();
   clearLyricsHideTimer();
   cancelQueueDrag();
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
@@ -1433,7 +1479,7 @@ function onHandleTouchEnd() {
 function onCoverTouchStart(e: TouchEvent) {
   if (isLandscape.value || ui.nowPlayingMode !== 'cover') return;
   cancelRingUnfreezeRafs();
-  // If a prior commit spring was still settling, finalize it immediately so rapid flicks feel instant!
+  // If a prior commit spring was still settling, finalize it immediately so rapid flicks commit cleanly!
   if (ringCommitDir) {
     finishRingSpring();
   } else {
@@ -1442,13 +1488,29 @@ function onCoverTouchStart(e: TouchEvent) {
       finishRingSpring();
     }
   }
+  // Ensure fresh [prev, current, next] URLs are strictly latched BEFORE locking horizontal swipe
+  ringPostCommitFreeze.value = false;
+  syncIdleSlotUrls();
   const touch = e.touches[0];
   if (!touch) return;
   coverTouchStartX = touch.clientX;
   coverTouchStartY = touch.clientY;
   coverLastTouchX = touch.clientX;
   coverLastTouchTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  ringDragX = 0;
   ringVelocity = 0;
+  coverGestureAxis = 'none';
+}
+
+function onCoverTouchCancel() {
+  isDraggingSheet.value = false;
+  dragOffsetY.value = 0;
+  if (coverGestureAxis === 'x' || ringSwipeActive) {
+    ringCommitDir = null;
+    ringTargetX = 0;
+    ringRafLast = typeof performance !== 'undefined' ? performance.now() : 0;
+    ringRafId = requestAnimationFrame(stepRingSpring);
+  }
   coverGestureAxis = 'none';
 }
 
@@ -1504,8 +1566,8 @@ function onCoverTouchEnd(e: TouchEvent) {
     if (commitNext || commitPrev) {
       ringCommitDir = commitNext ? 'next' : 'prev';
       ringTargetX = commitNext ? -stride : stride;
-      if (commitNext) void player.next();
-      else void player.previous(true);
+      // Do NOT call player.next()/previous() yet — wait until finishRingSpring() lands at tx=0
+      // so prevQueueSong/nextQueueSong never advance to ±2 while the incoming ±1 card is still sliding!
     } else {
       ringCommitDir = null;
       ringTargetX = 0;
@@ -1750,6 +1812,7 @@ onUnmounted(() => {
               @touchstart.passive="onCoverTouchStart"
               @touchmove.passive="onCoverTouchMove"
               @touchend.passive="onCoverTouchEnd"
+              @touchcancel.passive="onCoverTouchCancel"
             >
               <img
                 v-if="slotUrls[slotId]"
@@ -1847,6 +1910,7 @@ onUnmounted(() => {
             @touchstart.passive="onCoverTouchStart"
             @touchmove.passive="onCoverTouchMove"
             @touchend.passive="onCoverTouchEnd"
+            @touchcancel.passive="onCoverTouchCancel"
           >
             <div class="np-artwork-wrap">
               <div ref="coverSlotRef" class="np-artwork-slot" aria-hidden="true" />
@@ -2210,7 +2274,7 @@ onUnmounted(() => {
               v-if="plugins.hasDeviceConnectCapability"
               type="button"
               class="np-tool-btn relative am-tap"
-              :class="{ 'is-on': connect.hasLivePeers }"
+              :class="{ 'is-on': ui.connectSheetOpen, 'text-white': connect.hasLivePeers && !ui.connectSheetOpen }"
               aria-label="弥音接力"
               data-np-connect-btn
               @click="ui.openConnectSheet()"
@@ -2218,7 +2282,7 @@ onUnmounted(() => {
               <Icon :icon="iconDevices" class="w-6 h-6" />
               <span
                 v-if="connect.hasLivePeers"
-                class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759]"
+                class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-1 ring-black/35"
               />
             </button>
 
@@ -2475,14 +2539,14 @@ onUnmounted(() => {
                   v-if="plugins.hasDeviceConnectCapability"
                   type="button"
                   class="np-tool-btn relative am-tap"
-                  :class="{ 'is-on': connect.hasLivePeers }"
+                  :class="{ 'is-on': ui.connectSheetOpen, 'text-white': connect.hasLivePeers && !ui.connectSheetOpen }"
                   aria-label="弥音接力"
                   @click="ui.openConnectSheet()"
                 >
                   <Icon :icon="iconDevices" class="w-5.5 h-5.5" />
                   <span
                     v-if="connect.hasLivePeers"
-                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759]"
+                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-1 ring-black/35"
                   />
                 </button>
                 <button

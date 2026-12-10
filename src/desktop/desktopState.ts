@@ -13,11 +13,13 @@ import {
 import type { BoxRect } from '@/utils/heroMorph';
 
 export type DesktopInspectorTab = 'lyrics' | 'queue' | 'comments' | 'similar';
-export type DesktopImmersiveMode = 'studio' | 'centered';
+export type DesktopImmersiveMode = 'studio' | 'centered' | 'vinyl';
 export type DesktopDockPopover = 'none' | 'audioFx' | 'playbackOptions' | 'connect';
 
 export function sanitizeDesktopImmersiveMode(mode: unknown): DesktopImmersiveMode {
-  return mode === 'centered' ? 'centered' : 'studio';
+  if (mode === 'centered') return 'centered';
+  if (mode === 'vinyl') return 'vinyl';
+  return 'studio';
 }
 
 export interface ExpandOriginRect extends BoxRect {

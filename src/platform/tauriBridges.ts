@@ -158,6 +158,8 @@ export interface ConnectPlaybackSnapshotPayload {
   queueJson: string;
   currentIndex: number;
   statsJson: string;
+  pausedAtMs?: number;
+  updatedAtMs?: number;
 }
 
 export interface ConnectRemoteCommandEvent {
@@ -473,6 +475,23 @@ export const tauriConnectBridge = {
   disconnectClient(deviceId: string): Promise<ConnectServerInfo> {
     return tauriInvoke<ConnectServerInfo>('echo_connect_disconnect_client', { deviceId });
   },
+  sendLocalTrack(options: {
+    filePath: string;
+    fileName: string;
+    hostIp: string;
+    port: number;
+    token: string;
+    autoPlay?: boolean;
+  }): Promise<{ ok: boolean; fileName: string; path?: string; sizeBytes?: number }> {
+    return tauriInvoke('echo_connect_send_local_track', {
+      filePath: options.filePath,
+      fileName: options.fileName,
+      hostIp: options.hostIp,
+      port: options.port,
+      token: options.token,
+      autoPlay: Boolean(options.autoPlay),
+    });
+  },
   lanHttpRequest(options: {
     method: string;
     url: string;
@@ -609,6 +628,12 @@ export const tauriSystemBridge = {
   },
   setMiniMode(enabled: boolean): Promise<DesktopWindowState> {
     return tauriInvoke<DesktopWindowState>('echo_sys_set_mini_mode', { enabled });
+  },
+  setMiniWindowHeight(height: number): Promise<void> {
+    return tauriInvoke<void>('echo_sys_set_mini_size', { height });
+  },
+  setMiniAlwaysOnTop(enabled: boolean): Promise<boolean> {
+    return tauriInvoke<boolean>('echo_sys_set_mini_always_on_top', { enabled });
   },
   toggleDesktopLyrics(visible: boolean): Promise<DesktopLyricsWindowState> {
     return tauriInvoke<DesktopLyricsWindowState>('echo_sys_desktop_lyrics_toggle', { visible });

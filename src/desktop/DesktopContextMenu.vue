@@ -18,6 +18,7 @@ import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconPhoto from '@iconify/icons-tabler/photo';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconDevices from '@iconify/icons-tabler/devices';
+import iconSend from '@iconify/icons-tabler/send';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { usePlayerStore } from '@/stores/player';
@@ -43,6 +44,17 @@ const canPushNextToRemote = computed(
   () => Boolean(!isBatch.value && plugins.hasDeviceConnectCapability && connect.isHostOnline && connect.activeRemoteHost),
 );
 
+const canWirelessSendLocal = computed(
+  () =>
+    Boolean(
+      !isBatch.value &&
+        song.value?.localFilePath &&
+        plugins.hasDeviceConnectCapability &&
+        connect.isHostOnline &&
+        connect.activeRemoteHost,
+    ),
+);
+
 async function pushSongNextToRemote() {
   if (!song.value || !connect.activeRemoteHost) return;
   const s = song.value;
@@ -50,6 +62,19 @@ async function pushSongNextToRemote() {
   close();
   const ok = await connect.pushSongNextToRemoteHost(s);
   ui.showToast(ok ? `已推送《${s.title}》到「${targetName}」下一首播放` : connect.lastActionError || '推送失败');
+}
+
+async function wirelessSendLocalToRemote() {
+  if (!song.value?.localFilePath || !connect.activeRemoteHost) return;
+  const s = song.value;
+  close();
+  ui.showToast(`正在无线传歌「${s.title}」…`);
+  const res = await connect.sendLocalTrackToActiveHost({
+    filePath: s.localFilePath!,
+    fileName: s.localFileName || `${s.title}.flac`,
+    autoPlay: true,
+  });
+  ui.showToast(res.message, 3200);
 }
 
 const song = computed(() => desktop.contextMenu.song);
@@ -61,9 +86,11 @@ const isFav = computed(() =>
   Boolean(song.value?.hash && player.favoriteHashes.has(song.value.hash.toLowerCase())),
 );
 
-const canRemoveFromPlaylist = computed(() =>
-  Boolean(!isBatch.value && song.value?.fileId && playlistCtx.value?.isOwner && playlistCtx.value?.listId),
-);
+const canRemoveFromPlaylist = computed(() => {
+  if (!playlistCtx.value?.isOwner || !playlistCtx.value?.listId) return false;
+  if (isBatch.value) return selectedSongs.value.some((s) => Boolean(s.fileId));
+  return Boolean(song.value?.fileId);
+});
 
 const menuStyle = computed(() => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -106,17 +133,21 @@ function addToPlaylist() {
 }
 
 async function removeFromPlaylist() {
-  const s = song.value;
+  const targets = (isBatch.value ? selectedSongs.value : song.value ? [song.value] : []).filter((s) => Boolean(s.fileId));
   const ctx = playlistCtx.value;
-  if (!s || !ctx?.isOwner || !ctx.listId || !s.fileId) return;
+  if (!targets.length || !ctx?.isOwner || !ctx.listId) return;
   close();
   try {
     const removed = await playlistsStore.removeSongsFromPlaylist(
-      { id: ctx.listId, listId: ctx.listId, isFavorite: ctx.isFavorite },
-      [s],
+      { id: ctx.listId, listId: ctx.listId, isFavorite: ctx.isFavorite, globalCollectionId: ctx.globalCollectionId },
+      targets,
     );
     if (removed > 0) {
-      ctx.onTrackRemoved?.(s);
+      if (ctx.onTracksRemoved) {
+        ctx.onTracksRemoved(targets);
+      } else {
+        for (const tSong of targets) ctx.onTrackRemoved?.(tSong);
+      }
       ui.showToast(t('playlist.removedToast', { count: removed }));
     }
   } catch (e: any) {
@@ -251,6 +282,17 @@ onUnmounted(() => {
       </button>
 
       <button
+        v-if="canWirelessSendLocal"
+        type="button"
+        class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+        data-desktop-ctx-wireless-send
+        @click="wirelessSendLocalToRemote"
+      >
+        <Icon :icon="iconSend" class="w-4 h-4 am-accent-text shrink-0" />
+        <span class="truncate">无线传歌至「{{ connect.activeRemoteHost?.deviceName }}」</span>
+      </button>
+
+      <button
         v-if="!isBatch"
         type="button"
         class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
@@ -369,7 +411,7 @@ onUnmounted(() => {
         @click="removeFromPlaylist"
       >
         <Icon :icon="iconTrash" class="w-4 h-4" />
-        <span>{{ t('desktop.ctx.removeFromPlaylist') }}</span>
+        <span>{{ isBatch ? `${t('desktop.ctx.removeFromPlaylist')} (${selectedSongs.length})` : t('desktop.ctx.removeFromPlaylist') }}</span>
       </button>
     </div>
   </Transition>

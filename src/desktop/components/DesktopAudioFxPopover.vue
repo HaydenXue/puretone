@@ -5,6 +5,8 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconSearch from '@iconify/icons-tabler/search';
 import iconX from '@iconify/icons-tabler/x';
+import iconHeadphones from '@iconify/icons-tabler/headphones';
+import type { AudioQuality } from '@/types/music';
 import {
   echoPlayer,
   EQ_BAND_LABELS,
@@ -23,6 +25,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
+import { useDesktopStore } from '../desktopState';
 
 const props = defineProps<{
   open: boolean;
@@ -33,12 +36,13 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-type FxTab = 'song' | 'eq' | 'spatial' | 'market';
+type FxTab = 'song' | 'eq' | 'spatial' | 'market' | 'output';
 type SpatialSub = 'artist' | 'headphone' | 'mine';
 
 const player = usePlayerStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
+const desktop = useDesktopStore();
 const { t } = useI18n();
 
 const activeTab = ref<FxTab>('song');
@@ -46,7 +50,7 @@ const spatialSub = ref<SpatialSub>('artist');
 const applyingSpatialId = ref('');
 const spatialSubDirection = ref<'forward' | 'backward'>('forward');
 
-const FX_TAB_ORDER: FxTab[] = ['song', 'eq', 'spatial', 'market'];
+const FX_TAB_ORDER: FxTab[] = ['song', 'eq', 'spatial', 'market', 'output'];
 const SPATIAL_SUB_ORDER: SpatialSub[] = ['artist', 'headphone', 'mine'];
 
 const activeFxTabIndex = computed(() => {
@@ -85,10 +89,34 @@ const loadingMarket = ref(false);
 
 const navItems = computed<Array<{ id: FxTab; label: string }>>(() => [
   { id: 'song', label: t('desktop.audioFx.tabSong') },
-  { id: 'eq', label: t('desktop.audioFx.tabEq') },
+  { id: 'eq', label: 'EQ & 响度' },
   { id: 'spatial', label: t('desktop.audioFx.tabSpatial') },
   { id: 'market', label: t('desktop.audioFx.tabMarket') },
+  { id: 'output', label: '音质与声卡' },
 ]);
+
+const qualityOptions = computed<Array<{ id: AudioQuality; label: string }>>(() => [
+  { id: 'high', label: t('settings.qualityHigh') },
+  { id: 'flac', label: t('settings.qualityFlac') },
+  { id: '320', label: t('settings.quality320') },
+  { id: '128', label: t('settings.quality128') },
+]);
+
+const activeSpecLabel = computed(() => {
+  const sp = player.activeAudioSpec;
+  if (!sp || !sp.codec) return '';
+  const sr = sp.sampleRate ? `${(sp.sampleRate / 1000).toFixed(sp.sampleRate % 1000 === 0 ? 0 : 1)} kHz` : '';
+  const bits = sp.bitDepth ? `${sp.bitDepth}-bit` : '';
+  const kbps = sp.bitrateKbps ? `${sp.bitrateKbps} kbps` : '';
+  return [sp.codec, [sr, bits].filter(Boolean).join(' / '), kbps].filter(Boolean).join(' · ');
+});
+
+async function pickAudioOutputDevice(deviceId: string, name: string) {
+  const ok = await desktop.selectOutputDevice(deviceId);
+  if (ok) {
+    ui.showToast(t('desktop.dock.outputSwitched', { name }));
+  }
+}
 
 const eqPresets = computed<Array<{ id: Exclude<EqPresetId, 'custom'>; label: string }>>(() => [
   { id: 'flat', label: t('settings.eq.flat') },
@@ -241,6 +269,8 @@ watch(
       else void refreshLocal();
     } else if (tab === 'market') {
       void ensureMarket();
+    } else if (tab === 'output') {
+      void desktop.refreshOutputDevices();
     }
   },
 );
@@ -382,7 +412,7 @@ onMounted(() => {
               <span class="text-[9.5px] tabular-nums text-[var(--text-tertiary)]">
                 {{ formatDb(settings.eqBands[idx] || 0) }}
               </span>
-              <div class="relative w-3.5 h-[116px] rounded-full bg-[var(--bg-subtle)] overflow-hidden flex items-end justify-center">
+              <div class="relative w-3.5 h-[96px] rounded-full bg-[var(--bg-subtle)] overflow-hidden flex items-end justify-center">
                 <div
                   class="w-full rounded-full bg-[var(--accent)] transition-all duration-100"
                   :style="{ height: `${bandHeightPct(settings.eqBands[idx] || 0)}%` }"
@@ -401,6 +431,26 @@ onMounted(() => {
               </div>
               <span class="text-[9.5px] font-medium text-[var(--text-secondary)] tabular-nums">{{ label }}</span>
             </div>
+          </div>
+
+          <!-- Loudness Normalization Quick Control -->
+          <div class="pt-2 border-t border-[var(--hairline)] flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-[12px] font-semibold text-[var(--text-primary)]">响度均衡 (ReplayGain / EBU R128)</div>
+              <div class="text-[10.5px] text-[var(--text-tertiary)]">
+                目标 {{ settings.volumeTargetLufs }} LUFS · 自动抹平不同曲目音量落差
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="settings.volumeLeveling"
+              class="dt-switch shrink-0"
+              :class="settings.volumeLeveling ? 'is-on' : ''"
+              @click="settings.volumeLeveling = !settings.volumeLeveling"
+            >
+              <span class="dt-switch-thumb" />
+            </button>
           </div>
         </div>
 
@@ -594,6 +644,78 @@ onMounted(() => {
               <div class="text-[12px] font-semibold truncate">{{ fx.name }}</div>
               <div class="text-[10.5px] text-[var(--text-tertiary)] truncate mt-0.5">{{ fx.creator }}</div>
             </button>
+          </div>
+        </div>
+        <!-- Tab 5: Real Decoded Audio Quality & Live WASAPI/CoreAudio Output Device -->
+        <div
+          class="pt-pane dt-scroll p-4 space-y-3.5"
+          :class="fxPaneTransition.getPaneClass(4)"
+          :aria-hidden="activeFxTabIndex !== 4"
+          data-audiofx-output-pane
+        >
+          <div v-if="activeSpecLabel" class="px-3 py-2 rounded-[12px] bg-[var(--accent)]/12 border border-[var(--accent)]/25">
+            <div class="text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">当前实时解码规格</div>
+            <div class="text-[12.5px] font-bold am-accent-text tabular-nums mt-0.5">{{ activeSpecLabel }}</div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="text-[11.5px] font-bold text-[var(--text-secondary)]">偏好在线音质</div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button
+                v-for="q in qualityOptions"
+                :key="q.id"
+                type="button"
+                class="h-8.5 px-2.5 rounded-[10px] border text-[12px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors"
+                :class="
+                  settings.quality === q.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/70 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+                "
+                @click="settings.quality = q.id"
+              >
+                <span class="truncate">{{ q.label }}</span>
+                <Icon v-if="settings.quality === q.id" :icon="iconCheck" class="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-1 border-t border-[var(--hairline)]">
+            <div class="flex items-center justify-between">
+              <span class="text-[11.5px] font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                <Icon :icon="iconHeadphones" class="w-3.5 h-3.5 am-accent-text" />
+                <span>输出声卡 / 蓝牙设备</span>
+              </span>
+              <button
+                type="button"
+                class="h-6 px-2 rounded-full border-0 bg-[var(--bg-subtle)] text-[10.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                @click="desktop.refreshOutputDevices()"
+              >
+                刷新
+              </button>
+            </div>
+            <div v-if="desktop.loadingDevices" class="py-4 text-center text-[11.5px] text-[var(--text-tertiary)]">
+              扫描系统音频输出设备中…
+            </div>
+            <div v-else-if="!desktop.outputDevices.length" class="py-3 text-center text-[11.5px] text-[var(--text-tertiary)]">
+              跟随系统默认输出（热插拔自动切换）
+            </div>
+            <div v-else class="space-y-1 max-h-[126px] overflow-y-auto dt-scroll">
+              <button
+                v-for="dev in desktop.outputDevices"
+                :key="dev.id"
+                type="button"
+                class="w-full px-2.5 py-2 rounded-[10px] border text-left text-[12px] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                :class="
+                  dev.isSelected
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text font-semibold'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+                "
+                @click="pickAudioOutputDevice(dev.id, dev.name)"
+              >
+                <span class="truncate">{{ dev.name }}</span>
+                <Icon v-if="dev.isSelected" :icon="iconCheck" class="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
           </div>
         </div>
         </div>

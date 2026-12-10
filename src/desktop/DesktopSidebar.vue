@@ -360,7 +360,7 @@ onUnmounted(() => {
     :style="{ width: desktop.sidebarCollapsed ? '64px' : '220px' }"
     data-desktop-sidebar
   >
-    <div class="flex-1 dt-scroll pl-2.5 pr-3 pt-2.5 pb-3 space-y-5">
+    <div class="flex-1 dt-scroll px-2.5 pt-2.5 pb-3 space-y-5">
       <!-- Discover -->
       <div>
         <div

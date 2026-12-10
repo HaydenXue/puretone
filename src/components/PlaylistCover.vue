@@ -100,7 +100,7 @@ async function onTileError(originalUrl: string) {
       draggable="false"
       loading="lazy"
       class="w-full h-full object-cover block"
-      @error="onTileError(displayCovers[0].original)"
+      @error="displayCovers[0] && onTileError(displayCovers[0].original)"
     />
 
     <!-- Elegant Apple Music tinted placeholder (NEVER exposes broken img icon or raw alt text!) -->
