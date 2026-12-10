@@ -11,6 +11,8 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
@@ -608,10 +610,33 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun requestServiceAudioFocus(): Boolean {
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var audioDeviceCallbackRegisteredAtMs: Long = 0L
+    private var audioRouteRecoveryRunnable: Runnable? = null
+
+    private fun requestServiceAudioFocus(forceRefresh: Boolean = false): Boolean {
         val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
             ?: return true
-        if (hasAudioFocus) return true
+        if (hasAudioFocus && !forceRefresh) {
+            if (focusDuckFactor < 0.99f) {
+                focusDuckFactor = 1.0f
+                applyDeckVolumesWithFocus()
+            }
+            return true
+        }
+        if (forceRefresh && hasAudioFocus) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activeFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.abandonAudioFocus(audioFocusChangeListener)
+                }
+            } catch (_: Exception) {
+            }
+            hasAudioFocus = false
+        }
+        focusDuckFactor = 1.0f
         val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = android.media.AudioAttributes.Builder()
                 .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
@@ -629,7 +654,132 @@ class EchoPlaybackService : MediaLibraryService() {
             am.requestAudioFocus(audioFocusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
         }
         hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        applyDeckVolumesWithFocus()
         return hasAudioFocus
+    }
+
+    private fun registerExternalAudioRouteMonitor() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+            ?: return
+        audioDeviceCallbackRegisteredAtMs = System.currentTimeMillis()
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (addedDevices.isNullOrEmpty()) return
+                // Ignore the initial enumeration burst fired immediately upon registration.
+                if (System.currentTimeMillis() - audioDeviceCallbackRegisteredAtMs < 1_200L) return
+                val externalSinks = addedDevices.filter { it.isSink && isExternalMusicOutputDeviceType(it.type) }
+                if (externalSinks.isEmpty()) return
+                val label = externalSinks.joinToString(",") { d ->
+                    val name = d.productName?.toString()?.trim().orEmpty()
+                    if (name.isNotEmpty()) "$name(t=${d.type})" else "type=${d.type}"
+                }
+                scheduleAudioRouteRecovery(label)
+            }
+        }
+        audioDeviceCallback = cb
+        try {
+            am.registerAudioDeviceCallback(cb, mainHandler)
+        } catch (_: Exception) {
+            audioDeviceCallback = null
+        }
+    }
+
+    private fun unregisterExternalAudioRouteMonitor() {
+        audioRouteRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        audioRouteRecoveryRunnable = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val cb = audioDeviceCallback ?: return
+        audioDeviceCallback = null
+        try {
+            audioManager?.unregisterAudioDeviceCallback(cb)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun scheduleAudioRouteRecovery(deviceLabel: String) {
+        audioRouteRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            audioRouteRecoveryRunnable = null
+            recoverAudioRouteForExternalOutput(deviceLabel)
+        }
+        audioRouteRecoveryRunnable = r
+        // Debounce 350ms so Bluetooth A2DP + AVRCP + HFP handshakes finish before re-binding AudioTrack
+        mainHandler.postDelayed(r, 350L)
+    }
+
+    /**
+     * Recovers normal full media volume & AVRCP hardware volume control when Bluetooth headphones,
+     * BLE audio, USB DAC, or wired headphones connect mid-playback:
+     * 1. Clears any stuck transient focus ducking (`focusDuckFactor = 1.0f`)
+     * 2. Resets stuck `MODE_IN_COMMUNICATION` / SCO voice-call routing back to `MODE_NORMAL`
+     * 3. Force-refreshes `USAGE_MEDIA` AudioFocus
+     * 4. Re-binds Media3 `DefaultAudioSink`'s `AudioTrack` in-place via fresh AudioSessionId
+     *    without losing playback position or dropping active streams.
+     */
+    private fun recoverAudioRouteForExternalOutput(deviceLabel: String) {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+        focusDuckFactor = 1.0f
+
+        var resetVoiceMode = false
+        if (am != null) {
+            try {
+                if (shouldResetStuckAudioMode(am.mode)) {
+                    am.mode = AudioManager.MODE_NORMAL
+                    resetVoiceMode = true
+                }
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoOn) {
+                    @Suppress("DEPRECATION")
+                    am.stopBluetoothSco()
+                    @Suppress("DEPRECATION")
+                    am.isBluetoothScoOn = false
+                    resetVoiceMode = true
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        if (!isPlayerReady()) {
+            PlaybackFlightRecorder.record(
+                applicationContext,
+                "AUDIO_ROUTE_ADDED",
+                "device=$deviceLabel, ready=false, resetVoiceMode=$resetVoiceMode",
+            )
+            return
+        }
+
+        val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
+        if (wasPlaying || pausedByTransientFocusLoss) {
+            requestServiceAudioFocus(forceRefresh = true)
+        }
+
+        var reboundTrack = false
+        if (wasPlaying && fadingOutDeckIndex < 0) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    exoPlayer.setPreferredAudioDevice(null)
+                }
+                val newSessionId = am?.generateAudioSessionId() ?: AudioManager.ERROR
+                if (newSessionId != AudioManager.ERROR && newSessionId > 0) {
+                    // Triggers DefaultAudioSink.reset() -> releases stale speaker/HFP AudioTrack
+                    // and opens a clean A2DP/Bluetooth AudioTrack in-place at exact current position!
+                    exoPlayer.audioSessionId = newSessionId
+                    reboundTrack = true
+                }
+            } catch (_: Exception) {
+            }
+            setActiveDeckRawVolume(targetVolume)
+            animateVolume(0f, targetVolume, 80L)
+        } else {
+            applyDeckVolumesWithFocus()
+        }
+
+        PlaybackFlightRecorder.record(
+            applicationContext,
+            "AUDIO_ROUTE_RECOVERED",
+            "device=$deviceLabel, wasPlaying=$wasPlaying, resetVoiceMode=$resetVoiceMode, reboundTrack=$reboundTrack",
+        )
     }
 
     private fun abandonServiceAudioFocus() {
@@ -1280,6 +1430,7 @@ class EchoPlaybackService : MediaLibraryService() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        registerExternalAudioRouteMonitor()
 
         DesktopLyricsOverlayManager.attach(applicationContext)
         PlaybackFlightRecorder.record(applicationContext, "SERVICE_CREATE", "screenOn=$isScreenOn")
@@ -1867,6 +2018,7 @@ class EchoPlaybackService : MediaLibraryService() {
             unregisterReceiver(screenStateReceiver)
         } catch (_: Exception) {
         }
+        unregisterExternalAudioRouteMonitor()
         serviceScope.cancel()
         artworkMemoryCache.evictAll()
         artworkInFlight.clear()
@@ -5609,6 +5761,32 @@ class EchoPlaybackService : MediaLibraryService() {
                 return fallbackIndex.coerceIn(0, labels.lastIndex)
             }
             return -1
+        }
+
+        /**
+         * Returns true for external music output sink types that should trigger Bluetooth/headphone
+         * route & volume recovery when connected mid-playback (A2DP, BLE Audio, Wired, USB DAC,
+         * Hearing Aid). Strictly excludes built-in speaker/earpiece and telephony SCO (HFP).
+         */
+        fun isExternalMusicOutputDeviceType(deviceType: Int): Boolean {
+            return deviceType == 8 ||  // AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                deviceType == 26 ||    // AudioDeviceInfo.TYPE_BLE_HEADSET
+                deviceType == 27 ||    // AudioDeviceInfo.TYPE_BLE_SPEAKER
+                deviceType == 30 ||    // AudioDeviceInfo.TYPE_BLE_BROADCAST
+                deviceType == 3 ||     // AudioDeviceInfo.TYPE_WIRED_HEADSET
+                deviceType == 4 ||     // AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                deviceType == 22 ||    // AudioDeviceInfo.TYPE_USB_HEADSET
+                deviceType == 11 ||    // AudioDeviceInfo.TYPE_USB_DEVICE
+                deviceType == 23       // AudioDeviceInfo.TYPE_HEARING_AID
+        }
+
+        /**
+         * Returns true ONLY when AudioManager is stuck in VoIP/HFP communication mode
+         * (`MODE_IN_COMMUNICATION == 3`), never hijacking an active cellular call (`MODE_IN_CALL == 2`)
+         * or incoming ringtone (`MODE_RINGTONE == 1`).
+         */
+        fun shouldResetStuckAudioMode(audioMode: Int): Boolean {
+            return audioMode == 3 // AudioManager.MODE_IN_COMMUNICATION
         }
 
         private fun computeDirSize(file: File): Long {

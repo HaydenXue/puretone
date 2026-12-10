@@ -123,6 +123,9 @@ export interface PersistedSettings {
   desktopHiddenSidebarItems?: string[];
   desktopPinnedPluginIds?: string[];
   desktopUnpinnedPluginIds?: string[];
+  connectAllowControlled?: boolean;
+  connectExclusivePlayback?: boolean;
+  connectContinuePromptEnabled?: boolean;
 }
 
 const STORAGE_KEY = 'settings.v1';
@@ -390,6 +393,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopHiddenSidebarItems = ref<string[]>([]);
   const desktopPinnedPluginIds = ref<string[]>([]);
   const desktopUnpinnedPluginIds = ref<string[]>([]);
+  const defaultConnectAllowControlled =
+    isDesktopRuntime() ||
+    (typeof window !== 'undefined' && Math.min(window.innerWidth || 0, window.innerHeight || 0) >= 600);
+  const connectAllowControlled = ref<boolean>(defaultConnectAllowControlled);
+  const connectExclusivePlayback = ref<boolean>(true);
+  const connectContinuePromptEnabled = ref<boolean>(true);
 
   function applyDesktopVisualPrefs() {
     if (typeof document === 'undefined' || !isDesktopUiMode()) return;
@@ -696,6 +705,14 @@ export const useSettingsStore = defineStore('settings', () => {
             ),
           )
         : {};
+    connectAllowControlled.value =
+      typeof saved.connectAllowControlled === 'boolean'
+        ? saved.connectAllowControlled
+        : defaultConnectAllowControlled;
+    connectExclusivePlayback.value =
+      typeof saved.connectExclusivePlayback === 'boolean' ? saved.connectExclusivePlayback : true;
+    connectContinuePromptEnabled.value =
+      typeof saved.connectContinuePromptEnabled === 'boolean' ? saved.connectContinuePromptEnabled : true;
     if (isDesktopRuntime()) {
       void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
     }
@@ -792,6 +809,9 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopSpectrumEnabled,
       desktopImmersiveMotion,
       desktopCustomShortcuts,
+      connectAllowControlled,
+      connectExclusivePlayback,
+      connectContinuePromptEnabled,
     ],
     () => {
       applyDesktopVisualPrefs();
@@ -883,6 +903,9 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopHiddenSidebarItems: [...desktopHiddenSidebarItems.value],
       desktopPinnedPluginIds: [...desktopPinnedPluginIds.value],
       desktopUnpinnedPluginIds: [...desktopUnpinnedPluginIds.value],
+      connectAllowControlled: connectAllowControlled.value,
+      connectExclusivePlayback: connectExclusivePlayback.value,
+      connectContinuePromptEnabled: connectContinuePromptEnabled.value,
     };
   }
 
@@ -1220,6 +1243,9 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopHiddenSidebarItems,
     desktopPinnedPluginIds,
     desktopUnpinnedPluginIds,
+    connectAllowControlled,
+    connectExclusivePlayback,
+    connectContinuePromptEnabled,
     setDesktopAmbientTint,
     setDesktopCloseToTray,
     setDesktopUiScale,

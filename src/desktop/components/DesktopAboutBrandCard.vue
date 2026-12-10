@@ -211,7 +211,7 @@ async function copyDiagnostics() {
               type="button"
               class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-2.5 text-left cursor-pointer"
               data-about-link-plugins
-              @click="openUrl('https://github.com/xhd2005/melune-plugins')"
+              @click="openUrl('https://github.com/HaydenXue/melune-plugins')"
             >
               <span class="flex items-center gap-2.5 min-w-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Icon :icon="iconSparkles" class="w-4 h-4 am-accent-text shrink-0" />
@@ -234,7 +234,7 @@ async function copyDiagnostics() {
                 <span class="whitespace-nowrap">{{ t('about.repoTitle') }}</span>
               </span>
               <span class="flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-tertiary)] shrink-0">
-                <span>EchoMusic</span>
+                <span>HaydenXue/puretone · ★ Star</span>
                 <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
               </span>
             </button>

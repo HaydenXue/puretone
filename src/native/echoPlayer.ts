@@ -199,6 +199,13 @@ export interface LoudnessStatsEvent {
   levelingEnabled: boolean;
 }
 
+export interface OutputDeviceChangedEvent {
+  deviceName: string;
+  sampleRate: number;
+  isAuto: boolean;
+  fellBackToDefault: boolean;
+}
+
 export interface AudioStreamSpecEvent {
   codec: string;
   sampleRate: number;
@@ -1114,6 +1121,12 @@ export const echoPlayer = {
   async onAudioSpec(cb: (ev: AudioStreamSpecEvent) => void): Promise<() => void> {
     if (isDesktopRuntime()) {
       return tauriPlayerBridge.onAudioSpec(cb);
+    }
+    return () => {};
+  },
+  async onOutputDeviceChanged(cb: (ev: OutputDeviceChangedEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onOutputDeviceChanged(cb);
     }
     return () => {};
   },

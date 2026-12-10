@@ -1304,6 +1304,19 @@ async fn handle_http_connection(
         return send_json(&mut stream, 200, &serde_json::json!({ "ok": true })).await;
     }
 
+    if method == "POST" && path == "/api/v1/queue/insert-next" {
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let _ = state.app.emit(
+            "echo-connect://queue-insert-next",
+            ConnectHandoffEvent {
+                payload: parsed,
+                from_device_id: client_peer.device_id,
+                from_device_name: client_peer.device_name,
+            },
+        );
+        return send_json(&mut stream, 200, &serde_json::json!({ "ok": true })).await;
+    }
+
     if method == "GET" && path == "/api/v1/handoff/pull" {
         let snap = state.live_snapshot();
         let _ = state.app.emit(

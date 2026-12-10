@@ -40,8 +40,25 @@ pub struct NativeHttpResponse {
 pub struct HttpState {
     client_follow: Client,
     client_no_redirect: Client,
+    client_lan_direct: Client,
     in_flight: DashMap<String, CancellationToken>,
     image_cache: DashMap<String, String>,
+}
+
+fn is_private_lan_host(host: &str) -> bool {
+    let clean = host.trim().trim_start_matches('[').trim_end_matches(']');
+    if clean.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_private() || v4.is_loopback() || v4.is_link_local()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback(),
+        };
+    }
+    false
 }
 
 impl HttpState {
@@ -61,11 +78,87 @@ impl HttpState {
             .build()
             .map_err(|e| format!("Failed to build no-redirect HTTP client: {e}"))?;
 
+        // Strictly no_proxy() client so Windows VPN/Clash/V2Ray proxies never hijack LAN peer calls!
+        let client_lan_direct = Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(4))
+            .pool_idle_timeout(Duration::from_secs(20))
+            .pool_max_idle_per_host(4)
+            .build()
+            .map_err(|e| format!("Failed to build direct LAN HTTP client: {e}"))?;
+
         Ok(Self {
             client_follow,
             client_no_redirect,
+            client_lan_direct,
             in_flight: DashMap::new(),
             image_cache: DashMap::new(),
+        })
+    }
+
+    pub async fn execute_lan_direct(
+        &self,
+        method_str: String,
+        raw_url: String,
+        headers_opt: Option<HashMap<String, String>>,
+        body_opt: Option<String>,
+        timeout_ms: Option<u64>,
+    ) -> Result<NativeHttpResponse, String> {
+        let parsed = url::Url::parse(raw_url.trim())
+            .map_err(|e| format!("无效的局域网地址: {e}"))?;
+        if parsed.scheme() != "http" {
+            return Err("仅允许通过 http:// 访问局域网设备".to_string());
+        }
+        let host = parsed.host_str().unwrap_or("");
+        if !is_private_lan_host(host) {
+            return Err(format!("已拦截非局域网地址: {host}"));
+        }
+        let method = Method::from_bytes(method_str.trim().to_uppercase().as_bytes())
+            .unwrap_or(Method::GET);
+        let mut builder = self
+            .client_lan_direct
+            .request(method, parsed.as_str())
+            .timeout(Duration::from_millis(timeout_ms.unwrap_or(5000).clamp(1000, 15000)));
+        if let Some(hdrs) = headers_opt {
+            let mut map = HeaderMap::new();
+            for (k, v) in hdrs {
+                if let (Ok(name), Ok(val)) = (
+                    HeaderName::from_bytes(k.trim().as_bytes()),
+                    HeaderValue::from_str(&v),
+                ) {
+                    map.append(name, val);
+                }
+            }
+            builder = builder.headers(map);
+        }
+        if let Some(b) = body_opt {
+            if !b.is_empty() {
+                builder = builder.body(b);
+            }
+        }
+        let resp = builder
+            .send()
+            .await
+            .map_err(|e| format!("局域网直连请求失败: {e}"))?;
+        let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
+        let mut headers = HashMap::new();
+        for (name, value) in resp.headers() {
+            if let Ok(val_str) = value.to_str() {
+                headers.insert(name.as_str().to_lowercase(), val_str.to_string());
+            }
+        }
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取局域网响应失败: {e}"))?;
+        Ok(NativeHttpResponse {
+            status,
+            url: final_url,
+            headers,
+            set_cookies: Vec::new(),
+            body: text,
+            body_encoding: "utf8".to_string(),
         })
     }
 
@@ -252,9 +345,34 @@ pub async fn echo_sys_proxy_image(
     state.proxy_image_data_url(&url).await
 }
 
+#[tauri::command]
+pub async fn echo_connect_lan_http_request(
+    state: State<'_, HttpState>,
+    method: String,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+    timeout_ms: Option<u64>,
+) -> Result<NativeHttpResponse, String> {
+    state
+        .execute_lan_direct(method, url, headers, body, timeout_ms)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_lan_host_filter_blocks_public_domains_and_allows_rfc1918() {
+        assert!(is_private_lan_host("192.168.1.42"));
+        assert!(is_private_lan_host("10.0.0.15"));
+        assert!(is_private_lan_host("172.16.8.9"));
+        assert!(is_private_lan_host("127.0.0.1"));
+        assert!(is_private_lan_host("localhost"));
+        assert!(!is_private_lan_host("8.8.8.8"));
+        assert!(!is_private_lan_host("github.com"));
+    }
 
     #[test]
     fn http_state_cancels_in_flight_token() {

@@ -7,13 +7,13 @@ mod updater;
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use serde::Serialize;
-use tauri::menu::{Menu, MenuItem};
+use serde::{Deserialize, Serialize};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Size, State, WebviewUrl,
@@ -56,6 +56,51 @@ pub struct DesktopLyricsWindowState {
     pub locked: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayMenuSyncPayload {
+    pub title: String,
+    pub artist: String,
+    pub cover_url: String,
+    pub is_playing: bool,
+    pub is_favorite: bool,
+    pub progress: f32,
+    pub volume: f32,
+    pub muted: bool,
+    pub mini_mode: bool,
+    pub lyrics_visible: bool,
+    pub lyrics_locked: bool,
+    pub dark: bool,
+    pub accent_color: String,
+}
+
+impl Default for TrayMenuSyncPayload {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            artist: String::new(),
+            cover_url: String::new(),
+            is_playing: false,
+            is_favorite: false,
+            progress: 0.0,
+            volume: 0.85,
+            muted: false,
+            mini_mode: false,
+            lyrics_visible: false,
+            lyrics_locked: false,
+            dark: true,
+            accent_color: "#fa2d48".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayCommandEvent {
+    pub action: String,
+    pub value: Option<f64>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveImageResult {
@@ -86,6 +131,8 @@ pub struct DesktopAppState {
     pub audio_cache_dir: PathBuf,
     saved_geometry: Mutex<Option<SavedWindowGeometry>>,
     pub pending_deep_link: Mutex<Option<String>>,
+    pub tray_state: Mutex<TrayMenuSyncPayload>,
+    pub tray_last_opened_ms: AtomicU64,
 }
 
 impl DesktopAppState {
@@ -98,6 +145,8 @@ impl DesktopAppState {
             audio_cache_dir,
             saved_geometry: Mutex::new(None),
             pending_deep_link: Mutex::new(None),
+            tray_state: Mutex::new(TrayMenuSyncPayload::default()),
+            tray_last_opened_ms: AtomicU64::new(0),
         }
     }
 }
@@ -105,6 +154,9 @@ impl DesktopAppState {
 pub(crate) fn exit_app_cleanly(app: &AppHandle) {
     if let Some(audio) = app.try_state::<Arc<AudioEngineState>>() {
         audio.stop();
+    }
+    if let Some(tw) = app.get_webview_window("tray-menu") {
+        let _ = tw.destroy();
     }
     if let Some(lw) = app.get_webview_window("desktop-lyrics") {
         let _ = lw.destroy();
@@ -701,6 +753,312 @@ fn echo_sys_set_theme(app: AppHandle, dark: bool) {
     }
 }
 
+const TRAY_MENU_LOGICAL_W: f64 = 312.0;
+const TRAY_MENU_LOGICAL_H: f64 = 414.0;
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Computes DPI-normalized clamped logical `(x, y)` for the custom Liquid Glass tray popup:
+/// prefers directly above the taskbar icon, falls back below for top taskbars, and clamps
+/// strictly inside the monitor's visible bounds with an 8px margin.
+pub fn compute_tray_menu_position(
+    click_x: f64,
+    click_y: f64,
+    mon_x: f64,
+    mon_y: f64,
+    mon_w: f64,
+    mon_h: f64,
+    menu_w: f64,
+    menu_h: f64,
+) -> (f64, f64) {
+    let min_x = mon_x + 8.0;
+    let max_x = (mon_x + mon_w - menu_w - 8.0).max(min_x);
+    let x = (click_x - menu_w * 0.5).clamp(min_x, max_x);
+
+    let min_y = mon_y + 8.0;
+    let max_y = (mon_y + mon_h - menu_h - 8.0).max(min_y);
+    let above_y = click_y - menu_h - 6.0;
+    let y = if above_y >= min_y {
+        above_y.min(max_y)
+    } else {
+        (click_y + 10.0).clamp(min_y, max_y)
+    };
+    (x, y)
+}
+
+fn hide_tray_menu_internal(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("tray-menu") {
+        let _ = win.hide();
+    }
+}
+
+fn ensure_tray_menu_window(app: &AppHandle, show_at: Option<(f64, f64)>) {
+    if let Some(win) = app.get_webview_window("tray-menu") {
+        if let Some((x, y)) = show_at {
+            if let Some(ds) = app.try_state::<DesktopAppState>() {
+                ds.tray_last_opened_ms.store(now_unix_ms(), Ordering::Release);
+            }
+            let _ = win.set_size(Size::Logical(LogicalSize::new(
+                TRAY_MENU_LOGICAL_W,
+                TRAY_MENU_LOGICAL_H,
+            )));
+            let _ = win.set_position(LogicalPosition::new(x, y));
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+            if let Some(ds) = app.try_state::<DesktopAppState>() {
+                if let Ok(state) = ds.tray_state.lock() {
+                    let _ = app.emit("echo-sys://tray-menu-state", state.clone());
+                }
+            }
+        }
+        return;
+    }
+
+    let (pos_x, pos_y) = show_at.unwrap_or((-2000.0, -2000.0));
+    let visible = show_at.is_some();
+    if visible {
+        if let Some(ds) = app.try_state::<DesktopAppState>() {
+            ds.tray_last_opened_ms.store(now_unix_ms(), Ordering::Release);
+        }
+    }
+
+    let builder = WebviewWindowBuilder::new(
+        app,
+        "tray-menu",
+        WebviewUrl::App("index.html?window=tray-menu".into()),
+    )
+    .title("MELUNE Tray")
+    .inner_size(TRAY_MENU_LOGICAL_W, TRAY_MENU_LOGICAL_H)
+    .position(pos_x, pos_y)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .visible(visible)
+    .focused(visible);
+
+    if let Ok(win) = builder.build() {
+        let app_ev = app.clone();
+        win.on_window_event(move |ev| match ev {
+            WindowEvent::Focused(false) => {
+                // Brief 200ms guard against Windows taskbar right-click release focus jitter
+                let recently_opened = app_ev
+                    .try_state::<DesktopAppState>()
+                    .map(|ds| {
+                        now_unix_ms().saturating_sub(ds.tray_last_opened_ms.load(Ordering::Acquire))
+                            < 200
+                    })
+                    .unwrap_or(false);
+                if !recently_opened {
+                    hide_tray_menu_internal(&app_ev);
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                hide_tray_menu_internal(&app_ev);
+            }
+            _ => {}
+        });
+    }
+}
+
+fn toggle_tray_menu_at(app: &AppHandle, click_pos: tauri::PhysicalPosition<f64>) {
+    if let Some(win) = app.get_webview_window("tray-menu") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            return;
+        }
+    }
+
+    // Resolve the monitor containing the tray click (multi-monitor & mixed-DPI safe!)
+    let chosen_monitor = app
+        .available_monitors()
+        .ok()
+        .and_then(|mons| {
+            mons.into_iter().find(|m| {
+                let p = m.position();
+                let s = m.size();
+                let x = click_pos.x;
+                let y = click_pos.y;
+                x >= p.x as f64
+                    && x <= (p.x as f64 + s.width as f64)
+                    && y >= p.y as f64
+                    && y <= (p.y as f64 + s.height as f64)
+            })
+        })
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    let (x, y) = if let Some(mon) = chosen_monitor {
+        let scale = mon.scale_factor().max(1.0);
+        let mon_x = mon.position().x as f64 / scale;
+        let mon_y = mon.position().y as f64 / scale;
+        let mon_w = mon.size().width as f64 / scale;
+        let mon_h = mon.size().height as f64 / scale;
+        compute_tray_menu_position(
+            click_pos.x / scale,
+            click_pos.y / scale,
+            mon_x,
+            mon_y,
+            mon_w,
+            mon_h,
+            TRAY_MENU_LOGICAL_W,
+            TRAY_MENU_LOGICAL_H,
+        )
+    } else {
+        (
+            (click_pos.x - TRAY_MENU_LOGICAL_W * 0.5).max(8.0),
+            (click_pos.y - TRAY_MENU_LOGICAL_H - 8.0).max(8.0),
+        )
+    };
+
+    ensure_tray_menu_window(app, Some((x, y)));
+}
+
+#[tauri::command]
+fn echo_sys_sync_tray_state(
+    app: AppHandle,
+    desktop: State<'_, DesktopAppState>,
+    payload: TrayMenuSyncPayload,
+) {
+    if let Ok(mut g) = desktop.tray_state.lock() {
+        *g = payload.clone();
+    }
+    let _ = app.emit("echo-sys://tray-menu-state", payload);
+}
+
+#[tauri::command]
+fn echo_sys_get_tray_state(desktop: State<'_, DesktopAppState>) -> TrayMenuSyncPayload {
+    desktop
+        .tray_state
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn echo_sys_hide_tray_menu(app: AppHandle) {
+    hide_tray_menu_internal(&app);
+}
+
+#[tauri::command]
+fn echo_sys_tray_action(app: AppHandle, action: String, value: Option<f64>) {
+    match action.as_str() {
+        "show_main" => {
+            hide_tray_menu_internal(&app);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }
+        "toggle_mini" => {
+            hide_tray_menu_internal(&app);
+            let next = app
+                .try_state::<DesktopAppState>()
+                .map(|ds| !ds.mini_mode.load(Ordering::Relaxed))
+                .unwrap_or(true);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+            }
+            let _ = set_mini_mode_internal(&app, next);
+        }
+        "toggle_play" => {
+            let playing = app
+                .try_state::<Arc<AudioEngineState>>()
+                .map(|a| a.is_playing())
+                .unwrap_or(false);
+            let _ = app.emit(
+                "echo-player://media-command",
+                MediaCommandEvent {
+                    command: if playing { "pause" } else { "play" }.to_string(),
+                    position_ms: None,
+                },
+            );
+        }
+        "previous" => {
+            let _ = app.emit(
+                "echo-player://media-command",
+                MediaCommandEvent {
+                    command: "previous".to_string(),
+                    position_ms: None,
+                },
+            );
+        }
+        "next" => {
+            let _ = app.emit(
+                "echo-player://media-command",
+                MediaCommandEvent {
+                    command: "next".to_string(),
+                    position_ms: None,
+                },
+            );
+        }
+        "toggle_favorite" | "toggle_mute" => {
+            let _ = app.emit("echo-sys://tray-command", TrayCommandEvent { action, value });
+        }
+        "volume" => {
+            if let Some(v) = value {
+                let clean = (v as f32).clamp(0.0, 1.0);
+                if let Some(audio) = app.try_state::<Arc<AudioEngineState>>() {
+                    audio.set_volume(clean);
+                }
+                let _ = app.emit(
+                    "echo-sys://tray-command",
+                    TrayCommandEvent {
+                        action: "volume".to_string(),
+                        value: Some(clean as f64),
+                    },
+                );
+            }
+        }
+        "toggle_lyrics" => {
+            hide_tray_menu_internal(&app);
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let cur = read_desktop_lyrics_state(&app_clone).visible;
+                let _ = ensure_or_toggle_desktop_lyrics(&app_clone, !cur);
+            });
+        }
+        "toggle_lyrics_lock" => {
+            hide_tray_menu_internal(&app);
+            let locked = app
+                .try_state::<DesktopAppState>()
+                .map(|ds| ds.lyrics_locked.load(Ordering::Relaxed))
+                .unwrap_or(false);
+            let _ = set_desktop_lyrics_locked_internal(&app, !locked);
+        }
+        "open_settings" => {
+            hide_tray_menu_internal(&app);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+            let _ = app.emit(
+                "echo-sys://tray-command",
+                TrayCommandEvent {
+                    action: "open_settings".to_string(),
+                    value: None,
+                },
+            );
+        }
+        "quit" => {
+            hide_tray_menu_internal(&app);
+            exit_app_cleanly(&app);
+        }
+        _ => {}
+    }
+}
+
 #[tauri::command]
 fn echo_sys_set_close_to_tray(desktop: State<'_, DesktopAppState>, enabled: bool) {
     desktop.close_to_tray.store(enabled, Ordering::Relaxed);
@@ -712,111 +1070,18 @@ async fn echo_sys_exit_app(app: AppHandle) {
 }
 
 fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let show_item = MenuItem::with_id(app, "show", "显示弥音主窗口", true, None::<&str>)?;
-    let mini_item = MenuItem::with_id(app, "toggle_mini", "切换迷你悬浮小窗", true, None::<&str>)?;
-    let play_item = MenuItem::with_id(app, "toggle_play", "播放 / 暂停", true, None::<&str>)?;
-    let prev_item = MenuItem::with_id(app, "prev", "上一曲", true, None::<&str>)?;
-    let next_item = MenuItem::with_id(app, "next", "下一曲", true, None::<&str>)?;
-    let lyrics_item = MenuItem::with_id(app, "toggle_lyrics", "显示 / 隐藏桌面歌词", true, None::<&str>)?;
-    let unlock_lyrics_item =
-        MenuItem::with_id(app, "unlock_lyrics", "解锁桌面歌词（可拖动）", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出弥音 · MELUNE", true, None::<&str>)?;
-
-    let menu = Menu::with_items(
-        app,
-        &[
-            &show_item,
-            &mini_item,
-            &play_item,
-            &prev_item,
-            &next_item,
-            &lyrics_item,
-            &unlock_lyrics_item,
-            &quit_item,
-        ],
-    )?;
-
+    // Custom Apple Liquid Glass Tray Console Popup (replaces ugly Win32 dark TrackPopupMenu):
+    // Left-click restores/focuses the main window; Right-click opens our floating glass console!
     let mut builder = TrayIconBuilder::with_id("melune-tray")
-        .menu(&menu)
         .tooltip("弥音 · MELUNE")
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
-            }
-            "toggle_mini" => {
-                let next = app
-                    .try_state::<DesktopAppState>()
-                    .map(|ds| !ds.mini_mode.load(Ordering::Relaxed))
-                    .unwrap_or(true);
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                }
-                let _ = set_mini_mode_internal(app, next);
-            }
-            "toggle_play" => {
-                let playing = app
-                    .try_state::<Arc<AudioEngineState>>()
-                    .map(|a| a.is_playing())
-                    .unwrap_or(false);
-                let _ = app.emit(
-                    "echo-player://media-command",
-                    MediaCommandEvent {
-                        command: if playing { "pause" } else { "play" }.to_string(),
-                        position_ms: None,
-                    },
-                );
-            }
-            "prev" => {
-                let _ = app.emit(
-                    "echo-player://media-command",
-                    MediaCommandEvent {
-                        command: "previous".to_string(),
-                        position_ms: None,
-                    },
-                );
-            }
-            "next" => {
-                let _ = app.emit(
-                    "echo-player://media-command",
-                    MediaCommandEvent {
-                        command: "next".to_string(),
-                        position_ms: None,
-                    },
-                );
-            }
-            "toggle_lyrics" => {
-                let app_clone = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let cur = read_desktop_lyrics_state(&app_clone).visible;
-                    let _ = ensure_or_toggle_desktop_lyrics(&app_clone, !cur);
-                });
-            }
-            "unlock_lyrics" => {
-                let locked = app
-                    .try_state::<DesktopAppState>()
-                    .map(|ds| ds.lyrics_locked.load(Ordering::Relaxed))
-                    .unwrap_or(false);
-                let _ = set_desktop_lyrics_locked_internal(app, !locked);
-            }
-            "quit" => {
-                exit_app_cleanly(app);
-            }
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
+            } => {
                 let app = tray.app_handle();
+                hide_tray_menu_internal(app);
                 if let Some(win) = app.get_webview_window("main") {
                     if win.is_visible().unwrap_or(false) {
                         let _ = win.set_focus();
@@ -827,6 +1092,16 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
+            TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Up,
+                position,
+                ..
+            } => {
+                let app = tray.app_handle().clone();
+                toggle_tray_menu_at(&app, position);
+            }
+            _ => {}
         });
 
     if let Some(icon) = app.default_window_icon() {
@@ -927,6 +1202,17 @@ pub fn run() {
 
             let _ = setup_tray(&handle);
 
+            // Pre-warm hidden Liquid Glass tray console window shortly after startup so
+            // even the very first right-click on the tray icon opens instantaneously (<15ms).
+            let prewarm_handle = handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1400));
+                let h = prewarm_handle.clone();
+                let _ = prewarm_handle.run_on_main_thread(move || {
+                    ensure_tray_menu_window(&h, None);
+                });
+            });
+
             // Wire melune:// deep-link events
             let dl_handle = handle.clone();
             app.deep_link().on_open_url(move |event| {
@@ -981,6 +1267,7 @@ pub fn run() {
             http::echo_http_request,
             http::echo_http_cancel,
             http::echo_sys_proxy_image,
+            http::echo_connect_lan_http_request,
             // Encrypted SQLite KV & Snapshot Cache
             storage::echo_sys_kv_get,
             storage::echo_sys_kv_set,
@@ -1061,10 +1348,33 @@ pub fn run() {
             echo_sys_desktop_lyrics_reset_pos,
             echo_sys_desktop_lyrics_state,
             echo_sys_desktop_lyrics_sync,
+            echo_sys_sync_tray_state,
+            echo_sys_get_tray_state,
+            echo_sys_hide_tray_menu,
+            echo_sys_tray_action,
             echo_sys_set_theme,
             echo_sys_set_close_to_tray,
             echo_sys_exit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MELUNE desktop application");
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::compute_tray_menu_position;
+
+    #[test]
+    fn tray_menu_positions_above_bottom_taskbar_and_clamps_within_monitor() {
+        // Bottom-right taskbar click on 1920x1080 screen
+        let (x, y) = compute_tray_menu_position(1860.0, 1060.0, 0.0, 0.0, 1920.0, 1080.0, 312.0, 414.0);
+        assert!(x <= 1920.0 - 312.0 - 8.0 + 1e-6);
+        assert!(x >= 8.0);
+        assert!(y < 1060.0 - 414.0);
+        assert!(y >= 8.0);
+
+        // Top taskbar click -> flips below cursor so menu never clips off top edge
+        let (_tx, ty) = compute_tray_menu_position(1800.0, 22.0, 0.0, 0.0, 1920.0, 1080.0, 312.0, 414.0);
+        assert!(ty >= 30.0 && ty <= 1080.0 - 414.0 - 8.0);
+    }
 }

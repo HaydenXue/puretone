@@ -16,18 +16,20 @@
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>Official Website (melune.eu.cc)</strong></a> ·
-  📱 <a href="https://github.com/xhd2005/puretone/releases/latest"><strong>Download Android (APK)</strong></a> ·
-  💻 <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><strong>Download Windows PC (desktop-v2.7.4)</strong></a> ·
-  🧩 <a href="https://github.com/xhd2005/melune-plugins">Official Plugins Registry</a> ·
-  💬 <a href="https://github.com/xhd2005/puretone/issues">Issues &amp; Feedback</a>
+  📱 <a href="https://github.com/HaydenXue/puretone/releases/latest"><strong>Download Android (APK)</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><strong>Download Windows PC (desktop-v2.7.4)</strong></a> ·
+  🧩 <a href="https://github.com/HaydenXue/melune-plugins">Official Plugins Registry</a> ·
+  💬 <a href="https://github.com/HaydenXue/puretone/discussions">Discussions</a> ·
+  🐛 <a href="https://github.com/HaydenXue/puretone/issues">Issues &amp; Feedback</a>
 </p>
 
 <p align="center">
+  <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars"></a>
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
-  <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
-  <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
-  <a href="https://github.com/xhd2005/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
-  <a href="https://github.com/xhd2005/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/HaydenXue/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
   <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
   <img src="https://img.shields.io/badge/Tauri-2.x%20%2B%20Rust-ffc131?logo=tauri&logoColor=black" alt="Tauri 2 + Rust">
   <img src="https://img.shields.io/badge/Capacitor-7.6-119eff?logo=capacitor" alt="Capacitor">
@@ -35,6 +37,19 @@
   <img src="https://img.shields.io/badge/Kotlin-Media3%201.5-7f52ff?logo=kotlin" alt="Kotlin Media3">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3"></a>
 </p>
+
+---
+
+## ⚡ Why MELUNE?
+
+| Aspect | MELUNE (Tauri v2 + Rust / Media3) | Typical Electron Music Clients |
+| --- | --- | --- |
+| **Windows Installer Size** | **~5 MB** (System WebView2 + Native Rust Audio Engine) | 120 – 260 MB (Bundled Chromium + Node.js) |
+| **Native Audio Engine** | Pure Rust **Dual-Deck Gapless Mixer** · Symphonia + `cpal` + Native DSD64–256 + 10-Band EQ + FFT Convolver + ITU-R BS.1770 Loudness | HTML `<audio>` or JS WebAudio |
+| **Weak-Network & Bluetooth** | **4.0s Ring Buffer + 2.2s Re-buffer Hysteresis + HTTP Range Resume**; Automatic BT A2DP routing (avoids HFP mono) | Frequent stutter; requires restart on BT switch |
+| **Zero-Backend Continuity** | **3-Device Symmetric MELUNE Connect 2.0** (Phone ↔ Tablet ↔ PC remote, Push-Next, Exclusive Playback, Continue-Playing Capsule, **Lossless LAN Music NAS**) | Requires cloud backend or unsupported |
+| **Design Language** | **Apple HIG 16px Concentric Radii + 5-Layer Liquid Glass** + Custom Liquid Glass Tray Console + Zero-Gutter Overlay Scrollbars | Generic web wrapper |
+| **Privacy & Ecosystem** | **`melune-ext/v1` Sandboxed Plugins** · Hardware Keystore Encryption · Zero Relay Server · Free & GPLv3 | Closed-source / ads |
 
 ---
 
@@ -157,7 +172,7 @@
 
 MELUNE core stays minimal and compliant with zero built-in check-in scripts, auto-team bots, or external scrapers. Optional modular features live inside the original **`melune-ext/v1`** sandbox under the principle *"100% Native MELUNE Liquid Glass UI · Plugin-First Modularity"*:
 
-- **Curated Official Registry (Dual-Registry Platform Split)**: [`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) maintains two conflict-free registries in one repository — Android fetches `melune-registry.json` (9 official extensions), while **PC Desktop fetches `melune-desktop-registry.json`** (4 curated cross-platform extensions — *Smart Unblock*, *Lyric Cleaner*, *Daily Check-in*, *Auto Team* — since local music and concurrent downloads are built natively in Rust on PC); zero cold-start requests, lazy on-demand sync, zero auto-installation, and independent OTA hot updates:
+- **Curated Official Registry (Dual-Registry Platform Split)**: [`HaydenXue/melune-plugins`](https://github.com/HaydenXue/melune-plugins) maintains two conflict-free registries in one repository — Android fetches `melune-registry.json` (9 official extensions), while **PC Desktop fetches `melune-desktop-registry.json`** (4 curated cross-platform extensions — *Smart Unblock*, *Lyric Cleaner*, *Daily Check-in*, *Auto Team* — since local music and concurrent downloads are built natively in Rust on PC); zero cold-start requests, lazy on-demand sync, zero auto-installation, and independent OTA hot updates:
   - **Audio Match v2.0.1**: Persistent floating song-recognition orb (single-tap recognize / double-tap return to app / long-press safety close).
   - **Cover World v3.1.0**: Portrait spherical honeycomb artist wall + 3 switchable Landscape Stages (*Centered Studio Lyrics*, *2D Folia Mosaic*, *Zero-Flicker 2-Layer GPU 3D Cover Flow*).
   - **Local Music v2.5.0**: Lossless offline scanner, embedded artwork reader, SAF folder picker, and full-pipeline call/voice-recorder exclusion filters for major Android OEMs.
@@ -206,7 +221,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 1. **Clone the repository (including the `server` submodule)**
 
    ```bash
-   git clone https://github.com/xhd2005/puretone.git
+   git clone https://github.com/HaydenXue/puretone.git
    cd puretone
    git submodule update --init --recursive
    ```
@@ -242,7 +257,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 5. **Native Kotlin Modules Overview**
 
-   All Android native modules live under `android/app/src/main/java/com/xhd2005/puretone/`:
+   All Android native modules live under `android/app/src/main/java/com/HaydenXue/puretone/`:
 
    | Module | Responsibility |
    | --- | --- |
@@ -307,10 +322,10 @@ MELUNE permanently preserves its package ID (`com.xhd2005.puretone`) and 50-year
 ## 💬 Feedback & Author
 
 - **Official Website**: [melune.eu.cc](https://melune.eu.cc/)
-- **Issues & Feature Requests**: [GitHub Issues](https://github.com/xhd2005/puretone/issues)
-- **Android Releases**: [GitHub Releases (Latest)](https://github.com/xhd2005/puretone/releases/latest)
-- **Windows PC Release & Changelog**: [desktop-v2.7.4](https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4) · [Desktop Changelog](CHANGELOG-DESKTOP.md)
-- **Author**: Hayden Xue ([@xhd2005](https://github.com/xhd2005))
+- **Issues & Feature Requests**: [GitHub Issues](https://github.com/HaydenXue/puretone/issues)
+- **Android Releases**: [GitHub Releases (Latest)](https://github.com/HaydenXue/puretone/releases/latest)
+- **Windows PC Release & Changelog**: [desktop-v2.7.4](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4) · [Desktop Changelog](CHANGELOG-DESKTOP.md)
+- **Author**: Hayden Xue ([@HaydenXue](https://github.com/HaydenXue))
 
 ## 🙏 Acknowledgements
 
@@ -345,16 +360,26 @@ MELUNE's design, ergonomics, and documentation draw inspiration from:
 
 > **Non-Affiliation Notice**: MELUNE is an independent open-source third-party KuGou music client and has **no affiliation, endorsement, authorization, or partnership with official KuGou Music**. Built atop public APIs strictly for personal study and technical research, the 8 clauses below match the in-app `ComplianceDisclaimerModal`:
 
-1. **Educational & Strictly Non-Commercial Purpose**: Open-sourced free of charge by Hayden Xue (@xhd2005) under GNU GPL-3.0 solely for studying mobile audio architecture, Jetpack Media3, and Liquid Glass UI engineering. Permanently free and ad-free with zero monetization.
+1. **Educational & Strictly Non-Commercial Purpose**: Open-sourced free of charge by Hayden Xue (@HaydenXue) under GNU GPL-3.0 solely for studying mobile audio architecture, Jetpack Media3, and Liquid Glass UI engineering. Permanently free and ad-free with zero monetization.
 2. **Strict Prohibition on Resale & Paid Distribution**: Selling, reselling, repackaging, gating behind paid memberships, or commercially exploiting MELUNE APKs, source code, modded builds, plugin registries, or tutorials is strictly prohibited. Official builds are released free on GitHub only; any paid channel is unauthorized fraud.
 3. **Pure On-Device Client & Zero Content Hosting**: Runs exclusively on your device. The author operates no relay or media servers and never stores, uploads, distributes, or provides copyrighted audio, lyrics, or artwork; all requests originate directly from your device.
 4. **Intellectual Property & Support Official Platforms**: All audio streams, lyrics, artwork, comments, and platform entitlements belong to their respective music platforms, record labels, and copyright holders. Please support official services and delete evaluation files within 24 hours.
 5. **Extension Ecosystem (`melune-ext/v1`) Independence & Liability**: Core remains pure with zero built-in unblocker, downloader, or scraper scripts. Extensions execute strictly inside the `melune-ext/v1` sandbox solely after manual installation and opt-in; users and respective plugin authors bear sole responsibility for any account, copyright, or compliance risks arising from official sample or community plugins.
 6. **Privacy & Local Data Boundary**: Zero telemetry, analytics, or credential collection. Sessions are encrypted via Android Keystore / Windows Credential Manager + AES-256-GCM inside your local device sandbox, and JSON backups exclude all cookies and tokens.
 7. **GNU GPL-3.0 & "AS-IS" Limitation of Liability**: Provided "AS-IS" without warranties of any kind. To the maximum extent permitted by law, the author and contributors are not liable for any direct, indirect, incidental, or consequential damages arising from the app or any extensions.
-8. **Copyright Takedown & 24-Hour Response Channel**: If any rights holder believes this project infringes legitimate rights, please submit proof of ownership via [GitHub Issues](https://github.com/xhd2005/puretone/issues) and we will remove the material within **24 hours**.
+8. **Copyright Takedown & 24-Hour Response Channel**: If any rights holder believes this project infringes legitimate rights, please submit proof of ownership via [GitHub Issues](https://github.com/HaydenXue/puretone/issues) and we will remove the material within **24 hours**.
 
 **This project does not accept any commercial partnerships, advertisements, or donations.**
+
+## 📈 Star History
+
+<a href="https://star-history.com/#HaydenXue/puretone&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date" />
+  </picture>
+</a>
 
 ## ⚖️ License
 

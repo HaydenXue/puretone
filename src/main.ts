@@ -17,6 +17,15 @@ if (windowRole === 'desktop-lyrics') {
     overlayApp.use(createPinia());
     overlayApp.mount('#app');
   });
+} else if (windowRole === 'tray-menu') {
+  void Promise.all([
+    import('./desktop/DesktopTrayMenuWindow.vue'),
+    import('./desktop/desktop-glass.css'),
+  ]).then(([{ default: DesktopTrayMenuWindow }]) => {
+    const trayApp = createApp(DesktopTrayMenuWindow);
+    trayApp.use(createPinia());
+    trayApp.mount('#app');
+  });
 } else {
   const app = createApp(App);
   app.use(createPinia());

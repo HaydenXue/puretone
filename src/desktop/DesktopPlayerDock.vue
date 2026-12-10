@@ -796,7 +796,7 @@ onUnmounted(() => {
 
           <div
             ref="volumeSliderRef"
-            class="dt-dock-vol-slider group/vol relative w-[76px] h-5 flex items-center cursor-pointer touch-none"
+            class="dt-dock-vol-slider group/vol relative w-[68px] h-5 flex items-center cursor-pointer touch-none"
             role="slider"
             :aria-label="t('desktop.dock.volume')"
             :aria-valuenow="Math.round(desktop.volume * 100)"
@@ -840,10 +840,21 @@ onUnmounted(() => {
 .dt-dock-shell {
   container-type: inline-size;
   display: grid;
-  grid-template-columns: minmax(176px, 0.95fr) minmax(248px, 1.35fr) auto;
+  grid-template-columns: minmax(168px, 0.92fr) minmax(236px, 1.32fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding-inline: 14px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.dt-dock-right {
+  min-width: 0;
+}
+
+.dt-dock-util-btn {
+  width: 30px;
+  height: 30px;
 }
 
 .dt-dock-art {
@@ -851,9 +862,9 @@ onUnmounted(() => {
   height: 46px;
 }
 
-@container (max-width: 740px) {
+@container (max-width: 860px) {
   .dt-dock-shell {
-    grid-template-columns: minmax(144px, 0.9fr) minmax(210px, 1.3fr) auto;
+    grid-template-columns: minmax(144px, 0.88fr) minmax(208px, 1.28fr) auto;
     gap: 8px;
     padding-inline: 11px;
   }
@@ -861,27 +872,55 @@ onUnmounted(() => {
     width: 42px;
     height: 42px;
   }
+  .dt-dock-util-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .dt-dock-vol-wrap {
+    gap: 5px;
+    padding-left: 6px;
+    margin-left: 2px;
+  }
+  .dt-dock-mute-btn {
+    width: 26px;
+    height: 26px;
+  }
+  .dt-dock-vol-slider {
+    width: 54px;
+  }
+}
+
+@container (max-width: 720px) {
+  .dt-dock-shell {
+    grid-template-columns: minmax(128px, 0.86fr) minmax(190px, 1.25fr) auto;
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .dt-dock-art {
+    width: 40px;
+    height: 40px;
+  }
   .dt-dock-transport-row {
     gap: 6px;
   }
   .dt-dock-util-btn {
-    width: 27px;
-    height: 27px;
+    width: 26px;
+    height: 26px;
   }
   .dt-dock-comments-btn {
     display: none;
   }
   .dt-dock-vol-wrap {
     gap: 4px;
-    padding-left: 6px;
-    margin-left: 2px;
+    padding-left: 5px;
+    margin-left: 1px;
   }
   .dt-dock-mute-btn {
     width: 24px;
     height: 24px;
   }
   .dt-dock-vol-slider {
-    width: 44px;
+    width: 42px;
   }
 }
 
@@ -891,11 +930,11 @@ onUnmounted(() => {
   }
 }
 
-@container (max-width: 520px) {
+@container (max-width: 500px) {
   .dt-dock-shell {
-    grid-template-columns: minmax(110px, 0.85fr) minmax(168px, 1.25fr) auto;
+    grid-template-columns: minmax(104px, 0.82fr) minmax(160px, 1.2fr) auto;
     gap: 6px;
-    padding-inline: 10px;
+    padding-inline: 9px;
   }
   .dt-dock-art {
     width: 36px;

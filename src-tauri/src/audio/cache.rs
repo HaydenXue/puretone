@@ -13,8 +13,38 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use symphonia::core::io::MediaSource;
 
-/// Initial pre-buffer size before launching Symphonia probe & cpal playback (~0.1-0.3s start).
-const PROGRESSIVE_START_BYTES: u64 = 192 * 1024;
+/// Standard initial pre-buffer for MP3 / AAC streams (~3-5s instant startup).
+const PROGRESSIVE_START_BYTES_STANDARD: u64 = 192 * 1024;
+/// Larger initial pre-buffer for lossless FLAC / Hi-Res streams (~3.5-4s) so weak Wi-Fi doesn't immediately underrun.
+const PROGRESSIVE_START_BYTES_LOSSLESS: u64 = 512 * 1024;
+/// Maximum automatic HTTP Range resume attempts when a weak network drops or stalls mid-track.
+const PROGRESSIVE_MAX_RANGE_RETRIES: usize = 3;
+/// Per-chunk read stall timeout before triggering an automatic HTTP Range resume.
+const PROGRESSIVE_CHUNK_STALL_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Computes adaptive initial pre-buffer size based on expected stream size / bitrate.
+pub fn compute_initial_prebuffer_bytes(
+    expected_len: Option<u64>,
+    expected_duration_ms: Option<u64>,
+) -> u64 {
+    let Some(total) = expected_len.filter(|&n| n > 0) else {
+        return PROGRESSIVE_START_BYTES_STANDARD;
+    };
+    let is_lossless_size = total >= 8 * 1024 * 1024;
+    let is_high_bitrate = match expected_duration_ms.filter(|&d| d >= 10_000) {
+        Some(dur_ms) => {
+            let kbps = (total as u128 * 8) / (dur_ms as u128);
+            kbps >= 500
+        }
+        None => false,
+    };
+    let target = if is_lossless_size || is_high_bitrate {
+        PROGRESSIVE_START_BYTES_LOSSLESS
+    } else {
+        PROGRESSIVE_START_BYTES_STANDARD
+    };
+    target.min(total)
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -585,7 +615,7 @@ impl DiskAudioCache {
 
         let resp = client
             .get(url)
-            .headers(hdrs)
+            .headers(hdrs.clone())
             .send()
             .await
             .map_err(|e| format!("音频流请求失败: {e}"))?;
@@ -594,6 +624,8 @@ impl DiskAudioCache {
         }
 
         let expected_len = resp.content_length().filter(|&n| n > 0);
+        let initial_target_bytes =
+            compute_initial_prebuffer_bytes(expected_len, expected_duration_ms);
         let tmp_name = format!("stream_{}_{}.part", Self::now_ms(), rand::random::<u32>());
         let tmp_path = self.dir.join(tmp_name);
         let mut writer =
@@ -604,10 +636,10 @@ impl DiskAudioCache {
         let mut stream = resp.bytes_stream();
         let mut stream_finished = false;
 
-        // Pre-buffer initial ~192KB (enough for MP3/FLAC/OGG/Matroska container probe + first frames)
-        while received < PROGRESSIVE_START_BYTES {
-            match stream.next().await {
-                Some(Ok(bytes)) => {
+        // Bitrate-aware initial pre-buffer (192KB standard MP3/AAC, 512KB lossless FLAC/Hi-Res)
+        while received < initial_target_bytes {
+            match tokio::time::timeout(PROGRESSIVE_CHUNK_STALL_TIMEOUT, stream.next()).await {
+                Ok(Some(Ok(bytes))) => {
                     if let Err(e) = writer.write_all(&bytes) {
                         drop(writer);
                         let _ = fs::remove_file(&tmp_path);
@@ -616,14 +648,19 @@ impl DiskAudioCache {
                     received = received.saturating_add(bytes.len() as u64);
                     shared.notify_written(received);
                 }
-                Some(Err(e)) => {
+                Ok(Some(Err(e))) => {
                     drop(writer);
                     let _ = fs::remove_file(&tmp_path);
                     return Err(format!("音频流传输中断: {e}"));
                 }
-                None => {
+                Ok(None) => {
                     stream_finished = true;
                     break;
+                }
+                Err(_) => {
+                    drop(writer);
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err("音频流起播缓冲超时，请检查网络连接".to_string());
                 }
             }
         }
@@ -659,29 +696,105 @@ impl DiskAudioCache {
                 .and_then(|k| cache_clone.copy_and_commit(k, &tmp_path, suspected_short_trial).ok().flatten());
             shared.notify_done(received, committed);
         } else {
-            // Continue downloading remaining bytes asynchronously in background while audio plays!
+            // Continue downloading remaining bytes asynchronously in background with automatic
+            // HTTP `Range: bytes=<offset>-` resume on weak-network stalls or TCP resets!
+            let bg_client = client.clone();
+            let bg_url = url.to_string();
+            let bg_hdrs = hdrs.clone();
             tauri::async_runtime::spawn(async move {
                 let mut total_written = received;
                 let mut failed_err: Option<String> = None;
                 let mut aborted = false;
+                let mut retries_used: usize = 0;
+                let mut active_stream = stream;
 
-                while let Some(chunk) = stream.next().await {
+                loop {
+                    let mut needs_resume = false;
+                    let mut last_err_msg: Option<String> = None;
+
+                    loop {
+                        if shared_bg.cancel_flag.load(Ordering::Acquire) {
+                            aborted = true;
+                            break;
+                        }
+                        match tokio::time::timeout(
+                            PROGRESSIVE_CHUNK_STALL_TIMEOUT,
+                            active_stream.next(),
+                        )
+                        .await
+                        {
+                            Ok(Some(Ok(bytes))) => {
+                                if let Err(e) = writer.write_all(&bytes) {
+                                    failed_err = Some(format!("写入后台流失败: {e}"));
+                                    break;
+                                }
+                                total_written = total_written.saturating_add(bytes.len() as u64);
+                                shared_bg.notify_written(total_written);
+                            }
+                            Ok(Some(Err(e))) => {
+                                needs_resume = true;
+                                last_err_msg = Some(format!("音频流后台传输中断: {e}"));
+                                break;
+                            }
+                            Ok(None) => {
+                                if let Some(el) = expected_len {
+                                    if total_written + 4096 < el {
+                                        needs_resume = true;
+                                        last_err_msg =
+                                            Some("音频流提前断开，尝试断点续传".to_string());
+                                    }
+                                }
+                                break;
+                            }
+                            Err(_) => {
+                                needs_resume = true;
+                                last_err_msg = Some("弱网分片超时，尝试断点续传".to_string());
+                                break;
+                            }
+                        }
+                    }
+
+                    if aborted || failed_err.is_some() {
+                        break;
+                    }
+                    if !needs_resume {
+                        break;
+                    }
+                    if retries_used >= PROGRESSIVE_MAX_RANGE_RETRIES {
+                        failed_err = last_err_msg;
+                        break;
+                    }
+                    retries_used += 1;
+                    let backoff_ms = 400u64 * (retries_used as u64);
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                     if shared_bg.cancel_flag.load(Ordering::Acquire) {
                         aborted = true;
                         break;
                     }
-                    match chunk {
-                        Ok(bytes) => {
-                            if let Err(e) = writer.write_all(&bytes) {
-                                failed_err = Some(format!("写入后台流失败: {e}"));
-                                break;
-                            }
-                            total_written = total_written.saturating_add(bytes.len() as u64);
-                            shared_bg.notify_written(total_written);
+
+                    let mut resume_hdrs = bg_hdrs.clone();
+                    if let Ok(range_val) = HeaderValue::from_str(&format!("bytes={total_written}-"))
+                    {
+                        resume_hdrs.insert(reqwest::header::RANGE, range_val);
+                    }
+                    match bg_client.get(&bg_url).headers(resume_hdrs).send().await {
+                        Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
+                            active_stream = r.bytes_stream();
+                            continue;
+                        }
+                        Ok(r) => {
+                            failed_err = Some(format!(
+                                "断点续传失败（HTTP {}）",
+                                r.status().as_u16()
+                            ));
+                            break;
                         }
                         Err(e) => {
-                            failed_err = Some(format!("音频流后台传输中断: {e}"));
-                            break;
+                            last_err_msg = Some(format!("断点续传连接失败: {e}"));
+                            if retries_used >= PROGRESSIVE_MAX_RANGE_RETRIES {
+                                failed_err = last_err_msg;
+                                break;
+                            }
                         }
                     }
                 }
@@ -756,7 +869,7 @@ impl DiskAudioCache {
 
         let resp = client
             .get(url)
-            .headers(hdrs)
+            .headers(hdrs.clone())
             .send()
             .await
             .map_err(|e| format!("音频流请求失败: {e}"))?;
@@ -885,5 +998,24 @@ mod tests {
         drop(reader);
         assert!(!live_part.exists());
         let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn adaptive_initial_prebuffer_scales_for_lossless_vs_standard_mp3() {
+        // 128kbps 4-min MP3 (~3.84 MB) -> 192 KB standard prebuffer
+        assert_eq!(
+            compute_initial_prebuffer_bytes(Some(3_840_000), Some(240_000)),
+            192 * 1024
+        );
+        // 30 MB FLAC 4-min (~1000kbps) -> 512 KB lossless prebuffer
+        assert_eq!(
+            compute_initial_prebuffer_bytes(Some(30_000_000), Some(240_000)),
+            512 * 1024
+        );
+        // Tiny 100 KB audio clip clamps cleanly to file size
+        assert_eq!(
+            compute_initial_prebuffer_bytes(Some(100_000), Some(5_000)),
+            100_000
+        );
     }
 }

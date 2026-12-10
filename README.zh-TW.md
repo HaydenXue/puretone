@@ -16,18 +16,20 @@
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>官方網站（melune.eu.cc）</strong></a> ·
-  📱 <a href="https://github.com/xhd2005/puretone/releases/latest"><strong>下載 Android 版（APK）</strong></a> ·
-  💻 <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><strong>下載 Windows PC 版（desktop-v2.7.4）</strong></a> ·
-  🧩 <a href="https://github.com/xhd2005/melune-plugins">官方擴充外掛源</a> ·
-  💬 <a href="https://github.com/xhd2005/puretone/issues">回饋與建議</a>
+  📱 <a href="https://github.com/HaydenXue/puretone/releases/latest"><strong>下載 Android 版（APK）</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><strong>下載 Windows PC 版（desktop-v2.7.4）</strong></a> ·
+  🧩 <a href="https://github.com/HaydenXue/melune-plugins">官方擴充外掛源</a> ·
+  💬 <a href="https://github.com/HaydenXue/puretone/discussions">社群討論</a> ·
+  🐛 <a href="https://github.com/HaydenXue/puretone/issues">回饋與建議</a>
 </p>
 
 <p align="center">
+  <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars"></a>
   <a href="https://melune.eu.cc/"><img src="https://img.shields.io/badge/Website-melune.eu.cc-3456be?logo=googlechrome&logoColor=white" alt="Official Website"></a>
-  <a href="https://github.com/xhd2005/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/xhd2005/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
-  <a href="https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
-  <a href="https://github.com/xhd2005/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
-  <a href="https://github.com/xhd2005/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/xhd2005/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/HaydenXue/puretone?label=Android%20Release&color=3456be" alt="Android Latest Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4"><img src="https://img.shields.io/badge/Desktop%20Release-v2.7.4-3456be?logo=windows" alt="Desktop v2.7.4 Release"></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI"></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI"></a>
   <img src="https://img.shields.io/badge/Platform-Android%2010~17%20%7C%20Windows%20x64-brightgreen" alt="Android & Windows x64">
   <img src="https://img.shields.io/badge/Tauri-2.x%20%2B%20Rust-ffc131?logo=tauri&logoColor=black" alt="Tauri 2 + Rust">
   <img src="https://img.shields.io/badge/Capacitor-7.6-119eff?logo=capacitor" alt="Capacitor">
@@ -157,7 +159,7 @@
 
 彌音主程式保持極簡與合規，不內建簽到腳本、自動組隊或第三方音源爬蟲。所有可選進階能力均透過原創的 **`melune-ext/v1`** 沙盒擴充體系承載，堅持 **「UI 100% 彌音原生統一 · 能做成外掛的盡量做成外掛」**：
 
-- **預設官方精選源（雙端零衝突分流）**：[`xhd2005/melune-plugins`](https://github.com/xhd2005/melune-plugins) 同倉維護兩份獨立清單——Android 端拉取 `melune-registry.json`（9 款官方擴充），**PC 桌面端拉取專屬 `melune-desktop-registry.json`**（精選 **音源解灰 / 歌詞淨化 / 每日簽到 / 自動組隊** 4 款純跨平台擴充，本機音樂與高併發下載已在 PC 端作為純 Rust 原生能力內建）；冷啟動零額外請求，僅按需同步，**絕不自動安裝**，且獨立於主程式隨時 OTA 熱更新：
+- **預設官方精選源（雙端零衝突分流）**：[`HaydenXue/melune-plugins`](https://github.com/HaydenXue/melune-plugins) 同倉維護兩份獨立清單——Android 端拉取 `melune-registry.json`（9 款官方擴充），**PC 桌面端拉取專屬 `melune-desktop-registry.json`**（精選 **音源解灰 / 歌詞淨化 / 每日簽到 / 自動組隊** 4 款純跨平台擴充，本機音樂與高併發下載已在 PC 端作為純 Rust 原生能力內建）；冷啟動零額外請求，僅按需同步，**絕不自動安裝**，且獨立於主程式隨時 OTA 熱更新：
   - **聽歌識曲 v2.0.1**：常駐可控背景識曲懸浮球（單擊即識 / 雙擊回應用 / 長按防誤關），適配多端音訊擷取。
   - **封面視界 v3.1.0**：按需掛載直版球面蜂巢歌手牆 + 橫螢幕 3 檔沉浸視覺舞台（置中詞軸沉浸台 / 2D 封面矩陣 / 2-Layer GPU 零閃爍 3D 封面牆）。
   - **本機音樂 v2.5.0**：本機無損離線掃描播放、內嵌封面讀取、SAF 選目錄與主流 Android ROM 全鏈路通話/語音錄音強過濾。
@@ -206,7 +208,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 1. **複製倉庫（含 `server` 子模組）**
 
    ```bash
-   git clone https://github.com/xhd2005/puretone.git
+   git clone https://github.com/HaydenXue/puretone.git
    cd puretone
    git submodule update --init --recursive
    ```
@@ -242,7 +244,7 @@ $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
 
 5. **原生 Kotlin 模組一覽**
 
-   Android 原生層位於 `android/app/src/main/java/com/xhd2005/puretone/`，負責音訊播放、DSP/捲積音效、平板方向策略、磁碟快取、零 CORS 網路與系統整合：
+   Android 原生層位於 `android/app/src/main/java/com/HaydenXue/puretone/`，負責音訊播放、DSP/捲積音效、平板方向策略、磁碟快取、零 CORS 網路與系統整合：
 
    | 模組檔案 | 用途 |
    | --- | --- |
@@ -307,10 +309,10 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 ## 💬 回饋與作者
 
 - **官方網站**：[melune.eu.cc](https://melune.eu.cc/)
-- **問題回饋與建議**：[GitHub Issues](https://github.com/xhd2005/puretone/issues)
-- **Android 正式版下載**：[GitHub Releases (Latest)](https://github.com/xhd2005/puretone/releases/latest)
-- **Windows PC 正式版下載與日誌**：[desktop-v2.7.4](https://github.com/xhd2005/puretone/releases/tag/desktop-v2.7.4) · [桌面端更新日誌](CHANGELOG-DESKTOP.md)
-- **作者**：Hayden Xue（[@xhd2005](https://github.com/xhd2005)）
+- **問題回饋與建議**：[GitHub Issues](https://github.com/HaydenXue/puretone/issues)
+- **Android 正式版下載**：[GitHub Releases (Latest)](https://github.com/HaydenXue/puretone/releases/latest)
+- **Windows PC 正式版下載與日誌**：[desktop-v2.7.4](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.7.4) · [桌面端更新日誌](CHANGELOG-DESKTOP.md)
+- **作者**：Hayden Xue（[@HaydenXue](https://github.com/HaydenXue)）
 
 ## 🙏 鳴謝
 
@@ -345,14 +347,14 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
 > **非官方聲明**：本專案為獨立開發者開源維護的酷狗第三方音樂客戶端，**與酷狗音樂官方無任何隸屬、授權或合作關係**，僅基於公開 API 介面進行純端側個人學習與技術研究，完整 8 條聲明與應用內 `ComplianceDisclaimerModal` 保持嚴格一致：
 
-1. **開源學習與永久免費定位**：彌音 · MELUNE 由獨立開發者 Hayden Xue (@xhd2005) 基於 GNU GPL-3.0 協議開源發布，僅供跨平台行動端音訊架構、Jetpack Media3 與 Liquid Glass 互動美學技術學習交流。本軟體永久免費、無廣告、無付費牆或商業變現。
+1. **開源學習與永久免費定位**：彌音 · MELUNE 由獨立開發者 Hayden Xue (@HaydenXue) 基於 GNU GPL-3.0 協議開源發布，僅供跨平台行動端音訊架構、Jetpack Media3 與 Liquid Glass 互動美學技術學習交流。本軟體永久免費、無廣告、無付費牆或商業變現。
 2. **嚴禁倒賣、收費分發與商業利用**：嚴禁任何個人或組織將彌音安裝包、原始碼、客製修改版、外掛源或下載教學打包倒賣、付費解鎖、會員代購或用於任何商業引流與營利活動。官方僅透過 GitHub 免費開源發布，任何收費管道均為盜賣詐欺。
 3. **純端側直連與零資源託管聲明**：本軟體為完全執行於本機裝置的純用戶端工具，開發者不架設、不營運任何音樂中轉或資源伺服器，亦不儲存、上傳、分發或提供任何受著作權保護的音訊、歌詞或封面檔案，所有網路請求均由您的裝置直接發起。
 4. **智慧財產權歸屬與支持正版原則**：軟體內檢索、展示與播放的曲目音訊、歌詞文本、專輯封面、評論及平台權益，全部智慧財產權均歸屬於原音樂平台、唱片公司及合法著作權人所有。請尊重創作者並支持正版音樂服務，評估產物請於 24 小時內從個人裝置中清除。
 5. **擴充生態（`melune-ext/v1`）獨立性與使用者自主免責**：彌音主程式核心保持純淨合規，不內建第三方音源抓取、下載或自動化腳本；所有擴充均執行於受限的 `melune-ext/v1` 沙盒中，且僅在您手動安裝與主動啟用後按需執行。無論使用官方範例源或任意第三方社群外掛，引發的帳號風險、版權爭議與合規責任均由使用者與對應外掛作者自行承擔，與彌音作者無涉。
 6. **隱私保護與本機資料邊界**：本軟體不蒐集、不上報任何個人資訊與行為日誌，帳號工作階段透過 Android Keystore / Windows 認證管理員（Credential Manager）+ AES-256-GCM 硬體級加密隔離於本機沙盒中；JSON 備份嚴格排除所有登入 Cookie 與 Token。
 7. **GPL-3.0 開源授權與「按原樣提供」責任限制**：本軟體按 GNU GPL-3.0 授權條款「按原樣（AS-IS）」提供，不附帶任何明示或默示擔保；在適用法律允許的最大範圍內，作者及貢獻者不對使用本軟體或任何擴充產生的直接、間接、附帶或衍生損害承擔責任。
-8. **版權權利人通知與 24 小時快速下架通道**：若任何版權方認為本專案侵犯其合法權益，請攜帶權屬證明透過 [GitHub Issues](https://github.com/xhd2005/puretone/issues) 聯繫，我們將在核實後 **24 小時內** 立即刪除或下架相關內容。
+8. **版權權利人通知與 24 小時快速下架通道**：若任何版權方認為本專案侵犯其合法權益，請攜帶權屬證明透過 [GitHub Issues](https://github.com/HaydenXue/puretone/issues) 聯繫，我們將在核實後 **24 小時內** 立即刪除或下架相關內容。
 
 **本專案不接受任何商業合作、廣告或捐贈。**
 

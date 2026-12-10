@@ -55,12 +55,20 @@ export interface FmStationSelection {
   fmid: string;
   fmtype: number;
   name: string;
+  coverUrl?: string;
+}
+
+export interface LastFmSongSummary {
+  title: string;
+  artist: string;
+  coverUrl: string;
 }
 
 interface PersistedFmConfig {
   mode: PersonalFmMode;
   poolId: PersonalFmPoolId;
   station: FmStationSelection | null;
+  lastSong?: LastFmSongSummary | null;
 }
 
 interface PersistedQueue {
@@ -127,6 +135,7 @@ export const usePlayerStore = defineStore('player', () => {
   const fmMode = ref<PersonalFmMode>('normal');
   const fmPoolId = ref<PersonalFmPoolId>(0);
   const fmStation = ref<FmStationSelection | null>(null);
+  const lastFmSong = ref<LastFmSongSummary | null>(null);
   const activeFmMode = ref<PersonalFmMode | ''>('');
   const activeFmPoolId = ref<PersonalFmPoolId | -1>(-1);
   const activeFmStationId = ref<string>('');
@@ -241,6 +250,11 @@ export const usePlayerStore = defineStore('player', () => {
   let notifPromptedThisSession = false;
   let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   let shuffleNextIndexCache = -1;
+  const shuffleNextIndexRef = ref(-1);
+  function setShuffleNextIndex(idx: number) {
+    shuffleNextIndexCache = idx;
+    shuffleNextIndexRef.value = idx;
+  }
   let lastLiveLyricSent = '';
   let lastDesktopLyricKey = '';
   let lastStatSampleAt = 0;
@@ -293,6 +307,25 @@ export const usePlayerStore = defineStore('player', () => {
     return queue.value[currentIndex.value] || null;
   });
 
+  /** Exact next track that `next()` will advance to (honors Shuffle cache, Repeat-One, and Sequence). */
+  const upcomingNextSong = computed<Song | null>(() => {
+    const len = queue.value.length;
+    if (len <= 1 || currentIndex.value < 0) return null;
+    if (playMode.value === 'repeat-one') {
+      return queue.value[currentIndex.value] || null;
+    }
+    if (playMode.value === 'shuffle') {
+      const cached = shuffleNextIndexRef.value;
+      if (cached >= 0 && cached < len && cached !== currentIndex.value) {
+        return queue.value[cached] || null;
+      }
+      // Deterministically pre-pick and cache the next shuffle track so swipe preview matches `next()` 100%!
+      const nextIdx = pickUpcomingIndex();
+      return nextIdx >= 0 ? queue.value[nextIdx] || null : null;
+    }
+    return queue.value[(currentIndex.value + 1) % len] || null;
+  });
+
   const fmSummaryLabel = computed(() => {
     if (fmMode.value === 'radio') {
       return fmStation.value?.name || '风格电台';
@@ -308,7 +341,22 @@ export const usePlayerStore = defineStore('player', () => {
       mode: fmMode.value,
       poolId: fmPoolId.value,
       station: fmStation.value,
+      lastSong: lastFmSong.value,
     });
+  }
+
+  function recordLastFmSong(song: Song | null) {
+    if (!song?.coverUrl) return;
+    const prev = lastFmSong.value;
+    if (prev && prev.coverUrl === song.coverUrl && prev.title === song.title && prev.artist === song.artist) {
+      return;
+    }
+    lastFmSong.value = {
+      title: song.title || '',
+      artist: song.artist || '',
+      coverUrl: song.coverUrl,
+    };
+    void persistFmConfig();
   }
 
   function setPersonalFmPreferences(partial: {
@@ -943,7 +991,7 @@ export const usePlayerStore = defineStore('player', () => {
       while (nextIdx === currentIndex.value) {
         nextIdx = Math.floor(Math.random() * queue.value.length);
       }
-      shuffleNextIndexCache = nextIdx;
+      setShuffleNextIndex(nextIdx);
       return nextIdx;
     }
     return (currentIndex.value + 1) % queue.value.length;
@@ -973,7 +1021,7 @@ export const usePlayerStore = defineStore('player', () => {
           picked.push(cand);
         }
       }
-      if (picked.length > 0) shuffleNextIndexCache = picked[0];
+      if (picked.length > 0) setShuffleNextIndex(picked[0]);
       return picked;
     }
 
@@ -1505,6 +1553,9 @@ export const usePlayerStore = defineStore('player', () => {
       if (savedFm.station && savedFm.station.fmid) {
         fmStation.value = savedFm.station;
       }
+      if (savedFm.lastSong && savedFm.lastSong.coverUrl) {
+        lastFmSong.value = savedFm.lastSong;
+      }
     }
     const cleanSong = (s: Song): Song => {
       const cleaned = cleanSongTitleAndArtist(s.title, s.artist);
@@ -1540,12 +1591,17 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   watch(
-    () => currentSong.value?.id || '',
-    (nextId, prevId) => {
+    () => [currentSong.value?.id || '', currentSong.value?.coverUrl || '', playMode.value] as const,
+    ([nextId, , mode], prev) => {
+      const prevId = prev?.[0] ?? '';
       if (nextId !== prevId) {
         pluginRuntime.notifyTrackChange(currentSong.value);
       }
+      if (mode === 'fm' && currentSong.value?.coverUrl) {
+        recordLastFmSong(currentSong.value);
+      }
     },
+    { immediate: true },
   );
 
   function pushDesktopLyricsTimeline() {
@@ -2074,7 +2130,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (playMode.value === 'shuffle' && queue.value.length > 1) {
       const nextIdx = pickUpcomingIndex();
       currentIndex.value = nextIdx >= 0 ? nextIdx : 0;
-      shuffleNextIndexCache = -1;
+      setShuffleNextIndex(-1);
       await loadAndPlayCurrent(true, undefined, {
         manualCrossfade: !isAutoAdvance,
         autoAdvance: isAutoAdvance,
@@ -2154,7 +2210,7 @@ export const usePlayerStore = defineStore('player', () => {
       activeFmStationId.value = '';
     }
     playMode.value = order[(idx + 1) % order.length];
-    shuffleNextIndexCache = -1;
+    setShuffleNextIndex(-1);
     void echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
     void persistQueue();
     if (trackSeq > 0) scheduleNextTrackPrefetch(trackSeq, 400);
@@ -2619,10 +2675,12 @@ export const usePlayerStore = defineStore('player', () => {
     queue,
     currentIndex,
     currentSong,
+    upcomingNextSong,
     playMode,
     fmMode,
     fmPoolId,
     fmStation,
+    lastFmSong,
     activeFmMode,
     activeFmPoolId,
     activeFmStationId,

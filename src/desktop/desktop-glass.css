@@ -94,59 +94,61 @@ body.is-desktop-mode {
 }
 
 /* ============================================================================
-   GLOBAL MACOS AUTO-HIDE OVERLAY SCROLLBARS — ZERO WHITE TRACK ON WINDOWS WEBVIEW2!
-   Uses pure Chromium webkit pseudo-elements (omitting standard thin scrollbar props
-   so WebView2 121+ never paints an opaque ~8px Windows light gutter strip).
+   ZERO-GUTTER FLOATING GPU OVERLAY SCROLLBARS — ZERO WHITE EDGE ON WINDOWS WEBVIEW2!
+   Completely hides Chromium/WebView2's native layout-gutter scrollbar (width: 0,
+   scrollbar-width: none) so Windows never paints a translucent white right-edge strip
+   in either light or dark mode. Actual scrolling feedback is rendered by a fixed GPU
+   overlay pill managed by `useDesktopOverlayScrollbars.ts`.
    ============================================================================ */
+body.is-desktop-mode *,
+body.is-desktop-mode .am-scroll,
+.dt-scroll {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
 body.is-desktop-mode *::-webkit-scrollbar,
 body.is-desktop-mode .am-scroll::-webkit-scrollbar,
 .dt-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-  background: transparent !important;
-}
-
-body.is-desktop-mode *::-webkit-scrollbar-button,
-body.is-desktop-mode .am-scroll::-webkit-scrollbar-button,
-.dt-scroll::-webkit-scrollbar-button {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
-}
-
-body.is-desktop-mode *::-webkit-scrollbar-track,
-body.is-desktop-mode .am-scroll::-webkit-scrollbar-track,
-.dt-scroll::-webkit-scrollbar-track {
   background: transparent !important;
-  box-shadow: none !important;
-  border: 0 !important;
 }
 
-body.is-desktop-mode *::-webkit-scrollbar-thumb,
-body.is-desktop-mode .am-scroll::-webkit-scrollbar-thumb,
-.dt-scroll::-webkit-scrollbar-thumb {
-  background-color: transparent;
+.dt-floating-scrollbar {
+  position: fixed;
+  z-index: 9998;
+  width: 10px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dt-floating-scrollbar.is-visible {
+  opacity: 1;
+}
+
+.dt-floating-scrollbar-thumb {
+  position: absolute;
+  right: 2px;
+  top: 0;
+  width: 4.5px;
   border-radius: 9999px;
-  border: 1.5px solid transparent;
-  background-clip: content-box;
-  transition: background-color 220ms ease;
-}
-
-body.is-desktop-mode *[data-dt-scrolling="true"]::-webkit-scrollbar-thumb,
-body.is-desktop-mode .dt-scroll[data-dt-scrolling="true"]::-webkit-scrollbar-thumb {
   background-color: var(--dt-scrollbar-thumb);
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    width 140ms ease,
+    background-color 160ms ease;
 }
 
-body.is-desktop-mode *::-webkit-scrollbar-thumb:hover,
-body.is-desktop-mode *::-webkit-scrollbar-thumb:active,
-body.is-desktop-mode .am-scroll::-webkit-scrollbar-thumb:hover,
-.dt-scroll::-webkit-scrollbar-thumb:hover {
+.dt-floating-scrollbar:hover .dt-floating-scrollbar-thumb,
+.dt-floating-scrollbar.is-dragging .dt-floating-scrollbar-thumb {
+  width: 6.5px;
   background-color: var(--dt-scrollbar-thumb-hover);
-}
-
-body.is-desktop-mode *::-webkit-scrollbar-corner,
-.dt-scroll::-webkit-scrollbar-corner {
-  background: transparent !important;
 }
 
 .dt-no-scrollbar {

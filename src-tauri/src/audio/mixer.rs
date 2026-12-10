@@ -8,7 +8,7 @@ use ringbuf::traits::{Consumer, Observer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 use serde::Serialize;
 
-use super::dsp::MeluneDspProcessor;
+use super::dsp::{DspAtomics, MeluneDspProcessor};
 
 pub const MIXER_SPECTRUM_BANDS: usize = 16;
 
@@ -61,6 +61,7 @@ pub struct AudioStreamSpec {
 pub struct DeckControl {
     pub track_seq: u64,
     pub playing: AtomicBool,
+    pub rebuffering: AtomicBool,
     pub stop_flag: AtomicBool,
     pub repeat_one: AtomicBool,
     pub eof_reached: AtomicBool,
@@ -81,6 +82,7 @@ impl DeckControl {
         Self {
             track_seq,
             playing: AtomicBool::new(false),
+            rebuffering: AtomicBool::new(false),
             stop_flag: AtomicBool::new(false),
             repeat_one: AtomicBool::new(false),
             eof_reached: AtomicBool::new(false),
@@ -128,6 +130,7 @@ impl DeckControl {
         let dur = self.duration_ms.load(Ordering::Relaxed);
         let clamped = if dur > 0 { target_ms.min(dur) } else { target_ms };
         self.eof_reached.store(false, Ordering::Release);
+        self.rebuffering.store(false, Ordering::Release);
         self.seek_request_ms.store(clamped, Ordering::Release);
         self.reset_timeline(clamped);
         self.flush_generation.fetch_add(1, Ordering::AcqRel);
@@ -139,6 +142,22 @@ impl DeckControl {
         self.reset_timeline(cur);
         self.speed_milli
             .store(new_speed_milli.clamp(500, 2000), Ordering::Release);
+    }
+
+    /// Dynamically adapts timeline & decoder resampling rate when hardware output device
+    /// changes sample rate (e.g., 48kHz Speakers -> 44.1kHz Bluetooth) without stopping streams.
+    pub fn commit_output_sample_rate_change(&self, new_rate: u32) {
+        let clamped = new_rate.max(8_000);
+        let prev = self.output_sample_rate.load(Ordering::Relaxed);
+        if prev != clamped {
+            let cur = self.current_position_ms();
+            self.reset_timeline(cur);
+            self.output_sample_rate.store(clamped, Ordering::Release);
+            if let Ok(mut spec) = self.spec.lock() {
+                spec.output_sample_rate = clamped;
+            }
+            self.flush_generation.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     pub fn set_spec(&self, mut spec: AudioStreamSpec) {
@@ -277,8 +296,12 @@ pub struct MixerSharedState {
     pub output_sample_rate: AtomicU32,
     pub rms_energy_milli: AtomicU32,
     pub spectrum_bins: [AtomicU8; MIXER_SPECTRUM_BANDS],
+    pub dsp_atomics: Arc<DspAtomics>,
     pub dsp: Mutex<MeluneDspProcessor>,
     pub decks: Mutex<DualDeckSlots>,
+    pub stream_error_flag: Arc<AtomicBool>,
+    last_out_l_bits: AtomicU32,
+    last_out_r_bits: AtomicU32,
 }
 
 pub struct DualDeckSlots {
@@ -302,12 +325,17 @@ impl Default for DualDeckSlots {
 impl MixerSharedState {
     pub fn new(sample_rate: u32) -> Self {
         let sr = sample_rate.max(8_000);
+        let dsp_atomics = Arc::new(DspAtomics::new());
         Self {
             output_sample_rate: AtomicU32::new(sr),
             rms_energy_milli: AtomicU32::new(0),
             spectrum_bins: std::array::from_fn(|_| AtomicU8::new(0)),
-            dsp: Mutex::new(MeluneDspProcessor::new(sr)),
+            dsp: Mutex::new(MeluneDspProcessor::with_atomics(sr, dsp_atomics.clone())),
+            dsp_atomics,
             decks: Mutex::new(DualDeckSlots::default()),
+            stream_error_flag: Arc::new(AtomicBool::new(false)),
+            last_out_l_bits: AtomicU32::new(0.0_f32.to_bits()),
+            last_out_r_bits: AtomicU32::new(0.0_f32.to_bits()),
         }
     }
 
@@ -451,25 +479,55 @@ impl MixerSharedState {
             if let Some(primary) = slots.primary.as_mut() {
                 let flushed = primary.flush_if_needed();
                 if !flushed && primary.control.playing.load(Ordering::Relaxed) {
-                    for f in 0..frames {
-                        if let (Some(l), Some(r)) = (primary.consumer.try_pop(), primary.consumer.try_pop()) {
-                            let g = primary.envelope.next_gain();
-                            stereo[f * 2] += l * g;
-                            stereo[f * 2 + 1] += r * g;
-                            primary_played += 1;
-                            any_audio_frames = any_audio_frames.max(f + 1);
-                        } else if primary.control.eof_reached.load(Ordering::Acquire)
-                            && primary.consumer.occupied_len() < 2
-                        {
-                            // Primary finished! If a gapless deck is staged, switch seamlessly on the VERY NEXT SAMPLE!
-                            if has_staged_gapless {
-                                gapless_promote = true;
-                            } else if !primary.control.ended_emitted.swap(true, Ordering::AcqRel) {
-                                primary_ended = true;
+                    let eof_now = primary.control.eof_reached.load(Ordering::Acquire);
+                    // Adaptive weak-network re-buffer hysteresis (ExoPlayer-style):
+                    // When the ring buffer drains mid-stream on slow Wi-Fi, pause cleanly
+                    // until ~2.2s of PCM (or EOF) has accumulated instead of machine-gun chopping!
+                    let sr = primary
+                        .control
+                        .output_sample_rate
+                        .load(Ordering::Relaxed)
+                        .max(8_000) as usize;
+                    let resume_threshold_samples =
+                        ((sr * 22 / 10) * 2).min((DECK_RINGBUF_STEREO_SAMPLES * 6) / 10);
+                    let mut hold_for_rebuffer =
+                        primary.control.rebuffering.load(Ordering::Acquire);
+                    if hold_for_rebuffer {
+                        if eof_now || primary.consumer.occupied_len() >= resume_threshold_samples {
+                            primary.control.rebuffering.store(false, Ordering::Release);
+                            primary.envelope = DeckEnvelope::fade_in(28, sr as u32);
+                            hold_for_rebuffer = false;
+                        }
+                    }
+
+                    if !hold_for_rebuffer {
+                        for f in 0..frames {
+                            if let (Some(l), Some(r)) =
+                                (primary.consumer.try_pop(), primary.consumer.try_pop())
+                            {
+                                let g = primary.envelope.next_gain();
+                                stereo[f * 2] += l * g;
+                                stereo[f * 2 + 1] += r * g;
+                                primary_played += 1;
+                                any_audio_frames = any_audio_frames.max(f + 1);
+                            } else if primary.control.eof_reached.load(Ordering::Acquire)
+                                && primary.consumer.occupied_len() < 2
+                            {
+                                // Primary finished! If a gapless deck is staged, switch seamlessly on the VERY NEXT SAMPLE!
+                                if has_staged_gapless {
+                                    gapless_promote = true;
+                                } else if !primary.control.ended_emitted.swap(true, Ordering::AcqRel)
+                                {
+                                    primary_ended = true;
+                                }
+                                break;
+                            } else {
+                                // Ring buffer drained mid-stream (not EOF): engage re-buffer hysteresis!
+                                if !primary.control.eof_reached.load(Ordering::Acquire) {
+                                    primary.control.rebuffering.store(true, Ordering::Release);
+                                }
+                                break;
                             }
-                            break;
-                        } else {
-                            break;
                         }
                     }
 
@@ -540,17 +598,66 @@ impl MixerSharedState {
         }
 
         if any_audio_frames > 0 {
+            let active_slice = &mut stereo[..any_audio_frames * 2];
             if let Ok(mut dsp) = self.dsp.try_lock() {
-                dsp.process_stereo_interleaved(&mut stereo[..any_audio_frames * 2]);
+                dsp.process_stereo_interleaved(active_slice);
+            } else {
+                // CRITICAL anti-crackle guard: if DSP lock is briefly held (e.g., loading a spatial IR
+                // or changing EQ bands), NEVER output raw unattenuated 100% PCM — apply lock-free
+                // atomic volume + output gain + fade + soft limiter instead!
+                let fallback_gain = self.dsp_atomics.fallback_linear_gain();
+                for s in active_slice.iter_mut() {
+                    *s = MeluneDspProcessor::soft_limit(*s * fallback_gain);
+                }
+            }
+            // If this block ended early (underrun / end of stream / pause mid-block), apply a
+            // micro fade-down ramp over up to 64 frames (~1.3ms) to eliminate click/pop artifacts.
+            if any_audio_frames < frames {
+                let tail_l = stereo[(any_audio_frames - 1) * 2];
+                let tail_r = stereo[(any_audio_frames - 1) * 2 + 1];
+                if tail_l.abs().max(tail_r.abs()) > 1e-4 {
+                    let ramp_frames = (frames - any_audio_frames).min(64);
+                    for i in 0..ramp_frames {
+                        let k = 1.0 - ((i + 1) as f32 / (ramp_frames + 1) as f32);
+                        let idx = (any_audio_frames + i) * 2;
+                        stereo[idx] = tail_l * k;
+                        stereo[idx + 1] = tail_r * k;
+                    }
+                }
             }
             self.update_meter_from_stereo(&stereo[..any_audio_frames * 2]);
         } else {
+            // Smooth de-click ramp from previous block's final sample to 0.0 on pause or lock miss
+            let prev_l = f32::from_bits(self.last_out_l_bits.load(Ordering::Relaxed));
+            let prev_r = f32::from_bits(self.last_out_r_bits.load(Ordering::Relaxed));
+            if prev_l.is_finite()
+                && prev_r.is_finite()
+                && prev_l.abs().max(prev_r.abs()) > 1e-4
+            {
+                let ramp_frames = frames.min(64);
+                for f in 0..ramp_frames {
+                    let k = 1.0 - ((f + 1) as f32 / ramp_frames as f32);
+                    stereo[f * 2] = prev_l * k;
+                    stereo[f * 2 + 1] = prev_r * k;
+                }
+            }
             self.rms_energy_milli.store(0, Ordering::Relaxed);
             for bin in &self.spectrum_bins {
                 let p = bin.load(Ordering::Relaxed) as u16;
                 bin.store(((p * 4) / 8) as u8, Ordering::Relaxed);
             }
         }
+
+        let last_l = stereo[(frames - 1) * 2];
+        let last_r = stereo[(frames - 1) * 2 + 1];
+        self.last_out_l_bits.store(
+            if last_l.is_finite() { last_l } else { 0.0 }.to_bits(),
+            Ordering::Relaxed,
+        );
+        self.last_out_r_bits.store(
+            if last_r.is_finite() { last_r } else { 0.0 }.to_bits(),
+            Ordering::Relaxed,
+        );
 
         any_audio_frames
     }
@@ -578,12 +685,26 @@ pub fn open_persistent_output_stream(
     shared
         .output_sample_rate
         .store(sample_rate, Ordering::Release);
+    shared.stream_error_flag.store(false, Ordering::Release);
     if let Ok(mut dsp) = shared.dsp.lock() {
         dsp.set_sample_rate(sample_rate);
     }
+    if let Ok(slots) = shared.decks.lock() {
+        if let Some(d) = slots.primary.as_ref() {
+            d.control.commit_output_sample_rate_change(sample_rate);
+        }
+        if let Some(d) = slots.fading_out.as_ref() {
+            d.control.commit_output_sample_rate_change(sample_rate);
+        }
+        if let Some(d) = slots.staged_gapless.as_ref() {
+            d.control.commit_output_sample_rate_change(sample_rate);
+        }
+    }
 
-    let err_fn = |err| {
-        eprintln!("[MELUNE Mixer] cpal stream error: {err}");
+    let err_flag = shared.stream_error_flag.clone();
+    let err_fn = move |err| {
+        eprintln!("[MELUNE Mixer] cpal stream error (triggering auto-recovery): {err}");
+        err_flag.store(true, Ordering::Release);
     };
 
     let stream = match sample_format {
@@ -701,9 +822,11 @@ fn write_stereo_to_f32(out: &mut [f32], out_channels: usize, stereo: &[f32], fra
     }
 }
 
+/// 4.0 seconds of stereo f32 PCM at 48kHz (~1.5 MB) for rock-solid weak-network playback
+pub const DECK_RINGBUF_STEREO_SAMPLES: usize = 192_000 * 2;
+
 pub fn create_deck_ringbuf() -> (HeapProd<f32>, HeapCons<f32>) {
-    // ~0.55s stereo ring buffer at 48kHz for glitch-free dual-deck mixing
-    let rb = HeapRb::<f32>::new(52_800 * 2);
+    let rb = HeapRb::<f32>::new(DECK_RINGBUF_STEREO_SAMPLES);
     rb.split()
 }
 
@@ -823,5 +946,119 @@ mod tests {
         assert!((stereo[9 * 2] - 0.25).abs() < 1e-3);
         assert!((stereo[10 * 2] - 0.60).abs() < 1e-3);
         assert!((stereo[29 * 2] - 0.60).abs() < 1e-3);
+    }
+
+    #[test]
+    fn dsp_lock_contention_never_blasts_unattenuated_pcm() {
+        let mixer = MixerSharedState::new(48_000);
+        mixer.dsp_atomics.set_volume(0.15);
+
+        let (mut prod, cons) = create_deck_ringbuf();
+        let ctrl = Arc::new(DeckControl::new(99, 48_000));
+        ctrl.playing.store(true, Ordering::Relaxed);
+        for i in 0..64 {
+            let sample = if i == 10 { f32::NAN } else { 0.9_f32 };
+            let _ = prod.try_push(sample);
+            let _ = prod.try_push(0.9_f32);
+        }
+        {
+            let mut slots = mixer.decks.lock().unwrap();
+            slots.primary = Some(MixerDeckSlot::new(cons, ctrl, DeckEnvelope::unity(), None));
+        }
+
+        // Simulate concurrent DSP mutex contention (e.g., loading spatial IR)
+        let _dsp_guard = mixer.dsp.lock().unwrap();
+
+        let mut stereo = vec![0.0_f32; 64 * 2];
+        let rendered = mixer.render_stereo_block(&mut stereo);
+        assert_eq!(rendered, 64);
+        // Sample 10 had NaN on left channel -> must be sanitized to 0.0
+        assert_eq!(stereo[10 * 2], 0.0);
+        // All other samples must be attenuated by 0.15 (~0.135), NEVER blasting 0.9!
+        for &s in &stereo {
+            assert!(s.is_finite(), "non-finite sample leaked: {s}");
+            assert!(s.abs() <= 0.16, "unattenuated PCM blast detected: {s}");
+        }
+    }
+
+    #[test]
+    fn pause_or_underrun_declicks_smoothly_to_zero() {
+        let mixer = MixerSharedState::new(48_000);
+        let (mut prod, cons) = create_deck_ringbuf();
+        let ctrl = Arc::new(DeckControl::new(100, 48_000));
+        ctrl.playing.store(true, Ordering::Relaxed);
+        for _ in 0..64 {
+            let _ = prod.try_push(0.5);
+            let _ = prod.try_push(0.5);
+        }
+        {
+            let mut slots = mixer.decks.lock().unwrap();
+            slots.primary = Some(MixerDeckSlot::new(
+                cons,
+                ctrl.clone(),
+                DeckEnvelope::unity(),
+                None,
+            ));
+        }
+
+        let mut active = vec![0.0_f32; 64 * 2];
+        mixer.render_stereo_block(&mut active);
+        assert!((active[63 * 2] - 0.5).abs() < 1e-3);
+
+        // Abrupt pause -> next block must ramp smoothly down instead of hard cliff 0.5 -> 0.0
+        ctrl.playing.store(false, Ordering::Relaxed);
+        let mut paused = vec![0.0_f32; 128 * 2];
+        mixer.render_stereo_block(&mut paused);
+        assert!(paused[0] > 0.45 && paused[0] < 0.5, "first ramp sample was {}", paused[0]);
+        assert!(paused[32 * 2] > 0.15 && paused[32 * 2] < 0.35);
+        assert_eq!(paused[63 * 2], 0.0);
+        assert_eq!(paused[127 * 2], 0.0);
+    }
+
+    #[test]
+    fn weak_network_rebuffer_hysteresis_waits_for_headroom_then_resumes_cleanly() {
+        let mixer = MixerSharedState::new(48_000);
+        let (mut prod, cons) = create_deck_ringbuf();
+        let ctrl = Arc::new(DeckControl::new(101, 48_000));
+        ctrl.playing.store(true, Ordering::Relaxed);
+
+        // Push only 32 frames (not EOF), then request a 64-frame block -> triggers underrun -> rebuffering!
+        for _ in 0..32 {
+            let _ = prod.try_push(0.4);
+            let _ = prod.try_push(0.4);
+        }
+        {
+            let mut slots = mixer.decks.lock().unwrap();
+            slots.primary = Some(MixerDeckSlot::new(
+                cons,
+                ctrl.clone(),
+                DeckEnvelope::unity(),
+                None,
+            ));
+        }
+        let mut block1 = vec![0.0_f32; 64 * 2];
+        let r1 = mixer.render_stereo_block(&mut block1);
+        assert_eq!(r1, 32);
+        assert!(ctrl.rebuffering.load(Ordering::Acquire));
+
+        // Drip-feed only 1000 frames (~20ms) -> MUST STAY IN REBUFFERING (0 choppy output!)
+        for _ in 0..1000 {
+            let _ = prod.try_push(0.4);
+            let _ = prod.try_push(0.4);
+        }
+        let mut block2 = vec![0.0_f32; 64 * 2];
+        let r2 = mixer.render_stereo_block(&mut block2);
+        assert_eq!(r2, 0, "must hold cleanly while rebuffering instead of stuttering");
+        assert!(ctrl.rebuffering.load(Ordering::Acquire));
+
+        // Accumulate >= 2.2s (105,600 frames) -> exits rebuffering and resumes with smooth fade-in!
+        for _ in 0..106_000 {
+            let _ = prod.try_push(0.4);
+            let _ = prod.try_push(0.4);
+        }
+        let mut block3 = vec![0.0_f32; 64 * 2];
+        let r3 = mixer.render_stereo_block(&mut block3);
+        assert_eq!(r3, 64);
+        assert!(!ctrl.rebuffering.load(Ordering::Acquire));
     }
 }

@@ -2,6 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconDeviceDesktop from '@iconify/icons-tabler/device-desktop';
+import iconDeviceTablet from '@iconify/icons-tabler/device-tablet';
+import iconDeviceMobile from '@iconify/icons-tabler/device-mobile';
+import iconDevices from '@iconify/icons-tabler/devices';
+import iconBroadcast from '@iconify/icons-tabler/broadcast';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconQrcode from '@iconify/icons-tabler/qrcode';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -27,14 +31,21 @@ import iconServer from '@iconify/icons-tabler/server';
 import iconPlugOff from '@iconify/icons-tabler/plug-off';
 import iconAlertTriangle from '@iconify/icons-tabler/alert-triangle';
 import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
-import { useConnectStore } from '@/services/sync/meluneConnectService';
+import {
+  formatDevicePlatformLabel,
+  getDefaultLocalClientName,
+  useConnectStore,
+  type PairedConnectHost,
+} from '@/services/sync/meluneConnectService';
 import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
-import type { ConnectNasTrackMeta } from '@/platform/tauriBridges';
+import type { ConnectNasTrackMeta, ConnectPeerInfo } from '@/platform/tauriBridges';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { echoSystem } from '@/native/echoSystem';
+import { buildQrSvgPath } from '@/utils/qrSvg';
 
 type PanelTab = 'relay' | 'nas' | 'cloud';
 type NasFilter = 'all' | 'lossless' | 'dsd';
@@ -54,6 +65,7 @@ const emit = defineEmits<{
 const connect = useConnectStore();
 const accounts = useAccountsStore();
 const player = usePlayerStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 
 const relayScrollRef = ref<HTMLElement | null>(null);
@@ -70,6 +82,14 @@ const manualPort = ref(43828);
 const manualPin = ref('');
 const pairingManual = ref(false);
 const disconnecting = ref(false);
+const hostQrExpanded = ref(false);
+const syncingLocalHostLib = ref(false);
+
+// Interactive Remote Progress Scrubber state (optimistic drag, zero poll jump!)
+const seekTrackRef = ref<HTMLElement | null>(null);
+const isDraggingSeek = ref(false);
+const dragSeekMs = ref(0);
+let seekSyncHoldUntil = 0;
 
 // PC Lossless NAS browser state
 const nasQuery = ref('');
@@ -90,6 +110,135 @@ let lastVolumeSentAt = 0;
 let pendingVolumePct: number | null = null;
 
 const remotePb = computed(() => connect.remoteStatus?.playback || null);
+const remotePlatformLabel = computed(() =>
+  formatDevicePlatformLabel(connect.activeRemoteHost?.platform || 'windows'),
+);
+const localSelfLabel = computed(() => {
+  const name = getDefaultLocalClientName();
+  return name.includes('平板') ? '平板' : '手机';
+});
+
+const allSelectablePeers = computed<Array<(PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }>>(() => {
+  const map = new Map<string, (PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }>();
+  for (const h of connect.pairedHosts) {
+    if (h.deviceId) map.set(h.deviceId, { ...h, isPaired: true });
+  }
+  for (const d of connect.discoveredHosts) {
+    if (!d.deviceId || d.deviceId === connect.hostInfo.deviceId) continue;
+    const prev = map.get(d.deviceId);
+    map.set(d.deviceId, { ...d, isPaired: Boolean(prev?.isPaired) });
+  }
+  return Array.from(map.values());
+});
+
+const localHostQr = computed(() =>
+  buildQrSvgPath(
+    connect.hostInfo.pairingUrl || `http://${connect.hostInfo.hostIp}:${connect.hostInfo.port}/`,
+  ),
+);
+
+const localHostPinFormatted = computed(() => {
+  const raw = String(connect.hostInfo.pin || '').trim();
+  return raw.length === 6 ? `${raw.slice(0, 3)} · ${raw.slice(3)}` : raw || '--- · ---';
+});
+
+const displaySeekPosMs = computed(() => {
+  const dur = Math.max(0, Number(remotePb.value?.durationMs || 0));
+  if (isDraggingSeek.value || Date.now() < seekSyncHoldUntil) {
+    return Math.max(0, Math.min(dur || dragSeekMs.value, dragSeekMs.value));
+  }
+  return Math.max(0, Math.min(dur || Number(remotePb.value?.positionMs || 0), Number(remotePb.value?.positionMs || 0)));
+});
+
+const displaySeekPct = computed(() => {
+  const dur = Number(remotePb.value?.durationMs || 0);
+  if (dur <= 0) return 0;
+  return Math.max(0, Math.min(100, (displaySeekPosMs.value / dur) * 100));
+});
+
+function getPlatformIcon(platform?: string) {
+  const p = String(platform || '').toLowerCase();
+  if (p.includes('tablet') || p.includes('ipad')) return iconDeviceTablet;
+  if (p.includes('phone') || p === 'android' || p === 'ios') return iconDeviceMobile;
+  if (p.includes('win') || p.includes('mac') || p.includes('desktop') || p.includes('linux')) {
+    return iconDeviceDesktop;
+  }
+  return iconDevices;
+}
+
+function formatMsClock(ms: number): string {
+  const s = Math.max(0, Math.floor((ms || 0) / 1000));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function computeSeekMsFromClientX(clientX: number): number {
+  const el = seekTrackRef.value;
+  const dur = Number(remotePb.value?.durationMs || 0);
+  if (!el || dur <= 0) return 0;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0) return 0;
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  return Math.round(ratio * dur);
+}
+
+function onSeekPointerDown(e: PointerEvent) {
+  if (!remotePb.value?.durationMs) return;
+  const target = e.currentTarget as HTMLElement | null;
+  target?.setPointerCapture?.(e.pointerId);
+  isDraggingSeek.value = true;
+  seekSyncHoldUntil = Date.now() + 1200;
+  dragSeekMs.value = computeSeekMsFromClientX(e.clientX);
+  echoSystem.haptic('light');
+}
+
+function onSeekPointerMove(e: PointerEvent) {
+  if (!isDraggingSeek.value) return;
+  seekSyncHoldUntil = Date.now() + 1200;
+  dragSeekMs.value = computeSeekMsFromClientX(e.clientX);
+}
+
+function onSeekPointerEnd(e: PointerEvent) {
+  if (!isDraggingSeek.value) return;
+  const target = e.currentTarget as HTMLElement | null;
+  target?.releasePointerCapture?.(e.pointerId);
+  isDraggingSeek.value = false;
+  seekSyncHoldUntil = Date.now() + 1200;
+  const targetMs = dragSeekMs.value;
+  void connect.sendRemoteControl('seek', targetMs);
+}
+
+async function handleSelectPeerChip(peer: (PairedConnectHost | ConnectPeerInfo) & { isPaired: boolean }) {
+  if (connect.activeRemoteHost?.deviceId === peer.deviceId && isLiveConnected.value) return;
+  echoSystem.haptic('selection');
+  const ok = await connect.selectTargetHost(peer, accounts.activeAccount?.userid);
+  if (ok) {
+    ui.showToast(`已切换控制「${peer.deviceName}」`);
+    if (activeTab.value === 'nas') void refreshNasLibrary();
+  } else {
+    manualIp.value = peer.hostIp;
+    manualPort.value = peer.port;
+    manualOpen.value = true;
+    ui.showToast(connect.lastActionError || `请扫码或输入「${peer.deviceName}」的 6 位配对码`, 3000);
+  }
+}
+
+async function handleSyncLocalHostLib() {
+  if (syncingLocalHostLib.value) return;
+  syncingLocalHostLib.value = true;
+  try {
+    await connect.syncAndroidLocalLibraryToHost();
+    ui.showToast(`本机曲库已索引（${connect.hostInfo.nasTrackCount || 0} 首可供其他设备直听）`);
+  } finally {
+    syncingLocalHostLib.value = false;
+  }
+}
+
+async function handleRotateLocalHostPin() {
+  await connect.rotatePin();
+  ui.showToast('已刷新本机 6 位配对码');
+}
 const isLiveConnected = computed(
   () => Boolean(connect.activeRemoteHost) && connect.connectionState === 'connected',
 );
@@ -116,12 +265,12 @@ watch(
   { immediate: true },
 );
 
-const tabList: ReadonlyArray<{ id: PanelTab; label: string }> = [
+const tabList = computed<ReadonlyArray<{ id: PanelTab; label: string }>>(() => [
   { id: 'relay', label: '接力遥控' },
-  { id: 'nas', label: '电脑曲库' },
+  { id: 'nas', label: `${connect.activeRemoteHost ? remotePlatformLabel.value : '对方'}曲库` },
   { id: 'cloud', label: '跨网同步' },
-];
-const activeTabIndex = computed(() => Math.max(0, tabList.findIndex((t) => t.id === activeTab.value)));
+]);
+const activeTabIndex = computed(() => Math.max(0, tabList.value.findIndex((t) => t.id === activeTab.value)));
 const paneTransition = useApplePaneTransition(activeTabIndex);
 
 function syncActiveScrollEl() {
@@ -452,7 +601,7 @@ async function handleScanQr() {
       if (qr.error) ui.showToast(qr.error, 3000);
       return;
     }
-    const res = await connect.pairByQrContent(qr.content, '弥音手机版');
+    const res = await connect.pairByQrContent(qr.content, getDefaultLocalClientName());
     if (res.ok && res.host) {
       echoSystem.haptic('success');
       ui.showToast(`已扫码连接「${res.host.deviceName}」`);
@@ -474,7 +623,7 @@ async function handleManualPair() {
       hostIp: manualIp.value,
       port: manualPort.value,
       pin: manualPin.value,
-      clientDeviceName: '弥音手机版',
+      clientDeviceName: getDefaultLocalClientName(),
     });
     if (res.ok && res.host) {
       echoSystem.haptic('success');
@@ -580,6 +729,33 @@ async function handleSyncWebDavNow() {
         :class="paneTransition.getPaneClass(0)"
         :aria-hidden="activeTabIndex !== 0"
       >
+        <!-- Multi-Device Peer Switcher Rail (Phone ↔ Tablet ↔ PC 1-Tap Switch) -->
+        <div
+          v-if="allSelectablePeers.length > 0"
+          class="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar"
+          data-mobile-connect-peer-switcher
+        >
+          <button
+            v-for="peer in allSelectablePeers"
+            :key="peer.deviceId"
+            type="button"
+            class="h-8.5 px-3 rounded-full border-0 inline-flex items-center gap-1.5 text-[12px] font-semibold shrink-0 am-tap transition-colors"
+            :class="
+              connect.activeRemoteHost?.deviceId === peer.deviceId && isLiveConnected
+                ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                : 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs'
+            "
+            @click="handleSelectPeerChip(peer)"
+          >
+            <Icon :icon="getPlatformIcon(peer.platform)" class="w-3.5 h-3.5 shrink-0" />
+            <span class="max-w-[120px] truncate">{{ peer.deviceName }}</span>
+            <span
+              v-if="connect.activeRemoteHost?.deviceId === peer.deviceId && isLiveConnected"
+              class="w-1.5 h-1.5 rounded-full bg-white/90 shrink-0"
+            />
+          </button>
+        </div>
+
         <!-- STATE A: VERIFIED LIVE CONNECTED -->
         <template v-if="isLiveConnected && connect.activeRemoteHost">
           <!-- Card 1: Clean Apple Device Status Group -->
@@ -589,7 +765,7 @@ async function handleSyncWebDavNow() {
           >
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
-                <Icon :icon="iconDeviceDesktop" class="w-5 h-5" />
+                <Icon :icon="getPlatformIcon(connect.activeRemoteHost.platform)" class="w-5 h-5" />
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
@@ -621,34 +797,84 @@ async function handleSyncWebDavNow() {
 
           <!-- Card 2: Apple Minimalist Now Playing + Transport + Volume + Handoff -->
           <section class="rounded-[22px] bg-[var(--bg-card)] p-4 space-y-4 shadow-xs">
-            <div v-if="remotePb?.title" class="flex items-center gap-3 pb-3.5 am-hairline-b">
-              <img
-                v-if="remotePb.coverUrl"
-                :src="remotePb.coverUrl"
-                alt=""
-                referrerpolicy="no-referrer"
-                class="w-11 h-11 rounded-[12px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
-              />
+            <div v-if="remotePb?.title" class="space-y-2.5 pb-3.5 am-hairline-b">
+              <div class="flex items-center gap-3">
+                <img
+                  v-if="remotePb.coverUrl"
+                  :src="remotePb.coverUrl"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  class="w-11 h-11 rounded-[12px] object-cover shrink-0 bg-[var(--bg-subtle)] shadow-xs"
+                />
+                <div
+                  v-else
+                  class="w-11 h-11 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+                >
+                  <Icon :icon="iconDisc" class="w-5 h-5" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                    {{ remotePb.title }}
+                  </div>
+                  <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{ remotePb.artist || `${remotePlatformLabel}正在播放` }}
+                  </div>
+                </div>
+                <span
+                  class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0"
+                  :class="remotePb.isPlaying ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                >
+                  {{ remotePb.isPlaying ? '播放中' : '已暂停' }}
+                </span>
+              </div>
+
+              <!-- Live Dual-Line Lyrics Preview -->
               <div
-                v-else
-                class="w-11 h-11 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+                v-if="remotePb.lyricLine || remotePb.nextLyricLine"
+                class="rounded-[12px] bg-[var(--bg-subtle)]/75 px-3 py-2 space-y-0.5"
+                data-mobile-connect-lyrics
               >
-                <Icon :icon="iconDisc" class="w-5 h-5" />
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-[14px] font-bold text-[var(--text-primary)] truncate">
-                  {{ remotePb.title }}
+                <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+                  {{ remotePb.lyricLine || '♪' }}
                 </div>
-                <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
-                  {{ remotePb.lyricLine || remotePb.artist || '电脑正在播放' }}
+                <div v-if="remotePb.nextLyricLine" class="text-[11px] text-[var(--text-secondary)] truncate">
+                  {{ remotePb.nextLyricLine }}
                 </div>
               </div>
-              <span
-                class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0"
-                :class="remotePb.isPlaying ? 'pt-tone-success' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-              >
-                {{ remotePb.isPlaying ? '播放中' : '已暂停' }}
-              </span>
+
+              <!-- Interactive Remote Progress Scrubber -->
+              <div v-if="remotePb.durationMs > 0" class="space-y-1 select-none" data-mobile-connect-scrubber>
+                <div
+                  ref="seekTrackRef"
+                  class="relative h-6 flex items-center cursor-pointer touch-none"
+                  role="slider"
+                  aria-label="远端播放进度"
+                  :aria-valuenow="displaySeekPosMs"
+                  aria-valuemin="0"
+                  :aria-valuemax="remotePb.durationMs"
+                  @pointerdown="onSeekPointerDown"
+                  @pointermove="onSeekPointerMove"
+                  @pointerup="onSeekPointerEnd"
+                  @pointercancel="onSeekPointerEnd"
+                >
+                  <div
+                    class="w-full rounded-full overflow-hidden bg-[var(--bg-subtle)] transition-[height] duration-150"
+                    :class="isDraggingSeek ? 'h-2.5' : 'h-1.5'"
+                  >
+                    <div
+                      class="h-full rounded-full am-accent-bg"
+                      :style="{
+                        width: `${displaySeekPct}%`,
+                        transition: isDraggingSeek ? 'none' : 'width 180ms linear',
+                      }"
+                    />
+                  </div>
+                </div>
+                <div class="flex items-center justify-between text-[10.5px] font-mono text-[var(--text-tertiary)] tabular-nums">
+                  <span>{{ formatMsClock(displaySeekPosMs) }}</span>
+                  <span>{{ formatMsClock(remotePb.durationMs) }}</span>
+                </div>
+              </div>
             </div>
 
             <!-- Single-Row Minimal Apple Transport -->
@@ -746,7 +972,7 @@ async function handleSyncWebDavNow() {
                 @click="handlePushToPc"
               >
                 <Icon :icon="iconArrowUpRight" class="w-4 h-4 shrink-0" />
-                <span>推给电脑播</span>
+                <span>推给{{ remotePlatformLabel }}播</span>
               </button>
               <button
                 type="button"
@@ -755,7 +981,7 @@ async function handleSyncWebDavNow() {
                 @click="handlePullToPhone"
               >
                 <Icon :icon="iconArrowDownLeft" class="w-4 h-4 shrink-0" />
-                <span>拉回手机听</span>
+                <span>拉回{{ localSelfLabel }}听</span>
               </button>
             </div>
           </section>
@@ -770,9 +996,9 @@ async function handleSyncWebDavNow() {
               <div class="flex items-center gap-3 min-w-0">
                 <Icon :icon="iconServer" class="w-4.5 h-4.5 am-accent-text shrink-0" />
                 <div class="min-w-0">
-                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">浏览电脑无损曲库</div>
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">浏览{{ remotePlatformLabel }}无损曲库</div>
                   <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                    {{ connect.nasTotal > 0 ? `已就绪 ${connect.nasTotal} 首本地无损/DSD 曲目` : '零占用直连收听电脑本地歌曲' }}
+                    {{ connect.nasTotal > 0 ? `已就绪 ${connect.nasTotal} 首本地无损/DSD 曲目` : `零占用直连收听${remotePlatformLabel}本地歌曲` }}
                   </div>
                 </div>
               </div>
@@ -987,7 +1213,7 @@ async function handleSyncWebDavNow() {
             >
               <div class="flex items-center gap-3 min-w-0">
                 <div class="w-9 h-9 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
-                  <Icon :icon="iconDeviceDesktop" class="w-4.5 h-4.5" />
+                  <Icon :icon="getPlatformIcon(peer.platform)" class="w-4.5 h-4.5" />
                 </div>
                 <div class="min-w-0">
                   <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
@@ -1003,6 +1229,114 @@ async function handleSyncWebDavNow() {
               </span>
             </button>
           </div>
+        </section>
+
+        <!-- Host Role & Smart Multi-Device Linkage Card (Phone ↔ Tablet ↔ PC) -->
+        <section
+          class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden shadow-xs"
+          data-mobile-connect-host-card
+        >
+          <div class="px-4 py-3.5 flex items-center justify-between gap-3 am-hairline-b">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0">
+                <Icon :icon="iconBroadcast" class="w-4.5 h-4.5" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  允许作为被控端（接收接力）
+                </div>
+                <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                  {{
+                    settings.connectAllowControlled
+                      ? `${connect.hostInfo.hostIp}:${connect.hostInfo.port} · 可被手机/平板/电脑控制`
+                      : '开启后其他设备可发现并遥控本机（平板默认开启）'
+                  }}
+                </div>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              class="ios-switch shrink-0"
+              :checked="settings.connectAllowControlled"
+              aria-label="允许作为被控端"
+              data-mobile-host-role-switch
+              @change="settings.connectAllowControlled = !settings.connectAllowControlled"
+            />
+          </div>
+
+          <!-- Expandable Local Host QR & PIN when Allowed Controlled -->
+          <div v-if="settings.connectAllowControlled" class="px-4 py-3 space-y-2.5 am-hairline-b bg-[var(--bg-subtle)]/35">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[12.5px] font-mono text-[var(--text-secondary)] whitespace-nowrap">
+                配对码：<strong class="text-[var(--text-primary)] tracking-[0.12em]">{{ localHostPinFormatted }}</strong>
+              </div>
+              <button
+                type="button"
+                class="h-7 px-3 rounded-full border-0 bg-[var(--bg-card)] text-[11.5px] font-semibold text-[var(--text-secondary)] whitespace-nowrap shrink-0 am-tap"
+                @click="handleRotateLocalHostPin"
+              >
+                刷新码
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="h-8 px-3 rounded-full border-0 bg-[var(--bg-card)] text-[12px] font-semibold text-[var(--text-primary)] whitespace-nowrap am-tap"
+                @click="hostQrExpanded = !hostQrExpanded"
+              >
+                {{ hostQrExpanded ? '收起二维码' : '显示二维码' }}
+              </button>
+              <button
+                type="button"
+                class="h-8 px-3 rounded-full border-0 bg-[var(--bg-card)] text-[12px] font-semibold am-accent-text whitespace-nowrap am-tap"
+                :disabled="syncingLocalHostLib"
+                @click="handleSyncLocalHostLib"
+              >
+                {{ syncingLocalHostLib ? '索引中…' : `共享曲库 (${connect.hostInfo.nasTrackCount || 0})` }}
+              </button>
+            </div>
+            <div v-if="hostQrExpanded" class="flex items-center gap-3.5 pt-1">
+              <div class="w-[104px] h-[104px] rounded-[14px] bg-white p-2 shadow-xs shrink-0">
+                <svg
+                  :viewBox="`0 0 ${localHostQr.viewBoxSize} ${localHostQr.viewBoxSize}`"
+                  class="w-full h-full block"
+                  shape-rendering="crispEdges"
+                  data-connect-qr-svg
+                >
+                  <path :d="localHostQr.path" fill="#0b0d14" />
+                </svg>
+              </div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                用另一台手机、平板或电脑扫描此二维码即可将本机设为被控端；登录同一账号在同一 Wi-Fi 下也会自动发现免密连接。
+              </div>
+            </div>
+          </div>
+
+          <!-- Smart Linkage Toggles -->
+          <label class="px-4 py-3 flex items-center justify-between gap-3 am-hairline-b cursor-pointer">
+            <div class="min-w-0">
+              <div class="text-[13px] font-semibold text-[var(--text-primary)]">自动独占播放</div>
+              <div class="text-[11px] text-[var(--text-secondary)] mt-0.5">本机开始播放时自动暂停对方设备，防止两头同时发声</div>
+            </div>
+            <input
+              type="checkbox"
+              class="ios-switch shrink-0"
+              :checked="settings.connectExclusivePlayback"
+              @change="settings.connectExclusivePlayback = !settings.connectExclusivePlayback"
+            />
+          </label>
+          <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
+            <div class="min-w-0">
+              <div class="text-[13px] font-semibold text-[var(--text-primary)]">智能续播提醒胶囊</div>
+              <div class="text-[11px] text-[var(--text-secondary)] mt-0.5">检测到其他设备正在播放而本机未播时，弹出「继续播放」胶囊</div>
+            </div>
+            <input
+              type="checkbox"
+              class="ios-switch shrink-0"
+              :checked="settings.connectContinuePromptEnabled"
+              @change="settings.connectContinuePromptEnabled = !settings.connectContinuePromptEnabled"
+            />
+          </label>
         </section>
 
         <!-- Collapsible Manual Pairing Disclosure (matches PluginPanelRenderer collapsible card) -->

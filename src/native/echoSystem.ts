@@ -314,7 +314,20 @@ export interface EchoSystemPluginInterface {
     body?: string;
     timeoutMs?: number;
   }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
+  startLanHost(): Promise<Record<string, any>>;
+  stopLanHost(): Promise<Record<string, any>>;
+  getLanHostInfo(): Promise<Record<string, any>>;
+  setLanHostAccountSecret(options: { secret: string }): Promise<Record<string, any>>;
+  setLanHostDeviceName(options: { name: string }): Promise<Record<string, any>>;
+  rotateLanHostPin(): Promise<Record<string, any>>;
+  disconnectLanHostClient(options: { deviceId: string }): Promise<Record<string, any>>;
+  updateLanHostSnapshot(options: { snapshot: Record<string, any> }): Promise<{ ok: boolean }>;
+  syncLanHostLocalLibrary(options: { tracks: Array<Record<string, any>> }): Promise<Record<string, any>>;
   scanQrCode(): Promise<{ scanned: boolean; text: string; content?: string; cancelled: boolean; error?: string }>;
+  addListener(
+    eventName: 'connectHostEvent',
+    listener: (ev: { type: string; data: Record<string, any> }) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
@@ -1230,6 +1243,80 @@ export const echoSystem = {
       };
     }
     return { status: 0, body: '', headers: {} };
+  },
+
+  async startLanHost(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.startLanHost().catch(() => null);
+    }
+    return null;
+  },
+
+  async stopLanHost(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.stopLanHost().catch(() => null);
+    }
+    return null;
+  },
+
+  async getLanHostInfo(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getLanHostInfo().catch(() => null);
+    }
+    return null;
+  },
+
+  async setLanHostAccountSecret(secret: string): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.setLanHostAccountSecret({ secret }).catch(() => null);
+    }
+    return null;
+  },
+
+  async setLanHostDeviceName(name: string): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.setLanHostDeviceName({ name }).catch(() => null);
+    }
+    return null;
+  },
+
+  async rotateLanHostPin(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.rotateLanHostPin().catch(() => null);
+    }
+    return null;
+  },
+
+  async disconnectLanHostClient(deviceId: string): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.disconnectLanHostClient({ deviceId }).catch(() => null);
+    }
+    return null;
+  },
+
+  async updateLanHostSnapshot(snapshot: Record<string, any>): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.updateLanHostSnapshot({ snapshot }).catch(() => {});
+    }
+  },
+
+  async syncLanHostLocalLibrary(tracks: Array<Record<string, any>>): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.syncLanHostLocalLibrary({ tracks }).catch(() => null);
+    }
+    return null;
+  },
+
+  async onConnectHostEvent(
+    cb: (ev: { type: string; data: Record<string, any> }) => void,
+  ): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const handle = await EchoSystemNative.addListener('connectHostEvent', cb);
+      return () => {
+        void handle.remove();
+      };
+    }
+    return () => {};
   },
 
   async scanQrCode(): Promise<{ scanned: boolean; text: string; content: string; cancelled: boolean; error?: string }> {

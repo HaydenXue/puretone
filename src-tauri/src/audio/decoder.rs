@@ -207,26 +207,98 @@ impl SharedAudioControl {
     }
 }
 
+pub fn is_bluetooth_handsfree_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("hands-free")
+        || lower.contains("handsfree")
+        || lower.contains("ag audio")
+        || lower.contains("headset earphone")
+        || lower.contains("免提")
+}
+
+fn extract_bt_device_stem(name: &str) -> String {
+    let inner = if let (Some(open), Some(close)) = (name.find('('), name.rfind(')')) {
+        if close > open + 1 {
+            &name[open + 1..close]
+        } else {
+            name
+        }
+    } else {
+        name
+    };
+    let mut stem = inner.to_ascii_lowercase();
+    for noise in [
+        "hands-free ag audio",
+        "hands-free",
+        "handsfree",
+        "ag audio",
+        "stereo",
+        "avrcp",
+        "免提音频",
+        "免提",
+        "立体声",
+    ] {
+        stem = stem.replace(noise, " ");
+    }
+    stem.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// If Windows routes default output to a degraded 16kHz mono Bluetooth Hands-Free (HFP/AG Audio)
+/// endpoint while the same headset's stereo A2DP endpoint is available, prefer the stereo endpoint.
+pub fn pick_preferred_stereo_name(default_name: &str, all_names: &[String]) -> Option<String> {
+    if !is_bluetooth_handsfree_name(default_name) {
+        return None;
+    }
+    let stem = extract_bt_device_stem(default_name);
+    if stem.len() >= 3 {
+        if let Some(matched) = all_names
+            .iter()
+            .find(|n| !is_bluetooth_handsfree_name(n) && n.to_ascii_lowercase().contains(&stem))
+        {
+            return Some(matched.clone());
+        }
+    }
+    None
+}
+
 pub fn list_output_devices(selected_id: Option<&str>) -> Vec<DesktopAudioOutputDevice> {
     let host = cpal::default_host();
-    let default_name = host
+    let raw_default_name = host
         .default_output_device()
         .and_then(|d| d.name().ok())
         .unwrap_or_default();
 
-    let mut out = Vec::new();
-    let Ok(devices) = host.output_devices() else {
-        return out;
-    };
+    let mut device_names = Vec::new();
+    if let Ok(devices) = host.output_devices() {
+        for device in devices {
+            if let Ok(name) = device.name() {
+                device_names.push(name);
+            }
+        }
+    }
 
-    for device in devices {
-        let Ok(name) = device.name() else {
-            continue;
-        };
-        let is_default = !default_name.is_empty() && name == default_name;
+    let effective_default_name = pick_preferred_stereo_name(&raw_default_name, &device_names)
+        .unwrap_or_else(|| raw_default_name.clone());
+
+    let follow_system_selected = selected_id.map(|s| s.trim().is_empty()).unwrap_or(true);
+    let mut out = Vec::with_capacity(device_names.len() + 1);
+    let auto_label = if effective_default_name.is_empty() {
+        "跟随系统默认（自动切换）".to_string()
+    } else {
+        format!("跟随系统默认（{}）", effective_default_name)
+    };
+    out.push(DesktopAudioOutputDevice {
+        id: String::new(),
+        name: auto_label,
+        is_default: true,
+        is_selected: follow_system_selected,
+    });
+
+    for name in device_names {
+        let is_default = !effective_default_name.is_empty() && name == effective_default_name;
         let is_selected = match selected_id {
-            Some(sel) if !sel.is_empty() => sel == name,
-            _ => is_default,
+            Some(sel) if !sel.trim().is_empty() => sel == name,
+            _ => false,
         };
         out.push(DesktopAudioOutputDevice {
             id: name.clone(),
@@ -236,6 +308,20 @@ pub fn list_output_devices(selected_id: Option<&str>) -> Vec<DesktopAudioOutputD
         });
     }
     out
+}
+
+pub(crate) fn resolve_effective_default_device_name() -> Option<String> {
+    let host = cpal::default_host();
+    let default_name = host.default_output_device()?.name().ok()?;
+    if !is_bluetooth_handsfree_name(&default_name) {
+        return Some(default_name);
+    }
+    let all_names: Vec<String> = host
+        .output_devices()
+        .ok()
+        .map(|ds| ds.filter_map(|d| d.name().ok()).collect())
+        .unwrap_or_default();
+    Some(pick_preferred_stereo_name(&default_name, &all_names).unwrap_or(default_name))
 }
 
 pub(crate) fn resolve_output_device(preferred_id: Option<&str>) -> Result<Device, String> {
@@ -249,8 +335,27 @@ pub(crate) fn resolve_output_device(preferred_id: Option<&str>) -> Result<Device
             }
         }
     }
-    host.default_output_device()
-        .ok_or_else(|| "未检测到可用的系统音频输出设备".to_string())
+    let default_dev = host
+        .default_output_device()
+        .ok_or_else(|| "未检测到可用的系统音频输出设备".to_string())?;
+    if let Ok(default_name) = default_dev.name() {
+        if is_bluetooth_handsfree_name(&default_name) {
+            if let Ok(devices) = host.output_devices() {
+                let collected: Vec<(String, Device)> = devices
+                    .filter_map(|d| d.name().ok().map(|n| (n, d)))
+                    .collect();
+                let all_names: Vec<String> = collected.iter().map(|(n, _)| n.clone()).collect();
+                if let Some(stereo_name) = pick_preferred_stereo_name(&default_name, &all_names) {
+                    if let Some((_, stereo_dev)) =
+                        collected.into_iter().find(|(n, _)| n == &stereo_name)
+                    {
+                        return Ok(stereo_dev);
+                    }
+                }
+            }
+        }
+    }
+    Ok(default_dev)
 }
 
 fn build_cpal_stream<C>(
@@ -636,6 +741,10 @@ pub fn run_playback_source(
     let mut resample_pos: f64 = 0.0;
     let mut prev_l: f32 = 0.0;
     let mut prev_r: f32 = 0.0;
+    let mut active_out_rate = control.output_sample_rate.load(Ordering::Relaxed).max(8_000);
+    if active_out_rate == 0 {
+        active_out_rate = out_rate.max(8_000);
+    }
 
     loop {
         if control.stop_flag.load(Ordering::Relaxed) {
@@ -758,8 +867,13 @@ pub fn run_playback_source(
         sbuf.copy_interleaved_ref(decoded);
         let interleaved = sbuf.samples();
 
+        let cur_out_rate = control.output_sample_rate.load(Ordering::Relaxed).max(8_000);
+        if cur_out_rate != active_out_rate {
+            active_out_rate = cur_out_rate;
+            resample_pos = 0.0;
+        }
         let speed = (control.speed_milli.load(Ordering::Relaxed) as f64 / 1000.0).clamp(0.5, 2.0);
-        let step = (spec.rate.max(8000) as f64 * speed) / out_rate.max(8000) as f64;
+        let step = (spec.rate.max(8000) as f64 * speed) / active_out_rate as f64;
         let in_frames = interleaved.len() / ch.max(src_channels.min(ch));
 
         // High-precision linear interpolation resampler + mono-to-stereo upmix
@@ -1052,6 +1166,10 @@ pub fn decode_source_into_deck(
     let mut resample_pos: f64 = 0.0;
     let mut prev_l: f32 = 0.0;
     let mut prev_r: f32 = 0.0;
+    let mut active_out_rate = control.output_sample_rate.load(Ordering::Relaxed).max(8_000);
+    if active_out_rate == 0 {
+        active_out_rate = out_rate.max(8_000);
+    }
 
     loop {
         if control.stop_flag.load(Ordering::Relaxed) {
@@ -1166,8 +1284,13 @@ pub fn decode_source_into_deck(
         sbuf.copy_interleaved_ref(decoded);
         let interleaved = sbuf.samples();
 
+        let cur_out_rate = control.output_sample_rate.load(Ordering::Relaxed).max(8_000);
+        if cur_out_rate != active_out_rate {
+            active_out_rate = cur_out_rate;
+            resample_pos = 0.0;
+        }
         let speed = (control.speed_milli.load(Ordering::Relaxed) as f64 / 1000.0).clamp(0.5, 2.0);
-        let step = (spec.rate.max(8000) as f64 * speed) / out_rate.max(8000) as f64;
+        let step = (spec.rate.max(8000) as f64 * speed) / active_out_rate as f64;
         let in_frames = interleaved.len() / ch.max(src_channels.min(ch));
 
         let mut aborted_for_seek = false;
@@ -1361,5 +1484,44 @@ mod tests {
         // Paused snapshot returns all zeros
         ctrl.playing.store(false, Ordering::Relaxed);
         assert_eq!(ctrl.snapshot_spectrum(), vec![0u8; SPECTRUM_BAND_COUNT]);
+    }
+
+    #[test]
+    fn bluetooth_handsfree_detection_and_stereo_a2dp_preference() {
+        assert!(is_bluetooth_handsfree_name(
+            "Headset (AirPods Pro Hands-Free AG Audio)"
+        ));
+        assert!(is_bluetooth_handsfree_name("头戴式耳机 (WH-1000XM5 免提)"));
+        assert!(!is_bluetooth_handsfree_name(
+            "Headphones (AirPods Pro Stereo)"
+        ));
+        assert!(!is_bluetooth_handsfree_name(
+            "Speakers (Realtek(R) Audio)"
+        ));
+
+        let devices = vec![
+            "Speakers (Realtek(R) Audio)".to_string(),
+            "Headset (AirPods Pro Hands-Free AG Audio)".to_string(),
+            "Headphones (AirPods Pro Stereo)".to_string(),
+        ];
+        assert_eq!(
+            pick_preferred_stereo_name("Headset (AirPods Pro Hands-Free AG Audio)", &devices)
+                .as_deref(),
+            Some("Headphones (AirPods Pro Stereo)")
+        );
+        assert_eq!(
+            pick_preferred_stereo_name("Speakers (Realtek(R) Audio)", &devices),
+            None
+        );
+
+        let zh_devices = vec![
+            "扬声器 (Realtek Audio)".to_string(),
+            "头戴式耳机 (WH-1000XM5 免提)".to_string(),
+            "耳机 (WH-1000XM5 立体声)".to_string(),
+        ];
+        assert_eq!(
+            pick_preferred_stereo_name("头戴式耳机 (WH-1000XM5 免提)", &zh_devices).as_deref(),
+            Some("耳机 (WH-1000XM5 立体声)")
+        );
     }
 }

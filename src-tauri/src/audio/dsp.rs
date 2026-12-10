@@ -1,7 +1,137 @@
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 
 use super::convolver::{DecodedImpulse, SpatialConvolver};
 use super::loudness::{LoudnessProcessor, LoudnessStats};
+
+/// Lock-free atomic mirror of hot DSP parameters & telemetry shared between
+/// the real-time WASAPI/cpal callback, the UI commands, and the 600ms loudness ticker.
+/// Guarantees that volume/gain/loudness updates NEVER contend with the real-time audio thread,
+/// and provides a safe volume+limiter fallback if `dsp.try_lock()` ever yields during IR/EQ swaps.
+pub struct DspAtomics {
+    volume_bits: AtomicU32,
+    output_gain_db_bits: AtomicU32,
+    fade_gain_bits: AtomicU32,
+    loudness_enabled: AtomicBool,
+    loudness_target_bits: AtomicU32,
+    loudness_measured_bits: AtomicU32,
+    loudness_applied_bits: AtomicU32,
+}
+
+impl DspAtomics {
+    pub fn new() -> Self {
+        Self {
+            volume_bits: AtomicU32::new(1.0_f32.to_bits()),
+            output_gain_db_bits: AtomicU32::new(0.0_f32.to_bits()),
+            fade_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
+            loudness_enabled: AtomicBool::new(false),
+            loudness_target_bits: AtomicU32::new((-14.0_f32).to_bits()),
+            loudness_measured_bits: AtomicU32::new((-23.0_f32).to_bits()),
+            loudness_applied_bits: AtomicU32::new(0.0_f32.to_bits()),
+        }
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        let clean = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.volume_bits.store(clean.to_bits(), Ordering::Release);
+    }
+
+    #[inline]
+    pub fn volume(&self) -> f32 {
+        let v = f32::from_bits(self.volume_bits.load(Ordering::Acquire));
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    pub fn set_output_gain_db(&self, gain_db: f32) {
+        let clean = if gain_db.is_finite() {
+            gain_db.clamp(-6.0, 12.0)
+        } else {
+            0.0
+        };
+        self.output_gain_db_bits
+            .store(clean.to_bits(), Ordering::Release);
+    }
+
+    #[inline]
+    pub fn output_gain_db(&self) -> f32 {
+        let db = f32::from_bits(self.output_gain_db_bits.load(Ordering::Acquire));
+        if db.is_finite() {
+            db.clamp(-6.0, 12.0)
+        } else {
+            0.0
+        }
+    }
+
+    #[inline]
+    pub fn set_fade_gain(&self, fade: f32) {
+        let clean = if fade.is_finite() {
+            fade.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.fade_gain_bits
+            .store(clean.to_bits(), Ordering::Release);
+    }
+
+    #[inline]
+    pub fn fade_gain(&self) -> f32 {
+        let f = f32::from_bits(self.fade_gain_bits.load(Ordering::Acquire));
+        if f.is_finite() {
+            f.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    #[inline]
+    pub fn fallback_linear_gain(&self) -> f32 {
+        let output_linear = 10f32.powf(self.output_gain_db() / 20.0);
+        let gain = output_linear * self.volume() * self.fade_gain();
+        if gain.is_finite() {
+            gain.clamp(0.0, 4.0)
+        } else {
+            self.volume()
+        }
+    }
+
+    pub fn store_loudness_stats(&self, stats: &LoudnessStats) {
+        self.loudness_enabled
+            .store(stats.enabled, Ordering::Relaxed);
+        self.loudness_target_bits
+            .store(stats.target_lufs.to_bits(), Ordering::Relaxed);
+        self.loudness_measured_bits
+            .store(stats.measured_lufs.to_bits(), Ordering::Relaxed);
+        self.loudness_applied_bits
+            .store(stats.applied_gain_db.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn loudness_stats(&self) -> LoudnessStats {
+        let target = f32::from_bits(self.loudness_target_bits.load(Ordering::Relaxed));
+        let measured = f32::from_bits(self.loudness_measured_bits.load(Ordering::Relaxed));
+        let applied = f32::from_bits(self.loudness_applied_bits.load(Ordering::Relaxed));
+        LoudnessStats {
+            enabled: self.loudness_enabled.load(Ordering::Relaxed),
+            target_lufs: if target.is_finite() { target } else { -14.0 },
+            measured_lufs: if measured.is_finite() { measured } else { -23.0 },
+            applied_gain_db: if applied.is_finite() { applied } else { 0.0 },
+        }
+    }
+}
+
+impl Default for DspAtomics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 pub const EQ_BAND_FREQUENCIES: [f64; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
@@ -120,6 +250,7 @@ pub struct MeluneDspProcessor {
     headroom_linear: f32,
     output_gain_db: f32,
     volume: f32,
+    smoothed_base_gain: f32,
     fade_start: f32,
     fade_target: f32,
     fade_progress: f32,
@@ -127,11 +258,19 @@ pub struct MeluneDspProcessor {
     fade_gain: f32,
     convolver: SpatialConvolver,
     loudness: LoudnessProcessor,
+    atomics: Arc<DspAtomics>,
 }
 
 impl MeluneDspProcessor {
     pub fn new(sample_rate: u32) -> Self {
+        Self::with_atomics(sample_rate, Arc::new(DspAtomics::new()))
+    }
+
+    pub fn with_atomics(sample_rate: u32, atomics: Arc<DspAtomics>) -> Self {
         let sr = sample_rate.max(8_000);
+        let init_vol = atomics.volume();
+        let init_gain_db = atomics.output_gain_db();
+        let init_base_gain = (10f32.powf(init_gain_db / 20.0) * init_vol).clamp(0.0, 4.0);
         let mut dsp = Self {
             sample_rate: sr as f64,
             eq_bands_db: [0.0; 10],
@@ -140,8 +279,9 @@ impl MeluneDspProcessor {
             states_l: [BiquadState::default(); 10],
             states_r: [BiquadState::default(); 10],
             headroom_linear: 1.0,
-            output_gain_db: 0.0,
-            volume: 1.0,
+            output_gain_db: init_gain_db,
+            volume: init_vol,
+            smoothed_base_gain: init_base_gain,
             fade_start: 1.0,
             fade_target: 1.0,
             fade_progress: 1.0,
@@ -149,6 +289,7 @@ impl MeluneDspProcessor {
             fade_gain: 1.0,
             convolver: SpatialConvolver::new(sr),
             loudness: LoudnessProcessor::new(sr),
+            atomics,
         };
         dsp.recompute_filters();
         dsp
@@ -191,6 +332,7 @@ impl MeluneDspProcessor {
         } else {
             0.0
         };
+        self.atomics.set_output_gain_db(self.output_gain_db);
     }
 
     pub fn set_volume(&mut self, volume: f32) {
@@ -199,6 +341,7 @@ impl MeluneDspProcessor {
         } else {
             1.0
         };
+        self.atomics.set_volume(self.volume);
     }
 
     pub fn set_loudness_config(
@@ -210,6 +353,7 @@ impl MeluneDspProcessor {
     ) {
         self.loudness
             .set_config(enabled, target_lufs, max_boost_db, max_cut_db);
+        self.atomics.store_loudness_stats(&self.loudness.stats());
     }
 
     pub fn loudness_stats(&self) -> LoudnessStats {
@@ -247,6 +391,7 @@ impl MeluneDspProcessor {
             self.fade_gain = clamped;
             self.fade_progress = 1.0;
             self.fade_step_per_frame = 0.0;
+            self.atomics.set_fade_gain(clamped);
         } else {
             let frames = ((self.sample_rate * duration_ms as f64) / 1000.0).max(1.0) as f32;
             self.fade_progress = 0.0;
@@ -297,7 +442,10 @@ impl MeluneDspProcessor {
     }
 
     #[inline]
-    fn soft_limit(sample: f32) -> f32 {
+    pub fn soft_limit(sample: f32) -> f32 {
+        if !sample.is_finite() {
+            return 0.0;
+        }
         let abs_s = sample.abs();
         if abs_s <= 0.92 {
             sample
@@ -309,11 +457,22 @@ impl MeluneDspProcessor {
     }
 
     /// Process interleaved stereo f32 samples in-place across the full audiophile DSP chain:
-    /// 1. 10-band Peaking Biquad EQ + 512-pt headroom protection
+    /// 1. NaN/Inf guard + 10-band Peaking Biquad EQ + 512-pt headroom protection
     /// 2. Uniformly Partitioned FFT Spatial Convolver
-    /// 3. ITU-R BS.1770-4 LUFS Loudness Leveler
-    /// 4. Cosine fade envelope + output gain + volume + tanh soft limiter
+    /// 3. ITU-R BS.1770-4 LUFS Loudness Leveler (mirrors stats lock-free)
+    /// 4. Per-sample smoothed output gain + volume + cosine S-curve fade + tanh soft limiter
     pub fn process_stereo_interleaved(&mut self, samples: &mut [f32]) {
+        // Stage 0: Sanitize any corrupted decoder NaN/Inf samples before IIR/FFT states can poison
+        for s in samples.iter_mut() {
+            if !s.is_finite() {
+                *s = 0.0;
+            }
+        }
+
+        // Sync lock-free atomic volume & output gain so UI slider drags never block the audio thread
+        self.volume = self.atomics.volume();
+        self.output_gain_db = self.atomics.output_gain_db();
+
         // Stage 1: 10-band Biquad EQ (in double precision)
         if self.eq_active {
             let hr = self.headroom_linear as f64;
@@ -334,12 +493,22 @@ impl MeluneDspProcessor {
 
         // Stage 3: ITU-R BS.1770-4 LUFS Loudness Leveler
         self.loudness.process_stereo_interleaved(samples);
+        self.atomics.store_loudness_stats(&self.loudness.stats());
 
-        // Stage 4: Output gain + volume + cosine S-curve fade + soft limiter
+        // Stage 4: Per-sample smoothed output gain + volume + cosine S-curve fade + soft limiter
         let output_linear = 10f32.powf(self.output_gain_db / 20.0);
-        let base_gain = output_linear * self.volume;
+        let target_base_gain = (output_linear * self.volume).clamp(0.0, 4.0);
+        // ~8ms exponential slew eliminates zipper crackling during volume/gain drags
+        let gain_slew = (1.0 - (-1.0 / (self.sample_rate * 0.008)).exp()) as f32;
 
         for frame in samples.chunks_exact_mut(2) {
+            let diff = target_base_gain - self.smoothed_base_gain;
+            if diff.abs() < 1e-5 {
+                self.smoothed_base_gain = target_base_gain;
+            } else {
+                self.smoothed_base_gain += diff * gain_slew;
+            }
+
             if self.fade_step_per_frame > 0.0 {
                 self.fade_progress += self.fade_step_per_frame;
                 if self.fade_progress >= 1.0 {
@@ -351,10 +520,11 @@ impl MeluneDspProcessor {
                     self.fade_gain = self.fade_start + (self.fade_target - self.fade_start) * s;
                 }
             }
-            let gain = base_gain * self.fade_gain;
+            let gain = self.smoothed_base_gain * self.fade_gain;
             frame[0] = Self::soft_limit(frame[0] * gain);
             frame[1] = Self::soft_limit(frame[1] * gain);
         }
+        self.atomics.set_fade_gain(self.fade_gain);
     }
 }
 
@@ -394,5 +564,37 @@ mod tests {
         assert!(buf[0].abs() < 0.02);
         assert!((buf[240 * 2] - 0.25).abs() < 0.04);
         assert!((buf[495 * 2] - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn soft_limit_sanitizes_nan_and_inf_and_caps_peaks() {
+        assert_eq!(MeluneDspProcessor::soft_limit(f32::NAN), 0.0);
+        assert_eq!(MeluneDspProcessor::soft_limit(f32::INFINITY), 0.0);
+        assert_eq!(MeluneDspProcessor::soft_limit(f32::NEG_INFINITY), 0.0);
+        let limited = MeluneDspProcessor::soft_limit(5.0);
+        assert!(limited.is_finite() && limited <= 1.0 && limited > 0.92);
+    }
+
+    #[test]
+    fn volume_slew_ramps_smoothly_without_step_discontinuity() {
+        let atomics = Arc::new(DspAtomics::new());
+        let mut dsp = MeluneDspProcessor::with_atomics(48_000, atomics.clone());
+        // Change volume lock-free from 1.0 -> 0.2
+        atomics.set_volume(0.2);
+        let mut buf = vec![0.5_f32; 2048 * 2];
+        dsp.process_stereo_interleaved(&mut buf);
+        // First frame must start near 0.5 (smoothly slewing down, no abrupt cliff)
+        assert!(buf[0] > 0.45 && buf[0] <= 0.5, "first frame was {}", buf[0]);
+        // Max adjacent sample delta must stay tiny (no zipper click)
+        let mut max_delta = 0.0_f32;
+        for f in 1..2048 {
+            let d = (buf[f * 2] - buf[(f - 1) * 2]).abs();
+            if d > max_delta {
+                max_delta = d;
+            }
+        }
+        assert!(max_delta < 0.01, "volume slew had discontinuity {max_delta}");
+        // End of 2048 frames (~42ms) should settle cleanly at 0.5 * 0.2 = 0.1
+        assert!((buf[2047 * 2] - 0.1).abs() < 0.01, "tail was {}", buf[2047 * 2]);
     }
 }

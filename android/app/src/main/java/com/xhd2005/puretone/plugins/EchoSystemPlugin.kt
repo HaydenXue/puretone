@@ -235,6 +235,17 @@ class EchoSystemPlugin : Plugin() {
     private val discoveredLanPeers = ConcurrentHashMap<String, JSONObject>()
     private var lanDiscoverySocket: DatagramSocket? = null
     private var lanMulticastLock: WifiManager.MulticastLock? = null
+    @Volatile private var lanHostServer: MeluneLanHostServer? = null
+
+    @Synchronized
+    private fun getOrCreateLanHost(): MeluneLanHostServer {
+        lanHostServer?.let { return it }
+        return MeluneLanHostServer(context.applicationContext) { eventJson ->
+            try {
+                notifyListeners("connectHostEvent", JSObject.fromJSONObject(eventJson))
+            } catch (_: Exception) {}
+        }.also { lanHostServer = it }
+    }
     private val updateHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
@@ -293,6 +304,10 @@ class EchoSystemPlugin : Plugin() {
         audioMatchRecorder.stop()
         AudioMatchOrbManager.setVisible(context.applicationContext, false)
         lanDiscoveryRunning.set(false)
+        try {
+            lanHostServer?.shutdown()
+        } catch (_: Exception) {}
+        lanHostServer = null
         try {
             lanDiscoverySocket?.close()
         } catch (_: Exception) {}
@@ -2950,11 +2965,13 @@ class EchoSystemPlugin : Plugin() {
                                 sock.receive(pkt)
                                 val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
                                 val obj = JSONObject(text)
-                                if (obj.optString("app") == "melune" && obj.optString("deviceId").isNotEmpty()) {
+                                val peerId = obj.optString("deviceId")
+                                val selfId = lanHostServer?.getDeviceId().orEmpty()
+                                if (obj.optString("app") == "melune" && peerId.isNotEmpty() && peerId != selfId) {
                                     val ip = obj.optString("hostIp").ifEmpty { pkt.address?.hostAddress.orEmpty() }
                                     obj.put("hostIp", ip)
                                     obj.put("lastSeenMs", System.currentTimeMillis())
-                                    discoveredLanPeers[obj.optString("deviceId")] = obj
+                                    discoveredLanPeers[peerId] = obj
                                 }
                             } catch (_: Exception) {
                                 // socket timeout or malformed packet
@@ -2997,12 +3014,15 @@ class EchoSystemPlugin : Plugin() {
         @PluginMethod
         fun getDiscoveredLanPeers(call: PluginCall) {
             val cutoff = System.currentTimeMillis() - 15000L
+            val selfId = lanHostServer?.getDeviceId().orEmpty()
             discoveredLanPeers.entries.removeIf { it.value.optLong("lastSeenMs", 0L) < cutoff }
             val arr = JSArray()
             for (entry in discoveredLanPeers.values) {
+                val peerId = entry.optString("deviceId")
+                if (selfId.isNotEmpty() && peerId == selfId) continue
                 arr.put(
                     JSObject().apply {
-                        put("deviceId", entry.optString("deviceId"))
+                        put("deviceId", peerId)
                         put("deviceName", entry.optString("deviceName"))
                         put("platform", entry.optString("platform", "windows"))
                         put("hostIp", entry.optString("hostIp"))
@@ -3014,6 +3034,89 @@ class EchoSystemPlugin : Plugin() {
                 )
             }
             call.resolve(JSObject().put("peers", arr))
+        }
+
+        @PluginMethod
+        fun startLanHost(call: PluginCall) {
+            lanHttpExecutor.execute {
+                try {
+                    val info = getOrCreateLanHost().start()
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "startLanHost failed")
+                }
+            }
+        }
+
+        @PluginMethod
+        fun stopLanHost(call: PluginCall) {
+            lanHttpExecutor.execute {
+                try {
+                    val info = lanHostServer?.stop() ?: getOrCreateLanHost().getInfoJson()
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "stopLanHost failed")
+                }
+            }
+        }
+
+        @PluginMethod
+        fun getLanHostInfo(call: PluginCall) {
+            try {
+                val info = getOrCreateLanHost().getInfoJson()
+                call.resolve(JSObject.fromJSONObject(info))
+            } catch (e: Exception) {
+                call.reject(e.message ?: "getLanHostInfo failed")
+            }
+        }
+
+        @PluginMethod
+        fun setLanHostAccountSecret(call: PluginCall) {
+            val secret = call.getString("secret") ?: ""
+            getOrCreateLanHost().setAccountSecret(secret)
+            call.resolve(JSObject.fromJSONObject(getOrCreateLanHost().getInfoJson()))
+        }
+
+        @PluginMethod
+        fun setLanHostDeviceName(call: PluginCall) {
+            val name = call.getString("name") ?: ""
+            val info = getOrCreateLanHost().setDeviceName(name)
+            call.resolve(JSObject.fromJSONObject(info))
+        }
+
+        @PluginMethod
+        fun rotateLanHostPin(call: PluginCall) {
+            val info = getOrCreateLanHost().rotatePin()
+            call.resolve(JSObject.fromJSONObject(info))
+        }
+
+        @PluginMethod
+        fun disconnectLanHostClient(call: PluginCall) {
+            val deviceId = call.getString("deviceId") ?: ""
+            val info = getOrCreateLanHost().disconnectClient(deviceId)
+            call.resolve(JSObject.fromJSONObject(info))
+        }
+
+        @PluginMethod
+        fun updateLanHostSnapshot(call: PluginCall) {
+            val snap = call.getObject("snapshot")
+            if (snap != null) {
+                getOrCreateLanHost().updateSnapshot(snap)
+            }
+            call.resolve(JSObject().put("ok", true))
+        }
+
+        @PluginMethod
+        fun syncLanHostLocalLibrary(call: PluginCall) {
+            val tracks = call.getArray("tracks") ?: JSArray()
+            lanHttpExecutor.execute {
+                try {
+                    val info = getOrCreateLanHost().syncLocalLibrary(tracks)
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "syncLanHostLocalLibrary failed")
+                }
+            }
         }
 
         /**

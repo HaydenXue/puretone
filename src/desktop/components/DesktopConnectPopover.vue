@@ -7,7 +7,11 @@ import iconDeviceMobile from '@iconify/icons-tabler/device-mobile';
 import iconCloud from '@iconify/icons-tabler/cloud';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconRefresh from '@iconify/icons-tabler/refresh';
-import { useConnectStore } from '@/services/sync/meluneConnectService';
+import iconArrowUpRight from '@iconify/icons-tabler/arrow-up-right';
+import iconArrowDownLeft from '@iconify/icons-tabler/arrow-down-left';
+import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
+import { usePlayerStore } from '@/stores/player';
+import { useUiStore } from '@/stores/ui';
 import { buildQrSvgPath } from '@/utils/qrSvg';
 import { useDesktopStore } from '../desktopState';
 
@@ -17,7 +21,36 @@ defineProps<{
 
 const router = useRouter();
 const connect = useConnectStore();
+const player = usePlayerStore();
+const ui = useUiStore();
 const desktop = useDesktopStore();
+
+async function quickPushToActivePeer() {
+  if (!connect.activeRemoteHost || !player.queue.length) {
+    ui.showToast('当前电脑暂无可推送的播放队列');
+    return;
+  }
+  const pos = Math.max(0, Math.round(player.getInterpolatedTimeMs()));
+  if (player.isPlaying) await player.togglePlay(false);
+  const ok = await connect.pushHandoffToRemoteHost({
+    queue: player.queue,
+    currentIndex: Math.max(0, player.currentIndex),
+    positionMs: pos,
+    isPlaying: true,
+    playMode: player.playMode,
+  });
+  ui.showToast(ok ? `已推给「${connect.activeRemoteHost.deviceName}」继续播放` : connect.lastActionError || '推送失败');
+}
+
+async function quickPullFromActivePeer() {
+  const res = await connect.pullHandoffFromRemoteHost();
+  if (!res.ok || !res.queue.length) {
+    ui.showToast(res.error || '对方暂无可拉回的播放队列');
+    return;
+  }
+  await player.applyHandoffState(res);
+  ui.showToast(`已从「${connect.activeRemoteHost?.deviceName || '远端设备'}」拉回电脑继续播放`);
+}
 
 const qr = computed(() =>
   buildQrSvgPath(connect.hostInfo.pairingUrl || `http://${connect.hostInfo.hostIp}:${connect.hostInfo.port}/`),
@@ -118,6 +151,38 @@ function openFullConnectView() {
               配对码：{{ formattedPin }}
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Quick Push / Pull Handoff Bar when actively connected to a Phone / Tablet Host -->
+      <div
+        v-if="connect.activeRemoteHost && connect.isHostOnline"
+        class="p-2.5 rounded-[13px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] space-y-2"
+        data-desktop-popover-active-remote
+      >
+        <div class="flex items-center justify-between gap-2 text-[11.5px]">
+          <span class="font-semibold text-[var(--text-primary)] truncate">
+            目标{{ formatDevicePlatformLabel(connect.activeRemoteHost.platform) }}：{{ connect.activeRemoteHost.deviceName }}
+          </span>
+          <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold pt-tone-success shrink-0">在线</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            class="h-7.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
+            @click="quickPushToActivePeer"
+          >
+            <Icon :icon="iconArrowUpRight" class="w-3.5 h-3.5" />
+            <span>推给对方播</span>
+          </button>
+          <button
+            type="button"
+            class="h-7.5 rounded-full border-0 bg-[var(--bg-card)] text-[var(--text-primary)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
+            @click="quickPullFromActivePeer"
+          >
+            <Icon :icon="iconArrowDownLeft" class="w-3.5 h-3.5" />
+            <span>拉回电脑听</span>
+          </button>
         </div>
       </div>
 

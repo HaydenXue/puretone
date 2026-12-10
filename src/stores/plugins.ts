@@ -28,6 +28,9 @@ import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   DEFAULT_PLUGIN_REGISTRY_ID,
   DEFAULT_PLUGIN_REGISTRY_URL,
+  LEGACY_PLUGIN_REGISTRY_ID,
+  LEGACY_PLUGIN_REGISTRY_REPO,
+  DEFAULT_PLUGIN_REGISTRY_REPO,
   type InstalledMelunePlugin,
   type MeluneAudioEffectState,
   type MeluneKaraokeMode,
@@ -91,8 +94,25 @@ export interface PluginUpdateCandidate {
   isHotfixSameVersion: boolean;
 }
 
+export function migrateLegacyGithubPluginUrl(url: string): string {
+  if (!url) return url;
+  return url
+    .replace(/github\.com\/xhd2005\/melune-plugins/gi, `github.com/${DEFAULT_PLUGIN_REGISTRY_REPO}`)
+    .replace(/raw\.githubusercontent\.com\/xhd2005\/melune-plugins/gi, `raw.githubusercontent.com/${DEFAULT_PLUGIN_REGISTRY_REPO}`)
+    .replace(/jsdelivr\.net\/gh\/xhd2005\/melune-plugins/gi, `jsdelivr.net/gh/${DEFAULT_PLUGIN_REGISTRY_REPO}`)
+    .replace(new RegExp(LEGACY_PLUGIN_REGISTRY_REPO, 'gi'), DEFAULT_PLUGIN_REGISTRY_REPO);
+}
+
 export function isDefaultRegistryEntry(reg: Pick<SavedPluginRegistry, 'id' | 'url'>): boolean {
-  return reg.id === DEFAULT_PLUGIN_REGISTRY_ID || reg.url === DEFAULT_PLUGIN_REGISTRY_URL;
+  const normalizedUrl = migrateLegacyGithubPluginUrl(reg.url || '');
+  return (
+    reg.id === DEFAULT_PLUGIN_REGISTRY_ID ||
+    reg.id === LEGACY_PLUGIN_REGISTRY_ID ||
+    reg.id === 'haydenxue-melune-desktop-plugins' ||
+    reg.id === 'xhd2005-melune-desktop-plugins' ||
+    normalizedUrl === DEFAULT_PLUGIN_REGISTRY_URL ||
+    normalizedUrl.endsWith('/HaydenXue/melune-plugins/main/melune-desktop-registry.json')
+  );
 }
 
 export const usePluginsStore = defineStore('plugins', () => {
@@ -780,8 +800,57 @@ export const usePluginsStore = defineStore('plugins', () => {
     const removedRetiredIds = rawInstalled
       .filter((p) => RETIRED_PLUGIN_IDS.has(p.manifest.id))
       .map((p) => p.manifest.id);
-    registries.value = Array.isArray(savedRegs) ? savedRegs : [];
-    installed.value = rawInstalled.filter((p) => !RETIRED_PLUGIN_IDS.has(p.manifest.id));
+    let migratedLegacyUrls = false;
+    const migratedRegs = (Array.isArray(savedRegs) ? savedRegs : []).map((reg) => {
+      const nextUrl = migrateLegacyGithubPluginUrl(reg.url);
+      const nextHome = reg.homepage ? migrateLegacyGithubPluginUrl(reg.homepage) : reg.homepage;
+      const nextId =
+        reg.id === LEGACY_PLUGIN_REGISTRY_ID
+          ? DEFAULT_PLUGIN_REGISTRY_ID
+          : reg.id === 'xhd2005-melune-desktop-plugins'
+            ? 'haydenxue-melune-desktop-plugins'
+            : reg.id;
+      const nextPlugins = (reg.plugins || []).map((p) => {
+        const nextDl = migrateLegacyGithubPluginUrl(p.downloadUrl || '');
+        const nextHomepage = p.homepage ? migrateLegacyGithubPluginUrl(p.homepage) : p.homepage;
+        if (nextDl !== (p.downloadUrl || '') || nextHomepage !== p.homepage) {
+          migratedLegacyUrls = true;
+          return { ...p, downloadUrl: nextDl, homepage: nextHomepage };
+        }
+        return p;
+      });
+      if (nextUrl !== reg.url || nextHome !== reg.homepage || nextId !== reg.id) {
+        migratedLegacyUrls = true;
+        return { ...reg, id: nextId, url: nextUrl, homepage: nextHome, plugins: nextPlugins };
+      }
+      return { ...reg, plugins: nextPlugins };
+    });
+
+    registries.value = migratedRegs;
+    installed.value = rawInstalled
+      .filter((p) => !RETIRED_PLUGIN_IDS.has(p.manifest.id))
+      .map((item) => {
+        const nextRegUrl = item.registryUrl ? migrateLegacyGithubPluginUrl(item.registryUrl) : item.registryUrl;
+        const nextDl = item.manifest.downloadUrl
+          ? migrateLegacyGithubPluginUrl(item.manifest.downloadUrl)
+          : item.manifest.downloadUrl;
+        const nextHome = item.manifest.homepage
+          ? migrateLegacyGithubPluginUrl(item.manifest.homepage)
+          : item.manifest.homepage;
+        if (nextRegUrl !== item.registryUrl || nextDl !== item.manifest.downloadUrl || nextHome !== item.manifest.homepage) {
+          migratedLegacyUrls = true;
+          return {
+            ...item,
+            registryUrl: nextRegUrl,
+            manifest: {
+              ...item.manifest,
+              downloadUrl: nextDl,
+              homepage: nextHome,
+            },
+          };
+        }
+        return item;
+      });
     safeMode.value = Boolean(savedSafe?.enabled);
     defaultRegistryDismissed.value = Boolean(savedMeta?.defaultRegistryDismissed);
     developerMode.value = Boolean(savedMeta?.developerMode);
@@ -820,8 +889,11 @@ export const usePluginsStore = defineStore('plugins', () => {
     for (const retiredId of removedRetiredIds) {
       await pluginRuntime.clearPluginData(retiredId);
     }
-    if (removedRetiredIds.length) {
-      await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
+    if (removedRetiredIds.length || migratedLegacyUrls) {
+      await Promise.all([
+        echoSystem.kvSetJson(REGISTRIES_KEY, registries.value),
+        echoSystem.kvSetJson(INSTALLED_KEY, installed.value),
+      ]);
     }
 
     // Strictly local hydration: ZERO network fetches on cold start!

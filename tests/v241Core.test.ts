@@ -62,7 +62,7 @@ describe('MELUNE v2.4.1 core upgrades', () => {
 
     const autoManifests = buildManifestCandidateUrls('auto', 'https://my-cf.example.com');
     expect(autoManifests[0].url).toBe(
-      'https://my-cf.example.com/https://raw.githubusercontent.com/xhd2005/puretone/updates/latest.json',
+      'https://my-cf.example.com/https://raw.githubusercontent.com/HaydenXue/puretone/updates/latest.json',
     );
     expect(autoManifests.some((m) => m.url.includes('fastly.jsdelivr.net'))).toBe(true);
     expect(autoManifests[autoManifests.length - 1].kind).toBe('github-api');
@@ -71,7 +71,7 @@ describe('MELUNE v2.4.1 core upgrades', () => {
     expect(directManifests.every((m) => m.url.includes('github'))).toBe(true);
     expect(directManifests.some((m) => m.url.includes('ghfast.top'))).toBe(false);
 
-    const apkUrl = 'https://github.com/xhd2005/puretone/releases/download/v2.4.1/MELUNE-v2.4.1-release.apk';
+    const apkUrl = 'https://github.com/HaydenXue/puretone/releases/download/v2.4.1/MELUNE-v2.4.1-release.apk';
     const autoDl = buildApkDownloadCandidates(apkUrl, 'auto', 'https://my-cf.example.com/');
     expect(autoDl[0].url).toBe(`https://my-cf.example.com/${apkUrl}`);
     expect(autoDl.some((c) => c.url.startsWith('https://ghfast.top/'))).toBe(true);
@@ -104,7 +104,7 @@ describe('MELUNE v2.4.1 core upgrades', () => {
     const picked = pickReleaseApkAsset([
       {
         name: 'MELUNE-v2.4.1-release.apk',
-        browser_download_url: 'https://github.com/xhd2005/puretone/releases/download/v2.4.1/MELUNE-v2.4.1-release.apk',
+        browser_download_url: 'https://github.com/HaydenXue/puretone/releases/download/v2.4.1/MELUNE-v2.4.1-release.apk',
         size: 7162250,
         digest: `sha256:${validSha}`,
       },

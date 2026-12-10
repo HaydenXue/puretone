@@ -182,6 +182,13 @@ export interface ConnectTrackReceivedEvent {
 
 export type DesktopWindowAction = 'minimize' | 'toggleMaximize' | 'close' | 'hideToTray' | 'toggleFullscreen';
 
+export interface OutputDeviceChangedEvent {
+  deviceName: string;
+  sampleRate: number;
+  isAuto: boolean;
+  fellBackToDefault: boolean;
+}
+
 export interface DesktopWindowState {
   maximized: boolean;
   fullscreen: boolean;
@@ -208,6 +215,27 @@ export interface DesktopLyricsSyncPayload {
   colorPreset: 'dynamic' | 'white' | 'gold' | 'cyan';
   accentColor: string;
   lyricOffsetMs?: number;
+}
+
+export interface TrayMenuSyncPayload {
+  title: string;
+  artist: string;
+  coverUrl: string;
+  isPlaying: boolean;
+  isFavorite: boolean;
+  progress: number;
+  volume: number;
+  muted: boolean;
+  miniMode: boolean;
+  lyricsVisible: boolean;
+  lyricsLocked: boolean;
+  dark: boolean;
+  accentColor: string;
+}
+
+export interface TrayCommandEvent {
+  action: string;
+  value?: number;
 }
 
 export const tauriHttpBridge = {
@@ -415,6 +443,9 @@ export const tauriPlayerBridge = {
   onAudioSpec(cb: (ev: AudioStreamSpecEvent) => void): Promise<() => void> {
     return tauriListen<AudioStreamSpecEvent>('echo-player://audio-spec', cb);
   },
+  onOutputDeviceChanged(cb: (ev: OutputDeviceChangedEvent) => void): Promise<() => void> {
+    return tauriListen<OutputDeviceChangedEvent>('echo-player://output-device-changed', cb);
+  },
 };
 
 export const tauriConnectBridge = {
@@ -442,11 +473,29 @@ export const tauriConnectBridge = {
   disconnectClient(deviceId: string): Promise<ConnectServerInfo> {
     return tauriInvoke<ConnectServerInfo>('echo_connect_disconnect_client', { deviceId });
   },
+  lanHttpRequest(options: {
+    method: string;
+    url: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }): Promise<NativeHttpResponse> {
+    return tauriInvoke<NativeHttpResponse>('echo_connect_lan_http_request', {
+      method: options.method,
+      url: options.url,
+      headers: options.headers ?? null,
+      body: options.body ?? null,
+      timeoutMs: options.timeoutMs ?? 5000,
+    });
+  },
   onRemoteCommand(cb: (ev: ConnectRemoteCommandEvent) => void): Promise<() => void> {
     return tauriListen<ConnectRemoteCommandEvent>('echo-connect://remote-command', cb);
   },
   onHandoffIncoming(cb: (ev: ConnectHandoffEvent) => void): Promise<() => void> {
     return tauriListen<ConnectHandoffEvent>('echo-connect://handoff-incoming', cb);
+  },
+  onQueueInsertNext(cb: (ev: ConnectHandoffEvent) => void): Promise<() => void> {
+    return tauriListen<ConnectHandoffEvent>('echo-connect://queue-insert-next', cb);
   },
   onHandoffPulled(cb: (ev: { toDeviceId: string; toDeviceName: string }) => void): Promise<() => void> {
     return tauriListen('echo-connect://handoff-pulled', cb);
@@ -576,6 +625,18 @@ export const tauriSystemBridge = {
   syncDesktopLyrics(payload: DesktopLyricsSyncPayload): Promise<void> {
     return tauriInvoke<void>('echo_sys_desktop_lyrics_sync', { payload });
   },
+  syncTrayState(payload: TrayMenuSyncPayload): Promise<void> {
+    return tauriInvoke<void>('echo_sys_sync_tray_state', { payload });
+  },
+  getTrayState(): Promise<TrayMenuSyncPayload> {
+    return tauriInvoke<TrayMenuSyncPayload>('echo_sys_get_tray_state');
+  },
+  hideTrayMenu(): Promise<void> {
+    return tauriInvoke<void>('echo_sys_hide_tray_menu');
+  },
+  trayAction(action: string, value?: number): Promise<void> {
+    return tauriInvoke<void>('echo_sys_tray_action', { action, value: value ?? null });
+  },
   setWindowTheme(dark: boolean): Promise<void> {
     return tauriInvoke<void>('echo_sys_set_theme', { dark });
   },
@@ -602,5 +663,11 @@ export const tauriSystemBridge = {
   },
   onMinimizedToTrayHint(cb: (ev: { closeToTray: boolean }) => void): Promise<() => void> {
     return tauriListen<{ closeToTray: boolean }>('echo-sys://minimized-to-tray-hint', cb);
+  },
+  onTrayState(cb: (ev: TrayMenuSyncPayload) => void): Promise<() => void> {
+    return tauriListen<TrayMenuSyncPayload>('echo-sys://tray-menu-state', cb);
+  },
+  onTrayCommand(cb: (ev: TrayCommandEvent) => void): Promise<() => void> {
+    return tauriListen<TrayCommandEvent>('echo-sys://tray-command', cb);
   },
 };

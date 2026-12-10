@@ -1,0 +1,1106 @@
+package com.xhd2005.puretone.plugins
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Lightweight, zero-dependency symmetric MELUNE Connect 2.0 LAN Host Server for Android Phones & Tablets.
+ * Speaks the exact same `/api/v1/...` HTTP/1.1 + UDP 43827 discovery protocol as MELUNE PC `connect.rs`,
+ * enabling full 3-device Phone <-> Tablet <-> PC remote control, queue handoff, Push-Next,
+ * live lyrics/scrubber sync, stats merge, and reverse local lossless NAS streaming (`content://` & `file://`).
+ */
+class MeluneLanHostServer(
+    private val appContext: Context,
+    private val onEvent: (JSONObject) -> Unit,
+) {
+    data class PeerClient(
+        val deviceId: String,
+        val deviceName: String,
+        val platform: String,
+        val hostIp: String,
+        val port: Int,
+        @Volatile var lastSeenMs: Long,
+        @Volatile var online: Boolean,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("deviceName", deviceName)
+            put("platform", platform)
+            put("hostIp", hostIp)
+            put("port", port)
+            put("accountFp", "")
+            put("paired", true)
+            put("lastSeenMs", lastSeenMs)
+            put("online", online)
+        }
+    }
+
+    data class LocalNasTrack(
+        val id: String,
+        val path: String,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val duration: Long,
+        val sizeBytes: Long,
+        val format: String,
+        val mimeType: String,
+        val folder: String,
+        val coverDataUrl: String?,
+    ) {
+        val isLossless: Boolean
+            get() = format.uppercase() in setOf("FLAC", "WAV", "ALAC", "AIFF", "DSF", "DFF", "DSD")
+
+        fun toMetaJson(): JSONObject = JSONObject().apply {
+            put("id", id)
+            put("title", title)
+            put("artist", artist)
+            put("album", album)
+            put("duration", duration)
+            put("sizeBytes", sizeBytes)
+            put("format", format)
+            put("mimeType", mimeType)
+            put("folder", folder)
+            put("hasCover", !coverDataUrl.isNullOrEmpty() || path.isNotEmpty())
+        }
+    }
+
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val running = AtomicBoolean(false)
+    private val discoveryEnabled = AtomicBoolean(false)
+    private val listenPort = AtomicInteger(0)
+    private val snapshotUpdatedAtMs = AtomicLong(0L)
+
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var accountSecret: String = ""
+    @Volatile private var playbackSnapshot: JSONObject = defaultSnapshotJson()
+
+    private val deviceId: String
+    @Volatile private var deviceName: String
+    @Volatile private var pin: String
+    val platform: String
+
+    private val authorizedTokens = ConcurrentHashMap<String, PeerClient>()
+    private val nonces = ConcurrentHashMap<String, Long>()
+    private val nasTracks = ConcurrentHashMap<String, LocalNasTrack>()
+    @Volatile private var nasOrder: List<String> = emptyList()
+
+    private val acceptExecutor = Executors.newSingleThreadExecutor()
+    private val workerExecutor = Executors.newCachedThreadPool()
+    private val broadcastExecutor = Executors.newSingleThreadExecutor()
+
+    init {
+        val sw = appContext.resources.configuration.smallestScreenWidthDp
+        platform = detectAndroidPlatform(sw)
+        val savedId = prefs.getString("device_id", null)?.trim().orEmpty()
+        deviceId = if (savedId.isNotEmpty()) {
+            savedId
+        } else {
+            val prefix = if (platform == "android-tablet") "tablet" else "phone"
+            val generated = "$prefix-${randomHex(8)}"
+            prefs.edit().putString("device_id", generated).apply()
+            generated
+        }
+        val defaultName = buildDefaultDeviceName(platform)
+        deviceName = prefs.getString("device_name", null)?.trim()?.ifEmpty { defaultName } ?: defaultName
+        val savedPin = prefs.getString("pin", null)?.trim().orEmpty()
+        pin = if (savedPin.length == 6) {
+            savedPin
+        } else {
+            val fresh = generatePin()
+            prefs.edit().putString("pin", fresh).apply()
+            fresh
+        }
+        loadPersistedTokens()
+    }
+
+    fun start(): JSONObject {
+        discoveryEnabled.set(true)
+        if (running.compareAndSet(false, true)) {
+            acceptExecutor.execute { runAcceptLoop() }
+            broadcastExecutor.execute { runBroadcastLoop() }
+        }
+        return getInfoJson()
+    }
+
+    fun stop(): JSONObject {
+        discoveryEnabled.set(false)
+        running.set(false)
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {}
+        serverSocket = null
+        listenPort.set(0)
+        return getInfoJson()
+    }
+
+    fun shutdown() {
+        stop()
+        acceptExecutor.shutdownNow()
+        workerExecutor.shutdownNow()
+        broadcastExecutor.shutdownNow()
+    }
+
+    fun setAccountSecret(secret: String) {
+        accountSecret = secret.trim()
+    }
+
+    fun setDeviceName(name: String): JSONObject {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) {
+            deviceName = clean
+            prefs.edit().putString("device_name", clean).apply()
+        }
+        return getInfoJson()
+    }
+
+    fun rotatePin(): JSONObject {
+        pin = generatePin()
+        authorizedTokens.clear()
+        prefs.edit().putString("pin", pin).apply()
+        persistTokens()
+        return getInfoJson()
+    }
+
+    fun disconnectClient(targetDeviceId: String): JSONObject {
+        val clean = targetDeviceId.trim()
+        if (clean.isNotEmpty()) {
+            var removed: PeerClient? = null
+            for ((k, v) in authorizedTokens.entries.toList()) {
+                if (v.deviceId == clean) {
+                    authorizedTokens.remove(k)
+                    removed = v
+                }
+            }
+            if (removed != null) {
+                persistTokens()
+                emitEvent(
+                    "peer-disconnected",
+                    JSONObject().apply {
+                        put("deviceId", removed.deviceId)
+                        put("deviceName", removed.deviceName)
+                        put("reason", "host_revoked")
+                    },
+                )
+            }
+        }
+        return getInfoJson()
+    }
+
+    fun updateSnapshot(snapshot: JSONObject) {
+        playbackSnapshot = snapshot
+        snapshotUpdatedAtMs.set(System.currentTimeMillis())
+    }
+
+    fun syncLocalLibrary(tracksArray: JSONArray): JSONObject {
+        nasTracks.clear()
+        val order = ArrayList<String>(tracksArray.length())
+        for (i in 0 until tracksArray.length()) {
+            val item = tracksArray.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            val path = item.optString("path").trim()
+            if (id.isEmpty() || path.isEmpty()) continue
+            val fmt = item.optString("format", "AUDIO").trim().uppercase().ifEmpty { "AUDIO" }
+            val cover = item.optString("coverDataUrl", "").trim().takeIf { it.startsWith("data:image/") }
+            val entry = LocalNasTrack(
+                id = id,
+                path = path,
+                title = item.optString("title", "未知歌曲"),
+                artist = item.optString("artist", "本地音乐"),
+                album = item.optString("album", deviceName),
+                duration = item.optLong("duration", 0L).coerceAtLeast(0L),
+                sizeBytes = item.optLong("sizeBytes", 0L).coerceAtLeast(0L),
+                format = fmt,
+                mimeType = item.optString("mimeType", guessMimeType(fmt)),
+                folder = item.optString("folder", ""),
+                coverDataUrl = cover,
+            )
+            nasTracks[id] = entry
+            order.add(id)
+        }
+        nasOrder = order
+        return getInfoJson()
+    }
+
+    fun getDeviceId(): String = deviceId
+
+    fun getInfoJson(): JSONObject {
+        val ip = detectLocalLanIpv4()
+        val port = listenPort.get()
+        val fp = computeAccountFingerprint(accountSecret)
+        val clientsArr = JSONArray()
+        val seenIds = HashSet<String>()
+        for (client in authorizedTokens.values) {
+            if (seenIds.add(client.deviceId)) {
+                clientsArr.put(client.toJson())
+            }
+        }
+        val losslessCount = nasTracks.values.count { it.isLossless }
+        val pairingUrl = if (port > 0) "melune://connect?ip=$ip&port=$port&pin=$pin" else ""
+        return JSONObject().apply {
+            put("running", running.get() && port > 0)
+            put("discoveryEnabled", discoveryEnabled.get())
+            put("deviceId", deviceId)
+            put("deviceName", deviceName)
+            put("platform", platform)
+            put("hostIp", ip)
+            put("port", port)
+            put("pin", pin)
+            put("pairingUrl", pairingUrl)
+            put("accountFp", fp)
+            put("peers", JSONArray())
+            put("connectedClients", clientsArr)
+            put("nasTrackCount", nasTracks.size)
+            put("nasLosslessCount", losslessCount)
+        }
+    }
+
+    private fun runAcceptLoop() {
+        val srv = try {
+            ServerSocket(DEFAULT_HTTP_PORT).apply { reuseAddress = true }
+        } catch (_: Exception) {
+            try {
+                ServerSocket(0).apply { reuseAddress = true }
+            } catch (_: Exception) {
+                running.set(false)
+                return
+            }
+        }
+        serverSocket = srv
+        listenPort.set(srv.localPort)
+        while (running.get()) {
+            try {
+                val client = srv.accept()
+                workerExecutor.execute { handleHttpClient(client) }
+            } catch (_: Exception) {
+                if (!running.get()) break
+            }
+        }
+        try {
+            srv.close()
+        } catch (_: Exception) {}
+    }
+
+    private fun runBroadcastLoop() {
+        var sock: DatagramSocket? = null
+        try {
+            sock = DatagramSocket().apply { broadcast = true }
+            val bcastAddr = InetAddress.getByName("255.255.255.255")
+            while (running.get()) {
+                try {
+                    Thread.sleep(2500L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (!running.get()) break
+
+                val now = System.currentTimeMillis()
+                for (peer in authorizedTokens.values) {
+                    if (peer.online && now - peer.lastSeenMs > CLIENT_ONLINE_TIMEOUT_MS) {
+                        peer.online = false
+                        emitEvent(
+                            "peer-disconnected",
+                            JSONObject().apply {
+                                put("deviceId", peer.deviceId)
+                                put("deviceName", peer.deviceName)
+                                put("reason", "timeout")
+                            },
+                        )
+                    }
+                }
+
+                if (!discoveryEnabled.get()) continue
+                val port = listenPort.get()
+                if (port <= 0) continue
+                val ip = detectLocalLanIpv4()
+                val beacon = JSONObject().apply {
+                    put("app", "melune")
+                    put("v", 1)
+                    put("deviceId", deviceId)
+                    put("deviceName", deviceName)
+                    put("platform", platform)
+                    put("port", port)
+                    put("accountFp", computeAccountFingerprint(accountSecret))
+                    put("hostIp", ip)
+                    put("lastSeenMs", now)
+                }
+                val bytes = beacon.toString().toByteArray(StandardCharsets.UTF_8)
+                try {
+                    sock.send(DatagramPacket(bytes, bytes.size, bcastAddr, DISCOVERY_UDP_PORT))
+                } catch (_: Exception) {
+                    // non-fatal on restricted Wi-Fi
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                sock?.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun handleHttpClient(socket: Socket) {
+        try {
+            socket.soTimeout = 10_000
+            val input = BufferedInputStream(socket.getInputStream())
+            val out = socket.getOutputStream()
+
+            val headerBytes = readHttpHeaderBytes(input) ?: return
+            val headerText = String(headerBytes, StandardCharsets.ISO_8859_1)
+            val lines = headerText.split("\r\n")
+            val reqLine = lines.firstOrNull().orEmpty().trim()
+            val reqParts = reqLine.split(' ')
+            if (reqParts.size < 2) return
+            val method = reqParts[0].uppercase()
+            val rawTarget = reqParts[1]
+
+            val headers = HashMap<String, String>()
+            for (line in lines.drop(1)) {
+                val idx = line.indexOf(':')
+                if (idx > 0) {
+                    headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                }
+            }
+
+            val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 8 * 1024 * 1024)
+            val bodyBytes = ByteArray(contentLen)
+            var readSoFar = 0
+            while (readSoFar < contentLen) {
+                val n = input.read(bodyBytes, readSoFar, contentLen - readSoFar)
+                if (n <= 0) break
+                readSoFar += n
+            }
+            val bodyStr = String(bodyBytes, 0, readSoFar, StandardCharsets.UTF_8)
+
+            val qIdx = rawTarget.indexOf('?')
+            val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
+            val query = parseQuery(if (qIdx >= 0) rawTarget.substring(qIdx + 1) else "")
+            val peerIp = socket.inetAddress?.hostAddress.orEmpty()
+
+            if (method == "OPTIONS") {
+                sendRaw(out, 204, "text/plain", ByteArray(0))
+                return
+            }
+
+            if (!discoveryEnabled.get()) {
+                sendJson(out, 503, JSONObject().put("ok", false).put("error", "设备当前未开启被控接力"))
+                return
+            }
+
+            if (method == "GET" && path == "/api/v1/challenge") {
+                val nonce = randomHex(12)
+                nonces[nonce] = System.currentTimeMillis()
+                pruneOldNonces()
+                sendJson(
+                    out,
+                    200,
+                    JSONObject().apply {
+                        put("nonce", nonce)
+                        put("deviceId", deviceId)
+                        put("deviceName", deviceName)
+                        put("platform", platform)
+                        put("accountFp", computeAccountFingerprint(accountSecret))
+                    },
+                )
+                return
+            }
+
+            if (method == "POST" && path == "/api/v1/auth/auto") {
+                val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                val nonce = parsed.optString("nonce")
+                val cid = parsed.optString("clientDeviceId")
+                val cname = parsed.optString("clientDeviceName", "弥音设备")
+                val cplat = parsed.optString("platform", "windows")
+                val proof = parsed.optString("proof")
+                val issued = verifyAutoAuth(nonce, cid, cname, cplat, peerIp, proof)
+                if (issued != null) {
+                    sendJson(
+                        out,
+                        200,
+                        JSONObject().apply {
+                            put("ok", true)
+                            put("token", issued)
+                            put("deviceId", deviceId)
+                            put("deviceName", deviceName)
+                            put("platform", platform)
+                        },
+                    )
+                } else {
+                    sendJson(out, 403, JSONObject().put("ok", false).put("error", "账号指纹或自动握手校验失败"))
+                }
+                return
+            }
+
+            if (method == "POST" && path == "/api/v1/auth/pair") {
+                val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                val inputPin = parsed.optString("pin").trim()
+                val cid = parsed.optString("clientDeviceId").ifEmpty { "peer-${randomHex(4)}" }
+                val cname = parsed.optString("clientDeviceName", "弥音设备")
+                val cplat = parsed.optString("platform", "windows")
+                if (inputPin.isNotEmpty() && constantTimeEquals(inputPin, pin)) {
+                    val token = issueTokenForClient(cid, cname, cplat, peerIp)
+                    sendJson(
+                        out,
+                        200,
+                        JSONObject().apply {
+                            put("ok", true)
+                            put("token", token)
+                            put("deviceId", deviceId)
+                            put("deviceName", deviceName)
+                            put("platform", platform)
+                        },
+                    )
+                } else {
+                    sendJson(out, 403, JSONObject().put("ok", false).put("error", "配对码错误或已过期"))
+                }
+                return
+            }
+
+            val authHdr = headers["authorization"].orEmpty()
+            val bearer = when {
+                authHdr.startsWith("Bearer ", ignoreCase = true) -> authHdr.substring(7).trim()
+                else -> query["token"].orEmpty().trim()
+            }
+            val peer = lookupToken(bearer)
+            if (peer == null) {
+                sendJson(out, 401, JSONObject().put("ok", false).put("error", "未授权，请重新配对"))
+                return
+            }
+
+            when {
+                method == "POST" && path == "/api/v1/auth/disconnect" -> {
+                    authorizedTokens.remove(bearer)
+                    persistTokens()
+                    emitEvent(
+                        "peer-disconnected",
+                        JSONObject().apply {
+                            put("deviceId", peer.deviceId)
+                            put("deviceName", peer.deviceName)
+                            put("reason", "client_disconnect")
+                        },
+                    )
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+
+                method == "GET" && path == "/api/v1/status" -> {
+                    sendJson(
+                        out,
+                        200,
+                        JSONObject().apply {
+                            put("ok", true)
+                            put("deviceId", deviceId)
+                            put("deviceName", deviceName)
+                            put("platform", platform)
+                            put("playback", computeLiveSnapshot())
+                            put("nasTrackCount", nasTracks.size)
+                        },
+                    )
+                }
+
+                method == "POST" && path == "/api/v1/control" -> {
+                    val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                    emitEvent(
+                        "remote-command",
+                        JSONObject().apply {
+                            put("command", parsed.optString("command"))
+                            if (parsed.has("value")) put("value", parsed.opt("value"))
+                            put("fromDeviceId", peer.deviceId)
+                            put("fromDeviceName", peer.deviceName)
+                        },
+                    )
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+
+                method == "POST" && path == "/api/v1/handoff/push" -> {
+                    val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                    emitEvent(
+                        "handoff-incoming",
+                        JSONObject().apply {
+                            put("payload", parsed)
+                            put("fromDeviceId", peer.deviceId)
+                            put("fromDeviceName", peer.deviceName)
+                        },
+                    )
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+
+                method == "GET" && path == "/api/v1/handoff/pull" -> {
+                    val live = computeLiveSnapshot()
+                    emitEvent(
+                        "handoff-pulled",
+                        JSONObject().apply {
+                            put("toDeviceId", peer.deviceId)
+                            put("toDeviceName", peer.deviceName)
+                        },
+                    )
+                    sendJson(out, 200, JSONObject().put("ok", true).put("playback", live))
+                }
+
+                method == "POST" && path == "/api/v1/queue/insert-next" -> {
+                    val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                    emitEvent(
+                        "queue-insert-next",
+                        JSONObject().apply {
+                            put("payload", parsed)
+                            put("fromDeviceId", peer.deviceId)
+                            put("fromDeviceName", peer.deviceName)
+                        },
+                    )
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+
+                method == "POST" && path == "/api/v1/sync/stats" -> {
+                    val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                    emitEvent(
+                        "stats-merge",
+                        JSONObject().apply {
+                            put("payload", parsed)
+                            put("fromDeviceId", peer.deviceId)
+                            put("fromDeviceName", peer.deviceName)
+                        },
+                    )
+                    sendJson(
+                        out,
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("statsJson", playbackSnapshot.optString("statsJson", "")),
+                    )
+                }
+
+                method == "GET" && path == "/api/v1/library/local" -> {
+                    val kw = query["q"].orEmpty().trim().lowercase()
+                    val offset = (query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+                    val limit = (query["limit"]?.toIntOrNull() ?: 200).coerceIn(1, 500)
+                    val matched = ArrayList<LocalNasTrack>()
+                    var totalBytes = 0L
+                    var losslessCount = 0
+                    for (id in nasOrder) {
+                        val tr = nasTracks[id] ?: continue
+                        totalBytes += tr.sizeBytes
+                        if (tr.isLossless) losslessCount += 1
+                        if (kw.isEmpty() ||
+                            tr.title.lowercase().contains(kw) ||
+                            tr.artist.lowercase().contains(kw) ||
+                            tr.album.lowercase().contains(kw)
+                        ) {
+                            matched.add(tr)
+                        }
+                    }
+                    val page = JSONArray()
+                    val end = minOf(matched.size, offset + limit)
+                    for (i in offset until end) {
+                        page.put(matched[i].toMetaJson())
+                    }
+                    sendJson(
+                        out,
+                        200,
+                        JSONObject().apply {
+                            put("ok", true)
+                            put("total", matched.size)
+                            put("totalSizeBytes", totalBytes)
+                            put("losslessCount", losslessCount)
+                            put("tracks", page)
+                        },
+                    )
+                }
+
+                method == "GET" && path == "/api/v1/library/cover" -> {
+                    val id = query["id"].orEmpty().trim()
+                    val entry = nasTracks[id]
+                    if (entry == null) {
+                        sendJson(out, 404, JSONObject().put("ok", false).put("error", "曲目不存在"))
+                    } else {
+                        val dataUrl = loadTrackCoverDataUrl(entry)
+                        sendJson(out, 200, JSONObject().put("ok", true).put("dataUrl", dataUrl))
+                    }
+                }
+
+                (method == "GET" || method == "HEAD") && path == "/api/v1/stream/local" -> {
+                    val id = query["id"].orEmpty().trim()
+                    val entry = nasTracks[id]
+                    if (entry == null) {
+                        sendJson(out, 404, JSONObject().put("ok", false).put("error", "本地曲目不存在"))
+                    } else {
+                        streamLocalTrack(out, entry, headers["range"], method == "HEAD")
+                    }
+                }
+
+                else -> sendJson(out, 404, JSONObject().put("ok", false).put("error", "Not found"))
+            }
+        } catch (_: Exception) {
+            // Client disconnected or timeout
+        } finally {
+            try {
+                socket.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun verifyAutoAuth(
+        nonce: String,
+        cid: String,
+        cname: String,
+        cplat: String,
+        peerIp: String,
+        proof: String,
+    ): String? {
+        if (accountSecret.isEmpty() || nonce.isEmpty() || cid.isEmpty() || proof.isEmpty()) return null
+        val issuedAt = nonces.remove(nonce) ?: return null
+        if (System.currentTimeMillis() - issuedAt > 60_000L) return null
+        val expected = computeAutoAuthProof(accountSecret, nonce, cid)
+        if (!constantTimeEquals(expected, proof.lowercase())) return null
+        return issueTokenForClient(cid, cname, cplat, peerIp)
+    }
+
+    private fun issueTokenForClient(cid: String, cname: String, cplat: String, peerIp: String): String {
+        val token = randomHex(20)
+        // Drop previous tokens for same clientDeviceId so list stays clean
+        for ((k, v) in authorizedTokens.entries.toList()) {
+            if (v.deviceId == cid) authorizedTokens.remove(k)
+        }
+        val peer = PeerClient(
+            deviceId = cid,
+            deviceName = cname.ifEmpty { "弥音设备" },
+            platform = cplat.ifEmpty { "windows" },
+            hostIp = peerIp,
+            port = 0,
+            lastSeenMs = System.currentTimeMillis(),
+            online = true,
+        )
+        authorizedTokens[token] = peer
+        persistTokens()
+        emitEvent("peer-connected", peer.toJson())
+        return token
+    }
+
+    private fun lookupToken(token: String): PeerClient? {
+        if (token.isEmpty()) return null
+        val peer = authorizedTokens[token] ?: return null
+        val wasOffline = !peer.online
+        peer.lastSeenMs = System.currentTimeMillis()
+        peer.online = true
+        if (wasOffline) {
+            emitEvent("peer-connected", peer.toJson())
+        }
+        return peer
+    }
+
+    private fun computeLiveSnapshot(): JSONObject {
+        val copy = JSONObject(playbackSnapshot.toString())
+        val isPlaying = copy.optBoolean("isPlaying", false)
+        val updatedAt = snapshotUpdatedAtMs.get()
+        if (isPlaying && updatedAt > 0L) {
+            val elapsed = (System.currentTimeMillis() - updatedAt).coerceIn(0L, 12_000L)
+            val basePos = copy.optLong("positionMs", 0L).coerceAtLeast(0L)
+            val dur = copy.optLong("durationMs", 0L).coerceAtLeast(0L)
+            val nextPos = if (dur > 0L) minOf(dur, basePos + elapsed) else basePos + elapsed
+            copy.put("positionMs", nextPos)
+        }
+        return copy
+    }
+
+    private fun loadTrackCoverDataUrl(entry: LocalNasTrack): String {
+        if (!entry.coverDataUrl.isNullOrEmpty()) return entry.coverDataUrl
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (entry.path.startsWith("content://")) {
+                retriever.setDataSource(appContext, Uri.parse(entry.path))
+            } else {
+                val f = resolveLocalFile(entry.path)
+                if (!f.isFile) return ""
+                retriever.setDataSource(f.absolutePath)
+            }
+            val pic = retriever.embeddedPicture ?: return ""
+            if (pic.isEmpty() || pic.size > 2 * 1024 * 1024) return ""
+            val mime = if (pic.size >= 4 && pic[0] == 0x89.toByte() && pic[1] == 0x50.toByte()) {
+                "image/png"
+            } else {
+                "image/jpeg"
+            }
+            "data:$mime;base64,${Base64.encodeToString(pic, Base64.NO_WRAP)}"
+        } catch (_: Exception) {
+            ""
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun streamLocalTrack(
+        out: OutputStream,
+        entry: LocalNasTrack,
+        rangeHeader: String?,
+        headOnly: Boolean,
+    ) {
+        try {
+            val totalLen: Long
+            val streamOpener: () -> InputStream?
+
+            if (entry.path.startsWith("content://")) {
+                val uri = Uri.parse(entry.path)
+                val afd = appContext.contentResolver.openAssetFileDescriptor(uri, "r")
+                val knownLen = afd?.length ?: -1L
+                afd?.close()
+                totalLen = if (knownLen > 0L) knownLen else entry.sizeBytes.coerceAtLeast(0L)
+                streamOpener = { appContext.contentResolver.openInputStream(uri) }
+            } else {
+                val f = resolveLocalFile(entry.path)
+                if (!f.isFile) {
+                    sendJson(out, 404, JSONObject().put("ok", false).put("error", "本地音频文件不存在"))
+                    return
+                }
+                totalLen = f.length()
+                streamOpener = { FileInputStream(f) }
+            }
+
+            if (totalLen <= 0L) {
+                sendJson(out, 404, JSONObject().put("ok", false).put("error", "无法读取音频文件长度"))
+                return
+            }
+
+            val range = parseHttpRangeHeader(rangeHeader, totalLen)
+            val start = range?.first ?: 0L
+            val end = range?.second ?: (totalLen - 1L)
+            val contentLen = (end - start + 1L).coerceAtLeast(0L)
+            val status = if (range != null) 206 else 200
+            val statusText = if (status == 206) "Partial Content" else "OK"
+
+            val hdr = StringBuilder()
+            hdr.append("HTTP/1.1 $status $statusText\r\n")
+            hdr.append("Content-Type: ${entry.mimeType.ifEmpty { guessMimeType(entry.format) }}\r\n")
+            hdr.append("Accept-Ranges: bytes\r\n")
+            hdr.append("Content-Length: $contentLen\r\n")
+            if (status == 206) {
+                hdr.append("Content-Range: bytes $start-$end/$totalLen\r\n")
+            }
+            hdr.append("Access-Control-Allow-Origin: *\r\n")
+            hdr.append("Connection: close\r\n\r\n")
+            out.write(hdr.toString().toByteArray(StandardCharsets.ISO_8859_1))
+
+            if (headOnly) {
+                out.flush()
+                return
+            }
+
+            val input = streamOpener() ?: return
+            input.use { stream ->
+                var toSkip = start
+                while (toSkip > 0L) {
+                    val skipped = stream.skip(toSkip)
+                    if (skipped <= 0L) {
+                        if (stream.read() < 0) break
+                        toSkip -= 1L
+                    } else {
+                        toSkip -= skipped
+                    }
+                }
+                val buf = ByteArray(32 * 1024)
+                var remaining = contentLen
+                while (remaining > 0L) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val n = stream.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    remaining -= n.toLong()
+                }
+                out.flush()
+            }
+        } catch (_: Exception) {
+            // Stream aborted by client
+        }
+    }
+
+    private fun resolveLocalFile(raw: String): File {
+        val clean = if (raw.startsWith("file://", ignoreCase = true)) {
+            Uri.parse(raw).path ?: raw.removePrefix("file://")
+        } else {
+            raw
+        }
+        return File(clean)
+    }
+
+    private fun emitEvent(type: String, payload: JSONObject) {
+        onEvent(
+            JSONObject().apply {
+                put("type", type)
+                put("data", payload)
+            },
+        )
+    }
+
+    private fun pruneOldNonces() {
+        val cutoff = System.currentTimeMillis() - 90_000L
+        nonces.entries.removeIf { it.value < cutoff }
+    }
+
+    private fun persistTokens() {
+        val arr = JSONArray()
+        for ((token, peer) in authorizedTokens.entries) {
+            arr.put(
+                JSONObject().apply {
+                    put("token", token)
+                    put("deviceId", peer.deviceId)
+                    put("deviceName", peer.deviceName)
+                    put("platform", peer.platform)
+                    put("hostIp", peer.hostIp)
+                    put("lastSeenMs", peer.lastSeenMs)
+                },
+            )
+        }
+        prefs.edit().putString("authorized_tokens", arr.toString()).apply()
+    }
+
+    private fun loadPersistedTokens() {
+        val raw = prefs.getString("authorized_tokens", null) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val token = obj.optString("token").trim()
+                val cid = obj.optString("deviceId").trim()
+                if (token.isEmpty() || cid.isEmpty()) continue
+                authorizedTokens[token] = PeerClient(
+                    deviceId = cid,
+                    deviceName = obj.optString("deviceName", "弥音设备"),
+                    platform = obj.optString("platform", "windows"),
+                    hostIp = obj.optString("hostIp", ""),
+                    port = 0,
+                    lastSeenMs = obj.optLong("lastSeenMs", 0L),
+                    online = false,
+                )
+            }
+        }
+    }
+
+    private fun readHttpHeaderBytes(input: BufferedInputStream): ByteArray? {
+        val out = ByteArrayOutputStream()
+        var matched = 0
+        while (out.size() < 64 * 1024) {
+            val b = input.read()
+            if (b < 0) return null
+            out.write(b)
+            matched = when {
+                matched == 0 && b == 13 -> 1
+                matched == 1 && b == 10 -> 2
+                matched == 2 && b == 13 -> 3
+                matched == 3 && b == 10 -> return out.toByteArray().copyOfRange(0, out.size() - 4)
+                b == 13 -> 1
+                else -> 0
+            }
+        }
+        return null
+    }
+
+    private fun sendJson(out: OutputStream, status: Int, json: JSONObject) {
+        sendRaw(out, status, "application/json; charset=utf-8", json.toString().toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun sendRaw(out: OutputStream, status: Int, contentType: String, body: ByteArray) {
+        val reason = when (status) {
+            200 -> "OK"
+            204 -> "No Content"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            503 -> "Service Unavailable"
+            else -> "Error"
+        }
+        val hdr = "HTTP/1.1 $status $reason\r\n" +
+            "Content-Type: $contentType\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Access-Control-Allow-Headers: Authorization, Content-Type\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS, HEAD\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(hdr.toByteArray(StandardCharsets.ISO_8859_1))
+        if (body.isNotEmpty()) out.write(body)
+        out.flush()
+    }
+
+    private fun parseQuery(raw: String): Map<String, String> {
+        if (raw.isEmpty()) return emptyMap()
+        val out = HashMap<String, String>()
+        for (pair in raw.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq > 0) {
+                val k = runCatching { URLDecoder.decode(pair.substring(0, eq), "UTF-8") }.getOrDefault(pair.substring(0, eq))
+                val v = runCatching { URLDecoder.decode(pair.substring(eq + 1), "UTF-8") }.getOrDefault(pair.substring(eq + 1))
+                out[k] = v
+            }
+        }
+        return out
+    }
+
+    private fun buildDefaultDeviceName(plat: String): String {
+        val model = Build.MODEL?.trim().orEmpty()
+        val suffix = if (plat == "android-tablet") "弥音平板" else "弥音手机"
+        return if (model.isNotEmpty()) "$model · $suffix" else suffix
+    }
+
+    companion object {
+        private const val PREFS_NAME = "melune_connect_host_v1"
+        private const val DEFAULT_HTTP_PORT = 43828
+        private const val DISCOVERY_UDP_PORT = 43827
+        private const val CLIENT_ONLINE_TIMEOUT_MS = 12_000L
+
+        private val rng = SecureRandom()
+
+        fun detectAndroidPlatform(smallestScreenWidthDp: Int): String {
+            return if (smallestScreenWidthDp >= 600) "android-tablet" else "android-phone"
+        }
+
+        fun computeAccountFingerprint(accountSecret: String): String {
+            val clean = accountSecret.trim()
+            if (clean.isEmpty()) return ""
+            val md = MessageDigest.getInstance("SHA-256")
+            val digest = md.digest("melune-fp-v1:$clean".toByteArray(StandardCharsets.UTF_8))
+            return bytesToHex(digest).substring(0, 24)
+        }
+
+        fun computeAutoAuthProof(accountSecret: String, nonce: String, clientDeviceId: String): String {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(accountSecret.toByteArray(StandardCharsets.UTF_8), "HmacSHA256"))
+            val sig = mac.doFinal("$nonce:$clientDeviceId".toByteArray(StandardCharsets.UTF_8))
+            return bytesToHex(sig)
+        }
+
+        fun constantTimeEquals(a: String, b: String): Boolean {
+            if (a.length != b.length) return false
+            var diff = 0
+            for (i in a.indices) {
+                diff = diff or (a[i].code xor b[i].code)
+            }
+            return diff == 0
+        }
+
+        fun parseHttpRangeHeader(rangeHeader: String?, totalLength: Long): Pair<Long, Long>? {
+            if (rangeHeader.isNullOrBlank() || totalLength <= 0L) return null
+            val clean = rangeHeader.trim()
+            if (!clean.startsWith("bytes=", ignoreCase = true)) return null
+            val spec = clean.substring(6).substringBefore(',').trim()
+            val dash = spec.indexOf('-')
+            if (dash < 0) return null
+            val startStr = spec.substring(0, dash).trim()
+            val endStr = spec.substring(dash + 1).trim()
+            val start: Long
+            val end: Long
+            if (startStr.isEmpty()) {
+                val suffix = endStr.toLongOrNull() ?: return null
+                if (suffix <= 0L) return null
+                start = (totalLength - suffix).coerceAtLeast(0L)
+                end = totalLength - 1L
+            } else {
+                start = startStr.toLongOrNull() ?: return null
+                if (start < 0L || start >= totalLength) return null
+                end = if (endStr.isEmpty()) {
+                    totalLength - 1L
+                } else {
+                    (endStr.toLongOrNull() ?: (totalLength - 1L)).coerceIn(start, totalLength - 1L)
+                }
+            }
+            return Pair(start, end)
+        }
+
+        fun detectLocalLanIpv4(): String {
+            return try {
+                var fallback = "127.0.0.1"
+                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return fallback
+                while (ifaces.hasMoreElements()) {
+                    val iface = ifaces.nextElement()
+                    if (!iface.isUp || iface.isLoopback) continue
+                    val addrs = iface.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val host = addr.hostAddress.orEmpty()
+                            if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
+                                return host
+                            }
+                            if (fallback == "127.0.0.1" && host.isNotEmpty()) fallback = host
+                        }
+                    }
+                }
+                fallback
+            } catch (_: Exception) {
+                "127.0.0.1"
+            }
+        }
+
+        private fun guessMimeType(format: String): String = when (format.uppercase()) {
+            "FLAC" -> "audio/flac"
+            "MP3" -> "audio/mpeg"
+            "M4A", "AAC", "ALAC" -> "audio/mp4"
+            "WAV" -> "audio/wav"
+            "OGG" -> "audio/ogg"
+            "OPUS" -> "audio/opus"
+            "DSF", "DFF", "DSD" -> "audio/dsd"
+            else -> "application/octet-stream"
+        }
+
+        private fun generatePin(): String = String.format("%06d", rng.nextInt(1_000_000))
+
+        private fun randomHex(byteCount: Int): String {
+            val bytes = ByteArray(byteCount)
+            rng.nextBytes(bytes)
+            return bytesToHex(bytes)
+        }
+
+        private fun bytesToHex(bytes: ByteArray): String {
+            val sb = StringBuilder(bytes.size * 2)
+            for (b in bytes) {
+                sb.append(String.format("%02x", b.toInt() and 0xFF))
+            }
+            return sb.toString()
+        }
+
+        private fun defaultSnapshotJson(): JSONObject = JSONObject().apply {
+            put("title", "")
+            put("artist", "")
+            put("album", "")
+            put("coverUrl", "")
+            put("isPlaying", false)
+            put("positionMs", 0L)
+            put("durationMs", 0L)
+            put("volume", 1.0)
+            put("playMode", "sequence")
+            put("isFavorite", false)
+            put("lyricLine", "")
+            put("nextLyricLine", "")
+            put("qualityLabel", "")
+            put("queueJson", "[]")
+            put("currentIndex", -1)
+            put("statsJson", "")
+        }
+    }
+}

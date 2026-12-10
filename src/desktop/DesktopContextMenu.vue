@@ -17,7 +17,9 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconPhoto from '@iconify/icons-tabler/photo';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
+import iconDevices from '@iconify/icons-tabler/devices';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
@@ -34,7 +36,21 @@ const plugins = usePluginsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
 const desktopDownloads = useDesktopDownloadStore();
+const connect = useConnectStore();
 const { t } = useI18n();
+
+const canPushNextToRemote = computed(
+  () => Boolean(!isBatch.value && plugins.hasDeviceConnectCapability && connect.isHostOnline && connect.activeRemoteHost),
+);
+
+async function pushSongNextToRemote() {
+  if (!song.value || !connect.activeRemoteHost) return;
+  const s = song.value;
+  const targetName = connect.activeRemoteHost.deviceName;
+  close();
+  const ok = await connect.pushSongNextToRemoteHost(s);
+  ui.showToast(ok ? `已推送《${s.title}》到「${targetName}」下一首播放` : connect.lastActionError || '推送失败');
+}
 
 const song = computed(() => desktop.contextMenu.song);
 const selectedSongs = computed(() => desktop.contextMenu.songs);
@@ -221,6 +237,17 @@ onUnmounted(() => {
       >
         <Icon :icon="iconPlayerTrackNext" class="w-4 h-4 text-[var(--text-secondary)]" />
         <span>{{ t('desktop.ctx.playNext') }}</span>
+      </button>
+
+      <button
+        v-if="canPushNextToRemote"
+        type="button"
+        class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+        data-desktop-ctx-push-next-remote
+        @click="pushSongNextToRemote"
+      >
+        <Icon :icon="iconDevices" class="w-4 h-4 am-accent-text shrink-0" />
+        <span class="truncate">推给「{{ connect.activeRemoteHost?.deviceName }}」下一首</span>
       </button>
 
       <button

@@ -636,8 +636,13 @@ pub fn decode_dsd_file_into_deck(
             continue;
         }
 
+        let cur_out_rate = control
+            .output_sample_rate
+            .load(Ordering::Relaxed)
+            .max(out_rate.min(8_000))
+            .max(8_000);
         let speed = (control.speed_milli.load(Ordering::Relaxed) as f64 / 1000.0).clamp(0.5, 2.0);
-        let step = (TARGET_PCM_RATE as f64 * speed) / out_rate.max(8000) as f64;
+        let step = (TARGET_PCM_RATE as f64 * speed) / cur_out_rate as f64;
 
         let mut aborted_for_seek = false;
         while resample_pos < in_frames as f64 {

@@ -5,6 +5,7 @@ import { Icon } from '@iconify/vue';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconHistory from '@iconify/icons-tabler/history';
+import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconRadio from '@iconify/icons-tabler/radio';
 import iconRefresh from '@iconify/icons-tabler/refresh';
@@ -81,9 +82,50 @@ const greetingText = computed(() => {
 });
 
 const dailyHeroCover = computed(() => dailySongs.value[0]?.coverUrl || newSongs.value[0]?.coverUrl || '');
-const fmHeroCover = computed(
-  () => dailySongs.value[1]?.coverUrl || player.recentPlays[0]?.coverUrl || newSongs.value[1]?.coverUrl || '',
-);
+const isFmLivePlaying = computed(() => player.playMode === 'fm' && player.isPlaying);
+const fmHeroCover = computed(() => {
+  // 1. Live FM track cover updates in real time on every track change
+  if (player.playMode === 'fm' && player.currentSong?.coverUrl) {
+    return player.currentSong.coverUrl;
+  }
+  // 2. Selected style radio station cover when in radio mode
+  if (player.fmMode === 'radio' && player.fmStation?.coverUrl) {
+    return player.fmStation.coverUrl;
+  }
+  // 3. Remembered last played FM song cover
+  if (player.lastFmSong?.coverUrl) {
+    return player.lastFmSong.coverUrl;
+  }
+  // 4. Deterministic pool/mode-seeded fallback so changing FM style updates cover immediately
+  const pool = [
+    ...player.recentPlays.filter((s) => Boolean(s.coverUrl)),
+    ...dailySongs.value.slice(1).filter((s) => Boolean(s.coverUrl)),
+    ...newSongs.value.filter((s) => Boolean(s.coverUrl)),
+  ];
+  if (!pool.length) return '';
+  const seed = `${player.fmMode}:${player.fmPoolId}:${player.fmStation?.fmid || ''}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return pool[hash % pool.length]?.coverUrl || '';
+});
+const fmHeroCaption = computed(() => {
+  if (player.playMode === 'fm' && player.currentSong) {
+    return `${player.currentSong.title} · ${player.currentSong.artist}`;
+  }
+  if (player.lastFmSong?.title) {
+    return `上次漫游：${player.lastFmSong.title} · ${player.lastFmSong.artist}`;
+  }
+  return '无尽私人漫游 · 秒切队列';
+});
+function handleFmHeroPlayClick() {
+  if (player.playMode === 'fm' && player.currentSong) {
+    void player.togglePlay();
+    return;
+  }
+  void player.playPersonalFm();
+}
 const recentHeroCover = computed(() => player.recentPlays[0]?.coverUrl || newSongs.value[2]?.coverUrl || '');
 const dailyPosterFailed = ref(false);
 const fmPosterFailed = ref(false);
@@ -401,15 +443,18 @@ watch(
             <div
               class="dt-apple-poster dt-apple-poster-fm relative h-[220px] rounded-[18px] overflow-hidden shadow-[0_12px_32px_rgba(15,23,42,0.13)] dark:shadow-[0_16px_38px_rgba(0,0,0,0.52)] ring-1 ring-inset ring-black/6 dark:ring-white/12 transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-[0_18px_42px_rgba(15,23,42,0.22)]"
             >
-              <img
-                v-if="fmHeroCover && !fmPosterFailed"
-                :src="fmHeroCover"
-                alt=""
-                referrerpolicy="no-referrer"
-                class="absolute inset-0 w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                @error="fmPosterFailed = true"
-              />
-              <div v-else class="absolute inset-x-0 top-0 bottom-[66px] px-5 pt-4 pb-2 flex flex-col justify-between pointer-events-none">
+              <Transition name="fm-cover-fade">
+                <img
+                  v-if="fmHeroCover && !fmPosterFailed"
+                  :key="fmHeroCover"
+                  :src="fmHeroCover"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  class="absolute inset-0 w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                  @error="fmPosterFailed = true"
+                />
+              </Transition>
+              <div v-if="!fmHeroCover || fmPosterFailed" class="absolute inset-x-0 top-0 bottom-[66px] px-5 pt-4 pb-2 flex flex-col justify-between pointer-events-none">
                 <div class="flex items-center gap-1.5 text-white/85 text-[10.5px] font-bold tracking-[0.14em] uppercase">
                   <Icon :icon="iconRadio" class="w-3.5 h-3.5" />
                   <span>INFINITE RADIO</span>
@@ -430,15 +475,19 @@ watch(
                   >
                     切换电台风格
                   </button>
-                  <span class="text-[11px] text-white/75 truncate">无尽私人漫游 · 秒切队列</span>
+                  <span class="text-[11px] text-white/80 truncate">{{ fmHeroCaption }}</span>
                 </div>
                 <button
                   type="button"
                   class="w-10 h-10 rounded-full border border-white/25 bg-white/20 hover:bg-white text-white hover:text-[#111318] backdrop-blur-md flex items-center justify-center cursor-pointer transition-all duration-120 shrink-0 shadow-md"
-                  title="开始漫游电台"
-                  @click.stop="player.playPersonalFm()"
+                  :title="isFmLivePlaying ? '暂停私人电台' : '开始漫游电台'"
+                  @click.stop="handleFmHeroPlayClick"
                 >
-                  <Icon :icon="iconPlayerPlayFilled" class="w-4.5 h-4.5 translate-x-[0.5px]" />
+                  <Icon
+                    :icon="isFmLivePlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                    class="w-4.5 h-4.5"
+                    :class="isFmLivePlaying ? '' : 'translate-x-[0.5px]'"
+                  />
                 </button>
               </div>
             </div>

@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { Icon } from '@iconify/vue';
+import iconX from '@iconify/icons-tabler/x';
+import iconDevices from '@iconify/icons-tabler/devices';
+import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopUiMode } from '@/platform/runtime';
 import { initKugouEngine } from '@/services/kugou/kugouEngine';
 import { hydratePlaylistCoverCache } from '@/services/playback/playlistCoverResolver';
 import { checkForAppUpdate, FALLBACK_APP_VERSION, type ReleaseUpdateInfo } from '@/services/update/updateService';
+import { buildLocalSyncEnvelope, mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
 import { useSettingsStore } from '@/stores/settings';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePluginsStore } from '@/stores/plugins';
@@ -13,7 +18,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
-import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
 import NowPlayingSheet from '@/components/NowPlayingSheet.vue';
@@ -98,6 +103,162 @@ let pendingOpenNowPlayingOnConsent = false;
 let pendingDeepLinkOnConsent = '';
 let pendingOpenPluginIdOnConsent = '';
 let removeAfterEachHook: (() => void) | null = null;
+let mobileHostSnapTimer: ReturnType<typeof setInterval> | null = null;
+let cachedMobileStatsEnvelopeJson = '';
+const pullingContinueMobile = ref(false);
+
+function resolveMobileLyricPreview(): { currentLine: string; nextLine: string } {
+  const lines = player.lyrics.lines;
+  if (!lines.length) return { currentLine: '', nextLine: '' };
+  const s = player.currentSong;
+  const trackKey = s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
+  const offsetMs = trackKey ? settings.getLyricOffset(trackKey) : 0;
+  const posMs = player.getInterpolatedTimeMs() + offsetMs;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].startMs <= posMs + 60) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const active = ans >= 0 ? lines[ans] : lines[0];
+  const next = ans >= 0 ? lines[ans + 1] : lines[1];
+  return {
+    currentLine: active?.text?.trim() || '',
+    nextLine: next?.text?.trim() || '',
+  };
+}
+
+async function refreshCachedMobileStatsEnvelope() {
+  if (desktopMode.value) return;
+  try {
+    const env = await buildLocalSyncEnvelope();
+    cachedMobileStatsEnvelopeJson = JSON.stringify(env);
+  } catch {
+    // non-fatal
+  }
+}
+
+function emitMobileHostSnapshotNow() {
+  if (desktopMode.value || !plugins.hasDeviceConnectCapability || !settings.connectAllowControlled) return;
+  const s = player.currentSong;
+  const lp = resolveMobileLyricPreview();
+  void connect.pushPcPlaybackSnapshot({
+    title: s?.title || '',
+    artist: s?.artist || '',
+    album: s?.album || '',
+    coverUrl: s?.coverUrl || '',
+    isPlaying: player.isPlaying,
+    positionMs: Math.round(player.getInterpolatedTimeMs()),
+    durationMs: Math.round(player.durationMs || (s?.duration || 0) * 1000),
+    volume: 1,
+    playMode: player.playMode,
+    isFavorite: player.isCurrentFavorite,
+    lyricLine: lp.currentLine,
+    nextLyricLine: lp.nextLine,
+    qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
+    queueJson: JSON.stringify(player.queue.slice(0, 120)),
+    currentIndex: player.currentIndex,
+    statsJson: cachedMobileStatsEnvelopeJson || JSON.stringify({ totalSeconds: stats.totalSeconds }),
+  });
+}
+
+async function activateMobileHostRuntime() {
+  if (desktopMode.value || !onlineServicesStarted) return;
+  if (!plugins.hasDeviceConnectCapability || !settings.connectAllowControlled) return;
+  await connect.hydrateConfig();
+  await connect.syncAccountFingerprintToPc(accounts.activeAccount?.userid);
+  await connect.bindAndroidConnectHost({
+    onRemoteCommand(command, value) {
+      if (command === 'toggle') void player.togglePlay();
+      else if (command === 'play') void player.togglePlay(true);
+      else if (command === 'pause') void player.togglePlay(false);
+      else if (command === 'next') void player.next();
+      else if (command === 'previous') void player.previous(true);
+      else if (command === 'seek' && typeof value === 'number') void player.seek(value);
+      else if (command === 'favorite' && player.currentSong) void player.toggleFavorite(player.currentSong);
+      else if (command === 'playMode') player.cyclePlayMode();
+    },
+    async onHandoffIncoming(payload, fromName) {
+      if (payload.queue.length > 0) {
+        await player.applyHandoffState(payload);
+        emitMobileHostSnapshotNow();
+        ui.showToast(`已从「${fromName}」精准接力播放`);
+      }
+    },
+    onHandoffPulled(toName) {
+      if (player.isPlaying) {
+        void player.togglePlay(false);
+      }
+      emitMobileHostSnapshotNow();
+      ui.showToast(`已无缝流转至「${toName}」继续播放`);
+    },
+    onQueueInsertNext(song, fromName) {
+      player.addToQueueNext(song);
+      emitMobileHostSnapshotNow();
+      ui.showToast(`已将「${fromName}」推送的《${song.title}》加入下一首播放`);
+    },
+    onStatsMerge(payload, fromName) {
+      void mergeIncomingLanStatsPayload(payload).then(() => {
+        void refreshCachedMobileStatsEnvelope();
+        ui.showToast(`已与「${fromName}」完成听歌档案双向累加同步`);
+      });
+    },
+    onPeerConnected(peer) {
+      ui.showToast(`「${peer.deviceName || '弥音设备'}」已连接本机`, 2600);
+    },
+    onPeerDisconnected(ev) {
+      const label = ev.deviceName || '远端设备';
+      const msg =
+        ev.reason === 'client_disconnect'
+          ? `「${label}」已主动断开弥音接力连接`
+          : ev.reason === 'host_revoked'
+            ? `已移除设备「${label}」的连接授权`
+            : `「${label}」已离线断开连接`;
+      ui.showToast(msg, 3000);
+    },
+  });
+  await refreshCachedMobileStatsEnvelope();
+  emitMobileHostSnapshotNow();
+  if (mobileHostSnapTimer) clearInterval(mobileHostSnapTimer);
+  mobileHostSnapTimer = setInterval(() => {
+    emitMobileHostSnapshotNow();
+  }, 500);
+}
+
+function stopMobileHostRuntime() {
+  if (mobileHostSnapTimer) {
+    clearInterval(mobileHostSnapTimer);
+    mobileHostSnapTimer = null;
+  }
+  if (!desktopMode.value) {
+    void connect.deactivateAndroidConnectHost();
+  }
+}
+
+async function handleContinueFromRemoteOnMobile() {
+  if (pullingContinueMobile.value) return;
+  pullingContinueMobile.value = true;
+  try {
+    echoSystem.haptic('medium');
+    const sourceName = connect.continuePlayingPrompt?.deviceName || connect.activeRemoteHost?.deviceName || '其他设备';
+    const res = await connect.pullHandoffFromRemoteHost();
+    if (res.ok && res.queue.length > 0) {
+      connect.dismissContinuePlayingPrompt();
+      await player.applyHandoffState(res);
+      ui.showToast(`已从「${sourceName}」无缝接力继续播放`);
+    } else {
+      ui.showToast(res.error || '未能拉取对方播放队列', 2600);
+    }
+  } finally {
+    pullingContinueMobile.value = false;
+  }
+}
 
 function openRequestedPluginSurface(pluginId: string) {
   const cleanId = String(pluginId || '').trim();
@@ -163,9 +324,18 @@ function startOnlineServicesOnce() {
     void plugins.runLaunchHooks();
   }, 2000);
 
-  // Plugin-gated mobile LAN auto-discovery & same-account PC handshake
+  // Plugin-gated mobile LAN auto-discovery, symmetric host mode & smart linkage
+  connect.configureSmartBehavior({
+    isLocalPlaying: () => player.isPlaying,
+    isContinuePromptEnabled: () => settings.connectContinuePromptEnabled,
+    isExclusivePlaybackEnabled: () => settings.connectExclusivePlayback,
+    getUserId: () => accounts.activeAccount?.userid,
+  });
   if (!desktopMode.value && plugins.hasDeviceConnectCapability) {
     void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
+    if (settings.connectAllowControlled) {
+      void activateMobileHostRuntime();
+    }
   }
 
   // Automatic cold-start update check (queues gracefully behind Splash & Compliance modal)
@@ -284,18 +454,48 @@ watch(
     player.syncNativeContextAndCatalog(false);
     if (!desktopMode.value && onlineServicesStarted && plugins.hasDeviceConnectCapability) {
       void connect.scanLanHostsOnce(accounts.activeAccount?.userid);
+      if (settings.connectAllowControlled) {
+        void connect.syncAccountFingerprintToPc(accounts.activeAccount?.userid);
+      }
     }
   },
 );
 
 watch(
-  () => plugins.hasDeviceConnectCapability,
-  (enabled) => {
+  () => [plugins.hasDeviceConnectCapability, settings.connectAllowControlled] as const,
+  ([enabled, allowControlled]) => {
     if (desktopMode.value || !onlineServicesStarted) return;
     if (enabled && !(typeof document !== 'undefined' && document.hidden)) {
       void connect.startMobileAutoSynergy(() => accounts.activeAccount?.userid);
+    } else if (!enabled) {
+      connect.stopMobileAutoSynergy({ pluginDisabled: true });
+    }
+    if (enabled && allowControlled) {
+      void activateMobileHostRuntime();
     } else {
-      connect.stopMobileAutoSynergy({ pluginDisabled: !enabled });
+      stopMobileHostRuntime();
+    }
+  },
+);
+
+watch(
+  () => player.isPlaying,
+  (playing) => {
+    if (desktopMode.value) return;
+    if (playing) {
+      void connect.notifyLocalPlaybackStarted();
+    } else {
+      connect.evaluateContinuePlayingPrompt(false);
+    }
+    emitMobileHostSnapshotNow();
+  },
+);
+
+watch(
+  () => [player.currentSong?.id, player.currentIndex, stats.totalSeconds] as const,
+  () => {
+    if (!desktopMode.value && plugins.hasDeviceConnectCapability && settings.connectAllowControlled) {
+      emitMobileHostSnapshotNow();
     }
   },
 );
@@ -326,6 +526,7 @@ onUnmounted(() => {
   }
   if (!desktopMode.value) {
     connect.stopMobileAutoSynergy();
+    stopMobileHostRuntime();
   }
   if (autoUpdatePromptTimer) {
     clearTimeout(autoUpdatePromptTimer);
@@ -476,6 +677,70 @@ onMounted(async () => {
   <MobileConnectSheet v-if="mountedOverlays.connect && !desktopMode" />
   <ComplianceDisclaimerModal />
   <SplashOverlay @done="onSplashDone" />
+
+  <!-- Smart Continue-Playing Floating Liquid Glass Capsule (Mobile / Tablet) -->
+  <Transition name="am-toast">
+    <div
+      v-if="
+        !desktopMode &&
+        complianceReady &&
+        plugins.hasDeviceConnectCapability &&
+        connect.continuePlayingPrompt &&
+        !ui.nowPlayingOpen &&
+        !ui.connectSheetOpen
+      "
+      data-mobile-continue-capsule
+      class="fixed left-3 right-3 z-[72] rounded-full lg-capsule px-2.5 py-2 flex items-center gap-2.5 shadow-lg"
+      :style="{
+        bottom: player.currentSong
+          ? 'calc(var(--safe-bottom) + 128px)'
+          : 'calc(var(--safe-bottom) + 74px)',
+      }"
+    >
+      <img
+        v-if="connect.continuePlayingPrompt.coverUrl"
+        :src="connect.continuePlayingPrompt.coverUrl"
+        alt=""
+        referrerpolicy="no-referrer"
+        class="w-9 h-9 rounded-full object-cover shrink-0 shadow-xs bg-[var(--bg-subtle)]"
+      />
+      <div
+        v-else
+        class="w-9 h-9 rounded-full bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+      >
+        <Icon :icon="iconDevices" class="w-4.5 h-4.5" />
+      </div>
+      <div class="min-w-0 flex-1 leading-tight">
+        <div class="text-[11px] font-semibold am-accent-text truncate">
+          继续播放 · {{ formatDevicePlatformLabel(connect.continuePlayingPrompt.platform) }}「{{ connect.continuePlayingPrompt.deviceName }}」
+        </div>
+        <div class="text-[12.5px] font-bold text-[var(--text-primary)] truncate mt-0.5">
+          {{ connect.continuePlayingPrompt.title }}
+          <span v-if="connect.continuePlayingPrompt.artist" class="font-normal text-[var(--text-secondary)]">
+            · {{ connect.continuePlayingPrompt.artist }}
+          </span>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="h-8 px-3 rounded-full border-0 am-accent-bg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 am-tap"
+        :disabled="pullingContinueMobile"
+        data-mobile-continue-btn
+        @click="handleContinueFromRemoteOnMobile"
+      >
+        <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5" />
+        <span>{{ pullingContinueMobile ? '接力中' : '继续播放' }}</span>
+      </button>
+      <button
+        type="button"
+        class="w-7 h-7 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 am-tap"
+        aria-label="关闭续播提示"
+        @click="connect.dismissContinuePlayingPrompt()"
+      >
+        <Icon :icon="iconX" class="w-3.5 h-3.5" />
+      </button>
+    </div>
+  </Transition>
 
   <!-- Lightweight Non-Intrusive Offline Status Pill (ONLY visible while truly offline) -->
   <Transition name="am-toast">

@@ -60,4 +60,4 @@ This project incorporates and builds upon the following open-source libraries, f
 
 ---
 
-If any copyright holder or open-source author believes an attribution or license notice is missing or inaccurate, please open an issue at https://github.com/xhd2005/puretone/issues and we will update it promptly.
+If any copyright holder or open-source author believes an attribution or license notice is missing or inaccurate, please open an issue at https://github.com/HaydenXue/puretone/issues and we will update it promptly.

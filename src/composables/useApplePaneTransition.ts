@@ -10,20 +10,15 @@ export interface ApplePaneTransitionApi {
 }
 
 /**
- * Apple iOS 26 UINavigationController-parity simultaneous parallax pane state machine.
+ * Apple iOS 26 Segmented Tab Micro-Lift Fade Pane State Machine.
  *
  * Works with persistent `.pt-pane-stage` / `.pt-pane` containers (ZERO DOM unmount,
- * ZERO `mode="out-in"` blank gap, ZERO transient `will-change` / `scale()` WebView flash):
- * - Forward (prev < next): incoming slides `100% -> 0` on top (`z-index: 6`, left micro-shadow);
- *   outgoing recedes `0 -> -28%` + `opacity: 0.86` (`z-index: 4`).
- * - Backward (prev > next): outgoing slides `0 -> 100%` on top (`z-index: 6`, left micro-shadow);
- *   incoming returns `-28%` + `0.86` -> `0` (`z-index: 4`).
- * - Skipped middle panes jump instantly with `is-idle` (`transition: none`) so jumping `0 -> 3`
- *   never flashes panes `1` or `2`.
+ * ZERO `mode="out-in"` blank gap, ZERO transient `will-change` / `scale()` WebView flash,
+ * independent scroll per tab, and unified `.ios-tab` micro-lift fade matching AppShell & Plugin panels).
  */
 export function useApplePaneTransition(
   activeIndex: ComputedRef<number> | Ref<number>,
-  durationMs = 390,
+  durationMs = 260,
 ): ApplePaneTransitionApi {
   const leavingIndex = ref(-1);
   const direction = ref<ApplePaneDirection>('forward');

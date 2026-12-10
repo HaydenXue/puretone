@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -54,6 +55,10 @@ class MainActivity : BridgeActivity() {
         registerPlugin(EchoSystemPlugin::class.java)
         super.onCreate(savedInstanceState)
 
+        // Always bind hardware volume keys to STREAM_MUSIC so connecting Bluetooth mid-playback
+        // never gets stuck adjusting ringtone or voice-call volume instead of media volume.
+        volumeControlStream = AudioManager.STREAM_MUSIC
+
         // Edge-to-edge layout for iOS 26 Liquid Glass full-bleed bars & punch-hole safe fullscreen landscape
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Lock deep dark window + WebView backdrop so async WebView resize during rotation never exposes white
@@ -93,6 +98,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        volumeControlStream = AudioManager.STREAM_MUSIC
         activeActivityRef = WeakReference(this)
         EchoPlaybackService.setAppInForeground(true)
         requestHighRefreshRate()

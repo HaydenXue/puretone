@@ -80,9 +80,35 @@ function pluginBadgeClass(tone?: MelunePanelBadge['tone']): string {
 }
 
 const dailyHeroCover = computed(() => dailySongs.value[0]?.coverUrl || newSongs.value[0]?.coverUrl || '');
-const fmHeroCover = computed(
-  () => dailySongs.value[1]?.coverUrl || player.recentPlays[0]?.coverUrl || newSongs.value[1]?.coverUrl || '',
-);
+const fmHeroCover = computed(() => {
+  if (player.playMode === 'fm' && player.currentSong?.coverUrl) {
+    return player.currentSong.coverUrl;
+  }
+  if (player.fmMode === 'radio' && player.fmStation?.coverUrl) {
+    return player.fmStation.coverUrl;
+  }
+  if (player.lastFmSong?.coverUrl) {
+    return player.lastFmSong.coverUrl;
+  }
+  const pool = [
+    ...player.recentPlays.filter((s) => Boolean(s.coverUrl)),
+    ...dailySongs.value.slice(1).filter((s) => Boolean(s.coverUrl)),
+    ...newSongs.value.filter((s) => Boolean(s.coverUrl)),
+  ];
+  if (!pool.length) return '';
+  const seed = `${player.fmMode}:${player.fmPoolId}:${player.fmStation?.fmid || ''}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return pool[hash % pool.length]?.coverUrl || '';
+});
+const fmHeroSubtitle = computed(() => {
+  if (player.playMode === 'fm' && player.currentSong) {
+    return `${player.currentSong.title} · ${player.currentSong.artist}`;
+  }
+  return player.fmSummaryLabel;
+});
 
 function openPlaylist(pl: PlaylistSummary) {
   void router.push({
@@ -293,7 +319,9 @@ watch(
             data-home-fm-poster
             @click="router.push('/fm')"
           >
-            <img v-if="fmHeroCover" :src="fmHeroCover" alt="" class="poster-bg-img" />
+            <Transition name="fm-cover-fade">
+              <img v-if="fmHeroCover" :key="fmHeroCover" :src="fmHeroCover" alt="" class="poster-bg-img" />
+            </Transition>
             <div class="poster-scrim scrim-fm" />
             <div class="poster-body">
               <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
@@ -303,7 +331,7 @@ watch(
               <div class="mt-auto">
                 <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.fmTitle') }}</div>
                 <div class="flex items-center justify-between gap-2 mt-1.5">
-                  <span class="text-[12px] text-white/80 truncate">{{ player.fmSummaryLabel }}</span>
+                  <span class="text-[12px] text-white/80 truncate">{{ fmHeroSubtitle }}</span>
                   <button
                     type="button"
                     class="poster-play-btn lg-fluid-btn am-tap shrink-0 border-0"

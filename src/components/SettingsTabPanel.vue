@@ -1595,7 +1595,7 @@ async function handleCopyDiagnostics() {
                 <button
                   type="button"
                   class="h-8 px-2 rounded-xl bg-[var(--bg-card)] border-0 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] am-tap truncate"
-                  @click="openExternalLink('https://github.com/xhd2005/melune-plugins')"
+                  @click="openExternalLink('https://github.com/HaydenXue/melune-plugins')"
                 >
                   <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text shrink-0" />
                   <span class="truncate">{{ t('about.pluginRepoLabel') }}</span>
@@ -1614,7 +1614,7 @@ async function handleCopyDiagnostics() {
                   <Icon :icon="iconBrandGithub" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                   <span class="truncate">{{ t('about.repoTitle') }}</span>
                 </span>
-                <span class="text-[11.5px] text-[var(--text-tertiary)] font-mono shrink-0">xhd2005/puretone ↗</span>
+                <span class="text-[11.5px] text-[var(--text-tertiary)] font-mono shrink-0">HaydenXue/puretone · ★ Star ↗</span>
               </button>
               <button
                 type="button"

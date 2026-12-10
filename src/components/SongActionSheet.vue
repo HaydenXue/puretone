@@ -22,12 +22,14 @@ import iconDownload from '@iconify/icons-tabler/download';
 import iconClock from '@iconify/icons-tabler/clock';
 import iconSun from '@iconify/icons-tabler/sun';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
+import iconDevices from '@iconify/icons-tabler/devices';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore, type KeepScreenOnMode } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -39,7 +41,22 @@ const playlistsStore = usePlaylistsStore();
 const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
+const connect = useConnectStore();
 const { t } = useI18n();
+
+const canPushNextToRemote = computed(
+  () => Boolean(plugins.hasDeviceConnectCapability && connect.isHostOnline && connect.activeRemoteHost),
+);
+
+async function pushSongNextToRemote() {
+  if (!song.value || !connect.activeRemoteHost) return;
+  const s = song.value;
+  const targetName = connect.activeRemoteHost.deviceName;
+  echoSystem.haptic('medium');
+  close();
+  const ok = await connect.pushSongNextToRemoteHost(s);
+  ui.showToast(ok ? `已推送《${s.title}》到「${targetName}」下一首播放` : connect.lastActionError || '推送失败');
+}
 
 const song = computed(() => ui.actionSheetSong);
 const playlistCtx = computed(() => ui.actionSheetContext);
@@ -414,6 +431,21 @@ async function copyTitle() {
 
             <!-- Discover & Playlist Management Actions (Apple Settings Squircle Badges) -->
             <div class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+              <button
+                v-if="canPushNextToRemote"
+                type="button"
+                class="sheet-item am-tap"
+                data-song-action-push-next-remote
+                @click="pushSongNextToRemote"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#34c759]/14 text-[#2fb350]">
+                    <Icon :icon="iconDevices" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold">推送到「{{ connect.activeRemoteHost?.deviceName }}」下一首</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
               <button type="button" class="sheet-item am-tap" @click="openAddToPlaylist">
                 <span class="flex items-center gap-2.5 min-w-0">
                   <span class="sas-row-icon bg-[#ff2d55]/12 text-[#ff2d55]">

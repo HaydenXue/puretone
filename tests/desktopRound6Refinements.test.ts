@@ -176,9 +176,9 @@ describe('MELUNE Desktop Round 6 Refinements & Guardrails', () => {
     vi.useRealTimers();
 
     const glassCss = read('src/desktop/desktop-glass.css');
-    expect(glassCss).toContain('::-webkit-scrollbar-button');
-    expect(glassCss).toContain('background-color: transparent;');
-    expect(glassCss).toContain('[data-dt-scrolling="true"]::-webkit-scrollbar-thumb');
+    expect(glassCss).toContain('scrollbar-width: none !important;');
+    expect(glassCss).toContain('.dt-floating-scrollbar');
+    expect(glassCss).toContain('.dt-floating-scrollbar-thumb');
 
     const shellSrc = read('src/desktop/DesktopShell.vue');
     expect(shellSrc).toContain('useDesktopOverlayScrollbars()');

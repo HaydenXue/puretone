@@ -225,7 +225,7 @@ const categories = computed<
     icon: iconInfoCircle,
     gradient: 'linear-gradient(135deg, #3456be 0%, #fa2d48 100%)',
     keywords:
-      'network update mirror channel stable beta github about brand philosophy author xhd2005 melune changelog diagnostics disclaimer 更新 镜像 渠道 关于 弥音 品牌释义 作者 官网 日志 诊断',
+      'network update mirror channel stable beta github about brand philosophy author haydenxue xhd2005 melune changelog diagnostics disclaimer 更新 镜像 渠道 关于 弥音 品牌释义 作者 官网 日志 诊断',
   },
 ]);
 

@@ -4,18 +4,24 @@ import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconX from '@iconify/icons-tabler/x';
 import iconUpload from '@iconify/icons-tabler/upload';
+import iconDevices from '@iconify/icons-tabler/devices';
+import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
-import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
 import { buildLocalSyncEnvelope, mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { isDesktopRuntime, prewarmTauriBindings } from '@/platform/runtime';
-import { tauriSystemBridge, type DesktopLyricsSyncPayload } from '@/platform/tauriBridges';
+import {
+  tauriSystemBridge,
+  type DesktopLyricsSyncPayload,
+  type TrayMenuSyncPayload,
+} from '@/platform/tauriBridges';
 import DesktopTitlebar from './DesktopTitlebar.vue';
 import DesktopSidebar from './DesktopSidebar.vue';
 import DesktopPlayerDock from './DesktopPlayerDock.vue';
@@ -48,15 +54,19 @@ useDesktopOverlayScrollbars();
 let unlistenWindowState: (() => void) | null = null;
 let unlistenLyricsState: (() => void) | null = null;
 let unlistenTrayHint: (() => void) | null = null;
+let unlistenOutputDevice: (() => void) | null = null;
+let unlistenTrayCommand: (() => void) | null = null;
 let lyricsSyncTimer: ReturnType<typeof setInterval> | null = null;
 let connectSnapTimer: ReturnType<typeof setInterval> | null = null;
 let lyricsCmdChannel: BroadcastChannel | null = null;
 let lyricsSyncChannel: BroadcastChannel | null = null;
+let traySyncChannel: BroadcastChannel | null = null;
 let lastLyricsBroadcastKey = '';
 let autoCollapsedByNarrowInspector = false;
 let autoCollapsedByCompactViewport = false;
 let lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1360;
 const audioFileDragOver = ref(false);
+const pullingContinueDesktop = ref(false);
 let audioDragDepth = 0;
 
 function isExternalAudioDrag(e: DragEvent): boolean {
@@ -365,6 +375,12 @@ watch(
 
 async function activatePcConnectRuntime() {
   if (!isDesktopRuntime()) return;
+  connect.configureSmartBehavior({
+    isLocalPlaying: () => player.isPlaying,
+    isContinuePromptEnabled: () => settings.connectContinuePromptEnabled,
+    isExclusivePlaybackEnabled: () => settings.connectExclusivePlayback,
+    getUserId: () => accounts.activeAccount?.userid,
+  });
   await connect.hydrateConfig();
   await connect.syncAccountFingerprintToPc(accounts.activeAccount?.userid);
   await connect.bindPcConnectHost({
@@ -392,6 +408,11 @@ async function activatePcConnectRuntime() {
       }
       emitPcConnectSnapshotNow();
       ui.showToast(`已无缝流转至「${toName}」继续播放`);
+    },
+    onQueueInsertNext(song, fromName) {
+      player.addToQueueNext(song);
+      emitPcConnectSnapshotNow();
+      ui.showToast(`已将「${fromName}」推送的《${song.title}》加入下一首播放`);
     },
     onStatsMerge(payload, fromName) {
       void mergeIncomingLanStatsPayload(payload).then(() => {
@@ -474,11 +495,42 @@ function emitPcConnectSnapshotNow() {
 }
 
 watch(
-  () => [player.isPlaying, player.currentSong?.id, player.currentIndex] as const,
+  () => player.isPlaying,
+  (playing) => {
+    if (playing) {
+      void connect.notifyLocalPlaybackStarted();
+    } else {
+      connect.evaluateContinuePlayingPrompt(false);
+    }
+    emitPcConnectSnapshotNow();
+  },
+);
+
+watch(
+  () => [player.currentSong?.id, player.currentIndex] as const,
   () => {
     emitPcConnectSnapshotNow();
   },
 );
+
+async function handleContinueFromRemoteOnDesktop() {
+  if (pullingContinueDesktop.value) return;
+  pullingContinueDesktop.value = true;
+  try {
+    const sourceName = connect.continuePlayingPrompt?.deviceName || connect.activeRemoteHost?.deviceName || '移动设备';
+    const res = await connect.pullHandoffFromRemoteHost();
+    if (res.ok && res.queue.length > 0) {
+      connect.dismissContinuePlayingPrompt();
+      await player.applyHandoffState(res);
+      emitPcConnectSnapshotNow();
+      ui.showToast(`已从「${sourceName}」无缝接力到电脑播放`);
+    } else {
+      ui.showToast(res.error || '未能拉取对方播放队列', 2600);
+    }
+  } finally {
+    pullingContinueDesktop.value = false;
+  }
+}
 
 function stopPcConnectRuntime() {
   if (connectSnapTimer !== null) {
@@ -548,6 +600,63 @@ watch(
   { immediate: true, deep: true },
 );
 
+function pushTrayMenuSnapshot() {
+  if (!isDesktopRuntime()) return;
+  const s = player.currentSong;
+  const dur = player.durationMs || (s?.duration ? s.duration * 1000 : 0);
+  const pos = player.getInterpolatedTimeMs();
+  const isDark =
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true;
+  const accentColor =
+    settings.accentMode === 'classic-red'
+      ? '#fa2d48'
+      : settings.accentMode === 'apple-red'
+        ? '#6b96ff'
+        : player.palette?.accentDark || '#fa2d48';
+  const payload: TrayMenuSyncPayload = {
+    title: s?.title || '',
+    artist: s?.artist || '',
+    coverUrl: s?.coverUrl || '',
+    isPlaying: player.isPlaying,
+    isFavorite: player.isCurrentFavorite,
+    progress: dur > 0 ? Math.max(0, Math.min(1, pos / dur)) : 0,
+    volume: desktop.volume,
+    muted: desktop.muted,
+    miniMode: desktop.miniPlayerMode,
+    lyricsVisible: desktop.desktopLyricsState.visible,
+    lyricsLocked: desktop.desktopLyricsState.locked,
+    dark: isDark,
+    accentColor,
+  };
+  void tauriSystemBridge.syncTrayState(payload).catch(() => {});
+  try {
+    traySyncChannel?.postMessage({ type: 'state', payload });
+  } catch {
+    // ignore
+  }
+}
+
+watch(
+  () => [
+    player.currentSong?.id,
+    player.currentSong?.coverUrl,
+    player.isPlaying,
+    player.isCurrentFavorite,
+    Math.floor(player.currentTimeMs / 2500),
+    desktop.volume,
+    desktop.muted,
+    desktop.miniPlayerMode,
+    desktop.desktopLyricsState.visible,
+    desktop.desktopLyricsState.locked,
+    settings.appearance,
+    settings.accentMode,
+    player.palette?.accentDark,
+  ],
+  () => {
+    pushTrayMenuSnapshot();
+  },
+);
+
 onMounted(async () => {
   if (typeof document !== 'undefined') {
     document.body.classList.add('is-desktop-mode');
@@ -577,6 +686,7 @@ onMounted(async () => {
   if (typeof BroadcastChannel !== 'undefined') {
     lyricsCmdChannel = new BroadcastChannel('melune-desktop-lyrics-cmd');
     lyricsSyncChannel = new BroadcastChannel('melune-desktop-lyrics-sync');
+    traySyncChannel = new BroadcastChannel('melune-tray-menu');
     lyricsCmdChannel.onmessage = (ev) => {
       const action = ev.data?.action;
       if (action === 'togglePlay') void player.togglePlay();
@@ -621,6 +731,30 @@ onMounted(async () => {
         desktop.trayHintVisible = true;
       })
       .catch(() => null);
+    unlistenOutputDevice = await echoPlayer
+      .onOutputDeviceChanged((ev) => {
+        void desktop.refreshOutputDevices();
+        if (ev.isAuto && ev.deviceName) {
+          const prefix = ev.fellBackToDefault ? '原输出设备已断开，已自动切回：' : '音频输出已自动切换：';
+          ui.showToast(`${prefix}${ev.deviceName}`, 2400);
+        }
+      })
+      .catch(() => null);
+    unlistenTrayCommand = await tauriSystemBridge
+      .onTrayCommand((ev) => {
+        if (ev.action === 'toggle_favorite' && player.currentSong) {
+          void player.toggleFavorite(player.currentSong);
+        } else if (ev.action === 'volume' && typeof ev.value === 'number') {
+          desktop.setVolume(ev.value);
+        } else if (ev.action === 'toggle_mute') {
+          desktop.toggleMute();
+        } else if (ev.action === 'open_settings') {
+          void router.push('/settings');
+        }
+        pushTrayMenuSnapshot();
+      })
+      .catch(() => null);
+    pushTrayMenuSnapshot();
   }
 });
 
@@ -649,8 +783,17 @@ onUnmounted(() => {
     unlistenTrayHint();
     unlistenTrayHint = null;
   }
+  if (unlistenOutputDevice) {
+    unlistenOutputDevice();
+    unlistenOutputDevice = null;
+  }
+  if (unlistenTrayCommand) {
+    unlistenTrayCommand();
+    unlistenTrayCommand = null;
+  }
   lyricsCmdChannel?.close();
   lyricsSyncChannel?.close();
+  traySyncChannel?.close();
 });
 </script>
 
@@ -704,6 +847,55 @@ onUnmounted(() => {
               </KeepAlive>
             </router-view>
           </div>
+
+          <!-- Smart Continue-Playing Floating Capsule (Phone / Tablet currently playing -> 1-click resume on PC) -->
+          <Transition name="dt-popover">
+            <div
+              v-if="plugins.hasDeviceConnectCapability && connect.continuePlayingPrompt && !connect.handoffSuggestion"
+              class="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[92px] z-[35] dt-popover rounded-full pl-2 pr-2 py-1.5 flex items-center gap-2.5 max-w-[490px]"
+              data-desktop-continue-capsule
+            >
+              <img
+                v-if="connect.continuePlayingPrompt.coverUrl"
+                :src="connect.continuePlayingPrompt.coverUrl"
+                class="w-7.5 h-7.5 rounded-full object-cover shrink-0 bg-[var(--bg-subtle)]"
+                alt=""
+              />
+              <div
+                v-else
+                class="w-7.5 h-7.5 rounded-full bg-[var(--bg-subtle)] am-accent-text flex items-center justify-center shrink-0"
+              >
+                <Icon :icon="iconDevices" class="w-4 h-4" />
+              </div>
+              <div class="min-w-0 text-[11.5px] leading-tight">
+                <div class="font-semibold text-[var(--text-primary)] truncate">
+                  继续播放{{ formatDevicePlatformLabel(connect.continuePlayingPrompt.platform) }}「{{ connect.continuePlayingPrompt.deviceName }}」
+                </div>
+                <div class="text-[10.5px] text-[var(--text-secondary)] truncate">
+                  {{ connect.continuePlayingPrompt.title }}
+                  <span v-if="connect.continuePlayingPrompt.artist"> · {{ connect.continuePlayingPrompt.artist }}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="h-7 px-3 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer dt-spring-press shrink-0"
+                :disabled="pullingContinueDesktop"
+                data-desktop-continue-btn
+                @click="handleContinueFromRemoteOnDesktop"
+              >
+                <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3" />
+                <span>{{ pullingContinueDesktop ? '接力中' : '立即接力' }}</span>
+              </button>
+              <button
+                type="button"
+                class="w-6 h-6 rounded-full border-0 bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="关闭续播提示"
+                @click="connect.dismissContinuePlayingPrompt()"
+              >
+                <Icon :icon="iconX" class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </Transition>
 
           <!-- Plugin-Driven Continuity Handoff Floating Capsule (auto-dismisses after 6.5s) -->
           <Transition name="dt-popover">

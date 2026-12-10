@@ -223,13 +223,15 @@ export function computeCoverCarouselLayout(
   const nextTx = safeStride + clampedX;
   const nextScale = Number((0.84 + nextFocus * (baseScale - 0.84)).toFixed(4));
   const nextRotY = Number(((1 - nextFocus) * 14).toFixed(2));
-  const nextOpacity = Number((0.40 + nextFocus * 0.60).toFixed(3));
+  // Strictly 0 when resting or swiping right so the inactive sibling card NEVER bleeds through!
+  const nextOpacity = p < -0.001 ? Number(Math.min(1, nextFocus * 1.35).toFixed(3)) : 0;
 
   const prevFocus = Math.max(0, Math.min(1, p));
   const prevTx = -safeStride + clampedX;
   const prevScale = Number((0.84 + prevFocus * (baseScale - 0.84)).toFixed(4));
   const prevRotY = Number((-(1 - prevFocus) * 14).toFixed(2));
-  const prevOpacity = Number((0.40 + prevFocus * 0.60).toFixed(3));
+  // Strictly 0 when resting or swiping left so the previous card NEVER flashes during a left swipe!
+  const prevOpacity = p > 0.001 ? Number(Math.min(1, prevFocus * 1.35).toFixed(3)) : 0;
 
   return {
     prev: {

@@ -25,8 +25,8 @@ use convolver::{
     LocalSpatialEffectEntry,
 };
 use decoder::{
-    decode_file_into_deck, decode_source_into_deck, list_output_devices, resolve_output_device,
-    DesktopAudioOutputDevice,
+    decode_file_into_deck, decode_source_into_deck, list_output_devices,
+    resolve_effective_default_device_name, resolve_output_device, DesktopAudioOutputDevice,
 };
 use dsp::preset_bands;
 use loudness::LoudnessStats;
@@ -144,6 +144,15 @@ pub struct TrackAutoAdvancedEvent {
     pub transition_mode: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputDeviceChangedEvent {
+    pub device_name: String,
+    pub sample_rate: u32,
+    pub is_auto: bool,
+    pub fell_back_to_default: bool,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OkResult {
@@ -220,7 +229,7 @@ pub struct AudioEngineState {
     active_file: Mutex<Option<PathBuf>>,
     active_stream: Mutex<Option<Arc<ProgressiveStreamState>>>,
     active_audio_track_index: Mutex<Option<i32>>,
-    preferred_device: Mutex<Option<String>>,
+    preferred_device: Arc<Mutex<Option<String>>>,
     track_seq: AtomicU64,
     is_buffering: AtomicBool,
     volume: Mutex<f32>,
@@ -247,53 +256,150 @@ impl AudioEngineState {
         let _ = std::fs::create_dir_all(&spatial_ir_dir);
 
         let mixer = Arc::new(MixerSharedState::new(48_000));
+        let preferred_device = Arc::new(Mutex::new(None::<String>));
 
         // Dedicated OS thread owning the !Send cpal::Stream (WASAPI COM thread-safe!)
+        // Also monitors Windows default output changes (Bluetooth/wired headphones connect/disconnect)
+        // and recovers automatically from cpal StreamError::DeviceNotAvailable without dropping streams.
         let (output_tx, output_rx) = mpsc::channel::<OutputThreadMsg>();
         let out_mixer = mixer.clone();
+        let out_app = app.clone();
+        let out_pref = preferred_device.clone();
         thread::spawn(move || {
             let mut active_stream: Option<mixer::PersistentAudioOutput> = None;
-            while let Ok(msg) = output_rx.recv() {
-                match msg {
-                    OutputThreadMsg::Ensure {
+            let mut tracked_preferred: Option<String> = None;
+            let mut poll_ticks: u32 = 0;
+
+            loop {
+                match output_rx.recv_timeout(Duration::from_millis(350)) {
+                    Ok(OutputThreadMsg::Ensure {
                         preferred_device,
                         reply,
-                    } => {
+                    }) => {
+                        tracked_preferred =
+                            preferred_device.filter(|s| !s.trim().is_empty());
                         if let Some(existing) = active_stream.as_ref() {
-                            let _ = reply.send(Ok(existing.sample_rate));
+                            if !out_mixer.stream_error_flag.load(Ordering::Acquire) {
+                                let _ = reply.send(Ok(existing.sample_rate));
+                                continue;
+                            }
+                            active_stream.take();
+                        }
+                        let res = resolve_output_device(tracked_preferred.as_deref())
+                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
+                        match res {
+                            Ok(out) => {
+                                let sr = out.sample_rate;
+                                active_stream = Some(out);
+                                let _ = reply.send(Ok(sr));
+                            }
+                            Err(e) => {
+                                let _ = reply.send(Err(e));
+                            }
+                        }
+                    }
+                    Ok(OutputThreadMsg::Rebuild {
+                        preferred_device,
+                        reply,
+                    }) => {
+                        tracked_preferred =
+                            preferred_device.filter(|s| !s.trim().is_empty());
+                        active_stream.take();
+                        let res = resolve_output_device(tracked_preferred.as_deref())
+                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
+                        match res {
+                            Ok(out) => {
+                                let sr = out.sample_rate;
+                                let name = out.device_name.clone();
+                                if let Ok(mut dsp) = out_mixer.dsp.lock() {
+                                    dsp.start_fade(0.0, 0);
+                                    dsp.start_fade(1.0, 25);
+                                }
+                                active_stream = Some(out);
+                                let _ = out_app.emit(
+                                    "echo-player://output-device-changed",
+                                    OutputDeviceChangedEvent {
+                                        device_name: name,
+                                        sample_rate: sr,
+                                        is_auto: tracked_preferred.is_none(),
+                                        fell_back_to_default: false,
+                                    },
+                                );
+                                let _ = reply.send(Ok(sr));
+                            }
+                            Err(e) => {
+                                let _ = reply.send(Err(e));
+                            }
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let Some(cur_name) =
+                            active_stream.as_ref().map(|s| s.device_name.clone())
+                        else {
+                            continue;
+                        };
+                        poll_ticks = poll_ticks.wrapping_add(1);
+                        let err_triggered =
+                            out_mixer.stream_error_flag.swap(false, Ordering::AcqRel);
+
+                        let should_check = err_triggered || (poll_ticks % 2 == 0);
+                        if !should_check {
                             continue;
                         }
-                        let res = resolve_output_device(preferred_device.as_deref())
-                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
-                        match res {
-                            Ok(out) => {
-                                let sr = out.sample_rate;
-                                active_stream = Some(out);
-                                let _ = reply.send(Ok(sr));
+
+                        let needs_rebind = if tracked_preferred.is_none() {
+                            if err_triggered {
+                                true
+                            } else {
+                                match resolve_effective_default_device_name() {
+                                    Some(target) => target != cur_name,
+                                    None => false,
+                                }
                             }
-                            Err(e) => {
-                                let _ = reply.send(Err(e));
-                            }
+                        } else {
+                            err_triggered
+                        };
+
+                        if !needs_rebind {
+                            continue;
                         }
-                    }
-                    OutputThreadMsg::Rebuild {
-                        preferred_device,
-                        reply,
-                    } => {
+
+                        // Let Windows WASAPI settle Bluetooth A2DP stereo endpoints cleanly (~250ms)
+                        thread::sleep(Duration::from_millis(250));
                         active_stream.take();
-                        let res = resolve_output_device(preferred_device.as_deref())
+
+                        let res = resolve_output_device(tracked_preferred.as_deref())
                             .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
-                        match res {
-                            Ok(out) => {
-                                let sr = out.sample_rate;
-                                active_stream = Some(out);
-                                let _ = reply.send(Ok(sr));
+                        if let Ok(out) = res {
+                            let sr = out.sample_rate;
+                            let new_name = out.device_name.clone();
+                            let fell_back = tracked_preferred
+                                .as_deref()
+                                .map(|p| p != new_name)
+                                .unwrap_or(false);
+                            if fell_back {
+                                tracked_preferred = None;
+                                if let Ok(mut pref) = out_pref.lock() {
+                                    *pref = None;
+                                }
                             }
-                            Err(e) => {
-                                let _ = reply.send(Err(e));
+                            if let Ok(mut dsp) = out_mixer.dsp.lock() {
+                                dsp.start_fade(0.0, 0);
+                                dsp.start_fade(1.0, 25);
                             }
+                            active_stream = Some(out);
+                            let _ = out_app.emit(
+                                "echo-player://output-device-changed",
+                                OutputDeviceChangedEvent {
+                                    device_name: new_name,
+                                    sample_rate: sr,
+                                    is_auto: tracked_preferred.is_none(),
+                                    fell_back_to_default: fell_back,
+                                },
+                            );
                         }
                     }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         });
@@ -342,7 +448,7 @@ impl AudioEngineState {
             active_file: Mutex::new(None),
             active_stream: Mutex::new(None),
             active_audio_track_index: Mutex::new(None),
-            preferred_device: Mutex::new(None),
+            preferred_device,
             track_seq: AtomicU64::new(0),
             is_buffering: AtomicBool::new(false),
             volume: Mutex::new(1.0),
@@ -402,6 +508,7 @@ impl AudioEngineState {
 
         thread::spawn(move || {
             let mut tick_count: u64 = 0;
+            let mut last_rebuffering_state = false;
             loop {
                 thread::sleep(Duration::from_millis(100));
                 tick_count = tick_count.wrapping_add(1);
@@ -409,6 +516,12 @@ impl AudioEngineState {
                 let ctrl = engine.active_control.lock().ok().and_then(|g| g.clone());
                 if let Some(c) = ctrl {
                     let is_playing = c.playing.load(Ordering::Relaxed);
+                    let rebuf_now = is_playing && c.rebuffering.load(Ordering::Acquire);
+                    if rebuf_now != last_rebuffering_state {
+                        last_rebuffering_state = rebuf_now;
+                        engine.is_buffering.store(rebuf_now, Ordering::Relaxed);
+                        engine.emit_state(is_playing, rebuf_now, false, c.track_seq);
+                    }
                     if !is_playing {
                         continue;
                     }
@@ -437,13 +550,12 @@ impl AudioEngineState {
                         },
                     );
 
-                    // Emit real-time LUFS telemetry every ~600ms
+                    // Emit real-time LUFS telemetry every ~600ms (100% LOCK-FREE — zero DSP contention!)
                     if tick_count % 6 == 0 {
-                        if let Ok(dsp) = engine.mixer.dsp.lock() {
-                            let _ = engine
-                                .app
-                                .emit("echo-player://loudness-stats", dsp.loudness_stats());
-                        }
+                        let _ = engine.app.emit(
+                            "echo-player://loudness-stats",
+                            engine.mixer.dsp_atomics.loudness_stats(),
+                        );
                     }
 
                     // Check automatic Crossfade / Gapless lookahead trigger near track end!
@@ -1338,13 +1450,16 @@ impl AudioEngineState {
     }
 
     pub fn set_volume(&self, volume: f32) {
-        let clamped = volume.clamp(0.0, 1.0);
+        let clamped = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         if let Ok(mut v) = self.volume.lock() {
             *v = clamped;
         }
-        if let Ok(mut dsp) = self.mixer.dsp.lock() {
-            dsp.set_volume(clamped);
-        }
+        // Lock-free atomic store — DSP reads and smoothly slews per-sample on the audio thread!
+        self.mixer.dsp_atomics.set_volume(clamped);
     }
 
     pub fn set_speed(&self, speed: f32) {
@@ -1395,16 +1510,7 @@ impl AudioEngineState {
     }
 
     pub fn get_loudness_stats(&self) -> LoudnessStats {
-        self.mixer
-            .dsp
-            .lock()
-            .map(|d| d.loudness_stats())
-            .unwrap_or(LoudnessStats {
-                enabled: false,
-                target_lufs: -14.0,
-                measured_lufs: -23.0,
-                applied_gain_db: 0.0,
-            })
+        self.mixer.dsp_atomics.loudness_stats()
     }
 
     pub fn get_audio_spec(&self) -> AudioStreamSpec {
@@ -1441,13 +1547,16 @@ impl AudioEngineState {
     }
 
     pub fn set_output_gain_db(&self, gain_db: f32) {
-        let clean = gain_db.clamp(-6.0, 12.0);
+        let clean = if gain_db.is_finite() {
+            gain_db.clamp(-6.0, 12.0)
+        } else {
+            0.0
+        };
         if let Ok(mut g) = self.output_gain_db.lock() {
             *g = clean;
         }
-        if let Ok(mut dsp) = self.mixer.dsp.lock() {
-            dsp.set_output_gain_db(clean);
-        }
+        // Lock-free atomic store — DSP reads and smoothly slews per-sample on the audio thread!
+        self.mixer.dsp_atomics.set_output_gain_db(clean);
     }
 
     pub async fn apply_spatial_effect(
@@ -1567,36 +1676,12 @@ impl AudioEngineState {
         let Ok(_sr) = self.rebuild_output_stream() else {
             return false;
         };
-        // Re-align active track cleanly on the new hardware sample rate
-        let active_info = {
-            let file_opt = self
-                .active_file
-                .lock()
-                .ok()
-                .and_then(|g| g.clone())
-                .or_else(|| {
-                    self.active_stream
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.as_ref().map(|s| s.best_stable_path()))
-                        .filter(|p| p.exists())
-                });
-            let ctrl_opt = self.active_control.lock().ok().and_then(|g| g.clone());
-            let track_idx = self.active_audio_track_index.lock().ok().and_then(|g| *g);
-            match (file_opt, ctrl_opt) {
-                (Some(path), Some(ctrl)) => Some((
-                    path,
-                    track_idx,
-                    ctrl.current_position_ms(),
-                    ctrl.duration_ms.load(Ordering::Relaxed),
-                    ctrl.playing.load(Ordering::Relaxed),
-                )),
-                _ => None,
+        // Running Symphonia & DSD decoders now adapt live to `DeckControl.output_sample_rate`
+        // without tearing down cached files or progressive HTTP streams! Just refresh audio-spec.
+        if let Ok(guard) = self.active_control.lock() {
+            if let Some(ctrl) = guard.as_ref() {
+                let _ = self.app.emit("echo-player://audio-spec", ctrl.get_spec());
             }
-        };
-        if let Some((path, track_idx, pos, dur, was_playing)) = active_info {
-            let seq = self.track_seq.load(Ordering::Relaxed);
-            self.start_file_on_mixer(path, track_idx, seq, pos, dur, was_playing, Some(0));
         }
         true
     }

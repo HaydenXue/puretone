@@ -275,7 +275,7 @@ async function playStation(st: FmStationItem) {
   try {
     await player.playPersonalFm({
       mode: 'radio',
-      station: { fmid: st.fmid, fmtype: st.fmtype, name: st.name },
+      station: { fmid: st.fmid, fmtype: st.fmtype, name: st.name, coverUrl: st.coverUrl || undefined },
     });
   } finally {
     if (op === startOpSeq) {
