@@ -8,7 +8,7 @@
   "releaseNotes": "### 蓝牙热连自动恢复 · 零闪跳封面横滑与苹果微浮切页 · 三端对称「弥音接力 2.0」· 动态私人电台封面\n\n#### 音频、蓝牙与交互核心修复\n- **彻底修复先开 App 播放再连蓝牙耳机/音响时声音极小且无法调节**：在 `MainActivity` 全局绑定 `STREAM_MUSIC` 硬件音量键，并在 `EchoPlaybackService` 新增 `AudioDeviceCallback` 蓝牙 A2DP / BLE / USB 外设热插拔监听，自动复位异常卡住的 `MODE_IN_COMMUNICATION` / SCO 通道与焦点衰减系数，刷新 `USAGE_MEDIA` 音频焦点并原地无缝重绑 Media3 `AudioSink` 伴随 80ms 柔和淡入，无需重启应用。\n- **彻底根治播放页横滑封面闪现「下下首」封面**：将 3 槽位封面环彻底拆分为「外层定位壳 + 内层 100% 指令式 GPU 变换层」，切歌前先隐身回收槽位并严格清零非活跃侧槽不透明度，同时修正随机/单曲循环下的下一首预览同步。\n- **统一「音质与音效」「弥音接力」为苹果 `.ios-tab` 轻盈微浮淡入切页**：全面移除厚重全屏阴影幕布与横向滑移闪烁，与首页大 Tab 保持一致的 220ms 轻柔淡入微抬动效。\n- **首页私人电台封面动态更新**：实时同步当前播放 FM 曲目封面与歌名/歌手、所选风格电台封面及上次漫游记忆，配合平滑交叉淡化过渡，告别固定静态封面。\n\n#### 三端对称「弥音接力 2.0」与仓库迁移\n- **Android 手机 / 平板内置对称局域网主机（手机 ↔ 平板 ↔ 电脑自由互控）**：新增「允许作为被控端（接收接力）」开关（平板默认开启、手机按需一键开启），支持同账号免密自动互认与离线二维码/6 位码配对、多设备顶部标签一键切换目标设备、交互式远端进度条拖动 + 双行实时歌词、单曲更多菜单「推给对方下一首播放」、本机开播自动暂停对方（自动独占播放）、检测他端在播弹出「继续播放」液态玻璃胶囊，以及跨端无损直听对方本地曲库。\n- **仓库与插件源全面迁移至 `HaydenXue`**：应用更新源与官方插件源无缝切换至 `HaydenXue/puretone` 与 `HaydenXue/melune-plugins`（旧配置自动平滑迁移，Android 签名与覆盖安装完全兼容）。",
   "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.1-beta.4",
   "apkFileName": "MELUNE-v2.8.1-beta.4-release.apk",
-  "apkSizeBytes": 8280066,
-  "apkSha256": "c06359fc5a79c8cd53331184ebe704effae188515863f232ba87e6b42779b2fa",
+  "apkSizeBytes": 8282166,
+  "apkSha256": "446bb69d7b68a7d2188d31f05a0bb4ce8a7cdbbec6d457269d6c69d1aa110daf",
   "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.1-beta.4/MELUNE-v2.8.1-beta.4-release.apk"
 }
