@@ -72,6 +72,50 @@ const activePlaylistTab = ref<SidebarPlaylistTab>('created');
 const sortMode = ref<SidebarSortMode>('default');
 const refreshingPlaylists = ref(false);
 const creatingPlaylist = ref(false);
+const sidebarScrollRef = ref<HTMLElement | null>(null);
+let sidebarWheelRaf = 0;
+let sidebarTargetScrollTop = 0;
+
+function onSidebarWheel(e: WheelEvent) {
+  const el = sidebarScrollRef.value;
+  if (!el) return;
+  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+  if (maxScroll <= 0) return;
+
+  let deltaY = e.deltaY;
+  if (e.deltaMode === 1) deltaY *= 32;
+  else if (e.deltaMode === 2) deltaY *= el.clientHeight * 0.85;
+  if (!Number.isFinite(deltaY) || deltaY === 0) return;
+
+  e.preventDefault();
+  if (!sidebarWheelRaf) {
+    sidebarTargetScrollTop = el.scrollTop;
+  }
+  sidebarTargetScrollTop = Math.max(0, Math.min(maxScroll, sidebarTargetScrollTop + deltaY));
+
+  // Fine high-frequency trackpad gestures apply directly; stepped mouse wheels glide smoothly
+  if (Math.abs(deltaY) < 28) {
+    el.scrollTop = sidebarTargetScrollTop;
+    return;
+  }
+  if (sidebarWheelRaf) return;
+  const step = () => {
+    const host = sidebarScrollRef.value;
+    if (!host) {
+      sidebarWheelRaf = 0;
+      return;
+    }
+    const diff = sidebarTargetScrollTop - host.scrollTop;
+    if (Math.abs(diff) <= 0.75) {
+      host.scrollTop = sidebarTargetScrollTop;
+      sidebarWheelRaf = 0;
+      return;
+    }
+    host.scrollTop += diff * 0.32;
+    sidebarWheelRaf = requestAnimationFrame(step);
+  };
+  sidebarWheelRaf = requestAnimationFrame(step);
+}
 
 // Right-click context menu for sidebar playlists
 const playlistMenu = ref<{
@@ -350,6 +394,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('mousedown', closePlaylistMenu);
+  if (sidebarWheelRaf) {
+    cancelAnimationFrame(sidebarWheelRaf);
+    sidebarWheelRaf = 0;
+  }
 });
 </script>
 
@@ -360,7 +408,12 @@ onUnmounted(() => {
     :style="{ width: desktop.sidebarCollapsed ? '64px' : '220px' }"
     data-desktop-sidebar
   >
-    <div class="flex-1 dt-scroll px-2.5 pt-2.5 pb-3 space-y-5">
+    <div
+      ref="sidebarScrollRef"
+      class="flex-1 min-h-0 overflow-hidden dt-no-scrollbar px-2.5 pt-2.5 pb-3 space-y-5"
+      data-sidebar-wheel-scroll
+      @wheel="onSidebarWheel"
+    >
       <!-- Discover -->
       <div>
         <div

@@ -303,20 +303,29 @@ export async function writeDailyRecommendSnapshot(
 const PLAYLIST_SORT_PREF_PREFIX = 'puretone_playlist_sort_v1_';
 const VALID_SORT_MODES: ReadonlySet<string> = new Set(['default', 'newest', 'oldest', 'title', 'artist']);
 
-export function normalizePlaylistSortMode(raw: unknown, isFavorite = false): PlaylistSortMode {
+export function normalizePlaylistSortMode(
+  raw: unknown,
+  isFavorite = false,
+  defaultSort: PlaylistSortMode = 'default',
+): PlaylistSortMode {
   if (typeof raw === 'string' && VALID_SORT_MODES.has(raw)) {
     return raw as PlaylistSortMode;
   }
-  return isFavorite ? 'newest' : 'default';
+  if (isFavorite) return 'newest';
+  return VALID_SORT_MODES.has(defaultSort) ? defaultSort : 'default';
 }
 
-export async function readPlaylistSortPref(key: string, isFavorite = false): Promise<PlaylistSortMode> {
+export async function readPlaylistSortPref(
+  key: string,
+  isFavorite = false,
+  defaultSort: PlaylistSortMode = 'default',
+): Promise<PlaylistSortMode> {
   const clean = (key || '').trim();
-  const fallback = isFavorite ? 'newest' : 'default';
+  const fallback = isFavorite ? 'newest' : VALID_SORT_MODES.has(defaultSort) ? defaultSort : 'default';
   if (!clean) return fallback;
   try {
     const saved = await echoSystem.kvGetJson<string | null>(`${PLAYLIST_SORT_PREF_PREFIX}${clean}`, null);
-    return normalizePlaylistSortMode(saved, isFavorite);
+    return normalizePlaylistSortMode(saved, isFavorite, defaultSort);
   } catch {
     return fallback;
   }

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
-import type { AudioQuality } from '@/types/music';
+import type { AudioQuality, PlaylistSortMode } from '@/types/music';
 import { echoSystem } from '@/native/echoSystem';
 import {
   EQ_BAND_FREQUENCIES,
@@ -93,8 +93,11 @@ export interface PersistedSettings {
   sleepComfortEnabled: boolean;
   lyricOffsets: Record<string, number>;
   showTranslation: boolean;
+  showRomanization?: boolean;
   showCoverLyricsPreview: boolean;
+  coverLyricsFontSize?: LyricFontSize;
   showLockScreenLyrics: boolean;
+  defaultPlaylistSort?: PlaylistSortMode;
   keepScreenOnMode: KeepScreenOnMode;
   desktopLyricsEnabled: boolean;
   desktopLyricsDualLine: boolean;
@@ -160,8 +163,11 @@ const DEFAULTS: PersistedSettings = {
   sleepComfortEnabled: true,
   lyricOffsets: {},
   showTranslation: true,
+  showRomanization: true,
   showCoverLyricsPreview: true,
+  coverLyricsFontSize: 'large',
   showLockScreenLyrics: false,
+  defaultPlaylistSort: 'default',
   keepScreenOnMode: 'off',
   desktopLyricsEnabled: false,
   desktopLyricsDualLine: true,
@@ -281,6 +287,13 @@ function sanitizeLyricFontSize(raw: unknown): LyricFontSize {
   return DEFAULTS.lyricFontSize;
 }
 
+export function sanitizeDefaultPlaylistSort(raw: unknown): PlaylistSortMode {
+  if (raw === 'newest' || raw === 'oldest' || raw === 'title' || raw === 'artist' || raw === 'default') {
+    return raw;
+  }
+  return 'default';
+}
+
 function sanitizeLandscapeMode(raw: unknown): LandscapeStageMode {
   if (raw === 'mosaic' || raw === 'coverflow' || raw === 'studio') return raw;
   return DEFAULTS.landscapeDefaultMode;
@@ -370,8 +383,11 @@ export const useSettingsStore = defineStore('settings', () => {
   const sleepComfortEnabled = ref<boolean>(DEFAULTS.sleepComfortEnabled);
   const lyricOffsets = ref<Record<string, number>>({});
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
+  const showRomanization = ref<boolean>(DEFAULTS.showRomanization ?? true);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
+  const coverLyricsFontSize = ref<LyricFontSize>(DEFAULTS.coverLyricsFontSize ?? 'large');
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
+  const defaultPlaylistSort = ref<PlaylistSortMode>(DEFAULTS.defaultPlaylistSort ?? 'default');
   const keepScreenOnMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode);
   const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
   const desktopLyricsDualLine = ref<boolean>(DEFAULTS.desktopLyricsDualLine);
@@ -563,6 +579,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(gainDb));
   });
   watch(showLockScreenLyrics, (enabled) => {
+    void echoPlayer.setNativeLiveLyricSyncEnabled?.(enabled);
     if (!enabled) void echoPlayer.setLiveLyric('');
   });
   watch(
@@ -664,8 +681,15 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricOffsets.value =
       saved.lyricOffsets && typeof saved.lyricOffsets === 'object' ? { ...saved.lyricOffsets } : {};
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
+    showRomanization.value =
+      typeof saved.showRomanization === 'boolean' ? saved.showRomanization : (DEFAULTS.showRomanization ?? true);
     showCoverLyricsPreview.value = saved.showCoverLyricsPreview ?? DEFAULTS.showCoverLyricsPreview;
+    coverLyricsFontSize.value =
+      saved.coverLyricsFontSize !== undefined
+        ? sanitizeLyricFontSize(saved.coverLyricsFontSize)
+        : (DEFAULTS.coverLyricsFontSize ?? 'large');
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
+    defaultPlaylistSort.value = sanitizeDefaultPlaylistSort(saved.defaultPlaylistSort);
     keepScreenOnMode.value = sanitizeKeepScreenOnMode(saved.keepScreenOnMode);
     desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
     desktopLyricsDualLine.value = saved.desktopLyricsDualLine ?? DEFAULTS.desktopLyricsDualLine;
@@ -742,6 +766,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
+    void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
@@ -788,8 +813,11 @@ export const useSettingsStore = defineStore('settings', () => {
       sleepComfortEnabled,
       lyricOffsets,
       showTranslation,
+      showRomanization,
       showCoverLyricsPreview,
+      coverLyricsFontSize,
       showLockScreenLyrics,
+      defaultPlaylistSort,
       keepScreenOnMode,
       desktopLyricsEnabled,
       desktopLyricsDualLine,
@@ -877,8 +905,11 @@ export const useSettingsStore = defineStore('settings', () => {
       sleepComfortEnabled: sleepComfortEnabled.value,
       lyricOffsets: { ...lyricOffsets.value },
       showTranslation: showTranslation.value,
+      showRomanization: showRomanization.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
+      coverLyricsFontSize: coverLyricsFontSize.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
+      defaultPlaylistSort: sanitizeDefaultPlaylistSort(defaultPlaylistSort.value),
       keepScreenOnMode: sanitizeKeepScreenOnMode(keepScreenOnMode.value),
       desktopLyricsEnabled: desktopLyricsEnabled.value,
       desktopLyricsDualLine: desktopLyricsDualLine.value,
@@ -960,8 +991,15 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricOffsets.value = { ...saved.lyricOffsets };
     }
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
+    if (typeof saved.showRomanization === 'boolean') showRomanization.value = saved.showRomanization;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
+    if (saved.coverLyricsFontSize !== undefined) {
+      coverLyricsFontSize.value = sanitizeLyricFontSize(saved.coverLyricsFontSize);
+    }
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
+    if (saved.defaultPlaylistSort !== undefined) {
+      defaultPlaylistSort.value = sanitizeDefaultPlaylistSort(saved.defaultPlaylistSort);
+    }
     if (saved.keepScreenOnMode !== undefined) {
       keepScreenOnMode.value = sanitizeKeepScreenOnMode(saved.keepScreenOnMode);
     }
@@ -1066,6 +1104,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
+    void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
@@ -1218,8 +1257,11 @@ export const useSettingsStore = defineStore('settings', () => {
     pushLoudnessConfigToNative,
     lyricOffsets,
     showTranslation,
+    showRomanization,
     showCoverLyricsPreview,
+    coverLyricsFontSize,
     showLockScreenLyrics,
+    defaultPlaylistSort,
     keepScreenOnMode,
     desktopLyricsEnabled,
     desktopLyricsDualLine,

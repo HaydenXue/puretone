@@ -137,11 +137,11 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     expect(songRow).toContain('border-radius: 10px');
   });
 
-  it('Pillar 4: Pure Standard MediaSession (HeartRating + Binder-safe artwork), Complete Island Removal & Legacy Channel Auto-Cleanup', () => {
+  it('Pillar 4: Pure Standard MediaSession (HeartRating + Binder-safe artwork), Self-Drawn Island Removal & System Native Island Support', () => {
     const manifest = read('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toContain('androidx.media3.session.MediaLibraryService');
-    expect(manifest).not.toContain('com.vivo.musicwidgetmix.support.service');
-    expect(manifest).not.toContain('POST_PROMOTED_NOTIFICATIONS');
+    expect(manifest).toContain('com.vivo.musicwidgetmix.support.service');
+    expect(manifest).toContain('POST_PROMOTED_NOTIFICATIONS');
     expect(manifest).not.toContain('LiveIslandActionReceiver');
 
     // All island / live-update / overlay / SuperX source files must be completely deleted
@@ -246,10 +246,10 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     // Version alignment check
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.8.1-beta.5');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.5');
-    expect(gradle).toContain('versionCode 67');
-    expect(gradle).toContain('versionName "2.8.1-beta.5"');
+    expect(pkg.version).toBe('2.8.1-beta.6');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.1-beta.6');
+    expect(gradle).toContain('versionCode 68');
+    expect(gradle).toContain('versionName "2.8.1-beta.6"');
   });
 
   it('compiles all modified/new Vue SFCs cleanly with zero Chromium 80+ CSS or v-html regressions', () => {

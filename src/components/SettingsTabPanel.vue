@@ -208,6 +208,14 @@ const lyricSizeOptions = computed<Array<{ id: LyricFontSize; label: string }>>((
   { id: 'xlarge', label: t('settings.lyricSize.xlarge') },
 ]);
 
+const defaultPlaylistSortOptions = computed<Array<{ id: 'default' | 'newest' | 'oldest' | 'title' | 'artist'; label: string }>>(() => [
+  { id: 'default', label: '默认' },
+  { id: 'newest', label: '最新' },
+  { id: 'oldest', label: '最早' },
+  { id: 'title', label: '歌名' },
+  { id: 'artist', label: '歌手' },
+]);
+
 const lyricRenderModeOptions = computed<Array<{ id: LyricRenderMode; label: string }>>(() => [
   { id: 'karaoke', label: t('settings.lyricModeKaraoke') },
   { id: 'line', label: t('settings.lyricModeLine') },
@@ -951,6 +959,14 @@ async function handleCopyDiagnostics() {
                 <SegmentedControl v-model="effectiveLyricRenderMode" :options="lyricRenderModeOptions" />
               </div>
 
+              <label class="p-3 flex items-center justify-between gap-3 cursor-pointer" data-romanization-setting>
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">显示音译 / 罗马音</div>
+                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">日韩等外语歌曲自动展示罗马音 / 音译辅助</div>
+                </div>
+                <input v-model="settings.showRomanization" type="checkbox" class="ios-switch shrink-0" />
+              </label>
+
               <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
                 <div class="min-w-0">
                   <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.coverLyrics') }}</div>
@@ -958,6 +974,16 @@ async function handleCopyDiagnostics() {
                 </div>
                 <input v-model="settings.showCoverLyricsPreview" type="checkbox" class="ios-switch shrink-0" />
               </label>
+
+              <div v-if="settings.showCoverLyricsPreview" class="p-3 space-y-2" data-cover-lyric-size-setting>
+                <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">封面小歌词字号</div>
+                <SegmentedControl v-model="settings.coverLyricsFontSize" :options="lyricSizeOptions" />
+              </div>
+
+              <div class="p-3 space-y-2" data-default-playlist-sort-setting>
+                <div class="text-[12.5px] font-semibold text-[var(--text-secondary)]">歌单默认排序（单个歌单可独立记忆）</div>
+                <SegmentedControl v-model="settings.defaultPlaylistSort" :options="defaultPlaylistSortOptions" />
+              </div>
 
               <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
                 <div class="min-w-0">

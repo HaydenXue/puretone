@@ -24,6 +24,9 @@
   --bg-canvas: #ffffff;
   --bg-grouped: #f3f4f8;
   --bg-card: rgba(255, 255, 255, 0.88);
+  --rank-card-bg: #f3f4f8;
+  --avatar-ring-border: rgba(15, 23, 42, 0.14);
+  --avatar-ring-shadow: 0 1px 4px rgba(15, 23, 42, 0.10);
   --seg-thumb-bg: #ffffff;
   --bg-subtle: rgba(118, 118, 128, 0.11);
   --text-primary: #0b0b0f;
@@ -135,6 +138,9 @@
   --bg-canvas: #000000;
   --bg-grouped: #111217;
   --bg-card: rgba(28, 29, 36, 0.92);
+  --rank-card-bg: rgba(28, 29, 36, 0.92);
+  --avatar-ring-border: rgba(255, 255, 255, 0.24);
+  --avatar-ring-shadow: 0 1px 6px rgba(0, 0, 0, 0.42);
   --seg-thumb-bg: rgba(255, 255, 255, 0.16);
   --bg-subtle: rgba(255, 255, 255, 0.095);
   --text-primary: #f5f5f7;

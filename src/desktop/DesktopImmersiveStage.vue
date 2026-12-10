@@ -608,6 +608,21 @@ function onScrubCancel() {
             <Icon :icon="iconPhoto" class="w-4 h-4" />
           </button>
           <button
+            v-if="player.lyrics.hasRomanization"
+            type="button"
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors text-[12px] font-bold"
+            :class="
+              settings.showRomanization
+                ? 'border-white/30 bg-white/22 text-white'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/70'
+            "
+            title="音译 / 罗马音"
+            data-stage-romanization-btn
+            @click="settings.showRomanization = !settings.showRomanization"
+          >
+            音
+          </button>
+          <button
             type="button"
             class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors"
             :class="

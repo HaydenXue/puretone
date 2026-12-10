@@ -88,6 +88,7 @@ export interface ParsedLyrics {
   lines: LyricLine[];
   hasWordTiming: boolean;
   hasTranslation: boolean;
+  hasRomanization?: boolean;
   source: 'kugou-krc' | 'kugou-lrc' | 'netease' | 'lrclib' | 'none';
 }
 

@@ -14,6 +14,7 @@ export interface AppLaunchFlags {
   openNowPlaying: boolean;
   pendingDeepLink?: string;
   pendingOpenPluginId?: string;
+  playbackServiceActive?: boolean;
   versionName: string;
   versionCode: number;
 }

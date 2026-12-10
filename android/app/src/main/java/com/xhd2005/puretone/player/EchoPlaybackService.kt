@@ -182,6 +182,17 @@ private class PureToneMediaNotificationProvider(
             setSmallIcon(R.drawable.ic_stat_puretone)
         }
 
+    private fun canPostPromotedOngoing(): Boolean {
+        if (Build.VERSION.SDK_INT < 36) return false
+        return try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+            val method = nm.javaClass.getMethod("canPostPromotedNotifications")
+            (method.invoke(nm) as? Boolean) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun createNotification(
         mediaSession: MediaSession,
         customLayout: ImmutableList<CommandButton>,
@@ -199,8 +210,21 @@ private class PureToneMediaNotificationProvider(
         n.visibility = Notification.VISIBILITY_PUBLIC
         n.category = Notification.CATEGORY_TRANSPORT
 
-        // Pure standard Android MediaStyle notification for lock screen & notification center.
-        n.extras.putBoolean(Notification.EXTRA_COLORIZED, true)
+        // Restore Android 16+ native system Dynamic Island / Live Capsule promotion
+        // (HyperOS Super Island, OriginOS Atomic Island, ColorOS Fluid Cloud, One UI Now Bar)
+        // with strictly mutually-exclusive EXTRA_COLORIZED flag while preserving HeartRating!
+        if (EchoPlaybackService.shouldUsePromotedLiveUpdate(Build.VERSION.SDK_INT, canPostPromotedOngoing())) {
+            n.flags = n.flags or Notification.FLAG_ONGOING_EVENT
+            n.extras.putBoolean(Notification.EXTRA_COLORIZED, false)
+            n.extras.putBoolean("android.requestPromotedOngoing", true)
+            val shortTitle = EchoPlaybackService.formatShortCriticalTitle(titleProvider())
+            if (shortTitle.isNotEmpty()) {
+                n.extras.putCharSequence("android.shortCriticalText", shortTitle)
+            }
+        } else {
+            n.extras.putBoolean(Notification.EXTRA_COLORIZED, true)
+            n.extras.remove("android.requestPromotedOngoing")
+        }
         return mediaNotification
     }
 
@@ -502,6 +526,8 @@ class EchoPlaybackService : MediaLibraryService() {
     private var currentAccentColor: Int = DEFAULT_NOTIFICATION_ACCENT
     private var currentLiveLyric: String = ""
     private var lastLiveLyricUpdatedAt: Long = 0L
+    @Volatile
+    private var lockScreenLyricsEnabled: Boolean = false
     private var desktopLyricCurrent: String = ""
     private var desktopLyricNext: String = ""
     private var desktopLyricTranslation: String = ""
@@ -930,8 +956,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 }
 
                 val nowMs = System.currentTimeMillis()
-                // Only update desktop lyrics when screen is interactive (zero wasted work while screen-off)
-                if (isScreenOn) {
+                // Drive desktop overlay lyrics (when screen-on) AND native Kotlin lockscreen/Bluetooth AVRCP
+                // live lyrics (even when backgrounded or screen-off!) directly from the synced timeline.
+                if (isScreenOn || lockScreenLyricsEnabled) {
                     syncDesktopLyricFromTimeline(pos)
                 }
                 // Silence 160ms/320ms WebView JS bridge spam when backgrounded or screen-off so OEMs never
@@ -1097,8 +1124,17 @@ class EchoPlaybackService : MediaLibraryService() {
                 .add(CMD_TOGGLE_FAVORITE)
                 .add(CMD_CYCLE_PLAY_MODE)
                 .build()
+            val playerCmds = base.availablePlayerCommands.buildUpon()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
+                .setAvailablePlayerCommands(playerCmds)
                 .build()
         }
 
@@ -1932,6 +1968,17 @@ class EchoPlaybackService : MediaLibraryService() {
                     return Player.STATE_BUFFERING
                 }
                 return raw
+            }
+
+            override fun hasNextMediaItem(): Boolean {
+                return super.hasNextMediaItem() || nativeQueueCatalog.size > 1 || queuedTracks.size > 1
+            }
+
+            override fun hasPreviousMediaItem(): Boolean {
+                return super.hasPreviousMediaItem() ||
+                    previousTracksHistory.isNotEmpty() ||
+                    nativeQueueCatalog.size > 1 ||
+                    queuedTracks.size > 1
             }
 
             override fun getAvailableCommands(): Player.Commands {
@@ -4389,15 +4436,25 @@ class EchoPlaybackService : MediaLibraryService() {
         return if (isPlayerReady()) activeDeck.dsp.getProcessedFrames() else 0L
     }
 
+    fun setNativeLiveLyricSyncEnabled(enabled: Boolean) = mainHandler.post {
+        lockScreenLyricsEnabled = enabled
+        if (!enabled && currentLiveLyric.isNotEmpty()) {
+            currentLiveLyric = ""
+            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+        } else if (enabled && isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            syncDesktopLyricFromTimeline(pos, forceNotify = true)
+        }
+    }
+
     fun setLiveLyric(lyricLine: String) = mainHandler.post {
         val clean = lyricLine.trim()
         if (clean == currentLiveLyric) return@post
         val now = System.currentTimeMillis()
         if (clean.isNotEmpty()) {
-            if (!isScreenInteractive()) return@post
-            // Avoid SystemUI notification rate-limiting right after a track transition or rapid line swaps
-            if (now - lastTrackChangedAt < 1800L) return@post
-            if (now - lastLiveLyricUpdatedAt < 3000L) return@post
+            // Allow live lyric metadata updates even when screen-off for Bluetooth AVRCP car/headset displays
+            if (now - lastTrackChangedAt < 1400L) return@post
+            if (now - lastLiveLyricUpdatedAt < 1500L) return@post
             lastLiveLyricUpdatedAt = now
         }
         currentLiveLyric = clean
@@ -4456,7 +4513,17 @@ class EchoPlaybackService : MediaLibraryService() {
         desktopLyricCurrent = c
         desktopLyricNext = n
         desktopLyricTranslation = tr
-        notifyDesktopLyricsListeners()
+        if (isScreenOn) {
+            notifyDesktopLyricsListeners()
+        }
+        if (lockScreenLyricsEnabled && c.isNotBlank() && c != currentLiveLyric) {
+            val now = System.currentTimeMillis()
+            if (forceNotify || (now - lastTrackChangedAt >= 1400L && now - lastLiveLyricUpdatedAt >= 1500L)) {
+                lastLiveLyricUpdatedAt = now
+                currentLiveLyric = c
+                currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+            }
+        }
     }
 
     fun updateMetadata(metadata: TrackMetadataPayload) {
@@ -4527,6 +4594,21 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun resolveActiveCatalogIndex(): Int {
+        if (nativeQueueCatalog.isEmpty()) return -1
+        if (nativeQueueCursor in nativeQueueCatalog.indices) return nativeQueueCursor
+        val cur = queuedTracks.firstOrNull()
+        if (cur != null) {
+            if (cur.queueIndex in nativeQueueCatalog.indices) return cur.queueIndex
+            val byHash = nativeQueueCatalog.indexOfFirst {
+                (cur.hash.isNotBlank() && it.hash.equals(cur.hash, ignoreCase = true)) ||
+                    (cur.songId.isNotBlank() && it.id == cur.songId)
+            }
+            if (byHash >= 0) return byHash
+        }
+        return 0
+    }
+
     private fun handleSkipNextNative() {
         acquireBriefTransitionWakeLock()
         if (!isPlayerReady()) {
@@ -4542,6 +4624,18 @@ class EchoPlaybackService : MediaLibraryService() {
         }
         if (exoPlayer.repeatMode != Player.REPEAT_MODE_ONE && advanceToQueuedNextNative(preferCrossfade = true)) {
             return
+        }
+        // Autonomous native catalog skip for locked-screen / HyperOS 4 / Bluetooth controls when WebView is frozen
+        if (nativeQueueCatalog.size > 1) {
+            val curIdx = resolveActiveCatalogIndex()
+            val targetIdx = resolveNativeCatalogSkipIndex(curIdx, nativeQueueCatalog.size, delta = 1, playMode = currentPlayMode)
+            val targetTrack = nativeQueueCatalog.getOrNull(targetIdx)
+            if (targetTrack != null) {
+                queuedTracks.firstOrNull()?.let { pushPreviousTrackHistory(previousTracksHistory, it) }
+                nativeQueueCursor = targetIdx
+                launchNativePlayCatalogTrack(targetTrack, targetIdx, resumePosMs = 0L, isRecovery = false)
+                return
+            }
         }
         bridgeListener?.onMediaCommand("next", null)
     }
@@ -4596,6 +4690,17 @@ class EchoPlaybackService : MediaLibraryService() {
         if (prevEntry != null && isPlayerReady() && prevEntry.url.isNotBlank()) {
             commitNativePreviousTrack(prevEntry)
             return
+        }
+        // Autonomous native catalog previous-track skip for HyperOS 4 / Bluetooth controls while locked
+        if (nativeQueueCatalog.size > 1) {
+            val curIdx = resolveActiveCatalogIndex()
+            val targetIdx = resolveNativeCatalogSkipIndex(curIdx, nativeQueueCatalog.size, delta = -1, playMode = currentPlayMode)
+            val targetTrack = nativeQueueCatalog.getOrNull(targetIdx)
+            if (targetTrack != null) {
+                nativeQueueCursor = targetIdx
+                launchNativePlayCatalogTrack(targetTrack, targetIdx, resumePosMs = 0L, isRecovery = false)
+                return
+            }
         }
         bridgeListener?.onMediaCommand("previous", null)
     }
@@ -5449,6 +5554,31 @@ class EchoPlaybackService : MediaLibraryService() {
 
         fun isActivelyPlaying(): Boolean {
             return activeService?.isCurrentlyActive() == true
+        }
+
+        fun isWarmResumeEligible(): Boolean {
+            val svc = activeService ?: return false
+            return svc.isCurrentlyActive() || svc.currentMetadata != null
+        }
+
+        /**
+         * Pure JVM-testable native catalog skip index resolver for lockscreen/HyperOS/Bluetooth skip buttons.
+         */
+        fun resolveNativeCatalogSkipIndex(
+            currentIdx: Int,
+            catalogSize: Int,
+            delta: Int,
+            playMode: String,
+        ): Int {
+            if (catalogSize <= 0) return -1
+            if (catalogSize == 1) return 0
+            val safeCur = if (currentIdx in 0 until catalogSize) currentIdx else 0
+            if (playMode.equals("shuffle", ignoreCase = true) && delta > 0) {
+                var candidate = (safeCur + 1 + ((System.nanoTime() and 0x7FFF).toInt() % (catalogSize - 1))) % catalogSize
+                if (candidate == safeCur) candidate = (safeCur + 1) % catalogSize
+                return candidate
+            }
+            return ((safeCur + delta) % catalogSize + catalogSize) % catalogSize
         }
 
         fun sanitizeTransitionMode(raw: String?): String {

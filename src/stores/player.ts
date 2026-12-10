@@ -38,6 +38,7 @@ import { getTrackKey } from '@/services/playback/trackUtils';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   prependSongsToPlaylistSnapshot,
+  readPlaylistSnapshot,
   removeSongsFromPlaylistSnapshot,
   stampPlaylistSnapshotVersion,
 } from '@/services/playback/playlistSnapshotCache';
@@ -2386,12 +2387,59 @@ export const usePlayerStore = defineStore('player', () => {
       .catch(() => {});
   }
 
+  async function ensureFavoriteListReady(): Promise<boolean> {
+    if (favoriteListId.value) return true;
+    const accounts = useAccountsStore();
+    if (!accounts.isLoggedIn) return false;
+    try {
+      const { usePlaylistsStore } = await import('./playlists');
+      const playlistsStore = usePlaylistsStore();
+      let fav = playlistsStore.favoritePlaylist;
+      if (!fav?.listId) {
+        const list = await playlistsStore.fetchPlaylists(true);
+        fav = list.find((p) => p.isFavorite) || playlistsStore.favoritePlaylist;
+      }
+      if (fav?.listId) {
+        favoriteListId.value = fav.listId;
+        if (fav.globalCollectionId) favoriteGlobalId.value = fav.globalCollectionId;
+        const favKey = fav.globalCollectionId || fav.listId;
+        const snap = await readPlaylistSnapshot(favKey).catch(() => null);
+        if (snap?.songs?.length && favoriteHashes.value.size === 0) {
+          await syncFavoritesFromPlaylist(fav.listId, snap.songs, fav.globalCollectionId);
+        }
+        return true;
+      }
+    } catch {
+      // non-fatal
+    }
+    return Boolean(favoriteListId.value);
+  }
+
   async function toggleFavorite(song: Song) {
     const ui = useUiStore();
+    const accounts = useAccountsStore();
     const key = song.hash?.toLowerCase();
     if (!key) return;
+    if (accounts.sessionExpired) {
+      ui.showToast('登录状态已过期，请重新登录后再收藏', 2600);
+      ui.loginModalOpen = true;
+      return;
+    }
+    if (!accounts.isLoggedIn) {
+      ui.showToast('请先登录账号后再收藏歌曲');
+      ui.loginModalOpen = true;
+      return;
+    }
     if (!favoriteListId.value) {
-      ui.showToast('请先登录并加载“我喜欢”歌单');
+      await ensureFavoriteListReady();
+    }
+    if (accounts.sessionExpired) {
+      ui.showToast('登录状态已过期，请重新登录后再收藏', 2600);
+      ui.loginModalOpen = true;
+      return;
+    }
+    if (!favoriteListId.value) {
+      ui.showToast('“我喜欢”歌单暂未同步成功，请稍后重试');
       return;
     }
     const favSnapKey = favoriteGlobalId.value || favoriteListId.value;
@@ -2405,7 +2453,12 @@ export const usePlayerStore = defineStore('player', () => {
       }
       try {
         if (fileId) {
-          await kugouApi.removeTracksFromPlaylist(favoriteListId.value, [fileId]);
+          const res = await kugouApi.removeTracksFromPlaylist(favoriteListId.value, [fileId]);
+          if (accounts.sessionExpired || Number(res?.body?.status ?? 1) === 0) {
+            ui.showToast(accounts.sessionExpired ? '登录状态已过期，请重新登录' : '取消收藏失败，请稍后重试');
+            if (accounts.sessionExpired) ui.loginModalOpen = true;
+            return;
+          }
         }
         favoriteHashes.value.delete(key);
         favoriteFileIds.value.delete(key);
@@ -2421,7 +2474,17 @@ export const usePlayerStore = defineStore('player', () => {
 
     echoSystem.haptic('success');
     try {
-      await kugouApi.addTracksToPlaylist(favoriteListId.value, [song]);
+      const res = await kugouApi.addTracksToPlaylist(favoriteListId.value, [song]);
+      if (accounts.sessionExpired) {
+        ui.showToast('登录状态已过期，请重新登录后再收藏', 2600);
+        ui.loginModalOpen = true;
+        return;
+      }
+      const b = res?.body;
+      if (b && Number(b.status ?? 1) === 0 && Number(b.error_code ?? b.errcode ?? 0) !== 0) {
+        ui.showToast(String(b.error || b.errmsg || '收藏失败，请检查登录状态'));
+        return;
+      }
       favoriteHashes.value.add(key);
       favoriteHashes.value = new Set(favoriteHashes.value);
       await prependSongsToPlaylistSnapshot(favSnapKey, [song]);
@@ -2429,7 +2492,7 @@ export const usePlayerStore = defineStore('player', () => {
       void refreshFavoriteFileId(key);
       syncFavoriteSnapshotVersion(favSnapKey);
     } catch {
-      ui.showToast('收藏失败，请检查登录状态');
+      ui.showToast('收藏失败，请检查网络或登录状态');
     }
   }
 
@@ -2738,6 +2801,7 @@ export const usePlayerStore = defineStore('player', () => {
     removeFromQueue,
     applyUnblockCandidate,
     syncFavoritesFromPlaylist,
+    ensureFavoriteListReady,
     toggleFavorite,
     setSleepTimer,
     clearSleepTimer,

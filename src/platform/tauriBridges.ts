@@ -85,6 +85,17 @@ export interface DesktopUpdateInstallResult {
   message: string;
 }
 
+export interface ConnectClientPlaybackHint {
+  title: string;
+  artist: string;
+  coverUrl?: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  pausedAtMs?: number;
+  updatedAtMs?: number;
+}
+
 export interface ConnectPeerInfo {
   deviceId: string;
   deviceName: string;
@@ -95,6 +106,8 @@ export interface ConnectPeerInfo {
   paired: boolean;
   lastSeenMs: number;
   online?: boolean;
+  playbackHint?: ConnectClientPlaybackHint | null;
+  reversePin?: string | null;
 }
 
 export interface ConnectNasTrackInput {

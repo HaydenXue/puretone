@@ -4,6 +4,7 @@ import type { PlayMode, Song } from '@/types/music';
 import { isDesktopRuntime } from '@/platform/runtime';
 import {
   tauriConnectBridge,
+  type ConnectClientPlaybackHint,
   type ConnectNasTrackInput,
   type ConnectNasTrackMeta,
   type ConnectPeerInfo,
@@ -83,6 +84,55 @@ export interface ContinuePlayingPrompt {
   durationMs: number;
   remoteState: 'playing' | 'paused';
   pausedAtMs?: number;
+  hostIp?: string;
+  port?: number;
+}
+
+export function encodeClientPlaybackHintBase64(hint: ConnectClientPlaybackHint): string {
+  try {
+    const json = JSON.stringify(hint);
+    if (typeof TextEncoder !== 'undefined' && typeof btoa === 'function') {
+      const bytes = new TextEncoder().encode(json);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 1) {
+        bin += String.fromCharCode(bytes[i]);
+      }
+      return btoa(bin);
+    }
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(json, 'utf8').toString('base64');
+    }
+  } catch {
+    // non-fatal
+  }
+  return '';
+}
+
+/**
+ * Merges PC UDP-discovered peers AND TCP-connected mobile/tablet clients that advertised
+ * a valid reverse host port (`port > 0`), eliminating single-point dependence on UDP broadcasts.
+ */
+export function collectDesktopDiscoverablePeers(info: Pick<ConnectServerInfo, 'deviceId' | 'peers' | 'connectedClients'>): ConnectPeerInfo[] {
+  const merged: ConnectPeerInfo[] = [];
+  const seenIds = new Set<string>();
+  const selfId = String(info.deviceId || '').trim();
+  const pushPeer = (p: ConnectPeerInfo) => {
+    const id = String(p?.deviceId || '').trim();
+    if (!id || (selfId && id === selfId)) return;
+    if (!p.hostIp || !p.port || p.port <= 0) return;
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+    merged.push(p);
+  };
+  for (const p of info.peers || []) {
+    pushPeer(p);
+  }
+  for (const c of info.connectedClients || []) {
+    if (c.online !== false) {
+      pushPeer(c);
+    }
+  }
+  return merged;
 }
 
 export interface ConnectActivityEntry {
@@ -372,6 +422,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   let localIsPlayingGetter: (() => boolean) | null = null;
   let localTrackKeyGetter: (() => string) | null = null;
   let localPositionMsGetter: (() => number) | null = null;
+  let localPlaybackHintGetter: (() => ConnectClientPlaybackHint | null) | null = null;
   let continuePromptEnabledGetter: (() => boolean) | null = null;
   let exclusivePlaybackEnabledGetter: (() => boolean) | null = null;
   let lastExclusivePauseAt = 0;
@@ -508,6 +559,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     isLocalPlaying?: () => boolean;
     getLocalTrackKey?: () => string;
     getLocalPositionMs?: () => number;
+    getLocalPlaybackHint?: () => ConnectClientPlaybackHint | null;
     isContinuePromptEnabled?: () => boolean;
     isExclusivePlaybackEnabled?: () => boolean;
     getUserId?: () => string | number | null | undefined;
@@ -515,9 +567,33 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     if (opts.isLocalPlaying) localIsPlayingGetter = opts.isLocalPlaying;
     if (opts.getLocalTrackKey) localTrackKeyGetter = opts.getLocalTrackKey;
     if (opts.getLocalPositionMs) localPositionMsGetter = opts.getLocalPositionMs;
+    if (opts.getLocalPlaybackHint) localPlaybackHintGetter = opts.getLocalPlaybackHint;
     if (opts.isContinuePromptEnabled) continuePromptEnabledGetter = opts.isContinuePromptEnabled;
     if (opts.isExclusivePlaybackEnabled) exclusivePlaybackEnabledGetter = opts.isExclusivePlaybackEnabled;
     if (opts.getUserId) savedUserIdGetter = opts.getUserId;
+  }
+
+  function buildClientReversePresenceHeaders(includeReversePin = false): Record<string, string> {
+    const out: Record<string, string> = {};
+    const h = hostInfo.value;
+    if (!isDesktopRuntime() && h.running && h.port > 0) {
+      out['X-Melune-Host-Port'] = String(h.port);
+      if (h.deviceId) out['X-Melune-Host-Device-Id'] = h.deviceId;
+      if (h.deviceName) out['X-Melune-Host-Device-Name'] = encodeURIComponent(h.deviceName);
+      out['X-Melune-Host-Platform'] = getLocalClientPlatform();
+      if (h.accountFp) out['X-Melune-Account-Fp'] = h.accountFp;
+      if (includeReversePin && h.pin) {
+        out['X-Melune-Host-Pin'] = h.pin;
+      }
+    }
+    if (!isDesktopRuntime() && localPlaybackHintGetter) {
+      const hint = localPlaybackHintGetter();
+      if (hint) {
+        const b64 = encodeClientPlaybackHintBase64(hint);
+        if (b64) out['X-Melune-Client-Playback'] = b64;
+      }
+    }
+    return out;
   }
 
   function buildContinueDismissKey(
@@ -534,27 +610,64 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   function evaluateContinuePlayingPrompt(localPlayingOverride?: boolean) {
     const enabled = continuePromptEnabledGetter ? continuePromptEnabledGetter() : true;
     const localPlaying = localPlayingOverride ?? (localIsPlayingGetter ? localIsPlayingGetter() : false);
+    if (!enabled || localPlaying) {
+      continuePlayingPrompt.value = null;
+      return;
+    }
+
+    // Resolve candidate playback source:
+    // 1. Primary: actively polled remote host (Mobile <-> PC / Tablet)
+    // 2. Fallback on Desktop: online connected client's piggybacked playback hint (works even if PC->Phone inbound port is blocked!)
+    let sourceDeviceId = '';
+    let sourceDeviceName = '';
+    let sourcePlatform = 'windows';
+    let sourceHostIp = '';
+    let sourcePort = 0;
+    let pb: {
+      title?: string;
+      artist?: string;
+      coverUrl?: string;
+      isPlaying?: boolean;
+      positionMs?: number;
+      durationMs?: number;
+      pausedAtMs?: number;
+      updatedAtMs?: number;
+    } | null = null;
+
     const host = activeRemoteHost.value;
-    const pb = remoteStatus.value?.playback;
-    if (
-      !enabled ||
-      localPlaying ||
-      !host ||
-      connectionState.value !== 'connected' ||
-      !pb ||
-      !pb.title?.trim()
-    ) {
+    if (host && connectionState.value === 'connected' && remoteStatus.value?.playback?.title?.trim()) {
+      sourceDeviceId = host.deviceId;
+      sourceDeviceName = remoteStatus.value?.deviceName || host.deviceName;
+      sourcePlatform = host.platform || 'windows';
+      sourceHostIp = host.hostIp;
+      sourcePort = host.port;
+      pb = remoteStatus.value.playback;
+    } else if (isDesktopRuntime()) {
+      const onlineWithHint = (hostInfo.value.connectedClients || []).find(
+        (c) => c.online !== false && Boolean(c.playbackHint?.title?.trim()),
+      );
+      if (onlineWithHint?.playbackHint) {
+        sourceDeviceId = onlineWithHint.deviceId;
+        sourceDeviceName = onlineWithHint.deviceName;
+        sourcePlatform = onlineWithHint.platform || 'android-phone';
+        sourceHostIp = onlineWithHint.hostIp;
+        sourcePort = onlineWithHint.port;
+        pb = onlineWithHint.playbackHint;
+      }
+    }
+
+    if (!pb || !pb.title?.trim() || !sourceDeviceId) {
       continuePlayingPrompt.value = null;
       return;
     }
 
     const now = Date.now();
     const remoteTrackKey = `${pb.title.trim().toLowerCase()}::${String(pb.artist || '').trim().toLowerCase()}`;
-    const prevObs = observedRemotePauseAt.get(host.deviceId);
+    const prevObs = observedRemotePauseAt.get(sourceDeviceId);
     let effectivePausedAt = Number(pb.pausedAtMs || 0);
 
     if (pb.isPlaying) {
-      observedRemotePauseAt.set(host.deviceId, { trackKey: remoteTrackKey, pausedAtMs: 0, wasPlaying: true });
+      observedRemotePauseAt.set(sourceDeviceId, { trackKey: remoteTrackKey, pausedAtMs: 0, wasPlaying: true });
     } else {
       if (effectivePausedAt <= 0) {
         if (prevObs && prevObs.wasPlaying) {
@@ -565,7 +678,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
           effectivePausedAt = Number(pb.updatedAtMs);
         }
       }
-      observedRemotePauseAt.set(host.deviceId, {
+      observedRemotePauseAt.set(sourceDeviceId, {
         trackKey: remoteTrackKey,
         pausedAtMs: effectivePausedAt,
         wasPlaying: false,
@@ -595,15 +708,15 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     }
 
     const remoteState: 'playing' | 'paused' = pb.isPlaying ? 'playing' : 'paused';
-    const key = buildContinueDismissKey(host.deviceId, pb.title, pb.artist || '', remoteState, effectivePausedAt);
+    const key = buildContinueDismissKey(sourceDeviceId, pb.title, pb.artist || '', remoteState, effectivePausedAt);
     if (dismissedContinueKeys.has(key)) {
       continuePlayingPrompt.value = null;
       return;
     }
     continuePlayingPrompt.value = {
-      deviceId: host.deviceId,
-      deviceName: remoteStatus.value?.deviceName || host.deviceName,
-      platform: host.platform || 'windows',
+      deviceId: sourceDeviceId,
+      deviceName: sourceDeviceName,
+      platform: sourcePlatform,
       title: pb.title,
       artist: pb.artist || '',
       coverUrl: pb.coverUrl || '',
@@ -611,6 +724,8 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       durationMs: Number(pb.durationMs || 0),
       remoteState,
       pausedAtMs: effectivePausedAt || undefined,
+      hostIp: sourceHostIp || undefined,
+      port: sourcePort || undefined,
     };
   }
 
@@ -647,6 +762,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     if (isDesktopRuntime()) {
       try {
         hostInfo.value = await tauriConnectBridge.getInfo();
+        evaluateContinuePlayingPrompt();
       } catch {
         // non-fatal
       }
@@ -1120,56 +1236,102 @@ export const useConnectStore = defineStore('meluneConnect', () => {
 
     // 2. Zero-scan same-account HMAC auto-handshake!
     const secret = deriveAccountConnectSecret(userid);
-    if (!secret || !peer.accountFp) return null;
-    const myFp = await sha256Fingerprint24(secret);
-    if (!myFp || myFp !== peer.accountFp) return null;
+    if (secret && peer.accountFp) {
+      const myFp = await sha256Fingerprint24(secret);
+      if (myFp && myFp === peer.accountFp) {
+        const chalRes = await connectLanFetch({
+          method: 'GET',
+          url: `${base}/api/v1/challenge`,
+          callTimeoutMs: 4000,
+        }).catch(() => null);
+        if (chalRes && chalRes.status === 200) {
+          const chal = JSON.parse(chalRes.body || '{}');
+          const nonce = String(chal.nonce || '');
+          if (nonce) {
+            const cid = await ensureLocalDeviceId();
+            const proof = await hmacSha256Hex(secret, `${nonce}:${cid}`);
+            if (proof) {
+              const revHeaders = buildClientReversePresenceHeaders(true);
+              const authRes = await connectLanFetch({
+                method: 'POST',
+                url: `${base}/api/v1/auth/auto`,
+                headers: { 'Content-Type': 'application/json', ...revHeaders },
+                body: JSON.stringify({
+                  nonce,
+                  clientDeviceId: cid,
+                  clientDeviceName,
+                  platform: getLocalClientPlatform(),
+                  proof,
+                  clientHostPort: !isDesktopRuntime() && hostInfo.value.running ? hostInfo.value.port : 0,
+                  clientHostDeviceId: !isDesktopRuntime() ? hostInfo.value.deviceId : '',
+                  clientAccountFp: !isDesktopRuntime() ? hostInfo.value.accountFp : '',
+                }),
+                callTimeoutMs: 5000,
+              }).catch(() => null);
 
-    const chalRes = await connectLanFetch({
-      method: 'GET',
-      url: `${base}/api/v1/challenge`,
-      callTimeoutMs: 4000,
-    }).catch(() => null);
-    if (!chalRes || chalRes.status !== 200) return null;
-    const chal = JSON.parse(chalRes.body || '{}');
-    const nonce = String(chal.nonce || '');
-    if (!nonce) return null;
+              if (authRes && authRes.status === 200) {
+                const authJson = JSON.parse(authRes.body || '{}');
+                if (authJson.ok && authJson.token) {
+                  const paired: PairedConnectHost = {
+                    deviceId: String(authJson.deviceId || peer.deviceId),
+                    deviceName: String(authJson.deviceName || peer.deviceName),
+                    platform: peer.platform || 'windows',
+                    hostIp: peer.hostIp,
+                    port: peer.port,
+                    token: String(authJson.token),
+                    accountFp: peer.accountFp,
+                    lastSeenAt: Date.now(),
+                    autoMatched: true,
+                  };
+                  upsertPairedHost(paired);
+                  await persistPairedHosts();
+                  return paired;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
 
-    const cid = await ensureLocalDeviceId();
-    const proof = await hmacSha256Hex(secret, `${nonce}:${cid}`);
-    if (!proof) return null;
+    // 3. Trusted reverse-channel auto-pair for already QR/PIN-paired peers (works even across different/guest accounts!)
+    const reversePin = String(peer.reversePin || '').trim();
+    if (isDesktopRuntime() && reversePin.length >= 4 && peer.hostIp && peer.port > 0) {
+      const cid = await ensureLocalDeviceId();
+      const pairRes = await connectLanFetch({
+        method: 'POST',
+        url: `${base}/api/v1/auth/pair`,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: reversePin,
+          clientDeviceId: cid,
+          clientDeviceName,
+          platform: getLocalClientPlatform(),
+        }),
+        callTimeoutMs: 5000,
+      }).catch(() => null);
+      if (pairRes && pairRes.status === 200) {
+        const pairJson = JSON.parse(pairRes.body || '{}');
+        if (pairJson.ok && pairJson.token) {
+          const paired: PairedConnectHost = {
+            deviceId: String(pairJson.deviceId || peer.deviceId),
+            deviceName: String(pairJson.deviceName || peer.deviceName),
+            platform: String(pairJson.platform || peer.platform || 'android-phone'),
+            hostIp: peer.hostIp,
+            port: peer.port,
+            token: String(pairJson.token),
+            accountFp: peer.accountFp,
+            lastSeenAt: Date.now(),
+            autoMatched: true,
+          };
+          upsertPairedHost(paired);
+          await persistPairedHosts();
+          return paired;
+        }
+      }
+    }
 
-    const authRes = await connectLanFetch({
-      method: 'POST',
-      url: `${base}/api/v1/auth/auto`,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        nonce,
-        clientDeviceId: cid,
-        clientDeviceName,
-        platform: getLocalClientPlatform(),
-        proof,
-      }),
-      callTimeoutMs: 5000,
-    }).catch(() => null);
-
-    if (!authRes || authRes.status !== 200) return null;
-    const authJson = JSON.parse(authRes.body || '{}');
-    if (!authJson.ok || !authJson.token) return null;
-
-    const paired: PairedConnectHost = {
-      deviceId: String(authJson.deviceId || peer.deviceId),
-      deviceName: String(authJson.deviceName || peer.deviceName),
-      platform: peer.platform || 'windows',
-      hostIp: peer.hostIp,
-      port: peer.port,
-      token: String(authJson.token),
-      accountFp: peer.accountFp,
-      lastSeenAt: Date.now(),
-      autoMatched: true,
-    };
-    upsertPairedHost(paired);
-    await persistPairedHosts();
-    return paired;
+    return null;
   }
 
   async function pairWithHostByPin(options: {
@@ -1186,15 +1348,19 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     }
     const cid = await ensureLocalDeviceId();
     try {
+      const revHeaders = buildClientReversePresenceHeaders(true);
       const res = await connectLanFetch({
         method: 'POST',
         url: `http://${cleanIp}:${port}/api/v1/auth/pair`,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...revHeaders },
         body: JSON.stringify({
           pin,
           clientDeviceId: cid,
           clientDeviceName: options.clientDeviceName || getDefaultLocalClientName(),
           platform: getLocalClientPlatform(),
+          clientHostPort: !isDesktopRuntime() && hostInfo.value.running ? hostInfo.value.port : 0,
+          clientHostDeviceId: !isDesktopRuntime() ? hostInfo.value.deviceId : '',
+          clientAccountFp: !isDesktopRuntime() ? hostInfo.value.accountFp : '',
         }),
         callTimeoutMs: 6000,
       });
@@ -1297,10 +1463,11 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const failThreshold = Math.max(1, options.silentFailureThreshold ?? 1);
     const uid = userid ?? savedUserIdGetter?.();
     try {
+      const revHeaders = buildClientReversePresenceHeaders(true);
       const res = await connectLanFetch({
         method: 'GET',
         url: `http://${host.hostIp}:${host.port}/api/v1/status`,
-        headers: { Authorization: `Bearer ${host.token}` },
+        headers: { Authorization: `Bearer ${host.token}`, ...revHeaders },
         callTimeoutMs: 4200,
       });
       if (res.status === 200) {
@@ -1417,7 +1584,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const uid = userid ?? savedUserIdGetter?.();
     const selfId = hostInfo.value.deviceId;
     const rawPeers = isDesktopRuntime()
-      ? hostInfo.value.peers || []
+      ? collectDesktopDiscoverablePeers(hostInfo.value)
       : await echoSystem.getDiscoveredLanPeers().catch(() => []);
     const peers = rawPeers.filter((p) => p.deviceId && p.deviceId !== selfId);
     discoveredHosts.value = peers;

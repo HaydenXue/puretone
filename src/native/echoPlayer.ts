@@ -314,6 +314,7 @@ export interface EchoPlayerPluginInterface {
   setFavoriteState(options: { favorite: boolean }): Promise<void>;
   setPlayModeState(options: { mode: string }): Promise<void>;
   setLiveLyric(options: { line: string }): Promise<void>;
+  setNativeLiveLyricSyncEnabled(options: { enabled: boolean }): Promise<void>;
   setDesktopLyricsLines(options: { current: string; next: string; translation?: string }): Promise<void>;
   setDesktopLyricsTimeline(options: {
     lines: Array<{ startMs: number; text: string; translation?: string }>;
@@ -676,6 +677,11 @@ export const echoPlayer = {
   },
   async setLiveLyric(line: string) {
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setLiveLyric({ line }).catch(() => {});
+  },
+  async setNativeLiveLyricSyncEnabled(enabled: boolean) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setNativeLiveLyricSyncEnabled({ enabled: Boolean(enabled) }).catch(() => {});
+    }
   },
   async setDesktopLyricsLines(current: string, next: string, translation = '') {
     if (Capacitor.isNativePlatform()) {

@@ -284,7 +284,7 @@ fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyr
 
     #[cfg(target_os = "windows")]
     let builder = builder
-        .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar");
+        .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar,FluentScrollbar,OverlayScrollbar");
 
     if let Ok(win) = builder.build() {
         let locked = app
@@ -873,7 +873,7 @@ fn ensure_tray_menu_window(app: &AppHandle, show_at: Option<(f64, f64)>) {
 
     #[cfg(target_os = "windows")]
     let builder = builder
-        .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar");
+        .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar,FluentScrollbar,OverlayScrollbar");
 
     if let Ok(win) = builder.build() {
         let app_ev = app.clone();
@@ -1144,6 +1144,23 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    {
+        // Enforce zero native Windows 11 Fluent/Overlay scrollbar tracks across all WebView2 panels
+        // before Tauri creates the CoreWebView2Environment.
+        const REQUIRED_ARGS: &str =
+            "--hide-scrollbars --disable-features=FluentOverlayScrollbar,FluentScrollbar,OverlayScrollbar";
+        let current = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        if !current.contains("--hide-scrollbars") {
+            let next = if current.trim().is_empty() {
+                REQUIRED_ARGS.to_string()
+            } else {
+                format!("{current} {REQUIRED_ARGS}")
+            };
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", next);
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {

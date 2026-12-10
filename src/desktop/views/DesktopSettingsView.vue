@@ -1640,6 +1640,41 @@ function bandHeightPct(db: number): number {
                 </button>
               </div>
 
+              <div class="dt-settings-row" data-dt-romanization-setting>
+                <div>
+                  <div class="text-[13.5px] font-medium text-[var(--text-primary)]">显示音译 / 罗马音</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">日韩等外语歌曲自动展示罗马音或音译（可独立开关）</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="settings.showRomanization"
+                  class="dt-switch"
+                  :class="settings.showRomanization ? 'is-on' : ''"
+                  @click="settings.showRomanization = !settings.showRomanization"
+                >
+                  <span class="dt-switch-thumb" />
+                </button>
+              </div>
+
+              <div class="dt-settings-row" data-dt-default-playlist-sort-setting>
+                <div>
+                  <div class="text-[13.5px] font-medium text-[var(--text-primary)]">歌单默认排序</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">应用于未单独改过排序的自建与收藏歌单</div>
+                </div>
+                <DesktopSegmentedGlider
+                  :model-value="settings.defaultPlaylistSort"
+                  :options="[
+                    { id: 'default', label: '默认' },
+                    { id: 'newest', label: '最新' },
+                    { id: 'oldest', label: '最早' },
+                    { id: 'title', label: '歌名' },
+                    { id: 'artist', label: '歌手' },
+                  ]"
+                  @update:model-value="(val) => (settings.defaultPlaylistSort = val as any)"
+                />
+              </div>
+
               <div class="dt-settings-row">
                 <div>
                   <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.floatingLyrics') }}</div>

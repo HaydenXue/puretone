@@ -221,7 +221,7 @@ watch(
               v-for="chart in listCharts"
               :key="chart.rankId"
               type="button"
-              class="w-full rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3 shadow-xs flex items-center gap-3.5 text-left am-tap"
+              class="w-full rounded-[20px] bg-[var(--rank-card-bg)] border border-[var(--hairline)] p-3 shadow-xs flex items-center gap-3.5 text-left am-tap"
               @click="openRank(chart)"
             >
               <div class="w-20 h-20 rounded-[14px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 relative">
@@ -255,7 +255,7 @@ watch(
                   >
                     <span
                       class="font-bold mr-1 tabular-nums"
-                      :class="idx === 0 ? 'text-[#ff3b30]' : idx === 1 ? 'text-[#ff9500]' : 'text-[var(--text-primary)]'"
+                      :class="idx === 0 ? 'text-[#d97706]' : idx === 1 ? 'text-[#64748b]' : 'text-[#b45309]'"
                     >
                       {{ idx + 1 }}.
                     </span>

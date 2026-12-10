@@ -25,6 +25,7 @@ export interface CanvasLyricLineLayout {
   height: number;
   centerY: number;
   mainRows: CanvasWrappedRow[];
+  romaRows: CanvasWrappedRow[];
   transRows: CanvasWrappedRow[];
   hasWords: boolean;
 }
@@ -33,6 +34,10 @@ export interface CanvasLyricMetrics {
   mainFontSize: number;
   mainLineHeight: number;
   mainFont: string;
+  romaFontSize: number;
+  romaLineHeight: number;
+  romaFont: string;
+  romaGap: number;
   transFontSize: number;
   transLineHeight: number;
   transFont: string;
@@ -79,6 +84,8 @@ export function resolveCanvasLyricMetrics(options: {
   }
 
   const mainLineHeight = Math.round(mainFontSize * 1.32);
+  const romaFontSize = Math.max(11.5, Math.round((transFontSize - 1) * 10) / 10);
+  const romaLineHeight = Math.round(romaFontSize * 1.38);
   const transLineHeight = Math.round(transFontSize * 1.42);
   const lineGap = options.compact ? 20 : 28;
   const padX = options.compact ? (options.centered ? 20 : 18) : options.centered ? 32 : 26;
@@ -88,6 +95,10 @@ export function resolveCanvasLyricMetrics(options: {
     mainFontSize,
     mainLineHeight,
     mainFont: `700 ${mainFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    romaFontSize,
+    romaLineHeight,
+    romaFont: `500 ${romaFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    romaGap: 4,
     transFontSize,
     transLineHeight,
     transFont: `500 ${transFontSize}px ${SYSTEM_FONT_FAMILY}`,
@@ -209,6 +220,7 @@ export function layoutLyricLines(
     viewportHeight: number;
     fontSize: LyricFontSize;
     showTranslation: boolean;
+    showRomanization?: boolean;
     compact?: boolean;
     centered?: boolean;
     renderMode?: LyricRenderMode;
@@ -240,6 +252,28 @@ export function layoutLyricLines(
     );
 
     const mainHeight = Math.max(metrics.mainLineHeight, mainRows.length * metrics.mainLineHeight);
+    let romaRows: CanvasWrappedRow[] = [];
+    let romaHeight = 0;
+
+    if (options.showRomanization !== false && line.romanization?.trim()) {
+      const romaTokens = tokenizePlainText(line.romanization.trim()).map((text) => ({
+        text,
+        startMs: line.startMs,
+        durationMs: 0,
+      }));
+      romaRows = wrapTokensToRows(
+        romaTokens,
+        maxWidth,
+        metrics.romaFont,
+        metrics.romaLineHeight,
+        metrics.padX,
+        centered,
+        options.viewportWidth,
+        measure,
+      );
+      romaHeight = romaRows.length > 0 ? metrics.romaGap + romaRows.length * metrics.romaLineHeight : 0;
+    }
+
     let transRows: CanvasWrappedRow[] = [];
     let transHeight = 0;
 
@@ -262,7 +296,7 @@ export function layoutLyricLines(
       transHeight = transRows.length > 0 ? metrics.transGap + transRows.length * metrics.transLineHeight : 0;
     }
 
-    const totalLineHeight = mainHeight + transHeight;
+    const totalLineHeight = mainHeight + romaHeight + transHeight;
     laidOut.push({
       index: i,
       startMs: line.startMs,
@@ -270,6 +304,7 @@ export function layoutLyricLines(
       height: totalLineHeight,
       centerY: cursorY + mainHeight * 0.5,
       mainRows,
+      romaRows,
       transRows,
       hasWords,
     });
@@ -529,14 +564,29 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
       }
     }
 
+    const mainHeightPx = Math.max(metrics.mainLineHeight, line.mainRows.length * metrics.mainLineHeight);
+    let secondaryOffsetY = mainHeightPx;
+
+    if (line.romaRows.length > 0) {
+      secondaryOffsetY += metrics.romaGap;
+      const romaAlpha = Math.max(isLight ? 0.22 : 0.10, baseAlpha * (isActive ? 0.68 : 0.56));
+      ctx.font = metrics.romaFont;
+      ctx.fillStyle = `rgba(${transRgb}, ${romaAlpha.toFixed(3)})`;
+      for (let r = 0; r < line.romaRows.length; r += 1) {
+        const row = line.romaRows[r];
+        ctx.fillText(row.text, row.x, screenY + secondaryOffsetY + row.y);
+      }
+      secondaryOffsetY += line.romaRows.length * metrics.romaLineHeight;
+    }
+
     if (line.transRows.length > 0) {
-      const transOffsetY = Math.max(metrics.mainLineHeight, line.mainRows.length * metrics.mainLineHeight) + metrics.transGap;
+      secondaryOffsetY += metrics.transGap;
       const transAlpha = Math.max(isLight ? 0.24 : 0.10, baseAlpha * (isActive ? 0.78 : 0.72));
       ctx.font = metrics.transFont;
       ctx.fillStyle = `rgba(${transRgb}, ${transAlpha.toFixed(3)})`;
       for (let r = 0; r < line.transRows.length; r += 1) {
         const row = line.transRows[r];
-        ctx.fillText(row.text, row.x, screenY + transOffsetY + row.y);
+        ctx.fillText(row.text, row.x, screenY + secondaryOffsetY + row.y);
       }
     }
   }

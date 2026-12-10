@@ -1873,6 +1873,17 @@ onUnmounted(() => {
                 <Icon :icon="iconPhoto" class="w-5 h-5" />
               </button>
               <button
+                v-if="ui.nowPlayingMode === 'lyrics' && player.lyrics.hasRomanization"
+                type="button"
+                class="np-circle-btn np-glass-chip am-tap text-[13px] font-bold"
+                :class="{ '!bg-white/30 !text-white': settings.showRomanization }"
+                aria-label="切换音译或罗马音"
+                data-np-romanization-btn
+                @click="settings.showRomanization = !settings.showRomanization; echoSystem.haptic('selection')"
+              >
+                音
+              </button>
+              <button
                 v-if="ui.nowPlayingMode === 'lyrics' && player.lyrics.hasTranslation"
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
@@ -1935,15 +1946,33 @@ onUnmounted(() => {
               v-if="coverLyricsPreview"
               type="button"
               class="np-cover-lyrics am-tap"
+              data-np-cover-lyrics
               @click.stop="toggleMode('lyrics')"
             >
               <div
-                class="text-[14px] leading-snug truncate transition-colors duration-300"
-                :class="coverLyricsPreview.isIntro ? 'text-white/62 font-medium' : 'text-white/94 font-semibold'"
+                class="leading-snug truncate transition-colors duration-300"
+                :class="[
+                  settings.coverLyricsFontSize === 'xlarge'
+                    ? 'text-[18px]'
+                    : settings.coverLyricsFontSize === 'standard'
+                      ? 'text-[14px]'
+                      : 'text-[16px]',
+                  coverLyricsPreview.isIntro ? 'text-white/64 font-medium' : 'text-white/95 font-semibold',
+                ]"
               >
                 {{ coverLyricsPreview.current }}
               </div>
-              <div v-if="coverLyricsPreview.next" class="text-[12px] leading-snug text-white/46 truncate mt-0.5">
+              <div
+                v-if="coverLyricsPreview.next"
+                class="leading-snug text-white/50 truncate mt-0.5"
+                :class="
+                  settings.coverLyricsFontSize === 'xlarge'
+                    ? 'text-[14.5px]'
+                    : settings.coverLyricsFontSize === 'standard'
+                      ? 'text-[12px]'
+                      : 'text-[13px]'
+                "
+              >
                 {{ coverLyricsPreview.next }}
               </div>
             </button>
@@ -2165,12 +2194,13 @@ onUnmounted(() => {
               <span>{{ fmtTime(displayElapsedMs) }}</span>
               <div class="flex items-center justify-center gap-1.5 min-w-0">
                 <button
-                  v-if="player.sourceTag"
                   type="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-white/14 text-white/90 text-[10px] font-semibold tracking-wide border-0 truncate am-tap"
+                  class="px-2.5 py-0.5 rounded-[7px] bg-white/15 text-white/92 text-[10.5px] font-semibold tracking-wide border-0 inline-flex items-center gap-1 truncate am-tap"
+                  data-np-audio-pill
                   @click.stop="openAudioEffectSheet"
                 >
-                  {{ player.sourceTag }}
+                  <Icon :icon="iconAdjustments" class="w-3 h-3 shrink-0 opacity-85" />
+                  <span class="truncate">{{ player.sourceTag || t('audio.sheetTitle') }}</span>
                 </button>
                 <span
                   v-if="
@@ -2259,15 +2289,6 @@ onUnmounted(() => {
               @click="ui.openSongComments(player.currentSong, 'comments')"
             >
               <Icon :icon="iconMessageCircle" class="w-6 h-6" />
-            </button>
-
-            <button
-              type="button"
-              class="np-tool-btn relative am-tap"
-              :aria-label="t('audio.sheetTitle')"
-              @click="openAudioEffectSheet"
-            >
-              <Icon :icon="iconAdjustments" class="w-6 h-6" />
             </button>
 
             <button
@@ -3004,16 +3025,16 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 28px calc(var(--safe-bottom) + 202px);
+  padding: 2px 28px calc(var(--safe-bottom) + 206px);
 }
 
 .np-artwork-wrap {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 6px 0;
+  padding: 6px 0 8px;
 }
 
 .np-artwork-slot {

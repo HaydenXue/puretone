@@ -53,11 +53,42 @@ function pluginBadgeClass(tone?: 'muted' | 'accent' | 'success' | 'warning'): st
   return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
 
+async function handleFavoriteCardClick() {
+  echoSystem.haptic('light');
+  if (!accounts.isLoggedIn || accounts.sessionExpired) {
+    ui.loginModalOpen = true;
+    return;
+  }
+  if (favoritePlaylist.value) {
+    openPlaylist(favoritePlaylist.value);
+    return;
+  }
+  const list = await playlistsStore.fetchPlaylists(true);
+  const fav = list.find((p) => p.isFavorite) || playlistsStore.favoritePlaylist;
+  if (fav) {
+    openPlaylist(fav);
+  } else if (accounts.sessionExpired) {
+    ui.showToast('登录状态已过期，请重新登录');
+    ui.loginModalOpen = true;
+  } else {
+    ui.showToast('正在同步“我喜欢”歌单，请稍后重试');
+  }
+}
+
 async function playFavoritesQuick() {
   echoSystem.haptic('light');
-  const fav = favoritePlaylist.value;
-  if (!fav) {
+  if (!accounts.isLoggedIn || accounts.sessionExpired) {
     ui.loginModalOpen = true;
+    return;
+  }
+  let fav = favoritePlaylist.value;
+  if (!fav) {
+    const list = await playlistsStore.fetchPlaylists(true);
+    fav = list.find((p) => p.isFavorite) || playlistsStore.favoritePlaylist;
+  }
+  if (!fav) {
+    ui.showToast(accounts.sessionExpired ? '登录状态已过期，请重新登录' : '未能加载“我喜欢”歌单，请稍后重试');
+    if (accounts.sessionExpired) ui.loginModalOpen = true;
     return;
   }
   const cacheKey = getPlaylistCacheKey(fav);
@@ -221,7 +252,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="flex items-center justify-between h-11 px-5">
         <span
-          class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
+          class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
           :style="{ opacity: compactTitleOpacity }"
         >
           {{ t('library.title') }}
@@ -231,9 +262,9 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-5 pt-[calc(var(--safe-top)+48px)] pb-3">
+      <div class="px-5 pt-[calc(var(--safe-top)+9px)] pb-3 pr-16">
         <h1
-          class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]"
+          class="text-[28px] font-bold tracking-[-0.025em] leading-[1.15] text-[var(--text-primary)] m-0"
           :style="{ opacity: largeTitleOpacity }"
         >
           {{ t('library.title') }}
@@ -248,7 +279,8 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             class="lib-quick-card quick-fav am-tap"
             role="button"
             tabindex="0"
-            @click="favoritePlaylist ? openPlaylist(favoritePlaylist) : (ui.loginModalOpen = true)"
+            data-library-favorites-card
+            @click="handleFavoriteCardClick"
           >
             <img
               v-if="favoritePlaylist?.coverUrl"
@@ -270,7 +302,13 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
                     {{
                       favoritePlaylist
                         ? t('common.songsCount', { count: favoritePlaylist.trackCount })
-                        : t('home.loginNow')
+                        : accounts.sessionExpired
+                          ? '登录已过期，点击重登'
+                          : accounts.isLoggedIn
+                            ? playlistsStore.loading
+                              ? '正在同步歌单…'
+                              : '点击同步我喜欢'
+                            : t('home.loginNow')
                     }}
                   </div>
                 </div>

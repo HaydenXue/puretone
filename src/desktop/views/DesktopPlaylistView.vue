@@ -28,6 +28,7 @@ import {
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import DesktopPlaylistHero from '../DesktopPlaylistHero.vue';
@@ -42,6 +43,7 @@ const route = useRoute();
 const accounts = useAccountsStore();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
+const settings = useSettingsStore();
 const desktopDownloads = useDesktopDownloadStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
@@ -89,7 +91,7 @@ const totalCount = ref(0);
 const loading = ref(true);
 const syncing = ref(false);
 const syncProgressCount = ref(0);
-const sortMode = ref<PlaylistSortMode>(isFavorite.value ? 'newest' : 'default');
+const sortMode = ref<PlaylistSortMode>(isFavorite.value ? 'newest' : settings.defaultPlaylistSort || 'default');
 const searchQuery = ref('');
 const dedupeModalOpen = ref(false);
 const deduping = ref(false);
@@ -357,7 +359,7 @@ async function bootstrapPlaylist() {
     await playlistsStore.fetchPlaylists(false);
   }
   const key = cacheKey.value;
-  sortMode.value = await readPlaylistSortPref(key, isFavorite.value);
+  sortMode.value = await readPlaylistSortPref(key, isFavorite.value, settings.defaultPlaylistSort);
   const snap = await readPlaylistSnapshot(key);
   if (snap && snap.songs.length > 0) {
     songs.value = snap.songs;

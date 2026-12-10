@@ -136,11 +136,11 @@ async function handleResetAllAudio() {
   showCustomEqSliders.value = false;
 }
 
-const qualityOptions = computed<Array<{ id: AudioQuality; label: string }>>(() => [
-  { id: '128', label: t('settings.quality128') },
-  { id: '320', label: t('settings.quality320') },
-  { id: 'flac', label: t('settings.qualityFlac') },
-  { id: 'high', label: t('settings.qualityHigh') },
+const qualityOptions = computed<Array<{ id: AudioQuality; label: string; shortTitle: string; spec: string }>>(() => [
+  { id: '128', label: t('settings.quality128'), shortTitle: '标准', spec: '128k' },
+  { id: '320', label: t('settings.quality320'), shortTitle: '高品', spec: '320k' },
+  { id: 'flac', label: t('settings.qualityFlac'), shortTitle: '无损', spec: 'FLAC' },
+  { id: 'high', label: t('settings.qualityHigh'), shortTitle: '母带', spec: 'Hi-Res' },
 ]);
 
 const eqPresetOptions = computed<Array<{ id: Exclude<EqPresetId, 'custom'>; label: string }>>(() => [
@@ -555,7 +555,7 @@ watch(
               </div>
             </div>
 
-            <!-- Aligned Standalone Quality Card Strip (clean hierarchy, edge-aligned with content cards below) -->
+            <!-- Aligned Standalone Quality Card Strip (zero text truncation across narrow & wide phones) -->
             <div
               class="rounded-[16px] bg-[var(--bg-card)] px-3 py-2 shadow-xs flex items-center gap-2.5"
               data-audio-quality-strip
@@ -563,7 +563,7 @@ watch(
               <span class="text-[12px] font-bold text-[var(--text-secondary)] shrink-0 pl-0.5">
                 音质
               </span>
-              <div class="flex-1 min-w-0 grid grid-cols-4 gap-1">
+              <div class="flex-1 min-w-0 grid grid-cols-4 gap-1.5">
                 <button
                   v-for="opt in qualityOptions"
                   :key="opt.id"
@@ -571,7 +571,7 @@ watch(
                   :disabled="!isQualityAvailableForCurrentSong(opt.id)"
                   :data-quality-option="opt.id"
                   :data-quality-unavailable="!isQualityAvailableForCurrentSong(opt.id) ? 'true' : undefined"
-                  class="h-7.5 rounded-[10px] text-[12px] font-semibold border transition-colors truncate px-1"
+                  class="min-h-[40px] py-1 px-1 rounded-[11px] border transition-colors flex flex-col items-center justify-center leading-tight"
                   :class="
                     !isQualityAvailableForCurrentSong(opt.id)
                       ? 'bg-transparent border-transparent text-[var(--text-tertiary)] opacity-35 cursor-not-allowed'
@@ -581,7 +581,8 @@ watch(
                   "
                   @click="selectQuality(opt.id)"
                 >
-                  {{ opt.label }}
+                  <span class="text-[12px] font-semibold whitespace-nowrap">{{ opt.shortTitle }}</span>
+                  <span class="text-[9.5px] opacity-75 font-medium whitespace-nowrap mt-0.5">{{ opt.spec }}</span>
                 </button>
               </div>
             </div>

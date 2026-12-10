@@ -5,8 +5,10 @@ export type { AccountProfile, VipTierStatus };
 import { echoSystem } from '@/native/echoSystem';
 import {
   fixCoverUrl,
+  isKugouAuthExpiredResponse,
   kugouApi,
   setActiveKugouAuth,
+  setKugouAuthExpiredHandler,
   setKugouVerificationHandler,
   type VerificationChallenge,
 } from '@/services/kugou/kugouEngine';
@@ -60,6 +62,8 @@ export const useAccountsStore = defineStore('accounts', () => {
   const accounts = ref<AccountProfile[]>([]);
   const activeUserId = ref<string>('');
   const refreshing = ref(false);
+  const sessionExpired = ref(false);
+  const sessionExpiredReason = ref('');
 
   const pendingChallenge = ref<VerificationChallenge | null>(null);
   let challengeResolver: ((ok: boolean) => void) | null = null;
@@ -67,7 +71,18 @@ export const useAccountsStore = defineStore('accounts', () => {
   const activeAccount = computed<AccountProfile | null>(
     () => accounts.value.find((a) => a.userid === activeUserId.value) || accounts.value[0] || null,
   );
-  const isLoggedIn = computed(() => Boolean(activeAccount.value?.token));
+  const isLoggedIn = computed(() => Boolean(activeAccount.value?.token) && !sessionExpired.value);
+
+  function markSessionExpired(reason?: string) {
+    if (!activeAccount.value?.token) return;
+    sessionExpired.value = true;
+    sessionExpiredReason.value = String(reason || '').trim() || '登录状态已过期，请重新登录';
+  }
+
+  function clearSessionExpired() {
+    sessionExpired.value = false;
+    sessionExpiredReason.value = '';
+  }
 
   function syncActiveAuth() {
     const acc = activeAccount.value;
@@ -96,6 +111,9 @@ export const useAccountsStore = defineStore('accounts', () => {
         challengeResolver = resolve;
       });
     });
+    setKugouAuthExpiredHandler((reason) => {
+      markSessionExpired(reason);
+    });
 
     if (activeAccount.value && !options.deferNetworkRefresh) {
       void refreshAccountProfile(activeAccount.value.userid);
@@ -117,6 +135,7 @@ export const useAccountsStore = defineStore('accounts', () => {
       accounts.value.unshift({ ...profile, addedAt: Date.now(), lastUsedAt: Date.now() });
     }
     activeUserId.value = profile.userid;
+    clearSessionExpired();
     syncActiveAuth();
     await persist();
     void refreshAccountProfile(profile.userid);
@@ -127,6 +146,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     if (!target) return;
     target.lastUsedAt = Date.now();
     activeUserId.value = target.userid;
+    clearSessionExpired();
     syncActiveAuth();
     await persist();
     void refreshAccountProfile(userid);
@@ -136,6 +156,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     accounts.value = accounts.value.filter((a) => a.userid !== userid);
     if (activeUserId.value === userid) {
       activeUserId.value = accounts.value[0]?.userid || '';
+      clearSessionExpired();
     }
     syncActiveAuth();
     await persist();
@@ -165,8 +186,14 @@ export const useAccountsStore = defineStore('accounts', () => {
         fetchVipExpiryText(auth).catch(() => ''),
       ]);
 
+      if (isKugouAuthExpiredResponse(detailRes) || isKugouAuthExpiredResponse(vipRes)) {
+        markSessionExpired();
+        return;
+      }
+
       const data = detailRes?.body?.data;
       if (data && typeof data === 'object') {
+        clearSessionExpired();
         if (data.nickname) target.nickname = String(data.nickname);
         if (data.pic) target.avatar = fixCoverUrl(String(data.pic), 240);
         if (data.vip_type !== undefined) target.vipType = Number(data.vip_type);
@@ -205,8 +232,12 @@ export const useAccountsStore = defineStore('accounts', () => {
     activeUserId,
     activeAccount,
     isLoggedIn,
+    sessionExpired,
+    sessionExpiredReason,
     refreshing,
     pendingChallenge,
+    markSessionExpired,
+    clearSessionExpired,
     hydrate,
     resolveVerification,
     addOrUpdateAccount,

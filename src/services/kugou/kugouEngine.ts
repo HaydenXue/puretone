@@ -525,6 +525,39 @@ export function setKugouVerificationHandler(handler: VerificationHandler | null)
   verificationHandler = handler;
 }
 
+export function isKugouAuthExpiredResponse(res: { status?: number; body?: any } | null | undefined): boolean {
+  if (!res) return false;
+  if (res.status === 401) return true;
+  const b = res.body;
+  if (!b || typeof b !== 'object') return false;
+  const status = Number(b.status ?? 1);
+  const code = Number(b.error_code ?? b.errcode ?? b.err_code ?? 0);
+  if (code === 20018 || code === 20019 || code === 10002 || code === 20001 || code === 20003) {
+    return true;
+  }
+  if (status === 0) {
+    const msg = String(b.error ?? b.errmsg ?? b.msg ?? '').toLowerCase();
+    if (/(未登录|登录已过期|登录失效|请重新登录|token.*(invalid|expired|失效|过期)|not\s*login)/i.test(msg)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+let authExpiredHandler: ((reason?: string) => void) | null = null;
+export function setKugouAuthExpiredHandler(handler: ((reason?: string) => void) | null): void {
+  authExpiredHandler = handler;
+}
+
+function notifyIfAuthExpired(res: { status?: number; body?: any } | null | undefined): boolean {
+  if (activeAuth?.token && isKugouAuthExpiredResponse(res)) {
+    const msg = String(res?.body?.error ?? res?.body?.errmsg ?? res?.body?.msg ?? '').trim() || undefined;
+    authExpiredHandler?.(msg);
+    return true;
+  }
+  return false;
+}
+
 async function getCreateRequest(): Promise<(cfg: Record<string, unknown>) => Promise<KugouApiResponse>> {
   if (createRequestFn) return createRequestFn;
   const mod = (await import('@kugou/util/request.js')) as {
@@ -1348,7 +1381,9 @@ export const kugouApi = {
   },
 
   async getUserDetail(authOverride?: { token: string; userid: string }) {
-    return callKugouRoute('/user/detail', {}, { authOverride });
+    const res = await callKugouRoute('/user/detail', {}, { authOverride });
+    if (!authOverride) notifyIfAuthExpired(res);
+    return res;
   },
 
   async getUserVipDetail(authOverride?: { token: string; userid: string }) {
@@ -2104,6 +2139,7 @@ export const kugouApi = {
 
   async getUserPlaylists(): Promise<PlaylistSummary[]> {
     const res = await callKugouRoute('/user/playlist', { page: 1, pagesize: 100 });
+    notifyIfAuthExpired(res);
     const totalVer = Number(res?.body?.data?.total_ver ?? 0) || 0;
     const list = res?.body?.data?.info ?? [];
     if (!Array.isArray(list)) return [];
@@ -2371,13 +2407,17 @@ export const kugouApi = {
   async addTracksToPlaylist(listid: string, songs: Song[]) {
     const data = formatPlaylistTrackAddPayload(songs);
     if (!data) return null;
-    return callKugouRoute('/playlist/tracks/add', { listid, data });
+    const res = await callKugouRoute('/playlist/tracks/add', { listid, data });
+    notifyIfAuthExpired(res);
+    return res;
   },
 
   async removeTracksFromPlaylist(listid: string, fileids: number[]) {
     const clean = fileids.filter((id) => Number.isFinite(id) && id > 0);
     if (!clean.length) return null;
-    return callKugouRoute('/playlist/tracks/del', { listid, fileids: clean.join(',') });
+    const res = await callKugouRoute('/playlist/tracks/del', { listid, fileids: clean.join(',') });
+    notifyIfAuthExpired(res);
+    return res;
   },
 
   async enrichSongsAlbumMetadata(

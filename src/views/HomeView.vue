@@ -230,7 +230,7 @@ watch(
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="flex items-center justify-between h-11 px-5">
         <span
-          class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
+          class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
           :style="{ opacity: compactTitleOpacity }"
         >
           {{ t('home.title') }}
@@ -240,14 +240,16 @@ watch(
     </header>
 
     <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <!-- iOS Large Title + Time-of-Day Editorial Greeting -->
-      <div class="px-5 pt-[calc(var(--safe-top)+44px)] pb-3" :style="{ opacity: largeTitleOpacity }">
-        <div class="text-[13px] font-semibold text-[var(--text-secondary)] truncate mb-1" data-home-greeting>
-          {{ greetingText }}
+      <!-- Compact Aligned Editorial Header (aligned cleanly with right AvatarButton, zero wasted headroom) -->
+      <div class="px-5 pt-[calc(var(--safe-top)+9px)] pb-3 pr-16" :style="{ opacity: largeTitleOpacity }">
+        <div class="flex items-baseline gap-2.5 min-w-0">
+          <h1 class="text-[28px] font-bold tracking-[-0.025em] leading-[1.15] text-[var(--text-primary)] m-0 shrink-0">
+            {{ t('home.title') }}
+          </h1>
+          <span class="text-[12.5px] font-medium text-[var(--text-secondary)] truncate" data-home-greeting>
+            {{ greetingText }}
+          </span>
         </div>
-        <h1 class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)] m-0">
-          {{ t('home.title') }}
-        </h1>
       </div>
 
       <!-- Compact Guest Login Banner (Discovery Rankings & New Songs still load right below!) -->
@@ -416,15 +418,16 @@ watch(
           <div v-for="i in 3" :key="i" class="w-[248px] h-[112px] rounded-[18px] bg-[var(--bg-subtle)] shrink-0 animate-pulse" />
         </div>
 
-        <div v-else class="am-hscroll flex gap-3 px-5">
+        <div v-else class="am-hscroll flex gap-3 px-5 pb-1">
           <button
             v-for="chart in rankCharts.slice(0, 10)"
             :key="chart.rankId"
             type="button"
-            class="w-[264px] shrink-0 rounded-[18px] bg-[var(--bg-card)] p-3 border-0 shadow-xs flex items-center gap-3 text-left am-tap"
+            class="w-[268px] shrink-0 rounded-[18px] bg-[var(--rank-card-bg)] border border-[var(--hairline)] p-3 shadow-xs flex items-center gap-3 text-left am-tap"
+            data-home-rank-card
             @click="openRank(chart)"
           >
-            <div class="w-[74px] h-[74px] rounded-[12px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center">
+            <div class="w-[74px] h-[74px] rounded-[12px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 flex items-center justify-center">
               <img
                 v-if="chart.coverUrl"
                 :src="chart.coverUrl"
@@ -442,8 +445,17 @@ watch(
                   :key="sIdx"
                   class="text-[11.5px] text-[var(--text-secondary)] truncate"
                 >
-                  <span class="font-semibold text-[var(--text-primary)] mr-1">{{ sIdx + 1 }}</span>
-                  <span>{{ s.title }}</span>
+                  <span
+                    class="font-bold mr-1 tabular-nums"
+                    :class="
+                      sIdx === 0
+                        ? 'text-[#d97706]'
+                        : sIdx === 1
+                          ? 'text-[#64748b]'
+                          : 'text-[#b45309]'
+                    "
+                  >{{ sIdx + 1 }}</span>
+                  <span class="text-[var(--text-primary)] font-medium">{{ s.title }}</span>
                 </div>
               </div>
               <div v-else class="text-[11.5px] text-[var(--text-secondary)] truncate">

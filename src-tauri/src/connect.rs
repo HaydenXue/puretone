@@ -196,6 +196,25 @@ pub struct ConnectPlaybackSnapshot {
     pub updated_at_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectClientPlaybackHint {
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub is_playing: bool,
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub paused_at_ms: u64,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectPeerInfo {
@@ -209,6 +228,10 @@ pub struct ConnectPeerInfo {
     pub last_seen_ms: u64,
     #[serde(default)]
     pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback_hint: Option<ConnectClientPlaybackHint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse_pin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -348,8 +371,12 @@ pub struct ConnectState {
     authorized_tokens: DashMap<String, ConnectPeerInfo>,
     /// Pending nonces -> unix_ms
     nonces: DashMap<String, u64>,
-    /// Discovered LAN peers via UDP broadcast
+    /// Discovered LAN peers via UDP broadcast or TCP client reverse-presence piggyback
     discovered_peers: DashMap<String, LanDiscoveryBeacon>,
+    /// RAM-only reverse pairing PINs reported over already-authenticated Bearer channels (never written to disk)
+    reverse_pins: DashMap<String, String>,
+    /// RAM-only compact playback hints reported by connected clients on heartbeat
+    client_playback_hints: DashMap<String, ConnectClientPlaybackHint>,
     /// Opaque track ID -> PC local audio entry (strictly prevents filesystem path traversal)
     nas_tracks: DashMap<String, NasTrackEntry>,
     nas_order: Mutex<Vec<String>>,
@@ -468,6 +495,8 @@ impl ConnectState {
             authorized_tokens,
             nonces: DashMap::new(),
             discovered_peers: DashMap::new(),
+            reverse_pins: DashMap::new(),
+            client_playback_hints: DashMap::new(),
             nas_tracks: DashMap::new(),
             nas_order: Mutex::new(Vec::new()),
             transfer_dir,
@@ -482,7 +511,10 @@ impl ConnectState {
     fn persist_store(&self) {
         let mut tokens = HashMap::new();
         for entry in self.authorized_tokens.iter() {
-            tokens.insert(entry.key().clone(), entry.value().clone());
+            let mut sanitized = entry.value().clone();
+            sanitized.playback_hint = None;
+            sanitized.reverse_pin = None;
+            tokens.insert(entry.key().clone(), sanitized);
         }
         let store = PersistedConnectStore {
             device_id: self.device_id.clone(),
@@ -886,6 +918,16 @@ impl ConnectState {
             .map(|entry| {
                 let mut c = entry.value().clone();
                 c.online = c.online && now.saturating_sub(c.last_seen_ms) <= CLIENT_ONLINE_TIMEOUT_MS;
+                c.playback_hint = if c.online {
+                    self.client_playback_hints.get(&c.device_id).map(|h| h.value().clone())
+                } else {
+                    None
+                };
+                c.reverse_pin = if c.online {
+                    self.reverse_pins.get(&c.device_id).map(|p| p.value().clone())
+                } else {
+                    None
+                };
                 c
             })
             .collect();
@@ -909,6 +951,8 @@ impl ConnectState {
                     paired: connected_ids.contains(&b.device_id),
                     last_seen_ms: b.last_seen_ms,
                     online: true,
+                    playback_hint: self.client_playback_hints.get(&b.device_id).map(|h| h.value().clone()),
+                    reverse_pin: self.reverse_pins.get(&b.device_id).map(|p| p.value().clone()),
                 }
             })
             .collect();
@@ -1029,6 +1073,8 @@ impl ConnectState {
             paired: true,
             last_seen_ms: now_ms(),
             online: true,
+            playback_hint: None,
+            reverse_pin: None,
         };
         // Deduplicate previous sessions from same device_id
         self.authorized_tokens
@@ -1051,6 +1097,186 @@ impl ConnectState {
         }
         Some(peer)
     }
+
+    /// Records a mobile/tablet client's reverse LAN host endpoint and compact playback hint
+    /// piggybacked over an active TCP HTTP request — completely eliminating dependency on
+    /// inbound UDP broadcasts (which Windows Firewall / Mesh routers frequently drop).
+    fn record_client_reverse_presence(
+        &self,
+        token: Option<&str>,
+        peer_ip: &str,
+        headers: &HashMap<String, String>,
+        body_json: Option<&serde_json::Value>,
+        fallback_peer: Option<&ConnectPeerInfo>,
+        allow_reverse_pin: bool,
+    ) {
+        let (beacon_opt, hint_opt, rev_pin_opt) = parse_client_reverse_presence(
+            headers,
+            body_json,
+            peer_ip,
+            fallback_peer,
+            &self.device_id,
+            now_ms(),
+        );
+
+        let target_device_id = beacon_opt
+            .as_ref()
+            .map(|b| b.device_id.clone())
+            .or_else(|| fallback_peer.map(|p| p.device_id.clone()))
+            .unwrap_or_default();
+
+        if let Some(beacon) = beacon_opt {
+            self.discovered_peers
+                .insert(beacon.device_id.clone(), beacon.clone());
+            if let Some(tok) = token {
+                if let Some(mut entry) = self.authorized_tokens.get_mut(tok.trim()) {
+                    entry.host_ip = beacon.host_ip.clone();
+                    entry.port = beacon.port;
+                    if !beacon.device_name.is_empty() {
+                        entry.device_name = beacon.device_name.clone();
+                    }
+                    if !beacon.platform.is_empty() {
+                        entry.platform = beacon.platform.clone();
+                    }
+                    if !beacon.account_fp.is_empty() {
+                        entry.account_fp = beacon.account_fp.clone();
+                    }
+                }
+            }
+        }
+
+        if allow_reverse_pin {
+            if let Some(pin) = rev_pin_opt {
+                if !target_device_id.is_empty() {
+                    self.reverse_pins.insert(target_device_id.clone(), pin);
+                }
+            }
+        }
+
+        if let Some(hint) = hint_opt {
+            if !target_device_id.is_empty() {
+                if hint.title.trim().is_empty() {
+                    self.client_playback_hints.remove(&target_device_id);
+                } else {
+                    self.client_playback_hints.insert(target_device_id, hint);
+                }
+            }
+        }
+    }
+}
+
+pub fn parse_client_reverse_presence(
+    headers: &HashMap<String, String>,
+    body_json: Option<&serde_json::Value>,
+    peer_ip: &str,
+    fallback_peer: Option<&ConnectPeerInfo>,
+    self_device_id: &str,
+    ts_ms: u64,
+) -> (
+    Option<LanDiscoveryBeacon>,
+    Option<ConnectClientPlaybackHint>,
+    Option<String>,
+) {
+    let hdr_port = headers
+        .get("x-melune-host-port")
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .unwrap_or(0);
+    let body_port = body_json
+        .and_then(|j| j.get("clientHostPort"))
+        .and_then(|v| v.as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .unwrap_or(0);
+    let host_port = if hdr_port > 0 { hdr_port } else { body_port };
+
+    let host_device_id = headers
+        .get("x-melune-host-device-id")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            body_json
+                .and_then(|j| j.get("clientHostDeviceId"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| fallback_peer.map(|p| p.device_id.clone()))
+        .unwrap_or_default();
+
+    let host_device_name = headers
+        .get("x-melune-host-device-name")
+        .map(|s| url_decode_simple(s.trim()))
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            body_json
+                .and_then(|j| j.get("clientDeviceName"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| fallback_peer.map(|p| p.device_name.clone()))
+        .unwrap_or_else(|| "弥音手机端".to_string());
+
+    let host_platform = headers
+        .get("x-melune-host-platform")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            body_json
+                .and_then(|j| j.get("platform"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| fallback_peer.map(|p| p.platform.clone()))
+        .unwrap_or_else(|| "android-phone".to_string());
+
+    let account_fp = headers
+        .get("x-melune-account-fp")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            body_json
+                .and_then(|j| j.get("clientAccountFp"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| fallback_peer.map(|p| p.account_fp.clone()))
+        .unwrap_or_default();
+
+    let clean_ip = peer_ip.trim().trim_start_matches("::ffff:").to_string();
+    let beacon = if host_port > 0
+        && !host_device_id.is_empty()
+        && host_device_id != self_device_id
+        && !clean_ip.is_empty()
+        && clean_ip != "127.0.0.1"
+    {
+        Some(LanDiscoveryBeacon {
+            app: "melune".to_string(),
+            v: 1,
+            device_id: host_device_id,
+            device_name: host_device_name,
+            platform: host_platform,
+            port: host_port,
+            account_fp,
+            host_ip: clean_ip,
+            last_seen_ms: ts_ms,
+        })
+    } else {
+        None
+    };
+
+    let reverse_pin = headers
+        .get("x-melune-host-pin")
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 4 && s.len() <= 12 && s.chars().all(|c| c.is_ascii_digit()));
+
+    let playback_hint = headers
+        .get("x-melune-client-playback")
+        .and_then(|b64| BASE64.decode(b64.trim()).ok())
+        .and_then(|bytes| serde_json::from_slice::<ConnectClientPlaybackHint>(&bytes).ok());
+
+    (beacon, playback_hint, reverse_pin)
 }
 
 async fn handle_http_connection(
@@ -1173,6 +1399,15 @@ async fn handle_http_connection(
         let proof = parsed.get("proof").and_then(|v| v.as_str()).unwrap_or("");
 
         if let Some(token) = state.verify_auto_auth(nonce, cid, cname, cplat, &peer_ip, proof) {
+            let created_peer = state.authorized_tokens.get(&token).map(|e| e.value().clone());
+            state.record_client_reverse_presence(
+                Some(&token),
+                &peer_ip,
+                &headers,
+                Some(&parsed),
+                created_peer.as_ref(),
+                true,
+            );
             let info = state.info();
             return send_json(
                 &mut stream,
@@ -1211,6 +1446,15 @@ async fn handle_http_connection(
             .unwrap_or("web");
 
         if let Some(token) = state.verify_pin_pair(pin, cid, cname, cplat, &peer_ip) {
+            let created_peer = state.authorized_tokens.get(&token).map(|e| e.value().clone());
+            state.record_client_reverse_presence(
+                Some(&token),
+                &peer_ip,
+                &headers,
+                Some(&parsed),
+                created_peer.as_ref(),
+                true,
+            );
             let info = state.info();
             return send_json(
                 &mut stream,
@@ -1255,6 +1499,14 @@ async fn handle_http_connection(
     }
 
     if method == "GET" && path == "/api/v1/status" {
+        state.record_client_reverse_presence(
+            Some(&bearer),
+            &peer_ip,
+            &headers,
+            None,
+            Some(&client_peer),
+            true,
+        );
         let snap = state.live_snapshot();
         let device_name = state
             .device_name
@@ -1530,7 +1782,7 @@ async fn send_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Melune-Filename\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Melune-Filename, X-Melune-Host-Port, X-Melune-Host-Device-Id, X-Melune-Host-Device-Name, X-Melune-Host-Platform, X-Melune-Account-Fp, X-Melune-Host-Pin, X-Melune-Client-Playback\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).await.map_err(|e| e.to_string())?;
@@ -2111,6 +2363,8 @@ mod tests {
                 paired: true,
                 last_seen_ms: 1_700_000_000_000,
                 online: true,
+                playback_hint: None,
+                reverse_pin: None,
             },
         );
         let store = PersistedConnectStore {
@@ -2126,5 +2380,48 @@ mod tests {
         assert_eq!(loaded.pin, "654321");
         assert!(loaded.authorized_tokens.contains_key("tok_abc123"));
         assert_eq!(loaded.authorized_tokens["tok_abc123"].device_id, "mobile-01");
+    }
+
+    #[test]
+    fn tcp_reverse_presence_parses_host_port_pin_and_base64_playback_hint() {
+        let hint = ConnectClientPlaybackHint {
+            title: "晴天".to_string(),
+            artist: "周杰伦".to_string(),
+            cover_url: "https://img.example/cover.jpg".to_string(),
+            is_playing: false,
+            position_ms: 82_000,
+            duration_ms: 269_000,
+            paused_at_ms: 1_700_000_050_000,
+            updated_at_ms: 1_700_000_055_000,
+        };
+        let hint_b64 = BASE64.encode(serde_json::to_vec(&hint).unwrap());
+        let mut headers = HashMap::new();
+        headers.insert("x-melune-host-port".to_string(), "43828".to_string());
+        headers.insert("x-melune-host-device-id".to_string(), "phone-99aabbcc".to_string());
+        headers.insert("x-melune-host-device-name".to_string(), "%E5%BC%A5%E9%9F%B3%E6%89%8B%E6%9C%BA".to_string());
+        headers.insert("x-melune-host-platform".to_string(), "android-phone".to_string());
+        headers.insert("x-melune-account-fp".to_string(), "fp_abcdef123456".to_string());
+        headers.insert("x-melune-host-pin".to_string(), "246810".to_string());
+        headers.insert("x-melune-client-playback".to_string(), hint_b64);
+
+        let (beacon, parsed_hint, rev_pin) = parse_client_reverse_presence(
+            &headers,
+            None,
+            "::ffff:192.168.1.42",
+            None,
+            "pc-self-001",
+            1_700_000_060_000,
+        );
+        let b = beacon.expect("expected reverse beacon");
+        assert_eq!(b.device_id, "phone-99aabbcc");
+        assert_eq!(b.device_name, "弥音手机");
+        assert_eq!(b.host_ip, "192.168.1.42");
+        assert_eq!(b.port, 43828);
+        assert_eq!(b.account_fp, "fp_abcdef123456");
+        assert_eq!(rev_pin.as_deref(), Some("246810"));
+        let ph = parsed_hint.expect("expected playback hint");
+        assert_eq!(ph.title, "晴天");
+        assert_eq!(ph.artist, "周杰伦");
+        assert_eq!(ph.position_ms, 82_000);
     }
 }

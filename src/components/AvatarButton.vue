@@ -38,9 +38,10 @@ const ui = useUiStore();
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 0;
+  border: 1.5px solid var(--avatar-ring-border);
   border-radius: 50%;
-  background: transparent;
+  background: var(--bg-subtle);
+  box-shadow: var(--avatar-ring-shadow);
   flex-shrink: 0;
   cursor: pointer;
 }

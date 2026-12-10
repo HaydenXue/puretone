@@ -537,7 +537,18 @@ async function handleContinueFromRemoteOnDesktop() {
   if (pullingContinueDesktop.value) return;
   pullingContinueDesktop.value = true;
   try {
-    const sourceName = connect.continuePlayingPrompt?.deviceName || connect.activeRemoteHost?.deviceName || '移动设备';
+    const prompt = connect.continuePlayingPrompt;
+    const sourceName = prompt?.deviceName || connect.activeRemoteHost?.deviceName || '移动设备';
+    if ((!connect.activeRemoteHost || !connect.isHostOnline) && prompt) {
+      const target = connect.uniqueSelectablePeers.find(
+        (p) =>
+          p.deviceId === prompt.deviceId ||
+          (prompt.hostIp && prompt.port && p.hostIp === prompt.hostIp && p.port === prompt.port),
+      );
+      if (target) {
+        await connect.selectTargetHost(target, accounts.activeAccount?.userid);
+      }
+    }
     const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
     if (res.ok && res.queue.length > 0) {
       connect.dismissContinuePlayingPrompt();
@@ -545,7 +556,7 @@ async function handleContinueFromRemoteOnDesktop() {
       emitPcConnectSnapshotNow();
       ui.showToast(`已从「${sourceName}」无缝接力到电脑播放`);
     } else {
-      ui.showToast(res.error || '未能拉取对方播放队列', 2600);
+      ui.showToast(res.error || '未能拉取对方播放队列，请确认手机端已开启被控接力', 2800);
     }
   } finally {
     pullingContinueDesktop.value = false;

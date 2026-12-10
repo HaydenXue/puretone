@@ -815,6 +815,7 @@ class EchoSystemPlugin : Plugin() {
                 .put("openNowPlaying", openNowPlaying)
                 .put("pendingDeepLink", deepLink)
                 .put("pendingOpenPluginId", openPluginId)
+                .put("playbackServiceActive", com.xhd2005.puretone.player.EchoPlaybackService.isWarmResumeEligible())
                 .put("versionName", pkgInfo?.versionName ?: BuildConfig.VERSION_NAME)
                 .put("versionCode", versionCode),
         )
@@ -1247,26 +1248,38 @@ class EchoSystemPlugin : Plugin() {
                             val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
 
                             val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
-                            val unknownArtist = rawArtist.isEmpty() ||
-                                rawArtist.equals("<unknown>", ignoreCase = true) ||
-                                rawArtist.equals("unknown", ignoreCase = true) ||
-                                rawArtist == "未知歌手"
                             val baseNoExt = displayName.substringBeforeLast('.').trim()
-                            val titleLooksRawFilename = rawTitle.isEmpty() ||
-                                (inferredArtist.isNotEmpty() && rawTitle.equals(baseNoExt, ignoreCase = true))
-
-                            val title = if (titleLooksRawFilename && inferredTitle.isNotEmpty()) inferredTitle else rawTitle.ifEmpty { inferredTitle.ifEmpty { "本地音频" } }
-                            val artist = if (unknownArtist) inferredArtist.ifEmpty { "未知歌手" } else rawArtist
-                            val album = if (rawAlbum.isEmpty() || rawAlbum.equals("<unknown>", ignoreCase = true)) "" else rawAlbum
                             val format = inferAudioFormatLabel(displayName, mimeType)
                             val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
-                            val (coverFilePath, didExtractFresh) = resolveLocalAudioCoverFile(
+                            val needsEmbeddedTags = LocalAudioTagParser.isUnknownTagValue(rawArtist) ||
+                                LocalAudioTagParser.isUnknownTagValue(rawAlbum) ||
+                                rawTitle.isEmpty() ||
+                                rawTitle.equals(baseNoExt, ignoreCase = true) ||
+                                LocalAudioTagParser.repairMojibake(rawTitle) != rawTitle ||
+                                LocalAudioTagParser.repairMojibake(rawArtist) != rawArtist
+                            val (coverFilePath, embeddedTags, didExtractFresh) = resolveLocalAudioCoverAndTags(
                                 contentUri = contentUri,
                                 sizeBytes = sizeBytes,
+                                formatHint = format,
                                 coverDir = coverDir,
-                                allowFreshExtract = coverFreshExtracted < 160 && android.os.SystemClock.elapsedRealtime() < coverExtractDeadline,
+                                needTags = needsEmbeddedTags,
+                                allowFreshExtract = coverFreshExtracted < 220 && android.os.SystemClock.elapsedRealtime() < coverExtractDeadline,
                             )
                             if (didExtractFresh) coverFreshExtracted += 1
+
+                            val mergedTags = LocalAudioTagParser.mergeBestLocalTags(
+                                mediaStoreTitle = rawTitle,
+                                mediaStoreArtist = rawArtist,
+                                mediaStoreAlbum = rawAlbum,
+                                embedded = embeddedTags,
+                                displayName = displayName,
+                                inferredTitle = inferredTitle,
+                                inferredArtist = inferredArtist,
+                            )
+                            val title = mergedTags.title
+                            val artist = mergedTags.artist
+                            val album = mergedTags.album
+                            val resolvedDurationSec = ((if (durationMs > 0L) durationMs else mergedTags.durationMs) / 1000L).toInt()
 
                             seenDedupeKeys.add(buildLocalAudioDedupeKey(relPath, displayName, sizeBytes))
                             val trackObj = JSObject()
@@ -1276,7 +1289,7 @@ class EchoSystemPlugin : Plugin() {
                                 .put("title", title)
                                 .put("artist", artist)
                                 .put("album", album)
-                                .put("duration", (durationMs / 1000L).toInt())
+                                .put("duration", resolvedDurationSec)
                                 .put("sizeBytes", sizeBytes)
                                 .put("fileName", displayName)
                                 .put("folder", folder)
@@ -1463,25 +1476,34 @@ class EchoSystemPlugin : Plugin() {
                             }
 
                             val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
-                            val title = inferredTitle.ifEmpty { displayName.substringBeforeLast('.').ifEmpty { "本地音频" } }
-                            val artist = inferredArtist.ifEmpty { "未知歌手" }
                             val format = inferAudioFormatLabel(displayName, mimeType)
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId).toString()
                             val safCoverDir = File(context.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
-                            val (safCoverPath, _) = resolveLocalAudioCoverFile(
+                            val (safCoverPath, safEmbedded, _) = resolveLocalAudioCoverAndTags(
                                 contentUri = docUri,
                                 sizeBytes = sizeBytes,
+                                formatHint = format,
                                 coverDir = safCoverDir,
-                                allowFreshExtract = safAdded < 120 && android.os.SystemClock.elapsedRealtime() < deadlineMs,
+                                needTags = true,
+                                allowFreshExtract = safAdded < 160 && android.os.SystemClock.elapsedRealtime() < deadlineMs,
+                            )
+                            val safMerged = LocalAudioTagParser.mergeBestLocalTags(
+                                mediaStoreTitle = "",
+                                mediaStoreArtist = "",
+                                mediaStoreAlbum = "",
+                                embedded = safEmbedded,
+                                displayName = displayName,
+                                inferredTitle = inferredTitle,
+                                inferredArtist = inferredArtist,
                             )
 
                             val safTrackObj = JSObject()
                                 .put("id", "saf_${dedupeKey.hashCode()}")
                                 .put("contentUri", docUri)
-                                .put("title", title)
-                                .put("artist", artist)
-                                .put("album", folderDisplay)
-                                .put("duration", 0)
+                                .put("title", safMerged.title)
+                                .put("artist", safMerged.artist)
+                                .put("album", safMerged.album.ifEmpty { folderDisplay })
+                                .put("duration", (safMerged.durationMs / 1000L).toInt())
                                 .put("sizeBytes", sizeBytes)
                                 .put("fileName", displayName)
                                 .put("folder", folderDisplay)
@@ -1504,47 +1526,98 @@ class EchoSystemPlugin : Plugin() {
         return count
     }
 
-    private fun resolveLocalAudioCoverFile(
+    private fun readCachedAudioTags(tagsFile: File): ExtractedAudioTags? {
+        if (!tagsFile.isFile || tagsFile.length() <= 2L) return null
+        return runCatching {
+            val obj = JSONObject(tagsFile.readText(Charsets.UTF_8))
+            ExtractedAudioTags(
+                title = obj.optString("title", ""),
+                artist = obj.optString("artist", ""),
+                album = obj.optString("album", ""),
+                durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
+            )
+        }.getOrNull()
+    }
+
+    private fun writeCachedAudioTags(tagsFile: File, tags: ExtractedAudioTags) {
+        runCatching {
+            val obj = JSONObject()
+                .put("title", tags.title)
+                .put("artist", tags.artist)
+                .put("album", tags.album)
+                .put("durationMs", tags.durationMs)
+            tagsFile.writeText(obj.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun resolveLocalAudioCoverAndTags(
         contentUri: String,
         sizeBytes: Long,
+        formatHint: String,
         coverDir: File,
+        needTags: Boolean,
         allowFreshExtract: Boolean,
-    ): Pair<String, Boolean> {
-        if (contentUri.isBlank()) return Pair("", false)
+    ): Triple<String, ExtractedAudioTags?, Boolean> {
+        if (contentUri.isBlank()) return Triple("", null, false)
         val key = sha256Hex("${contentUri}_${sizeBytes}".toByteArray(Charsets.UTF_8)).take(20)
         val imgFile = File(coverDir, "$key.jpg")
-        if (imgFile.isFile && imgFile.length() > 128L) {
-            return Pair(imgFile.absolutePath, false)
-        }
         val missFile = File(coverDir, "$key.none")
-        if (missFile.isFile) {
-            return Pair("", false)
+        val tagsFile = File(coverDir, "$key.tags.json")
+
+        val hasCachedCover = imgFile.isFile && imgFile.length() > 128L
+        val coverKnown = hasCachedCover || missFile.isFile
+        val cachedTags = readCachedAudioTags(tagsFile)
+        val tagsKnown = !needTags || cachedTags != null
+
+        if (coverKnown && tagsKnown) {
+            return Triple(if (hasCachedCover) imgFile.absolutePath else "", cachedTags, false)
         }
         if (!allowFreshExtract) {
-            return Pair("", false)
+            return Triple(if (hasCachedCover) imgFile.absolutePath else "", cachedTags, false)
         }
 
         val uri = try {
             Uri.parse(contentUri)
         } catch (_: Exception) {
-            return Pair("", false)
+            return Triple(if (hasCachedCover) imgFile.absolutePath else "", cachedTags, false)
         }
 
         var bmp: Bitmap? = null
+        var extractedTitle = ""
+        var extractedArtist = ""
+        var extractedAlbum = ""
+        var extractedDurMs = 0L
+
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context.applicationContext, uri)
-            val embedded = retriever.embeddedPicture
-            if (embedded != null && embedded.size > 64) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(embedded, 0, embedded.size, bounds)
-                var sample = 1
-                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                while (maxDim / sample > 480) {
-                    sample *= 2
+            if (!coverKnown) {
+                val embedded = retriever.embeddedPicture
+                if (embedded != null && embedded.size > 64) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(embedded, 0, embedded.size, bounds)
+                    var sample = 1
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (maxDim / sample > 480) {
+                        sample *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    bmp = BitmapFactory.decodeByteArray(embedded, 0, embedded.size, decodeOpts)
                 }
-                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                bmp = BitmapFactory.decodeByteArray(embedded, 0, embedded.size, decodeOpts)
+            }
+            if (!tagsKnown || !coverKnown) {
+                extractedTitle = LocalAudioTagParser.repairMojibake(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                )
+                val rawArt = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.takeIf { !LocalAudioTagParser.isUnknownTagValue(it) }
+                    ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                extractedArtist = LocalAudioTagParser.repairMojibake(rawArt)
+                extractedAlbum = LocalAudioTagParser.repairMojibake(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                )
+                extractedDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
             }
         } catch (_: Exception) {
         } finally {
@@ -1554,50 +1627,74 @@ class EchoSystemPlugin : Plugin() {
             }
         }
 
-        if (bmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                bmp = context.applicationContext.contentResolver.loadThumbnail(uri, Size(320, 320), null)
-            } catch (_: Exception) {
+        // Direct ID3v2 / FLAC VorbisComment binary fallback when MediaMetadataRetriever misses embedded tags
+        var finalTags = ExtractedAudioTags(
+            title = extractedTitle,
+            artist = extractedArtist,
+            album = extractedAlbum,
+            durationMs = extractedDurMs,
+        )
+        if (LocalAudioTagParser.isUnknownTagValue(finalTags.title) ||
+            LocalAudioTagParser.isUnknownTagValue(finalTags.artist) ||
+            LocalAudioTagParser.isUnknownTagValue(finalTags.album)
+        ) {
+            val direct = LocalAudioTagParser.parseEmbeddedTagsFromUri(context.applicationContext, contentUri, formatHint)
+            if (direct != null) {
+                finalTags = ExtractedAudioTags(
+                    title = if (!LocalAudioTagParser.isUnknownTagValue(finalTags.title)) finalTags.title else direct.title,
+                    artist = if (!LocalAudioTagParser.isUnknownTagValue(finalTags.artist)) finalTags.artist else direct.artist,
+                    album = if (!LocalAudioTagParser.isUnknownTagValue(finalTags.album)) finalTags.album else direct.album,
+                    durationMs = finalTags.durationMs.takeIf { it > 0L } ?: direct.durationMs,
+                )
             }
         }
+        writeCachedAudioTags(tagsFile, finalTags)
 
-        if (bmp == null) {
-            try {
-                missFile.createNewFile()
-            } catch (_: Exception) {
+        var resolvedCoverPath = if (hasCachedCover) imgFile.absolutePath else ""
+        if (!coverKnown) {
+            if (bmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    bmp = context.applicationContext.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+                } catch (_: Exception) {
+                }
             }
-            return Pair("", true)
-        }
-
-        return try {
-            val scaled = if (bmp.width > 320 || bmp.height > 320) {
-                val ratio = 320f / maxOf(bmp.width, bmp.height).toFloat()
-                val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
-                val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(bmp, w, h, true).also {
-                    if (it !== bmp) bmp.recycle()
+            if (bmp == null) {
+                try {
+                    missFile.createNewFile()
+                } catch (_: Exception) {
                 }
             } else {
-                bmp
+                try {
+                    val scaled = if (bmp.width > 320 || bmp.height > 320) {
+                        val ratio = 320f / maxOf(bmp.width, bmp.height).toFloat()
+                        val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
+                        val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(bmp, w, h, true).also {
+                            if (it !== bmp) bmp.recycle()
+                        }
+                    } else {
+                        bmp
+                    }
+                    val tmpFile = File(coverDir, "$key.tmp")
+                    FileOutputStream(tmpFile).use { fos ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                    }
+                    scaled.recycle()
+                    if (imgFile.exists()) imgFile.delete()
+                    if (!tmpFile.renameTo(imgFile)) {
+                        tmpFile.copyTo(imgFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    resolvedCoverPath = imgFile.absolutePath
+                } catch (_: Exception) {
+                    try {
+                        bmp.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
             }
-            val tmpFile = File(coverDir, "$key.tmp")
-            FileOutputStream(tmpFile).use { fos ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
-            }
-            scaled.recycle()
-            if (imgFile.exists()) imgFile.delete()
-            if (!tmpFile.renameTo(imgFile)) {
-                tmpFile.copyTo(imgFile, overwrite = true)
-                tmpFile.delete()
-            }
-            Pair(imgFile.absolutePath, true)
-        } catch (_: Exception) {
-            try {
-                bmp.recycle()
-            } catch (_: Exception) {
-            }
-            Pair("", true)
         }
+        return Triple(resolvedCoverPath, finalTags, true)
     }
 
     @PluginMethod

@@ -92,6 +92,7 @@ watch(
 );
 
 const splashDone = ref(false);
+const skipInitialSplash = ref(false);
 const complianceReady = ref(false);
 const pendingCompliancePrompt = ref(false);
 const pendingAutoUpdate = ref<ReleaseUpdateInfo | null>(null);
@@ -335,8 +336,12 @@ function startOnlineServicesOnce() {
     player.syncNativeContextAndCatalog(true);
   });
   if (accounts.activeAccount) {
+    void player.ensureFavoriteListReady();
     void accounts.refreshAccountProfile(accounts.activeAccount.userid).finally(() => {
       player.syncNativeContextAndCatalog(true);
+      if (accounts.isLoggedIn) {
+        void player.ensureFavoriteListReady();
+      }
     });
   }
   if (pendingOpenNowPlayingOnConsent && player.currentSong) {
@@ -370,6 +375,20 @@ function startOnlineServicesOnce() {
       return s ? `${s.title.trim().toLowerCase()}::${String(s.artist || '').trim().toLowerCase()}` : '';
     },
     getLocalPositionMs: () => Math.round(player.getInterpolatedTimeMs()),
+    getLocalPlaybackHint: () => {
+      const s = player.currentSong;
+      if (!s?.title?.trim()) return null;
+      return {
+        title: s.title,
+        artist: s.artist || '',
+        coverUrl: s.coverUrl || '',
+        isPlaying: player.isPlaying,
+        positionMs: Math.round(player.getInterpolatedTimeMs()),
+        durationMs: Math.round(player.durationMs || (s.duration || 0) * 1000),
+        pausedAtMs: player.isPlaying ? 0 : mobileLastPausedAtMs,
+        updatedAtMs: Date.now(),
+      };
+    },
     isContinuePromptEnabled: () => settings.connectContinuePromptEnabled,
     isExclusivePlaybackEnabled: () => settings.connectExclusivePlayback,
     getUserId: () => accounts.activeAccount?.userid,
@@ -621,6 +640,11 @@ onMounted(async () => {
   pendingOpenNowPlayingOnConsent = Boolean(launchFlags.openNowPlaying);
   pendingDeepLinkOnConsent = String(launchFlags.pendingDeepLink || '').trim();
   pendingOpenPluginIdOnConsent = String(launchFlags.pendingOpenPluginId || '').trim();
+  // Warm resume while native background playback service is active -> skip 1.95s cold splash immediately!
+  if (launchFlags.playbackServiceActive || launchFlags.openNowPlaying) {
+    skipInitialSplash.value = true;
+    splashDone.value = true;
+  }
 
   removeAfterEachHook = router.afterEach((to, from) => {
     if (from.name === 'plugin-page' && to.name !== 'plugin-page' && to.name !== 'playlist') {
@@ -734,7 +758,7 @@ onMounted(async () => {
   <UpdateModal v-else-if="mountedOverlays.update" />
   <MobileConnectSheet v-if="mountedOverlays.connect && !desktopMode" />
   <ComplianceDisclaimerModal />
-  <SplashOverlay @done="onSplashDone" />
+  <SplashOverlay :skip-initial="skipInitialSplash" @done="onSplashDone" />
 
   <!-- Smart Continue-Playing Dynamic-Island Floating Pill (Mobile / Tablet Top Anchor, Swipe-Up to Dismiss) -->
   <Transition name="am-toast">

@@ -27,15 +27,18 @@ import {
 } from '@/services/playback/playlistCoverResolver';
 import {
   readPlaylistSnapshot,
+  readPlaylistSortPref,
   shouldSyncPlaylistSnapshot,
   sortPlaylistSongs,
   stampPlaylistSnapshotVersion,
   writePlaylistSnapshot,
+  writePlaylistSortPref,
 } from '@/services/playback/playlistSnapshotCache';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -48,6 +51,7 @@ const accounts = useAccountsStore();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
 const plugins = usePluginsStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -95,11 +99,21 @@ const syncProgressCount = ref(0);
 const scrollTop = ref(0);
 const scrollContainerRef = ref<HTMLElement | null>(null);
 
-// Sort mode: "我喜欢" defaults to 'newest' (most recently liked at top!)
-const sortMode = ref<PlaylistSortMode>(isFavorite.value ? 'newest' : 'default');
+// Persistent per-playlist sort mode with global default fallback ("我喜欢" defaults to 'newest')
+const sortMode = ref<PlaylistSortMode>(
+  isFavorite.value ? 'newest' : settings.defaultPlaylistSort || 'default',
+);
 
-watch(isFavorite, (fav) => {
-  sortMode.value = fav ? 'newest' : 'default';
+async function hydrateSortModeForPlaylist() {
+  sortMode.value = await readPlaylistSortPref(
+    cacheKey.value,
+    isFavorite.value,
+    settings.defaultPlaylistSort,
+  );
+}
+
+watch([cacheKey, isFavorite], () => {
+  void hydrateSortModeForPlaylist();
 });
 
 const sortLabelMap = computed<Record<PlaylistSortMode, string>>(() => ({
@@ -111,7 +125,9 @@ const sortLabelMap = computed<Record<PlaylistSortMode, string>>(() => ({
 }));
 
 const availableSortModes = computed<PlaylistSortMode[]>(() =>
-  isFavorite.value ? ['newest', 'oldest', 'title', 'artist'] : ['default', 'newest', 'title', 'artist'],
+  isFavorite.value
+    ? ['newest', 'oldest', 'title', 'artist']
+    : ['default', 'newest', 'oldest', 'title', 'artist'],
 );
 
 function cycleSortMode() {
@@ -120,6 +136,7 @@ function cycleSortMode() {
   const idx = modes.indexOf(sortMode.value);
   const next = modes[(idx + 1) % modes.length];
   sortMode.value = next;
+  void writePlaylistSortPref(cacheKey.value, next);
   ui.showToast(t('sort.toast', { label: sortLabelMap.value[next] }));
 }
 
@@ -528,6 +545,7 @@ function handleManualSync() {
 }
 
 onMounted(async () => {
+  await hydrateSortModeForPlaylist();
   if (accounts.isLoggedIn && !playlistsStore.playlists.length) {
     await playlistsStore.fetchPlaylists(false);
   }

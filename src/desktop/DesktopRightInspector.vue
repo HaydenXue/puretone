@@ -764,6 +764,21 @@ onUnmounted(() => {
 
           <div class="flex items-center gap-1">
             <button
+              v-if="player.lyrics.hasRomanization"
+              type="button"
+              class="h-6 px-2 rounded-md border text-[11px] font-bold cursor-pointer transition-colors"
+              :class="
+                settings.showRomanization
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/30'
+                  : 'bg-transparent text-[var(--text-tertiary)] border-[var(--hairline)]'
+              "
+              title="音译 / 罗马音"
+              data-inspector-romanization-btn
+              @click="settings.showRomanization = !settings.showRomanization"
+            >
+              音
+            </button>
+            <button
               type="button"
               class="h-6 px-2 rounded-md border text-[11px] font-bold cursor-pointer transition-colors"
               :class="

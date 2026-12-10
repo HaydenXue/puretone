@@ -4,6 +4,15 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import PureToneMark from './PureToneMark.vue';
 
+const props = withDefaults(
+  defineProps<{
+    skipInitial?: boolean;
+  }>(),
+  {
+    skipInitial: false,
+  },
+);
+
 const emit = defineEmits<{
   done: [];
 }>();
@@ -67,7 +76,27 @@ watch(
   },
 );
 
+watch(
+  () => props.skipInitial,
+  (skip) => {
+    if (skip && isInitialBoot && visible.value) {
+      finished = true;
+      isInitialBoot = false;
+      clearTimers();
+      visible.value = false;
+      emit('done');
+    }
+  },
+);
+
 onMounted(() => {
+  if (props.skipInitial) {
+    finished = true;
+    isInitialBoot = false;
+    visible.value = false;
+    emit('done');
+    return;
+  }
   playSequence(1950);
 });
 

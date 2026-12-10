@@ -17,6 +17,7 @@ import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-f
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
 import iconVolume from '@iconify/icons-tabler/volume';
 import iconDisc from '@iconify/icons-tabler/disc';
+import iconQrcode from '@iconify/icons-tabler/qrcode';
 import {
   formatDevicePlatformLabel,
   useConnectStore,
@@ -41,9 +42,17 @@ const desktop = useDesktopStore();
 
 const scanning = ref(false);
 const localVolPct = ref(80);
+const showQrWhenConnected = ref(false);
 let volHoldUntil = 0;
 
 const remotePb = computed(() => connect.remoteStatus?.playback || null);
+const onlineClients = computed(() =>
+  (connect.hostInfo.connectedClients || []).filter((c) => c.online !== false),
+);
+const hasAnyConnectedPeer = computed(
+  () => Boolean(connect.activeRemoteHost && connect.isHostOnline) || onlineClients.value.length > 0,
+);
+const primaryOnlineClient = computed(() => onlineClients.value[0] || null);
 
 watch(
   () => remotePb.value?.volume,
@@ -58,6 +67,7 @@ watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
+      showQrWhenConnected.value = false;
       void connect.refreshPcHostInfo();
       void connect.scanLanHostsOnce(accounts.activeAccount?.userid);
       if (connect.activeRemoteHost) {
@@ -306,10 +316,53 @@ function openFullConnectView() {
         </div>
       </div>
 
-      <!-- Compact QR Pairing Fallback when no active remote peer -->
+      <!-- Connected Client Card (Phone/Tablet linked to PC; auto-hides QR until user taps "扫码配对更多设备") -->
       <div
-        v-else
+        v-else-if="onlineClients.length > 0 && primaryOnlineClient"
+        class="p-3 rounded-[16px] bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] space-y-2.5"
+        data-desktop-popover-connected-clients
+      >
+        <div class="flex items-center gap-2.5">
+          <div
+            class="w-10 h-10 rounded-[10px] bg-[var(--bg-card)] am-accent-text flex items-center justify-center shrink-0 relative"
+          >
+            <Icon :icon="getPeerIcon(primaryOnlineClient.platform)" class="w-5 h-5" />
+            <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#34c759] border-2 border-[var(--bg-card)]" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[12.5px] font-bold text-[var(--text-primary)] truncate">
+              {{ primaryOnlineClient.deviceName }}
+            </div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate">
+              {{
+                primaryOnlineClient.playbackHint?.title
+                  ? `${primaryOnlineClient.playbackHint.isPlaying ? '正在播放' : '刚刚暂停'} · ${primaryOnlineClient.playbackHint.title}`
+                  : `${formatDevicePlatformLabel(primaryOnlineClient.platform)}已互联 · ${primaryOnlineClient.hostIp}`
+              }}
+            </div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold pt-tone-success shrink-0">
+            已互联{{ onlineClients.length > 1 ? ` · ${onlineClients.length}台` : '' }}
+          </span>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <button
+            type="button"
+            class="flex-1 h-8 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer dt-spring-press"
+            @click="refreshAll"
+          >
+            <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': scanning }" />
+            <span>{{ scanning ? '正在建立反向遥控…' : '同步反向遥控与续播' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Compact QR Pairing Card: visible automatically when disconnected, or on-demand when connected -->
+      <div
+        v-if="!hasAnyConnectedPeer || showQrWhenConnected"
         class="p-3 rounded-[14px] bg-[var(--dt-glass-card-bg)] border border-[var(--hairline)] flex items-center gap-3"
+        data-desktop-popover-qr-card
       >
         <div class="w-[72px] h-[72px] rounded-[10px] bg-white p-1.5 shrink-0 shadow-xs">
           <svg
@@ -330,6 +383,18 @@ function openFullConnectView() {
           </div>
         </div>
       </div>
+
+      <!-- Subtle On-Demand QR Toggle When Already Connected -->
+      <button
+        v-if="hasAnyConnectedPeer"
+        type="button"
+        class="w-full h-8 px-3 rounded-[11px] border border-[var(--hairline)] bg-transparent hover:bg-[var(--dt-hover-row)] text-[11.5px] font-medium text-[var(--text-secondary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        data-desktop-popover-toggle-qr
+        @click="showQrWhenConnected = !showQrWhenConnected"
+      >
+        <Icon :icon="iconQrcode" class="w-3.5 h-3.5" />
+        <span>{{ showQrWhenConnected ? '收起配对二维码' : '扫码配对更多设备' }}</span>
+      </button>
 
       <!-- Open Full Workbench -->
       <button

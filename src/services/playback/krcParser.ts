@@ -120,22 +120,25 @@ export function parseKrcText(krcText: string): ParsedLyrics {
     lines,
     hasWordTiming: lines.some((l) => Boolean(l.words && l.words.length > 0)),
     hasTranslation: lines.some((l) => Boolean(l.translation)),
+    hasRomanization: lines.some((l) => Boolean(l.romanization)),
     source: 'kugou-krc',
   };
 }
 
 /**
- * Parse standard LRC (supporting optional interleaved bilingual translation lines at identical timestamps)
+ * Parse standard LRC (supporting optional interleaved bilingual translation and romanization/transliteration tracks)
  */
 export function parseLrcText(
   lrcText: string,
   translationLrc?: string,
   source: ParsedLyrics['source'] = 'kugou-lrc',
+  romanizationLrc?: string,
 ): ParsedLyrics {
   const timeRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
   const entries = new Map<number, string[]>();
+  const romaMap = new Map<number, string>();
 
-  const ingest = (text: string) => {
+  const parseTimestampedMap = (text: string, onEntry: (startMs: number, content: string) => void) => {
     for (const raw of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
       const matches = [...raw.matchAll(timeRe)];
       if (!matches.length) continue;
@@ -146,25 +149,40 @@ export function parseLrcText(
         const sec = Number(m[2]) || 0;
         const ms = Number(String(m[3] || '0').padEnd(3, '0').slice(0, 3)) || 0;
         const startMs = min * 60000 + sec * 1000 + ms;
-        const bucket = entries.get(startMs) ?? [];
-        if (!bucket.includes(content)) bucket.push(content);
-        entries.set(startMs, bucket);
+        onEntry(startMs, content);
       }
     }
   };
 
-  ingest(lrcText);
-  if (translationLrc) ingest(translationLrc);
+  parseTimestampedMap(lrcText, (startMs, content) => {
+    const bucket = entries.get(startMs) ?? [];
+    if (!bucket.includes(content)) bucket.push(content);
+    entries.set(startMs, bucket);
+  });
+  if (translationLrc) {
+    parseTimestampedMap(translationLrc, (startMs, content) => {
+      const bucket = entries.get(startMs) ?? [];
+      if (!bucket.includes(content)) bucket.push(content);
+      entries.set(startMs, bucket);
+    });
+  }
+  if (romanizationLrc) {
+    parseTimestampedMap(romanizationLrc, (startMs, content) => {
+      if (!romaMap.has(startMs)) romaMap.set(startMs, content);
+    });
+  }
 
   const sortedTimes = Array.from(entries.keys()).sort((a, b) => a - b);
   const lines: LyricLine[] = sortedTimes.map((startMs, idx) => {
     const texts = entries.get(startMs)!;
     const nextStart = sortedTimes[idx + 1] ?? startMs + 4000;
+    const roma = romaMap.get(startMs);
     return {
       startMs,
       endMs: Math.max(startMs + 300, nextStart),
       text: texts[0],
       translation: texts.length > 1 ? texts[1] : undefined,
+      romanization: roma && roma !== texts[0] ? roma : undefined,
     };
   });
 
@@ -172,6 +190,7 @@ export function parseLrcText(
     lines,
     hasWordTiming: false,
     hasTranslation: lines.some((l) => Boolean(l.translation)),
+    hasRomanization: lines.some((l) => Boolean(l.romanization)),
     source,
   };
 }
@@ -191,15 +210,16 @@ async function fetchNeteaseFallbackLyrics(song: Song): Promise<ParsedLyrics | nu
 
     const lrcRes = await nativeHttpRequest({
       method: 'GET',
-      url: `https://music.163.com/api/song/lyric?id=${id}&lv=1&tv=1`,
+      url: `https://music.163.com/api/song/lyric?id=${id}&lv=1&tv=1&rv=1`,
       headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0' },
       readTimeoutMs: 6000,
     });
     const parsedLrc = JSON.parse(lrcRes.body);
     const orig = String(parsedLrc?.lrc?.lyric || '').trim();
     const trans = String(parsedLrc?.tlyric?.lyric || '').trim();
+    const roma = String(parsedLrc?.romalrc?.lyric || '').trim();
     if (!orig) return null;
-    const parsed = parseLrcText(orig, trans, 'netease');
+    const parsed = parseLrcText(orig, trans, 'netease', roma);
     return parsed.lines.length > 0 ? parsed : null;
   } catch {
     return null;
