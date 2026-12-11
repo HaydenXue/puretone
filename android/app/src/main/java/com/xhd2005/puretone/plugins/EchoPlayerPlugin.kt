@@ -376,6 +376,39 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun setSleepTimer(call: PluginCall) {
+        val mode = call.getString("mode") ?: "off"
+        val durationMs = call.getDouble("durationMs")?.toLong()
+            ?: call.getInt("durationMs")?.toLong()
+            ?: 0L
+        if (mode == "off") {
+            EchoPlaybackService.activeService?.clearSleepTimer()
+            call.resolve()
+            return
+        }
+        ensureServiceBound(onTimeout = { call.resolve() }) { svc ->
+            svc.setSleepTimer(durationMs, mode)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun clearSleepTimer(call: PluginCall) {
+        EchoPlaybackService.activeService?.clearSleepTimer()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun getSleepTimerState(call: PluginCall) {
+        val svc = EchoPlaybackService.activeService
+        call.resolve(
+            JSObject()
+                .put("mode", svc?.getSleepTimerMode() ?: "off")
+                .put("remainingMs", svc?.getSleepTimerRemainingMs() ?: 0L),
+        )
+    }
+
+    @PluginMethod
     fun stop(call: PluginCall) {
         EchoPlaybackService.activeService?.stopPlayback()
         call.resolve()
@@ -1157,5 +1190,10 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 .put("integratedLufs", integratedLufs)
                 .put("levelingEnabled", levelingEnabled),
         )
+    }
+
+    override fun onSleepTimerEnded(mode: String) {
+        MainActivity.ensureWebViewAwakeForPlayback()
+        notifyListeners("sleepTimerEnded", JSObject().put("mode", mode))
     }
 }

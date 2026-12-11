@@ -59,6 +59,9 @@ export const useNetworkStore = defineStore('network', () => {
     lastRecoveredAt.value = Date.now();
   }
 
+  const handleWindowOnline = () => setOnline(true);
+  const handleWindowOffline = () => setOnline(false);
+
   function init() {
     if (initialized) return;
     initialized = true;
@@ -66,13 +69,17 @@ export const useNetworkStore = defineStore('network', () => {
       isOnline.value = navigator.onLine !== false;
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('online', () => setOnline(true));
-      window.addEventListener('offline', () => setOnline(false));
+      window.addEventListener('online', handleWindowOnline);
+      window.addEventListener('offline', handleWindowOffline);
     }
     unsubSlow = registerSlowRequestObserver(applySlowDelta);
   }
 
   function dispose() {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', handleWindowOnline);
+      window.removeEventListener('offline', handleWindowOffline);
+    }
     if (unsubSlow) {
       unsubSlow();
       unsubSlow = null;

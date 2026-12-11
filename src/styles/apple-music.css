@@ -24,7 +24,9 @@
   --bg-canvas: #ffffff;
   --bg-grouped: #f3f4f8;
   --bg-card: rgba(255, 255, 255, 0.88);
-  --rank-card-bg: #f3f4f8;
+  --rank-card-bg: #ffffff;
+  --rank-card-border: rgba(15, 23, 42, 0.055);
+  --rank-card-shadow: 0 2px 12px rgba(15, 23, 42, 0.055), 0 0.5px 2px rgba(15, 23, 42, 0.035);
   --avatar-ring-border: rgba(15, 23, 42, 0.14);
   --avatar-ring-shadow: 0 1px 4px rgba(15, 23, 42, 0.10);
   --seg-thumb-bg: #ffffff;
@@ -139,6 +141,8 @@
   --bg-grouped: #111217;
   --bg-card: rgba(28, 29, 36, 0.92);
   --rank-card-bg: rgba(28, 29, 36, 0.92);
+  --rank-card-border: rgba(255, 255, 255, 0.075);
+  --rank-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
   --avatar-ring-border: rgba(255, 255, 255, 0.24);
   --avatar-ring-shadow: 0 1px 6px rgba(0, 0, 0, 0.42);
   --seg-thumb-bg: rgba(255, 255, 255, 0.16);
@@ -256,6 +260,14 @@ body,
 html.np-dark-backdrop,
 html.np-dark-backdrop body {
   background-color: #0d0d10;
+}
+
+/* Pure zero-alpha surface for floating transparent desktop sub-windows (Tray Menu & Desktop Lyrics Overlay) */
+html.is-transparent-window,
+html.is-transparent-window body,
+html.is-transparent-window #app {
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
 :root[data-locale="zh-TW"] body,

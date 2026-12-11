@@ -167,6 +167,7 @@ onMounted(async () => {
           :key="song.id"
           :song="song"
           :index="idx"
+          :show-cover="true"
           :show-index="true"
           :active="player.currentSong?.hash === song.hash"
           @play="player.playQueue(songs, idx)"

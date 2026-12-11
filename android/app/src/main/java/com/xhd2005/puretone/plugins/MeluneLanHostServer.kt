@@ -50,23 +50,29 @@ class MeluneLanHostServer(
 ) {
     data class PeerClient(
         val deviceId: String,
-        val deviceName: String,
-        val platform: String,
-        val hostIp: String,
-        val port: Int,
+        @Volatile var deviceName: String,
+        @Volatile var platform: String,
+        @Volatile var hostIp: String,
+        @Volatile var port: Int,
         @Volatile var lastSeenMs: Long,
         @Volatile var online: Boolean,
+        @Volatile var accountFp: String = "",
     ) {
-        fun toJson(): JSONObject = JSONObject().apply {
+        fun toJson(
+            playbackHint: JSONObject? = null,
+            reversePin: String? = null,
+        ): JSONObject = JSONObject().apply {
             put("deviceId", deviceId)
             put("deviceName", deviceName)
             put("platform", platform)
             put("hostIp", hostIp)
             put("port", port)
-            put("accountFp", "")
+            put("accountFp", accountFp)
             put("paired", true)
             put("lastSeenMs", lastSeenMs)
             put("online", online)
+            if (online && playbackHint != null) put("playbackHint", playbackHint)
+            if (online && !reversePin.isNullOrBlank()) put("reversePin", reversePin)
         }
     }
 
@@ -117,6 +123,8 @@ class MeluneLanHostServer(
 
     private val authorizedTokens = ConcurrentHashMap<String, PeerClient>()
     private val nonces = ConcurrentHashMap<String, Long>()
+    private val reversePins = ConcurrentHashMap<String, String>()
+    private val clientPlaybackHints = ConcurrentHashMap<String, JSONObject>()
     private val nasTracks = ConcurrentHashMap<String, LocalNasTrack>()
     @Volatile private var nasOrder: List<String> = emptyList()
 
@@ -152,10 +160,29 @@ class MeluneLanHostServer(
     fun start(): JSONObject {
         discoveryEnabled.set(true)
         if (running.compareAndSet(false, true)) {
-            acceptExecutor.execute { runAcceptLoop() }
-            broadcastExecutor.execute { runBroadcastLoop() }
+            val bound = bindServerSocketSync()
+            if (bound != null) {
+                serverSocket = bound
+                listenPort.set(bound.localPort)
+                acceptExecutor.execute { runAcceptLoop(bound) }
+                broadcastExecutor.execute { runBroadcastLoop() }
+            } else {
+                running.set(false)
+            }
         }
         return getInfoJson()
+    }
+
+    private fun bindServerSocketSync(): ServerSocket? {
+        return try {
+            ServerSocket(DEFAULT_HTTP_PORT).apply { reuseAddress = true }
+        } catch (_: Exception) {
+            try {
+                ServerSocket(0).apply { reuseAddress = true }
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     fun stop(): JSONObject {
@@ -264,10 +291,17 @@ class MeluneLanHostServer(
         val port = listenPort.get()
         val fp = computeAccountFingerprint(accountSecret)
         val clientsArr = JSONArray()
+        val peersArr = JSONArray()
         val seenIds = HashSet<String>()
         for (client in authorizedTokens.values) {
             if (seenIds.add(client.deviceId)) {
-                clientsArr.put(client.toJson())
+                val hint = if (client.online) clientPlaybackHints[client.deviceId] else null
+                val rpin = if (client.online) reversePins[client.deviceId] else null
+                val obj = client.toJson(playbackHint = hint, reversePin = rpin)
+                clientsArr.put(obj)
+                if (client.online && client.port > 0 && client.hostIp.isNotBlank()) {
+                    peersArr.put(obj)
+                }
             }
         }
         val losslessCount = nasTracks.values.count { it.isLossless }
@@ -283,26 +317,14 @@ class MeluneLanHostServer(
             put("pin", pin)
             put("pairingUrl", pairingUrl)
             put("accountFp", fp)
-            put("peers", JSONArray())
+            put("peers", peersArr)
             put("connectedClients", clientsArr)
             put("nasTrackCount", nasTracks.size)
             put("nasLosslessCount", losslessCount)
         }
     }
 
-    private fun runAcceptLoop() {
-        val srv = try {
-            ServerSocket(DEFAULT_HTTP_PORT).apply { reuseAddress = true }
-        } catch (_: Exception) {
-            try {
-                ServerSocket(0).apply { reuseAddress = true }
-            } catch (_: Exception) {
-                running.set(false)
-                return
-            }
-        }
-        serverSocket = srv
-        listenPort.set(srv.localPort)
+    private fun runAcceptLoop(srv: ServerSocket) {
         while (running.get()) {
             try {
                 val client = srv.accept()
@@ -314,6 +336,55 @@ class MeluneLanHostServer(
         try {
             srv.close()
         } catch (_: Exception) {}
+    }
+
+    private fun recordClientReversePresence(
+        token: String?,
+        peerIp: String,
+        headers: Map<String, String>,
+        bodyJson: JSONObject?,
+        fallbackPeer: PeerClient?,
+    ) {
+        val hdrPort = headers["x-melune-host-port"]?.trim()?.toIntOrNull() ?: 0
+        val bodyPort = bodyJson?.optInt("clientHostPort", 0) ?: 0
+        val hostPort = if (hdrPort in 1..65535) hdrPort else if (bodyPort in 1..65535) bodyPort else 0
+        val cleanIp = peerIp.trim().removePrefix("::ffff:")
+        val targetPeer = token?.let { authorizedTokens[it] } ?: fallbackPeer
+        val targetId = headers["x-melune-host-device-id"]?.trim()?.ifEmpty { null }
+            ?: bodyJson?.optString("clientHostDeviceId", "")?.trim()?.ifEmpty { null }
+            ?: targetPeer?.deviceId.orEmpty()
+        if (targetId.isEmpty() || targetId == deviceId) return
+
+        if (targetPeer != null) {
+            if (hostPort > 0) targetPeer.port = hostPort
+            if (cleanIp.isNotEmpty() && cleanIp != "127.0.0.1") targetPeer.hostIp = cleanIp
+            val rawName = headers["x-melune-host-device-name"]?.trim().orEmpty()
+            val decodedName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+            if (decodedName.isNotBlank()) targetPeer.deviceName = decodedName
+            val hPlat = headers["x-melune-host-platform"]?.trim().orEmpty()
+            if (hPlat.isNotEmpty()) targetPeer.platform = hPlat
+            val hFp = headers["x-melune-account-fp"]?.trim().orEmpty()
+                .ifEmpty { bodyJson?.optString("clientAccountFp", "")?.trim().orEmpty() }
+            if (hFp.isNotEmpty()) targetPeer.accountFp = hFp
+        }
+
+        val revPin = headers["x-melune-host-pin"]?.trim().orEmpty()
+        if (revPin.length in 4..12 && revPin.all { it.isDigit() }) {
+            reversePins[targetId] = revPin
+        }
+
+        val hintB64 = headers["x-melune-client-playback"]?.trim().orEmpty()
+        if (hintB64.isNotEmpty()) {
+            runCatching {
+                val decodedBytes = android.util.Base64.decode(hintB64, android.util.Base64.DEFAULT)
+                val obj = JSONObject(String(decodedBytes, StandardCharsets.UTF_8))
+                if (obj.optString("title").trim().isNotEmpty()) {
+                    clientPlaybackHints[targetId] = obj
+                } else {
+                    clientPlaybackHints.remove(targetId)
+                }
+            }
+        }
     }
 
     private fun runBroadcastLoop() {
@@ -476,6 +547,7 @@ class MeluneLanHostServer(
                 val proof = parsed.optString("proof")
                 val issued = verifyAutoAuth(nonce, cid, cname, cplat, peerIp, proof)
                 if (issued != null) {
+                    recordClientReversePresence(issued, peerIp, headers, parsed, authorizedTokens[issued])
                     sendJson(
                         out,
                         200,
@@ -501,6 +573,7 @@ class MeluneLanHostServer(
                 val cplat = parsed.optString("platform", "windows")
                 if (inputPin.isNotEmpty() && constantTimeEquals(inputPin, pin)) {
                     val token = issueTokenForClient(cid, cname, cplat, peerIp)
+                    recordClientReversePresence(token, peerIp, headers, parsed, authorizedTokens[token])
                     sendJson(
                         out,
                         200,
@@ -545,6 +618,7 @@ class MeluneLanHostServer(
                 }
 
                 method == "GET" && path == "/api/v1/status" -> {
+                    recordClientReversePresence(bearer, peerIp, headers, null, peer)
                     sendJson(
                         out,
                         200,
@@ -1105,7 +1179,7 @@ class MeluneLanHostServer(
             "Content-Type: $contentType\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
-            "Access-Control-Allow-Headers: Authorization, Content-Type\r\n" +
+            "Access-Control-Allow-Headers: Authorization, Content-Type, X-File-Name, X-Melune-Filename, X-Melune-Host-Port, X-Melune-Host-Device-Id, X-Melune-Host-Device-Name, X-Melune-Host-Platform, X-Melune-Account-Fp, X-Melune-Host-Pin, X-Melune-Client-Playback\r\n" +
             "Access-Control-Allow-Methods: GET, POST, OPTIONS, HEAD\r\n" +
             "Connection: close\r\n\r\n"
         out.write(hdr.toByteArray(StandardCharsets.ISO_8859_1))
@@ -1197,26 +1271,46 @@ class MeluneLanHostServer(
             return Pair(start, end)
         }
 
+        fun isPreferredLanInterfaceName(rawName: String?): Boolean {
+            val name = rawName?.trim()?.lowercase().orEmpty()
+            if (name.isEmpty()) return false
+            val blockedPrefixes = listOf("lo", "tun", "tap", "ppp", "rmnet", "ccmni", "pdp", "dummy", "utun", "wg", "ipsec", "v4-rmnet")
+            return blockedPrefixes.none { name.startsWith(it) }
+        }
+
         fun detectLocalLanIpv4(): String {
             return try {
+                var preferred = ""
+                var secondary = ""
                 var fallback = "127.0.0.1"
                 val ifaces = NetworkInterface.getNetworkInterfaces() ?: return fallback
                 while (ifaces.hasMoreElements()) {
                     val iface = ifaces.nextElement()
                     if (!iface.isUp || iface.isLoopback) continue
+                    val ifName = iface.name.orEmpty().lowercase()
+                    if (!isPreferredLanInterfaceName(ifName)) continue
+                    val isWifiOrEth = ifName.startsWith("wlan") || ifName.startsWith("eth") || ifName.startsWith("en") || ifName.startsWith("ap")
                     val addrs = iface.inetAddresses
                     while (addrs.hasMoreElements()) {
                         val addr = addrs.nextElement()
                         if (addr is Inet4Address && !addr.isLoopbackAddress) {
                             val host = addr.hostAddress.orEmpty()
-                            if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
-                                return host
+                            val isPrivateLan = host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")
+                            if (isWifiOrEth && isPrivateLan) {
+                                preferred = host
+                                break
                             }
+                            if (isPrivateLan && secondary.isEmpty()) secondary = host
                             if (fallback == "127.0.0.1" && host.isNotEmpty()) fallback = host
                         }
                     }
+                    if (preferred.isNotEmpty()) break
                 }
-                fallback
+                when {
+                    preferred.isNotEmpty() -> preferred
+                    secondary.isNotEmpty() -> secondary
+                    else -> fallback
+                }
             } catch (_: Exception) {
                 "127.0.0.1"
             }

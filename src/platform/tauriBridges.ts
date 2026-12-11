@@ -193,6 +193,7 @@ export interface ConnectTrackReceivedEvent {
   path: string;
   sizeBytes: number;
   fromDeviceName: string;
+  autoPlay?: boolean;
 }
 
 export type DesktopWindowAction = 'minimize' | 'toggleMaximize' | 'close' | 'hideToTray' | 'toggleFullscreen';
@@ -393,6 +394,9 @@ export const tauriPlayerBridge = {
   },
   importLocalSpatialEffect(): Promise<DesktopLocalSpatialEntry | null> {
     return tauriInvoke<DesktopLocalSpatialEntry | null>('echo_player_import_local_spatial_effect');
+  },
+  deleteLocalSpatialEffect(id: string): Promise<boolean> {
+    return tauriInvoke<boolean>('echo_player_delete_local_spatial_effect', { id });
   },
   updateMetadata(metadata: PlayerTrackMetadata): Promise<void> {
     return tauriInvoke<void>('echo_player_update_metadata', { metadata });

@@ -139,10 +139,13 @@ function onKeyDown(e: KeyboardEvent) {
 
 onMounted(async () => {
   if (typeof document !== 'undefined') {
+    document.documentElement.classList.add('is-transparent-window');
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
     document.body.style.overflow = 'hidden';
     document.body.classList.add('is-desktop-mode', 'is-tray-menu-window');
+    const appEl = document.getElementById('app');
+    if (appEl) appEl.style.background = 'transparent';
   }
   window.addEventListener('keydown', onKeyDown);
 
@@ -543,18 +546,24 @@ onUnmounted(() => {
   height: 34px;
   border-radius: 999px;
   border: 0;
-  background: var(--accent, #fa2d48);
+  background: #14171f;
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent, #fa2d48) 38%, transparent);
-  transition: filter 120ms ease, transform 120ms ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+  transition: filter 120ms ease, transform 120ms ease, background-color 120ms ease;
+}
+
+.tray-shell-outer.is-dark .tray-play-btn {
+  background: #f5f7fb;
+  color: #11131a;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
 }
 
 .tray-play-btn:hover {
-  filter: brightness(1.08);
+  filter: brightness(1.06);
 }
 
 .tray-vol-row {

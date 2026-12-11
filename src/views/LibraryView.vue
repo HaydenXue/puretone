@@ -252,19 +252,19 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="flex items-center justify-between h-11 px-5">
         <span
-          class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
+          class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
           :style="{ opacity: compactTitleOpacity }"
         >
           {{ t('library.title') }}
         </span>
-        <AvatarButton />
+        <AvatarButton class="md:hidden" />
       </div>
     </header>
 
-    <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-5 pt-[calc(var(--safe-top)+9px)] pb-3 pr-16">
+    <div class="flex-1 am-scroll pb-48 md:pb-24" @scroll.passive="onScroll">
+      <div class="px-5 pt-[calc(var(--safe-top)+48px)] pb-3">
         <h1
-          class="text-[28px] font-bold tracking-[-0.025em] leading-[1.15] text-[var(--text-primary)] m-0"
+          class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]"
           :style="{ opacity: largeTitleOpacity }"
         >
           {{ t('library.title') }}
@@ -272,7 +272,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
       </div>
 
       <!-- 2-Column Liquid Glass Quick Access Cards (compact above-the-fold layout!) -->
-      <section class="px-5 mt-1" data-library-quick-cards>
+      <section class="px-5 mt-1 max-w-4xl" data-library-quick-cards>
         <div class="grid grid-cols-2 gap-3">
           <!-- Card 1: Liked Songs -->
           <div

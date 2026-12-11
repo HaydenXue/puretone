@@ -1,8 +1,11 @@
 package com.xhd2005.puretone
 
+import com.xhd2005.puretone.player.ColorOsLyricsPublisher
 import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.NativeLyricLine
 import com.xhd2005.puretone.plugins.ExtractedAudioTags
 import com.xhd2005.puretone.plugins.LocalAudioTagParser
+import com.xhd2005.puretone.plugins.MeluneLanHostServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -137,5 +140,34 @@ class V281Beta6IssuesAndTagsTest {
         assertEquals("松たか子", merged.artist)
         assertEquals("いつかの冬", merged.album)
         assertEquals(285_000L, merged.durationMs)
+    }
+
+    @Test
+    fun nativeSleepTimerRemainingCalculationClampsCleanlyAtZero() {
+        assertEquals(60_000L, EchoPlaybackService.computeSleepRemainingMs(1_060_000L, 1_000_000L))
+        assertEquals(0L, EchoPlaybackService.computeSleepRemainingMs(999_000L, 1_000_000L))
+        assertEquals(0L, EchoPlaybackService.computeSleepRemainingMs(0L, 1_000_000L))
+    }
+
+    @Test
+    fun platformLyricPublisherFormatsUniversalStandardLrcTimestamps() {
+        val lrc = ColorOsLyricsPublisher.buildPlainLrcText(
+            listOf(
+                NativeLyricLine(12_340L, "如果说 你曾苦过我的甜", ""),
+                NativeLyricLine(65_005L, "我愿活成你的愿", ""),
+            ),
+        )
+        assertEquals("[00:12.340]如果说 你曾苦过我的甜\n[01:05.005]我愿活成你的愿", lrc)
+    }
+
+    @Test
+    fun lanInterfaceFilterPrefersWifiAndEthernetWhileBlockingVpnAndCellular() {
+        assertTrue(MeluneLanHostServer.isPreferredLanInterfaceName("wlan0"))
+        assertTrue(MeluneLanHostServer.isPreferredLanInterfaceName("eth0"))
+        assertFalse(MeluneLanHostServer.isPreferredLanInterfaceName("tun0"))
+        assertFalse(MeluneLanHostServer.isPreferredLanInterfaceName("rmnet_data0"))
+        assertFalse(MeluneLanHostServer.isPreferredLanInterfaceName("ccmni0"))
+        assertFalse(MeluneLanHostServer.isPreferredLanInterfaceName("wg0"))
+        assertFalse(MeluneLanHostServer.isPreferredLanInterfaceName("ppp0"))
     }
 }

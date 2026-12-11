@@ -1723,7 +1723,7 @@ onUnmounted(() => {
       <FluidCoverBackground
         :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
-        :static-mode="renderedLandscape || isTabletLandscapeSplit"
+        :static-mode="renderedLandscape"
       />
 
       <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
@@ -2529,17 +2529,8 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <!-- Tablet Footer Tools -->
+              <!-- Tablet Footer Tools (Right column owns Lyrics/Queue switcher — zero duplicate buttons!) -->
               <div class="np-footer-bar">
-                <button
-                  type="button"
-                  class="np-tool-btn am-tap"
-                  :class="{ 'is-on': tabletRightTab === 'lyrics' }"
-                  aria-label="Lyrics"
-                  @click="echoSystem.haptic('selection'); tabletRightTab = 'lyrics'"
-                >
-                  <Icon :icon="iconMessageQuote" class="w-5.5 h-5.5" />
-                </button>
                 <button
                   type="button"
                   class="np-tool-btn am-tap"
@@ -2581,15 +2572,6 @@ onUnmounted(() => {
                   <Icon :icon="pluginFooterIconFor(act.icon)" class="w-5.5 h-5.5" />
                   <span v-if="act.active" class="absolute bottom-0.5 w-1 h-1 rounded-full bg-white" />
                 </button>
-                <button
-                  type="button"
-                  class="np-tool-btn am-tap"
-                  :class="{ 'is-on': tabletRightTab === 'queue' }"
-                  aria-label="Up Next"
-                  @click="echoSystem.haptic('selection'); tabletRightTab = 'queue'"
-                >
-                  <Icon :icon="iconPlaylist" class="w-5.5 h-5.5" />
-                </button>
               </div>
             </div>
 
@@ -2603,7 +2585,7 @@ onUnmounted(() => {
                     :class="tabletRightTab === 'lyrics' ? 'bg-white text-[#101420] shadow-xs' : 'bg-transparent text-white/75'"
                     @click="echoSystem.haptic('selection'); tabletRightTab = 'lyrics'"
                   >
-                    歌词
+                    {{ t('np.lyrics') }}
                   </button>
                   <button
                     type="button"
@@ -2615,44 +2597,64 @@ onUnmounted(() => {
                   </button>
                 </div>
 
-                <div v-if="tabletRightTab === 'lyrics'" class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center gap-1.5 shrink-0">
                   <button
+                    v-if="player.sleepTimerBadge"
                     type="button"
-                    class="np-circle-btn np-glass-chip am-tap"
-                    :aria-label="t('song.poster')"
-                    @click="ui.lyricPosterSong = player.currentSong"
+                    class="h-7.5 px-2.5 rounded-full np-glass-chip text-[11px] font-semibold text-white/92 inline-flex items-center gap-1 am-tap"
+                    @click="ui.openSongActions(player.currentSong)"
                   >
-                    <Icon :icon="iconPhoto" class="w-4.5 h-4.5" />
+                    <Icon :icon="iconMoon" class="w-3.5 h-3.5" />
+                    <span class="tabular-nums">{{ player.sleepTimerBadge }}</span>
                   </button>
-                  <button
-                    v-if="player.lyrics.hasTranslation"
-                    type="button"
-                    class="np-circle-btn np-glass-chip am-tap"
-                    :class="{ '!bg-white/30 !text-white': settings.showTranslation }"
-                    aria-label="Toggle translation"
-                    @click="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
-                  >
-                    <Icon :icon="iconLanguage" class="w-4.5 h-4.5" />
-                  </button>
-                </div>
-
-                <div v-else class="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    class="np-glass-chip px-3 py-1.5 rounded-full text-white text-[12px] font-medium flex items-center gap-1.5 am-tap"
-                    @click="player.cyclePlayMode()"
-                  >
-                    <Icon :icon="playModeIcon" class="w-4 h-4" />
-                    <span>{{ playModeLabel }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="np-glass-chip w-8 h-8 rounded-full text-white/80 flex items-center justify-center am-tap"
-                    :aria-label="t('np.clearQueue')"
-                    @click="handleClearQueue"
-                  >
-                    <Icon :icon="iconTrash" class="w-4 h-4" />
-                  </button>
+                  <template v-if="tabletRightTab === 'lyrics'">
+                    <button
+                      type="button"
+                      class="np-circle-btn np-glass-chip am-tap"
+                      :aria-label="t('song.poster')"
+                      @click="ui.lyricPosterSong = player.currentSong"
+                    >
+                      <Icon :icon="iconPhoto" class="w-4.5 h-4.5" />
+                    </button>
+                    <button
+                      v-if="player.lyrics.hasRomanization"
+                      type="button"
+                      class="np-circle-btn np-glass-chip am-tap text-[12px] font-bold"
+                      :class="{ '!bg-white/30 !text-white': settings.showRomanization }"
+                      aria-label="切换音译或罗马音"
+                      @click="settings.showRomanization = !settings.showRomanization; echoSystem.haptic('selection')"
+                    >
+                      音
+                    </button>
+                    <button
+                      v-if="player.lyrics.hasTranslation"
+                      type="button"
+                      class="np-circle-btn np-glass-chip am-tap"
+                      :class="{ '!bg-white/30 !text-white': settings.showTranslation }"
+                      aria-label="Toggle translation"
+                      @click="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
+                    >
+                      <Icon :icon="iconLanguage" class="w-4.5 h-4.5" />
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="np-glass-chip px-3 py-1.5 rounded-full text-white text-[12px] font-medium flex items-center gap-1.5 am-tap"
+                      @click="player.cyclePlayMode()"
+                    >
+                      <Icon :icon="playModeIcon" class="w-4 h-4" />
+                      <span>{{ playModeLabel }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="np-glass-chip w-8 h-8 rounded-full text-white/80 flex items-center justify-center am-tap"
+                      :aria-label="t('np.clearQueue')"
+                      @click="handleClearQueue"
+                    >
+                      <Icon :icon="iconTrash" class="w-4 h-4" />
+                    </button>
+                  </template>
                 </div>
               </div>
 
@@ -3024,17 +3026,18 @@ onUnmounted(() => {
 .np-cover-stage {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 2px 28px calc(var(--safe-bottom) + 206px);
+  justify-content: center;
+  gap: 16px;
+  padding: 10px 28px calc(var(--safe-bottom) + 202px);
 }
 
 .np-artwork-wrap {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  padding: 6px 0 8px;
+  padding: 4px 0 0;
 }
 
 .np-artwork-slot {
@@ -3059,8 +3062,8 @@ onUnmounted(() => {
   text-align: center;
   background: transparent;
   border: 0;
-  padding: 6px 8px 2px;
-  margin-top: 4px;
+  padding: 2px 8px 0;
+  margin-top: 0;
   flex-shrink: 0;
 }
 

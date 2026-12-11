@@ -159,8 +159,31 @@ async function refreshCachedMobileStatsEnvelope() {
   }
 }
 
-function emitMobileHostSnapshotNow() {
+let cachedMobileQueueDigest = '';
+let cachedMobileQueueJson = '[]';
+let lastMobileSnapshotPushedAt = 0;
+
+function getSerializedMobileQueueJson(): string {
+  const list = player.queue;
+  const len = Math.min(list.length, 120);
+  const head = len > 0 ? list[0]?.id || '' : '';
+  const tail = len > 0 ? list[len - 1]?.id || '' : '';
+  const cur = player.currentSong?.id || '';
+  const digest = `${list.length}:${len}:${head}:${tail}:${cur}:${player.currentIndex}`;
+  if (digest !== cachedMobileQueueDigest) {
+    cachedMobileQueueDigest = digest;
+    cachedMobileQueueJson = JSON.stringify(list.slice(0, 120));
+  }
+  return cachedMobileQueueJson;
+}
+
+function emitMobileHostSnapshotNow(force = true) {
   if (desktopMode.value || !plugins.hasDeviceConnectCapability || !settings.connectAllowControlled) return;
+  const now = Date.now();
+  if (!force && !player.isPlaying && !connect.hasLivePeers && now - lastMobileSnapshotPushedAt < 5000) {
+    return;
+  }
+  lastMobileSnapshotPushedAt = now;
   const s = player.currentSong;
   const lp = resolveMobileLyricPreview();
   void connect.pushPcPlaybackSnapshot({
@@ -177,11 +200,11 @@ function emitMobileHostSnapshotNow() {
     lyricLine: lp.currentLine,
     nextLyricLine: lp.nextLine,
     qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
-    queueJson: JSON.stringify(player.queue.slice(0, 120)),
+    queueJson: getSerializedMobileQueueJson(),
     currentIndex: player.currentIndex,
     statsJson: cachedMobileStatsEnvelopeJson || JSON.stringify({ totalSeconds: stats.totalSeconds }),
     pausedAtMs: player.isPlaying ? 0 : mobileLastPausedAtMs,
-    updatedAtMs: Date.now(),
+    updatedAtMs: now,
   });
 }
 
@@ -266,7 +289,7 @@ async function activateMobileHostRuntime() {
   emitMobileHostSnapshotNow();
   if (mobileHostSnapTimer) clearInterval(mobileHostSnapTimer);
   mobileHostSnapTimer = setInterval(() => {
-    emitMobileHostSnapshotNow();
+    emitMobileHostSnapshotNow(false);
   }, 500);
 }
 
@@ -285,7 +308,18 @@ async function handleContinueFromRemoteOnMobile() {
   pullingContinueMobile.value = true;
   try {
     echoSystem.haptic('medium');
-    const sourceName = connect.continuePlayingPrompt?.deviceName || connect.activeRemoteHost?.deviceName || '其他设备';
+    const prompt = connect.continuePlayingPrompt;
+    if (prompt?.deviceId && connect.activeRemoteHost?.deviceId !== prompt.deviceId) {
+      const target = connect.pairedHosts.find(
+        (h) =>
+          h.deviceId === prompt.deviceId ||
+          (prompt.hostIp && prompt.port && h.hostIp === prompt.hostIp && h.port === prompt.port),
+      );
+      if (target) {
+        await connect.selectTargetHost(target);
+      }
+    }
+    const sourceName = prompt?.deviceName || connect.activeRemoteHost?.deviceName || '其他设备';
     const res = await connect.pullHandoffFromRemoteHost({ forceAutoPlay: true });
     if (res.ok && res.queue.length > 0) {
       connect.dismissContinuePlayingPrompt();

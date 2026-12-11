@@ -1,5 +1,6 @@
 package com.xhd2005.puretone.player
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -22,6 +23,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -165,6 +167,7 @@ interface PlayerBridgeListener {
         integratedLufs: Double,
         levelingEnabled: Boolean,
     )
+    fun onSleepTimerEnded(mode: String) {}
 }
 
 @OptIn(UnstableApi::class)
@@ -572,6 +575,9 @@ class EchoPlaybackService : MediaLibraryService() {
     private var fadeRunnable: Runnable? = null
     private var retryRunnable: Runnable? = null
     private var recoveryFallbackRunnable: Runnable? = null
+    private var sleepTimerRunnable: Runnable? = null
+    @Volatile private var sleepTimerMode: String = "off"
+    @Volatile private var sleepDeadlineElapsedMs: Long = 0L
     private var retriedCurrentError: Boolean = false
     private var isolatedUpcomingForSeq: Int = -1
     private var recoveredPrematureEofForSeq: Int = -1
@@ -947,6 +953,9 @@ class EchoPlaybackService : MediaLibraryService() {
             val active = isCurrentlyActive()
             val foregroundUiVisible = isAppInForeground && isScreenOn
             if (isPlayerReady() && exoPlayer.isPlaying) {
+                if (checkNativeSleepTimerDue()) {
+                    return
+                }
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val exoDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                 val dur = exoDur.takeIf { it > 0L } ?: (currentMetadata?.durationMs ?: 0L)
@@ -1473,6 +1482,9 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SLEEP_TIMER_EXPIRED) {
+            mainHandler.post { checkNativeSleepTimerDue(forceCheck = true) }
+        }
         super.onStartCommand(intent, flags, startId)
         return START_STICKY
     }
@@ -1538,6 +1550,21 @@ class EchoPlaybackService : MediaLibraryService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (deckIdx != activeDeckIndex || isExplicitLoading || mediaItem == null) return
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && sleepTimerMode == "track") {
+                    sleepTimerMode = "off"
+                    sleepDeadlineElapsedMs = 0L
+                    cancelSleepTimerCallbacksAndAlarm()
+                    player.pause()
+                    abandonServiceAudioFocus()
+                    releaseContinuousPlaybackLocks()
+                    stopTimeTicker()
+                    PlaybackFlightRecorder.record(applicationContext, "SLEEP_TRACK_END_PAUSE", "seq=$currentTrackSeq")
+                    bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
+                    bridgeListener?.onSleepTimerEnded("track")
+                    forceRefreshNotification()
+                    syncWidgetState()
+                    return
+                }
                 val idx = player.currentMediaItemIndex
                 val matched = queuedTracks.firstOrNull { it.mediaId == mediaItem.mediaId }
                     ?: queuedTracks.getOrNull(idx)
@@ -1687,6 +1714,21 @@ class EchoPlaybackService : MediaLibraryService() {
                         return
                     }
                     MainActivity.ensureWebViewAwakeForPlayback()
+                    if (sleepTimerMode == "track") {
+                        sleepTimerMode = "off"
+                        sleepDeadlineElapsedMs = 0L
+                        cancelSleepTimerCallbacksAndAlarm()
+                        cancelEofAutonomousFallback()
+                        abandonServiceAudioFocus()
+                        releaseContinuousPlaybackLocks()
+                        stopTimeTicker()
+                        PlaybackFlightRecorder.record(applicationContext, "SLEEP_TRACK_EOF_PAUSE", "seq=$currentTrackSeq")
+                        bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
+                        bridgeListener?.onSleepTimerEnded("track")
+                        forceRefreshNotification()
+                        syncWidgetState()
+                        return
+                    }
                     acquireBriefTransitionWakeLock()
                     // Bug 4 Fix: Keep WakeLock + WifiLock alive for 45s grace during EOF track transition
                     // so ColorOS/OriginOS Doze cannot freeze sockets before the next song resolves!
@@ -1970,6 +2012,16 @@ class EchoPlaybackService : MediaLibraryService() {
                 return raw
             }
 
+            override fun getDuration(): Long {
+                val raw = super.getDuration()
+                if (raw != C.TIME_UNSET && raw > 0L) return raw
+                return currentMetadata?.durationMs?.takeIf { it > 0L } ?: C.TIME_UNSET
+            }
+
+            override fun isCurrentMediaItemSeekable(): Boolean {
+                return super.isCurrentMediaItemSeekable() || (currentMetadata?.durationMs ?: 0L) > 0L
+            }
+
             override fun hasNextMediaItem(): Boolean {
                 return super.hasNextMediaItem() || nativeQueueCatalog.size > 1 || queuedTracks.size > 1
             }
@@ -2049,6 +2101,9 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelRecoveryFallback()
         cancelEofAutonomousFallback()
         cancelDelayedLockRelease()
+        cancelSleepTimerCallbacksAndAlarm()
+        sleepTimerMode = "off"
+        sleepDeadlineElapsedMs = 0L
         upcomingPrecacheJob?.cancel()
         nativeAutonomousJob?.cancel()
         proactiveLookaheadJob?.cancel()
@@ -3732,6 +3787,98 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun sleepTimerPendingIntent(): PendingIntent {
+        val intent = Intent(this, EchoPlaybackService::class.java).apply {
+            action = ACTION_SLEEP_TIMER_EXPIRED
+        }
+        return PendingIntent.getService(
+            this,
+            9204,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun cancelSleepTimerCallbacksAndAlarm() {
+        sleepTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        sleepTimerRunnable = null
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            am?.cancel(sleepTimerPendingIntent())
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setSleepTimer(durationMs: Long, mode: String) = mainHandler.post {
+        cancelSleepTimerCallbacksAndAlarm()
+        val normalized = mode.trim().lowercase()
+        if (normalized == "off" || (normalized != "track" && durationMs <= 0L)) {
+            sleepTimerMode = "off"
+            sleepDeadlineElapsedMs = 0L
+            return@post
+        }
+        if (normalized == "track") {
+            sleepTimerMode = "track"
+            sleepDeadlineElapsedMs = 0L
+            PlaybackFlightRecorder.record(applicationContext, "SLEEP_TIMER_SET", "mode=track")
+            return@post
+        }
+        val safeDuration = durationMs.coerceIn(5_000L, 12L * 3_600_000L)
+        val deadline = SystemClock.elapsedRealtime() + safeDuration
+        sleepTimerMode = "countdown"
+        sleepDeadlineElapsedMs = deadline
+        PlaybackFlightRecorder.record(applicationContext, "SLEEP_TIMER_SET", "mode=countdown,ms=$safeDuration")
+
+        val checkRunnable = object : Runnable {
+            override fun run() {
+                if (sleepTimerMode != "countdown") return
+                if (checkNativeSleepTimerDue(forceCheck = true)) return
+                val rem = computeSleepRemainingMs(sleepDeadlineElapsedMs, SystemClock.elapsedRealtime())
+                mainHandler.postDelayed(this, rem.coerceIn(1_000L, 15_000L))
+            }
+        }
+        sleepTimerRunnable = checkRunnable
+        mainHandler.postDelayed(checkRunnable, safeDuration.coerceIn(1_000L, 15_000L))
+
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am?.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, sleepTimerPendingIntent())
+            } else {
+                am?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, sleepTimerPendingIntent())
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun clearSleepTimer() = mainHandler.post {
+        cancelSleepTimerCallbacksAndAlarm()
+        sleepTimerMode = "off"
+        sleepDeadlineElapsedMs = 0L
+    }
+
+    fun getSleepTimerRemainingMs(): Long {
+        if (sleepTimerMode != "countdown" || sleepDeadlineElapsedMs <= 0L) return 0L
+        return computeSleepRemainingMs(sleepDeadlineElapsedMs, SystemClock.elapsedRealtime())
+    }
+
+    fun getSleepTimerMode(): String = sleepTimerMode
+
+    private fun checkNativeSleepTimerDue(forceCheck: Boolean = false): Boolean {
+        if (sleepTimerMode != "countdown" || sleepDeadlineElapsedMs <= 0L) return false
+        val rem = computeSleepRemainingMs(sleepDeadlineElapsedMs, SystemClock.elapsedRealtime())
+        if (rem > 0L) return false
+        cancelSleepTimerCallbacksAndAlarm()
+        sleepTimerMode = "off"
+        sleepDeadlineElapsedMs = 0L
+        PlaybackFlightRecorder.record(applicationContext, "SLEEP_TIMER_DUE", "force=$forceCheck,seq=$currentTrackSeq")
+        if (isPlayerReady() && (exoPlayer.isPlaying || exoPlayer.playWhenReady)) {
+            fadeOutAndPause(3000L)
+        }
+        bridgeListener?.onSleepTimerEnded("countdown")
+        return true
+    }
+
     fun fadeOutAndPause(durationMs: Long) = mainHandler.post {
         if (!isPlayerReady()) return@post
         cancelEofAutonomousFallback()
@@ -3759,6 +3906,9 @@ class EchoPlaybackService : MediaLibraryService() {
         cancelRecoveryFallback()
         cancelEofAutonomousFallback()
         cancelDelayedLockRelease()
+        cancelSleepTimerCallbacksAndAlarm()
+        sleepTimerMode = "off"
+        sleepDeadlineElapsedMs = 0L
         upcomingPrecacheJob?.cancel()
         nativeAutonomousJob?.cancel()
         proactiveLookaheadJob?.cancel()
@@ -4490,6 +4640,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 artist = meta.artist,
                 album = meta.album,
                 lines = desktopLyricTimeline,
+                durationMs = if (isPlayerReady() && exoPlayer.duration > 0L) exoPlayer.duration else meta.durationMs,
             )
         }
     }
@@ -4549,6 +4700,10 @@ class EchoPlaybackService : MediaLibraryService() {
             exoPlayer.replaceMediaItem(idx, updated)
         } finally {
             isExplicitLoading = false
+        }
+        val effectiveDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: meta.durationMs
+        if (effectiveDur > 0L) {
+            colorOsLyricsPublisher?.updateTrackDuration(effectiveDur)
         }
         forceRefreshNotification()
     }
@@ -5728,6 +5883,13 @@ class EchoPlaybackService : MediaLibraryService() {
                     else -> 0
                 }
             }
+        }
+
+        const val ACTION_SLEEP_TIMER_EXPIRED = "com.xhd2005.puretone.action.SLEEP_TIMER_EXPIRED"
+
+        fun computeSleepRemainingMs(deadlineElapsedMs: Long, nowElapsedMs: Long): Long {
+            if (deadlineElapsedMs <= 0L) return 0L
+            return (deadlineElapsedMs - nowElapsedMs).coerceAtLeast(0L)
         }
 
         fun selectNotificationAccentRgb(samples: List<Triple<Int, Int, Int>>): Triple<Int, Int, Int> {

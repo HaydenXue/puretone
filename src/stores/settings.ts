@@ -1085,9 +1085,19 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.updateMirrorMode !== undefined) updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
     if (saved.updateChannel !== undefined) updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
     if (typeof saved.customUpdateMirror === 'string') customUpdateMirror.value = saved.customUpdateMirror.trim();
+    if (typeof saved.connectAllowControlled === 'boolean') {
+      connectAllowControlled.value = saved.connectAllowControlled;
+    }
+    if (typeof saved.connectExclusivePlayback === 'boolean') {
+      connectExclusivePlayback.value = saved.connectExclusivePlayback;
+    }
+    if (typeof saved.connectContinuePromptEnabled === 'boolean') {
+      connectContinuePromptEnabled.value = saved.connectContinuePromptEnabled;
+    }
     applyThemeClass();
     applyLiquidGlassToDocument(liquidGlassPreset.value, isDark.value);
     applyLocaleToDocument(resolveEffectiveLocale(locale.value));
+    applyDesktopVisualPrefs();
     void echoSystem.setHapticsEnabled?.(hapticsEnabled.value);
     syncEqToNative();
     if (spatialEffectId.value && spatialEffectSource.value) {

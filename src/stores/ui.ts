@@ -57,6 +57,7 @@ export const useUiStore = defineStore('ui', () => {
         commentsSheetSong.value ||
         artistPickerCandidates.value ||
         updateReleaseInfo.value ||
+        portraitCoverWallOpen.value ||
         complianceModalOpen.value,
     ),
   );

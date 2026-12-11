@@ -175,11 +175,13 @@ export const usePlayerStore = defineStore('player', () => {
   const favoriteListId = ref<string>('');
   const favoriteGlobalId = ref<string>('');
 
-  // Sleep timer & bedtime comfort state
+  // Sleep timer & bedtime comfort state (wall-clock deadline + native Android service backup — zero drift in Doze/background)
   const sleepTimerMode = ref<SleepTimerMode>('off');
   const sleepRemainingSec = ref<number>(0);
   const sleepGuardActive = ref(false);
+  let sleepDeadlineAtMs = 0;
   let sleepInterval: ReturnType<typeof setInterval> | null = null;
+  let sleepVisibilityBound = false;
 
   // Real-time ITU-R BS.1770 loudness telemetry streamed from PureToneDspAudioProcessor / Rust DSP
   const loudnessTelemetry = ref<LoudnessStatsEvent>({
@@ -884,13 +886,17 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  function clearSleepTimer(restoreAudio = true) {
+  function clearSleepTimer(restoreAudio = true, syncNative = true) {
     if (sleepInterval) {
       clearInterval(sleepInterval);
       sleepInterval = null;
     }
+    sleepDeadlineAtMs = 0;
     sleepTimerMode.value = 'off';
     sleepRemainingSec.value = 0;
+    if (syncNative) {
+      void echoPlayer.clearSleepTimer?.();
+    }
     if (sleepGuardActive.value) {
       sleepGuardActive.value = false;
       if (restoreAudio) {
@@ -898,6 +904,23 @@ export const usePlayerStore = defineStore('player', () => {
         settingsStore.pushTransitionConfigToNative();
       }
     }
+  }
+
+  function tickSleepTimerFromWallClock() {
+    if (sleepTimerMode.value === 'off' || sleepTimerMode.value === 'track' || sleepDeadlineAtMs <= 0) {
+      return;
+    }
+    const remainingMs = sleepDeadlineAtMs - Date.now();
+    if (remainingMs <= 0) {
+      if (isPlaying.value) {
+        void echoPlayer.fadeOutAndPause(3000);
+        isPlaying.value = false;
+      }
+      clearSleepTimer(true);
+      useUiStore().showToast('睡眠定时已到，晚安');
+      return;
+    }
+    sleepRemainingSec.value = Math.max(1, Math.ceil(remainingMs / 1000));
   }
 
   function applySleepComfortIfNeeded() {
@@ -926,7 +949,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function setSleepTimer(mode: SleepTimerMode) {
-    clearSleepTimer(mode === 'off');
+    clearSleepTimer(mode === 'off', mode === 'off');
     sleepTimerMode.value = mode;
     echoSystem.haptic('selection');
     const ui = useUiStore();
@@ -936,6 +959,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
     applySleepComfortIfNeeded();
     if (mode === 'track') {
+      void echoPlayer.setSleepTimer?.('track', 0);
       ui.showToast(
         settingsStore.sleepComfortEnabled
           ? '已设定：本曲后停止 · 夜间 -18 LUFS 护耳已开启'
@@ -944,24 +968,24 @@ export const usePlayerStore = defineStore('player', () => {
       return;
     }
     const mins = Number(mode);
-    sleepRemainingSec.value = mins * 60;
+    const durationMs = Math.max(1, mins) * 60 * 1000;
+    sleepDeadlineAtMs = Date.now() + durationMs;
+    sleepRemainingSec.value = Math.ceil(durationMs / 1000);
+    void echoPlayer.setSleepTimer?.('countdown', durationMs);
     ui.showToast(
       settingsStore.sleepComfortEnabled
         ? `睡眠定时 ${mins} 分钟 · 已开启 -18 LUFS 柔和防炸耳`
         : `睡眠定时已开启：${mins} 分钟后柔和淡出暂停`,
     );
-    sleepInterval = setInterval(() => {
-      if (sleepRemainingSec.value <= 1) {
-        if (isPlaying.value) {
-          void echoPlayer.fadeOutAndPause(3000);
-          isPlaying.value = false;
+    if (!sleepVisibilityBound && typeof document !== 'undefined') {
+      sleepVisibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          tickSleepTimerFromWallClock();
         }
-        clearSleepTimer(true);
-        useUiStore().showToast('睡眠定时已到，晚安');
-        return;
-      }
-      sleepRemainingSec.value -= 1;
-    }, 1000);
+      });
+    }
+    sleepInterval = setInterval(tickSleepTimerFromWallClock, 1000);
   }
 
   async function ensureNotificationReadyForMedia() {
@@ -1444,6 +1468,14 @@ export const usePlayerStore = defineStore('player', () => {
     if (typeof echoPlayer.onLoudnessStats === 'function') {
       await echoPlayer.onLoudnessStats((ev) => {
         loudnessTelemetry.value = ev;
+      });
+    }
+
+    if (typeof echoPlayer.onSleepTimerEnded === 'function') {
+      await echoPlayer.onSleepTimerEnded(() => {
+        isPlaying.value = false;
+        clearSleepTimer(true, false);
+        useUiStore().showToast('睡眠定时已到，晚安');
       });
     }
 

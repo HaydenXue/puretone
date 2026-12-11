@@ -306,6 +306,9 @@ export interface EchoPlayerPluginInterface {
   play(): Promise<void>;
   pause(): Promise<void>;
   fadeOutAndPause(options: { durationMs?: number }): Promise<void>;
+  setSleepTimer(options: { mode: string; durationMs: number }): Promise<void>;
+  clearSleepTimer(): Promise<void>;
+  getSleepTimerState(): Promise<{ mode: string; remainingMs: number }>;
   stop(): Promise<void>;
   seek(options: { positionMs: number }): Promise<void>;
   setVolume(options: { volume: number }): Promise<void>;
@@ -377,6 +380,10 @@ export interface EchoPlayerPluginInterface {
   addListener(
     eventName: 'loudnessStats',
     listener: (ev: LoudnessStatsEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'sleepTimerEnded',
+    listener: (ev: { mode: string }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -587,6 +594,9 @@ function withBridgeTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessa
   });
 }
 
+let lastDesktopTransitionMode: TransitionConfigPayload['mode'] = 'rhythm';
+let lastDesktopTargetLufs = -11;
+
 export const echoPlayer = {
   async load(options: Parameters<EchoPlayerPluginInterface['load']>[0]) {
     if (isDesktopRuntime()) {
@@ -643,6 +653,22 @@ export const echoPlayer = {
     if (isDesktopRuntime()) return tauriPlayerBridge.fadeOutAndPause(durationMs);
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.fadeOutAndPause({ durationMs });
     return getWebFallback().fadeOutAndPause(durationMs);
+  },
+  async setSleepTimer(mode: 'off' | 'track' | 'countdown', durationMs = 0) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setSleepTimer({ mode, durationMs }).catch(() => {});
+    }
+  },
+  async clearSleepTimer() {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.clearSleepTimer().catch(() => {});
+    }
+  },
+  async getSleepTimerState(): Promise<{ mode: string; remainingMs: number }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getSleepTimerState().catch(() => ({ mode: 'off', remainingMs: 0 }));
+    }
+    return { mode: 'off', remainingMs: 0 };
   },
   async stop() {
     if (isDesktopRuntime()) return tauriPlayerBridge.stop();
@@ -799,6 +825,9 @@ export const echoPlayer = {
   },
   async deleteLocalSpatialEffect(id: string): Promise<boolean> {
     if (!id) return false;
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.deleteLocalSpatialEffect(id).catch(() => false);
+    }
     if (Capacitor.isNativePlatform()) {
       const res = await EchoPlayerNative.deleteLocalSpatialEffect({ id }).catch(() => ({ ok: false }));
       return Boolean(res?.ok);
@@ -851,6 +880,7 @@ export const echoPlayer = {
     return getWebFallback().load(options);
   },
   async setTransitionConfig(options: TransitionConfigPayload) {
+    lastDesktopTransitionMode = options.mode || lastDesktopTransitionMode;
     if (isDesktopRuntime()) {
       return tauriPlayerBridge.setTransitionConfig(options.mode, options.durationMs).catch(() => {});
     }
@@ -858,11 +888,14 @@ export const echoPlayer = {
   },
   async setTransitionFadeMs(fadeMs: number) {
     if (isDesktopRuntime()) {
-      return tauriPlayerBridge.setTransitionConfig('crossfade', fadeMs).catch(() => {});
+      return tauriPlayerBridge.setTransitionConfig(lastDesktopTransitionMode, fadeMs).catch(() => {});
     }
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionFadeMs({ fadeMs }).catch(() => {});
   },
   async setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent> {
+    if (Number.isFinite(options.targetLufs)) {
+      lastDesktopTargetLufs = options.targetLufs;
+    }
     if (isDesktopRuntime()) {
       await tauriPlayerBridge.setLoudnessConfig(options.enabled, options.targetLufs).catch(() => {});
       const st = await tauriPlayerBridge.getLoudnessStats().catch(() => ({
@@ -931,7 +964,7 @@ export const echoPlayer = {
   },
   async setVolumeLeveling(enabled: boolean) {
     if (isDesktopRuntime()) {
-      return tauriPlayerBridge.setLoudnessConfig(enabled, -14).catch(() => {});
+      return tauriPlayerBridge.setLoudnessConfig(enabled, lastDesktopTargetLufs).catch(() => {});
     }
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolumeLeveling({ enabled }).catch(() => {});
   },
@@ -1120,6 +1153,13 @@ export const echoPlayer = {
     }
     if (Capacitor.isNativePlatform()) {
       const h = await EchoPlayerNative.addListener('loudnessStats', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onSleepTimerEnded(cb: (ev: { mode: string }) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('sleepTimerEnded', cb);
       return () => void h.remove();
     }
     return () => {};

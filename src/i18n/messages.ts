@@ -45,6 +45,8 @@ export const zhCN = {
   'home.fmLabel': '漫游电台',
   'home.fmTitle': '私人电台',
   'home.fmSubtitle': '随心畅听 · 无限流',
+  'home.rankingsTitle': '排行榜',
+  'home.quickAccess': '快速直达',
   'home.recentPlays': '最近播放',
   'home.yourPlaylists': '你的歌单',
   'home.myFavorites': '我喜欢的音乐',
@@ -151,6 +153,7 @@ export const zhCN = {
 
   // Now Playing, Lyrics, Climax & Queue
   'np.upNext': '待播清单',
+  'np.lyrics': '歌词',
   'np.queueMeta': '{count} 首歌曲 · {mode}',
   'np.pinNext': '置顶下一首',
   'np.clearQueue': '清空',
@@ -1488,6 +1491,8 @@ export const zhTW: Record<I18nKey, string> = {
   'home.fmLabel': '漫遊電台',
   'home.fmTitle': '私人電台',
   'home.fmSubtitle': '隨心暢聽 · 無限流',
+  'home.rankingsTitle': '排行榜',
+  'home.quickAccess': '快速直達',
   'home.recentPlays': '最近播放',
   'home.yourPlaylists': '你的歌單',
   'home.myFavorites': '我喜歡的音樂',
@@ -1590,6 +1595,7 @@ export const zhTW: Record<I18nKey, string> = {
   'daily.empty': '登入後查看你的每日推薦',
 
   'np.upNext': '待播清單',
+  'np.lyrics': '歌詞',
   'np.queueMeta': '{count} 首歌曲 · {mode}',
   'np.pinNext': '置頂下一首',
   'np.clearQueue': '清空',
@@ -2910,6 +2916,8 @@ export const enUS: Record<I18nKey, string> = {
   'home.fmLabel': 'RADIO',
   'home.fmTitle': 'Personal FM',
   'home.fmSubtitle': 'Endless flow for you',
+  'home.rankingsTitle': 'Charts',
+  'home.quickAccess': 'Quick Access',
   'home.recentPlays': 'Recently Played',
   'home.yourPlaylists': 'Your Playlists',
   'home.myFavorites': 'Liked Songs',
@@ -3012,6 +3020,7 @@ export const enUS: Record<I18nKey, string> = {
   'daily.empty': 'Sign in to view your Daily Mix',
 
   'np.upNext': 'Up Next',
+  'np.lyrics': 'Lyrics',
   'np.queueMeta': '{count} tracks · {mode}',
   'np.pinNext': 'Play next',
   'np.clearQueue': 'Clear',

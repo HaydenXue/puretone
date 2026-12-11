@@ -352,6 +352,8 @@ pub struct ConnectTrackReceivedEvent {
     pub path: String,
     pub size_bytes: u64,
     pub from_device_name: String,
+    #[serde(default)]
+    pub auto_play: bool,
 }
 
 pub struct ConnectState {
@@ -1417,6 +1419,7 @@ async fn handle_http_connection(
                     "token": token,
                     "deviceId": info.device_id,
                     "deviceName": info.device_name,
+                    "platform": "windows",
                 }),
             )
             .await;
@@ -1464,6 +1467,7 @@ async fn handle_http_connection(
                     "token": token,
                     "deviceId": info.device_id,
                     "deviceName": info.device_name,
+                    "platform": "windows",
                 }),
             )
             .await;
@@ -1520,6 +1524,7 @@ async fn handle_http_connection(
                 "ok": true,
                 "deviceId": state.device_id,
                 "deviceName": device_name,
+                "platform": "windows",
                 "playback": snap,
                 "nasTrackCount": state.nas_tracks.len(),
             }),
@@ -1698,10 +1703,16 @@ async fn handle_http_connection(
 
     if method == "POST" && path == "/api/v1/transfer/track" {
         let raw_name = headers
-            .get("x-melune-filename")
-            .cloned()
+            .get("x-file-name")
+            .or_else(|| headers.get("x-melune-filename"))
+            .map(|s| url_decode_simple(s.trim()))
+            .filter(|s| !s.is_empty())
             .or_else(|| query.get("name").cloned())
             .unwrap_or_else(|| format!("track_{}.flac", now_ms()));
+        let auto_play = query
+            .get("autoPlay")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         let safe = sanitize_file_name(&raw_name);
         let final_name = if safe.is_empty() {
             format!("track_{}.flac", now_ms())
@@ -1716,6 +1727,7 @@ async fn handle_http_connection(
                 path: dest.to_string_lossy().to_string(),
                 size_bytes: body.len() as u64,
                 from_device_name: client_peer.device_name,
+                auto_play,
             };
             let _ = state.app.emit("echo-connect://track-received", &ev);
             return send_json(&mut stream, 200, &serde_json::json!({ "ok": true, "file": ev }))
@@ -1782,7 +1794,7 @@ async fn send_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Melune-Filename, X-Melune-Host-Port, X-Melune-Host-Device-Id, X-Melune-Host-Device-Name, X-Melune-Host-Platform, X-Melune-Account-Fp, X-Melune-Host-Pin, X-Melune-Client-Playback\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-File-Name, X-Melune-Filename, X-Melune-Host-Port, X-Melune-Host-Device-Id, X-Melune-Host-Device-Name, X-Melune-Host-Platform, X-Melune-Account-Fp, X-Melune-Host-Pin, X-Melune-Client-Playback\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).await.map_err(|e| e.to_string())?;

@@ -30,9 +30,9 @@ const qualityOptions = computed<Array<{ id: AudioQuality; label: string; tag: st
 
 const transitionOptions: Array<{ id: TransitionModeId; label: string }> = [
   { id: 'off', label: '关闭' },
-  { id: 'fade', label: '淡入淡出' },
   { id: 'gapless', label: '无缝衔接' },
-  { id: 'natural', label: '交叉淡变' },
+  { id: 'fade', label: '淡入淡出' },
+  { id: 'rhythm', label: '智能衔接' },
 ];
 
 const speedOptions = [0.75, 1.0, 1.25, 1.5, 2.0];

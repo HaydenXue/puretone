@@ -8,6 +8,15 @@ import './styles/apple-music.css';
 const windowRole =
   typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('window') : null;
 
+if (windowRole === 'desktop-lyrics' || windowRole === 'tray-menu') {
+  // Synchronously force transparent root canvas before mount so WebView2 never flashes #000/#fff outer boxes
+  document.documentElement.classList.add('is-transparent-window');
+  document.documentElement.style.background = 'transparent';
+  document.body.style.background = 'transparent';
+  const appEl = document.getElementById('app');
+  if (appEl) appEl.style.background = 'transparent';
+}
+
 if (windowRole === 'desktop-lyrics') {
   void Promise.all([
     import('./desktop/DesktopLyricsOverlayWindow.vue'),

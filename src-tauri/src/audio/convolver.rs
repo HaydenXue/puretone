@@ -496,6 +496,23 @@ pub fn import_local_spatial_ir(src_path: &Path, store_dir: &Path) -> Result<Loca
     })
 }
 
+pub fn delete_local_spatial_ir(id: &str, store_dir: &Path) -> Result<bool, String> {
+    let raw = id.trim().strip_prefix("local:").unwrap_or(id.trim());
+    if raw.is_empty()
+        || raw.contains('/')
+        || raw.contains('\\')
+        || raw.contains("..")
+    {
+        return Ok(false);
+    }
+    let target = store_dir.join(raw);
+    if !target.is_file() {
+        return Ok(false);
+    }
+    fs::remove_file(&target).map_err(|e| format!("删除本地空间脉冲失败: {e}"))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,5 +551,19 @@ mod tests {
 
         conv.clear();
         assert!(!conv.is_active());
+    }
+
+    #[test]
+    fn delete_local_spatial_ir_blocks_path_traversal_and_removes_valid_file() {
+        let dir = std::env::temp_dir().join(format!("melune_ir_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("hall.irs");
+        fs::write(&file, b"RIFF").unwrap();
+
+        assert_eq!(delete_local_spatial_ir("local:../hall.irs", &dir).unwrap(), false);
+        assert_eq!(delete_local_spatial_ir("local:sub/hall.irs", &dir).unwrap(), false);
+        assert_eq!(delete_local_spatial_ir("local:hall.irs", &dir).unwrap(), true);
+        assert!(!file.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

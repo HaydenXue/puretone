@@ -168,19 +168,19 @@ function openAlbum(al: AlbumSummary) {
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="flex items-center justify-between h-11 px-5">
         <span
-          class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
+          class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
           :style="{ opacity: compactTitleOpacity }"
         >
           {{ t('search.title') }}
         </span>
-        <AvatarButton />
+        <AvatarButton class="md:hidden" />
       </div>
     </header>
 
-    <div class="flex-1 am-scroll pb-48" @scroll.passive="onScroll">
-      <div class="px-5 pt-[calc(var(--safe-top)+9px)] pb-3 pr-16">
+    <div class="flex-1 am-scroll pb-48 md:pb-24" @scroll.passive="onScroll">
+      <div class="px-5 pt-[calc(var(--safe-top)+48px)] pb-3">
         <h1
-          class="text-[28px] font-bold tracking-[-0.025em] leading-[1.15] text-[var(--text-primary)] m-0"
+          class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]"
           :style="{ opacity: largeTitleOpacity }"
         >
           {{ t('search.title') }}
@@ -188,7 +188,7 @@ function openAlbum(al: AlbumSummary) {
       </div>
 
       <!-- Sticky Search Input Bar cleanly sitting under header (solid canvas prevents double backdrop-filter seam flash) -->
-      <div class="px-5 pb-3 sticky top-[calc(var(--safe-top)+44px)] z-15 bg-[var(--bg-canvas)]">
+      <div class="px-5 pb-3 sticky top-[calc(var(--safe-top)+44px)] z-15 bg-[var(--bg-canvas)] max-w-4xl">
         <form class="search-box" @submit.prevent="runSearch()">
           <Icon :icon="iconSearch" class="w-4.5 h-4.5 text-[var(--text-secondary)] shrink-0" />
           <input

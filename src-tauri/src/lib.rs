@@ -276,6 +276,7 @@ fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyr
     .position(pos_x, pos_y)
     .decorations(false)
     .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
@@ -864,6 +865,7 @@ fn ensure_tray_menu_window(app: &AppHandle, show_at: Option<(f64, f64)>) {
     .position(pos_x, pos_y)
     .decorations(false)
     .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
@@ -876,6 +878,8 @@ fn ensure_tray_menu_window(app: &AppHandle, show_at: Option<(f64, f64)>) {
         .additional_browser_args("--hide-scrollbars --disable-features=FluentOverlayScrollbar,FluentScrollbar,OverlayScrollbar");
 
     if let Ok(win) = builder.build() {
+        #[cfg(target_os = "windows")]
+        apply_windows_rounded_corners(&win, false);
         let app_ev = app.clone();
         win.on_window_event(move |ev| match ev {
             WindowEvent::Focused(false) => {
@@ -1356,6 +1360,7 @@ pub fn run() {
             audio::echo_player_clear_spatial_effect,
             audio::echo_player_list_local_spatial_effects,
             audio::echo_player_import_local_spatial_effect,
+            audio::echo_player_delete_local_spatial_effect,
             audio::echo_player_update_metadata,
             audio::echo_player_get_state,
             audio::echo_player_cache_stats,

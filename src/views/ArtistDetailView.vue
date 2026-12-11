@@ -438,7 +438,6 @@ watch(artistId, () => void bootstrap());
             :key="`${song.hash || song.id}-${idx}`"
             :song="song"
             :index="idx"
-            show-index
             @play="playSong(song)"
           />
           <div v-if="songsHasMore && !filterQuery" class="px-5 pt-4">

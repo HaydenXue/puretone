@@ -71,7 +71,7 @@ const tabs = computed(() => [
 const tabletShortcuts = computed(() => [
   { id: 'daily', path: '/daily', label: t('daily.title'), icon: iconSparkles },
   { id: 'fm', path: '/fm', label: t('home.fmTitle'), icon: iconRadio },
-  { id: 'rankings', path: '/rankings', label: '排行榜', icon: iconTrophy },
+  { id: 'rankings', path: '/rankings', label: t('home.rankingsTitle'), icon: iconTrophy },
   { id: 'recent', path: '/recent', label: t('recent.title'), icon: iconClock },
 ]);
 
@@ -122,7 +122,7 @@ function openAccountSection(section: 'plugins' | 'settings') {
           </button>
 
           <div class="pt-4 pb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-            快速直达
+            {{ t('home.quickAccess') }}
           </div>
 
           <button

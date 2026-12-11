@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import router from '@/router';
 import type { Song } from '@/types/music';
 import { echoPlayer } from '@/native/echoPlayer';
+import { isDesktopRuntime } from '@/platform/runtime';
+import { isPluginDesktopCompatible } from '@/desktop/desktopPlugins';
 import { echoSystem } from '@/native/echoSystem';
 import { compareSemver, FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { useAccountsStore } from './accounts';
@@ -898,8 +900,9 @@ export const usePluginsStore = defineStore('plugins', () => {
 
     // Strictly local hydration: ZERO network fetches on cold start!
     if (!safeMode.value) {
+      const desktopEnv = isDesktopRuntime();
       for (const item of installed.value) {
-        if (item.enabled) {
+        if (item.enabled && (!desktopEnv || isPluginDesktopCompatible(item.manifest))) {
           await pluginRuntime.loadPlugin(item);
         }
       }

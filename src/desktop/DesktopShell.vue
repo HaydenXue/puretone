@@ -225,10 +225,6 @@ useDesktopShortcuts({
   },
   onToggleFullscreen: () => void desktop.runWindowAction('toggleFullscreen'),
   onEscape: () => {
-    if (desktop.commandPaletteOpen) {
-      desktop.closeCommandPalette();
-      return;
-    }
     if (desktop.contextMenu.open) {
       desktop.closeContextMenu();
       return;
@@ -324,6 +320,7 @@ function buildDesktopLyricsPayload(): DesktopLyricsSyncPayload {
     fontSize: settings.desktopLyricsFontSize,
     colorPreset: settings.desktopLyricsColor,
     accentColor,
+    lyricOffsetMs: offsetMs,
   };
 }
 
@@ -331,7 +328,7 @@ function pushDesktopLyricsSnapshot(force = false) {
   if (!desktop.desktopLyricsState.visible) return;
   const payload = buildDesktopLyricsPayload();
   const quantizedProgress = Math.round(payload.lineProgress * 40);
-  const key = `${payload.currentLine}|${payload.nextLine}|${payload.translation}|${payload.title}|${payload.isPlaying ? 1 : 0}|${payload.dualLine ? 1 : 0}|${payload.fontSize}|${payload.colorPreset}|${payload.locked ? 1 : 0}|${quantizedProgress}`;
+  const key = `${payload.currentLine}|${payload.nextLine}|${payload.translation}|${payload.title}|${payload.isPlaying ? 1 : 0}|${payload.dualLine ? 1 : 0}|${payload.fontSize}|${payload.colorPreset}|${payload.locked ? 1 : 0}|${payload.lyricOffsetMs ?? 0}|${quantizedProgress}`;
   if (!force && key === lastLyricsBroadcastKey) return;
   lastLyricsBroadcastKey = key;
   void tauriSystemBridge.syncDesktopLyrics(payload);
@@ -431,7 +428,21 @@ async function activatePcConnectRuntime() {
       });
     },
     onTrackReceived(ev) {
-      ui.showToast(`收到局域网曲目：${ev.fileName}`);
+      ui.showToast(`收到局域网曲目：${ev.fileName}`, 3200);
+      if (ev.autoPlay && ev.path) {
+        const cleanTitle = ev.fileName.replace(/\.[^.]+$/, '') || ev.fileName;
+        void player.playSong({
+          id: `lan_recv_pc_${Date.now()}`,
+          hash: '',
+          title: cleanTitle,
+          artist: ev.fromDeviceName || '局域网直传',
+          album: '弥音无线传歌',
+          duration: 0,
+          coverUrl: '',
+          resolvedUrl: ev.path,
+          sourceTag: '无线传歌 · 无损直放',
+        });
+      }
     },
     onPeerConnected(peer) {
       ui.showToast(`「${peer.deviceName || '弥音手机端'}」已连接本台电脑`, 2600);
@@ -456,7 +467,7 @@ async function activatePcConnectRuntime() {
   emitPcConnectSnapshotNow();
   void connect.syncPcLocalLibraryToNas();
   connectSnapTimer = setInterval(() => {
-    emitPcConnectSnapshotNow();
+    emitPcConnectSnapshotNow(false);
   }, 500);
 }
 
@@ -481,8 +492,31 @@ watch(
   },
 );
 
-function emitPcConnectSnapshotNow() {
+let cachedPcQueueDigest = '';
+let cachedPcQueueJson = '[]';
+let lastPcSnapshotPushedAt = 0;
+
+function getSerializedPcQueueJson(): string {
+  const list = player.queue;
+  const len = Math.min(list.length, 120);
+  const head = len > 0 ? list[0]?.id || '' : '';
+  const tail = len > 0 ? list[len - 1]?.id || '' : '';
+  const cur = player.currentSong?.id || '';
+  const digest = `${list.length}:${len}:${head}:${tail}:${cur}:${player.currentIndex}`;
+  if (digest !== cachedPcQueueDigest) {
+    cachedPcQueueDigest = digest;
+    cachedPcQueueJson = JSON.stringify(list.slice(0, 120));
+  }
+  return cachedPcQueueJson;
+}
+
+function emitPcConnectSnapshotNow(force = true) {
   if (!isDesktopRuntime() || !plugins.hasDeviceConnectCapability) return;
+  const now = Date.now();
+  if (!force && !player.isPlaying && !connect.hasLivePeers && now - lastPcSnapshotPushedAt < 5000) {
+    return;
+  }
+  lastPcSnapshotPushedAt = now;
   const s = player.currentSong;
   const lp = buildDesktopLyricsPayload();
   void connect.pushPcPlaybackSnapshot({
@@ -499,11 +533,11 @@ function emitPcConnectSnapshotNow() {
     lyricLine: lp.currentLine,
     nextLyricLine: lp.nextLine,
     qualityLabel: player.activeAudioSpec?.codec || player.activeStreamQuality || 'FLAC',
-    queueJson: JSON.stringify(player.queue.slice(0, 120)),
+    queueJson: getSerializedPcQueueJson(),
     currentIndex: player.currentIndex,
     statsJson: cachedPcStatsEnvelopeJson || JSON.stringify({ totalSeconds: stats.totalSeconds }),
     pausedAtMs: player.isPlaying ? 0 : pcLastPausedAtMs,
-    updatedAtMs: Date.now(),
+    updatedAtMs: now,
   });
 }
 
@@ -780,7 +814,7 @@ onMounted(async () => {
         } else if (ev.action === 'toggle_mute') {
           desktop.toggleMute();
         } else if (ev.action === 'open_settings') {
-          void router.push('/settings');
+          void router.push('/desktop/settings');
         }
         pushTrayMenuSnapshot();
       })

@@ -20,15 +20,22 @@ import { echoSystem } from '@/native/echoSystem';
 
 const ACTION_WIDTH = 136;
 
-const props = defineProps<{
-  song: Song;
-  index?: number;
-  showCover?: boolean;
-  highlighted?: boolean;
-  playlistContext?: PlaylistActionContext | null;
-  selectable?: boolean;
-  selected?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    song: Song;
+    index?: number;
+    showCover?: boolean;
+    showIndex?: boolean;
+    highlighted?: boolean;
+    playlistContext?: PlaylistActionContext | null;
+    selectable?: boolean;
+    selected?: boolean;
+  }>(),
+  {
+    showCover: true,
+    showIndex: false,
+  },
+);
 
 const emit = defineEmits<{
   play: [song: Song];
@@ -235,7 +242,16 @@ onUnmounted(() => {
         <Icon v-if="selected" :icon="iconCheck" class="w-3.5 h-3.5" />
       </div>
 
-      <div v-if="showCover !== false" class="song-cover">
+      <div
+        v-if="showIndex && index !== undefined && showCover"
+        class="w-6 text-center text-[13.5px] font-semibold tabular-nums shrink-0"
+        :class="isCurrent ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
+        data-song-rank-index
+      >
+        {{ index + 1 }}
+      </div>
+
+      <div v-if="showCover" class="song-cover" data-song-cover>
         <img v-if="song.coverUrl" :src="song.coverUrl" :alt="song.title" loading="lazy" class="w-full h-full object-cover" />
         <div v-else class="w-full h-full flex items-center justify-center bg-[var(--bg-subtle)] text-[var(--text-tertiary)]">
           <Icon :icon="iconMusic" class="w-5 h-5" />
@@ -249,10 +265,14 @@ onUnmounted(() => {
 
       <div
         v-else-if="index !== undefined"
-        class="w-7 text-center text-[14px] font-medium tabular-nums shrink-0"
-        :class="isCurrent ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
+        class="w-7 flex items-center justify-center text-center text-[14px] font-medium tabular-nums shrink-0"
+        :class="isCurrent ? 'am-accent-text font-semibold' : 'text-[var(--text-secondary)]'"
+        data-song-track-index
       >
-        {{ index + 1 }}
+        <div v-if="isCurrent" class="eq-bars eq-bars-accent" :class="{ paused: !player.isPlaying }">
+          <span /><span /><span />
+        </div>
+        <template v-else>{{ index + 1 }}</template>
       </div>
 
       <div class="song-row-body flex-1 min-w-0 py-2.5 am-hairline-b flex items-center gap-2">
@@ -392,6 +412,7 @@ onUnmounted(() => {
 .eq-bars span:nth-child(2) { height: 14px; animation-delay: 0.2s; }
 .eq-bars span:nth-child(3) { height: 9px; animation-delay: 0.4s; }
 .eq-bars.paused span { animation-play-state: paused; }
+.eq-bars-accent span { background: var(--accent); }
 
 @keyframes eq-bounce {
   0%, 100% { transform: scaleY(0.45); }

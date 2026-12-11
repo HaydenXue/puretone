@@ -21,8 +21,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::http::HttpState;
 use cache::{AudioCacheStats, DiskAudioCache, PreparedStreamMedia, ProgressiveStreamState};
 use convolver::{
-    decode_impulse_bytes, decode_impulse_file, import_local_spatial_ir, list_local_spatial_irs,
-    LocalSpatialEffectEntry,
+    decode_impulse_bytes, decode_impulse_file, delete_local_spatial_ir, import_local_spatial_ir,
+    list_local_spatial_irs, LocalSpatialEffectEntry,
 };
 use decoder::{
     decode_file_into_deck, decode_source_into_deck, list_output_devices,
@@ -1645,6 +1645,10 @@ impl AudioEngineState {
         list_local_spatial_irs(&self.spatial_ir_dir)
     }
 
+    pub fn delete_local_spatial_effect(&self, id: &str) -> Result<bool, String> {
+        delete_local_spatial_ir(id, &self.spatial_ir_dir)
+    }
+
     pub fn update_metadata(&self, meta: PlayerTrackMetadata) {
         if let Some(tray) = self.app.tray_by_id("melune-tray") {
             let tip = if meta.artist.trim().is_empty() {
@@ -1908,6 +1912,17 @@ pub async fn echo_player_import_local_spatial_effect(
         .await
         .map_err(|e| format!("导入空间脉冲异常: {e}"))??;
     Ok(Some(entry))
+}
+
+#[tauri::command]
+pub async fn echo_player_delete_local_spatial_effect(
+    audio: State<'_, Arc<AudioEngineState>>,
+    id: String,
+) -> Result<bool, String> {
+    let eng = Arc::clone(&audio);
+    tauri::async_runtime::spawn_blocking(move || eng.delete_local_spatial_effect(&id))
+        .await
+        .map_err(|e| format!("删除空间脉冲异常: {e}"))?
 }
 
 #[tauri::command]

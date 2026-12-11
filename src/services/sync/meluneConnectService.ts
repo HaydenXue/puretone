@@ -576,7 +576,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
   function buildClientReversePresenceHeaders(includeReversePin = false): Record<string, string> {
     const out: Record<string, string> = {};
     const h = hostInfo.value;
-    if (!isDesktopRuntime() && h.running && h.port > 0) {
+    if (h.running && h.port > 0) {
       out['X-Melune-Host-Port'] = String(h.port);
       if (h.deviceId) out['X-Melune-Host-Device-Id'] = h.deviceId;
       if (h.deviceName) out['X-Melune-Host-Device-Name'] = encodeURIComponent(h.deviceName);
@@ -586,7 +586,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
         out['X-Melune-Host-Pin'] = h.pin;
       }
     }
-    if (!isDesktopRuntime() && localPlaybackHintGetter) {
+    if (localPlaybackHintGetter) {
       const hint = localPlaybackHintGetter();
       if (hint) {
         const b64 = encodeClientPlaybackHintBase64(hint);
@@ -642,14 +642,14 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       sourceHostIp = host.hostIp;
       sourcePort = host.port;
       pb = remoteStatus.value.playback;
-    } else if (isDesktopRuntime()) {
+    } else {
       const onlineWithHint = (hostInfo.value.connectedClients || []).find(
         (c) => c.online !== false && Boolean(c.playbackHint?.title?.trim()),
       );
       if (onlineWithHint?.playbackHint) {
         sourceDeviceId = onlineWithHint.deviceId;
         sourceDeviceName = onlineWithHint.deviceName;
-        sourcePlatform = onlineWithHint.platform || 'android-phone';
+        sourcePlatform = onlineWithHint.platform || (isDesktopRuntime() ? 'android-phone' : 'windows');
         sourceHostIp = onlineWithHint.hostIp;
         sourcePort = onlineWithHint.port;
         pb = onlineWithHint.playbackHint;
@@ -1418,16 +1418,25 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     const proof = await hmacSha256Hex(secret, `${nonce}:${cid}`);
     if (!proof) return null;
 
+    const revHeaders = buildClientReversePresenceHeaders(true);
+    const localHost = hostInfo.value;
     const authRes = await connectLanFetch({
       method: 'POST',
       url: `${base}/api/v1/auth/auto`,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...revHeaders },
       body: JSON.stringify({
         nonce,
         clientDeviceId: cid,
         clientDeviceName,
         platform: getLocalClientPlatform(),
         proof,
+        ...(localHost.running && localHost.port > 0
+          ? {
+              clientHostPort: localHost.port,
+              clientHostDeviceId: localHost.deviceId,
+              clientAccountFp: localHost.accountFp,
+            }
+          : {}),
       }),
       callTimeoutMs: 5000,
     }).catch(() => null);

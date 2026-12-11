@@ -6,6 +6,8 @@ import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconSearch from '@iconify/icons-tabler/search';
 import iconX from '@iconify/icons-tabler/x';
 import iconHeadphones from '@iconify/icons-tabler/headphones';
+import iconPlus from '@iconify/icons-tabler/plus';
+import iconTrash from '@iconify/icons-tabler/trash';
 import type { AudioQuality } from '@/types/music';
 import {
   echoPlayer,
@@ -204,6 +206,29 @@ async function pickBrand(brandId: number) {
 
 async function refreshLocal() {
   localEffects.value = await echoPlayer.listLocalSpatialEffects().catch(() => []);
+}
+
+async function importLocalIr() {
+  const res = await echoPlayer.importLocalSpatialEffect();
+  if (res.ok && res.id) {
+    await refreshLocal();
+    ui.showToast(`已导入本地空间脉冲：${res.name || '本地音效'}`);
+  } else if (!res.cancelled && res.error) {
+    ui.showToast(res.error);
+  }
+}
+
+async function removeLocalIr(loc: LocalSpatialEffectItem) {
+  const ok = await echoPlayer.deleteLocalSpatialEffect(loc.id);
+  if (ok) {
+    if (settings.spatialEffectId === loc.id) {
+      await clearSpatial();
+    }
+    await refreshLocal();
+    ui.showToast(`已删除本地脉冲：${loc.name}`);
+  } else {
+    ui.showToast('删除本地空间脉冲失败');
+  }
 }
 
 async function ensureMarket(force = false) {
@@ -434,23 +459,41 @@ onMounted(() => {
           </div>
 
           <!-- Loudness Normalization Quick Control -->
-          <div class="pt-2 border-t border-[var(--hairline)] flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="text-[12px] font-semibold text-[var(--text-primary)]">响度均衡 (ReplayGain / EBU R128)</div>
-              <div class="text-[10.5px] text-[var(--text-tertiary)]">
-                目标 {{ settings.volumeTargetLufs }} LUFS · 自动抹平不同曲目音量落差
+          <div class="pt-2 border-t border-[var(--hairline)] space-y-2">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-[12px] font-semibold text-[var(--text-primary)]">响度均衡 (ReplayGain / EBU R128)</div>
+                <div class="text-[10.5px] text-[var(--text-tertiary)]">
+                  目标 {{ settings.volumeTargetLufs }} LUFS · 自动抹平不同曲目音量落差
+                </div>
               </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="settings.volumeLeveling"
+                class="dt-switch shrink-0"
+                :class="settings.volumeLeveling ? 'is-on' : ''"
+                @click="settings.volumeLeveling = !settings.volumeLeveling"
+              >
+                <span class="dt-switch-thumb" />
+              </button>
             </div>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="settings.volumeLeveling"
-              class="dt-switch shrink-0"
-              :class="settings.volumeLeveling ? 'is-on' : ''"
-              @click="settings.volumeLeveling = !settings.volumeLeveling"
-            >
-              <span class="dt-switch-thumb" />
-            </button>
+            <div v-if="settings.volumeLeveling" class="grid grid-cols-4 gap-1.5" data-desktop-fx-lufs-pills>
+              <button
+                v-for="lufs in [-11, -14, -16, -18]"
+                :key="lufs"
+                type="button"
+                class="h-7 rounded-lg border text-[11px] font-semibold tabular-nums cursor-pointer transition-colors"
+                :class="
+                  settings.volumeTargetLufs === lufs
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)]'
+                "
+                @click="settings.volumeTargetLufs = lufs as any"
+              >
+                {{ lufs }} LUFS
+              </button>
+            </div>
           </div>
         </div>
 
@@ -564,23 +607,49 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-else key="mine" class="grid grid-cols-2 gap-2">
-            <button
-              v-for="loc in localEffects"
-              :key="loc.id"
-              type="button"
-              class="h-11 px-3 rounded-xl border text-left text-[12px] font-semibold truncate cursor-pointer"
-              :class="
-                settings.spatialEffectId === loc.id
-                  ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
-                  : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
-              "
-              @click="applySpatial({ id: loc.id, name: loc.name, source: 'local' })"
-            >
-              {{ loc.name }}
-            </button>
-            <div v-if="!localEffects.length" class="col-span-2 py-8 text-center text-[12px] text-[var(--text-tertiary)]">
-              {{ t('search.noResults') }}
+          <div v-else key="mine" class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] text-[var(--text-secondary)]">支持导入 Viper / DDC `.irs` 与 `.wav` 脉冲响应文件</span>
+              <button
+                type="button"
+                class="h-7 px-2.5 rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 am-accent-text text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--accent)]/20"
+                data-desktop-import-ir-btn
+                @click="importLocalIr"
+              >
+                <Icon :icon="iconPlus" class="w-3.5 h-3.5" />
+                <span>导入脉冲</span>
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div
+                v-for="loc in localEffects"
+                :key="loc.id"
+                class="h-11 px-2.5 rounded-xl border flex items-center gap-1.5"
+                :class="
+                  settings.spatialEffectId === loc.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/14 am-accent-text'
+                    : 'border-[var(--hairline)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+                "
+              >
+                <button
+                  type="button"
+                  class="flex-1 min-w-0 h-full bg-transparent border-0 p-0 text-left text-[12px] font-semibold truncate cursor-pointer text-inherit"
+                  @click="applySpatial({ id: loc.id, name: loc.name, source: 'local' })"
+                >
+                  {{ loc.name }}
+                </button>
+                <button
+                  type="button"
+                  class="w-6 h-6 rounded-full border-0 bg-transparent hover:bg-rose-500/15 text-[var(--text-tertiary)] hover:text-rose-500 flex items-center justify-center cursor-pointer shrink-0"
+                  title="删除本地脉冲"
+                  @click.stop="removeLocalIr(loc)"
+                >
+                  <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div v-if="!localEffects.length" class="col-span-2 py-6 text-center text-[12px] text-[var(--text-tertiary)]">
+                暂无本地脉冲文件，点击右上角「导入脉冲」添加
+              </div>
             </div>
           </div>
           </Transition>

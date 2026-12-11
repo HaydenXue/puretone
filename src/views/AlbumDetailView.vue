@@ -234,6 +234,7 @@ watch(albumId, () => void loadAlbum());
             :key="`${song.hash || song.id}-${idx}`"
             :song="song"
             :index="idx"
+            :show-cover="false"
             show-index
             @play="playSong(song)"
           />

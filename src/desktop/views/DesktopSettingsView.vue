@@ -874,23 +874,6 @@ function bandHeightPct(db: number): number {
 
               <div class="dt-settings-group">
                 <div class="dt-settings-row">
-                  <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">液态玻璃光学材质</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">与弥音手机版同源的 4 档 Apple Liquid Glass 质感</div>
-                  </div>
-                  <DesktopSegmentedGlider
-                    :model-value="settings.liquidGlassPreset"
-                    :options="[
-                      { id: 'off', label: '关闭' },
-                      { id: 'frosted', label: '磨砂' },
-                      { id: 'liquid', label: '液态' },
-                      { id: 'crystal', label: '晶透' },
-                    ]"
-                    @update:model-value="(val) => (settings.liquidGlassPreset = val as any)"
-                  />
-                </div>
-
-                <div class="dt-settings-row">
                   <span class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.themeMode') }}</span>
                   <DesktopSegmentedGlider
                     :model-value="settings.appearance"
@@ -1305,11 +1288,12 @@ function bandHeightPct(db: number): number {
                     <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.transitionSub') }}</div>
                   </div>
                   <DesktopSegmentedGlider
-                    :model-value="settings.transitionMode"
+                    :model-value="settings.transitionMode === 'natural' ? 'rhythm' : settings.transitionMode"
                     :options="[
-                      { id: 'natural', label: t('desktop.settings.transNatural') },
-                      { id: 'gapless', label: t('desktop.settings.transGapless') },
                       { id: 'off', label: t('desktop.settings.transOff') },
+                      { id: 'gapless', label: t('desktop.settings.transGapless') },
+                      { id: 'fade', label: '淡入淡出' },
+                      { id: 'rhythm', label: '智能衔接' },
                     ]"
                     @update:model-value="
                       (val) => {
@@ -1340,6 +1324,28 @@ function bandHeightPct(db: number): number {
                   </button>
                 </div>
 
+                <div v-if="settings.volumeLeveling" class="dt-settings-row" data-desktop-lufs-target-row>
+                  <div>
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">目标响度基准</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">控制 ReplayGain / EBU R128 目标响度（推荐 -14 LUFS）</div>
+                  </div>
+                  <DesktopSegmentedGlider
+                    :model-value="String(settings.volumeTargetLufs)"
+                    :options="[
+                      { id: '-11', label: '-11 LUFS' },
+                      { id: '-14', label: '-14 LUFS' },
+                      { id: '-16', label: '-16 LUFS' },
+                      { id: '-18', label: '-18 LUFS' },
+                    ]"
+                    @update:model-value="
+                      (val) => {
+                        settings.volumeTargetLufs = Number(val) as any;
+                        settings.pushLoudnessConfigToNative();
+                      }
+                    "
+                  />
+                </div>
+
                 <div class="dt-settings-row">
                   <div>
                     <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.outputGain') }}</div>
@@ -1356,7 +1362,7 @@ function bandHeightPct(db: number): number {
                     @update:model-value="
                       (val) => {
                         settings.outputGainDb = Number(val) as any;
-                        settings.pushLoudnessConfigToNative();
+                        void echoPlayer.setOutputGainDb?.(Number(val));
                       }
                     "
                   />

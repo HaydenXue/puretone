@@ -12,25 +12,25 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.PlatformLyricsSessionAccess
 
 /**
- * Publishes standard ColorOS `lyricInfo` JSON onto the active platform MediaSession metadata on
- * OPPO / OnePlus / realme devices so ColorOS native lockscreen & Fluid Cloud lyrics work cleanly.
+ * Publishes standard platform MediaMetadata lyrics (`lyricInfo` JSON, `android.media.metadata.LYRIC`,
+ * `ucar.media.metadata.LYRICS_WHOLE`) and duration fallback (`METADATA_KEY_DURATION`) onto the active
+ * Android platform MediaSession across ALL OEMs (ColorOS, OriginOS, HyperOS, One UI, CarLink/AVRCP)
+ * since Media3 strips custom `MediaMetadata.extras` when bridging to the platform MediaSession.
  */
 @OptIn(UnstableApi::class)
 class ColorOsLyricsPublisher(
     session: MediaSession,
-    private val enabled: Boolean = DeviceRomDetector.detectDeviceRom(
-        android.os.Build.MANUFACTURER,
-        android.os.Build.BRAND,
-        android.os.Build.DISPLAY,
-    ) == DeviceRom.COLOR_OS,
+    private val enabled: Boolean = true,
 ) {
     private val platformSession: android.media.session.MediaSession? =
         if (enabled) runCatching { PlatformLyricsSessionAccess.get(session) }.getOrNull() else null
     private val controller: MediaController? = platformSession?.controller
 
     private var trackTitle: String = ""
+    private var trackDurationMs: Long = 0L
     private var lyricJson: String? = null
-    private var lastPublished: String? = null
+    private var plainLrc: String? = null
+    private var lastPublishedSignature: String? = null
     private var released = false
 
     private val callback = object : MediaController.Callback() {
@@ -48,15 +48,26 @@ class ColorOsLyricsPublisher(
         }
     }
 
+    fun updateTrackDuration(durationMs: Long) {
+        if (released || platformSession == null) return
+        val safe = durationMs.coerceAtLeast(0L)
+        if (safe == trackDurationMs) return
+        trackDurationMs = safe
+        publishMetadata()
+    }
+
     fun updateLyrics(
         title: String,
         artist: String,
         album: String,
         lines: List<NativeLyricLine>,
+        durationMs: Long = 0L,
     ) {
         if (released || platformSession == null) return
         trackTitle = title.trim()
+        if (durationMs > 0L) trackDurationMs = durationMs
         lyricJson = buildLyricInfoJson(title, artist, album, lines)
+        plainLrc = buildPlainLrcText(lines)
         publishMetadata()
     }
 
@@ -64,6 +75,7 @@ class ColorOsLyricsPublisher(
         if (released || platformSession == null) return
         trackTitle = ""
         lyricJson = null
+        plainLrc = null
         publishMetadata()
     }
 
@@ -72,6 +84,7 @@ class ColorOsLyricsPublisher(
         released = true
         runCatching { controller?.unregisterCallback(callback) }
         lyricJson = null
+        plainLrc = null
     }
 
     private fun publishMetadata() {
@@ -80,14 +93,26 @@ class ColorOsLyricsPublisher(
         val ctrl = controller ?: return
         runCatching {
             val original = ctrl.metadata ?: return
-            val current = original.getString(LYRIC_INFO_KEY)
-            val desired = lyricJson
-            if (current == desired) return
-            if (desired == null && (lastPublished == null || current != lastPublished)) return
+            val existingDuration = original.getLong(MediaMetadata.METADATA_KEY_DURATION)
+            val needDurationFix = existingDuration <= 0L && trackDurationMs > 0L
+            val currentJson = original.getString(LYRIC_INFO_KEY)
+            val currentLrc = original.getString(ANDROID_LYRIC_KEY)
+            val desiredJson = lyricJson
+            val desiredLrc = plainLrc
+            val sig = "${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}"
+            if (currentJson == desiredJson && currentLrc == desiredLrc && !needDurationFix) return
+            if (desiredJson == null && desiredLrc == null && !needDurationFix && lastPublishedSignature == null) return
 
             val candidate = copyMetadata(original).apply {
-                if (desired != null) {
-                    putString(LYRIC_INFO_KEY, desired)
+                if (needDurationFix) {
+                    putLong(MediaMetadata.METADATA_KEY_DURATION, trackDurationMs)
+                }
+                if (desiredJson != null) {
+                    putString(LYRIC_INFO_KEY, desiredJson)
+                }
+                if (desiredLrc != null) {
+                    putString(ANDROID_LYRIC_KEY, desiredLrc)
+                    putString(UCAR_LYRICS_WHOLE_KEY, desiredLrc)
                 }
             }.build()
 
@@ -98,9 +123,9 @@ class ColorOsLyricsPublisher(
             } finally {
                 parcel.recycle()
             }
-            if (desired != null && !fits) return
+            if ((desiredJson != null || desiredLrc != null) && !fits) return
             session.setMetadata(candidate)
-            lastPublished = desired
+            lastPublishedSignature = sig
         }
     }
 
@@ -116,7 +141,7 @@ class ColorOsLyricsPublisher(
         }
         return MediaMetadata.Builder().apply {
             values.keySet().forEach { key ->
-                if (key == LYRIC_INFO_KEY) return@forEach
+                if (key == LYRIC_INFO_KEY || key == ANDROID_LYRIC_KEY || key == UCAR_LYRICS_WHOLE_KEY) return@forEach
                 when (val v = values.get(key)) {
                     is android.graphics.Bitmap -> putBitmap(key, v)
                     is Rating -> putRating(key, v)
@@ -138,7 +163,24 @@ class ColorOsLyricsPublisher(
 
     companion object {
         const val LYRIC_INFO_KEY = "lyricInfo"
+        const val ANDROID_LYRIC_KEY = "android.media.metadata.LYRIC"
+        const val UCAR_LYRICS_WHOLE_KEY = "ucar.media.metadata.LYRICS_WHOLE"
         private const val MAX_METADATA_BYTES = 512 * 1024
+
+        /**
+         * Builds standard line-timed LRC text (`[mm:ss.SSS]line`) for OriginOS Atomic Player,
+         * HyperOS, Android automotive / CarLink & universal OEM media consumers.
+         */
+        fun buildPlainLrcText(lines: List<NativeLyricLine>): String? {
+            val validLines = lines.filter { it.text.isNotBlank() }
+            if (validLines.isEmpty()) return null
+            val sb = StringBuilder(validLines.size * 32)
+            for (line in validLines) {
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(formatLrcTimestamp(line.startMs)).append(line.text.trim())
+            }
+            return sb.toString().takeIf { it.isNotBlank() }
+        }
 
         /**
          * Pure JVM-testable ColorOS `lyricInfo` JSON encoder producing standard line-timed LRC

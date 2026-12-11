@@ -1,41 +1,87 @@
-# 参与贡献 · Contributing to MELUNE (弥音)
+# Contributing to 弥音 · MELUNE
 
-感谢你对 **弥音 · MELUNE** 的关注与支持！无论你是修复一个细微的音频/界面缺陷、优化 Rust / Kotlin 原生引擎、补充翻译，还是为 [`melune-plugins`](https://github.com/HaydenXue/melune-plugins) 生态编写全新的 `melune-ext/v1` 沙箱扩展，我们都非常欢迎。
+感谢你对 **弥音 · MELUNE** 的关注与支持！无论你是修复 Bug、优化三端音频引擎、打磨界面细节，还是完善多语言翻译与文档，都非常欢迎参与共建。  
+Thank you for your interest in **MELUNE**! Bug fixes, audio engine improvements, UI polish, translations, and documentation PRs are all warmly welcome.
 
-## 开发环境准备
+---
 
-- **Node.js 22+** 与 **pnpm 9+**
-- **Android 端**：JDK 21 + Android SDK 35（配置 `JAVA_HOME` 与 `ANDROID_HOME`）
-- **Windows PC 桌面端**：Rust stable 工具链 + Windows 内置 WebView2 Runtime
+## 核心设计原则 / Core Design Principles
+
+在提交 PR 或发起功能提案前，请了解 MELUNE 坚守的五条底线：
+
+1. **纯净本地、零遥测零后端（Pure On-Device & Privacy First）**：绝不引入第三方广告、埋点 SDK 或中心化中转服务器。所有网络交互均在设备端直连完成。
+2. **苹果克制美学（Apple HIG Restraint）**：坚持高对比度、清晰排版层级与克制的液态玻璃材质。我们认真倾听每一个真实痛点，但界面布局以整体审美自洽为先，不堆砌杂乱控件。
+3. **Android 低版本 WebView 强兼容（Chromium 80+ CSS Guard）**：生产 CSS 必须通过 `CSS_GUARD` 检查，禁止未降级的 `@layer`、`:where(`、`.dark *`、`oklch(` / `oklab(`。
+4. **双端签名与永久身份不可更改**：严禁改动 Android `applicationId ("com.xhd2005.puretone")`、Tauri `identifier` 与 Windows 凭据服务名，保证全版本无缝覆盖升级。
+5. **测试护航（Test-Backed Changes）**：新功能与 Bug 修复须附带对应的 Vitest / Kotlin JUnit / Rust `cargo test` 回归测试。
+
+---
+
+## 开发环境要求 / Prerequisites
+
+| 平台 / Platform | 环境要求 / Requirements |
+| --- | --- |
+| **Frontend (Shared)** | Node.js `>= 22`, pnpm `9` (`corepack enable`) |
+| **Android (Mobile & Tablet)** | JDK `21` (Temurin), Android SDK `35` (Build Tools `35.0.0`) |
+| **Windows / Desktop (Tauri v2)** | Rust stable toolchain, Visual Studio Build Tools (MSVC), WebView2 Runtime |
+
+---
+
+## 快速上手 / Quick Start
 
 ```bash
-pnpm install
-pnpm dev              # Web 预览（访问 /?desktop=1 可实时预览 PC 桌面壳）
-pnpm test             # 运行前端 & 跨端 Vitest 全量回归套件
-pnpm exec vue-tsc --noEmit
+# 1. 克隆仓库（含子模块）/ Clone with submodules
+git clone --recursive https://github.com/HaydenXue/puretone.git
+cd puretone
+
+# 2. 安装前端依赖 / Install dependencies
+pnpm install --frozen-lockfile
+
+# 3. 本地 Web 预览调试 / Run dev server
+pnpm dev
+
+# 4. 运行类型检查与前端测试 / Typecheck & unit tests
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-### 原生单测校验
-
+### Android 本地构建与测试
 ```bash
-# Rust 桌面音频 / 局域网接力 / 托盘单测
-cd src-tauri && cargo test --lib
-
-# Android Kotlin 蓝牙路由 / 局域网主机单测
-cd android && ./gradlew :app:testReleaseUnitTest
+pnpm build
+npx cap sync android
+cd android
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-## 架构铁律（提交 PR 前请务必自检）
+### Windows PC (Tauri v2) 本地调试与测试
+```bash
+# 运行 Rust 音频 / 接力 / 存储单元测试
+cargo test --manifest-path src-tauri/Cargo.toml
 
-1. **100% 纯端侧透明与 GPLv3 合规**：不内置音频中转服务器、不托管用户凭证、不向主程序合入违规抓取脚本。可选进阶能力请以 [`melune-ext/v1`](docs/PLUGIN_SPEC.md) 沙箱插件形式发布。
-2. **Android WebView 零闪烁 & Chromium 80+ 兼容**：
-   - 严禁在 `.vue` `<style scoped>` 中使用 `:global(.dark)`（请使用组件根类或全局 CSS 变量）。
-   - 生产构建 `dist/assets/*.css` 中禁止残留 `.dark *`、`:where(` 或 `@layer`。
-   - 禁止对高刷新率拖拽手势使用全量响应式 `style` 绑定或永久 `backface-visibility: hidden`。
-3. **永久包名与签名兼容**：`android/app/build.gradle` 中的 `applicationId` 与 `src-tauri/tauri.conf.json` 中的 `identifier` 属于升级覆盖安装与系统凭据链锚点，切勿更改。
-4. **插件开发指南**：想为弥音开发新插件？请阅读 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) 并向 [`HaydenXue/melune-plugins`](https://github.com/HaydenXue/melune-plugins) 提交 PR！
+# 启动桌面端热重载开发窗口
+pnpm desktop:dev
+```
 
-## 提交规范
+---
 
-- 优先保持 PR 职责聚焦，附上修改前后的截图或测试结果。
-- 提交前确保 `pnpm exec vue-tsc --noEmit`、`pnpm test` 与对应平台原生单元测试全部通过。
+## 提交 PR 流程 / Pull Request Workflow
+
+1. **Fork 本仓库** 并基于 `main` 创建语义化分支（如 `fix/sleep-timer-doze`、`feat/desktop-shortcut`）。
+2. 提交信息推荐使用 Conventional Commits：`feat(...)`、`fix(...)`、`perf(...)`、`docs(...)`、`refactor(...)`。
+3. 发起 PR 前请确认以下本地校验全部通过：
+   - `pnpm typecheck && pnpm test && pnpm build`
+   - 若涉及 Android 原生代码：`./gradlew :app:testDebugUnitTest`
+   - 若涉及桌面端 Rust 代码：`cargo test --manifest-path src-tauri/Cargo.toml`
+4. 在 PR 描述中简要说明**问题背景、改造思路与验证方式**（涉及 UI 改动请附浅色 + 深色模式截图）。
+
+---
+
+## 社区沟通与反馈 / Issues & Discussions
+
+- **明确 Bug**：请前往 [Issues](https://github.com/HaydenXue/puretone/issues) 按模板填写设备型号、系统版本、应用版本号与复现步骤。
+- **新想法、路线讨论与桌面/手机晒图**：欢迎前往 [Discussions](https://github.com/HaydenXue/puretone/discussions) 与大家交流！
+
+## 开源协议 / License
+
+本项目基于 **GPL-3.0-only** 协议开源。提交贡献即表示你同意将代码以同一协议授权给本项目。

@@ -142,7 +142,7 @@ watch(
       </div>
 
       <div v-if="loading" class="px-5 space-y-3">
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div v-for="i in 4" :key="`sk-top-${i}`" class="rk-poster-box rounded-[20px] bg-[var(--bg-subtle)] animate-pulse" />
         </div>
         <div v-for="i in 4" :key="i" class="h-24 rounded-[18px] bg-[var(--bg-subtle)] animate-pulse" />
@@ -221,10 +221,11 @@ watch(
               v-for="chart in listCharts"
               :key="chart.rankId"
               type="button"
-              class="w-full rounded-[20px] bg-[var(--rank-card-bg)] border border-[var(--hairline)] p-3 shadow-xs flex items-center gap-3.5 text-left am-tap"
+              class="w-full rounded-[20px] bg-[var(--rank-card-bg)] border border-[var(--rank-card-border)] p-3 flex items-center gap-3.5 text-left am-tap"
+              style="box-shadow: var(--rank-card-shadow);"
               @click="openRank(chart)"
             >
-              <div class="w-20 h-20 rounded-[14px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 relative">
+              <div class="w-20 h-20 rounded-[14px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 relative">
                 <img
                   v-if="chart.coverUrl"
                   :src="chart.coverUrl"
@@ -253,13 +254,10 @@ watch(
                     :key="idx"
                     class="text-[12px] text-[var(--text-secondary)] truncate"
                   >
-                    <span
-                      class="font-bold mr-1 tabular-nums"
-                      :class="idx === 0 ? 'text-[#d97706]' : idx === 1 ? 'text-[#64748b]' : 'text-[#b45309]'"
-                    >
+                    <span class="font-semibold text-[var(--text-primary)] mr-1 tabular-nums">
                       {{ idx + 1 }}.
                     </span>
-                    <span class="text-[var(--text-primary)] font-medium">{{ s.title }}</span>
+                    <span>{{ s.title }}</span>
                     <span class="opacity-70"> - {{ s.artist }}</span>
                   </div>
                 </div>

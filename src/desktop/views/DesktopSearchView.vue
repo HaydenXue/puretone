@@ -331,7 +331,8 @@ watch(
           <button
             type="button"
             class="dt-spring-press h-8.5 px-4 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-92 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
-            @click="desktop.openCommandPalette()"
+            data-desktop-search-focus-btn
+            @click="desktop.requestFocusSearch()"
           >
             <Icon :icon="iconSearch" class="w-3.5 h-3.5" />
             <span>{{ t('desktop.search.focusSearch') }}</span>

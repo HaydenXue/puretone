@@ -281,7 +281,10 @@ async function loadPcLocalTracksForTransfer(force = false) {
       const parsed = await echoSystem.kvGetJson<string[]>(LOCAL_FOLDERS_KV_KEY, []);
       if (Array.isArray(parsed)) folders = parsed.filter((s): s is string => typeof s === 'string');
     } catch {}
-    const res = await echoSystem.scanLocalAudio({ includeFolders: folders });
+    const res = await echoSystem.scanLocalAudio({
+      safTreeUris: folders,
+      includeFolders: folders,
+    });
     pcLocalTracks.value = res.tracks || [];
   } finally {
     loadingLocalTracks.value = false;

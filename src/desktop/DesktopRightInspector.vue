@@ -55,6 +55,15 @@ const tabs = computed<Array<{ id: DesktopInspectorTab; label: string }>>(() => [
 const currentTrackQualityBadge = computed(() => {
   const s = player.currentSong;
   if (!s) return '';
+  const spec = player.activeAudioSpec;
+  if (spec?.codec) {
+    const codec = spec.codec.toUpperCase();
+    if (codec.startsWith('DSD')) return codec;
+    if ((spec.bitDepth || 0) >= 24 || (spec.sampleRate || 0) >= 88200) return 'Hi-Res';
+    if (codec === 'FLAC' || codec === 'WAV' || codec === 'ALAC') return codec;
+    if ((spec.bitrateKbps || 0) >= 280) return '320k';
+    return codec;
+  }
   const q = s.resolvedQuality || settings.quality;
   if (q === 'high') return 'Hi-Res';
   if (q === 'flac') return 'FLAC';
