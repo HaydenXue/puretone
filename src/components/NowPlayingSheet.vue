@@ -38,6 +38,7 @@ import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import {
   computeCoverCarouselLayout,
+  computeInscribedSquareRect,
   computeQueueWindow,
   computeSharedArtworkTransform,
   getRingSlotAssignment,
@@ -754,6 +755,7 @@ function handleQueueRowClick(rowIndex: number) {
 // - On swipe commit, the incoming card glides to tx=0 and BECOMES centerSlotId in-place ->
 //   0.00px teleport delta, mathematically IMPOSSIBLE to bounce back from the opposite direction!
 const stageHostRef = ref<HTMLElement | null>(null);
+const artworkWrapRef = ref<HTMLElement | null>(null);
 const coverSlotRef = ref<HTMLElement | null>(null);
 const miniSlotRef = ref<HTMLElement | null>(null);
 
@@ -764,6 +766,7 @@ const artworkReadyForTransition = ref(false);
 let slotResizeObserver: ResizeObserver | null = null;
 let readyRaf1 = 0;
 let readyRaf2 = 0;
+let layoutMeasureRaf = 0;
 
 const RING_SLOT_IDS: readonly RingSlotId[] = [0, 1, 2];
 const centerSlotId = ref<RingSlotId>(0);
@@ -1069,20 +1072,56 @@ watch(
   { immediate: true },
 );
 
+function isBoxRectClose(a: BoxRect | null, b: BoxRect): boolean {
+  if (!a) return false;
+  return (
+    Math.abs(a.left - b.left) < 0.25 &&
+    Math.abs(a.top - b.top) < 0.25 &&
+    Math.abs(a.width - b.width) < 0.25 &&
+    Math.abs(a.height - b.height) < 0.25
+  );
+}
+
 function measureArtworkSlots() {
   const host = stageHostRef.value;
+  const wrap = artworkWrapRef.value;
   const cover = coverSlotRef.value;
   const mini = miniSlotRef.value;
-  if (!host || !cover || !mini) return;
+  if (!host || (!wrap && !cover) || !mini) return;
 
   const hr = host.getBoundingClientRect();
-  const cr = cover.getBoundingClientRect();
   const mr = mini.getBoundingClientRect();
-  if (hr.width < 10 || cr.width < 10 || mr.width < 10) return;
+  const boundsEl = wrap || cover!;
+  const br = boundsEl.getBoundingClientRect();
+  if (hr.width < 10 || br.width < 10 || br.height < 10 || mr.width < 10) return;
 
-  stageRect.value = { left: hr.left, top: hr.top, width: hr.width, height: hr.height };
-  coverSlotRect.value = { left: cr.left, top: cr.top, width: cr.width, height: cr.height };
-  miniSlotRect.value = { left: mr.left, top: mr.top, width: mr.width, height: mr.height };
+  const vwCap = typeof window !== 'undefined' && window.innerWidth > 0 ? Math.min(336, window.innerWidth * 0.79) : 336;
+  const nextStage: BoxRect = { left: hr.left, top: hr.top, width: hr.width, height: hr.height };
+  const nextCover = computeInscribedSquareRect(
+    { left: br.left, top: br.top, width: br.width, height: br.height },
+    vwCap,
+  );
+  const nextMini: BoxRect = { left: mr.left, top: mr.top, width: mr.width, height: mr.height };
+  if (nextCover.width < 10 || nextCover.height < 10) return;
+
+  if (!isBoxRectClose(stageRect.value, nextStage)) stageRect.value = nextStage;
+  if (!isBoxRectClose(coverSlotRect.value, nextCover)) coverSlotRect.value = nextCover;
+  if (!isBoxRectClose(miniSlotRect.value, nextMini)) miniSlotRect.value = nextMini;
+}
+
+function scheduleMeasureArtworkSlots() {
+  if (isLandscape.value || !ui.nowPlayingOpen) return;
+  measureArtworkSlots();
+  if (layoutMeasureRaf) {
+    cancelAnimationFrame(layoutMeasureRaf);
+    layoutMeasureRaf = 0;
+  }
+  layoutMeasureRaf = requestAnimationFrame(() => {
+    layoutMeasureRaf = 0;
+    if (!isLandscape.value && ui.nowPlayingOpen) {
+      measureArtworkSlots();
+    }
+  });
 }
 
 function attachSlotObserver() {
@@ -1090,6 +1129,7 @@ function attachSlotObserver() {
   if (typeof ResizeObserver !== 'undefined' && stageHostRef.value) {
     slotResizeObserver = new ResizeObserver(() => measureArtworkSlots());
     slotResizeObserver.observe(stageHostRef.value);
+    if (artworkWrapRef.value) slotResizeObserver.observe(artworkWrapRef.value);
     if (coverSlotRef.value) slotResizeObserver.observe(coverSlotRef.value);
   }
 }
@@ -1106,6 +1146,10 @@ function detachSlotObserver() {
   if (readyRaf2) {
     cancelAnimationFrame(readyRaf2);
     readyRaf2 = 0;
+  }
+  if (layoutMeasureRaf) {
+    cancelAnimationFrame(layoutMeasureRaf);
+    layoutMeasureRaf = 0;
   }
 }
 
@@ -1124,6 +1168,21 @@ function getSlotBoxStyle() {
     height: `${cr.height.toFixed(2)}px`,
   };
 }
+
+watch(
+  () => [
+    player.currentSong?.id,
+    Boolean(weakNetworkPill.value),
+    settings.showCoverLyricsPreview,
+    settings.coverLyricsFontSize,
+    Boolean(player.sleepTimerBadge),
+    ui.nowPlayingMode,
+  ],
+  () => {
+    scheduleMeasureArtworkSlots();
+  },
+  { flush: 'post' },
+);
 
 watch(
   () => [
@@ -1762,7 +1821,17 @@ onUnmounted(() => {
           >
             <Icon :icon="iconLayoutGrid" class="w-4 h-4 text-white/92" />
           </button>
-          <div class="np-handle" />
+          <button
+            v-if="player.sleepTimerBadge && ui.nowPlayingMode === 'cover'"
+            type="button"
+            data-np-sleep-pill
+            class="np-handle-sleep-pill np-glass-chip px-3 py-1 rounded-full text-[11px] font-semibold text-white/92 inline-flex items-center gap-1 am-tap"
+            @click.stop="ui.openSongActions(player.currentSong)"
+          >
+            <Icon :icon="iconMoon" class="w-3.5 h-3.5" />
+            <span class="tabular-nums">{{ player.sleepTimerBadge }}</span>
+          </button>
+          <div v-else class="np-handle" />
           <button
             v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
             type="button"
@@ -1776,23 +1845,6 @@ onUnmounted(() => {
         </div>
 
         <div ref="stageHostRef" class="np-stage-host" data-ring-carousel>
-          <!-- Floating Sleep Timer Pill (cover mode) -->
-          <Transition name="am-expand">
-            <div
-              v-if="player.sleepTimerBadge && ui.nowPlayingMode === 'cover'"
-              class="np-sleep-pill-holder"
-            >
-              <button
-                type="button"
-                class="np-glass-chip px-3 py-1 rounded-full text-[11px] font-semibold text-white/90 inline-flex items-center gap-1 am-tap"
-                @click="ui.openSongActions(player.currentSong)"
-              >
-                <Icon :icon="iconMoon" class="w-3.5 h-3.5" />
-                <span class="tabular-nums">{{ player.sleepTimerBadge }}</span>
-              </button>
-            </div>
-          </Transition>
-
           <!-- 3 PERMANENT RING ARTWORK SLOTS (0, 1, 2): 2-layer decoupled (outer static box + inner pure direct-DOM GPU card) -->
           <div
             v-for="slotId in RING_SLOT_IDS"
@@ -1923,7 +1975,7 @@ onUnmounted(() => {
             @touchend.passive="onCoverTouchEnd"
             @touchcancel.passive="onCoverTouchCancel"
           >
-            <div class="np-artwork-wrap">
+            <div ref="artworkWrapRef" class="np-artwork-wrap">
               <div ref="coverSlotRef" class="np-artwork-slot" aria-hidden="true" />
             </div>
 
@@ -1931,7 +1983,7 @@ onUnmounted(() => {
               v-if="weakNetworkPill"
               type="button"
               data-nowplaying-network-pill
-              class="mx-auto mt-1 mb-0.5 px-3 h-7 rounded-full np-glass-chip text-[11.5px] font-semibold text-white/92 inline-flex items-center gap-1.5 border-0 am-tap"
+              class="mx-auto mt-1 mb-0.5 px-3 h-7 rounded-full np-glass-chip text-[11.5px] font-semibold text-white/92 inline-flex items-center gap-1.5 border-0 am-tap shrink-0"
               @click.stop="weakNetworkPill.canRetry ? player.retryCurrentPlayback() : undefined"
             >
               <Icon
@@ -1943,28 +1995,32 @@ onUnmounted(() => {
             </button>
 
             <button
-              v-if="coverLyricsPreview"
+              v-if="settings.showCoverLyricsPreview"
               type="button"
               class="np-cover-lyrics am-tap"
+              :class="[
+                `is-size-${settings.coverLyricsFontSize}`,
+                { 'is-empty': !coverLyricsPreview },
+              ]"
+              :disabled="!coverLyricsPreview"
               data-np-cover-lyrics
-              @click.stop="toggleMode('lyrics')"
+              @click.stop="coverLyricsPreview && toggleMode('lyrics')"
             >
               <div
-                class="leading-snug truncate transition-colors duration-300"
+                class="np-cover-lyrics-line leading-snug truncate transition-colors duration-300"
                 :class="[
                   settings.coverLyricsFontSize === 'xlarge'
                     ? 'text-[18px]'
                     : settings.coverLyricsFontSize === 'standard'
                       ? 'text-[14px]'
                       : 'text-[16px]',
-                  coverLyricsPreview.isIntro ? 'text-white/64 font-medium' : 'text-white/95 font-semibold',
+                  coverLyricsPreview?.isIntro ? 'text-white/64 font-medium' : 'text-white/95 font-semibold',
                 ]"
               >
-                {{ coverLyricsPreview.current }}
+                {{ coverLyricsPreview?.current || '\u00A0' }}
               </div>
               <div
-                v-if="coverLyricsPreview.next"
-                class="leading-snug text-white/50 truncate mt-0.5"
+                class="np-cover-lyrics-sub leading-snug text-white/50 truncate mt-0.5"
                 :class="
                   settings.coverLyricsFontSize === 'xlarge'
                     ? 'text-[14.5px]'
@@ -1973,7 +2029,7 @@ onUnmounted(() => {
                       : 'text-[13px]'
                 "
               >
-                {{ coverLyricsPreview.next }}
+                {{ coverLyricsPreview?.next || '\u00A0' }}
               </div>
             </button>
 
@@ -2797,12 +2853,17 @@ onUnmounted(() => {
 
 .np-handle-area {
   position: relative;
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
+}
+
+.np-handle-sleep-pill {
+  height: 28px;
+  line-height: 1;
 }
 
 .np-landscape-trigger,
@@ -2847,21 +2908,6 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-
-.np-sleep-pill-holder {
-  position: absolute;
-  top: 2px;
-  left: 0;
-  right: 0;
-  z-index: 18;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.np-sleep-pill-holder > button {
-  pointer-events: auto;
 }
 
 /* 3 Permanent Ring Artwork Slots: outer static rect box + inner direct-DOM GPU card */
@@ -3028,20 +3074,24 @@ onUnmounted(() => {
   flex-direction: column;
   justify-content: center;
   gap: 16px;
-  padding: 10px 28px calc(var(--safe-bottom) + 202px);
+  padding: 8px 28px calc(var(--safe-bottom) + 202px);
 }
 
 .np-artwork-wrap {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-height: 0;
+  width: 100%;
+  max-height: min(79vw, 336px);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 0 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .np-artwork-slot {
   width: min(79vw, 336px);
+  height: min(79vw, 336px);
   max-height: 100%;
   max-width: 100%;
   aspect-ratio: 1;
@@ -3057,14 +3107,38 @@ onUnmounted(() => {
 }
 
 .np-cover-lyrics {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   width: 100%;
+  min-height: 44px;
   text-align: center;
   background: transparent;
   border: 0;
   padding: 2px 8px 0;
   margin-top: 0;
   flex-shrink: 0;
+  transition:
+    opacity 220ms ease,
+    transform 360ms var(--spring-ease);
+}
+
+.np-cover-lyrics.is-size-standard {
+  min-height: 40px;
+}
+
+.np-cover-lyrics.is-size-large {
+  min-height: 44px;
+}
+
+.np-cover-lyrics.is-size-xlarge {
+  min-height: 50px;
+}
+
+.np-pane-cover.is-active .np-cover-lyrics.is-empty,
+.np-cover-lyrics.is-empty {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .np-queue-row {

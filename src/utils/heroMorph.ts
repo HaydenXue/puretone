@@ -20,6 +20,27 @@ export interface HeroFlipPlan {
 export const HERO_MORPH_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 /**
+ * Computes the largest centered 1:1 square strictly inscribed inside `bounds` (capped at `maxSide`).
+ * Guarantees floating artwork slots (`scale3d(1, 1, 1)` in playing state) can never overflow
+ * vertically into mini-lyrics or top controls on any viewport height or legacy Chromium WebView.
+ */
+export function computeInscribedSquareRect(
+  bounds: BoxRect,
+  maxSide = 336,
+): BoxRect {
+  const safeMax = Number.isFinite(maxSide) && maxSide > 0 ? maxSide : 336;
+  const safeW = Number.isFinite(bounds.width) && bounds.width > 0 ? bounds.width : 0;
+  const safeH = Number.isFinite(bounds.height) && bounds.height > 0 ? bounds.height : 0;
+  const side = Number(Math.max(0, Math.min(safeW, safeH, safeMax)).toFixed(2));
+  return {
+    left: Number((bounds.left + (safeW - side) / 2).toFixed(2)),
+    top: Number((bounds.top + (safeH - side) / 2).toFixed(2)),
+    width: side,
+    height: side,
+  };
+}
+
+/**
  * Computes exact GPU FLIP transform + inverse-scaled border-radius keyframes so a shared element
  * (e.g. album artwork) flies pixel-accurately from `fromRect` into `toRect`, even when the
  * target element rests at a non-1 scale (such as the paused 0.84 cover artwork).

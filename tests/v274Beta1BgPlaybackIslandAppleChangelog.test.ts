@@ -246,10 +246,10 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     // Version alignment check
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.8.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.1');
-    expect(gradle).toContain('versionCode 70');
-    expect(gradle).toContain('versionName "2.8.1"');
+    expect(pkg.version).toBe('2.8.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.2');
+    expect(gradle).toContain('versionCode 71');
+    expect(gradle).toContain('versionName "2.8.2"');
   });
 
   it('compiles all modified/new Vue SFCs cleanly with zero Chromium 80+ CSS or v-html regressions', () => {
