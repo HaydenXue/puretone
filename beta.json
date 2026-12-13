@@ -1,14 +1,14 @@
 {
-  "version": "2.8.2",
-  "tag": "v2.8.2",
-  "channel": "stable",
-  "prerelease": false,
-  "title": "弥音 · MELUNE v2.8.2",
-  "publishedAt": "2026-12-11",
-  "releaseNotes": "### Android 播放页热修正式版 · 彻底修复切歌封面遮挡小歌词与睡眠定时胶囊\n\n- **彻底修复点击切换下一首时封面放大遮挡小歌词**：将封面小歌词槽位升级为固定两行预留高度（按标准/大/超大字号稳定占位，切歌与歌词加载期间零上下跳动），封面容器改为真弹性收缩 + 严格内接正方形计算（`computeInscribedSquareRect`），并在切歌、弱网提示、小歌词开关/字号及睡眠定时变化时自动 post-flush 重测封面坐标，彻底杜绝封面越界遮挡小歌词。\n- **睡眠定时胶囊优雅迁入顶栏居中位**：开启睡眠定时且处于封面页时，`🌙 倒计时` 液态玻璃胶囊直接取代顶栏中间小横条居中展示（仍支持整栏下拉收起、点击进入定时面板），不占用一像素封面舞台空间，彻底告别封面顶部遮挡睡眠图标。",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.2",
-  "apkFileName": "MELUNE-v2.8.2-release.apk",
-  "apkSizeBytes": 8329239,
-  "apkSha256": "11674c4634d757947cbf5195c1cb58c58db7aae4e0f07e7ee40b82580a3faf98",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.2/MELUNE-v2.8.2-release.apk"
+  "version": "2.8.3-beta.1",
+  "tag": "v2.8.3-beta.1",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.8.3-beta.1 (Beta)",
+  "publishedAt": "2026-12-13",
+  "releaseNotes": "### 社区核心议题全清零 · 原生双协议状态栏/灵动岛歌词（SuperLyric 4.0 + LyricGetter 6.0） · 无损与云盘全线加固 · 光学液态玻璃与 Apple 榜单美学\n\n> 本版本为 `v2.8.3` 首个公开测试版，集中回应并彻底修复 GitHub Issues `#14 / #19 / #20 / #21` 与 Discussion `#17` 全部社区反馈，永久签名直装无损覆盖升级，账号/歌单/听歌档案与缓存 100% 保留。\n\n#### 一、灵动岛、原生状态栏歌词双协议与车机底盘（修复 #20）\n- **彻底修复 ColorOS 15/16/17 流体云 / 灵动岛切歌卡第一首歌词（修复 #20）**：原生 `ColorOsLyricsPublisher` 全链路接入 5 条切歌路径，切歌瞬间立刻刷新 `songId` 与无词占位并启用严格曲目标题防串台守卫，杜绝切歌后岛上仍停留在上一首歌词。\n- **原生接入 SuperLyricApi 4.0（自动兼容 3.x）+ Lyric-Getter-Api 6.0.0**：无需改包名、零配置即插即用；装有 SuperLyric 或 Lyric Getter 的用户自动获得带 KRC 逐字进度、双语翻译与罗马音译的系统状态栏/灵动岛实时歌词；未安装模块时零额外唤醒、零功耗开销。\n- **车机原生媒体底盘（Phase 1）**：声明标准 Android 车载音频应用清单，原生 `MediaBrowser` 开放 5 节点车机浏览树（当前队列 / 我喜欢 / 私人 FM / 最近播放 / 本地音乐），并补齐车机/蓝牙 AVRCP 实时歌词广播。\n\n#### 二、无损协议加固、歌单同步自愈、云盘与登录设备管理（修复 #14、#19、#21、Discussion #17）\n- **无损 / Hi-Res 解析与 30 秒试听防漏（修复 #19）**：端到端透传 `vip_token` 与 `vip_type`，修复 `/v6/priv_url` 音质档位映射与原生解析器盐值拼写错误，精准拦截 30 秒付费试听片段并触发多源兜底。\n- **歌单加载失败自愈 & 息屏连播加固（修复 #14）**：精准识别酷狗 `20017` 会话失效码，自动执行设备重注册 + 令牌刷新 + 分页降级重试并给出明确错误反馈；息屏连播强化 WakeLock 续期与 FM 瞬断重试；排行榜单次拉取容量升级至 100 首。\n- **移动端「酷狗云盘」上线 + 本地离线收藏 + 版权受限被动收藏解锁 + 登录设备管理（修复 #21、Discussion #17）**：资料库新增酷狗云盘入口，支持在线播放与管理云盘珍藏；本地音乐支持离线点红心并入「我喜欢」；版权受限曲目支持被动收藏解锁尝试；个人中心新增「登录设备管理」，一键查看并下线旧设备会话。\n\n#### 三、光学液态玻璃、Apple Music 榜单排布与极速冷启动\n- **Apple Music 榜单与列表重构**：排行榜全面对齐 Apple Music iOS Top 100 排布（左贴 44px 圆角封面 → 紧凑粗体排名序号 → 歌名/歌手），消除双重分隔线与挤压留白；歌单保持纯净封面流、专辑保持纯净曲目号。\n- **光学液态玻璃底栏防透字 & 个人中心瘦身**：重构高透雾晶折射与棱镜描边体系，彻底告别底栏文字重影透出；个人中心「听歌洞察」瘦身为 58px 极简三栏横条，英雄卡收紧至 178px 且完整显示听歌天数。\n- **0ms 瞬开冷启动 & 主页快捷搜索开关**：默认直入主界面彻底告别开屏等待（偏好设置仍可按需复播）；保留稳定三标签底栏（主页 / 资料库 / 搜索），新增「主页顶栏快捷搜索」可选开关。\n\n#### 四、插件市场重磅更新（插件库已同步推送）\n- **全新官方插件「网易云源 (`melune-netease-cloud@1.0.0`)」**：原生端内支持网易云二维码扫码 / Cookie 登录，浏览并一键导入网易云歌单，并作为登录态音源参与播放解析。\n- **智能解灰 v2.0.0**：升级严格歌手词边界与时长校验、过滤翻唱/Live/变速噪声，扩展 6 路华语优先无损解灰通道。\n- **歌曲下载 v1.2.0**：完整保留 `320k / FLAC / Hi-Res 母带` 档位并支持绕过试听缓存直下真无损。",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.3-beta.1",
+  "apkFileName": "MELUNE-v2.8.3-beta.1-release.apk",
+  "apkSizeBytes": 8424976,
+  "apkSha256": "d3decaec92aa94fe27f50a5d0d48b571eda9bc0bc3596d6f50e0104d9874860c",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.3-beta.1/MELUNE-v2.8.3-beta.1-release.apk"
 }
