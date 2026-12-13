@@ -1,14 +1,14 @@
 {
-  "version": "2.8.3-beta.2",
-  "tag": "v2.8.3-beta.2",
+  "version": "2.8.3-beta.3",
+  "tag": "v2.8.3-beta.3",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.3-beta.2 (Beta)",
+  "title": "弥音 · MELUNE v2.8.3-beta.3 (Beta)",
   "publishedAt": "2026-12-13",
-  "releaseNotes": "### 真·物理折射光学液态玻璃（0kzh/glisse 引擎） · 0 白屏瞬开冷启动 · 网易云源 v1.1.0 歌单直播 · 登录设备管理与资料库精修\n\n> 本版本基于 `v2.8.3-beta.1` 实机实测反馈极速迭代，彻底重构真·光学折射液态玻璃、冷启动零白屏链路、酷狗登录设备列表解析与网易云歌单直接浏览播放。永久签名直装无损覆盖升级。\n\n#### 一、真·物理折射光学液态玻璃（Android WebView × Windows WebView2 双端原生）\n- **移植 `0kzh/glisse` 光学折射引擎**：采用 Snell 折射定律（$n = 1.5$ 玻璃曲边）+ 双通道灰度位移贴图（`across + down`，杜绝广色域屏幕偏色）+ RGB 三通道色散棱镜 + iOS 26.1 定向 `1.22px` 高光折射边（`rimMap`），挂载于底部标签栏、滑动指示水滴与悬浮迷你播控胶囊；中心文字区严格零畸变，彩色封面滑过边缘时呈现真实晶莹弯曲与微微色散。\n- **保留四档光学预设无缝切换**：默认「极透晶莹」光学折射，同时保留「液态通透」「经典磨砂」「关闭玻璃」三档按需切换。\n\n#### 二、彻底根除冷启动白屏与深蓝闪屏\n- **AndroidX Core SplashScreen 首帧门控**：新增日/夜自适应 `values/styles.xml` 与 `values-night/styles.xml`，`MainActivity` 接入 `installSplashScreen()` 首帧挂起（硬上限 900ms）直到 Vue 完成实际首帧绘制（`notifyFirstFrameReady`），彻底消灭“先闪白屏再进主页”。\n- **前端 0ms 首帧直达**：`index.html` 同步注入日/夜主题底色、`HomeView` 改为首包同步加载、老版本二次启动采用合规状态同步快路径，点开即现主页零闪烁。\n\n#### 三、登录设备管理修复 & 资料库 / 主页视觉精修\n- **修复「登录设备管理」全透明且列表为空**：修复弹窗背景色使用了未定义 Token 导致整张卡透出底图的缺陷；酷狗 `/v2/get_dev` 接口按真实协议读取 `data.li` 并以 `mid / mt(dfid)` 精准识别本机设备、登录方式、归属地与一键远程下线（双端同步生效）。\n- **修复开启「网易云源」后资料库重复显示云盘卡**：移除插件容器下方多余的重复「我的音乐云盘」横条，并将首卡精简为「我喜欢」彻底消除标题截断。\n- **修复切页后主页顶部空白 & 移除主页顶栏搜索按钮**：加固 `useCollapsingTitle` 在 `<KeepAlive>` 切回后的滚动位置恢复与重新同步；移除主页右上角冗余快捷搜索按钮及相关设置项。\n\n#### 四、网易云源插件 v1.1.0（插件市场同步更新）\n- **修复登录 Cookie 捕获与 EAPI 明文响应**：显式传入 `e_r: false` 并加固多行/分号 Cookie 串与 `Set-Cookie` 响应头捕获。\n- **歌单免迁移直 browse / 直播 + 4 并发导入**：在插件页点开任意网易云歌单即可直接查看曲目并一键无缝播放（无需强制导入酷狗）；需要导入至酷狗歌单时支持 4 路并发稳定匹配；主播放器底层同步为 `ncm_*` 外部插件音轨放行直连解析。",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.3-beta.2",
-  "apkFileName": "MELUNE-v2.8.3-beta.2-release.apk",
-  "apkSizeBytes": 8428330,
-  "apkSha256": "5bd78d0957cb5ce4608d88a7567a782e117b98f92f76228921d68d6da3d1cc9d",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.3-beta.2/MELUNE-v2.8.3-beta.2-release.apk"
+  "releaseNotes": "### 双端旗舰音乐云盘 · Apple HIG Android TV 影院大屏与 CarPlay 级车机驾驶舱 · 登录设备智能去重折叠 · 全端苹果弹簧动效\n\n> 本版本在单一通用安装包（唯一包名 `com.xhd2005.puretone` + 永久签名，Release 严格仅打 `arm64-v8a`）内，一次性交付双端旗舰音乐云盘完整闭环，原生内置经真实 Android 16 TV 与 Android 13 Automotive 模拟器验证的电视大屏与车机驾驶舱两套专属形态，并补齐登录设备去重折叠与全端物理弹簧动效，无损覆盖升级。\n\n#### 一、双端旗舰「音乐云盘」全面升级\n- **彻底修复云盘连播自动切歌失败与 100 首截断**：`urlResolver` 原生识别 `isCloudTrack` 云盘曲目，队列自动切至第 2、3 首私人/无版权云盘音轨时全程直连酷狗云盘流；移动端与 PC 端均补齐滚动自动分页加载，彻底打破 100 首上限。\n- **三模式「上传到云盘」清爽无模糊弹窗（零 OOM 流式分片 + 秒传）**：新增「上传歌曲」「上传文件夹」「匹配上传」与「从本机扫描曲库挑选」入口，底层通过原生 Kotlin / Rust 64KB 流式 MD5 与 1MB 切片上传（100MB FLAC 全程低内存防 OOM），自动命中酷狗云端秒传，支持手动搜索曲库精准绑定正版封面与逐字歌词，并配备实时速率/分片/取消/重试传输队列与多选批量管理；弹窗去背景模糊、实色防透字，配备苹果弹簧滑入/弹出与内部切页过渡。\n\n#### 二、Android TV 客厅 10-Foot 影院大屏（Apple Music tvOS 26 无边框美学）\n- **真·电视桌面与遥控器全支持**：补齐 `leanback`、`touchscreen required=\"false\"`、`LEANBACK_LAUNCHER` 与 `320×180` 矢量电视横幅 `tv_banner_melune`，自动锁定横屏，首屏合规弹窗支持遥控器 `OK` 一键确认并无缝交接焦点。\n- **顶部悬浮液态胶囊导航 + 双行海报墙 + 进榜挑歌**：顶部居中悬浮毛玻璃胶囊导航，全幅封面漫反射编辑 Hero 展示真实实时热歌；双行无边框正方形海报墙配白色高光焦点环，点击榜单海报可进榜自由挑歌或一键播全榜；底栏内置实时进度与高潮细条且空队列按播放自动起播；右上角轻量胶囊收纳「手机点歌」与「扫码登录」居中弹窗。\n- **真·逐字扫光 KTV 歌词大屏**：支持 KRC 逐字高亮实时推进、一键跳副歌、大屏内嵌待播队列切歌、一键呼出手机无线点歌二维码与 KTV 原唱/伴奏切换，并全面接入 `tvOS` 景深切页、弹窗与按键弹簧反馈动效。\n\n#### 三、车机驾驶舱（Apple CarPlay × 鸿蒙座舱三段无边框结构）\n- **智能识别原生 AAOS 与国内车机 + 避让车机状态栏/空调栏**：`DeviceFormFactorDetector` 自动识别 `CAR / AUTOMOTIVE` 与国内车机，并在设置开放「自动识别 / 手机平板 / 车机 / 电视」四档手动覆盖；原生针对 Android Automotive OS 精准避让不透明顶栏与底部空调栏（`setDecorFitsSystemWindows` + 零重复安全区），兼容 1024×768 AAOS、1280×720 横屏、21:9 超宽带鱼屏与 680×720 导航分屏，支持车灯联动日夜双态。\n- **72px 极窄纵列图标栏 + 盲操播控 + 车机专属横屏扫码与音效**：右侧 85%+ 空间留给无边框曲目列表，顶部集成「为你发现 / 当前队列 / 最近播放」三段切换；内置车机专属横屏扫码秒登弹窗（免输手机号键盘）、一键 6 组车载声场/EQ 预设（直连 10 段均衡器）、可拖动进度条与一键跳副歌、对称底部四键工具栏与 200ms 防晕车切页/弹窗动效；同步扩展车机原生 `MediaBrowser` 浏览树（新增「每日推荐」与「音乐云盘」）。\n\n#### 四、登录设备管理智能去重折叠 & 全端动效精修\n- **彻底解决重复设备刷屏与时间截断**：`parseKugouLoginDevicesResponse` 按物理设备指纹 (`mid`) 严格去重，并自动将同名历史会话折叠分组（如 `PureTone · 3 个会话`），点击平滑展开查看精确短时间（`12-13 19:08`）与设备尾号，支持单条踢下线或一键整组全部下线。\n- **修复登录设备弹窗缺失开关动画**：替换为统一 `lg-modal` + `lg-sheet-panel` 苹果弹簧开关过渡（移动端底部弹簧滑入/滑出、桌面端居中缩放弹出）与 `am-fold` 折叠展开、`dev-list` 下线滑出动效。",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.3-beta.3",
+  "apkFileName": "MELUNE-v2.8.3-beta.3-release.apk",
+  "apkSizeBytes": 8503958,
+  "apkSha256": "0521ded29c915a723490cf359f4ee812acd67bdda9bf81c18efda700a54224e3",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.3-beta.3/MELUNE-v2.8.3-beta.3-release.apk"
 }
