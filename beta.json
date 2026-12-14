@@ -1,14 +1,14 @@
 {
-  "version": "2.8.3-beta.7",
-  "tag": "v2.8.3-beta.7",
+  "version": "2.8.3-beta.8",
+  "tag": "v2.8.3-beta.8",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.3-beta.7 (Beta)",
+  "title": "弥音 · MELUNE v2.8.3-beta.8 (Beta)",
   "publishedAt": "2026-12-14",
-  "releaseNotes": "### 车机与 TV 全量歌单/云盘/榜单加载重构 · 共享 0ms SQLite 快照 · 大歌单渐进切片渲染\n\n- **彻底根治车机与 Android TV 歌单加载不全**：重构 `CarShell` 与 `TvShell` 歌单数据链路，淘汰原单页 50/60/80 首截断调用，统一接入手机/PC 同款 `loadFullPlaylistWithSnapshot`（共享本地 SQLite 0ms 秒开快照 + `fetchAllPlaylistTracks` 全量渐进分页上限 40 页 / 5,000+ 首 + `listId` 私密/新建歌单兜底 + 快速切歌单防竞态取消），并保持「我喜欢」按最新收藏置顶排序。\n- **打通全量音乐云盘与 100 首热榜加载**：在 `kugouEngine` 新增 `fetchAllCloudSongs` 与 `fetchTopRankSongs` 多页去重引擎，车机与 TV 音乐云盘全部曲目完整同步、排行榜单扩充至 100 首。\n- **千首大歌单 60fps 渐进切片 + 100% 全曲入队**：新增 `useProgressiveRenderLimit` 切片控制器，首批秒出 120 首，滑动到底部或电视遥控器方向键临底（前瞻 24 项）自动无感追加下一批 120 首（底部保留兜底「展开更多」按钮）；数据层始终保持 100% 全量曲目，点击「播放全部 / 随机播放」或任意曲目均完整将整张歌单（如 1,491 首红心曲库）送入播放队列。\n- **车机与 TV 歌单交互与状态精修**：车机端「我喜欢 / 歌单 / 云盘」及 TV 端电影感歌单/榜单/云盘头部全面补齐「播放全部」「随机播放」「刷新」按钮与实时同步进度徽标（`同步中 X / Y 首` / `共 Y 首`）。",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.3-beta.7",
-  "apkFileName": "MELUNE-v2.8.3-beta.7-release.apk",
-  "apkSizeBytes": 8553009,
-  "apkSha256": "0e06ed5a497aaaf6c5957aa9826de26dd075bb65128a21254c77019aeb9e24b4",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.3-beta.7/MELUNE-v2.8.3-beta.7-release.apk"
+  "releaseNotes": "### 安卓端系统级零闪烁根治 · 大屏识别扩充与悬浮出口智能隐藏 · 车机开关裁切修复\n\n- **系统级根治安卓端展开折叠与弹窗闪烁**：\n  - 新建纯高度测量折叠组件 `SmoothCollapse.vue`，彻底替换设置页 10 处折叠项、`AudioSourcePriorityCard` 多音源优先级及 `LoginDevicesSheet` 同名设备折叠子列表，移除会引发 Android WebView 圆角容器 GPU 图层反复升降级的 `scaleY / translate3d` 过渡，并将折叠触发行按压 feedback 改为 iOS 原生纯底色高亮（`.am-row-press`）。\n  - 预热 `UpdateModal` 更新弹窗分包并统一包入标准 `.lg-sheet-slide` 抽屉容器，同时为全站 `.lg-sheet-panel` 与 `.pt-pane.is-active` 加固持久 `translate3d(0, 0, 0)` + `backface-visibility: hidden` GPU 合成层，消除更新提示弹出首帧及切页/关闭末帧闪烁。\n- **国产车机/投影/盒子识别扩充与「返回手机模式」智能隐藏**：\n  - 扩充 `DeviceFormFactorDetector` 硬件特征库，覆盖极米/坚果/当贝/芝杜/海信/创维/TCL/小米电视盒/晶晨芯片及 UIS7862/TS10/TS18/深蓝/阿维塔/领克/鸿蒙座舱等改装与原厂车机，真机开箱即自动识别。\n  - 新增 `shouldShowFormFactorEscapePill` 智能隐藏逻辑：在横屏宽屏设备（`≥ 840dp`）上点击「保留」后自动隐藏右下角「× 返回手机模式」悬浮胶囊，杜绝遮挡界面；仅在竖屏小屏手机误切时保留安全出口。\n- **修复车机设置页开关按钮右侧被裁切**：移除 `CarShell` 开关上的 `scale-110` 越界缩放，改用原生 `54×32px` 无缩放 `.car-switch` 开关并补齐右侧安全边距，彻底解决圆角显示不全。",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.3-beta.8",
+  "apkFileName": "MELUNE-v2.8.3-beta.8-release.apk",
+  "apkSizeBytes": 8555748,
+  "apkSha256": "a13852de4c6155b3757e8a78cc9eb7b2ef55988684ad26150a5312c846f55627",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.3-beta.8/MELUNE-v2.8.3-beta.8-release.apk"
 }
