@@ -10,10 +10,6 @@
   "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.5-beta.1",
   "ipaFileName": "MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa",
   "ipaSizeBytes": 4601586,
-  "ipaSha256": "ea59f498206bcedefe8d9c0adc7f7ba4698010d7e8fb5e855ece91d8144510cc",
-  "ipaDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.1/MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa",
-  "apkFileName": "MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa",
-  "apkSizeBytes": 4601586,
-  "apkSha256": "ea59f498206bcedefe8d9c0adc7f7ba4698010d7e8fb5e855ece91d8144510cc",
-  "apkDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.1/MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa"
+  "ipaSha256": "dc872838fa8f47e708605ebee7b0f0eb8e753113539cd48732419055c291e18e",
+  "ipaDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.1/MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa"
 }
