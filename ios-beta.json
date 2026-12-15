@@ -1,0 +1,19 @@
+{
+  "version": "2.8.5-beta.1",
+  "tag": "ios-v2.8.5-beta.1",
+  "platform": "ios",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE iOS v2.8.5-beta.1 (Beta)",
+  "publishedAt": "2026-12-15",
+  "releaseNotes": "### 弥音 · MELUNE iOS ios-v2.8.5-beta.1（纯 Swift 原生旗舰无损版 · iOS 15.0+）\n\n- **纯 Swift 双 Deck `AVAudioEngine` + `Accelerate/vDSP` 音频内核**：硬件解码无损 FLAC / ALAC / WAV / MP3 / AAC，内置 10 段参数均衡器（31Hz–16kHz）、实时 Mid-Side 人声消除（保留低频鼓点）、空间音频混响、真正等功率双 Deck 交叉淡入淡出与 0ms 无缝切歌、实时 16 段 FFT 频谱与 LRU 磁盘缓存。\n- **Apple 生态独占高定体验**：\n  - **iOS 画中画悬浮歌词（PiP）**：基于 `AVPictureInPictureController + AVSampleBufferDisplayLayer`，切换任意 App 均可保持双语液态玻璃悬浮歌词与切歌控制。\n  - **AirPlay 2 隔空投屏与音频路由**：内置原生 `AVRoutePickerView`，一键投送 HomePod / AirPods / 蓝牙音响；完整接入锁屏、灵动岛、控制中心与 CarPlay 播控。\n  - **Apple Metal 120Hz ProMotion 光学液态玻璃**：默认开启真高饱和折射玻璃与 CoreHaptics 线性触觉反馈。\n- **全端功能完整对等**：URLSession 零跨域直连、官方白名单 WKWebView 网页安全登录（支持网易云 / QQ / 汽水音源插件）、Keychain 加密账号与 SQLite3 快照缓存、无损离线下载直存 iOS「文件」App（`Documents/MELUNE`）并自动内嵌 ID3v2.3 / FLAC 封面与歌词、私人云盘切片上传、听歌识曲与 MELUNE Connect 2.0 局域网主机（Bonjour `_melune._tcp`）。\n\n#### 安装指南（标准未签名 `.ipa`）\n- **TrollStore（巨魔商店）**：下载 `MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa` 后直接导入永久安装。\n- **AltStore / SideStore / Sideloadly / 爱思助手 / 个人开发者自签**：导入 `MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa` 使用您的 Apple ID 自签安装即可（无需越狱）。",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.5-beta.1",
+  "ipaFileName": "MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa",
+  "ipaSizeBytes": 4601586,
+  "ipaSha256": "ea59f498206bcedefe8d9c0adc7f7ba4698010d7e8fb5e855ece91d8144510cc",
+  "ipaDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.1/MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa",
+  "apkFileName": "MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa",
+  "apkSizeBytes": 4601586,
+  "apkSha256": "ea59f498206bcedefe8d9c0adc7f7ba4698010d7e8fb5e855ece91d8144510cc",
+  "apkDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.1/MELUNE-v2.8.5-beta.1-iOS-Unsigned.ipa"
+}
