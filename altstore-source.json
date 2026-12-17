@@ -1,0 +1,43 @@
+{
+  "name": "弥音 · MELUNE 官方软件源",
+  "identifier": "com.xhd2005.puretone.source",
+  "subtitle": "iPhone & iPadOS 15.0+ 通用 · 纯 Swift 液态玻璃无损音乐客户端",
+  "description": "弥音 · MELUNE 官方自签软件源：一次添加至 SideStore / AltStore / Feather / ESign / KSign，后续无线续签与一键覆盖升级新版。",
+  "iconURL": "https://cdn.jsdelivr.net/gh/HaydenXue/puretone@main/docs/icons/melune-icon-1024.png",
+  "website": "https://github.com/HaydenXue/puretone",
+  "tintColor": "#3456be",
+  "featuredApps": [
+    "com.xhd2005.puretone"
+  ],
+  "apps": [
+    {
+      "name": "弥音 · MELUNE",
+      "bundleIdentifier": "com.xhd2005.puretone",
+      "developerName": "Hayden Xue (@HaydenXue)",
+      "subtitle": "iPhone & iPad 通用 · 液态玻璃无损开源音乐客户端",
+      "localizedDescription": "专为苹果生态打造的开源免费无广告音乐客户端：纯 Swift 双 Deck AVAudioEngine 无损解码、画中画悬浮歌词（PiP）、AirPlay 2 隔空投屏、iPad 液态玻璃双栏与妙控键盘快捷键，原生兼容多音源与私人云盘。",
+      "iconURL": "https://cdn.jsdelivr.net/gh/HaydenXue/puretone@main/docs/icons/melune-icon-1024.png",
+      "tintColor": "#3456be",
+      "category": "entertainment",
+      "version": "2.8.5-beta.2",
+      "buildVersion": "83",
+      "versionDate": "2026-12-17T11:30:42Z",
+      "versionDescription": "v2.8.5-beta.2（iPhone & iPadOS 15.0+ 通用版）：新增 iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
+      "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.2/MELUNE-v2.8.5-beta.2-iOS-Unsigned.ipa",
+      "size": 4620429,
+      "minOSVersion": "15.0",
+      "versions": [
+        {
+          "version": "2.8.5-beta.2",
+          "buildVersion": "83",
+          "date": "2026-12-17T11:30:42Z",
+          "localizedDescription": "v2.8.5-beta.2（iPhone & iPadOS 15.0+ 通用版）：新增 iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
+          "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5-beta.2/MELUNE-v2.8.5-beta.2-iOS-Unsigned.ipa",
+          "size": 4620429,
+          "minOSVersion": "15.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
