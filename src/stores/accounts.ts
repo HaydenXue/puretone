@@ -15,6 +15,7 @@ import {
 import { fetchVipExpiryText } from '@/services/kugou/accountProfileHelpers';
 
 const STORAGE_KEY = 'accounts.v1';
+export const VERIFICATION_CANCEL_COOLDOWN_MS = 60_000;
 
 interface PersistedAccounts {
   accounts: AccountProfile[];
@@ -67,6 +68,8 @@ export const useAccountsStore = defineStore('accounts', () => {
 
   const pendingChallenge = ref<VerificationChallenge | null>(null);
   let challengeResolver: ((ok: boolean) => void) | null = null;
+  let pendingChallengePromise: Promise<boolean> | null = null;
+  let verificationSuppressedUntil = 0;
 
   const activeAccount = computed<AccountProfile | null>(
     () => accounts.value.find((a) => a.userid === activeUserId.value) || accounts.value[0] || null,
@@ -115,12 +118,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     activeUserId.value = saved.activeUserId || accounts.value[0]?.userid || '';
     syncActiveAuth();
 
-    setKugouVerificationHandler((challenge) => {
-      return new Promise<boolean>((resolve) => {
-        pendingChallenge.value = challenge;
-        challengeResolver = resolve;
-      });
-    });
+    setKugouVerificationHandler((challenge) => requestVerification(challenge));
     setKugouAuthExpiredHandler((reason) => {
       markSessionExpired(reason);
     });
@@ -130,14 +128,39 @@ export const useAccountsStore = defineStore('accounts', () => {
     }
   }
 
+  function requestVerification(challenge: VerificationChallenge): Promise<boolean> {
+    if (pendingChallengePromise) {
+      return pendingChallengePromise;
+    }
+    if (Date.now() < verificationSuppressedUntil) {
+      return Promise.resolve(false);
+    }
+    pendingChallengePromise = new Promise<boolean>((resolve) => {
+      pendingChallenge.value = challenge;
+      challengeResolver = resolve;
+    });
+    return pendingChallengePromise;
+  }
+
   function resolveVerification(passed: boolean) {
     const fn = challengeResolver;
     challengeResolver = null;
+    pendingChallengePromise = null;
     pendingChallenge.value = null;
+    if (passed) {
+      verificationSuppressedUntil = 0;
+    } else {
+      verificationSuppressedUntil = Date.now() + VERIFICATION_CANCEL_COOLDOWN_MS;
+    }
     fn?.(passed);
   }
 
+  function resetVerificationCooldown() {
+    verificationSuppressedUntil = 0;
+  }
+
   async function addOrUpdateAccount(profile: AccountProfile) {
+    const prevUid = activeUserId.value;
     const idx = accounts.value.findIndex((a) => a.userid === profile.userid);
     if (idx >= 0) {
       accounts.value[idx] = { ...accounts.value[idx], ...profile, lastUsedAt: Date.now() };
@@ -145,6 +168,9 @@ export const useAccountsStore = defineStore('accounts', () => {
       accounts.value.unshift({ ...profile, addedAt: Date.now(), lastUsedAt: Date.now() });
     }
     activeUserId.value = profile.userid;
+    if (prevUid !== profile.userid) {
+      resetVerificationCooldown();
+    }
     clearSessionExpired();
     syncActiveAuth();
     await persist();
@@ -154,8 +180,12 @@ export const useAccountsStore = defineStore('accounts', () => {
   async function switchAccount(userid: string) {
     const target = accounts.value.find((a) => a.userid === userid);
     if (!target) return;
+    const prevUid = activeUserId.value;
     target.lastUsedAt = Date.now();
     activeUserId.value = target.userid;
+    if (prevUid !== target.userid) {
+      resetVerificationCooldown();
+    }
     clearSessionExpired();
     syncActiveAuth();
     await persist();
@@ -265,7 +295,9 @@ export const useAccountsStore = defineStore('accounts', () => {
     markSessionExpired,
     clearSessionExpired,
     hydrate,
+    requestVerification,
     resolveVerification,
+    resetVerificationCooldown,
     addOrUpdateAccount,
     switchAccount,
     removeAccount,

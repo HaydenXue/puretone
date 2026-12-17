@@ -64,6 +64,7 @@ import {
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
   getCurrentAppVersion,
+  resolveUpdatePlatform,
   type ReleaseUpdateInfo,
 } from '@/services/update/updateService';
 import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
@@ -692,7 +693,7 @@ async function onCheckDesktopUpdate() {
   updateCheckedNotice.value = '';
   try {
     const info = await checkForAppUpdate({
-      platform: 'desktop',
+      platform: resolveUpdatePlatform(),
       currentVersion: appVersion.value,
       channel: settings.updateChannel,
       mirrorMode: settings.updateMirrorMode,
@@ -702,7 +703,7 @@ async function onCheckDesktopUpdate() {
     if (!info) {
       updateCheckedNotice.value = t('playlist.actionFailed');
     } else if (!info.hasUpdate) {
-      updateCheckedNotice.value = `v${info.currentVersion} (${t('common.done')})`;
+      updateCheckedNotice.value = info.channelEmptyNotice || `v${info.currentVersion} (${t('common.done')})`;
     }
   } finally {
     checkingUpdate.value = false;

@@ -1,14 +1,17 @@
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem, type UpdateDownloadCandidate } from '@/native/echoSystem';
 import { isDesktopRuntime, isDesktopUiMode, isIosRuntime, isIosUiMode, isMacDesktopRuntime } from '@/platform/runtime';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
 import type { UpdateChannel, UpdateMirrorMode } from '@/stores/settings';
 export type { UpdateChannel };
 
 export type UpdatePlatform = 'android' | 'ios' | 'desktop' | 'macos';
+export type DesktopMacArch = 'arm64' | 'x64';
 
 export const APP_REPO = 'HaydenXue/puretone';
 export const APP_REPO_URL = `https://github.com/${APP_REPO}`;
 export const APP_RELEASES_URL = `${APP_REPO_URL}/releases`;
+export const DEFAULT_IOS_ALTSTORE_SOURCE_URL = `https://cdn.jsdelivr.net/gh/${APP_REPO}@updates/altstore-source.json`;
 export const APP_AUTHOR = 'HaydenXue';
 export const FALLBACK_APP_VERSION = '2.8.5-beta.2';
 
@@ -97,6 +100,16 @@ export function resolveUpdatePlatform(explicit?: UpdatePlatform): UpdatePlatform
   return 'android';
 }
 
+export interface ReleaseArchVariant {
+  arch: DesktopMacArch;
+  label: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256?: string;
+  downloadUrl: string;
+  downloadCandidates: UpdateDownloadCandidate[];
+}
+
 export interface ReleaseUpdateInfo {
   latestVersion: string;
   currentVersion: string;
@@ -114,6 +127,21 @@ export interface ReleaseUpdateInfo {
   apkSha256?: string;
   downloadCandidates: UpdateDownloadCandidate[];
   checkedVia?: string;
+  targetArch?: DesktopMacArch;
+  detectedNativeArch?: DesktopMacArch;
+  isRosetta?: boolean;
+  archVariants?: ReleaseArchVariant[];
+  altstoreSourceUrl?: string;
+  channelEmptyNotice?: string;
+}
+
+export interface ManifestArchVariant {
+  arch: DesktopMacArch;
+  label: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256?: string;
+  downloadUrl: string;
 }
 
 export interface LatestManifestPayload {
@@ -130,6 +158,55 @@ export interface LatestManifestPayload {
   apkSizeBytes?: number;
   apkSha256?: string;
   githubDownloadUrl?: string;
+  targetArch?: DesktopMacArch;
+  archVariants?: ManifestArchVariant[];
+  altstoreSourceUrl?: string;
+}
+
+export function normalizeDesktopMacArch(raw?: string): DesktopMacArch | undefined {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'aarch64' || clean === 'arm64') return 'arm64';
+  if (clean === 'x86_64' || clean === 'x64' || clean === 'amd64') return 'x64';
+  return undefined;
+}
+
+export async function detectDesktopMacHostArch(): Promise<{
+  nativeArch: DesktopMacArch;
+  binaryArch: DesktopMacArch;
+  isRosetta: boolean;
+}> {
+  try {
+    const flags = await echoSystem.getLaunchFlags();
+    const nativeFromFlags = normalizeDesktopMacArch(flags?.nativeArch || flags?.arch);
+    const binaryFromFlags = normalizeDesktopMacArch(flags?.arch) || nativeFromFlags;
+    if (nativeFromFlags) {
+      return {
+        nativeArch: nativeFromFlags,
+        binaryArch: binaryFromFlags || nativeFromFlags,
+        isRosetta: Boolean(flags?.isRosetta),
+      };
+    }
+  } catch {
+    // fallback below
+  }
+  if (isDesktopRuntime()) {
+    try {
+      const modeInfo = await tauriSystemBridge.getInstallMode();
+      const nativeFromMode = normalizeDesktopMacArch(modeInfo?.nativeArch || modeInfo?.arch);
+      const binaryFromMode = normalizeDesktopMacArch(modeInfo?.arch) || nativeFromMode;
+      if (nativeFromMode) {
+        return {
+          nativeArch: nativeFromMode,
+          binaryArch: binaryFromMode || nativeFromMode,
+          isRosetta: Boolean(modeInfo?.isRosetta),
+        };
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  // Never rely on Safari/WKWebView userAgent (it freezes platform="MacIntel" and always includes "AppleWebKit").
+  return { nativeArch: 'arm64', binaryArch: 'arm64', isRosetta: false };
 }
 
 export function normalizeMirrorPrefix(raw?: string): string {
@@ -407,6 +484,7 @@ export function buildApkDownloadCandidates(
 export function parseLatestManifestJson(
   rawBody: string,
   expectedPlatform?: UpdatePlatform,
+  options: { preferredArch?: DesktopMacArch } = {},
 ): LatestManifestPayload | null {
   try {
     const data = JSON.parse(rawBody);
@@ -426,41 +504,60 @@ export function parseLatestManifestJson(
 
     if (expectedPlatform === 'macos') {
       if (declaredPlatform && declaredPlatform !== 'macos') return null;
-      const preferIntel =
-        typeof navigator !== 'undefined' &&
-        /intel|x86_64/i.test(`${navigator.userAgent || ''} ${navigator.platform || ''}`) &&
-        !/arm64|apple/i.test(`${navigator.userAgent || ''}`);
-      const dmgFile = String(
-        (preferIntel ? data.x64FileName : data.arm64FileName) ??
-          data.arm64FileName ??
-          data.x64FileName ??
-          data.installerFileName ??
-          data.fileName ??
-          '',
-      ).trim();
-      const dmgUrl = String(
-        (preferIntel ? data.x64DownloadUrl : data.arm64DownloadUrl) ??
-          data.arm64DownloadUrl ??
-          data.x64DownloadUrl ??
-          data.installerDownloadUrl ??
-          data.downloadUrl ??
-          data.githubDownloadUrl ??
-          '',
-      ).trim();
-      if (/\.(apk|exe|ipa)(\?.*)?$/i.test(dmgFile) || /\.(apk|exe|ipa)(\?.*)?$/i.test(dmgUrl)) {
+      const isForbiddenMacExt = (s: string) => /\.(apk|exe|msi|ipa)(\?.*)?$/i.test(s);
+      const parseSha = (raw: unknown): string | undefined => {
+        const clean = String(raw || '').trim().toLowerCase();
+        return /^[0-9a-f]{64}$/.test(clean) ? clean : undefined;
+      };
+      const variants: ManifestArchVariant[] = [];
+      const armFile = String(data.arm64FileName || '').trim();
+      const armUrl = String(data.arm64DownloadUrl || '').trim();
+      if ((armFile || armUrl) && !isForbiddenMacExt(armFile) && !isForbiddenMacExt(armUrl)) {
+        const resolvedArmFile = armFile || `MELUNE-v${version}-macOS-arm64.dmg`;
+        variants.push({
+          arch: 'arm64',
+          label: 'Apple Silicon (M 芯片)',
+          fileName: resolvedArmFile,
+          sizeBytes: Number(data.arm64SizeBytes || 0) || 0,
+          sha256: parseSha(data.arm64Sha256),
+          downloadUrl: armUrl || `${APP_REPO_URL}/releases/download/macos-v${version}/${resolvedArmFile}`,
+        });
+      }
+      const x64File = String(data.x64FileName || '').trim();
+      const x64Url = String(data.x64DownloadUrl || '').trim();
+      if ((x64File || x64Url) && !isForbiddenMacExt(x64File) && !isForbiddenMacExt(x64Url)) {
+        const resolvedX64File = x64File || `MELUNE-v${version}-macOS-x64.dmg`;
+        variants.push({
+          arch: 'x64',
+          label: 'Intel (x86_64)',
+          fileName: resolvedX64File,
+          sizeBytes: Number(data.x64SizeBytes || 0) || 0,
+          sha256: parseSha(data.x64Sha256),
+          downloadUrl: x64Url || `${APP_REPO_URL}/releases/download/macos-v${version}/${resolvedX64File}`,
+        });
+      }
+
+      const preferredArch: DesktopMacArch = options.preferredArch === 'x64' ? 'x64' : 'arm64';
+      const chosenVariant =
+        variants.find((v) => v.arch === preferredArch) ||
+        variants[0] ||
+        null;
+
+      const dmgFile = chosenVariant
+        ? chosenVariant.fileName
+        : String(data.installerFileName ?? data.fileName ?? '').trim();
+      const dmgUrl = chosenVariant
+        ? chosenVariant.downloadUrl
+        : String(data.installerDownloadUrl ?? data.downloadUrl ?? data.githubDownloadUrl ?? '').trim();
+      if (isForbiddenMacExt(dmgFile) || isForbiddenMacExt(dmgUrl)) {
         return null;
       }
-      const shaRaw = String(
-        (preferIntel ? data.x64Sha256 : data.arm64Sha256) ??
-          data.arm64Sha256 ??
-          data.x64Sha256 ??
-          data.installerSha256 ??
-          data.sha256 ??
-          '',
-      )
-        .trim()
-        .toLowerCase();
-      const resolvedFile = dmgFile || `MELUNE-v${version}-macOS-arm64.dmg`;
+      const resolvedFile = dmgFile || `MELUNE-v${version}-macOS-${preferredArch}.dmg`;
+      const resolvedSha =
+        chosenVariant?.sha256 || parseSha(data.installerSha256 ?? data.sha256);
+      const resolvedSize =
+        chosenVariant?.sizeBytes || Number(data.installerSizeBytes ?? data.sizeBytes ?? 0) || 0;
+
       return {
         version,
         tag: String(data.tag || `macos-v${version}`).trim(),
@@ -472,18 +569,13 @@ export function parseLatestManifestJson(
         publishedAt: String(data.publishedAt || '').slice(0, 10),
         htmlUrl: String(data.htmlUrl || `${APP_RELEASES_URL}/tag/macos-v${version}`).trim(),
         apkFileName: resolvedFile,
-        apkSizeBytes:
-          Number(
-            (preferIntel ? data.x64SizeBytes : data.arm64SizeBytes) ??
-              data.arm64SizeBytes ??
-              data.installerSizeBytes ??
-              data.sizeBytes ??
-              0,
-          ) || 0,
-        apkSha256: /^[0-9a-f]{64}$/.test(shaRaw) ? shaRaw : undefined,
+        apkSizeBytes: resolvedSize,
+        apkSha256: resolvedSha,
         githubDownloadUrl: String(
           dmgUrl || `${APP_REPO_URL}/releases/download/macos-v${version}/${resolvedFile}`,
         ).trim(),
+        targetArch: chosenVariant?.arch || preferredArch,
+        archVariants: variants.length ? variants : undefined,
       };
     }
 
@@ -491,11 +583,12 @@ export function parseLatestManifestJson(
       if (declaredPlatform && declaredPlatform !== 'ios') return null;
       const ipaFile = String(data.ipaFileName ?? data.fileName ?? data.apkFileName ?? '').trim();
       const ipaUrl = String(data.ipaDownloadUrl ?? data.downloadUrl ?? data.githubDownloadUrl ?? '').trim();
-      if (/\.(apk|exe|dmg)(\?.*)?$/i.test(ipaFile) || /\.(apk|exe|dmg)(\?.*)?$/i.test(ipaUrl)) {
+      if (/\.(apk|exe|msi|dmg)(\?.*)?$/i.test(ipaFile) || /\.(apk|exe|msi|dmg)(\?.*)?$/i.test(ipaUrl)) {
         return null;
       }
       const shaRaw = String(data.ipaSha256 ?? data.sha256 ?? '').trim().toLowerCase();
       const resolvedFile = ipaFile || `MELUNE-v${version}-iOS-Unsigned.ipa`;
+      const rawSourceUrl = String(data.altstoreSourceUrl || '').trim();
       return {
         version,
         tag: String(data.tag || `ios-v${version}`).trim(),
@@ -512,6 +605,7 @@ export function parseLatestManifestJson(
         githubDownloadUrl: String(
           ipaUrl || `${APP_REPO_URL}/releases/download/ios-v${version}/${resolvedFile}`,
         ).trim(),
+        altstoreSourceUrl: /^https:\/\//i.test(rawSourceUrl) ? rawSourceUrl : DEFAULT_IOS_ALTSTORE_SOURCE_URL,
       };
     }
 
@@ -523,14 +617,14 @@ export function parseLatestManifestJson(
       const desktopUrl = String(
         data.installerDownloadUrl ?? data.downloadUrl ?? data.githubDownloadUrl ?? '',
       ).trim();
-      // Reject any Android APK payload from ever entering the desktop update channel
-      if (/\.apk(\?.*)?$/i.test(desktopFile) || /\.apk(\?.*)?$/i.test(desktopUrl)) {
+      // Reject Android APK / macOS DMG / iOS IPA payloads from ever entering the Windows desktop channel
+      if (/\.(apk|dmg|pkg|ipa)(\?.*)?$/i.test(desktopFile) || /\.(apk|dmg|pkg|ipa)(\?.*)?$/i.test(desktopUrl)) {
         return null;
       }
       const isDesktopArtifact =
         declaredPlatform === 'desktop' ||
-        /\.(exe|msi|zip|dmg|appimage)$/i.test(desktopFile) ||
-        /\.(exe|msi|zip|dmg|appimage)(\?.*)?$/i.test(desktopUrl);
+        /\.(exe|msi|zip|appimage)$/i.test(desktopFile) ||
+        /\.(exe|msi|zip|appimage)(\?.*)?$/i.test(desktopUrl);
       if (!isDesktopArtifact) return null;
 
       const shaRaw = String(data.installerSha256 ?? data.sha256 ?? data.apkSha256 ?? '')
@@ -615,13 +709,23 @@ export async function checkForAppUpdate(
     customMirror?: string;
     channel?: UpdateChannel;
     platform?: UpdatePlatform;
+    preferredArch?: DesktopMacArch;
   } = {},
 ): Promise<ReleaseUpdateInfo | null> {
   const currentVersion = options.currentVersion || (await getCurrentAppVersion());
   const mirrorMode = options.mirrorMode || 'auto';
   const customMirror = options.customMirror || '';
   const channel: UpdateChannel = options.channel === 'beta' ? 'beta' : 'stable';
-  const platform: UpdatePlatform = resolveUpdatePlatform(options.platform);
+  let platform: UpdatePlatform = resolveUpdatePlatform(options.platform);
+  if (!options.platform && isDesktopRuntime() && platform === 'desktop') {
+    const flags = await echoSystem.getLaunchFlags().catch(() => null);
+    if (String(flags?.os || '').toLowerCase() === 'macos') {
+      platform = 'macos';
+    }
+  }
+  const macHostInfo = platform === 'macos' ? await detectDesktopMacHostArch() : null;
+  const preferredMacArch: DesktopMacArch | undefined =
+    platform === 'macos' ? options.preferredArch || macHostInfo?.nativeArch || 'arm64' : undefined;
 
   const endpoints = buildManifestCandidateUrls(mirrorMode, customMirror, channel, platform);
   let resolvedInfo: ReleaseUpdateInfo | null = null;
@@ -654,7 +758,7 @@ export async function checkForAppUpdate(
       }
 
       if (ep.kind === 'manifest') {
-        const manifest = parseLatestManifestJson(res.body, platform);
+        const manifest = parseLatestManifestJson(res.body, platform, { preferredArch: preferredMacArch });
         if (!manifest) continue;
         const latestVersion = manifest.version;
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
@@ -663,7 +767,30 @@ export async function checkForAppUpdate(
           apkSha256: manifest.apkSha256,
           requireSha256ForMirrors: true,
         });
+        const archVariants: ReleaseArchVariant[] | undefined = manifest.archVariants?.map((variant) => ({
+          ...variant,
+          downloadCandidates: buildApkDownloadCandidates(variant.downloadUrl, mirrorMode, customMirror, {
+            apkSha256: variant.sha256,
+            requireSha256ForMirrors: true,
+          }),
+        }));
         const isPre = Boolean(manifest.prerelease || isPrereleaseVersion(latestVersion));
+        const fallbackTitle =
+          platform === 'macos'
+            ? `MELUNE macOS v${latestVersion}`
+            : platform === 'ios'
+              ? `MELUNE iOS v${latestVersion}`
+              : platform === 'desktop'
+                ? `MELUNE Desktop v${latestVersion}`
+                : `MELUNE v${latestVersion}`;
+        const fallbackFileName =
+          platform === 'macos'
+            ? `MELUNE-v${latestVersion}-macOS-${manifest.targetArch || preferredMacArch || 'arm64'}.dmg`
+            : platform === 'ios'
+              ? `MELUNE-v${latestVersion}-iOS-Unsigned.ipa`
+              : platform === 'desktop'
+                ? `MELUNE-v${latestVersion}-x64-setup.exe`
+                : `MELUNE-v${latestVersion}-release.apk`;
         resolvedInfo = {
           latestVersion,
           currentVersion,
@@ -671,18 +798,22 @@ export async function checkForAppUpdate(
           channel,
           platform,
           isPrerelease: isPre,
-          title: manifest.title || (platform === 'desktop' ? `MELUNE Desktop v${latestVersion}` : `MELUNE v${latestVersion}`),
+          title: manifest.title || fallbackTitle,
           releaseNotes: manifest.releaseNotes || '包含常规体验优化与问题修复。',
           publishedAt: manifest.publishedAt || '',
           htmlUrl: manifest.htmlUrl || APP_RELEASES_URL,
           apkUrl: downloadCandidates[0]?.url || rawDownloadUrl,
-          apkFileName:
-            manifest.apkFileName ||
-            (platform === 'desktop' ? `MELUNE-v${latestVersion}-x64-setup.exe` : `MELUNE-v${latestVersion}-release.apk`),
+          apkFileName: manifest.apkFileName || fallbackFileName,
           apkSizeBytes: manifest.apkSizeBytes || 0,
           apkSha256: manifest.apkSha256,
           downloadCandidates,
           checkedVia: ep.label,
+          targetArch: manifest.targetArch,
+          detectedNativeArch: macHostInfo?.nativeArch,
+          isRosetta: macHostInfo?.isRosetta,
+          archVariants,
+          altstoreSourceUrl:
+            manifest.altstoreSourceUrl || (platform === 'ios' ? DEFAULT_IOS_ALTSTORE_SOURCE_URL : undefined),
         };
         break;
       } else if (platform === 'android') {
@@ -733,11 +864,15 @@ export async function checkForAppUpdate(
 
   if (!resolvedInfo) {
     // Non-Android channels (Windows Desktop, macOS, iOS) are physically isolated from Android APK releases:
-    // if their dedicated manifest is not published yet, stay gracefully up-to-date.
+    // if their dedicated manifest is not published yet, stay gracefully up-to-date and guide stable users to Beta.
     if (platform === 'desktop' || platform === 'macos' || platform === 'ios') {
       await echoSystem.kvSetJson(LAST_CHECK_KEY, Date.now()).catch(() => {});
       if (options.silent) return null;
-      const label = platform === 'macos' ? 'macOS' : platform === 'ios' ? 'iOS' : 'Desktop';
+      const label = platform === 'macos' ? 'macOS' : platform === 'ios' ? 'iOS' : 'Windows Desktop';
+      const channelEmptyNotice =
+        channel === 'stable'
+          ? `${label} 暂未发布正式版，可在更新通道切换为「测试版 (Beta)」获取最新更新`
+          : undefined;
       return {
         latestVersion: currentVersion,
         currentVersion,
@@ -746,14 +881,18 @@ export async function checkForAppUpdate(
         platform,
         isPrerelease: isPrereleaseVersion(currentVersion),
         title: `MELUNE ${label} v${currentVersion}`,
-        releaseNotes: `当前为最新本地 ${label} 版本，更新通道已与其他平台物理隔离。`,
+        releaseNotes:
+          channelEmptyNotice || `当前为最新本地 ${label} 版本，更新通道已与其他平台物理隔离。`,
         publishedAt: '',
         htmlUrl: APP_RELEASES_URL,
         apkUrl: '',
         apkFileName: '',
         apkSizeBytes: 0,
         downloadCandidates: [],
-        checkedVia: `${label} 独立更新通道（本地模式）`,
+        checkedVia: `${label} 独立更新通道`,
+        detectedNativeArch: macHostInfo?.nativeArch,
+        isRosetta: macHostInfo?.isRosetta,
+        channelEmptyNotice,
       };
     }
 

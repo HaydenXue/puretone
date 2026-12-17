@@ -546,17 +546,28 @@ class MelunePluginRuntime {
           try {
             const res = await callKugouRoute(normRoute, safeParams, {
               authOverride,
-              skipVerification: false,
+              // Background & plugin KuGou routes must NEVER hijack foreground playback with a global
+              // blocking verification modal; pass structured risk-control payloads back to the plugin cleanly.
+              skipVerification: true,
             });
-            return { status: res.status, body: res.body || {} };
+            return {
+              status: res.status,
+              body: res.body || {},
+              ...(res.headers ? { headers: res.headers } : {}),
+            };
           } catch (err: any) {
             // KuGouMusicApi rejects non-zero business responses (e.g. 131001 already claimed,
-            // 297001 already upgraded, 143001/143004/143005/143010 team codes) as plain `{ status: 502, body }` objects.
-            // Preserve structured body so plugins evaluate business error codes accurately instead of failing blindly!
+            // 297001 already upgraded, 20028 risk-control, 143001/143004/143005/143010 team codes) as plain `{ status: 502, body }` objects.
+            // Preserve structured body & headers so plugins evaluate business/risk codes accurately instead of failing blindly!
             const structuredBody = err?.body ?? err?.response?.body ?? err?.response?.data;
+            const structuredHeaders = err?.headers ?? err?.response?.headers;
             if (structuredBody && typeof structuredBody === 'object') {
               const statusNum = Number(err?.status ?? err?.response?.status ?? 502) || 502;
-              return { status: statusNum, body: structuredBody };
+              return {
+                status: statusNum,
+                body: structuredBody,
+                ...(structuredHeaders && typeof structuredHeaders === 'object' ? { headers: structuredHeaders } : {}),
+              };
             }
             this.appendLog(id, 'warn', `路由 ${normRoute} 异常: ${err?.message || String(err || '未知错误')}`);
             throw err;

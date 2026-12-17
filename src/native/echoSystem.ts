@@ -25,6 +25,10 @@ export interface AppLaunchFlags {
   detectedFormFactor?: DeviceFormFactor;
   detectedFormFactorReason?: string;
   isUltraWide?: boolean;
+  os?: string;
+  arch?: string;
+  nativeArch?: string;
+  isRosetta?: boolean;
 }
 
 export type HapticStyle = 'light' | 'medium' | 'heavy' | 'selection' | 'success';

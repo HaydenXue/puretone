@@ -48,6 +48,8 @@ async function handleCheckUpdate() {
     if (info && info.hasUpdate) {
       ui.availableUpdateVersion = info.latestVersion;
       ui.updateReleaseInfo = info;
+    } else if (info?.channelEmptyNotice) {
+      ui.showToast(info.channelEmptyNotice, 3800);
     } else {
       ui.showToast(`当前已是最新${settings.updateChannel === 'beta' ? '测试版' : '稳定版'} v${appVersion.value}`);
     }

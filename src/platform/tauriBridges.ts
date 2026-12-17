@@ -53,10 +53,14 @@ export interface DesktopSpatialApplyResult {
 }
 
 export interface DesktopInstallModeInfo {
-  mode: 'installed' | 'portable' | string;
+  mode: 'installed' | 'portable' | 'dmg' | string;
   exePath: string;
   installDir: string;
   canSelfInstall: boolean;
+  os?: string;
+  arch?: string;
+  nativeArch?: string;
+  isRosetta?: boolean;
 }
 
 export interface DesktopUpdateProgressEvent {

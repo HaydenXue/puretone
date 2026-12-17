@@ -685,7 +685,7 @@ export interface MelunePluginContext {
       route: string,
       params?: Record<string, unknown>,
       options?: { userid?: string },
-    ) => Promise<{ status: number; body: Record<string, any> }>;
+    ) => Promise<{ status: number; body: Record<string, any>; headers?: Record<string, string> }>;
     searchSongs: (keyword: string, page?: number, pagesize?: number) => Promise<{ songs: Song[]; total: number }>;
     getSongUrl: (
       hash: string,

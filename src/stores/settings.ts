@@ -127,6 +127,7 @@ export interface PersistedSettings {
   audioCacheMaxMb: AudioCacheLimitMb;
   updateMirrorMode: UpdateMirrorMode;
   updateChannel: UpdateChannel;
+  updateChannelExplicit?: boolean;
   customUpdateMirror: string;
   desktopAmbientTint?: boolean;
   desktopCloseToTray?: boolean;
@@ -353,6 +354,11 @@ export function sanitizeOutputGainDb(raw: unknown): OutputGainDb {
 
 function sanitizeMirrorMode(raw: unknown): UpdateMirrorMode {
   return raw === 'direct' ? 'direct' : 'auto';
+}
+
+export function resolveDefaultUpdateChannelForVersion(version?: string): UpdateChannel {
+  const clean = String(version || '').trim().replace(/^v/i, '');
+  return /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+/.test(clean) ? 'beta' : 'stable';
 }
 
 function sanitizeUpdateChannel(raw: unknown): UpdateChannel {
@@ -587,6 +593,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const audioCacheMaxMb = ref<AudioCacheLimitMb>(DEFAULTS.audioCacheMaxMb);
   const updateMirrorMode = ref<UpdateMirrorMode>(DEFAULTS.updateMirrorMode);
   const updateChannel = ref<UpdateChannel>(DEFAULTS.updateChannel);
+  const updateChannelExplicit = ref<boolean>(false);
   const customUpdateMirror = ref<string>(DEFAULTS.customUpdateMirror);
 
   const systemPrefersDark = ref<boolean>(
@@ -874,7 +881,20 @@ export const useSettingsStore = defineStore('settings', () => {
     autoCheckUpdate.value = saved.autoCheckUpdate ?? DEFAULTS.autoCheckUpdate;
     audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
     updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
-    updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
+    const hasExplicitChannel = saved.updateChannelExplicit === true;
+    updateChannelExplicit.value = hasExplicitChannel;
+    if (hasExplicitChannel) {
+      updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
+    } else if (saved.updateChannel === 'beta') {
+      updateChannel.value = 'beta';
+    } else {
+      const launchFlags = await echoSystem.getLaunchFlags().catch(() => null);
+      const runningVersion = launchFlags?.versionName || '';
+      updateChannel.value =
+        runningVersion && resolveDefaultUpdateChannelForVersion(runningVersion) === 'beta'
+          ? 'beta'
+          : sanitizeUpdateChannel(saved.updateChannel);
+    }
     customUpdateMirror.value = typeof saved.customUpdateMirror === 'string' ? saved.customUpdateMirror.trim() : '';
     desktopAmbientTint.value =
       typeof saved.desktopAmbientTint === 'boolean' ? saved.desktopAmbientTint : (DEFAULTS.desktopAmbientTint ?? true);
@@ -974,6 +994,16 @@ export const useSettingsStore = defineStore('settings', () => {
     if (!hydrated) return;
     await echoSystem.kvSetJson(STORAGE_KEY, exportSnapshot());
   }
+
+  watch(
+    updateChannel,
+    () => {
+      if (hydrated) {
+        updateChannelExplicit.value = true;
+      }
+    },
+    { flush: 'sync' },
+  );
 
   watch(
     [
@@ -1152,6 +1182,7 @@ export const useSettingsStore = defineStore('settings', () => {
       audioCacheMaxMb: sanitizeAudioCacheLimitMb(audioCacheMaxMb.value),
       updateMirrorMode: updateMirrorMode.value,
       updateChannel: updateChannel.value,
+      updateChannelExplicit: updateChannelExplicit.value,
       customUpdateMirror: customUpdateMirror.value.trim(),
       desktopAmbientTint: desktopAmbientTint.value,
       desktopCloseToTray: desktopCloseToTray.value,
@@ -1330,7 +1361,10 @@ export const useSettingsStore = defineStore('settings', () => {
       audioCacheMaxMb.value = sanitizeAudioCacheLimitMb(saved.audioCacheMaxMb);
     }
     if (saved.updateMirrorMode !== undefined) updateMirrorMode.value = sanitizeMirrorMode(saved.updateMirrorMode);
-    if (saved.updateChannel !== undefined) updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
+    if (saved.updateChannel !== undefined) {
+      updateChannel.value = sanitizeUpdateChannel(saved.updateChannel);
+      updateChannelExplicit.value = true;
+    }
     if (typeof saved.customUpdateMirror === 'string') customUpdateMirror.value = saved.customUpdateMirror.trim();
     if (typeof saved.connectAllowControlled === 'boolean') {
       connectAllowControlled.value = saved.connectAllowControlled;

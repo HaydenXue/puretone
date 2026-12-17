@@ -595,8 +595,12 @@ async function handleCheckUpdate() {
       ui.updateReleaseInfo = res;
     } else {
       ui.availableUpdateVersion = '';
-      const via = res?.checkedVia ? ` (${res.checkedVia})` : '';
-      ui.showToast(`${t('settings.upToDate', { ver: appVersion.value })}${via}`);
+      if (res?.channelEmptyNotice) {
+        ui.showToast(res.channelEmptyNotice, 3800);
+      } else {
+        const via = res?.checkedVia ? ` (${res.checkedVia})` : '';
+        ui.showToast(`${t('settings.upToDate', { ver: appVersion.value })}${via}`);
+      }
     }
   } catch (e: any) {
     ui.showToast(e?.message || 'Update check failed', 3200);

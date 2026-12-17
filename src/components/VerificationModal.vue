@@ -17,8 +17,25 @@ const accounts = useAccountsStore();
           <Icon :icon="iconShieldCheck" class="w-6 h-6" />
         </div>
         <h3 class="text-[18px] font-bold text-center text-[var(--text-primary)]">酷狗安全验证</h3>
-        <p class="text-[13px] text-[var(--text-secondary)] text-center mt-1.5 leading-relaxed break-all">
-          酷狗风控返回验证事件（{{ accounts.pendingChallenge.eventId }}）。请在酷狗概念版完成一次安全校验后点击「已验证并重试」。
+        <div
+          v-if="accounts.pendingChallenge.sourceLabel || accounts.pendingChallenge.route"
+          class="mt-2 flex justify-center"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-secondary)] max-w-full"
+            data-verification-source
+          >
+            <span class="truncate">触发来源：{{ accounts.pendingChallenge.sourceLabel || '酷狗接口' }}</span>
+            <span
+              v-if="accounts.pendingChallenge.route"
+              class="font-mono text-[10.5px] opacity-75 shrink-0"
+            >
+              ({{ accounts.pendingChallenge.route }})
+            </span>
+          </span>
+        </div>
+        <p class="text-[13px] text-[var(--text-secondary)] text-center mt-2 leading-relaxed break-all">
+          酷狗风控返回验证事件（{{ accounts.pendingChallenge.eventId }}）。请在酷狗概念版完成一次安全校验后点击「重试请求」；点「取消」后 60 秒内不会重复弹出。
         </p>
 
         <div class="grid grid-cols-2 gap-2.5 mt-5">

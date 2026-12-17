@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -31,12 +31,138 @@ pub struct DesktopUpdateDownloadOptions {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HostRuntimeArchInfo {
+    pub os: String,
+    /// Compiled binary architecture ("arm64" | "x64")
+    pub arch: String,
+    /// Native hardware CPU architecture ("arm64" | "x64") — detects Apple Silicon even when running x64 under Rosetta 2
+    pub native_arch: String,
+    pub is_rosetta: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DesktopInstallModeInfo {
-    /// "installed" (NSIS) or "portable" (ZIP/unpacked folder)
+    /// "installed" (NSIS), "portable" (ZIP/unpacked folder), or "dmg" (macOS .app bundle)
     pub mode: String,
     pub exe_path: String,
     pub install_dir: String,
     pub can_self_install: bool,
+    pub os: String,
+    pub arch: String,
+    pub native_arch: String,
+    pub is_rosetta: bool,
+}
+
+pub fn normalize_rust_arch(raw_arch: &str) -> String {
+    match raw_arch.trim().to_lowercase().as_str() {
+        "aarch64" | "arm64" => "arm64".to_string(),
+        "x86_64" | "x64" | "amd64" => "x64".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn detect_host_runtime_arch() -> HostRuntimeArchInfo {
+    static CACHED: OnceLock<HostRuntimeArchInfo> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let os = std::env::consts::OS.to_string();
+            let arch = normalize_rust_arch(std::env::consts::ARCH);
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            let (native_arch, is_rosetta) = {
+                let translated = std::process::Command::new("sysctl")
+                    .args(["-in", "sysctl.proc_translated"])
+                    .output()
+                    .ok()
+                    .and_then(|out| String::from_utf8(out.stdout).ok())
+                    .map(|s| s.trim() == "1")
+                    .unwrap_or(false);
+                if translated {
+                    ("arm64".to_string(), true)
+                } else {
+                    ("x64".to_string(), false)
+                }
+            };
+            #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+            let (native_arch, is_rosetta) = (arch.clone(), false);
+
+            HostRuntimeArchInfo {
+                os,
+                arch,
+                native_arch,
+                is_rosetta,
+            }
+        })
+        .clone()
+}
+
+pub fn default_update_file_name_for_os(os: &str, version: &str, native_arch: &str) -> String {
+    let safe_ver = sanitize_file_name(version.trim());
+    if os.eq_ignore_ascii_case("macos") {
+        let arch_tag = if native_arch.eq_ignore_ascii_case("x64") {
+            "x64"
+        } else {
+            "arm64"
+        };
+        format!("MELUNE-v{safe_ver}-macOS-{arch_tag}.dmg")
+    } else {
+        format!("MELUNE-v{safe_ver}-x64-setup.exe")
+    }
+}
+
+fn extract_clean_lower_ext(path_or_url: &str) -> String {
+    let clean = path_or_url
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    Path::new(&clean)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+pub fn validate_update_artifact_for_os(
+    os: &str,
+    file_name: &str,
+    candidate_urls: &[&str],
+) -> Result<(), String> {
+    let mut exts = Vec::new();
+    let fn_ext = extract_clean_lower_ext(file_name);
+    if !fn_ext.is_empty() {
+        exts.push(fn_ext);
+    }
+    for u in candidate_urls {
+        let e = extract_clean_lower_ext(u);
+        if !e.is_empty() {
+            exts.push(e);
+        }
+    }
+
+    if os.eq_ignore_ascii_case("macos") {
+        if exts
+            .iter()
+            .any(|e| matches!(e.as_str(), "exe" | "msi" | "apk" | "ipa" | "appimage"))
+        {
+            return Err(
+                "已拦截跨平台误下载：macOS 仅支持 .dmg / .pkg / .zip 安装包，不能下载 Windows 或移动安装包"
+                    .to_string(),
+            );
+        }
+    } else if os.eq_ignore_ascii_case("windows") {
+        if exts
+            .iter()
+            .any(|e| matches!(e.as_str(), "dmg" | "pkg" | "apk" | "ipa" | "appimage"))
+        {
+            return Err(
+                "已拦截跨平台误下载：Windows 仅支持 .exe / .msi / .zip 安装包，不能下载 macOS 或移动安装包"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +254,7 @@ pub fn detect_install_mode_from_path(exe_path: &Path) -> DesktopInstallModeInfo 
         || check_path.contains("/applications/");
     let is_macos_bundle = check_path.contains(".app/contents/macos");
     let is_installed = has_uninstaller || in_programs || is_macos_bundle;
+    let host = detect_host_runtime_arch();
     DesktopInstallModeInfo {
         mode: if is_macos_bundle {
             "dmg".to_string()
@@ -139,6 +266,10 @@ pub fn detect_install_mode_from_path(exe_path: &Path) -> DesktopInstallModeInfo 
         exe_path: exe_path.to_string_lossy().to_string(),
         install_dir: dir.to_string_lossy().to_string(),
         can_self_install: cfg!(any(target_os = "windows", target_os = "macos")),
+        os: host.os,
+        arch: host.arch,
+        native_arch: host.native_arch,
+        is_rosetta: host.is_rosetta,
     }
 }
 
@@ -192,6 +323,35 @@ pub async fn echo_sys_download_desktop_update(
         });
     }
 
+    let host = detect_host_runtime_arch();
+    let cand_urls: Vec<&str> = options.candidates.iter().map(|c| c.url.as_str()).collect();
+    if let Err(err_msg) = validate_update_artifact_for_os(&host.os, &options.file_name, &cand_urls) {
+        let _ = app.emit(
+            "echo-system://desktop-update-progress",
+            DesktopUpdateProgressEvent {
+                stage: "error".to_string(),
+                version: options.version,
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                percent: 0.0,
+                speed_bytes_per_sec: 0,
+                active_mirror_label: String::new(),
+                file_path: None,
+                sha256: None,
+                verified: false,
+                message: Some(err_msg.clone()),
+            },
+        );
+        return Ok(DesktopUpdateDownloadResult {
+            ok: false,
+            file_path: None,
+            sha256: None,
+            verified: false,
+            mirror_label: None,
+            error: Some(err_msg),
+        });
+    }
+
     let token = CancellationToken::new();
     updater.set_active_token(token.clone());
 
@@ -199,7 +359,7 @@ pub async fn echo_sys_download_desktop_update(
     let _ = fs::create_dir_all(&update_dir);
     let safe_name = sanitize_file_name(options.file_name.trim());
     let final_name = if safe_name.is_empty() {
-        format!("MELUNE-v{}-x64-setup.exe", sanitize_file_name(&options.version))
+        default_update_file_name_for_os(&host.os, &options.version, &host.native_arch)
     } else {
         safe_name
     };
@@ -500,7 +660,11 @@ pub async fn echo_sys_download_desktop_update(
                 sha256: Some(actual_sha.clone()),
                 verified,
                 message: Some(if verified {
-                    "SHA-256 校验通过，点击「立即安装并重启」完成升级".to_string()
+                    if cfg!(target_os = "macos") {
+                        "SHA-256 校验通过，点击「打开并挂载镜像」完成升级".to_string()
+                    } else {
+                        "SHA-256 校验通过，点击「立即安装并重启」完成升级".to_string()
+                    }
                 } else {
                     "更新包已下载完毕，可立即安装".to_string()
                 }),
@@ -679,5 +843,49 @@ mod tests {
             "/Applications/MELUNE.app/Contents/MacOS/melune-desktop",
         ));
         assert_eq!(mac_dmg.mode, "dmg");
+    }
+
+    #[test]
+    fn cross_platform_update_artifact_guard_blocks_wrong_os_packages() {
+        assert_eq!(normalize_rust_arch("aarch64"), "arm64");
+        assert_eq!(normalize_rust_arch("x86_64"), "x64");
+
+        assert_eq!(
+            default_update_file_name_for_os("macos", "2.8.5-beta.2", "arm64"),
+            "MELUNE-v2.8.5-beta.2-macOS-arm64.dmg"
+        );
+        assert_eq!(
+            default_update_file_name_for_os("macos", "2.8.5-beta.2", "x64"),
+            "MELUNE-v2.8.5-beta.2-macOS-x64.dmg"
+        );
+        assert_eq!(
+            default_update_file_name_for_os("windows", "2.8.5-beta.2", "x64"),
+            "MELUNE-v2.8.5-beta.2-x64-setup.exe"
+        );
+
+        assert!(validate_update_artifact_for_os(
+            "macos",
+            "MELUNE-v2.8.5-beta.2-x64-setup.exe",
+            &["https://github.com/HaydenXue/puretone/releases/download/desktop-v2.8.5/MELUNE-v2.8.5-x64-setup.exe"]
+        )
+        .is_err());
+        assert!(validate_update_artifact_for_os(
+            "macos",
+            "MELUNE-v2.8.5-beta.2-macOS-arm64.dmg",
+            &["https://github.com/HaydenXue/puretone/releases/download/macos-v2.8.5-beta.2/MELUNE-v2.8.5-beta.2-macOS-arm64.dmg"]
+        )
+        .is_ok());
+        assert!(validate_update_artifact_for_os(
+            "windows",
+            "MELUNE-v2.8.5-beta.2-macOS-arm64.dmg",
+            &["https://github.com/HaydenXue/puretone/releases/download/macos-v2.8.5-beta.2/MELUNE-v2.8.5-beta.2-macOS-arm64.dmg"]
+        )
+        .is_err());
+        assert!(validate_update_artifact_for_os(
+            "windows",
+            "MELUNE-v2.8.5-beta.2-x64-setup.exe",
+            &["https://github.com/HaydenXue/puretone/releases/download/desktop-v2.8.5-beta.2/MELUNE-v2.8.5-beta.2-x64-setup.exe"]
+        )
+        .is_ok());
     }
 }

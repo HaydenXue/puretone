@@ -51,6 +51,23 @@ export interface DeviceIdentity {
 export interface VerificationChallenge {
   eventId: string;
   ssaCode?: string;
+  route?: string;
+  sourceLabel?: string;
+}
+
+export function resolveKugouRouteSourceLabel(route?: string): string {
+  const norm = String(route || '').trim().toLowerCase();
+  if (!norm) return '酷狗接口';
+  if (norm.startsWith('/login') || norm.startsWith('/captcha')) return '账号登录验证';
+  if (norm.startsWith('/team/')) return '自动组队活动';
+  if (norm.startsWith('/youth/')) return '每日签到领 VIP';
+  if (norm.startsWith('/user/cloud') || norm.startsWith('/cloud/')) return '私人音乐云盘';
+  if (norm.startsWith('/user/playlist') || norm.startsWith('/playlist/')) return '歌单数据同步';
+  if (norm.startsWith('/user/')) return '账号资料与权益';
+  if (norm.startsWith('/song/') || norm.startsWith('/privilege/') || norm.startsWith('/audio/')) return '歌曲音频播放';
+  if (norm.startsWith('/search')) return '搜索服务';
+  if (norm.startsWith('/comment/')) return '评论区';
+  return '酷狗接口';
 }
 
 type VerificationHandler = (challenge: VerificationChallenge) => Promise<boolean>;
@@ -1054,20 +1071,27 @@ export interface KugouCallOptions {
   skipVerification?: boolean;
 }
 
-function extractChallenge(resOrErr: any): VerificationChallenge | null {
+function extractChallenge(resOrErr: any, route?: string): VerificationChallenge | null {
   const body = resOrErr?.body ?? resOrErr?.response?.body ?? resOrErr;
   const headers = resOrErr?.headers ?? resOrErr?.response?.headers ?? {};
   const ssa =
     body?.ssaCode ??
     body?.ssa_code ??
     body?.data?.ssaCode ??
+    body?.data?.ssa_code ??
     headers?.['ssa-code'] ??
     headers?.['SSA-CODE'] ??
     '';
   const eventId = body?.data?.event_id ?? body?.event_id ?? ssa ?? '';
   const norm = String(eventId || '').trim();
   if (!norm) return null;
-  return { eventId: norm, ssaCode: String(ssa || norm).trim() };
+  const cleanRoute = route ? String(route).trim() : undefined;
+  return {
+    eventId: norm,
+    ssaCode: String(ssa || norm).trim(),
+    route: cleanRoute,
+    sourceLabel: resolveKugouRouteSourceLabel(cleanRoute),
+  };
 }
 
 export async function callKugouRoute(
@@ -1145,7 +1169,7 @@ export async function callKugouRoute(
   try {
     const res = await execute();
     if (!options.skipVerification && verificationHandler) {
-      const challenge = extractChallenge(res);
+      const challenge = extractChallenge(res, normalizedRoute);
       const errCode = Number(res?.body?.error_code ?? res?.body?.errcode ?? 0);
       if (challenge && (errCode === 20028 || res.status !== 200)) {
         const passed = await verificationHandler(challenge);
@@ -1155,7 +1179,7 @@ export async function callKugouRoute(
     return res;
   } catch (err: any) {
     if (!options.skipVerification && verificationHandler) {
-      const challenge = extractChallenge(err);
+      const challenge = extractChallenge(err, normalizedRoute);
       if (challenge) {
         const passed = await verificationHandler(challenge);
         if (passed) return execute();

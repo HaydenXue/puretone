@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconDownload from '@iconify/icons-tabler/download';
+import iconCopy from '@iconify/icons-tabler/copy';
 import iconExternalLink from '@iconify/icons-tabler/external-link';
 import iconX from '@iconify/icons-tabler/x';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
@@ -10,7 +11,11 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { isIosUiMode } from '@/platform/runtime';
-import { formatBytes, skipUpdateVersion } from '@/services/update/updateService';
+import {
+  DEFAULT_IOS_ALTSTORE_SOURCE_URL,
+  formatBytes,
+  skipUpdateVersion,
+} from '@/services/update/updateService';
 import PureToneMark from './PureToneMark.vue';
 import ChangelogCardView from './ChangelogCardView.vue';
 
@@ -173,6 +178,13 @@ async function handleOpenBrowser() {
   await echoSystem.openExternalUrl(preferredUrl);
 }
 
+async function handleCopyIosSource() {
+  echoSystem.haptic('success');
+  const sourceUrl = info.value?.altstoreSourceUrl || DEFAULT_IOS_ALTSTORE_SOURCE_URL;
+  await echoSystem.copyToClipboard(sourceUrl);
+  ui.showToast('已复制 SideStore / AltStore 官方源地址，打开侧载工具即可刷新更新', 3400);
+}
+
 async function handleSkip() {
   if (!info.value) return;
   echoSystem.haptic('selection');
@@ -292,6 +304,17 @@ async function handleSkip() {
 
           <div class="grid grid-cols-2 gap-2">
             <button
+              v-if="isIos || info.platform === 'ios'"
+              type="button"
+              class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center am-tap px-2"
+              data-ios-copy-altstore-source-btn
+              @click="handleCopyIosSource"
+            >
+              <Icon :icon="iconCopy" class="w-4 h-4 shrink-0 mr-1.5" />
+              <span class="truncate">复制 SideStore 源</span>
+            </button>
+            <button
+              v-else
               type="button"
               class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center am-tap"
               @click="handleOpenBrowser"

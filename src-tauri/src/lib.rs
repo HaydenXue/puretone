@@ -39,6 +39,10 @@ pub struct AppLaunchFlags {
     pub pending_open_plugin_id: Option<String>,
     pub version_name: String,
     pub version_code: u32,
+    pub os: String,
+    pub arch: String,
+    pub native_arch: String,
+    pub is_rosetta: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -629,12 +633,17 @@ fn echo_sys_launch_flags(
         .lock()
         .ok()
         .and_then(|mut g| g.take());
+    let host = updater::detect_host_runtime_arch();
     AppLaunchFlags {
         open_now_playing: false,
         pending_deep_link: deep,
         pending_open_plugin_id: None,
         version_name: app.package_info().version.to_string(),
         version_code: 83,
+        os: host.os,
+        arch: host.arch,
+        native_arch: host.native_arch,
+        is_rosetta: host.is_rosetta,
     }
 }
 

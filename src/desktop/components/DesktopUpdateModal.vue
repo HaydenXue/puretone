@@ -19,7 +19,11 @@ import {
   type DesktopUpdateProgressEvent,
 } from '@/platform/tauriBridges';
 import { isDesktopRuntime, isMacDesktopRuntime } from '@/platform/runtime';
-import { skipUpdateVersion } from '@/services/update/updateService';
+import {
+  skipUpdateVersion,
+  type DesktopMacArch,
+  type ReleaseArchVariant,
+} from '@/services/update/updateService';
 import PureToneMark from '@/components/PureToneMark.vue';
 import ChangelogCardView from '@/components/ChangelogCardView.vue';
 
@@ -33,6 +37,51 @@ const installMode = ref<DesktopInstallModeInfo>({
   installDir: '',
   canSelfInstall: true,
 });
+
+const isMac = computed(
+  () => info.value?.platform === 'macos' || installMode.value.os === 'macos' || isMacDesktopRuntime(),
+);
+const macArchVariants = computed<ReleaseArchVariant[]>(() => {
+  if (!isMac.value) return [];
+  return info.value?.archVariants || [];
+});
+const selectedMacArch = ref<DesktopMacArch>('arm64');
+const activeMacVariant = computed<ReleaseArchVariant | null>(() => {
+  if (!isMac.value || !macArchVariants.value.length) return null;
+  return (
+    macArchVariants.value.find((v) => v.arch === selectedMacArch.value) ||
+    macArchVariants.value[0] ||
+    null
+  );
+});
+const effectiveFileName = computed(() => {
+  const rel = info.value;
+  if (!rel) return '';
+  if (activeMacVariant.value?.fileName) return activeMacVariant.value.fileName;
+  if (rel.apkFileName) return rel.apkFileName;
+  if (isMac.value) return `MELUNE-v${rel.latestVersion}-macOS-${selectedMacArch.value}.dmg`;
+  return `MELUNE-v${rel.latestVersion}-x64-setup.exe`;
+});
+const effectiveSha256 = computed(() => activeMacVariant.value?.sha256 ?? info.value?.apkSha256);
+const effectiveSizeBytes = computed(() => activeMacVariant.value?.sizeBytes || info.value?.apkSizeBytes || 0);
+const effectiveCandidates = computed(() => {
+  if (activeMacVariant.value?.downloadCandidates?.length) return activeMacVariant.value.downloadCandidates;
+  if (info.value?.downloadCandidates?.length) return info.value.downloadCandidates;
+  if (activeMacVariant.value?.downloadUrl) {
+    return [{ url: activeMacVariant.value.downloadUrl, label: 'GitHub 直连' }];
+  }
+  return info.value?.apkUrl ? [{ url: info.value.apkUrl, label: 'GitHub 直连' }] : [];
+});
+const effectiveArchBadgeLabel = computed(() => {
+  if (!isMac.value) return '';
+  return selectedMacArch.value === 'x64' ? 'Intel (x86_64)' : 'Apple Silicon (arm64)';
+});
+const showRosettaCorrectionTip = computed(
+  () =>
+    isMac.value &&
+    Boolean(info.value?.isRosetta || installMode.value.isRosetta) &&
+    selectedMacArch.value === 'arm64',
+);
 
 const stage = ref<'idle' | 'downloading' | 'verifying' | 'ready' | 'error'>('idle');
 const progressPercent = ref(0);
@@ -68,32 +117,54 @@ const publishedDate = computed(() => {
 });
 
 const sizeLabel = computed(() => {
-  const bytes = totalBytes.value || info.value?.apkSizeBytes || 0;
+  const bytes = totalBytes.value || effectiveSizeBytes.value || 0;
   return bytes > 0 ? formatBytes(bytes) : '';
 });
 
-const isPortable = computed(() => installMode.value.mode === 'portable');
+const isPortable = computed(() => !isMac.value && installMode.value.mode === 'portable');
+
+function resetDownloadUi() {
+  stage.value = 'idle';
+  progressPercent.value = 0;
+  downloadedBytes.value = 0;
+  totalBytes.value = effectiveSizeBytes.value || 0;
+  speedBytesPerSec.value = 0;
+  activeMirrorLabel.value = '';
+  downloadedFilePath.value = '';
+  verifiedSha256.value = false;
+  actualSha256.value = '';
+  statusMessage.value = '';
+  installing.value = false;
+}
+
+function selectMacArch(arch: DesktopMacArch) {
+  if (selectedMacArch.value === arch) return;
+  if (stage.value === 'downloading') {
+    void cancelDownload();
+  }
+  selectedMacArch.value = arch;
+  resetDownloadUi();
+}
 
 watch(
-  () => ui.updateReleaseInfo?.latestVersion,
+  () => [ui.updateReleaseInfo?.latestVersion, ui.updateReleaseInfo?.targetArch, ui.updateReleaseInfo?.detectedNativeArch],
   () => {
-    stage.value = 'idle';
-    progressPercent.value = 0;
-    downloadedBytes.value = 0;
-    totalBytes.value = info.value?.apkSizeBytes || 0;
-    speedBytesPerSec.value = 0;
-    activeMirrorLabel.value = '';
-    downloadedFilePath.value = '';
-    verifiedSha256.value = false;
-    actualSha256.value = '';
-    statusMessage.value = '';
-    installing.value = false;
+    const preferred =
+      info.value?.targetArch ||
+      info.value?.detectedNativeArch ||
+      (installMode.value.nativeArch === 'x64' ? 'x64' : 'arm64');
+    selectedMacArch.value = preferred === 'x64' ? 'x64' : 'arm64';
+    resetDownloadUi();
   },
+  { immediate: true },
 );
 
 onMounted(async () => {
   if (!isDesktopRuntime()) return;
   installMode.value = await tauriSystemBridge.getInstallMode().catch(() => installMode.value);
+  if (!info.value?.targetArch && !info.value?.detectedNativeArch && installMode.value.nativeArch === 'x64') {
+    selectedMacArch.value = 'x64';
+  }
   unlistenProgress = await tauriSystemBridge.onDesktopUpdateProgress((ev: DesktopUpdateProgressEvent) => {
     if (ev.stage === 'downloading') {
       stage.value = 'downloading';
@@ -134,8 +205,10 @@ async function startInAppDownload() {
   const rel = info.value;
   if (!rel || stage.value === 'downloading' || stage.value === 'verifying') return;
 
+  const candidates = effectiveCandidates.value;
+
   if (!isDesktopRuntime()) {
-    const url = rel.downloadCandidates?.[0]?.url || rel.apkUrl || rel.htmlUrl;
+    const url = candidates[0]?.url || rel.apkUrl || rel.htmlUrl;
     if (url) await echoSystem.openExternalUrl(url);
     return;
   }
@@ -144,19 +217,10 @@ async function startInAppDownload() {
   progressPercent.value = 0;
   statusMessage.value = '正在选择最快国内镜像节点...';
   try {
-    const candidates =
-      rel.downloadCandidates && rel.downloadCandidates.length > 0
-        ? rel.downloadCandidates
-        : rel.apkUrl
-          ? [{ url: rel.apkUrl, label: 'GitHub 直连' }]
-          : [];
-
     const res = await tauriSystemBridge.downloadDesktopUpdate({
       version: rel.latestVersion,
-      fileName:
-        rel.apkFileName ||
-        (isMacDesktopRuntime() ? `MELUNE-v${rel.latestVersion}-macOS-arm64.dmg` : `MELUNE-v${rel.latestVersion}-x64-setup.exe`),
-      expectedSha256: rel.apkSha256 || undefined,
+      fileName: effectiveFileName.value,
+      expectedSha256: effectiveSha256.value || undefined,
       candidates,
     });
 
@@ -254,7 +318,7 @@ function closeModal() {
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="text-[18px] font-bold tracking-tight text-[var(--text-primary)] m-0">
-                  发现弥音 PC 新版本
+                  {{ isMac ? '发现弥音 macOS 新版本' : '发现弥音 PC 新版本' }}
                 </h2>
                 <span
                   class="px-2 py-0.5 rounded-full text-[11px] font-bold"
@@ -265,6 +329,13 @@ function closeModal() {
                   "
                 >
                   {{ info.isPrerelease ? 'Beta 测试版' : '正式版' }}
+                </span>
+                <span
+                  v-if="isMac && effectiveArchBadgeLabel"
+                  class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[11px] font-semibold font-mono"
+                  data-macos-arch-badge
+                >
+                  {{ effectiveArchBadgeLabel }}
                 </span>
               </div>
 
@@ -283,16 +354,56 @@ function closeModal() {
                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)]"
                 >
                   <Icon :icon="iconSparkles" class="w-3 h-3 am-accent-text" />
-                  <span>{{ isPortable ? '便携版 (Portable)' : '安装版 · 支持一键覆盖升级并重启' }}</span>
+                  <span>
+                    {{
+                      isMac
+                        ? 'macOS 原生镜像 (.dmg) · 校验后自动挂载'
+                        : isPortable
+                          ? '便携版 (Portable)'
+                          : '安装版 · 支持一键覆盖升级并重启'
+                    }}
+                  </span>
                 </span>
                 <span
-                  v-if="info.apkSha256"
+                  v-if="effectiveSha256"
                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#34c759]/12 text-[#249c43] dark:text-[#4ade80] text-[11px] font-semibold"
                 >
                   <Icon :icon="iconShieldCheck" class="w-3 h-3" />
                   <span>SHA-256 校验保护</span>
                 </span>
               </div>
+
+              <!-- macOS Native Chip Architecture Switcher (Apple Silicon vs Intel) -->
+              <div
+                v-if="isMac && macArchVariants.length > 1"
+                class="mt-2.5 flex items-center gap-2 flex-wrap"
+                data-macos-arch-switcher
+              >
+                <span class="text-[11px] font-medium text-[var(--text-secondary)]">芯片架构：</span>
+                <div class="inline-flex items-center p-0.5 rounded-[9px] bg-[var(--bg-subtle)] border border-[var(--hairline)]">
+                  <button
+                    v-for="variant in macArchVariants"
+                    :key="variant.arch"
+                    type="button"
+                    class="h-6.5 px-2.5 rounded-[7px] border-0 text-[11px] font-semibold cursor-pointer transition-colors"
+                    :class="
+                      selectedMacArch === variant.arch
+                        ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm'
+                        : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    "
+                    :data-macos-arch-option="variant.arch"
+                    @click="selectMacArch(variant.arch)"
+                  >
+                    {{ variant.label }}
+                  </button>
+                </div>
+              </div>
+              <p
+                v-if="showRosettaCorrectionTip"
+                class="mt-1.5 mb-0 text-[11px] text-[#d97706] font-medium"
+              >
+                检测到当前为 Rosetta 2 转译运行，已为您自动切换为 Apple Silicon 原生 arm64 安装包。
+              </p>
             </div>
 
             <button
@@ -415,7 +526,7 @@ function closeModal() {
                   @click="revealDownloadedInstaller"
                 >
                   <Icon :icon="iconFolderOpen" class="w-4 h-4" />
-                  <span>打开目录</span>
+                  <span>{{ isMac ? '在访达中显示' : '打开目录' }}</span>
                 </button>
                 <button
                   type="button"
@@ -424,7 +535,19 @@ function closeModal() {
                   @click="installAndRestart"
                 >
                   <Icon :icon="iconCheck" class="w-4 h-4" />
-                  <span>{{ isPortable ? '定位便携压缩包' : installing ? '正在启动安装...' : '立即安装并重启' }}</span>
+                  <span>
+                    {{
+                      isMac
+                        ? installing
+                          ? '正在挂载镜像...'
+                          : '打开并挂载镜像 (.dmg)'
+                        : isPortable
+                          ? '定位便携压缩包'
+                          : installing
+                            ? '正在启动安装...'
+                            : '立即安装并重启'
+                    }}
+                  </span>
                 </button>
               </template>
 

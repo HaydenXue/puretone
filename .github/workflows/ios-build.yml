@@ -118,10 +118,10 @@ jobs:
           cat > "$OUT_DIR/release-notes.md" <<EOF
           ### 弥音 · MELUNE iOS & iPadOS ${RAW_TAG}（纯 Swift 原生旗舰无损版 · iPhone & iPad 通用）
 
-          - **单一通用 `.ipa`（iPhone + iPadOS 15.0+）**：iPad 横屏/分屏自动展开原生液态玻璃双栏，并新增外接妙控键盘快捷键（`Space` 播放/暂停、`⌘F` 搜索、`⌘←/→` 切歌、`Esc` 关闭浮层）。
+          - **单一通用 \`.ipa\`（iPhone + iPadOS 15.0+）**：iPad 横屏/分屏自动展开原生液态玻璃双栏，并新增外接妙控键盘快捷键（\`Space\` 播放/暂停、\`⌘F\` 搜索、\`⌘←/→\` 切歌、\`Esc\` 关闭浮层）。
           - **纯 Swift 双 Deck \`AVAudioEngine\` + \`Accelerate/vDSP\` 音频内核**：硬件解码无损 FLAC / ALAC / WAV / MP3 / AAC，内置 10 段参数均衡器（31Hz–16kHz）、实时 Mid-Side 人声消除、空间音频混响、真正等功率双 Deck 交叉淡入淡出与 0ms 无缝切歌。
           - **Apple 生态独占高定体验**：iOS 画中画悬浮歌词（PiP）、AirPlay 2 原生音频路由、Metal 120Hz ProMotion 光学液态玻璃与 CoreHaptics 线性触觉反馈。
-          - **全端功能完整对等**：网易云同源 YRC 逐字歌词对齐、`Aa` 歌词外观浮层、重启记忆播放曲目与进度、每日推荐次级菜单 + 5 秒撤销、收藏歌单完整拉取与纯空壳 LX 自定义源适配器。
+          - **全端功能完整对等**：网易云同源 YRC 逐字歌词对齐、\`Aa\` 歌词外观浮层、重启记忆播放曲目与进度、每日推荐次级菜单 + 5 秒撤销、收藏歌单完整拉取与纯空壳 LX 自定义源适配器。
 
           #### 零门槛一键安装（支持 SideStore / AltStore / TrollStore / Feather / ESign / Sideloadly）
           - **SideStore / AltStore / Feather / ESign 官方源（推荐 · 自动检测更新）**：
