@@ -535,9 +535,9 @@ public class EchoSystemPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
     }
 
     @objc func getLaunchFlags(_ call: CAPPluginCall) {
-        let versionName = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.8.5-beta.2"
-        let versionCodeStr = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "83"
-        let versionCode = Int(versionCodeStr) ?? 83
+        let versionName = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.8.5"
+        let versionCodeStr = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "84"
+        let versionCode = Int(versionCodeStr) ?? 84
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         let pending = Self.pendingDeepLink
         Self.pendingDeepLink = ""

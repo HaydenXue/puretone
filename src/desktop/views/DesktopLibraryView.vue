@@ -9,7 +9,10 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
 import iconSearch from '@iconify/icons-tabler/search';
 import iconUser from '@iconify/icons-tabler/user';
-import type { PlaylistSummary } from '@/types/music';
+import iconUserHeart from '@iconify/icons-tabler/user-heart';
+import iconUserCheck from '@iconify/icons-tabler/user-check';
+import iconRefresh from '@iconify/icons-tabler/refresh';
+import type { ArtistSummary, PlaylistSummary } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { readPlaylistSnapshot } from '@/services/playback/playlistSnapshotCache';
@@ -21,6 +24,7 @@ import { useI18n } from '@/i18n';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import DesktopEmptyState from '../components/DesktopEmptyState.vue';
 import DesktopCreatePlaylistPopover, { type AnchorBox } from '../components/DesktopCreatePlaylistPopover.vue';
+import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
 import { useDesktopStore } from '../desktopState';
 import DesktopCoverCard from '../components/DesktopCoverCard.vue';
 
@@ -34,8 +38,15 @@ const ui = useUiStore();
 const desktop = useDesktopStore();
 const { t } = useI18n();
 
+const activeLibraryTab = ref<'playlists' | 'artists'>('playlists');
 const filterText = ref('');
 const filterInputRef = ref<HTMLInputElement | null>(null);
+
+const followedArtists = ref<ArtistSummary[]>([]);
+const loadingArtists = ref(false);
+const artistsLoaded = ref(false);
+const artistsError = ref('');
+const unfollowingArtistIds = ref<Record<string, boolean>>({});
 
 function matchesFilter(pl: PlaylistSummary): boolean {
   const q = filterText.value.trim().toLowerCase();
@@ -45,6 +56,65 @@ function matchesFilter(pl: PlaylistSummary): boolean {
 
 const filteredCreated = computed(() => playlistsStore.createdPlaylists.filter(matchesFilter));
 const filteredCollected = computed(() => playlistsStore.collectedPlaylists.filter(matchesFilter));
+const filteredFollowedArtists = computed(() => {
+  const q = filterText.value.trim().toLowerCase();
+  if (!q) return followedArtists.value;
+  return followedArtists.value.filter((a) => a.name.toLowerCase().includes(q));
+});
+
+function formatArtistFans(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(1)}亿粉丝`;
+  if (n >= 10_000) return `${(n / 10_000).toFixed(1)}万粉丝`;
+  return `${n} 粉丝`;
+}
+
+async function fetchFollowedArtists(force = false) {
+  if (!accounts.isLoggedIn) {
+    followedArtists.value = [];
+    artistsLoaded.value = false;
+    artistsError.value = '';
+    return;
+  }
+  if (loadingArtists.value || (!force && artistsLoaded.value)) return;
+  loadingArtists.value = true;
+  artistsError.value = '';
+  try {
+    followedArtists.value = await kugouApi.getFollowedArtists();
+    artistsLoaded.value = true;
+  } catch (e: any) {
+    artistsError.value = e?.message || '拉取已关注歌手失败，请稍后重试';
+  } finally {
+    loadingArtists.value = false;
+  }
+}
+
+function openArtistDetail(artist: ArtistSummary) {
+  void router.push({
+    path: `/artist/${encodeURIComponent(artist.id)}`,
+    query: { name: artist.name, avatar: artist.avatar },
+  });
+}
+
+async function handleUnfollowArtist(artist: ArtistSummary) {
+  if (unfollowingArtistIds.value[artist.id]) return;
+  unfollowingArtistIds.value = { ...unfollowingArtistIds.value, [artist.id]: true };
+  try {
+    const ok = await kugouApi.setArtistFollow(artist.id, false);
+    if (ok) {
+      followedArtists.value = followedArtists.value.filter((a) => a.id !== artist.id);
+      ui.showToast(`已取消关注 ${artist.name}`);
+    } else {
+      ui.showToast('取消关注失败，请稍后重试');
+    }
+  } catch {
+    ui.showToast('取消关注失败，请检查网络');
+  } finally {
+    const next = { ...unfollowingArtistIds.value };
+    delete next[artist.id];
+    unfollowingArtistIds.value = next;
+  }
+}
 
 // Non-blocking macOS anchored Create Playlist popover state
 const createPopoverOpen = ref(false);
@@ -171,8 +241,19 @@ async function confirmDeletePlaylist() {
   }
 }
 
-onMounted(() => void playlistsStore.fetchPlaylists(true));
-watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlaylists(true));
+onMounted(() => {
+  void playlistsStore.fetchPlaylists(true);
+  if (activeLibraryTab.value === 'artists') void fetchFollowedArtists(false);
+});
+watch(() => accounts.activeAccount?.userid, () => {
+  artistsLoaded.value = false;
+  followedArtists.value = [];
+  void playlistsStore.fetchPlaylists(true);
+  if (activeLibraryTab.value === 'artists') void fetchFollowedArtists(true);
+});
+watch(activeLibraryTab, (tab) => {
+  if (tab === 'artists') void fetchFollowedArtists(false);
+});
 watch(
   () => desktop.pageFilterFocusSeq,
   (seq) => {
@@ -186,16 +267,33 @@ watch(
     <div class="dt-stage-container">
       <!-- Apple Music Frameless Library Header -->
     <header class="dt-page-header">
-      <div class="flex items-baseline gap-3 min-w-0">
-        <h1 class="dt-apple-title">
-          {{ t('library.title') }}
-        </h1>
-        <span
+      <div class="flex items-center gap-3 min-w-0 flex-wrap">
+        <div class="flex items-baseline gap-3 min-w-0">
+          <h1 class="dt-apple-title">
+            {{ t('library.title') }}
+          </h1>
+          <span
+            v-if="accounts.isLoggedIn"
+            class="text-[13px] font-medium text-[var(--text-secondary)] tabular-nums"
+          >
+            {{
+              activeLibraryTab === 'artists'
+                ? `${followedArtists.length} 位歌手`
+                : t('desktop.library.playlistCount', { count: playlistsStore.playlists.length })
+            }}
+          </span>
+        </div>
+
+        <DesktopSegmentedGlider
           v-if="accounts.isLoggedIn"
-          class="text-[13px] font-medium text-[var(--text-secondary)] tabular-nums"
-        >
-          {{ t('desktop.library.playlistCount', { count: playlistsStore.playlists.length }) }}
-        </span>
+          :model-value="activeLibraryTab"
+          :options="[
+            { id: 'playlists', label: '歌单' },
+            { id: 'artists', label: '关注的歌手' },
+          ]"
+          data-desktop-library-tab
+          @update:model-value="(val) => (activeLibraryTab = val === 'artists' ? 'artists' : 'playlists')"
+        />
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
@@ -222,7 +320,18 @@ watch(
         </div>
 
         <button
-          v-if="accounts.isLoggedIn"
+          v-if="accounts.isLoggedIn && activeLibraryTab === 'artists'"
+          type="button"
+          class="dt-ghost-btn !h-8.5 !px-3.5 !rounded-lg !text-[12.5px] cursor-pointer"
+          :disabled="loadingArtists"
+          @click="fetchFollowedArtists(true)"
+        >
+          <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="loadingArtists ? 'animate-spin' : ''" />
+          <span>刷新列表</span>
+        </button>
+
+        <button
+          v-else-if="accounts.isLoggedIn"
           type="button"
           class="dt-spring-press h-8.5 px-3.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-92 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           data-library-new-playlist-btn
@@ -263,6 +372,92 @@ watch(
         </button>
       </template>
     </DesktopEmptyState>
+
+    <template v-else-if="activeLibraryTab === 'artists'">
+      <section class="mt-7" data-desktop-library-followed-artists>
+        <div
+          v-if="loadingArtists && !followedArtists.length"
+          class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-5"
+        >
+          <div v-for="i in 6" :key="i" class="flex flex-col items-center gap-2.5 p-4 rounded-[18px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-hairline)]">
+            <div class="w-24 h-24 rounded-full dt-skeleton-shimmer" />
+            <div class="h-3.5 w-20 rounded dt-skeleton-shimmer" />
+          </div>
+        </div>
+
+        <div
+          v-else-if="artistsError && !followedArtists.length"
+          class="dt-liquid-card rounded-[16px] px-5 py-10 text-center space-y-3"
+        >
+          <div class="text-[13.5px] text-[var(--text-secondary)]">{{ artistsError }}</div>
+          <button
+            type="button"
+            class="dt-spring-press h-8.5 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer"
+            @click="fetchFollowedArtists(true)"
+          >
+            重新加载
+          </button>
+        </div>
+
+        <DesktopEmptyState
+          v-else-if="!filteredFollowedArtists.length"
+          class="mt-6"
+          :icon="iconUserHeart"
+          :title="filterText ? '未找到匹配的已关注歌手' : '还没有关注的歌手'"
+          :description="filterText ? '请尝试更换关键词检索' : '在任意歌手主页点击「关注」，即可在此统一浏览并快速跳转。'"
+        />
+
+        <div
+          v-else
+          class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-4"
+        >
+          <div
+            v-for="artist in filteredFollowedArtists"
+            :key="artist.id"
+            class="group/artist rounded-[20px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-hairline)] hover:border-[var(--accent)]/40 p-4 flex flex-col items-center text-center transition-colors"
+            data-desktop-followed-artist-card
+          >
+            <button
+              type="button"
+              class="w-full bg-transparent border-0 p-0 flex flex-col items-center cursor-pointer"
+              @click="openArtistDetail(artist)"
+            >
+              <div class="w-24 h-24 rounded-full overflow-hidden bg-[var(--bg-subtle)] shadow-sm">
+                <img
+                  v-if="artist.avatar"
+                  :src="artist.avatar"
+                  :alt="artist.name"
+                  class="w-full h-full object-cover transition-transform duration-300 group-hover/artist:scale-105"
+                  loading="lazy"
+                />
+                <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
+                  <Icon :icon="iconUserHeart" class="w-9 h-9" />
+                </div>
+              </div>
+              <div class="mt-3 text-[14px] font-semibold text-[var(--text-primary)] truncate w-full">
+                {{ artist.name }}
+              </div>
+              <div
+                v-if="formatArtistFans(artist.fansCount)"
+                class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums truncate w-full"
+              >
+                {{ formatArtistFans(artist.fansCount) }}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              class="mt-3 h-7 px-3 rounded-full bg-[var(--bg-subtle)] hover:bg-[#ff3b30]/12 hover:text-[#ff3b30] text-[11.5px] font-semibold text-[var(--text-secondary)] border-0 inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+              :disabled="Boolean(unfollowingArtistIds[artist.id])"
+              @click.stop="handleUnfollowArtist(artist)"
+            >
+              <Icon :icon="iconUserCheck" class="w-3.5 h-3.5" />
+              <span>{{ unfollowingArtistIds[artist.id] ? '处理中…' : '已关注' }}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </template>
 
     <template v-else>
       <!-- Created Playlists 5-6 Column Grid -->

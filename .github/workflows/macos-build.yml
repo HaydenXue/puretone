@@ -153,8 +153,8 @@ jobs:
 
           - **原生 Apple Music Tahoe 窗口美学**：无边框 Overlay 沉浸顶栏、原生红黄绿交通灯、macOS \`NSVisualEffectMaterial::HudWindow\` 液态毛玻璃与 Apple Metal 高饱和通透质感。
           - **macOS 顶部菜单栏实时歌词**：状态栏自动展示当前播放逐句歌词（刘海屏自适应截断），左键点击即呼出顶部下拉式 Liquid Glass 控制面板，并支持在设置中随时开关。
-          - **完整 macOS 原生菜单与 ⌘ 快捷键**：补齐 App / 编辑（\`⌘C/V/X/A/Z\` 彻底可用）/ 播放控制 / 窗口菜单栏，支持 Dock 图标点击恢复主窗口与独立 \`.dmg\` 挂载更新通道（\`macos-beta.json\` / \`macos-latest.json\`）。
-          - **全栈能力对等**：Rust 原生双 Deck 无损解码、10 段 EQ、空间音频卷积、私人音乐云盘、独立匿名 WKWebView 官方网页登录、MELUNE Connect 2.0 局域网无缝接力与跨端 NAS 曲库。
+          - **完整 macOS 原生菜单与 ⌘ 快捷键**：补齐 App / 编辑（\`⌘C/V/X/A/Z\` 彻底可用）/ 播放控制 / 窗口菜单栏，支持 Dock 图标点击恢复主窗口与独立 \`.dmg\` 挂载更新通道（\`macos-latest.json\` / \`macos-beta.json\`，Rust 原生区分 Apple Silicon 与 Intel 架构并支持 Rosetta 2 自动纠偏与手动切换）。
+          - **全栈能力对等**：Rust 原生双 Deck 无损解码、10 段 EQ、空间音频卷积、Aa 歌词外观、资料库已关注歌手、私人音乐云盘、登录风控自救、独立匿名 WKWebView 官方网页登录、MELUNE Connect 2.0 局域网无缝接力与跨端 NAS 曲库。
 
           #### 首次安装与开源自签说明（免费开源 · 零商业证书）
           1. Apple Silicon（M1/M2/M3/M4）请下载 \`${ARM64_NAME}\`；Intel Mac 请下载 \`${X64_NAME}\`。

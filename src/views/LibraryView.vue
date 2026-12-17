@@ -5,6 +5,7 @@ import { Icon } from '@iconify/vue';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconClock from '@iconify/icons-tabler/clock';
 import iconCloud from '@iconify/icons-tabler/cloud';
+import iconUserHeart from '@iconify/icons-tabler/user-heart';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlus from '@iconify/icons-tabler/plus';
@@ -380,28 +381,52 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
               </div>
             </div>
           </div>
-        <!-- Apple Music Hairline Grouped Entry: Cloud Disk (Mobile full-width below; Tablet 3rd Hero Tile!) -->
-        <button
-          type="button"
-          class="col-span-2 md:col-span-1 mt-0 w-full rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 md:py-4 flex md:flex-col items-center md:items-start justify-between gap-3 text-left shadow-xs am-tap"
-          data-library-cloud-entry
-          @click="echoSystem.haptic('light'); router.push('/cloud')"
-        >
-          <div class="flex md:flex-col items-center md:items-start gap-3 md:gap-2 min-w-0 flex-1">
-            <span class="w-9 h-9 rounded-xl bg-[#007aff]/12 text-[#007aff] dark:bg-[#0a84ff]/16 dark:text-[#0a84ff] flex items-center justify-center shrink-0">
-              <Icon :icon="iconCloud" class="w-5 h-5" />
-            </span>
-            <div class="min-w-0 md:mt-auto">
-              <div class="text-[15px] font-semibold text-[var(--text-primary)] leading-tight truncate">
-                我的音乐云盘
-              </div>
-              <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
-                {{ accounts.isLoggedIn ? '酷狗私有云曲库 · 跨端同步流式播放' : '登录后同步你的酷狗云盘曲目' }}
+        <!-- Apple Music Hairline Grouped Entry: Cloud Disk & Followed Artists -->
+        <div class="col-span-2 md:col-span-1 grid grid-cols-1 gap-2.5">
+          <button
+            type="button"
+            class="w-full rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+            data-library-cloud-entry
+            @click="echoSystem.haptic('light'); router.push('/cloud')"
+          >
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <span class="w-9 h-9 rounded-xl bg-[#007aff]/12 text-[#007aff] dark:bg-[#0a84ff]/16 dark:text-[#0a84ff] flex items-center justify-center shrink-0">
+                <Icon :icon="iconCloud" class="w-5 h-5" />
+              </span>
+              <div class="min-w-0">
+                <div class="text-[15px] font-semibold text-[var(--text-primary)] leading-tight truncate">
+                  我的音乐云盘
+                </div>
+                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
+                  {{ accounts.isLoggedIn ? '酷狗私有云曲库 · 跨端同步流式播放' : '登录后同步你的酷狗云盘曲目' }}
+                </div>
               </div>
             </div>
-          </div>
-          <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)] shrink-0 md:hidden" />
-        </button>
+            <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)] shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            class="w-full rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+            data-library-followed-artists-entry
+            @click="echoSystem.haptic('light'); router.push('/followed-artists')"
+          >
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/12 text-[#fa2d48] dark:bg-[#ff375f]/16 dark:text-[#ff375f] flex items-center justify-center shrink-0">
+                <Icon :icon="iconUserHeart" class="w-5 h-5" />
+              </span>
+              <div class="min-w-0">
+                <div class="text-[15px] font-semibold text-[var(--text-primary)] leading-tight truncate">
+                  关注的歌手
+                </div>
+                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
+                  {{ accounts.isLoggedIn ? '查看酷狗已关注歌手 · 直达歌手详情' : '登录后同步你关注的酷狗歌手' }}
+                </div>
+              </div>
+            </div>
+            <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)] shrink-0" />
+          </button>
+        </div>
         </div>
       </section>
 

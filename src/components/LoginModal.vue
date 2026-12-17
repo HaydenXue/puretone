@@ -8,13 +8,14 @@ import iconSend from '@iconify/icons-tabler/send';
 import iconQrcode from '@iconify/icons-tabler/qrcode';
 import iconExternalLink from '@iconify/icons-tabler/external-link';
 import iconScan from '@iconify/icons-tabler/scan';
+import iconShieldAlert from '@iconify/icons-tabler/shield-exclamation';
 import { useUiStore } from '@/stores/ui';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePluginsStore } from '@/stores/plugins';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopUiMode } from '@/platform/runtime';
-import { extractAccountFromLogin, kugouApi } from '@/services/kugou/kugouEngine';
+import { extractAccountFromLogin, isKugouRiskControlResponse, kugouApi } from '@/services/kugou/kugouEngine';
 import PureToneMark from './PureToneMark.vue';
 
 const ui = useUiStore();
@@ -39,6 +40,7 @@ const username = ref('');
 const password = ref('');
 const submitting = ref(false);
 const errorMsg = ref('');
+const riskRescue = ref<{ eventId: string; from: 'password' | 'sms'; detail: string } | null>(null);
 
 // WeChat login state
 const wxLoading = ref(false);
@@ -75,6 +77,7 @@ watch(
   () => ui.loginModalOpen,
   (open) => {
     errorMsg.value = '';
+    riskRescue.value = null;
     if (!open) {
       stopAllPolling();
       wxStatusText.value = '';
@@ -88,6 +91,7 @@ watch(
 
 watch(mode, (m) => {
   errorMsg.value = '';
+  riskRescue.value = null;
   stopAllPolling();
   if (m === 'qr' && ui.loginModalOpen) {
     void loadKugouQr();
@@ -98,6 +102,20 @@ watch(mode, (m) => {
     });
   }
 });
+
+function switchToSmsWithPrefill() {
+  const candidate = username.value.trim();
+  if (/^1\d{10}$/.test(candidate)) {
+    mobile.value = candidate;
+  }
+  echoSystem.haptic('selection');
+  mode.value = 'sms';
+}
+
+function switchToLoginMode(target: LoginMode) {
+  echoSystem.haptic('selection');
+  mode.value = target;
+}
 
 async function finishLogin(body: Record<string, any>) {
   const profile = extractAccountFromLogin(body);
@@ -217,8 +235,18 @@ async function handleSendSms() {
   }
   echoSystem.haptic('light');
   errorMsg.value = '';
+  riskRescue.value = null;
   try {
     const res = await kugouApi.sendSmsCode(num);
+    const risk = isKugouRiskControlResponse(res);
+    if (risk.isRisk) {
+      riskRescue.value = {
+        eventId: risk.eventId,
+        from: 'sms',
+        detail: '酷狗服务端对当前设备的短信验证码触发了安全校验，请改用酷狗扫码或微信一键登录。',
+      };
+      return;
+    }
     if (Number(res?.body?.status) === 0) {
       errorMsg.value = String(res?.body?.error_msg || res?.body?.data || '验证码发送失败');
       return;
@@ -234,6 +262,15 @@ async function handleSendSms() {
       }
     }, 1000);
   } catch (e: any) {
+    const risk = isKugouRiskControlResponse(e);
+    if (risk.isRisk) {
+      riskRescue.value = {
+        eventId: risk.eventId,
+        from: 'sms',
+        detail: '酷狗服务端对当前设备的短信验证码触发了安全校验，请改用酷狗扫码或微信一键登录。',
+      };
+      return;
+    }
     errorMsg.value = e?.body?.error_msg || e?.message || '发送验证码失败';
   }
 }
@@ -245,10 +282,29 @@ async function submitSms() {
   }
   submitting.value = true;
   errorMsg.value = '';
+  riskRescue.value = null;
   try {
     const res = await kugouApi.loginBySms(mobile.value.trim(), smsCode.value.trim());
+    const risk = isKugouRiskControlResponse(res);
+    if (risk.isRisk) {
+      riskRescue.value = {
+        eventId: risk.eventId,
+        from: 'sms',
+        detail: '酷狗服务端对本次验证码登录触发了人机安全校验，纯协议通道无法完成滑块，建议直接改用酷狗扫码或微信登录。',
+      };
+      return;
+    }
     await finishLogin(res.body);
   } catch (e: any) {
+    const risk = isKugouRiskControlResponse(e);
+    if (risk.isRisk) {
+      riskRescue.value = {
+        eventId: risk.eventId,
+        from: 'sms',
+        detail: '酷狗服务端对本次验证码登录触发了人机安全校验，纯协议通道无法完成滑块，建议直接改用酷狗扫码或微信登录。',
+      };
+      return;
+    }
     errorMsg.value = e?.body?.error_msg || e?.message || '验证码登录失败';
   } finally {
     submitting.value = false;
@@ -262,10 +318,29 @@ async function submitPassword() {
   }
   submitting.value = true;
   errorMsg.value = '';
+  riskRescue.value = null;
   try {
     const res = await kugouApi.loginByPassword(username.value.trim(), password.value);
+    const risk = isKugouRiskControlResponse(res);
+    if (risk.isRisk) {
+      riskRescue.value = {
+        eventId: risk.eventId,
+        from: 'password',
+        detail: '酷狗服务端对账号密码登录触发了人机滑块风控，纯协议通道无法完成滑块校验，请直接切换下方高通过率方式登录。',
+      };
+      return;
+    }
     await finishLogin(res.body);
   } catch (e: any) {
+    const risk = isKugouRiskControlResponse(e);
+    if (risk.isRisk) {
+      riskRescue.value = {
+        eventId: risk.eventId,
+        from: 'password',
+        detail: '酷狗服务端对账号密码登录触发了人机滑块风控，纯协议通道无法完成滑块校验，请直接切换下方高通过率方式登录。',
+      };
+      return;
+    }
     errorMsg.value = e?.body?.error_msg || e?.message || '账号密码登录失败';
   } finally {
     submitting.value = false;
@@ -539,6 +614,36 @@ async function handleOpenKugouH5() {
             </div>
           </div>
 
+          <div
+            v-if="riskRescue && riskRescue.from === 'sms'"
+            class="rounded-2xl bg-[#ff9500]/10 border border-[#ff9500]/28 p-3.5 space-y-2.5"
+            data-login-risk-rescue
+          >
+            <div class="flex items-start gap-2.5">
+              <Icon :icon="iconShieldAlert" class="w-4.5 h-4.5 text-[#d97706] shrink-0 mt-0.5" />
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="text-[13px] font-semibold text-[var(--text-primary)]">触发酷狗安全校验</div>
+                <p class="text-[12px] text-[var(--text-secondary)] leading-relaxed m-0">{{ riskRescue.detail }}</p>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="h-9 rounded-[10px] am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 am-tap"
+                @click="switchToLoginMode('qr')"
+              >
+                改用酷狗扫码
+              </button>
+              <button
+                type="button"
+                class="h-9 rounded-[10px] bg-[var(--bg-card)] text-[var(--text-primary)] text-[12.5px] font-semibold border border-[var(--hairline)] am-tap"
+                @click="switchToLoginMode('wechat')"
+              >
+                改用微信登录
+              </button>
+            </div>
+          </div>
+
           <p v-if="errorMsg" class="text-[13px] text-[#ff3b30] px-1">{{ errorMsg }}</p>
 
           <button
@@ -556,6 +661,45 @@ async function handleOpenKugouH5() {
             <input v-model="username" type="text" placeholder="酷狗账号 / 手机号" class="am-input" />
             <input v-model="password" type="password" placeholder="密码" class="am-input" />
           </div>
+
+          <div
+            v-if="riskRescue && riskRescue.from === 'password'"
+            class="rounded-2xl bg-[#ff9500]/10 border border-[#ff9500]/28 p-3.5 space-y-2.5"
+            data-login-risk-rescue
+          >
+            <div class="flex items-start gap-2.5">
+              <Icon :icon="iconShieldAlert" class="w-4.5 h-4.5 text-[#d97706] shrink-0 mt-0.5" />
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="text-[13px] font-semibold text-[var(--text-primary)]">密码登录被酷狗安全风控拦截</div>
+                <p class="text-[12px] text-[var(--text-secondary)] leading-relaxed m-0">{{ riskRescue.detail }}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="w-full h-9.5 rounded-[10px] am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 am-tap"
+              data-login-risk-switch-sms
+              @click="switchToSmsWithPrefill"
+            >
+              改用短信验证码登录{{ /^1\d{10}$/.test(username.trim()) ? '（已自动填入手机号）' : '' }}
+            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="h-9 rounded-[10px] bg-[var(--bg-card)] text-[var(--text-primary)] text-[12.5px] font-semibold border border-[var(--hairline)] am-tap"
+                @click="switchToLoginMode('qr')"
+              >
+                改用酷狗扫码
+              </button>
+              <button
+                type="button"
+                class="h-9 rounded-[10px] bg-[var(--bg-card)] text-[var(--text-primary)] text-[12.5px] font-semibold border border-[var(--hairline)] am-tap"
+                @click="switchToLoginMode('wechat')"
+              >
+                改用微信登录
+              </button>
+            </div>
+          </div>
+
           <p v-if="errorMsg" class="text-[13px] text-[#ff3b30] px-1">{{ errorMsg }}</p>
           <button
             type="submit"
@@ -564,6 +708,9 @@ async function handleOpenKugouH5() {
           >
             {{ submitting ? '登录中…' : '登录' }}
           </button>
+          <p class="text-[11.5px] text-[var(--text-tertiary)] text-center leading-relaxed px-2 mb-0" data-password-risk-hint>
+            提示：酷狗对新设备密码登录风控较严，如遇验证建议优先使用「微信」「酷狗扫码」或「验证码」登录。
+          </p>
         </form>
         </div>
       </div>

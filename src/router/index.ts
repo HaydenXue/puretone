@@ -75,6 +75,12 @@ const router = createRouter({
       meta: { tab: 'library', depth: 1, title: 'Cloud' },
     },
     {
+      path: '/followed-artists',
+      name: 'followed-artists',
+      component: () => import('@/views/FollowedArtistsView.vue'),
+      meta: { tab: 'library', depth: 1, title: 'FollowedArtists' },
+    },
+    {
       path: '/artist/:id',
       name: 'artist',
       component: () => import('@/views/ArtistDetailView.vue'),

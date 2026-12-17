@@ -79,7 +79,7 @@ export function validatePluginManifest(raw: unknown): MelunePluginManifest {
   const rawPlatforms = Array.isArray(obj.platforms)
     ? obj.platforms
         .map((p) => String(p || '').trim().toLowerCase())
-        .filter((p): p is MelunePluginPlatform => p === 'android' || p === 'desktop')
+        .filter((p): p is MelunePluginPlatform => p === 'android' || p === 'ios' || p === 'desktop')
     : [];
   const platforms: MelunePluginPlatform[] | undefined = rawPlatforms.length ? rawPlatforms : undefined;
 

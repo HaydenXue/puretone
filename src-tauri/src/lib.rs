@@ -639,7 +639,7 @@ fn echo_sys_launch_flags(
         pending_deep_link: deep,
         pending_open_plugin_id: None,
         version_name: app.package_info().version.to_string(),
-        version_code: 83,
+        version_code: 84,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,

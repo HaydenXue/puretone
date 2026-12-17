@@ -89,7 +89,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
 export type MelunePluginPresentation = 'page' | 'sheet';
 export type MelunePluginEntrySurface = 'library' | 'home' | 'none';
-export type MelunePluginPlatform = 'android' | 'desktop';
+export type MelunePluginPlatform = 'android' | 'ios' | 'desktop';
 
 export interface MelunePluginManifest {
   protocol: typeof MELUNE_EXT_PROTOCOL;

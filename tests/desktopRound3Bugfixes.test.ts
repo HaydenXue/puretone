@@ -112,7 +112,7 @@ describe('MELUNE Desktop Round 3 — Bugfixes, macOS HIG, i18n & PC Plugins Guar
 
   it('upgrades plugin runtime with ctx.env.isDesktop, media.openFolder, and desktop PluginPageView', () => {
     const types = readText('src/services/plugins/types.ts');
-    expect(types).toContain("export type MelunePluginPlatform = 'android' | 'desktop'");
+    expect(types).toContain("export type MelunePluginPlatform = 'android' | 'ios' | 'desktop'");
     expect(types).toContain('platforms?: MelunePluginPlatform[]');
     expect(types).toContain('openFolder?: (path?: string) => Promise<boolean>');
 

@@ -55,6 +55,45 @@ export interface VerificationChallenge {
   sourceLabel?: string;
 }
 
+export interface KugouRiskControlInfo {
+  isRisk: boolean;
+  eventId: string;
+  errorCode: number;
+  message: string;
+}
+
+export function isKugouRiskControlResponse(resOrErr: any): KugouRiskControlInfo {
+  const body = resOrErr?.body ?? resOrErr?.response?.body ?? resOrErr ?? {};
+  const headers = resOrErr?.headers ?? resOrErr?.response?.headers ?? {};
+  const data = body && typeof body.data === 'object' && body.data ? body.data : {};
+  const rawMsg = String(
+    body?.error_msg ?? body?.msg ?? body?.message ?? (typeof resOrErr?.message === 'string' ? resOrErr.message : '') ?? '',
+  ).trim();
+  const ssa = String(
+    body?.ssaCode ??
+      body?.ssa_code ??
+      data?.ssaCode ??
+      data?.ssa_code ??
+      headers?.['ssa-code'] ??
+      headers?.['SSA-CODE'] ??
+      '',
+  ).trim();
+  const bodyEventId = String(data?.event_id ?? body?.event_id ?? '').trim();
+  const msgMatch = /bj_tx_event_[a-z0-9_]+/i.exec(rawMsg);
+  const eventId = bodyEventId || ssa || (msgMatch ? msgMatch[0] : '');
+  const errorCode = Number(body?.error_code ?? body?.errcode ?? body?.code ?? 0) || 0;
+  const isRisk =
+    Boolean(eventId) ||
+    errorCode === 20028 ||
+    /安全验证|安全校验|触发风控|风控拦截|风险控制|验证事件|滑块验证/i.test(rawMsg);
+  return {
+    isRisk,
+    eventId,
+    errorCode,
+    message: rawMsg,
+  };
+}
+
 export function resolveKugouRouteSourceLabel(route?: string): string {
   const norm = String(route || '').trim().toLowerCase();
   if (!norm) return '酷狗接口';
@@ -756,6 +795,7 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   '/audio/related': () => import('@kugou/module/audio_related.js'),
   '/top/playlist': () => import('@kugou/module/top_playlist.js'),
   '/artist/follow/newsongs': () => import('@kugou/module/artist_follow_newsongs.js'),
+  '/user/follow': () => import('@kugou/module/user_follow.js'),
   '/audio/mv': () => import('@kugou/module/kmr_audio_mv.js'),
   '/video/url': () => import('@kugou/module/video_url.js'),
   '/album/dycover': () => import('@kugou/module/album_dycover.js'),
@@ -1711,19 +1751,56 @@ export function normalizeClimaxRange(body: Record<string, any> | null | undefine
   return null;
 }
 
+export function parseFollowedArtistsPayload(body: Record<string, any> | null | undefined): ArtistSummary[] {
+  const rawList =
+    body?.data?.lists ??
+    body?.data?.list ??
+    body?.data?.info ??
+    (Array.isArray(body?.data) ? body.data : []);
+  if (!Array.isArray(rawList)) return [];
+
+  const seen = new Set<string>();
+  const artists: ArtistSummary[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const singerIdNum = Number(item.singerid ?? item.singer_id ?? item.author_id ?? 0);
+    if (!Number.isFinite(singerIdNum) || singerIdNum <= 0) continue;
+    const id = String(Math.trunc(singerIdNum));
+    if (seen.has(id)) continue;
+
+    const name = String(item.nickname ?? item.singername ?? item.author_name ?? item.name ?? '').trim();
+    if (!name) continue;
+    seen.add(id);
+
+    const rawAvatar = String(item.pic ?? item.k_pic ?? item.sizable_avatar ?? item.avatar ?? item.imgurl ?? '').trim();
+    artists.push({
+      id,
+      name,
+      avatar: fixCoverUrl(rawAvatar, 240),
+      songCount: Number(item.song_count ?? item.songcount ?? item.songs ?? 0) || 0,
+      albumCount: Number(item.album_count ?? item.albumcount ?? item.albums ?? 0) || 0,
+      fansCount: Number(item.fans_count ?? item.fanscount ?? item.fans ?? 0) || 0,
+      isFollow: true,
+    });
+  }
+
+  return artists;
+}
+
 // ---- High-level Typed KuGou API ----
 
 export const kugouApi = {
   async sendSmsCode(mobile: string) {
-    return callKugouRoute('/captcha/sent', { mobile }, { skipAuth: true });
+    return callKugouRoute('/captcha/sent', { mobile }, { skipAuth: true, skipVerification: true });
   },
 
   async loginBySms(mobile: string, code: string) {
-    return callKugouRoute('/login/cellphone', { mobile, code }, { skipAuth: true });
+    return callKugouRoute('/login/cellphone', { mobile, code }, { skipAuth: true, skipVerification: true });
   },
 
   async loginByPassword(username: string, password: string) {
-    return callKugouRoute('/login', { username, password }, { skipAuth: true });
+    return callKugouRoute('/login', { username, password }, { skipAuth: true, skipVerification: true });
   },
 
   async refreshToken(auth: { token: string; userid: string; t1?: string }) {
@@ -4165,6 +4242,11 @@ export const kugouApi = {
         isOwner: false,
       }))
       .filter((p: PlaylistSummary) => Boolean(p.id && p.name));
+  },
+
+  async getFollowedArtists(): Promise<ArtistSummary[]> {
+    const res = await callKugouRoute('/user/follow', {});
+    return parseFollowedArtistsPayload(res?.body);
   },
 
   async getFollowArtistsNewSongs(pagesize = 24, lastAlbumId = 0): Promise<Song[]> {

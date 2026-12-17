@@ -1086,7 +1086,7 @@ async function handleCopyDiagnostics() {
               <label class="p-3 flex items-center justify-between gap-3 cursor-pointer">
                 <div class="min-w-0">
                   <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
-                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
+                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
                 </div>
                 <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
               </label>

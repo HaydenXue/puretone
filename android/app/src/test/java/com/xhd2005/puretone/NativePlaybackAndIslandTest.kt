@@ -455,4 +455,42 @@ class NativePlaybackAndIslandTest {
         assertEquals(3_500L, ExternalLyricsBridge.resolveActiveLineDurationMs(durLines, positionMs = 2_000L))
         assertEquals(4_200L, ExternalLyricsBridge.resolveActiveLineDurationMs(durLines, positionMs = 6_000L))
     }
+
+    @Test
+    fun promotedIslandCriticalText_prefersLiveLyricWhenEnabledAndFallsBackToTitle() {
+        assertEquals(
+            "故事的小黄花",
+            EchoPlaybackService.resolveIslandCriticalText(
+                liveLyric = "故事的小黄花",
+                fallbackTitle = "晴天",
+                liveLyricEnabled = true,
+            ),
+        )
+        assertEquals(
+            "晴天",
+            EchoPlaybackService.resolveIslandCriticalText(
+                liveLyric = "故事的小黄花",
+                fallbackTitle = "晴天",
+                liveLyricEnabled = false,
+            ),
+        )
+        assertEquals(
+            "晴天",
+            EchoPlaybackService.resolveIslandCriticalText(
+                liveLyric = "   ",
+                fallbackTitle = "晴天",
+                liveLyricEnabled = true,
+            ),
+        )
+        val longLine = "从出生那年就飘着童年的荡秋千随记忆一直晃到现在"
+        val truncated = EchoPlaybackService.resolveIslandCriticalText(
+            liveLyric = longLine,
+            fallbackTitle = "晴天",
+            liveLyricEnabled = true,
+        )
+        assertEquals(18, truncated.length)
+        assertTrue(truncated.endsWith("…"))
+        assertEquals(0x01000000, EchoPlaybackService.FLAG_ALWAYS_SHOW_TICKER)
+        assertEquals(0x02000000, EchoPlaybackService.FLAG_ONLY_UPDATE_TICKER)
+    }
 }

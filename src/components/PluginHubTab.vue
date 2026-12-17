@@ -19,6 +19,7 @@ import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
+import { isIosUiMode } from '@/platform/runtime';
 import { parseMeluneExtensionDeepLink } from '@/services/plugins/deepLink';
 import { PLUGIN_CATEGORIES, pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import {
@@ -83,10 +84,15 @@ interface StoreItem {
   registryName: string;
 }
 
+const isIosPlatform = computed(() => isIosUiMode());
+
 const allStoreItems = computed<StoreItem[]>(() => {
   const seen = new Map<string, StoreItem>();
   for (const reg of plugins.registries) {
     for (const plg of reg.plugins) {
+      if (isIosPlatform.value && Array.isArray(plg.platforms) && plg.platforms.length > 0 && !plg.platforms.includes('ios')) {
+        continue;
+      }
       if (!seen.has(plg.id)) {
         seen.set(plg.id, { manifest: plg, registryUrl: reg.url, registryName: reg.name });
       }

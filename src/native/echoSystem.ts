@@ -676,17 +676,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.5-beta.2',
-        versionCode: 83,
+        versionName: '2.8.5',
+        versionCode: 84,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.5-beta.2', versionCode: 83 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.5', versionCode: 84 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.5-beta.2', versionCode: 83 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.5', versionCode: 84 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

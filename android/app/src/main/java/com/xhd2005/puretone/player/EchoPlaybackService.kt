@@ -195,6 +195,7 @@ private class PureToneMediaNotificationProvider(
     private val context: Context,
     private val accentColorProvider: () -> Int,
     private val titleProvider: () -> String,
+    private val liveLyricProvider: () -> String = { "" },
 ) : MediaNotification.Provider {
 
     private val delegate = DefaultMediaNotificationProvider.Builder(context)
@@ -236,17 +237,31 @@ private class PureToneMediaNotificationProvider(
         // Restore Android 16+ native system Dynamic Island / Live Capsule promotion
         // (HyperOS Super Island, OriginOS Atomic Island, ColorOS Fluid Cloud, One UI Now Bar)
         // with strictly mutually-exclusive EXTRA_COLORIZED flag while preserving HeartRating!
+        // When live lyric sync is enabled, feed the active lyric line into both the promoted island
+        // shortCriticalText and Flyme/HyperOS status-bar tickerText cleanly.
+        val activeIslandLyric = liveLyricProvider().trim()
+        val shortCritical = EchoPlaybackService.resolveIslandCriticalText(
+            liveLyric = activeIslandLyric,
+            fallbackTitle = titleProvider(),
+            liveLyricEnabled = activeIslandLyric.isNotEmpty(),
+        )
         if (EchoPlaybackService.shouldUsePromotedLiveUpdate(Build.VERSION.SDK_INT, canPostPromotedOngoing())) {
             n.flags = n.flags or Notification.FLAG_ONGOING_EVENT
             n.extras.putBoolean(Notification.EXTRA_COLORIZED, false)
             n.extras.putBoolean("android.requestPromotedOngoing", true)
-            val shortTitle = EchoPlaybackService.formatShortCriticalTitle(titleProvider())
-            if (shortTitle.isNotEmpty()) {
-                n.extras.putCharSequence("android.shortCriticalText", shortTitle)
+            if (shortCritical.isNotEmpty()) {
+                n.extras.putCharSequence("android.shortCriticalText", shortCritical)
             }
         } else {
             n.extras.putBoolean(Notification.EXTRA_COLORIZED, true)
             n.extras.remove("android.requestPromotedOngoing")
+        }
+        val tickerMask = EchoPlaybackService.FLAG_ALWAYS_SHOW_TICKER or EchoPlaybackService.FLAG_ONLY_UPDATE_TICKER
+        if (activeIslandLyric.isNotEmpty()) {
+            n.tickerText = activeIslandLyric
+            n.flags = n.flags or tickerMask
+        } else {
+            n.flags = n.flags and tickerMask.inv()
         }
         return mediaNotification
     }
@@ -1667,6 +1682,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 context = this,
                 accentColorProvider = { currentAccentColor },
                 titleProvider = { currentMetadata?.title ?: getString(R.string.app_name) },
+                liveLyricProvider = { if (lockScreenLyricsEnabled) currentLiveLyric else "" },
             ),
         )
 
@@ -6150,6 +6166,9 @@ class EchoPlaybackService : MediaLibraryService() {
             return maxBytes
         }
 
+        const val FLAG_ALWAYS_SHOW_TICKER = 0x01000000
+        const val FLAG_ONLY_UPDATE_TICKER = 0x02000000
+
         fun shouldUsePromotedLiveUpdate(sdkInt: Int, canPostPromoted: Boolean): Boolean {
             return sdkInt >= 36 && canPostPromoted
         }
@@ -6158,6 +6177,18 @@ class EchoPlaybackService : MediaLibraryService() {
             val clean = rawTitle.trim()
             if (clean.length <= 18) return clean
             return clean.take(17) + "…"
+        }
+
+        fun resolveIslandCriticalText(
+            liveLyric: String,
+            fallbackTitle: String,
+            liveLyricEnabled: Boolean,
+        ): String {
+            val cleanLyric = liveLyric.trim()
+            if (liveLyricEnabled && cleanLyric.isNotEmpty()) {
+                return formatShortCriticalTitle(cleanLyric)
+            }
+            return formatShortCriticalTitle(fallbackTitle)
         }
 
         fun isActivelyPlaying(): Boolean {

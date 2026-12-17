@@ -173,7 +173,7 @@ jobs:
               fs.writeFileSync(path.join(outDir, "ios-latest.json"), json, "utf8");
             }
 
-            const altstoreVersionNote = `v${ver}（iPhone & iPadOS 15.0+ 通用版）：新增 iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。`;
+            const altstoreVersionNote = `v${ver}（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。`;
             const altstoreSource = {
               name: "弥音 · MELUNE 官方软件源",
               identifier: "com.xhd2005.puretone.source",
