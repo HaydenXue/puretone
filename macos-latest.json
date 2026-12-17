@@ -1,0 +1,23 @@
+{
+  "version": "2.8.5",
+  "tag": "macos-v2.8.5",
+  "platform": "macos",
+  "channel": "stable",
+  "prerelease": false,
+  "title": "弥音 · MELUNE macOS v2.8.5",
+  "publishedAt": "2026-12-17",
+  "releaseNotes": "### 弥音 · MELUNE macOS macos-v2.8.5（Apple Silicon arm64 + Intel x64 原生液态玻璃版）\n\n- **原生 Apple Music Tahoe 窗口美学**：无边框 Overlay 沉浸顶栏、原生红黄绿交通灯、macOS `NSVisualEffectMaterial::HudWindow` 液态毛玻璃与 Apple Metal 高饱和通透质感。\n- **macOS 顶部菜单栏实时歌词**：状态栏自动展示当前播放逐句歌词（刘海屏自适应截断），左键点击即呼出顶部下拉式 Liquid Glass 控制面板，并支持在设置中随时开关。\n- **完整 macOS 原生菜单与 ⌘ 快捷键**：补齐 App / 编辑（`⌘C/V/X/A/Z` 彻底可用）/ 播放控制 / 窗口菜单栏，支持 Dock 图标点击恢复主窗口与独立 `.dmg` 挂载更新通道（`macos-latest.json` / `macos-beta.json`，Rust 原生区分 Apple Silicon 与 Intel 架构并支持 Rosetta 2 自动纠偏与手动切换）。\n- **全栈能力对等**：Rust 原生双 Deck 无损解码、10 段 EQ、空间音频卷积、Aa 歌词外观、资料库已关注歌手、私人音乐云盘、登录风控自救、独立匿名 WKWebView 官方网页登录、MELUNE Connect 2.0 局域网无缝接力与跨端 NAS 曲库。\n\n#### 首次安装与开源自签说明（免费开源 · 零商业证书）\n1. Apple Silicon（M1/M2/M3/M4）请下载 `MELUNE-v2.8.5-macOS-arm64.dmg`；Intel Mac 请下载 `MELUNE-v2.8.5-macOS-x64.dmg`。\n2. 打开 `.dmg` 将 **MELUNE.app** 拖入「应用程序（Applications）」。\n3. 如遇 macOS Gatekeeper 提示“无法验证开发者”或“文件已损坏”，在「终端」执行一次以下命令即可永久放行：\n   ```bash\n   xattr -cr /Applications/MELUNE.app\n   ```",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.5",
+  "installerFileName": "MELUNE-v2.8.5-macOS-arm64.dmg",
+  "installerSizeBytes": 6883143,
+  "installerSha256": "c9c71be46a2975884175619cbad051a8a10d880bc8fe1ae2d5e9367aa66c7348",
+  "installerDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/macos-v2.8.5/MELUNE-v2.8.5-macOS-arm64.dmg",
+  "arm64FileName": "MELUNE-v2.8.5-macOS-arm64.dmg",
+  "arm64SizeBytes": 6883143,
+  "arm64Sha256": "c9c71be46a2975884175619cbad051a8a10d880bc8fe1ae2d5e9367aa66c7348",
+  "arm64DownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/macos-v2.8.5/MELUNE-v2.8.5-macOS-arm64.dmg",
+  "x64FileName": "MELUNE-v2.8.5-macOS-x64.dmg",
+  "x64SizeBytes": 7544897,
+  "x64Sha256": "d080bbe0a8158c93966e4de3ce7cd9a4f093f0848f8e1bd99702a4d6ec18cd7f",
+  "x64DownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/macos-v2.8.5/MELUNE-v2.8.5-macOS-x64.dmg"
+}
