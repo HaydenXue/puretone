@@ -257,12 +257,12 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     if (!fs.existsSync(regPath)) return;
 
     const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-    expect(reg.plugins).toHaveLength(13);
+    expect(reg.plugins).toHaveLength(14);
 
     const byId = new Map<string, any>(reg.plugins.map((p: any) => [p.id, p]));
     expect(byId.get('melune-song-download')?.version).toBe('1.2.0');
     expect(byId.get('melune-smart-unblock')?.version).toBe('2.1.0');
-    expect(byId.get('melune-netease-cloud')?.version).toBe('1.6.0');
+    expect(byId.get('melune-netease-cloud')?.version).toBe('1.6.1');
 
     const unblockSrc = fs.readFileSync(
       path.resolve(ROOT, '../melune-plugins/plugins/melune-smart-unblock/index.js'),
@@ -450,14 +450,14 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     const tauri = JSON.parse(read('src-tauri/tauri.conf.json'));
     const cargo = read('src-tauri/Cargo.toml');
 
-    expect(pkg.version).toBe('2.8.5-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.5-beta.1');
-    expect(gradle).toContain('versionCode 82');
-    expect(gradle).toContain('versionName "2.8.5-beta.1"');
+    expect(pkg.version).toBe('2.8.5-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.5-beta.2');
+    expect(gradle).toContain('versionCode 83');
+    expect(gradle).toContain('versionName "2.8.5-beta.2"');
     expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
-    expect(tauri.version).toBe('2.8.5-beta.1');
+    expect(tauri.version).toBe('2.8.5-beta.2');
     expect(tauri.identifier).toBe('com.xhd2005.puretone');
-    expect(cargo).toContain('version = "2.8.5-beta.1"');
+    expect(cargo).toContain('version = "2.8.5-beta.2"');
     expect(compareSemver('2.8.3-beta.2', '2.8.3-beta.1')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.2')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.1')).toBeGreaterThan(0);

@@ -163,6 +163,9 @@ function rebuildLayout(snapToActive = false) {
       viewportWidth: viewportW,
       viewportHeight: viewportH,
       fontSize: settings.lyricFontSize,
+      fontFamily: settings.lyricFontFamily,
+      lineSpacing: settings.lyricLineSpacing,
+      align: settings.lyricAlign,
       showTranslation: settings.showTranslation,
       showRomanization: settings.showRomanization,
       compact: props.compact,
@@ -229,6 +232,14 @@ function syncCanvasResolution(forceSnap = false) {
 function drawNow() {
   if (!ctx2d || !docLayout || viewportW < 20 || viewportH < 20) return;
   ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const accentHex =
+    settings.accentMode === 'classic-red'
+      ? '#fa2d48'
+      : settings.accentMode === 'apple-red'
+        ? '#6b96ff'
+        : props.theme === 'light'
+          ? player.palette?.accentLight || '#3456be'
+          : player.palette?.accentDark || '#7daeff';
   renderLyricCanvas({
     ctx: ctx2d,
     doc: docLayout,
@@ -242,6 +253,8 @@ function drawNow() {
     nowMs: Math.max(0, displayTimeMs),
     alphas: lineAlphas,
     renderMode: effectiveRenderMode.value,
+    highlightColor: settings.lyricHighlightColor,
+    accentHex,
     edgeMaskGradient,
   });
 }
@@ -659,6 +672,10 @@ watch(
   () => [
     player.lyrics.lines,
     settings.lyricFontSize,
+    settings.lyricFontFamily,
+    settings.lyricHighlightColor,
+    settings.lyricLineSpacing,
+    settings.lyricAlign,
     settings.showTranslation,
     settings.showRomanization,
     effectiveRenderMode.value,
@@ -667,6 +684,7 @@ watch(
     props.theme,
   ],
   () => {
+    measureCache.clear();
     cancelMotion();
     displayTimeMs = -1;
     void nextTick(() => {

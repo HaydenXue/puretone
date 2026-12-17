@@ -8,7 +8,7 @@ import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconMusic from '@iconify/icons-tabler/music';
-import type { Song } from '@/types/music';
+import type { PlaylistActionContext, Song } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import {
   readDailyRecommendSnapshot,
@@ -74,9 +74,28 @@ async function loadDaily(forceRefresh = false) {
 }
 
 async function onDislikeSong(song: Song) {
-  songs.value = songs.value.filter((s) => !(s.id === song.id && s.hash === song.hash));
-  await dailyDislike.markNotInterested(song);
+  const removedIdx = songs.value.findIndex((s) => s.id === song.id && s.hash === song.hash);
+  if (removedIdx < 0) return;
+  songs.value = songs.value.filter((_, i) => i !== removedIdx);
+  await dailyDislike.markNotInterested(song, {
+    onRestore: (restored) => {
+      if (songs.value.some((s) => s.id === restored.id && s.hash === restored.hash)) return;
+      const copy = [...songs.value];
+      copy.splice(Math.min(removedIdx, copy.length), 0, restored);
+      songs.value = copy;
+    },
+  });
 }
+
+const dailyPlaylistContext = computed<PlaylistActionContext>(() => ({
+  listId: '',
+  globalCollectionId: 'daily-recommend',
+  name: t('daily.title'),
+  isOwner: false,
+  isFavorite: false,
+  isDailyRecommend: true,
+  onDislike: (song) => void onDislikeSong(song),
+}));
 
 onMounted(() => {
   void loadDaily(false);
@@ -221,9 +240,8 @@ function shufflePlay() {
           :song="song"
           :index="idx"
           :active="player.currentSong?.hash === song.hash"
-          :show-dislike="true"
+          :playlist-context="dailyPlaylistContext"
           @play="player.playQueue(songs, idx)"
-          @dislike="onDislikeSong"
         />
       </div>
       </div>

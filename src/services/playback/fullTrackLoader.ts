@@ -105,7 +105,9 @@ export async function loadFullPlaylistWithSnapshot(
   try {
     const result = await deps.fetchAllTracks({
       globalCollectionId: playlist.globalCollectionId || undefined,
+      createGid: playlist.createGid || undefined,
       listId: playlist.listId || undefined,
+      isOwner: playlist.isOwner,
       expectedCount: expectedTotal,
       maxPages: options.maxPages ?? 40,
       signal: sig,

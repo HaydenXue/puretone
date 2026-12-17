@@ -29,9 +29,21 @@
   <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3"><img src="https://img.shields.io/badge/Desktop-v2.8.3-3456be?logo=windows" alt="Desktop v2.8.3 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI" /></a>
-  <img src="https://img.shields.io/badge/Screens-Phone%20%7C%20Tablet%20%7C%20PC%20%7C%20Car%20%7C%20TV-brightgreen" alt="5 Form Factors" />
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.5-beta.2"><img src="https://img.shields.io/badge/macOS-v2.8.5--beta.2-0f172a?logo=apple" alt="macOS Beta Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.5-beta.2"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.5--beta.2-0f172a?logo=apple" alt="iOS & iPadOS Beta Release" /></a>
+  <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3" /></a>
 </p>
+
+> [!TIP]
+> ### 🚀 `v2.8.5-beta.2` 七块屏全平台公测通道已开放（macOS · iOS / iPadOS · Android 6–10 车机/TV 白屏修复 · Windows）
+>
+> - 🍎 **macOS（Apple Silicon + Intel）**：[下载 `macos-v2.8.5-beta.2` DMG](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.5-beta.2)（macOS Tahoe 原生圆角图标、顶栏红绿灯居中对齐、状态栏单色模板图标；首次打开终端执行 `xattr -cr /Applications/MELUNE.app`）
+> - 📱 **iOS & iPadOS（iPhone & iPad 15.0+ 通用版）**：[下载 `ios-v2.8.5-beta.2` IPA](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.5-beta.2) · [📖 小白零门槛安装指南](docs/IOS_INSTALL_GUIDE.md) · **SideStore / AltStore / Feather / ESign 官方源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
+> - 📺 **Android 手机 / 平板 / 车机 / TV（32 + 64 位通用包）**：[下载 `v2.8.5-beta.2` APK](https://github.com/HaydenXue/puretone/releases/tag/v2.8.5-beta.2)（彻底修复 Android 6–10 车机/投影仪/TV 白屏与遥控器焦点高亮，新增车载蓝牙 AVRCP 歌词、网易云同源 YRC 逐字歌词与 `Aa` 歌词外观）
+> - 💻 **Windows PC（NSIS / MSI / Portable）**：[下载 `desktop-v2.8.5-beta.2`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.5-beta.2)（迷你小窗与桌面歌词坐标持久化、本地喜欢与静默封面补全、自定义 LX 空壳音源适配器）
+>
+> <sub>💡 应用内「设置 → 检查更新」切换至 **Beta 测试通道** 也可一键直连更新；正式版稳定下载仍保留在 [Latest Releases](https://github.com/HaydenXue/puretone/releases/latest)。</sub>
 
 ---
 

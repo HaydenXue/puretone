@@ -43,7 +43,7 @@
     linear-gradient(180deg, rgba(6, 7, 11, 0.42) 0%, rgba(6, 7, 11, 0.78) 58%, rgba(6, 7, 11, 0.96) 100%);
 }
 
-/* Unified tvOS 26 Specular Focus Lift (bound to BOTH native :focus and JS virtual .is-tv-focused!) */
+/* Unified tvOS 26 Specular Focus Lift (strictly NO :focus-visible in selector lists — Chrome < 86 drops entire rule!) */
 .tv-focusable {
   outline: none;
   transition:
@@ -54,14 +54,14 @@
 }
 
 .tv-focusable:focus,
-.tv-focusable:focus-visible,
 .tv-focusable.is-tv-focused {
-  outline: none;
+  outline: 3px solid rgba(255, 255, 255, 0.96);
+  outline-offset: 2px;
   transform: scale(1.055);
   box-shadow:
-    0 0 0 3px rgba(255, 255, 255, 0.96),
-    0 0 28px rgba(var(--accent-rgb, 250, 45, 72), 0.34),
-    0 20px 44px rgba(0, 0, 0, 0.56);
+    0 0 0 3.5px rgba(255, 255, 255, 0.98),
+    0 0 30px rgba(var(--accent-rgb, 250, 45, 72), 0.42),
+    0 20px 44px rgba(0, 0, 0, 0.58);
   z-index: 10;
 }
 
@@ -214,7 +214,6 @@
 }
 
 .tv-pill-tab:focus,
-.tv-pill-tab:focus-visible,
 .tv-pill-tab.is-tv-focused {
   background: #ffffff;
   color: #090a0f;
@@ -253,7 +252,6 @@
 }
 
 .tv-util-pill:focus,
-.tv-util-pill:focus-visible,
 .tv-util-pill.is-tv-focused {
   background: #ffffff;
   color: #090a0f;
@@ -395,7 +393,6 @@
 }
 
 .tv-btn-glass:focus,
-.tv-btn-glass:focus-visible,
 .tv-btn-glass.is-tv-focused {
   background: #ffffff;
   color: #090a0f;
@@ -441,8 +438,8 @@
 }
 
 .tv-poster-btn:focus,
-.tv-poster-btn:focus-visible,
 .tv-poster-btn.is-tv-focused {
+  outline: none;
   transform: scale(1.06);
   box-shadow: none;
 }
@@ -458,11 +455,10 @@
 }
 
 .tv-poster-btn:focus .tv-poster-art-wrap,
-.tv-poster-btn:focus-visible .tv-poster-art-wrap,
 .tv-poster-btn.is-tv-focused .tv-poster-art-wrap {
   box-shadow:
-    0 0 0 3.5px rgba(255, 255, 255, 0.96),
-    0 0 30px rgba(var(--accent-rgb, 250, 45, 72), 0.36),
+    0 0 0 4px rgba(255, 255, 255, 0.98),
+    0 0 32px rgba(var(--accent-rgb, 250, 45, 72), 0.42),
     0 22px 46px rgba(0, 0, 0, 0.62);
 }
 
@@ -517,9 +513,8 @@
 }
 
 .tv-track-item:focus,
-.tv-track-item:focus-visible,
 .tv-track-item.is-tv-focused {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   transform: scale(1.025);
 }
 
@@ -628,9 +623,8 @@
 }
 
 .tv-dock-track-btn:focus,
-.tv-dock-track-btn:focus-visible,
 .tv-dock-track-btn.is-tv-focused {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
   transform: scale(1.015);
 }
 
@@ -680,7 +674,6 @@
 }
 
 .tv-dock-btn:focus,
-.tv-dock-btn:focus-visible,
 .tv-dock-btn.is-tv-focused {
   background: #ffffff;
   color: #090a0f;
@@ -758,7 +751,6 @@
 }
 
 .tv-settings-nav-btn:focus,
-.tv-settings-nav-btn:focus-visible,
 .tv-settings-nav-btn.is-tv-focused {
   background: #ffffff;
   color: #090a0f;
@@ -906,7 +898,6 @@
 }
 
 .tv-ktv-icon-btn:focus,
-.tv-ktv-icon-btn:focus-visible,
 .tv-ktv-icon-btn.is-tv-focused {
   background: #ffffff;
   color: #090a0f;

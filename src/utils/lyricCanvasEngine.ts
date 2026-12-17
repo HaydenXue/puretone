@@ -1,5 +1,12 @@
 import type { LyricLine } from '@/types/music';
-import type { LyricFontSize, LyricRenderMode } from '@/stores/settings';
+import type {
+  LyricAlignMode,
+  LyricFontFamily,
+  LyricFontSize,
+  LyricHighlightColor,
+  LyricLineSpacing,
+  LyricRenderMode,
+} from '@/stores/settings';
 
 export interface CanvasLyricToken {
   text: string;
@@ -60,14 +67,52 @@ export type TextWidthMeasurer = (text: string, font: string) => number;
 const SYSTEM_FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
 
+const LYRIC_FONT_STACKS: Record<LyricFontFamily, string> = {
+  system: SYSTEM_FONT_FAMILY,
+  pingfang: '"SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif',
+  'source-han': '"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", sans-serif',
+  lxgw: '"LXGW WenKai", "Kaiti SC", "STKaiti", "Songti SC", Georgia, serif',
+};
+
+export function resolveLyricFontStack(family: LyricFontFamily = 'system'): string {
+  return LYRIC_FONT_STACKS[family] || SYSTEM_FONT_FAMILY;
+}
+
+export function resolveLyricHighlightRgb(
+  color: LyricHighlightColor = 'white',
+  theme: 'dark' | 'light' = 'dark',
+  accentHex?: string,
+): string {
+  const isLight = theme === 'light';
+  if (color === 'gold') return isLight ? '180, 118, 0' : '255, 214, 10';
+  if (color === 'cyan') return isLight ? '8, 145, 178' : '100, 210, 255';
+  if (color === 'accent') {
+    const clean = String(accentHex || '').trim().replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      return `${r}, ${g}, ${b}`;
+    }
+    return isLight ? '52, 86, 190' : '125, 174, 255';
+  }
+  return isLight ? '15, 23, 42' : '255, 255, 255';
+}
+
 export function resolveCanvasLyricMetrics(options: {
   fontSize: LyricFontSize;
+  fontFamily?: LyricFontFamily;
+  lineSpacing?: LyricLineSpacing;
   compact?: boolean;
   centered?: boolean;
   viewportHeight: number;
   renderMode?: LyricRenderMode;
 }): CanvasLyricMetrics {
   const vh = Math.max(240, options.viewportHeight || 640);
+  const fontStack = resolveLyricFontStack(options.fontFamily);
+  const spacingMode = options.lineSpacing || 'normal';
+  const gapMult = spacingMode === 'compact' ? 0.72 : spacingMode === 'relaxed' ? 1.42 : 1;
+  const lineHeightRatio = spacingMode === 'compact' ? 1.24 : spacingMode === 'relaxed' ? 1.44 : 1.32;
   let mainFontSize = 25;
   let transFontSize = 14.5;
 
@@ -83,25 +128,25 @@ export function resolveCanvasLyricMetrics(options: {
     transFontSize = options.fontSize === 'xlarge' ? 17 : options.fontSize === 'large' ? 15.5 : 14;
   }
 
-  const mainLineHeight = Math.round(mainFontSize * 1.32);
+  const mainLineHeight = Math.round(mainFontSize * lineHeightRatio);
   const romaFontSize = Math.max(11.5, Math.round((transFontSize - 1) * 10) / 10);
   const romaLineHeight = Math.round(romaFontSize * 1.38);
   const transLineHeight = Math.round(transFontSize * 1.42);
-  const lineGap = options.compact ? 20 : 28;
+  const lineGap = Math.round((options.compact ? 20 : 28) * gapMult);
   const padX = options.compact ? (options.centered ? 20 : 18) : options.centered ? 32 : 26;
   const anchorRatio = options.compact && options.centered ? 0.44 : options.centered ? 0.42 : options.compact ? 0.38 : 0.32;
 
   return {
     mainFontSize,
     mainLineHeight,
-    mainFont: `700 ${mainFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    mainFont: `700 ${mainFontSize}px ${fontStack}`,
     romaFontSize,
     romaLineHeight,
-    romaFont: `500 ${romaFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    romaFont: `500 ${romaFontSize}px ${fontStack}`,
     romaGap: 4,
     transFontSize,
     transLineHeight,
-    transFont: `500 ${transFontSize}px ${SYSTEM_FONT_FAMILY}`,
+    transFont: `500 ${transFontSize}px ${fontStack}`,
     transGap: 6,
     lineGap,
     padX,
@@ -219,6 +264,9 @@ export function layoutLyricLines(
     viewportWidth: number;
     viewportHeight: number;
     fontSize: LyricFontSize;
+    fontFamily?: LyricFontFamily;
+    lineSpacing?: LyricLineSpacing;
+    align?: LyricAlignMode;
     showTranslation: boolean;
     showRomanization?: boolean;
     compact?: boolean;
@@ -227,9 +275,11 @@ export function layoutLyricLines(
   },
   measure: TextWidthMeasurer,
 ): CanvasLyricDocumentLayout {
-  const metrics = resolveCanvasLyricMetrics(options);
+  const effectiveCentered =
+    options.align === 'center' ? true : options.align === 'left' ? false : Boolean(options.centered);
+  const metrics = resolveCanvasLyricMetrics({ ...options, centered: effectiveCentered });
   const maxWidth = Math.max(100, options.viewportWidth - metrics.padX * 2);
-  const centered = Boolean(options.centered);
+  const centered = effectiveCentered;
   const laidOut: CanvasLyricLineLayout[] = [];
   let cursorY = metrics.topPadding;
 
@@ -425,6 +475,8 @@ export interface CanvasRenderParams {
   nowMs: number;
   alphas: Float32Array;
   renderMode: LyricRenderMode;
+  highlightColor?: LyricHighlightColor;
+  accentHex?: string;
   edgeMaskGradient?: CanvasGradient | null;
 }
 
@@ -475,12 +527,15 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
     nowMs,
     alphas,
     renderMode,
+    highlightColor = 'white',
+    accentHex,
   } = params;
   ctx.clearRect(0, 0, viewportWidth, viewportHeight);
   if (!doc.lines.length) return;
 
   const isLight = theme === 'light';
   const inkRgb = isLight ? '15, 23, 42' : '255, 255, 255';
+  const activeInkRgb = resolveLyricHighlightRgb(highlightColor, theme, accentHex);
   const transRgb = isLight ? '51, 65, 85' : '255, 255, 255';
 
   const { metrics } = doc;
@@ -540,7 +595,7 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
       }
 
       // Pass 2: Pure crisp left-to-right clipped sweep per wrapped row
-      ctx.fillStyle = `rgba(${inkRgb}, ${Math.min(1, baseAlpha).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${activeInkRgb}, ${Math.min(1, baseAlpha).toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         const sweepW = computeRowKaraokeSweepWidth(row, nowMs);
@@ -557,7 +612,7 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
         }
       }
     } else {
-      ctx.fillStyle = `rgba(${inkRgb}, ${baseAlpha.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${isActive ? activeInkRgb : inkRgb}, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         ctx.fillText(row.text, row.x, screenY + row.y);

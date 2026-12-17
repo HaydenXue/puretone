@@ -64,6 +64,7 @@ export interface PlaylistSummary {
   totalVer?: number;
   createUserId?: string;
   createListId?: string;
+  createGid?: string;
 }
 
 export interface PlaylistActionContext {
@@ -72,6 +73,8 @@ export interface PlaylistActionContext {
   name: string;
   isOwner: boolean;
   isFavorite: boolean;
+  isDailyRecommend?: boolean;
+  onDislike?: (song: Song) => void;
   onTrackRemoved?: (song: Song) => void;
   onTracksRemoved?: (songs: Song[]) => void;
 }

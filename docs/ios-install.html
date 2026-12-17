@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>弥音 · MELUNE — iOS &amp; iPadOS 一键安装中心</title>
+  <style>
+    :root {
+      --bg: #080c18;
+      --card: rgba(255, 255, 255, 0.08);
+      --card-strong: rgba(255, 255, 255, 0.12);
+      --border: rgba(255, 255, 255, 0.16);
+      --text: #f8fafc;
+      --muted: rgba(241, 245, 249, 0.68);
+      --accent: #6b96ff;
+      --accent-2: #3456be;
+      --green: #34c759;
+      --amber: #ff9f0a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(900px 560px at 14% -10%, rgba(74, 118, 255, 0.34), transparent 62%),
+        radial-gradient(760px 520px at 88% 8%, rgba(255, 69, 130, 0.22), transparent 60%),
+        radial-gradient(700px 520px at 50% 105%, rgba(45, 212, 191, 0.16), transparent 62%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: calc(env(safe-area-inset-top, 0px) + 28px) 18px calc(env(safe-area-inset-bottom, 0px) + 48px);
+    }
+    .glass {
+      background: var(--card);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(28px) saturate(1.75);
+      -webkit-backdrop-filter: blur(28px) saturate(1.75);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+    .hero {
+      border-radius: 30px;
+      padding: 26px 24px;
+      display: flex;
+      gap: 20px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .app-icon {
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      box-shadow: 0 14px 34px rgba(17, 36, 98, 0.55);
+      flex-shrink: 0;
+      background: linear-gradient(145deg, #3c65d8, #1a2d70);
+      object-fit: cover;
+    }
+    .hero-copy { flex: 1; min-width: 220px; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(107, 150, 255, 0.18);
+      border: 1px solid rgba(107, 150, 255, 0.34);
+      color: #c7dbff;
+    }
+    .pill.green {
+      background: rgba(52, 199, 89, 0.16);
+      border-color: rgba(52, 199, 89, 0.32);
+      color: #86efac;
+    }
+    h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+    .sub { margin: 6px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+    .meta-strip {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .meta-strip strong { color: #fff; font-weight: 600; }
+
+    .section-title {
+      margin: 26px 4px 12px;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: rgba(255, 255, 255, 0.88);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      border-radius: 24px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-badge {
+      display: inline-flex;
+      width: fit-content;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #e2e8f0;
+    }
+    .card h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+    .card p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted); flex: 1; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 42px;
+      padding: 0 16px;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(135deg, #5480ff, #3456be);
+      color: #fff;
+      box-shadow: 0 10px 24px rgba(52, 86, 190, 0.42);
+    }
+    .btn-glass {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.18);
+      color: #fff;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn-row .btn { flex: 1; min-width: 118px; }
+
+    .source-box {
+      margin-top: 14px;
+      border-radius: 20px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .source-url {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: #bfdbfe;
+      word-break: break-all;
+      flex: 1;
+      min-width: 200px;
+    }
+
+    details {
+      border-radius: 20px;
+      padding: 14px 18px;
+      margin-bottom: 10px;
+    }
+    summary {
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 700;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    summary::-webkit-details-marker { display: none; }
+    details[open] summary { margin-bottom: 10px; }
+    .guide-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+    .guide-list strong { color: #fff; }
+    .toast {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 0px) + 14px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-16px);
+      opacity: 0;
+      pointer-events: none;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      transition: all 0.22s ease;
+      z-index: 99;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    footer {
+      margin-top: 28px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    footer a { color: #93c5fd; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero glass" data-ios-install-hero>
+      <img
+        class="app-icon"
+        src="icons/melune-icon-1024.png"
+        onerror="this.src='https://cdn.jsdelivr.net/gh/HaydenXue/puretone@main/docs/icons/melune-icon-1024.png'"
+        alt="MELUNE 图标"
+      />
+      <div class="hero-copy">
+        <div class="pill-row">
+          <span class="pill green">iPhone &amp; iPadOS 15.0+ 通用</span>
+          <span class="pill" id="versionPill">v2.8.5-beta.2</span>
+          <span class="pill">纯 Swift 原生内核</span>
+        </div>
+        <h1>弥音 · MELUNE iOS / iPadOS</h1>
+        <p class="sub">
+          专为苹果生态打造的开源液态玻璃无损音乐客户端：纯 Swift 双 Deck AVAudioEngine、画中画悬浮歌词（PiP）、AirPlay 2 隔空投屏、iPad 液态玻璃双栏与妙控键盘快捷键，永久免费无广告。
+        </p>
+        <div class="meta-strip">
+          <span>版本：<strong id="metaVer">v2.8.5-beta.2</strong></span>
+          <span>体积：<strong id="metaSize">检测中…</strong></span>
+          <span>更新：<strong id="metaDate">最新公测</strong></span>
+        </div>
+      </div>
+    </section>
+
+    <div class="section-title">选择最适合你的一键安装方式（建议在 Safari 打开）</div>
+
+    <div class="grid">
+      <article class="card glass" data-install-card="sidestore">
+        <span class="card-badge">推荐 · 全版本通用 · 手机无线续签</span>
+        <h2>SideStore / AltStore 官方源</h2>
+        <p>
+          支持全部 iOS / iPadOS 15.0 – 26 设备。首次用电脑装好 SideStore 后，点击下方按钮一键导入弥音官方源，以后全部在手机/iPad 上无线自动续签、点一下即可升级新版。
+        </p>
+        <div class="btn-row">
+          <a id="btnSideStore" class="btn btn-primary" href="#">导入 SideStore</a>
+          <a id="btnAltStore" class="btn btn-glass" href="#">导入 AltStore</a>
+        </div>
+      </article>
+
+      <article class="card glass" data-install-card="trollstore">
+        <span class="card-badge">永久免续签 · 无需电脑</span>
+        <h2>巨魔商店 TrollStore 直装</h2>
+        <p>
+          如果你的 iPhone / iPad 已安装 TrollStore（支持 iOS 14.0 – 17.0），直接点击下方按钮即可一键唤起巨魔商店拉取并永久安装，永不过期。
+        </p>
+        <a id="btnTrollStore" class="btn btn-primary" href="#">一键呼起 TrollStore 安装</a>
+      </article>
+
+      <article class="card glass" data-install-card="direct">
+        <span class="card-badge">轻松签 / Feather / Sideloadly</span>
+        <h2>直接下载 IPA / 复制软件源</h2>
+        <p>
+          如果你使用 ESign 轻松签、Feather、KSign 个人证书，或电脑端 Sideloadly / 爱思助手签名，可一键复制官方源链接或直接下载未签名 <code>.ipa</code> 安装包。
+        </p>
+        <div class="btn-row">
+          <a id="btnDirectIpa" class="btn btn-primary" href="#">下载 .ipa</a>
+          <button id="btnCopySource" type="button" class="btn btn-glass">复制软件源</button>
+        </div>
+      </article>
+    </div>
+
+    <div class="source-box glass">
+      <div style="min-width: 100%; font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.84);">
+        官方软件源地址（兼容 SideStore / AltStore / Feather / ESign / KSign）
+      </div>
+      <div class="source-url" id="sourceUrlText">
+        https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json
+      </div>
+      <button id="btnCopySource2" type="button" class="btn btn-glass" style="height: 34px; font-size: 12px;">一键复制</button>
+    </div>
+
+    <div class="section-title">3 分钟小白零门槛上手指南</div>
+
+    <details class="glass" open>
+      <summary>方法 1：SideStore 免电脑无线自签（最省心，适合 iOS 17 / 18 / 26）<span>▾</span></summary>
+      <ol class="guide-list">
+        <li>仅首次需在电脑安装 <strong>SideStore</strong>（官网 sidestore.io），并在手机/iPad 开启「设置 → 隐私与安全性 → 开发者模式」。</li>
+        <li>在手机 Safari 打开本页面，点击上方 <strong>「导入 SideStore」</strong>，自动添加弥音官方源。</li>
+        <li>在 SideStore 中搜索并安装 <strong>弥音 · MELUNE</strong>；以后只需连着 Wi-Fi 打开 SideStore 点一下刷新，即可无线自动续签与一键升级。</li>
+      </ol>
+    </details>
+
+    <details class="glass">
+      <summary>方法 2：电脑 Sideloadly / 爱思助手最速安装（无需装任何商店）<span>▾</span></summary>
+      <ol class="guide-list">
+        <li>点击上方 <strong>「下载 .ipa」</strong> 将安装包保存到电脑。</li>
+        <li>打开 <strong>Sideloadly</strong>（Windows / macOS 通用），数据线连接 iPhone 或 iPad，把 <code>.ipa</code> 拖进去输入 Apple ID 点 Start。</li>
+        <li>在设备「设置 → 通用 → VPN 与设备管理」中信任你的 Apple ID 证书即可打开使用（iPad 横屏自动呈现原生液态玻璃双栏，外接妙控键盘支持 Space / ⌘F / ⌘←→ 快捷键）。</li>
+      </ol>
+    </details>
+
+    <details class="glass">
+      <summary>常见问题 FAQ：安全吗？iPad 能用吗？会丢数据吗？<span>▾</span></summary>
+      <ol class="guide-list">
+        <li><strong>iPhone 和 iPad 是同一个包吗？</strong>是的！单一通用 <code>.ipa</code> 原生适配 iPhone 与 iPad（<code>TARGETED_DEVICE_FAMILY=1,2</code>），iPad 自动开启左侧液态玻璃双栏与键盘快捷键。</li>
+        <li><strong>为什么不是 App Store 下载？</strong>弥音是完全开源免费的非营利客户端，且包含自定义插件与无损音频引擎，所有 <code>.ipa</code> 均由 GitHub Actions 公开源码自动编译并附带 SHA-256 校验，可随时审计。</li>
+        <li><strong>覆盖更新会丢歌单或设置吗？</strong>不会，使用同一软件源或同一 Apple ID 覆盖安装即可无缝保留登录态与本地缓存。</li>
+      </ol>
+    </details>
+
+    <footer>
+      开源仓库：<a href="https://github.com/HaydenXue/puretone" target="_blank" rel="noopener">HaydenXue/puretone</a> ·
+      <a href="https://github.com/HaydenXue/puretone/releases" target="_blank" rel="noopener">全部版本与 SHA-256 校验</a> ·
+      <a href="IOS_INSTALL_GUIDE.md">完整图文文档</a>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status">已复制到剪贴板</div>
+
+  <script>
+    (function () {
+      var REPO = 'HaydenXue/puretone';
+      var SOURCE_URL = 'https://cdn.jsdelivr.net/gh/' + REPO + '@updates/altstore-source.json';
+      var FALLBACK_VER = '2.8.5-beta.2';
+      var FALLBACK_TAG = 'ios-v' + FALLBACK_VER;
+      var FALLBACK_IPA = 'https://github.com/' + REPO + '/releases/download/' + FALLBACK_TAG + '/MELUNE-v' + FALLBACK_VER + '-iOS-Unsigned.ipa';
+
+      function showToast(msg) {
+        var el = document.getElementById('toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(function () { el.classList.remove('show'); }, 2200);
+      }
+
+      function applyLinks(ver, ipaUrl, sizeBytes, pubDate) {
+        var cleanVer = ver ? ('v' + String(ver).replace(/^v/i, '')) : ('v' + FALLBACK_VER);
+        document.getElementById('versionPill').textContent = cleanVer;
+        document.getElementById('metaVer').textContent = cleanVer;
+        document.getElementById('metaSize').textContent = sizeBytes > 0 ? ((sizeBytes / 1048576).toFixed(1) + ' MB') : '约 18 MB';
+        document.getElementById('metaDate').textContent = pubDate || '最新公测';
+        document.getElementById('sourceUrlText').textContent = SOURCE_URL;
+
+        document.getElementById('btnSideStore').href = 'sidestore://source?url=' + encodeURIComponent(SOURCE_URL);
+        document.getElementById('btnAltStore').href = 'altstore://source?url=' + encodeURIComponent(SOURCE_URL);
+        document.getElementById('btnTrollStore').href = 'apple-magnifier://install?url=' + encodeURIComponent(ipaUrl);
+        document.getElementById('btnDirectIpa').href = ipaUrl;
+      }
+
+      function copySource() {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(SOURCE_URL).then(function () {
+            showToast('已复制弥音官方软件源地址');
+          }).catch(function () {
+            showToast('请长按上方链接手动复制');
+          });
+        } else {
+          showToast('请长按上方链接手动复制');
+        }
+      }
+
+      document.getElementById('btnCopySource').addEventListener('click', copySource);
+      document.getElementById('btnCopySource2').addEventListener('click', copySource);
+
+      applyLinks(FALLBACK_VER, FALLBACK_IPA, 0, '最新公测');
+
+      var manifests = [
+        'https://cdn.jsdelivr.net/gh/' + REPO + '@updates/ios-beta.json',
+        'https://cdn.jsdelivr.net/gh/' + REPO + '@updates/ios-latest.json'
+      ];
+      fetch(manifests[0])
+        .then(function (r) { return r.ok ? r.json() : fetch(manifests[1]).then(function (r2) { return r2.ok ? r2.json() : null; }); })
+        .then(function (data) {
+          if (data && data.ipaDownloadUrl) {
+            applyLinks(data.version, data.ipaDownloadUrl, Number(data.ipaSizeBytes || 0), data.publishedAt || '');
+          }
+        })
+        .catch(function () { /* keep fallback */ });
+    })();
+  </script>
+</body>
+</html>

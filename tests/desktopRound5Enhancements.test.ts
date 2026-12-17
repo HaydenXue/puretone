@@ -60,7 +60,7 @@ describe('MELUNE Round 5 Enhancements & Fixes', () => {
     expect(normalizePlaylistSortMode('title', true)).toBe('title');
 
     const playlistViewSrc = read('src/desktop/views/DesktopPlaylistView.vue');
-    expect(playlistViewSrc).toContain('sortPlaylistSongs(songs.value, sortMode.value)');
+    expect(playlistViewSrc).toContain('sortPlaylistSongs(combinedFavoriteSongs.value, sortMode.value)');
     expect(playlistViewSrc).toContain('readPlaylistSortPref');
     expect(playlistViewSrc).toContain('writePlaylistSortPref');
   });

@@ -835,7 +835,11 @@ async function loadCloud(force = false) {
 }
 
 async function loadLocalMusic() {
-  const res = await echoSystem.scanLocalAudio({ minDurationSec: 10, limit: 300, excludeRecordings: true }).catch(() => ({
+  const granted = await echoSystem.checkLocalAudioPermission().catch(() => false);
+  if (!granted) {
+    await echoSystem.requestLocalAudioPermission().catch(() => false);
+  }
+  const res = await echoSystem.scanLocalAudio({ minDurationSec: 10, limit: 2000, excludeRecordings: true }).catch(() => ({
     granted: false,
     tracks: [],
     total: 0,
@@ -849,7 +853,7 @@ async function loadLocalMusic() {
     album: t.album || t.folder || '本地音乐',
     folderName: String(t.folder || '默认目录').trim() || '默认目录',
     duration: t.duration,
-    coverUrl: t.coverUrl || '',
+    coverUrl: t.coverDataUrl || t.coverUrl || '',
     resolvedUrl: t.contentUri,
     sourceTag: t.format ? `本地 ${t.format}` : '本地音频',
   }));
@@ -1863,7 +1867,14 @@ onUnmounted(() => {
               :class="{ 'is-active': player.currentSong?.id === s.id }"
               @click="player.playQueue(filteredLocalSongs, idx)"
             >
-              <span class="car-row-cover flex items-center justify-center">
+              <img
+                v-if="s.coverUrl"
+                :src="s.coverUrl"
+                alt=""
+                class="car-row-cover object-cover"
+                loading="lazy"
+              />
+              <span v-else class="car-row-cover flex items-center justify-center">
                 <Icon :icon="iconDeviceSdCard" class="w-6 h-6 opacity-60" />
               </span>
               <span class="flex-1 min-w-0">

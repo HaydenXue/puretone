@@ -29,7 +29,7 @@ import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore, type AccentThemeMode, type LyricFontSize, type TransitionModeId } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
-import { checkForAppUpdate, getCurrentAppVersion } from '@/services/update/updateService';
+import { checkForAppUpdate, FALLBACK_APP_VERSION, getCurrentAppVersion } from '@/services/update/updateService';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { loadFullPlaylistWithSnapshot } from '@/services/playback/fullTrackLoader';
 import { useProgressiveRenderLimit } from '@/composables/useProgressiveRenderLimit';
@@ -92,7 +92,10 @@ const tvSearchSources = computed(() => [
 const tvRemoteConnected = computed(() => Boolean(connect.hasLivePeers || connect.isHostOnline));
 const tvConnectedPeerCount = computed(() => Number(connect.hostInfo?.connectedClients?.length || 0));
 const tvClockText = ref('');
+const tvVersionLabel = ref(`v${FALLBACK_APP_VERSION}`);
 const tvCheckingUpdate = ref(false);
+let navFocusSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+let settingsTabFocusTimer: ReturnType<typeof setTimeout> | null = null;
 const tvBatteryIgnored = ref(true);
 
 const tvAccentChoices: Array<{ id: AccentThemeMode; label: string; swatch: string }> = [
@@ -398,10 +401,72 @@ const currentLyricSnippet = computed(() => {
   return ans?.text || '';
 });
 
+function clearFocusSwitchTimers() {
+  if (navFocusSwitchTimer) {
+    clearTimeout(navFocusSwitchTimer);
+    navFocusSwitchTimer = null;
+  }
+  if (settingsTabFocusTimer) {
+    clearTimeout(settingsTabFocusTimer);
+    settingsTabFocusTimer = null;
+  }
+}
+
+function scheduleNavFocusSwitch(sectionId: TvSectionId) {
+  if (navFocusSwitchTimer) clearTimeout(navFocusSwitchTimer);
+  if (activeSection.value === sectionId && !activeChart.value && !activePlaylist.value) return;
+  navFocusSwitchTimer = setTimeout(() => {
+    navFocusSwitchTimer = null;
+    if (!activeModal.value && !ktvOpen.value) {
+      switchSection(sectionId, { keepTopNavFocus: true });
+    }
+  }, 140);
+}
+
+function scheduleSettingsTabFocusSwitch(tabId: TvSettingsTabId) {
+  if (settingsTabFocusTimer) clearTimeout(settingsTabFocusTimer);
+  if (activeSettingsTab.value === tabId) return;
+  settingsTabFocusTimer = setTimeout(() => {
+    settingsTabFocusTimer = null;
+    if (activeSection.value === 'settings' && !activeModal.value && !ktvOpen.value) {
+      activeSettingsTab.value = tabId;
+    }
+  }, 140);
+}
+
+function onTopNavTabConfirm(sectionId: TvSectionId) {
+  if (navFocusSwitchTimer) {
+    clearTimeout(navFocusSwitchTimer);
+    navFocusSwitchTimer = null;
+  }
+  const alreadyHere = activeSection.value === sectionId && !activeChart.value && !activePlaylist.value;
+  if (!alreadyHere) {
+    switchSection(sectionId);
+  }
+  // Pressing OK on an active top tab smoothly drops focus into the first content element of that page
+  setTimeout(() => {
+    if (!activeModal.value && !ktvOpen.value) {
+      focusFirstInScope('[data-tv-zone="main"] [data-tv-focusable]');
+    }
+  }, 120);
+}
+
 const { focusFirstInScope } = useSpatialNav({
   rootRef,
   isOverlayOpen: () => ktvOpen.value || activeModal.value !== '',
   isBlockedByGlobalModal: () => ui.complianceModalOpen || Boolean(ui.updateReleaseInfo),
+  onFocusChange: (el) => {
+    if (!el || activeModal.value || ktvOpen.value) return;
+    const navId = el.getAttribute('data-tv-nav') as TvSectionId | null;
+    if (navId && (navId === 'home' || navId === 'fm' || navId === 'library' || navId === 'cloud' || navId === 'search')) {
+      scheduleNavFocusSwitch(navId);
+      return;
+    }
+    const settingsTabId = el.getAttribute('data-tv-settings-tab') as TvSettingsTabId | null;
+    if (settingsTabId && (settingsTabId === 'audio' || settingsTabId === 'lyrics' || settingsTabId === 'timer' || settingsTabId === 'about')) {
+      scheduleSettingsTabFocusSwitch(settingsTabId);
+    }
+  },
   onBack: () => {
     if (activeModal.value) {
       activeModal.value = '';
@@ -743,7 +808,7 @@ async function runTvSearch(keyword?: string) {
   }
 }
 
-function switchSection(id: TvSectionId) {
+function switchSection(id: TvSectionId, opts?: { keepTopNavFocus?: boolean }) {
   activeSection.value = id;
   chartAbortSignal.aborted = true;
   playlistAbortSignal.aborted = true;
@@ -764,11 +829,13 @@ function switchSection(id: TvSectionId) {
     void playlistsStore.fetchPlaylists(false);
   } else if (id === 'settings') {
     void refreshTvBatteryStatus();
-    setTimeout(() => {
-      if (activeSection.value === 'settings' && !activeModal.value && !ktvOpen.value) {
-        focusFirstInScope('[data-tv-settings-tab]');
-      }
-    }, 150);
+    if (!opts?.keepTopNavFocus) {
+      setTimeout(() => {
+        if (activeSection.value === 'settings' && !activeModal.value && !ktvOpen.value) {
+          focusFirstInScope('[data-tv-settings-tab]');
+        }
+      }, 150);
+    }
   }
 }
 
@@ -797,6 +864,11 @@ watch(
 
 onMounted(() => {
   updateTvClock();
+  void getCurrentAppVersion()
+    .then((v) => {
+      if (v) tvVersionLabel.value = `v${v}`;
+    })
+    .catch(() => {});
   void refreshTvBatteryStatus();
   void loadHomeData();
   dockNowMs.value = player.getInterpolatedTimeMs();
@@ -809,6 +881,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearFocusSwitchTimers();
   chartAbortSignal.aborted = true;
   playlistAbortSignal.aborted = true;
   cloudAbortSignal.aborted = true;
@@ -849,13 +922,15 @@ onUnmounted(() => {
           :class="{ 'is-active': activeSection === tab.id }"
           data-tv-focusable
           :data-tv-nav="tab.id"
-          @click="switchSection(tab.id)"
+          @focus="scheduleNavFocusSwitch(tab.id)"
+          @click="onTopNavTabConfirm(tab.id)"
         >
           {{ tab.label }}
         </button>
       </nav>
 
       <div class="tv-top-actions">
+        <span class="text-[11px] font-mono text-white/45 px-1.5 hidden xl:inline" data-tv-version-pill>{{ tvVersionLabel }}</span>
         <span v-if="tvClockText" class="tv-clock-pill tabular-nums" data-tv-clock>{{ tvClockText }}</span>
 
         <button
@@ -1544,6 +1619,7 @@ onUnmounted(() => {
               :class="{ 'is-active': activeSettingsTab === tab.id }"
               data-tv-focusable
               :data-tv-settings-tab="tab.id"
+              @focus="scheduleSettingsTabFocusSwitch(tab.id)"
               @click="activeSettingsTab = tab.id"
             >
               {{ tab.label }}
@@ -1873,6 +1949,15 @@ onUnmounted(() => {
         </button>
       </div>
     </footer>
+
+    <!-- Subtle 10-Foot Remote Key Legend -->
+    <div
+      class="relative z-5 px-6 pt-1.5 flex items-center justify-between text-[11.5px] text-white/46 select-none shrink-0"
+      data-tv-key-legend
+    >
+      <span>遥控器：方向键移动焦点 · 顶栏停留自动切页 · 确认播放 · 返回上级</span>
+      <span class="font-mono">{{ tvVersionLabel }}</span>
+    </div>
 
     <!-- Centered tvOS Frosted Glass Modal for QR Login OR Phone-to-TV Remote -->
     <Transition name="tv-modal-pop" appear>

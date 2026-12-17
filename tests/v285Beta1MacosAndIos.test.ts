@@ -21,22 +21,22 @@ const rootDir = resolve(__dirname, '..');
 const readText = (rel: string) => readFileSync(resolve(rootDir, rel), 'utf8');
 
 describe('MELUNE v2.8.5-beta.1 Flagship macOS & iOS Architecture', () => {
-  it('aligns all cross-platform manifests and fallbacks to v2.8.5-beta.1 (code 82)', () => {
+  it('aligns all cross-platform manifests and fallbacks to v2.8.5-beta.2 (code 83)', () => {
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
     const gradle = readText('android/app/build.gradle');
     const pbxproj = readText('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.8.5-beta.1');
-    expect(tauriConf.version).toBe('2.8.5-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.5-beta.1');
-    expect(cargoToml).toContain('version = "2.8.5-beta.1"');
+    expect(pkg.version).toBe('2.8.5-beta.2');
+    expect(tauriConf.version).toBe('2.8.5-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.5-beta.2');
+    expect(cargoToml).toContain('version = "2.8.5-beta.2"');
     expect(cargoToml).toContain('"macos-private-api"');
-    expect(gradle).toContain('versionCode 82');
-    expect(gradle).toContain('versionName "2.8.5-beta.1"');
-    expect(pbxproj).toContain('MARKETING_VERSION = 2.8.5-beta.1;');
-    expect(pbxproj).toContain('CURRENT_PROJECT_VERSION = 82;');
+    expect(gradle).toContain('versionCode 83');
+    expect(gradle).toContain('versionName "2.8.5-beta.2"');
+    expect(pbxproj).toContain('MARKETING_VERSION = 2.8.5-beta.2;');
+    expect(pbxproj).toContain('CURRENT_PROJECT_VERSION = 83;');
     expect(pbxproj).toContain('IPHONEOS_DEPLOYMENT_TARGET = 15.0;');
   });
 
@@ -283,7 +283,7 @@ describe('MELUNE v2.8.5-beta.1 Flagship macOS & iOS Architecture', () => {
 
     const mobileDaily = readText('src/views/DailyRecommendView.vue');
     const desktopDaily = readText('src/desktop/views/DesktopDailyView.vue');
-    expect(mobileDaily).toContain(':show-dislike="true"');
-    expect(desktopDaily).toContain(':show-dislike="true"');
+    expect(mobileDaily).toContain(':playlist-context="dailyPlaylistContext"');
+    expect(desktopDaily).toContain(':playlist-context="dailyPlaylistContext"');
   });
 });

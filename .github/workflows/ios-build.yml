@@ -89,6 +89,8 @@ jobs:
             CHANNEL="stable"
           fi
           PUB_DATE="$(date -u +%Y-%m-%d)"
+          PUB_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          BUILD_NUM="$(grep -m1 'CURRENT_PROJECT_VERSION =' ios/App/App.xcodeproj/project.pbxproj | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo 83)"
 
           APP_DIR="$PWD/ios/build/Build/Products/Release-iphoneos/App.app"
           if [[ ! -d "$APP_DIR" ]]; then
@@ -114,22 +116,22 @@ jobs:
           echo "${IPA_SHA}  ${IPA_NAME}  (${IPA_MB} MB)" > "$OUT_DIR/SHA256SUMS.txt"
 
           cat > "$OUT_DIR/release-notes.md" <<EOF
-          ### 弥音 · MELUNE iOS ${RAW_TAG}（纯 Swift 原生旗舰无损版 · iOS 15.0+）
+          ### 弥音 · MELUNE iOS & iPadOS ${RAW_TAG}（纯 Swift 原生旗舰无损版 · iPhone & iPad 通用）
 
-          - **纯 Swift 双 Deck \`AVAudioEngine\` + \`Accelerate/vDSP\` 音频内核**：硬件解码无损 FLAC / ALAC / WAV / MP3 / AAC，内置 10 段参数均衡器（31Hz–16kHz）、实时 Mid-Side 人声消除（保留低频鼓点）、空间音频混响、真正等功率双 Deck 交叉淡入淡出与 0ms 无缝切歌、实时 16 段 FFT 频谱与 LRU 磁盘缓存。
-          - **Apple 生态独占高定体验**：
-            - **iOS 画中画悬浮歌词（PiP）**：基于 \`AVPictureInPictureController + AVSampleBufferDisplayLayer\`，切换任意 App 均可保持双语液态玻璃悬浮歌词与切歌控制。
-            - **AirPlay 2 隔空投屏与音频路由**：内置原生 \`AVRoutePickerView\`，一键投送 HomePod / AirPods / 蓝牙音响；完整接入锁屏、灵动岛、控制中心与 CarPlay 播控。
-            - **Apple Metal 120Hz ProMotion 光学液态玻璃**：默认开启真高饱和折射玻璃与 CoreHaptics 线性触觉反馈。
-          - **全端功能完整对等**：URLSession 零跨域直连、官方白名单 WKWebView 网页安全登录（支持网易云 / QQ / 汽水音源插件）、Keychain 加密账号与 SQLite3 快照缓存、无损离线下载直存 iOS「文件」App（\`Documents/MELUNE\`）并自动内嵌 ID3v2.3 / FLAC 封面与歌词、私人云盘切片上传、听歌识曲与 MELUNE Connect 2.0 局域网主机（Bonjour \`_melune._tcp\`）。
+          - **单一通用 `.ipa`（iPhone + iPadOS 15.0+）**：iPad 横屏/分屏自动展开原生液态玻璃双栏，并新增外接妙控键盘快捷键（`Space` 播放/暂停、`⌘F` 搜索、`⌘←/→` 切歌、`Esc` 关闭浮层）。
+          - **纯 Swift 双 Deck \`AVAudioEngine\` + \`Accelerate/vDSP\` 音频内核**：硬件解码无损 FLAC / ALAC / WAV / MP3 / AAC，内置 10 段参数均衡器（31Hz–16kHz）、实时 Mid-Side 人声消除、空间音频混响、真正等功率双 Deck 交叉淡入淡出与 0ms 无缝切歌。
+          - **Apple 生态独占高定体验**：iOS 画中画悬浮歌词（PiP）、AirPlay 2 原生音频路由、Metal 120Hz ProMotion 光学液态玻璃与 CoreHaptics 线性触觉反馈。
+          - **全端功能完整对等**：网易云同源 YRC 逐字歌词对齐、`Aa` 歌词外观浮层、重启记忆播放曲目与进度、每日推荐次级菜单 + 5 秒撤销、收藏歌单完整拉取与纯空壳 LX 自定义源适配器。
 
-          #### 安装指南（标准未签名 \`.ipa\`）
-          - **TrollStore（巨魔商店）**：下载 \`${IPA_NAME}\` 后直接导入永久安装。
-          - **AltStore / SideStore / Sideloadly / 爱思助手 / 个人开发者自签**：导入 \`${IPA_NAME}\` 使用您的 Apple ID 自签安装即可（无需越狱）。
+          #### 零门槛一键安装（支持 SideStore / AltStore / TrollStore / Feather / ESign / Sideloadly）
+          - **SideStore / AltStore / Feather / ESign 官方源（推荐 · 自动检测更新）**：
+            \`https://cdn.jsdelivr.net/gh/${{ github.repository }}@updates/altstore-source.json\`
+          - **TrollStore（巨魔商店）**：下载 \`${IPA_NAME}\` 直接导入永久免续签。
+          - **完整小白图文教程**：查看仓库内 \`docs/IOS_INSTALL_GUIDE.md\` 与 \`docs/ios-install.html\`。
           EOF
 
           REPO="${{ github.repository }}"
-          export VER RAW_TAG CHANNEL IS_PRE PUB_DATE REPO IPA_NAME IPA_SIZE IPA_SHA OUT_DIR
+          export VER RAW_TAG CHANNEL IS_PRE PUB_DATE PUB_ISO BUILD_NUM REPO IPA_NAME IPA_SIZE IPA_SHA OUT_DIR
 
           node -e '
             const fs = require("fs");
@@ -139,27 +141,81 @@ jobs:
             const tag = process.env.RAW_TAG;
             const repo = process.env.REPO;
             const isPre = process.env.IS_PRE === "true";
+            const pubDate = process.env.PUB_DATE;
+            const pubIso = process.env.PUB_ISO;
+            const buildNum = process.env.BUILD_NUM || "83";
+            const ipaName = process.env.IPA_NAME;
+            const ipaSize = Number(process.env.IPA_SIZE);
+            const ipaUrl = `https://github.com/${repo}/releases/download/${tag}/${ipaName}`;
+            const iconUrl = `https://cdn.jsdelivr.net/gh/${repo}@main/docs/icons/melune-icon-1024.png`;
+            const sourceUrl = `https://cdn.jsdelivr.net/gh/${repo}@updates/altstore-source.json`;
             const notes = fs.readFileSync(path.join(outDir, "release-notes.md"), "utf8").trim();
+
             const manifest = {
               version: ver,
               tag,
               platform: "ios",
               channel: process.env.CHANNEL,
               prerelease: isPre,
-              title: isPre ? `弥音 · MELUNE iOS v${ver} (Beta)` : `弥音 · MELUNE iOS v${ver}`,
-              publishedAt: process.env.PUB_DATE,
+              title: isPre ? `弥音 · MELUNE iOS & iPadOS v${ver} (Beta)` : `弥音 · MELUNE iOS & iPadOS v${ver}`,
+              publishedAt: pubDate,
               releaseNotes: notes,
               htmlUrl: `https://github.com/${repo}/releases/tag/${tag}`,
-              ipaFileName: process.env.IPA_NAME,
-              ipaSizeBytes: Number(process.env.IPA_SIZE),
+              ipaFileName: ipaName,
+              ipaSizeBytes: ipaSize,
               ipaSha256: process.env.IPA_SHA,
-              ipaDownloadUrl: `https://github.com/${repo}/releases/download/${tag}/${process.env.IPA_NAME}`
+              ipaDownloadUrl: ipaUrl,
+              altstoreSourceUrl: sourceUrl
             };
             const json = JSON.stringify(manifest, null, 2) + "\n";
             fs.writeFileSync(path.join(outDir, "ios-beta.json"), json, "utf8");
             if (!isPre) {
               fs.writeFileSync(path.join(outDir, "ios-latest.json"), json, "utf8");
             }
+
+            const altstoreVersionNote = `v${ver}（iPhone & iPadOS 15.0+ 通用版）：新增 iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。`;
+            const altstoreSource = {
+              name: "弥音 · MELUNE 官方软件源",
+              identifier: "com.xhd2005.puretone.source",
+              subtitle: "iPhone & iPadOS 15.0+ 通用 · 纯 Swift 液态玻璃无损音乐客户端",
+              description: "弥音 · MELUNE 官方自签软件源：一次添加至 SideStore / AltStore / Feather / ESign / KSign，后续无线续签与一键覆盖升级新版。",
+              iconURL: iconUrl,
+              website: `https://github.com/${repo}`,
+              tintColor: "#3456be",
+              featuredApps: ["com.xhd2005.puretone"],
+              apps: [
+                {
+                  name: "弥音 · MELUNE",
+                  bundleIdentifier: "com.xhd2005.puretone",
+                  developerName: "Hayden Xue (@HaydenXue)",
+                  subtitle: "iPhone & iPad 通用 · 液态玻璃无损开源音乐客户端",
+                  localizedDescription: "专为苹果生态打造的开源免费无广告音乐客户端：纯 Swift 双 Deck AVAudioEngine 无损解码、画中画悬浮歌词（PiP）、AirPlay 2 隔空投屏、iPad 液态玻璃双栏与妙控键盘快捷键，原生兼容多音源与私人云盘。",
+                  iconURL: iconUrl,
+                  tintColor: "#3456be",
+                  category: "entertainment",
+                  version: ver,
+                  buildVersion: buildNum,
+                  versionDate: pubIso,
+                  versionDescription: altstoreVersionNote,
+                  downloadURL: ipaUrl,
+                  size: ipaSize,
+                  minOSVersion: "15.0",
+                  versions: [
+                    {
+                      version: ver,
+                      buildVersion: buildNum,
+                      date: pubIso,
+                      localizedDescription: altstoreVersionNote,
+                      downloadURL: ipaUrl,
+                      size: ipaSize,
+                      minOSVersion: "15.0"
+                    }
+                  ]
+                }
+              ],
+              news: []
+            };
+            fs.writeFileSync(path.join(outDir, "altstore-source.json"), JSON.stringify(altstoreSource, null, 2) + "\n", "utf8");
           '
 
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
@@ -175,6 +231,7 @@ jobs:
             dist-ios-release/MELUNE-*.ipa
             dist-ios-release/SHA256SUMS.txt
             dist-ios-release/ios-*.json
+            dist-ios-release/altstore-source.json
           retention-days: 30
 
       - name: Create GitHub Release on ios-v* Tag
@@ -189,6 +246,7 @@ jobs:
             dist-ios-release/MELUNE-*.ipa
             dist-ios-release/SHA256SUMS.txt
             dist-ios-release/ios-*.json
+            dist-ios-release/altstore-source.json
 
       - name: Publish Isolated iOS Manifest to updates Branch & Purge jsDelivr CDN
         if: startsWith(github.ref, 'refs/tags/ios-v')
@@ -206,21 +264,23 @@ jobs:
             git -C "$TMP_DIR" remote add origin "$REMOTE_URL"
           fi
           cp dist-ios-release/ios-beta.json "$TMP_DIR/ios-beta.json"
+          cp dist-ios-release/altstore-source.json "$TMP_DIR/altstore-source.json"
           if [ -f dist-ios-release/ios-latest.json ]; then
             cp dist-ios-release/ios-latest.json "$TMP_DIR/ios-latest.json"
           fi
           cd "$TMP_DIR"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ios-beta.json
+          git add ios-beta.json altstore-source.json
           if [ -f ios-latest.json ]; then
             git add ios-latest.json
           fi
           if ! git diff --cached --quiet; then
-            git commit -m "chore(updates): publish ios ${CHANNEL} manifest for ${TAG}"
+            git commit -m "chore(updates): publish ios ${CHANNEL} manifest & altstore source for ${TAG}"
             git push origin HEAD:updates
           fi
           curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/ios-beta.json" || true
+          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/altstore-source.json" || true
           if [ -f ios-latest.json ]; then
             curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/ios-latest.json" || true
           fi

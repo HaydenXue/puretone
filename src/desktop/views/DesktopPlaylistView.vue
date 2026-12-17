@@ -181,7 +181,20 @@ const availableSortModes = computed<PlaylistSortMode[]>(() =>
   isFavorite.value ? ['newest', 'oldest', 'title', 'artist'] : ['default', 'newest', 'title', 'artist'],
 );
 
-const sortedSongs = computed<Song[]>(() => sortPlaylistSongs(songs.value, sortMode.value));
+const combinedFavoriteSongs = computed<Song[]>(() => {
+  if (!isFavorite.value || !player.localFavorites.length) return songs.value;
+  const seen = new Set<string>();
+  const merged: Song[] = [];
+  for (const s of [...player.localFavorites, ...songs.value]) {
+    const key = (s.resolvedUrl || s.hash || s.id || `${s.title}|${s.artist}`).toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(s);
+  }
+  return merged;
+});
+
+const sortedSongs = computed<Song[]>(() => sortPlaylistSongs(combinedFavoriteSongs.value, sortMode.value));
 
 const filteredSongs = computed<Song[]>(() => {
   const kw = searchQuery.value.trim().toLowerCase();
@@ -306,8 +319,10 @@ async function syncFromCloud(manual = false) {
     }
     const cloudCount = Math.max(storePlaylist.value?.trackCount || 0, expectedCount.value, totalCount.value);
     const result = await kugouApi.fetchAllPlaylistTracks({
-      globalCollectionId: id.value,
+      globalCollectionId: storePlaylist.value?.globalCollectionId || id.value,
+      createGid: storePlaylist.value?.createGid || undefined,
       listId: listId.value || undefined,
+      isOwner: isOwner.value,
       expectedCount: cloudCount,
       signal: sig,
       onProgress(batch, total, done) {

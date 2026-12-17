@@ -2590,10 +2590,15 @@ export const kugouApi = {
         .filter((item: any) => item && !item.is_drop && item.name)
         .map((item: any) => {
           const { isFavorite, isOwner, isPrivate } = classifyUserPlaylistOwnership(item, activeUid);
+          const createGid = String(item.list_create_gid ?? '').trim();
+          const rawGid = String(item.global_collection_id ?? '').trim();
+          // Collected playlists (isOwner === false) store the real source collection ID in `list_create_gid`;
+          // querying the user's wrapper `listid`/`global_collection_id` returns 0 tracks!
+          const effectiveGid = !isOwner && createGid ? createGid : rawGid || createGid;
           return {
-            id: String(item.listid ?? item.global_collection_id ?? ''),
+            id: String(item.listid ?? effectiveGid ?? ''),
             listId: item.listid ? String(item.listid) : undefined,
-            globalCollectionId: String(item.global_collection_id ?? ''),
+            globalCollectionId: effectiveGid,
             name: String(item.name || '未命名歌单'),
             coverUrl: fixCoverUrl(item.pic || item.img, 400),
             trackCount: Number(item.count ?? 0),
@@ -2605,6 +2610,7 @@ export const kugouApi = {
             totalVer,
             createUserId: item.list_create_userid ? String(item.list_create_userid) : undefined,
             createListId: item.list_create_listid ? String(item.list_create_listid) : undefined,
+            createGid: createGid || undefined,
           };
         });
     };
@@ -2732,15 +2738,17 @@ export const kugouApi = {
 
   async getPlaylistTracksPaged(options: {
     globalCollectionId?: string;
+    createGid?: string;
     listId?: string;
+    isOwner?: boolean;
     page?: number;
     pagesize?: number;
   }): Promise<{ songs: Song[]; total: number; hasMore: boolean; pageSizeReturned: number }> {
     const page = Math.max(1, Number(options.page || 1));
     const pagesize = Math.max(10, Math.min(300, Number(options.pagesize || 300)));
 
-    // 1. Personal cloud playlist v3 API (supports `listid`, returns `fileid`, cover & up to 300/page!)
-    if (options.listId) {
+    // 1. Personal cloud playlist v3 API (only for self-owned playlists; collected playlists use public collection IDs)
+    if (options.listId && options.isOwner !== false) {
       try {
         const res = await callKugouRoute('/playlist/track/all/new', {
           listid: options.listId,
@@ -2797,18 +2805,31 @@ export const kugouApi = {
       }
     }
 
-    // 2. Public / collected playlist endpoint using `global_collection_id`
-    const targetId = options.globalCollectionId || options.listId || '';
-    if (!targetId) {
+    // 2. Public / collected playlist endpoint: try `createGid` / `globalCollectionId` / `listId` in order
+    const candidateIds: string[] = [];
+    for (const raw of [options.createGid, options.globalCollectionId, options.listId]) {
+      const clean = String(raw || '').trim();
+      if (clean && !candidateIds.includes(clean)) candidateIds.push(clean);
+    }
+    if (!candidateIds.length) {
       return { songs: [], total: 0, hasMore: false, pageSizeReturned: 0 };
     }
-    const res = await callKugouRoute('/playlist/track/all', { id: targetId, page, pagesize });
-    const data = res?.body?.data ?? {};
-    const list = data.songs ?? data.info ?? [];
-    const total = Number(data.count ?? data.total ?? 0);
-    const songs = Array.isArray(list) ? list.map(normalizeSong) : [];
-    const hasMore = total > 0 ? page * pagesize < total && songs.length > 0 : songs.length >= Math.min(pagesize, 50);
-    return { songs, total, hasMore, pageSizeReturned: songs.length };
+    for (const targetId of candidateIds) {
+      try {
+        const res = await callKugouRoute('/playlist/track/all', { id: targetId, page, pagesize });
+        const data = res?.body?.data ?? {};
+        const list = data.songs ?? data.info ?? [];
+        const total = Number(data.count ?? data.total ?? 0);
+        const songs = Array.isArray(list) ? list.map(normalizeSong) : [];
+        if (songs.length > 0 || page > 1) {
+          const hasMore = total > 0 ? page * pagesize < total && songs.length > 0 : songs.length >= Math.min(pagesize, 50);
+          return { songs, total, hasMore, pageSizeReturned: songs.length };
+        }
+      } catch {
+        // try next candidate ID
+      }
+    }
+    return { songs: [], total: 0, hasMore: false, pageSizeReturned: 0 };
   },
 
   async getPlaylistTracks(globalCollectionId: string, page = 1, pagesize = 100, listId?: string): Promise<Song[]> {
@@ -2819,7 +2840,9 @@ export const kugouApi = {
   async fetchAllPlaylistTracks(
     options: {
       globalCollectionId?: string;
+      createGid?: string;
       listId?: string;
+      isOwner?: boolean;
       expectedCount?: number;
       maxPages?: number;
       signal?: { aborted: boolean };
@@ -2836,7 +2859,9 @@ export const kugouApi = {
       if (options.signal?.aborted) break;
       const res = await this.getPlaylistTracksPaged({
         globalCollectionId: options.globalCollectionId,
+        createGid: options.createGid,
         listId: options.listId,
+        isOwner: options.isOwner,
         page,
         pagesize: pageSize,
       });

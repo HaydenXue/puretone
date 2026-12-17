@@ -1087,6 +1087,16 @@ async function handleCopyDiagnostics() {
                 <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
               </label>
 
+              <label v-if="!isIos" class="p-3 flex items-center justify-between gap-3 cursor-pointer" data-bluetooth-car-lyrics-setting>
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">车载蓝牙歌词（AVRCP）</div>
+                  <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                    连接车载蓝牙音频时，将当前歌词通过 AVRCP 协议同步推送至汽车中控屏与仪表盘
+                  </div>
+                </div>
+                <input v-model="settings.bluetoothCarLyrics" type="checkbox" class="ios-switch shrink-0" />
+              </label>
+
               <div class="p-3 space-y-2" data-keep-screen-on-setting>
                 <div class="flex items-center gap-2">
                   <Icon :icon="iconSun" class="w-3.5 h-3.5 text-[#e08200] shrink-0" />

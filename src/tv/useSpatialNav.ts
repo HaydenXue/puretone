@@ -93,6 +93,7 @@ export interface UseSpatialNavOptions {
   rootRef: Ref<HTMLElement | null>;
   isOverlayOpen?: () => boolean;
   isBlockedByGlobalModal?: () => boolean;
+  onFocusChange?: (el: HTMLElement | null) => void;
   onBack?: () => void;
   onMediaKey?: (key: 'MediaPlayPause' | 'MediaTrackNext' | 'MediaTrackPrevious') => void;
 }
@@ -145,12 +146,16 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
   }
 
   function applyVirtualFocusClass(nextEl: HTMLElement | null) {
+    const changed = currentFocusedEl !== nextEl;
     if (currentFocusedEl && currentFocusedEl !== nextEl) {
       currentFocusedEl.classList.remove('is-tv-focused');
     }
     currentFocusedEl = nextEl;
     if (nextEl) {
       nextEl.classList.add('is-tv-focused');
+    }
+    if (changed) {
+      options.onFocusChange?.(nextEl);
     }
   }
 

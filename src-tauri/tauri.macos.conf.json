@@ -14,6 +14,10 @@
         "resizable": true,
         "decorations": true,
         "titleBarStyle": "Overlay",
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 21
+        },
         "hiddenTitle": true,
         "transparent": true,
         "shadow": true,

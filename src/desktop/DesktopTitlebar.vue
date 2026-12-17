@@ -111,9 +111,12 @@ onUnmounted(() => {
     data-tauri-drag-region
     @dblclick="onTitlebarDoubleClick"
   >
-    <!-- Left: Brand + Sidebar Toggle + Quiet History Nav -->
-    <div class="flex items-center gap-1.5 shrink-0" :class="isMac ? 'pl-[76px]' : ''">
-      <div class="flex items-center gap-2 pr-1">
+    <!-- Left: macOS Native Traffic Light Inset (clean, no Windows logo clutter) | Windows Brand + Sidebar Toggle + Quiet History Nav -->
+    <div
+      class="flex items-center gap-1.5 shrink-0"
+      :class="isMac ? (desktop.windowState.fullscreen ? 'pl-1.5' : 'pl-[80px]') : ''"
+    >
+      <div v-if="!isMac" class="flex items-center gap-2 pr-1">
         <div class="flex items-center gap-2 cursor-pointer group" @click="router.push('/home')">
           <PureToneMark :size="22" class="transition-transform duration-200 group-hover:scale-105" />
           <span class="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)]">{{ t('app.name') }}</span>

@@ -49,6 +49,8 @@ export const useUiStore = defineStore('ui', () => {
   const splashReplaySeq = ref(0);
 
   const toastMessage = ref('');
+  const toastActionLabel = ref('');
+  let toastActionHandler: (() => void) | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   const insets = ref<SafeAreaInsets>({ top: 0, bottom: 0, left: 0, right: 0, imeBottom: 0 });
@@ -93,12 +95,37 @@ export const useUiStore = defineStore('ui', () => {
     });
   }
 
-  function showToast(msg: string, durationMs = 2400) {
+  function clearToast() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastMessage.value = '';
+    toastActionLabel.value = '';
+    toastActionHandler = null;
+  }
+
+  function showToast(
+    msg: string,
+    durationMs = 2400,
+    options?: { actionLabel?: string; onAction?: () => void },
+  ) {
     toastMessage.value = msg;
+    toastActionLabel.value = options?.actionLabel?.trim() || '';
+    toastActionHandler = typeof options?.onAction === 'function' ? options.onAction : null;
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      toastMessage.value = '';
+      clearToast();
     }, durationMs);
+  }
+
+  function triggerToastAction() {
+    const handler = toastActionHandler;
+    clearToast();
+    if (handler) {
+      echoSystem.haptic('selection');
+      handler();
+    }
   }
 
   function openAccountSheet(tab: 'profile' | 'plugins' | 'settings' = 'profile') {
@@ -348,9 +375,12 @@ export const useUiStore = defineStore('ui', () => {
     splashReplaySeq,
     hasModalOverlay,
     toastMessage,
+    toastActionLabel,
     insets,
     initSystemInsets,
     showToast,
+    clearToast,
+    triggerToastAction,
     openAccountSheet,
     openConnectSheet,
     openNowPlaying,

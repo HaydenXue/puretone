@@ -40,7 +40,7 @@ const localLib = useDesktopLocalLibraryStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-type LocalViewMode = 'songs' | 'albums' | 'artists' | 'folders';
+type LocalViewMode = 'songs' | 'favorites' | 'albums' | 'artists' | 'folders';
 
 const { scanning, hasScanned, customFolders, tracks, discoveredFolders } = storeToRefs(localLib);
 const matchingCovers = ref(false);
@@ -53,8 +53,16 @@ const zoneDragOver = ref(false);
 
 let hydrationAbort = { aborted: false };
 
+const localFavoriteCount = computed(() =>
+  tracks.value.filter((tr) => player.isSongFavorite(localTrackToSong(tr))).length,
+);
+
 const viewModeOptions = computed(() => [
   { id: 'songs', label: t('desktop.local.viewSongs') },
+  {
+    id: 'favorites',
+    label: localFavoriteCount.value > 0 ? `本地喜欢 (${localFavoriteCount.value})` : '本地喜欢',
+  },
   { id: 'albums', label: t('desktop.local.viewAlbums') },
   { id: 'artists', label: t('desktop.local.viewArtists') },
   { id: 'folders', label: t('desktop.local.viewFolders') },
@@ -76,6 +84,9 @@ const filteredTracks = computed<LocalAudioTrackInfo[]>(() => {
   const q = keyword.value.trim().toLowerCase();
   const group = drillGroup.value;
   return tracks.value.filter((tr) => {
+    if (viewMode.value === 'favorites' && !group) {
+      if (!player.isSongFavorite(localTrackToSong(tr))) return false;
+    }
     if (group) {
       if (group.kind === 'folder' && tr.folder !== group.name) return false;
       if (group.kind === 'album') {
@@ -205,8 +216,10 @@ function patchTrackCover(trackId: string, coverUrl: string) {
   }
 }
 
-async function runCoverHydration(allowOnline: boolean) {
+async function runCoverHydration(allowOnline: boolean, opts?: { silent?: boolean }) {
   if (!tracks.value.length) return;
+  const silent = Boolean(opts?.silent);
+  if (silent && missingCoverCount.value === 0) return;
   hydrationAbort.aborted = true;
   const sig = { aborted: false };
   hydrationAbort = sig;
@@ -222,7 +235,7 @@ async function runCoverHydration(allowOnline: boolean) {
         coverProgress.value = p;
       },
     });
-    if (allowOnline && !sig.aborted) {
+    if (allowOnline && !sig.aborted && !silent) {
       ui.showToast(
         res.matched > 0
           ? t('desktop.local.coverMatchedToast', { count: res.matched })
@@ -238,7 +251,7 @@ async function runCoverHydration(allowOnline: boolean) {
 
 async function scanLibrary() {
   await localLib.scanLibrary(true);
-  void runCoverHydration(true);
+  void runCoverHydration(true, { silent: true });
 }
 
 async function addFolder() {
@@ -321,8 +334,8 @@ function onSwitchViewMode(mode: string) {
 
 onMounted(async () => {
   await localLib.ensureLoaded();
-  if (tracks.value.length) {
-    void runCoverHydration(true);
+  if (tracks.value.length && missingCoverCount.value > 0) {
+    void runCoverHydration(true, { silent: true });
   }
 });
 
@@ -419,7 +432,7 @@ onUnmounted(() => {
             @update:model-value="onSwitchViewMode"
           />
 
-          <template v-if="viewMode === 'songs' || drillGroup">
+          <template v-if="viewMode === 'songs' || viewMode === 'favorites' || drillGroup">
             <button
               v-for="fmt in availableFormats"
               :key="fmt"

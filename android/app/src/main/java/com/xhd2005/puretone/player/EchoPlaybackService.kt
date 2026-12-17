@@ -657,6 +657,8 @@ class EchoPlaybackService : MediaLibraryService() {
     private var lastLiveLyricUpdatedAt: Long = 0L
     @Volatile
     private var lockScreenLyricsEnabled: Boolean = false
+    @Volatile
+    private var bluetoothCarLyricsEnabled: Boolean = false
     private var desktopLyricCurrent: String = ""
     private var desktopLyricNext: String = ""
     private var desktopLyricTranslation: String = ""
@@ -862,6 +864,24 @@ class EchoPlaybackService : MediaLibraryService() {
                     if (name.isNotEmpty()) "$name(t=${d.type})" else "type=${d.type}"
                 }
                 scheduleAudioRouteRecovery(label)
+                if (bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()) {
+                    val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
+                    if (desktopLyricTimeline.isNotEmpty()) {
+                        syncDesktopLyricFromTimeline(pos, forceNotify = true)
+                    } else {
+                        currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+                    }
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (removedDevices.isNullOrEmpty()) return
+                if (!bluetoothCarLyricsEnabled) return
+                val hadBluetooth = removedDevices.any { it.isSink && isBluetoothMusicOutputDeviceType(it.type) }
+                if (hadBluetooth && !isBluetoothAudioSinkConnected()) {
+                    if (!lockScreenLyricsEnabled) currentLiveLyric = ""
+                    currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+                }
             }
         }
         audioDeviceCallback = cb
@@ -1128,7 +1148,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 val nowMs = System.currentTimeMillis()
                 // Drive desktop overlay lyrics (when screen-on) AND native Kotlin lockscreen/Bluetooth AVRCP
                 // live lyrics (even when backgrounded or screen-off!) directly from the synced timeline.
-                if (isScreenOn || lockScreenLyricsEnabled || (externalLyricsBridge?.isLyricGetterActive() == true)) {
+                if (isScreenOn || lockScreenLyricsEnabled || bluetoothCarLyricsEnabled || (externalLyricsBridge?.isLyricGetterActive() == true)) {
                     syncDesktopLyricFromTimeline(pos)
                 }
                 // Silence 160ms/320ms WebView JS bridge spam when backgrounded or screen-off so OEMs never
@@ -1907,6 +1927,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 val effPlaying = effectiveIsPlaying()
                 bridgeListener?.onStateChange(effPlaying, buffering, false, currentTrackSeq)
                 externalLyricsBridge?.onPlaybackStateChanged(effPlaying)
+                if (bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()) {
+                    currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+                }
                 syncWidgetState()
             }
 
@@ -4924,12 +4947,49 @@ class EchoPlaybackService : MediaLibraryService() {
         return if (isPlayerReady()) activeDeck.dsp.getProcessedFrames() else 0L
     }
 
+    private fun isBluetoothMusicOutputDeviceType(deviceType: Int): Boolean {
+        return deviceType == 8 || // AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            deviceType == 26 ||   // AudioDeviceInfo.TYPE_BLE_HEADSET
+            deviceType == 27 ||   // AudioDeviceInfo.TYPE_BLE_SPEAKER
+            deviceType == 30      // AudioDeviceInfo.TYPE_BLE_BROADCAST
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isBluetoothAudioSinkConnected(): Boolean {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+            ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.isSink && isBluetoothMusicOutputDeviceType(it.type) }
+            } else {
+                am.isBluetoothA2dpOn
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun setNativeLiveLyricSyncEnabled(enabled: Boolean) = mainHandler.post {
         lockScreenLyricsEnabled = enabled
-        if (!enabled && currentLiveLyric.isNotEmpty()) {
+        val btActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
+        if (!enabled && !btActive && currentLiveLyric.isNotEmpty()) {
             currentLiveLyric = ""
             currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
         } else if (enabled && isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            syncDesktopLyricFromTimeline(pos, forceNotify = true)
+        }
+    }
+
+    fun setBluetoothCarLyrics(enabled: Boolean) = mainHandler.post {
+        bluetoothCarLyricsEnabled = enabled
+        val btActive = enabled && isBluetoothAudioSinkConnected()
+        if (!btActive) {
+            if (!lockScreenLyricsEnabled && currentLiveLyric.isNotEmpty()) {
+                currentLiveLyric = ""
+            }
+            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+        } else if (isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             syncDesktopLyricFromTimeline(pos, forceNotify = true)
         }
@@ -5027,7 +5087,8 @@ class EchoPlaybackService : MediaLibraryService() {
             lineDurationMs = activeLineDurationMs,
             isPlaying = effectiveIsPlaying(),
         )
-        if (lockScreenLyricsEnabled && c.isNotBlank() && c != currentLiveLyric) {
+        val btLyricsActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
+        if ((lockScreenLyricsEnabled || btLyricsActive) && c.isNotBlank() && c != currentLiveLyric) {
             val now = System.currentTimeMillis()
             if (forceNotify || (now - lastTrackChangedAt >= 1400L && now - lastLiveLyricUpdatedAt >= 1500L)) {
                 lastLiveLyricUpdatedAt = now
@@ -5404,17 +5465,28 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private fun buildMediaMetadata(meta: TrackMetadataPayload, artworkBytes: ByteArray?): MediaMetadata {
-        val artistSubtitle = if (currentLiveLyric.isNotBlank()) {
-            currentLiveLyric
-        } else {
-            meta.artist
+        val btAvrcpTitleLyric = bluetoothCarLyricsEnabled &&
+            isBluetoothAudioSinkConnected() &&
+            currentLiveLyric.isNotBlank() &&
+            effectiveIsPlaying()
+        val resolvedTitle = if (btAvrcpTitleLyric) currentLiveLyric else meta.title
+        val artistSubtitle = when {
+            btAvrcpTitleLyric -> if (meta.artist.isNotBlank()) "${meta.title} - ${meta.artist}" else meta.title
+            lockScreenLyricsEnabled && currentLiveLyric.isNotBlank() -> currentLiveLyric
+            else -> meta.artist
         }
         val lrcWhole = formatTimelineToLrc(desktopLyricTimeline, desktopLyricOffsetMs)
         return MediaMetadata.Builder()
-            .setTitle(meta.title)
-            .setDisplayTitle(meta.title)
+            .setTitle(resolvedTitle)
+            .setDisplayTitle(resolvedTitle)
             .setArtist(artistSubtitle)
-            .setSubtitle(if (currentLiveLyric.isNotBlank()) meta.artist else meta.album)
+            .setSubtitle(
+                when {
+                    btAvrcpTitleLyric -> meta.album
+                    lockScreenLyricsEnabled && currentLiveLyric.isNotBlank() -> meta.artist
+                    else -> meta.album
+                },
+            )
             .setAlbumTitle(meta.album)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setUserRating(HeartRating(isCurrentFavorite))

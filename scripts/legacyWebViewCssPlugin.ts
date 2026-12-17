@@ -521,12 +521,37 @@ export function injectColorMixFallbacks(css: string): string {
 }
 
 /**
+ * Strips `:focus-visible` branches from comma-separated selector lists (and degrades standalone
+ * `:focus-visible` to `:focus` inside TV/legacy WebView builds).
+ * In CSS, any unrecognized pseudo-class like `:focus-visible` (Chrome 86+) causes Chromium 55-85
+ * (Android 6-10 TV/Car WebViews) to drop the ENTIRE selector list — wiping out `:focus` and
+ * `.is-tv-focused` highlights completely!
+ */
+export function stripFocusVisibleFromSelectorLists(css: string): string {
+  if (!css.includes(':focus-visible')) return css;
+  return css.replace(/([^{}@;]+)\{/g, (match, selectorGroup: string) => {
+    if (!selectorGroup.includes(':focus-visible')) return match;
+    const branches = splitTopLevelCommas(selectorGroup);
+    const cleaned: string[] = [];
+    const seen = new Set<string>();
+    for (const rawBranch of branches) {
+      const normalized = rawBranch.replace(/:focus-visible\b/g, ':focus').trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      cleaned.push(normalized);
+    }
+    return cleaned.length > 0 ? `${cleaned.join(',')}{` : match;
+  });
+}
+
+/**
  * Complete build-time CSS compatibility pipeline targeting Android 6-17 WebView (Chromium 55+).
  */
 export function transformCssForLegacyWebView(css: string): string {
   let out = unwrapCssLayers(css);
   out = unwrapWhereSelectors(out);
   out = unwrapIsSelectors(out);
+  out = stripFocusVisibleFromSelectorLists(out);
   out = convertOkColorsToSrgb(out);
   out = stripGradientColorInterpolation(out);
   out = downlevelLayoutAndTransforms(out);

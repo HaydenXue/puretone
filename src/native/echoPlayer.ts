@@ -326,6 +326,7 @@ export interface EchoPlayerPluginInterface {
   setPlayModeState(options: { mode: string }): Promise<void>;
   setLiveLyric(options: { line: string }): Promise<void>;
   setNativeLiveLyricSyncEnabled(options: { enabled: boolean }): Promise<void>;
+  setBluetoothCarLyrics(options: { enabled: boolean }): Promise<void>;
   setDesktopLyricsLines(options: { current: string; next: string; translation?: string }): Promise<void>;
   setDesktopLyricsTimeline(options: {
     lines: Array<{
@@ -737,6 +738,11 @@ export const echoPlayer = {
   async setNativeLiveLyricSyncEnabled(enabled: boolean) {
     if (Capacitor.isNativePlatform()) {
       return EchoPlayerNative.setNativeLiveLyricSyncEnabled({ enabled: Boolean(enabled) }).catch(() => {});
+    }
+  },
+  async setBluetoothCarLyrics(enabled: boolean) {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      return EchoPlayerNative.setBluetoothCarLyrics({ enabled: Boolean(enabled) }).catch(() => {});
     }
   },
   async setDesktopLyricsLines(current: string, next: string, translation = '') {

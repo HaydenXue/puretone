@@ -175,22 +175,52 @@
     <script>
       (function () {
         var shown = false;
+        var pendingReason = '';
+        var deferredErrTimer = null;
+
+        function removeBootRescue() {
+          try {
+            var el = document.getElementById('melune-boot-rescue');
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+          } catch (e) {}
+          if (deferredErrTimer) {
+            clearTimeout(deferredErrTimer);
+            deferredErrTimer = null;
+          }
+          shown = false;
+        }
+        window.__MELUNE_CLEAR_BOOT_RESCUE__ = removeBootRescue;
+
+        function isExpectedLegacyProbeError(msg, filename) {
+          var m = String(msg || '');
+          var f = String(filename || '');
+          if (!m && !f) return true;
+          // @vitejs/plugin-legacy intentionally triggers a SyntaxError / failed probe import("_")
+          // on Chrome 61-63 so it can seamlessly fall back to System.import(legacy). Never hijack it!
+          if (/import\.meta|unexpected token\s+[\*'"]|cannot use import|dynamic import|failed to fetch dynamically imported module.*_|module specifier/i.test(m)) {
+            return true;
+          }
+          return false;
+        }
+
         function showBootRescue(reason) {
           if (shown || window.__MELUNE_APP_MOUNTED__) return;
           shown = true;
           try {
-            var root = document.getElementById('app');
-            if (!root) return;
+            if (document.getElementById('melune-boot-rescue')) return;
             var dark = document.documentElement.classList.contains('dark');
             var ua = (navigator && navigator.userAgent) || '';
             var cm = ua.match(/Chrome\/(\d+)/i);
             var chromeVer = cm ? cm[1] : 'unknown';
-            root.innerHTML =
-              '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:sans-serif;background:' +
+            var overlay = document.createElement('div');
+            overlay.id = 'melune-boot-rescue';
+            overlay.style.cssText =
+              'position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:sans-serif;background:' +
               (dark ? '#0a0a0d' : '#f5f6f9') +
               ';color:' +
               (dark ? '#f5f6fa' : '#11131a') +
-              ';">' +
+              ';';
+            overlay.innerHTML =
               '<div style="max-width:460px;width:100%;padding:22px;border-radius:18px;border:1px solid ' +
               (dark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.1)') +
               ';background:' +
@@ -199,30 +229,48 @@
               '<div style="font-size:18px;font-weight:700;margin-bottom:8px;">弥音 · MELUNE 页面启动受阻</div>' +
               '<div style="font-size:13px;line-height:1.6;opacity:0.82;margin-bottom:12px;">当前设备系统 WebView 内核较旧（Chrome/' +
               chromeVer +
-              '）或脚本加载异常。建议升级设备上的 Android System WebView（需 Chromium 55+ / Android 6.0+）后重试。</div>' +
+              '）或脚本加载超时。建议升级设备上的 Android System WebView（需 Chromium 55+ / Android 6.0+）后重试。</div>' +
               '<div style="font-size:11px;font-family:monospace;opacity:0.65;word-break:break-all;margin-bottom:14px;">' +
               String(reason || 'Boot timeout').slice(0, 260) +
               '</div>' +
               '<button type="button" onclick="location.reload()" style="padding:10px 18px;border:0;border-radius:999px;background:#fa2d48;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">重新加载</button>' +
-              '</div></div>';
+              '</div>';
+            document.body.appendChild(overlay);
           } catch (e) {}
         }
+
+        function scheduleDeferredRescue(reason) {
+          if (window.__MELUNE_APP_MOUNTED__) return;
+          pendingReason = pendingReason || String(reason || 'Script error');
+          if (deferredErrTimer) return;
+          // Wait 3.8s so @vitejs/plugin-legacy System.import fallback has ample time to boot on 32-bit TV/Car boxes
+          deferredErrTimer = setTimeout(function () {
+            deferredErrTimer = null;
+            if (!window.__MELUNE_APP_MOUNTED__) {
+              showBootRescue(pendingReason);
+            }
+          }, 3800);
+        }
+
         window.addEventListener('error', function (ev) {
-          if (!window.__MELUNE_APP_MOUNTED__) {
-            showBootRescue((ev && ev.message) || 'Script error');
-          }
+          if (window.__MELUNE_APP_MOUNTED__) return;
+          var msg = (ev && ev.message) || '';
+          var file = (ev && ev.filename) || '';
+          if (isExpectedLegacyProbeError(msg, file)) return;
+          scheduleDeferredRescue(msg || 'Script error');
         });
         window.addEventListener('unhandledrejection', function (ev) {
-          if (!window.__MELUNE_APP_MOUNTED__) {
-            var r = ev && ev.reason;
-            showBootRescue((r && r.message) || String(r || 'Unhandled rejection'));
-          }
+          if (window.__MELUNE_APP_MOUNTED__) return;
+          var r = ev && ev.reason;
+          var msg = (r && r.message) || String(r || 'Unhandled rejection');
+          if (isExpectedLegacyProbeError(msg, '')) return;
+          scheduleDeferredRescue(msg);
         });
         setTimeout(function () {
           if (!window.__MELUNE_APP_MOUNTED__) {
-            showBootRescue('App mount timeout (>9s)');
+            showBootRescue(pendingReason || 'App mount timeout (>15s)');
           }
-        }, 9000);
+        }, 15000);
       })();
     </script>
     <script type="module" src="/src/main.ts"></script>

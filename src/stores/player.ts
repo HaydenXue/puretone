@@ -34,7 +34,7 @@ import {
   type SongEffectId,
 } from '@/constants/songEffects';
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
-import { fetchLyricsForSong } from '@/services/playback/krcParser';
+import { fetchLyricsForSong, type FetchLyricsOptions } from '@/services/playback/krcParser';
 import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl, resolveAccentForeground } from '@/services/playback/coverPalette';
 import { getTrackKey } from '@/services/playback/trackUtils';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
@@ -100,10 +100,47 @@ interface PersistedFmConfig {
   lastSong?: LastFmSongSummary | null;
 }
 
-interface PersistedQueue {
+export interface PersistedQueue {
   queue: Song[];
   currentIndex: number;
   playMode: PlayMode;
+  currentTimeMs?: number;
+}
+
+export function buildPersistedQueueSnapshot(
+  fullQueue: readonly Song[],
+  currentIdx: number,
+  mode: PlayMode,
+  positionMs = 0,
+  trackDurationMs = 0,
+  maxItems = 300,
+): PersistedQueue {
+  const safeDuration = Math.max(0, Math.round(trackDurationMs || 0));
+  const rawPos = Math.max(0, Math.round(positionMs || 0));
+  // Don't save < 2s or final 3s of a finished track so restarting at EOF cleanly starts from 0:00
+  const savedTimeMs =
+    rawPos >= 2000 && (safeDuration <= 0 || rawPos < safeDuration - 3000) ? rawPos : 0;
+
+  const total = fullQueue.length;
+  if (total <= maxItems) {
+    return {
+      queue: [...fullQueue],
+      currentIndex: currentIdx >= 0 && currentIdx < total ? currentIdx : total > 0 ? 0 : -1,
+      playMode: mode,
+      currentTimeMs: savedTimeMs,
+    };
+  }
+  const safeCur = Math.max(0, Math.min(total - 1, currentIdx));
+  const lead = Math.min(100, Math.floor(maxItems / 3));
+  const maxStart = Math.max(0, total - maxItems);
+  const start = Math.max(0, Math.min(maxStart, safeCur - lead));
+  const sliced = fullQueue.slice(start, start + maxItems);
+  return {
+    queue: sliced,
+    currentIndex: Math.max(0, Math.min(sliced.length - 1, safeCur - start)),
+    playMode: mode,
+    currentTimeMs: savedTimeMs,
+  };
 }
 
 export function reorderQueueWithCurrentIndex<T>(
@@ -972,25 +1009,18 @@ export const usePlayerStore = defineStore('player', () => {
   );
 
   let persistQueueTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastPositionPersistedAt = 0;
 
   async function flushPersistQueueNow() {
-    // Persist up to 200 items centered around currentIndex for fast startup
-    const total = queue.value.length;
-    if (total <= 200) {
-      await echoSystem.kvSetJson(QUEUE_KEY, {
-        queue: queue.value,
-        currentIndex: currentIndex.value,
-        playMode: playMode.value,
-      });
-      return;
-    }
-    const start = Math.max(0, currentIndex.value - 50);
-    const sliced = queue.value.slice(start, start + 200);
-    await echoSystem.kvSetJson(QUEUE_KEY, {
-      queue: sliced,
-      currentIndex: Math.max(0, currentIndex.value - start),
-      playMode: playMode.value,
-    });
+    const snapshot = buildPersistedQueueSnapshot(
+      queue.value,
+      currentIndex.value,
+      playMode.value,
+      currentTimeMs.value,
+      durationMs.value || (currentSong.value?.duration || 0) * 1000,
+    );
+    lastPositionPersistedAt = Date.now();
+    await echoSystem.kvSetJson(QUEUE_KEY, snapshot);
   }
 
   function persistQueue(): Promise<void> {
@@ -1023,7 +1053,8 @@ export const usePlayerStore = defineStore('player', () => {
 
   function syncLiveLyricLine(posMs: number) {
     if (!isPlaying.value) return;
-    if (!settingsStore.showLockScreenLyrics && !settingsStore.desktopLyricsEnabled) return;
+    const needsNativeLive = Boolean(settingsStore.showLockScreenLyrics || settingsStore.bluetoothCarLyrics);
+    if (!needsNativeLive && !settingsStore.desktopLyricsEnabled) return;
     const lines = lyrics.value.lines;
     if (!lines.length) {
       if (lastLiveLyricSent !== '') {
@@ -1059,7 +1090,7 @@ export const usePlayerStore = defineStore('player', () => {
         void echoPlayer.setDesktopLyricsLines?.(currentText, nextText, translationText);
       }
     }
-    if (settingsStore.showLockScreenLyrics && currentText && currentText !== lastLiveLyricSent) {
+    if (needsNativeLive && currentText && currentText !== lastLiveLyricSent) {
       lastLiveLyricSent = currentText;
       void echoPlayer.setLiveLyric(currentText);
     }
@@ -1445,6 +1476,10 @@ export const usePlayerStore = defineStore('player', () => {
         }
         lastStatSampleAt = wallNow;
         syncLiveLyricLine(ev.currentTimeMs);
+        if (wallNow - lastPositionPersistedAt >= 8000 && ev.currentTimeMs >= 2000) {
+          lastPositionPersistedAt = wallNow;
+          void persistQueue();
+        }
       } else {
         lastStatSampleAt = 0;
       }
@@ -1789,13 +1824,25 @@ export const usePlayerStore = defineStore('player', () => {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           void reconcileNativeStateFromService(true);
-        } else if (document.visibilityState === 'hidden' && isPlaying.value && currentSong.value) {
-          // Proactively top up upcoming tracks (including NetEase / QQ / Qishui / Unblock / Cloud URLs)
-          // into native Media3 right before WebView freezes under screen-off Doze!
-          syncNativeContextAndCatalog(true);
-          scheduleNextTrackPrefetch(trackSeq, 0);
+        } else if (document.visibilityState === 'hidden') {
+          if (currentSong.value) {
+            void flushPersistQueueNow();
+          }
+          if (isPlaying.value && currentSong.value) {
+            // Proactively top up upcoming tracks (including NetEase / QQ / Qishui / Unblock / Cloud URLs)
+            // into native Media3 right before WebView freezes under screen-off Doze!
+            syncNativeContextAndCatalog(true);
+            scheduleNextTrackPrefetch(trackSeq, 0);
+          }
         }
       });
+    }
+    if (typeof window !== 'undefined') {
+      const flushOnUnload = () => {
+        if (currentSong.value) void flushPersistQueueNow();
+      };
+      window.addEventListener('pagehide', flushOnUnload);
+      window.addEventListener('beforeunload', flushOnUnload);
     }
   }
 
@@ -1849,6 +1896,12 @@ export const usePlayerStore = defineStore('player', () => {
 
     if (currentSong.value) {
       durationMs.value = (currentSong.value.duration || 0) * 1000;
+      const savedPos = Math.max(0, Math.round(Number(savedQueue.currentTimeMs) || 0));
+      const clampedPos =
+        durationMs.value > 3000 && savedPos >= durationMs.value - 2500 ? 0 : savedPos;
+      currentTimeMs.value = clampedPos;
+      lastSampleTimeMs.value = clampedPos;
+      lastSampleAt.value = monotonicNow();
       void refreshCoverPalette(currentSong.value.coverUrl);
       void loadLyrics(currentSong.value);
     }
@@ -1917,17 +1970,21 @@ export const usePlayerStore = defineStore('player', () => {
     palette.value = p;
   }
 
-  async function loadLyrics(song: Song) {
+  let activeLyricSourceKey = '';
+
+  async function loadLyrics(song: Song, options?: FetchLyricsOptions) {
+    const scopeKey = `${options?.resolvedSourcePlatform || ''}:${options?.resolvedExternalId || ''}`;
+    activeLyricSourceKey = scopeKey;
     lyricsLoading.value = true;
     lyrics.value = { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };
     const reqSeq = trackSeq;
     try {
-      const parsed = await fetchLyricsForSong(song);
-      if (reqSeq === trackSeq) {
+      const parsed = await fetchLyricsForSong(song, options);
+      if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) {
         lyrics.value = parsed;
       }
     } finally {
-      if (reqSeq === trackSeq) lyricsLoading.value = false;
+      if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) lyricsLoading.value = false;
     }
   }
 
@@ -1991,8 +2048,8 @@ export const usePlayerStore = defineStore('player', () => {
       recoveryInFlight = false;
       lastLiveLyricSent = '';
       lastDesktopLyricKey = '';
-      currentTimeMs.value = 0;
-      lastSampleTimeMs.value = 0;
+      currentTimeMs.value = resumePosMs;
+      lastSampleTimeMs.value = resumePosMs;
       lastSampleAt.value = monotonicNow();
       durationMs.value = (song.duration || 0) * 1000;
       sourceTag.value = customStream?.sourceTag || '';
@@ -2071,6 +2128,21 @@ export const usePlayerStore = defineStore('player', () => {
         activeStreamQuality.value = resolved.quality;
         qualityCapReason.value = resolved.qualityCapReason ?? '';
         lastOriginalSourceTag = resolved.sourceTag;
+
+        // Re-align lyrics strictly to NetEase master whenever audio resolves from NetEase (eliminates cross-source desync!)
+        const isNeteaseStream =
+          resolved.sourcePlatform === 'netease' || /网易云|netease|ncm/i.test(resolved.sourceTag || '');
+        const alreadyNeteaseTrack = String(song.id || '').startsWith('ncm_') && !resolved.externalId;
+        if (isNeteaseStream && !alreadyNeteaseTrack) {
+          const desiredKey = `netease:${resolved.externalId || ''}`;
+          if (activeLyricSourceKey !== desiredKey) {
+            void loadLyrics(song, {
+              resolvedSourcePlatform: 'netease',
+              resolvedExternalId: resolved.externalId,
+              sourceTag: resolved.sourceTag,
+            });
+          }
+        }
       } else if (customStream) {
         if (customStream.quality) {
           resolvedQuality = customStream.quality;
@@ -2388,7 +2460,9 @@ export const usePlayerStore = defineStore('player', () => {
     const target = forceState !== undefined ? forceState : !isPlaying.value;
     if (target) {
       if (trackSeq === 0) {
-        await loadAndPlayCurrent(true);
+        await loadAndPlayCurrent(true, undefined, {
+          startPositionMs: currentTimeMs.value > 0 ? currentTimeMs.value : 0,
+        });
         return;
       }
       if (needsRecoveryResumeOnPlay) {
@@ -2406,6 +2480,7 @@ export const usePlayerStore = defineStore('player', () => {
     } else {
       await echoPlayer.pause();
       isPlaying.value = false;
+      void flushPersistQueueNow();
     }
   }
 
@@ -2496,6 +2571,7 @@ export const usePlayerStore = defineStore('player', () => {
       return;
     }
     await echoPlayer.seek(clamped);
+    void persistQueue();
     if (options?.autoResume && !isPlaying.value) {
       await togglePlay(true);
     }

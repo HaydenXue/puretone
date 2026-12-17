@@ -472,6 +472,13 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     }
 
     @PluginMethod
+    fun setBluetoothCarLyrics(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        EchoPlaybackService.activeService?.setBluetoothCarLyrics(enabled)
+        call.resolve()
+    }
+
+    @PluginMethod
     fun setDesktopLyricsLines(call: PluginCall) {
         val current = call.getString("current") ?: ""
         val next = call.getString("next") ?: ""

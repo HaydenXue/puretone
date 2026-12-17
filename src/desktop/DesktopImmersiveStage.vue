@@ -23,8 +23,10 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import FluidCoverBackground from '@/components/FluidCoverBackground.vue';
 import KrcLyricsView from '@/components/KrcLyricsView.vue';
+import LyricAppearancePopover from '@/components/LyricAppearancePopover.vue';
 import DesktopAudioFxPopover from './components/DesktopAudioFxPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
+import { isMacDesktopRuntime } from '@/platform/runtime';
 import { useDesktopStore, type DesktopImmersiveMode } from './desktopState';
 
 const STAGE_ENTER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
@@ -35,12 +37,15 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
 const { t } = useI18n();
+const isMac = computed(() => desktop.windowState.platform === 'macos' || isMacDesktopRuntime());
+const needsMacTrafficInset = computed(() => isMac.value && !desktop.windowState.fullscreen);
 
 const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl || '');
 
 // 3-second mouse-idle HUD auto-hide
 const hudVisible = ref(true);
 const stageAudioFxOpen = ref(false);
+const stageLyricAppearanceOpen = ref(false);
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 // 60fps interpolated timeline + full pointer drag scrubbing
@@ -64,8 +69,11 @@ function wakeHud() {
   hudVisible.value = true;
   clearIdleTimer();
   if (!desktop.immersiveOpen) return;
+  if (stageLyricAppearanceOpen.value || stageAudioFxOpen.value) return;
   idleTimer = setTimeout(() => {
-    hudVisible.value = false;
+    if (!stageLyricAppearanceOpen.value && !stageAudioFxOpen.value) {
+      hudVisible.value = false;
+    }
   }, 3000);
 }
 
@@ -522,6 +530,7 @@ function onScrubCancel() {
       @mousedown="
         wakeHud();
         stageAudioFxOpen = false;
+        stageLyricAppearanceOpen = false;
       "
     >
       <FluidCoverBackground
@@ -534,8 +543,12 @@ function onScrubCancel() {
       <!-- Top Floating Liquid Glass HUD (auto-fades after 3s idle) -->
       <header
         ref="stageHudRef"
-        class="relative z-20 h-[64px] px-7 flex items-center justify-between transition-opacity duration-500"
-        :class="hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'"
+        class="relative z-20 h-[64px] pr-7 flex items-center justify-between transition-opacity duration-500"
+        :class="[
+          hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none',
+          needsMacTrafficInset ? 'pl-[96px]' : 'pl-7',
+        ]"
+        data-stage-hud
         data-tauri-drag-region
       >
         <button
@@ -597,13 +610,42 @@ function onScrubCancel() {
             </button>
           </div>
 
+          <div class="relative">
+            <button
+              v-if="player.currentSong"
+              type="button"
+              class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press text-[12px] font-bold tracking-tight"
+              :class="
+                stageLyricAppearanceOpen
+                  ? 'border-white/35 bg-white/24 text-white'
+                  : 'border-white/16 bg-white/10 hover:bg-white/18 text-white'
+              "
+              title="歌词外观（字号 / 字体 / 配色 / 行距 / 对齐）"
+              data-lyric-appearance-btn
+              @click.stop="
+                stageLyricAppearanceOpen = !stageLyricAppearanceOpen;
+                stageAudioFxOpen = false;
+                wakeHud();
+              "
+            >
+              Aa
+            </button>
+            <div class="absolute right-0 top-[46px] z-[40]">
+              <LyricAppearancePopover
+                :open="stageLyricAppearanceOpen"
+                variant="stage"
+                @close="stageLyricAppearanceOpen = false; wakeHud()"
+              />
+            </div>
+          </div>
+
           <button
             v-if="player.currentSong"
             type="button"
             class="w-9 h-9 rounded-full border border-white/16 bg-white/10 hover:bg-white/18 backdrop-blur-xl text-white flex items-center justify-center cursor-pointer transition-all dt-spring-press"
             :title="t('desktop.stage.lyricPoster')"
             data-stage-lyric-poster-btn
-            @click.stop="openLyricPoster"
+            @click.stop="stageLyricAppearanceOpen = false; openLyricPoster()"
           >
             <Icon :icon="iconPhoto" class="w-4 h-4" />
           </button>

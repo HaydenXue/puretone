@@ -13,6 +13,8 @@ export interface ResolvedStream {
   cacheKey?: string;
   availableQualities?: AudioQuality[];
   qualityCapReason?: string;
+  sourcePlatform?: string;
+  externalId?: string;
 }
 
 const ORDERED_QUALITIES: readonly AudioQuality[] = ['128', '320', 'flac', 'high'];

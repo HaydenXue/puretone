@@ -164,6 +164,8 @@ export interface PluginResolvedAudio {
   quality: AudioQuality;
   sourceTag: string;
   headers?: Record<string, string>;
+  sourcePlatform?: string;
+  externalId?: string;
 }
 
 export interface MeluneAudioResolverProvider {

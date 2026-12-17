@@ -121,6 +121,14 @@ class MainActivity : BridgeActivity() {
                 } catch (_: Exception) {
                 }
             }
+            if (detectedFormFactor == "tv") {
+                try {
+                    wv.isFocusable = true
+                    wv.isFocusableInTouchMode = true
+                    wv.requestFocus()
+                } catch (_: Exception) {
+                }
+            }
             checkLegacyWebViewVersionAndWarnIfNeeded(wv)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -149,6 +157,16 @@ class MainActivity : BridgeActivity() {
         EchoPlaybackService.setAppInForeground(true)
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
+        if (DeviceFormFactorDetector.detect(this).formFactor == "tv") {
+            try {
+                bridge?.webView?.let { wv ->
+                    wv.isFocusable = true
+                    wv.isFocusableInTouchMode = true
+                    if (!wv.hasFocus()) wv.requestFocus()
+                }
+            } catch (_: Exception) {
+            }
+        }
         DesktopLyricsOverlayManager.onAppResume(applicationContext)
     }
 
@@ -249,7 +267,10 @@ class MainActivity : BridgeActivity() {
             KeyEvent.KEYCODE_BUTTON_SELECT,
             -> "Enter"
             KeyEvent.KEYCODE_MENU -> "ContextMenu"
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "MediaPlayPause"
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            -> "MediaPlayPause"
             KeyEvent.KEYCODE_MEDIA_NEXT -> "MediaTrackNext"
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaTrackPrevious"
             else -> null

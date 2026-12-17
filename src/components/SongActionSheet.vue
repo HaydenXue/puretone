@@ -23,6 +23,7 @@ import iconClock from '@iconify/icons-tabler/clock';
 import iconSun from '@iconify/icons-tabler/sun';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconDevices from '@iconify/icons-tabler/devices';
+import iconThumbDown from '@iconify/icons-tabler/thumb-down';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
@@ -62,6 +63,9 @@ const song = computed(() => ui.actionSheetSong);
 const playlistCtx = computed(() => ui.actionSheetContext);
 const canRemoveFromPlaylist = computed(() =>
   Boolean(playlistCtx.value?.isOwner && playlistCtx.value.listId && song.value?.fileId),
+);
+const canDislikeDaily = computed(() =>
+  Boolean(playlistCtx.value?.isDailyRecommend && playlistCtx.value.onDislike && song.value),
 );
 const isFav = computed(() => Boolean(song.value?.hash && player.favoriteHashes.has(song.value.hash.toLowerCase())));
 const isCurrentPlayingSong = computed(() => {
@@ -226,6 +230,15 @@ async function openAlbum() {
   const s = song.value;
   close();
   await openAlbumFromSong(s, router, ui, t('album.empty'));
+}
+
+function dislikeDailySong() {
+  const s = song.value;
+  const ctx = playlistCtx.value;
+  if (!s || !ctx?.isDailyRecommend || !ctx.onDislike) return;
+  echoSystem.haptic('medium');
+  close();
+  ctx.onDislike(s);
 }
 
 async function copyTitle() {
@@ -497,6 +510,27 @@ async function copyTitle() {
                     <Icon :icon="iconCopy" class="w-4 h-4" />
                   </span>
                   <span class="truncate">{{ t('song.copyMeta') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+            </div>
+
+            <!-- Context-Aware Daily Recommend Not Interested (Secondary Menu — Zero Accidental Taps) -->
+            <div
+              v-if="canDislikeDaily"
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden shadow-xs"
+            >
+              <button
+                type="button"
+                class="sheet-item am-tap"
+                data-song-action-dislike
+                @click="dislikeDailySong"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff9500]/14 text-[#e08200]">
+                    <Icon :icon="iconThumbDown" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold text-[var(--text-primary)]">不感兴趣（减少推荐）</span>
                 </span>
                 <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>

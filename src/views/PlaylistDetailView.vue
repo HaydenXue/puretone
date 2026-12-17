@@ -517,8 +517,10 @@ async function syncFromCloud(manual = false) {
     }
     const cloudCount = Math.max(storePlaylist.value?.trackCount || 0, expectedCount.value, totalCount.value);
     const result = await kugouApi.fetchAllPlaylistTracks({
-      globalCollectionId: id.value,
+      globalCollectionId: storePlaylist.value?.globalCollectionId || id.value,
+      createGid: storePlaylist.value?.createGid || undefined,
       listId: listId.value || undefined,
+      isOwner: isOwner.value,
       expectedCount: cloudCount,
       signal: abortSignal,
       onProgress(batch, total, done) {
@@ -842,7 +844,7 @@ onUnmounted(() => {
       <div v-else-if="searchQuery.trim() && !filteredSongs.length" class="py-12 text-center text-[14px] text-[var(--text-secondary)]">
         {{ t('playlist.notFound', { query: searchQuery }) }}
       </div>
-      <div v-else-if="!songs.length" class="py-12 text-center text-[14px] text-[var(--text-secondary)]">
+      <div v-else-if="!combinedSongs.length" class="py-12 text-center text-[14px] text-[var(--text-secondary)]">
         {{ t('playlist.empty') }}
       </div>
       <div v-else>

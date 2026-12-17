@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -18,7 +18,6 @@ import iconX from '@iconify/icons-tabler/x';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconChecks from '@iconify/icons-tabler/checks';
 import iconTrash from '@iconify/icons-tabler/trash';
-import iconThumbDown from '@iconify/icons-tabler/thumb-down';
 import iconDevices from '@iconify/icons-tabler/devices';
 import type { PlaylistActionContext, Song } from '@/types/music';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -88,6 +87,26 @@ const { t } = useI18n();
 const tableRootRef = ref<HTMLElement | null>(null);
 const rowsAnchorRef = ref<HTMLElement | null>(null);
 const externalScrollRef = computed(() => props.scrollContainer || null);
+const locatePortalTarget = ref<HTMLElement | null>(null);
+const isTableActive = ref(true);
+
+function resolveLocatePortalTarget() {
+  if (typeof document === 'undefined') return;
+  locatePortalTarget.value = document.querySelector<HTMLElement>('[data-desktop-rounded-canvas]');
+}
+
+onMounted(() => {
+  resolveLocatePortalTarget();
+});
+
+onActivated(() => {
+  isTableActive.value = true;
+  resolveLocatePortalTarget();
+});
+
+onDeactivated(() => {
+  isTableActive.value = false;
+});
 
 const batchMode = ref(false);
 const batchRemoving = ref(false);
@@ -903,17 +922,6 @@ defineExpose({
             </button>
 
             <button
-              v-if="showDislike"
-              type="button"
-              class="w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-              title="不感兴趣（同步酷狗减少推荐）"
-              data-row-quick-dislike
-              @click.stop="emit('dislike', entry.song)"
-            >
-              <Icon :icon="iconThumbDown" class="w-4 h-4" />
-            </button>
-
-            <button
               type="button"
               class="w-7 h-7 rounded-full border-0 bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
               :title="t('desktop.table.more')"
@@ -931,19 +939,22 @@ defineExpose({
       </div>
     </div>
 
-    <!-- Floating Liquid Glass Locate-Current-Song FAB (ALWAYS works via virtual list index!) -->
-    <Transition name="dt-popover">
-      <button
-        v-if="showLocateFab && currentPlayingDisplayIndex >= 0"
-        type="button"
-        class="dt-popover dt-spring-press fixed right-7 bottom-[106px] z-20 w-10 h-10 rounded-full flex items-center justify-center am-accent-text hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-        :title="`${t('desktop.table.locateCurrent')} (Ctrl+L)`"
-        data-desktop-locate-fab
-        @click="locateCurrentSong(false)"
-      >
-        <Icon :icon="iconCurrentLocation" class="w-5 h-5" />
-      </button>
-    </Transition>
+    <!-- Floating Liquid Glass Locate-Current-Song FAB (Teleported to canvas host so it never scrolls with rows!) -->
+    <Teleport :to="locatePortalTarget || 'body'" :disabled="!locatePortalTarget">
+      <Transition name="dt-popover">
+        <button
+          v-if="isTableActive && showLocateFab && currentPlayingDisplayIndex >= 0"
+          type="button"
+          class="dt-popover dt-spring-press right-5 bottom-[96px] z-[34] w-10 h-10 rounded-full flex items-center justify-center am-accent-text hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+          :class="locatePortalTarget ? 'absolute' : 'fixed right-7 bottom-[106px]'"
+          :title="`${t('desktop.table.locateCurrent')} (Ctrl+L)`"
+          data-desktop-locate-fab
+          @click="locateCurrentSong(false)"
+        >
+          <Icon :icon="iconCurrentLocation" class="w-5 h-5" />
+        </button>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 

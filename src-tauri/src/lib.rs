@@ -115,6 +115,9 @@ pub struct OpenedResult {
     pub opened: bool,
 }
 
+const MINI_GEOMETRY_KV_KEY: &str = "desktop.windowGeometry.mini.v1";
+const LYRICS_GEOMETRY_KV_KEY: &str = "desktop.windowGeometry.lyrics.v1";
+
 #[derive(Debug, Clone)]
 struct SavedWindowGeometry {
     width: f64,
@@ -122,6 +125,21 @@ struct SavedWindowGeometry {
     x: f64,
     y: f64,
     was_maximized: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedMiniGeometry {
+    x: f64,
+    y: f64,
+    height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedLyricsGeometry {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
 }
 
 pub struct DesktopAppState {
@@ -135,6 +153,8 @@ pub struct DesktopAppState {
     pub pending_deep_link: Mutex<Option<String>>,
     pub tray_state: Mutex<TrayMenuSyncPayload>,
     pub tray_last_opened_ms: AtomicU64,
+    pub mini_geo_last_saved_ms: AtomicU64,
+    pub lyrics_geo_last_saved_ms: AtomicU64,
 }
 
 impl DesktopAppState {
@@ -150,11 +170,170 @@ impl DesktopAppState {
             pending_deep_link: Mutex::new(None),
             tray_state: Mutex::new(TrayMenuSyncPayload::default()),
             tray_last_opened_ms: AtomicU64::new(0),
+            mini_geo_last_saved_ms: AtomicU64::new(0),
+            lyrics_geo_last_saved_ms: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Validates and clamps a persisted logical window `(x, y)` against all currently attached monitors
+/// `(mon_x, mon_y, mon_w, mon_h)`. Returns `None` if the saved rect no longer intersects any monitor
+/// (e.g. an external display was unplugged), so the caller cleanly falls back to a safe default.
+pub fn clamp_window_rect_to_monitors(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    monitors: &[(f64, f64, f64, f64)],
+) -> Option<(f64, f64)> {
+    if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() || x <= -10000.0 || y <= -10000.0 {
+        return None;
+    }
+    if monitors.is_empty() {
+        return Some((x.max(0.0), y.max(0.0)));
+    }
+    let mut best_mon: Option<(f64, f64, f64, f64)> = None;
+    let mut best_area = 0.0_f64;
+    for &(mx, my, mw, mh) in monitors {
+        if mw <= 0.0 || mh <= 0.0 {
+            continue;
+        }
+        let ix0 = x.max(mx);
+        let iy0 = y.max(my);
+        let ix1 = (x + w).min(mx + mw);
+        let iy1 = (y + h).min(my + mh);
+        let overlap_w = (ix1 - ix0).max(0.0);
+        let overlap_h = (iy1 - iy0).max(0.0);
+        let area = overlap_w * overlap_h;
+        if overlap_w >= 48.0 && overlap_h >= 32.0 && area > best_area {
+            best_area = area;
+            best_mon = Some((mx, my, mw, mh));
+        }
+    }
+    let (mx, my, mw, mh) = best_mon?;
+    let max_x = (mx + mw - w).max(mx);
+    let max_y = (my + mh - h).max(my);
+    Some((x.clamp(mx, max_x), y.clamp(my, max_y)))
+}
+
+fn collect_logical_monitor_rects(app: &AppHandle) -> Vec<(f64, f64, f64, f64)> {
+    app.available_monitors()
+        .ok()
+        .map(|mons| {
+            mons.into_iter()
+                .map(|m| {
+                    let scale = m.scale_factor().max(1.0);
+                    (
+                        m.position().x as f64 / scale,
+                        m.position().y as f64 / scale,
+                        m.size().width as f64 / scale,
+                        m.size().height as f64 / scale,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn load_persisted_mini_geometry(app: &AppHandle) -> Option<PersistedMiniGeometry> {
+    let storage = app.try_state::<Arc<StorageState>>()?;
+    let raw = storage.kv_get(MINI_GEOMETRY_KV_KEY).ok().flatten()?;
+    serde_json::from_str::<PersistedMiniGeometry>(&raw).ok()
+}
+
+fn save_persisted_mini_geometry(app: &AppHandle, win: &tauri::WebviewWindow, force: bool) {
+    let Some(ds) = app.try_state::<DesktopAppState>() else {
+        return;
+    };
+    if !ds.mini_mode.load(Ordering::Relaxed) {
+        return;
+    }
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let now = now_unix_ms();
+    if !force {
+        let prev = ds.mini_geo_last_saved_ms.load(Ordering::Acquire);
+        if now.saturating_sub(prev) < 220 {
+            return;
+        }
+    }
+    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let x = pos.x as f64 / scale;
+    let y = pos.y as f64 / scale;
+    if x <= -10000.0 || y <= -10000.0 {
+        return;
+    }
+    let height = win
+        .inner_size()
+        .map(|s| (s.height as f64 / scale).clamp(112.0, 440.0))
+        .unwrap_or(122.0);
+    ds.mini_geo_last_saved_ms.store(now, Ordering::Release);
+    if let Some(storage) = app.try_state::<Arc<StorageState>>() {
+        let payload = PersistedMiniGeometry { x, y, height };
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = storage.kv_set(MINI_GEOMETRY_KV_KEY, &json);
+        }
+    }
+}
+
+fn load_persisted_lyrics_geometry(app: &AppHandle) -> Option<PersistedLyricsGeometry> {
+    let storage = app.try_state::<Arc<StorageState>>()?;
+    let raw = storage.kv_get(LYRICS_GEOMETRY_KV_KEY).ok().flatten()?;
+    serde_json::from_str::<PersistedLyricsGeometry>(&raw).ok()
+}
+
+fn save_persisted_lyrics_geometry(app: &AppHandle, win: &tauri::WebviewWindow, force: bool) {
+    let Some(ds) = app.try_state::<DesktopAppState>() else {
+        return;
+    };
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let now = now_unix_ms();
+    if !force {
+        let prev = ds.lyrics_geo_last_saved_ms.load(Ordering::Acquire);
+        if now.saturating_sub(prev) < 220 {
+            return;
+        }
+    }
+    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let x = pos.x as f64 / scale;
+    let y = pos.y as f64 / scale;
+    if x <= -10000.0 || y <= -10000.0 {
+        return;
+    }
+    let (width, height) = win
+        .inner_size()
+        .map(|s| {
+            (
+                (s.width as f64 / scale).clamp(420.0, 1800.0),
+                (s.height as f64 / scale).clamp(92.0, 420.0),
+            )
+        })
+        .unwrap_or((760.0, 124.0));
+    ds.lyrics_geo_last_saved_ms.store(now, Ordering::Release);
+    if let Some(storage) = app.try_state::<Arc<StorageState>>() {
+        let payload = PersistedLyricsGeometry { x, y, width, height };
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = storage.kv_set(LYRICS_GEOMETRY_KV_KEY, &json);
         }
     }
 }
 
 pub(crate) fn exit_app_cleanly(app: &AppHandle) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        save_persisted_mini_geometry(app, &main_win, true);
+    }
+    if let Some(lw) = app.get_webview_window("desktop-lyrics") {
+        save_persisted_lyrics_geometry(app, &lw, true);
+    }
     if let Some(audio) = app.try_state::<Arc<AudioEngineState>>() {
         audio.stop();
     }
@@ -250,6 +429,7 @@ fn compute_default_lyrics_position(app: &AppHandle, overlay_width: f64, overlay_
 fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyricsWindowState {
     if !visible {
         if let Some(win) = app.get_webview_window("desktop-lyrics") {
+            save_persisted_lyrics_geometry(app, &win, true);
             let _ = win.hide();
         }
         let st = read_desktop_lyrics_state(app);
@@ -264,9 +444,20 @@ fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyr
         return st;
     }
 
-    let overlay_width = 760.0_f64;
-    let overlay_height = 124.0_f64;
-    let (pos_x, pos_y) = compute_default_lyrics_position(app, overlay_width, overlay_height);
+    let persisted = load_persisted_lyrics_geometry(app);
+    let overlay_width = persisted
+        .as_ref()
+        .map(|g| g.width.clamp(420.0, 1800.0))
+        .unwrap_or(760.0);
+    let overlay_height = persisted
+        .as_ref()
+        .map(|g| g.height.clamp(92.0, 420.0))
+        .unwrap_or(124.0);
+    let monitors = collect_logical_monitor_rects(app);
+    let (pos_x, pos_y) = persisted
+        .as_ref()
+        .and_then(|g| clamp_window_rect_to_monitors(g.x, g.y, overlay_width, overlay_height, &monitors))
+        .unwrap_or_else(|| compute_default_lyrics_position(app, overlay_width, overlay_height));
 
     let builder = WebviewWindowBuilder::new(
         app,
@@ -297,15 +488,19 @@ fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyr
             .unwrap_or(false);
         let _ = win.set_ignore_cursor_events(locked);
         let close_app = app.clone();
-        win.on_window_event(move |ev| {
-            if let WindowEvent::CloseRequested { api, .. } = ev {
+        let lyrics_win_ref = win.clone();
+        win.on_window_event(move |ev| match ev {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                save_persisted_lyrics_geometry(&close_app, &lyrics_win_ref, false);
+            }
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                if let Some(w) = close_app.get_webview_window("desktop-lyrics") {
-                    let _ = w.hide();
-                }
+                save_persisted_lyrics_geometry(&close_app, &lyrics_win_ref, true);
+                let _ = lyrics_win_ref.hide();
                 let st = read_desktop_lyrics_state(&close_app);
                 let _ = close_app.emit("echo-sys://desktop-lyrics-state", st);
             }
+            _ => {}
         });
     }
 
@@ -315,6 +510,9 @@ fn ensure_or_toggle_desktop_lyrics(app: &AppHandle, visible: bool) -> DesktopLyr
 }
 
 fn reset_desktop_lyrics_position_internal(app: &AppHandle) -> DesktopLyricsWindowState {
+    if let Some(storage) = app.try_state::<Arc<StorageState>>() {
+        let _ = storage.kv_delete(LYRICS_GEOMETRY_KV_KEY);
+    }
     let overlay_width = 760.0_f64;
     let overlay_height = 124.0_f64;
     let (pos_x, pos_y) = compute_default_lyrics_position(app, overlay_width, overlay_height);
@@ -378,12 +576,28 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
             });
         }
 
+        let persisted_mini = load_persisted_mini_geometry(app);
+        let mini_h = persisted_mini
+            .as_ref()
+            .map(|g| g.height.clamp(112.0, 440.0))
+            .unwrap_or(122.0);
+
         let _ = win.set_fullscreen(false);
         let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(308.0, 108.0))));
-        let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, 122.0)));
+        let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, mini_h)));
+        if let Some(mini_geo) = persisted_mini {
+            let monitors = collect_logical_monitor_rects(app);
+            if let Some((clamped_x, clamped_y)) =
+                clamp_window_rect_to_monitors(mini_geo.x, mini_geo.y, 364.0, mini_h, &monitors)
+            {
+                let _ = win.set_position(LogicalPosition::new(clamped_x, clamped_y));
+            }
+        }
         let _ = win.set_always_on_top(true);
         ds.mini_mode.store(true, Ordering::Relaxed);
     } else {
+        // Persist user's dragged Mini window position before restoring main window geometry!
+        save_persisted_mini_geometry(app, &win, true);
         let _ = win.set_always_on_top(false);
         let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(980.0, 640.0))));
         let saved = ds.saved_geometry.lock().ok().and_then(|mut g| g.take());
@@ -420,7 +634,7 @@ fn echo_sys_launch_flags(
         pending_deep_link: deep,
         pending_open_plugin_id: None,
         version_name: app.package_info().version.to_string(),
-        version_code: 82,
+        version_code: 83,
     }
 }
 
@@ -758,6 +972,7 @@ async fn echo_sys_set_mini_size(app: AppHandle, height: f64) -> Result<(), Strin
     if let Some(win) = app.get_webview_window("main") {
         let clamped_h = height.clamp(112.0, 440.0);
         let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, clamped_h)));
+        save_persisted_mini_geometry(&app, &win, true);
     }
     Ok(())
 }
@@ -1371,6 +1586,12 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         });
 
+    #[cfg(target_os = "macos")]
+    {
+        let template_icon = tauri::include_image!("icons/tray-macos-template.png");
+        builder = builder.icon(template_icon).icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -1461,8 +1682,9 @@ pub fn run() {
             app.manage(updater_state);
             app.manage(connect_state);
 
-            // Explicitly bind crisp 256px rounded-rectangle squircle icon at runtime so Windows Taskbar & Alt-Tab
-            // never fall back to stale shell IconCache entries.
+            // Explicitly bind crisp 256px rounded-rectangle squircle icon at runtime on Windows so Taskbar & Alt-Tab
+            // never fall back to stale shell IconCache entries (macOS uses its dedicated HIG icon.icns bundle).
+            #[cfg(target_os = "windows")]
             if let Some(win) = app.get_webview_window("main") {
                 let icon = tauri::include_image!("icons/128x128@2x.png");
                 let _ = win.set_icon(icon);
@@ -1536,7 +1758,11 @@ pub fn run() {
                             }
                         }
                     }
+                    WindowEvent::Moved(_) => {
+                        save_persisted_mini_geometry(&win_handle, &win_ref, false);
+                    }
                     WindowEvent::Resized(_) => {
+                        save_persisted_mini_geometry(&win_handle, &win_ref, false);
                         #[cfg(target_os = "windows")]
                         {
                             let maximized = win_ref.is_maximized().unwrap_or(false);
@@ -1678,7 +1904,43 @@ pub fn run() {
 
 #[cfg(test)]
 mod tray_tests {
-    use super::{compute_tray_menu_position, format_menubar_lyric_title};
+    use super::{clamp_window_rect_to_monitors, compute_tray_menu_position, format_menubar_lyric_title};
+
+    #[test]
+    fn clamped_window_rect_preserves_valid_position_and_rejects_unplugged_monitor() {
+        let primary = (0.0, 0.0, 1920.0, 1080.0);
+        let secondary = (1920.0, 0.0, 2560.0, 1440.0);
+
+        // Inside primary -> preserved verbatim
+        assert_eq!(
+            clamp_window_rect_to_monitors(1420.0, 820.0, 364.0, 122.0, &[primary]),
+            Some((1420.0, 820.0))
+        );
+
+        // Slightly overhanging right edge -> clamped inside monitor
+        assert_eq!(
+            clamp_window_rect_to_monitors(1850.0, 900.0, 364.0, 122.0, &[primary]),
+            Some((1920.0 - 364.0, 900.0))
+        );
+
+        // Secondary monitor attached -> preserved on secondary
+        assert_eq!(
+            clamp_window_rect_to_monitors(2200.0, 600.0, 364.0, 122.0, &[primary, secondary]),
+            Some((2200.0, 600.0))
+        );
+
+        // Secondary monitor unplugged -> returns None so caller falls back safely
+        assert_eq!(
+            clamp_window_rect_to_monitors(2200.0, 600.0, 364.0, 122.0, &[primary]),
+            None
+        );
+
+        // Windows minimized sentinel (-32000) -> always rejected
+        assert_eq!(
+            clamp_window_rect_to_monitors(-32000.0, -32000.0, 364.0, 122.0, &[primary]),
+            None
+        );
+    }
 
     #[test]
     fn tray_menu_positions_above_bottom_taskbar_and_clamps_within_monitor() {

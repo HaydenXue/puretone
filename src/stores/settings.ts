@@ -56,6 +56,10 @@ export type DesktopDoubleClickMode = 'play-all' | 'insert-single';
 export type DesktopFontPreset = 'system' | 'pingfang' | 'source-han' | 'harmony' | 'lxgw';
 export type AppLocale = 'system' | 'zh-CN' | 'zh-TW' | 'en';
 export type LyricFontSize = 'standard' | 'large' | 'xlarge';
+export type LyricFontFamily = 'system' | 'pingfang' | 'source-han' | 'lxgw';
+export type LyricHighlightColor = 'white' | 'accent' | 'gold' | 'cyan';
+export type LyricLineSpacing = 'compact' | 'normal' | 'relaxed';
+export type LyricAlignMode = 'auto' | 'center' | 'left';
 export type LyricRenderMode = 'karaoke' | 'line';
 export type TrackTransitionFadeMs = 0 | 1500 | 3000 | 5000;
 export type { OutputGainDb, TransitionModeId };
@@ -78,6 +82,10 @@ export interface PersistedSettings {
   liquidGlassCrystalMigratedV1?: boolean;
   locale: AppLocale;
   lyricFontSize: LyricFontSize;
+  lyricFontFamily?: LyricFontFamily;
+  lyricHighlightColor?: LyricHighlightColor;
+  lyricLineSpacing?: LyricLineSpacing;
+  lyricAlign?: LyricAlignMode;
   lyricRenderMode: LyricRenderMode;
   quality: AudioQuality;
   songEffectId: SongEffectId;
@@ -104,6 +112,7 @@ export interface PersistedSettings {
   showCoverLyricsPreview: boolean;
   coverLyricsFontSize?: LyricFontSize;
   showLockScreenLyrics: boolean;
+  bluetoothCarLyrics?: boolean;
   defaultPlaylistSort?: PlaylistSortMode;
   keepScreenOnMode: KeepScreenOnMode;
   desktopLyricsEnabled: boolean;
@@ -157,6 +166,10 @@ const DEFAULTS: PersistedSettings = {
   liquidGlassIntensity: DEFAULT_LIQUID_GLASS_INTENSITY,
   locale: 'system',
   lyricFontSize: 'standard',
+  lyricFontFamily: 'system',
+  lyricHighlightColor: 'white',
+  lyricLineSpacing: 'normal',
+  lyricAlign: 'auto',
   lyricRenderMode: 'karaoke',
   quality: 'flac',
   songEffectId: 'off',
@@ -183,6 +196,7 @@ const DEFAULTS: PersistedSettings = {
   showCoverLyricsPreview: true,
   coverLyricsFontSize: 'large',
   showLockScreenLyrics: false,
+  bluetoothCarLyrics: false,
   defaultPlaylistSort: 'default',
   keepScreenOnMode: 'off',
   desktopLyricsEnabled: false,
@@ -359,6 +373,26 @@ function sanitizeLyricFontSize(raw: unknown): LyricFontSize {
   return DEFAULTS.lyricFontSize;
 }
 
+export function sanitizeLyricFontFamily(raw: unknown): LyricFontFamily {
+  if (raw === 'pingfang' || raw === 'source-han' || raw === 'lxgw') return raw;
+  return 'system';
+}
+
+export function sanitizeLyricHighlightColor(raw: unknown): LyricHighlightColor {
+  if (raw === 'accent' || raw === 'gold' || raw === 'cyan') return raw;
+  return 'white';
+}
+
+export function sanitizeLyricLineSpacing(raw: unknown): LyricLineSpacing {
+  if (raw === 'compact' || raw === 'relaxed') return raw;
+  return 'normal';
+}
+
+export function sanitizeLyricAlign(raw: unknown): LyricAlignMode {
+  if (raw === 'center' || raw === 'left') return raw;
+  return 'auto';
+}
+
 export function sanitizeDefaultPlaylistSort(raw: unknown): PlaylistSortMode {
   if (raw === 'newest' || raw === 'oldest' || raw === 'title' || raw === 'artist' || raw === 'default') {
     return raw;
@@ -433,6 +467,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const liquidGlassIntensity = ref<number>(DEFAULTS.liquidGlassIntensity);
   const locale = ref<AppLocale>(DEFAULTS.locale);
   const lyricFontSize = ref<LyricFontSize>(DEFAULTS.lyricFontSize);
+  const lyricFontFamily = ref<LyricFontFamily>(DEFAULTS.lyricFontFamily ?? 'system');
+  const lyricHighlightColor = ref<LyricHighlightColor>(DEFAULTS.lyricHighlightColor ?? 'white');
+  const lyricLineSpacing = ref<LyricLineSpacing>(DEFAULTS.lyricLineSpacing ?? 'normal');
+  const lyricAlign = ref<LyricAlignMode>(DEFAULTS.lyricAlign ?? 'auto');
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
   const quality = ref<AudioQuality>(DEFAULTS.quality);
   const songEffectId = ref<SongEffectId>(DEFAULTS.songEffectId);
@@ -459,6 +497,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const coverLyricsFontSize = ref<LyricFontSize>(DEFAULTS.coverLyricsFontSize ?? 'large');
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
+  const bluetoothCarLyrics = ref<boolean>(DEFAULTS.bluetoothCarLyrics ?? false);
   const defaultPlaylistSort = ref<PlaylistSortMode>(DEFAULTS.defaultPlaylistSort ?? 'default');
   const keepScreenOnMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode);
   const desktopLyricsEnabled = ref<boolean>(DEFAULTS.desktopLyricsEnabled);
@@ -704,7 +743,11 @@ export const useSettingsStore = defineStore('settings', () => {
   });
   watch(showLockScreenLyrics, (enabled) => {
     void echoPlayer.setNativeLiveLyricSyncEnabled?.(enabled);
-    if (!enabled) void echoPlayer.setLiveLyric('');
+    if (!enabled && !bluetoothCarLyrics.value) void echoPlayer.setLiveLyric('');
+  });
+  watch(bluetoothCarLyrics, (enabled) => {
+    void echoPlayer.setBluetoothCarLyrics?.(enabled);
+    if (!enabled && !showLockScreenLyrics.value) void echoPlayer.setLiveLyric('');
   });
   watch(
     hapticsEnabled,
@@ -772,6 +815,10 @@ export const useSettingsStore = defineStore('settings', () => {
     liquidGlassIntensity.value = presetToLegacyIntensity(liquidGlassPreset.value);
     locale.value = saved.locale ?? DEFAULTS.locale;
     lyricFontSize.value = saved.lyricFontSize ?? DEFAULTS.lyricFontSize;
+    lyricFontFamily.value = sanitizeLyricFontFamily(saved.lyricFontFamily);
+    lyricHighlightColor.value = sanitizeLyricHighlightColor(saved.lyricHighlightColor);
+    lyricLineSpacing.value = sanitizeLyricLineSpacing(saved.lyricLineSpacing);
+    lyricAlign.value = sanitizeLyricAlign(saved.lyricAlign);
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
     // Always cold-start in original vocal mix ('off') so a previous track's accompaniment session
@@ -813,6 +860,7 @@ export const useSettingsStore = defineStore('settings', () => {
         ? sanitizeLyricFontSize(saved.coverLyricsFontSize)
         : (DEFAULTS.coverLyricsFontSize ?? 'large');
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
+    bluetoothCarLyrics.value = typeof saved.bluetoothCarLyrics === 'boolean' ? saved.bluetoothCarLyrics : false;
     defaultPlaylistSort.value = sanitizeDefaultPlaylistSort(saved.defaultPlaylistSort);
     keepScreenOnMode.value = sanitizeKeepScreenOnMode(saved.keepScreenOnMode);
     desktopLyricsEnabled.value = saved.desktopLyricsEnabled ?? DEFAULTS.desktopLyricsEnabled;
@@ -910,6 +958,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setIgnoreBriefAudioFocusLoss?.(ignoreBriefAudioFocusLoss.value);
     void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
+    void echoPlayer.setBluetoothCarLyrics?.(bluetoothCarLyrics.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
@@ -934,6 +983,10 @@ export const useSettingsStore = defineStore('settings', () => {
       liquidGlassIntensity,
       locale,
       lyricFontSize,
+      lyricFontFamily,
+      lyricHighlightColor,
+      lyricLineSpacing,
+      lyricAlign,
       lyricRenderMode,
       quality,
       songEffectId,
@@ -960,6 +1013,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showCoverLyricsPreview,
       coverLyricsFontSize,
       showLockScreenLyrics,
+      bluetoothCarLyrics,
       defaultPlaylistSort,
       keepScreenOnMode,
       desktopLyricsEnabled,
@@ -1053,6 +1107,10 @@ export const useSettingsStore = defineStore('settings', () => {
       liquidGlassCrystalMigratedV1,
       locale: locale.value,
       lyricFontSize: lyricFontSize.value,
+      lyricFontFamily: sanitizeLyricFontFamily(lyricFontFamily.value),
+      lyricHighlightColor: sanitizeLyricHighlightColor(lyricHighlightColor.value),
+      lyricLineSpacing: sanitizeLyricLineSpacing(lyricLineSpacing.value),
+      lyricAlign: sanitizeLyricAlign(lyricAlign.value),
       lyricRenderMode: lyricRenderMode.value,
       quality: quality.value,
       songEffectId: sanitizeSongEffectId(songEffectId.value),
@@ -1079,6 +1137,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       coverLyricsFontSize: coverLyricsFontSize.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
+      bluetoothCarLyrics: bluetoothCarLyrics.value,
       defaultPlaylistSort: sanitizeDefaultPlaylistSort(defaultPlaylistSort.value),
       keepScreenOnMode: sanitizeKeepScreenOnMode(keepScreenOnMode.value),
       desktopLyricsEnabled: desktopLyricsEnabled.value,
@@ -1136,6 +1195,14 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     if (saved.locale) locale.value = saved.locale;
     if (saved.lyricFontSize) lyricFontSize.value = saved.lyricFontSize;
+    if (saved.lyricFontFamily !== undefined) lyricFontFamily.value = sanitizeLyricFontFamily(saved.lyricFontFamily);
+    if (saved.lyricHighlightColor !== undefined) {
+      lyricHighlightColor.value = sanitizeLyricHighlightColor(saved.lyricHighlightColor);
+    }
+    if (saved.lyricLineSpacing !== undefined) {
+      lyricLineSpacing.value = sanitizeLyricLineSpacing(saved.lyricLineSpacing);
+    }
+    if (saved.lyricAlign !== undefined) lyricAlign.value = sanitizeLyricAlign(saved.lyricAlign);
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
     if (saved.songEffectId !== undefined) songEffectId.value = sanitizeSongEffectId(saved.songEffectId);
@@ -1176,6 +1243,7 @@ export const useSettingsStore = defineStore('settings', () => {
       coverLyricsFontSize.value = sanitizeLyricFontSize(saved.coverLyricsFontSize);
     }
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
+    if (typeof saved.bluetoothCarLyrics === 'boolean') bluetoothCarLyrics.value = saved.bluetoothCarLyrics;
     if (saved.defaultPlaylistSort !== undefined) {
       defaultPlaylistSort.value = sanitizeDefaultPlaylistSort(saved.defaultPlaylistSort);
     }
@@ -1317,6 +1385,7 @@ export const useSettingsStore = defineStore('settings', () => {
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
     void echoPlayer.setIgnoreBriefAudioFocusLoss?.(ignoreBriefAudioFocusLoss.value);
     void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
+    void echoPlayer.setBluetoothCarLyrics?.(bluetoothCarLyrics.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
       enabled: desktopLyricsEnabled.value,
@@ -1452,6 +1521,10 @@ export const useSettingsStore = defineStore('settings', () => {
     liquidGlassIntensity,
     locale,
     lyricFontSize,
+    lyricFontFamily,
+    lyricHighlightColor,
+    lyricLineSpacing,
+    lyricAlign,
     lyricRenderMode,
     quality,
     songEffectId,
@@ -1486,6 +1559,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showCoverLyricsPreview,
     coverLyricsFontSize,
     showLockScreenLyrics,
+    bluetoothCarLyrics,
     defaultPlaylistSort,
     keepScreenOnMode,
     desktopLyricsEnabled,

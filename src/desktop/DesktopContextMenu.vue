@@ -19,6 +19,7 @@ import iconPhoto from '@iconify/icons-tabler/photo';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconSend from '@iconify/icons-tabler/send';
+import iconThumbDown from '@iconify/icons-tabler/thumb-down';
 import { openAlbumFromSong, openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { usePlayerStore } from '@/stores/player';
@@ -91,6 +92,10 @@ const canRemoveFromPlaylist = computed(() => {
   if (isBatch.value) return selectedSongs.value.some((s) => Boolean(s.fileId));
   return Boolean(song.value?.fileId);
 });
+
+const canDislikeDaily = computed(() =>
+  Boolean(!isBatch.value && playlistCtx.value?.isDailyRecommend && playlistCtx.value.onDislike && song.value),
+);
 
 const menuStyle = computed(() => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -205,6 +210,14 @@ function triggerDownload() {
   if (!song.value) return;
   void desktopDownloads.enqueueSongs(selectedSongs.value);
   close();
+}
+
+function dislikeDailySong() {
+  const target = song.value;
+  const ctx = playlistCtx.value;
+  close();
+  if (!target || !ctx?.isDailyRecommend || !ctx.onDislike) return;
+  ctx.onDislike(target);
 }
 
 function copyTitle() {
@@ -402,6 +415,17 @@ onUnmounted(() => {
       >
         <Icon :icon="iconCopy" class="w-4 h-4 text-[var(--text-secondary)]" />
         <span>{{ t('desktop.ctx.copyInfo') }}</span>
+      </button>
+
+      <button
+        v-if="canDislikeDaily"
+        type="button"
+        class="w-full h-8 px-2.5 rounded-lg border-0 bg-transparent hover:bg-[#ff9500]/12 flex items-center gap-2.5 text-[12.5px] font-medium text-[#e08200] cursor-pointer transition-colors mt-0.5"
+        data-desktop-ctx-dislike
+        @click="dislikeDailySong"
+      >
+        <Icon :icon="iconThumbDown" class="w-4 h-4" />
+        <span>不感兴趣（减少推荐）</span>
       </button>
 
       <button

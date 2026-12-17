@@ -1123,9 +1123,19 @@ onMounted(async () => {
     <div
       v-if="ui.toastMessage"
       data-app-toast-pill
-      class="fixed top-[calc(var(--safe-top)+12px)] left-1/2 -translate-x-1/2 z-[115] px-4 py-2 rounded-full lg-capsule text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap max-w-[88vw] truncate pointer-events-none shadow-md"
+      class="fixed top-[calc(var(--safe-top)+12px)] left-1/2 -translate-x-1/2 z-[115] px-4 py-2 rounded-full lg-capsule text-[13px] font-semibold text-[var(--text-primary)] max-w-[90vw] shadow-md flex items-center gap-2.5"
+      :class="ui.toastActionLabel ? 'pointer-events-auto pr-2' : 'pointer-events-none'"
     >
-      {{ ui.toastMessage }}
+      <span class="truncate">{{ ui.toastMessage }}</span>
+      <button
+        v-if="ui.toastActionLabel"
+        type="button"
+        data-app-toast-action-btn
+        class="h-6.5 px-2.5 rounded-full border-0 am-accent-bg text-[var(--accent-fg)] text-[11.5px] font-bold shrink-0 cursor-pointer am-tap"
+        @click.stop="ui.triggerToastAction()"
+      >
+        {{ ui.toastActionLabel }}
+      </button>
     </div>
   </Transition>
 </template>

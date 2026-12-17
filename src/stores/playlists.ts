@@ -506,10 +506,67 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     return true;
   }
 
+  async function matchLocalSongToKugouCloud(song: Song): Promise<Song | null> {
+    const title = String(song.title || '').trim();
+    if (!title) return null;
+    const rawArtist = String(song.artist || '')
+      .replace(/未知歌手|本地音频|本地车机曲库|unknown/gi, '')
+      .trim();
+    const kw = rawArtist ? `${title} ${rawArtist}` : title;
+    try {
+      const res = await kugouApi.searchSongs(kw, 1, 8);
+      const list = Array.isArray(res?.songs) ? res.songs : [];
+      if (!list.length) return null;
+      const norm = (v: string) =>
+        v
+          .toLowerCase()
+          .replace(/[（(\[【][^）)\]】]{0,40}[）)\]】]/g, '')
+          .replace(/[^0-9a-z\u4e00-\u9fff]+/g, '');
+      const targetT = norm(title);
+      const targetA = norm(rawArtist.split(/[/、,&，]/)[0] || '');
+      for (const cand of list) {
+        if (!cand.hash) continue;
+        const ct = norm(cand.title || '');
+        const ca = norm(cand.artist || '');
+        const titleOk = ct === targetT || (targetT.length >= 2 && (ct.includes(targetT) || targetT.includes(ct)));
+        if (!titleOk) continue;
+        const artistOk = !targetA || ca.includes(targetA) || targetA.includes(ca);
+        if (!artistOk) continue;
+        if (song.duration > 0 && cand.duration > 0 && Math.abs(song.duration - cand.duration) > 20) continue;
+        return cand;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   async function addSongsToPlaylist(playlist: PlaylistSummary, songs: Song[]): Promise<number> {
     const targetListId = playlist.listId || playlist.id;
-    const validSongs = songs.filter((s) => Boolean(s?.hash));
-    if (!targetListId || !validSongs.length) return 0;
+    if (!targetListId || !songs.length) return 0;
+
+    const validSongs: Song[] = [];
+    let skippedLocal = 0;
+    for (const s of songs) {
+      if (s?.hash) {
+        validSongs.push(s);
+      } else if (s) {
+        // Smart cloud catalog matching for local/NAS tracks lacking a KuGou cloud hash
+        const matched = await matchLocalSongToKugouCloud(s);
+        if (matched?.hash) {
+          validSongs.push(matched);
+        } else {
+          skippedLocal += 1;
+        }
+      }
+    }
+
+    if (!validSongs.length) {
+      if (skippedLocal > 0) {
+        throw new Error('本地曲目未匹配到在线正版曲库，可先将其上传至「私人音乐云盘」后再加入云歌单');
+      }
+      return 0;
+    }
 
     // Chunk at 30 songs per call so large batch additions never hit KuGou payload limits
     for (let i = 0; i < validSongs.length; i += 30) {

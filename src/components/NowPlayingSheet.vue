@@ -69,6 +69,7 @@ import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
+import LyricAppearancePopover from './LyricAppearancePopover.vue';
 const LandscapeStudioStage = defineAsyncComponent(() => import('./LandscapeStudioStage.vue'));
 
 const router = useRouter();
@@ -78,6 +79,16 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
+const lyricAppearanceOpen = ref(false);
+
+watch(
+  () => [ui.nowPlayingOpen, ui.nowPlayingMode],
+  ([open, mode]) => {
+    if (!open || mode !== 'lyrics') {
+      lyricAppearanceOpen.value = false;
+    }
+  },
+);
 const { t } = useI18n();
 
 const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() => {
@@ -1918,9 +1929,20 @@ onUnmounted(() => {
               <button
                 v-if="ui.nowPlayingMode === 'lyrics'"
                 type="button"
+                class="np-circle-btn np-glass-chip am-tap text-[12.5px] font-bold tracking-tight"
+                :class="{ '!bg-white/30 !text-white': lyricAppearanceOpen }"
+                aria-label="歌词外观设置"
+                data-lyric-appearance-btn
+                @click.stop="lyricAppearanceOpen = !lyricAppearanceOpen; echoSystem.haptic('selection')"
+              >
+                Aa
+              </button>
+              <button
+                v-if="ui.nowPlayingMode === 'lyrics'"
+                type="button"
                 class="np-circle-btn np-glass-chip am-tap"
                 :aria-label="t('song.poster')"
-                @click="ui.lyricPosterSong = player.currentSong"
+                @click="lyricAppearanceOpen = false; ui.lyricPosterSong = player.currentSong"
               >
                 <Icon :icon="iconPhoto" class="w-5 h-5" />
               </button>
@@ -2096,10 +2118,20 @@ onUnmounted(() => {
           >
             <KrcLyricsView
               :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics'"
-              @user-scroll="onLyricsUserScroll"
-              @tap-blank="onLyricsTapBlank"
-              @line-seek="scheduleLyricsAutoHide"
+              @user-scroll="lyricAppearanceOpen = false; onLyricsUserScroll()"
+              @tap-blank="lyricAppearanceOpen ? (lyricAppearanceOpen = false) : onLyricsTapBlank()"
+              @line-seek="lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
             />
+            <div
+              v-if="ui.nowPlayingMode === 'lyrics' && lyricAppearanceOpen"
+              class="absolute top-[74px] right-4 z-[35]"
+            >
+              <LyricAppearancePopover
+                :open="lyricAppearanceOpen"
+                variant="mobile"
+                @close="lyricAppearanceOpen = false"
+              />
+            </div>
           </div>
 
           <!-- PERSISTENT LAYER 3: WINDOWED UP NEXT QUEUE -->

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconHome from '@iconify/icons-tabler/home';
@@ -14,6 +14,7 @@ import iconFolder from '@iconify/icons-tabler/folder';
 import iconPuzzle from '@iconify/icons-tabler/puzzle';
 import iconSettings from '@iconify/icons-tabler/settings';
 import { useUiStore } from '@/stores/ui';
+import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlaylistsStore } from '@/stores/playlists';
@@ -32,6 +33,7 @@ import { useOpticalGlassLens } from '@/composables/useOpticalGlassLens';
 const route = useRoute();
 const router = useRouter();
 const ui = useUiStore();
+const player = usePlayerStore();
 const settings = useSettingsStore();
 const accounts = useAccountsStore();
 const playlistsStore = usePlaylistsStore();
@@ -76,8 +78,61 @@ const removeBeforeEach = router.beforeEach((to, from) => {
   }
 });
 
+function isEditableKeyTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName?.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  return Boolean(el.isContentEditable);
+}
+
+/**
+ * iPadOS Magic Keyboard / Android Tablet external hardware keyboard shortcuts.
+ */
+function onTabletHardwareKeydown(e: KeyboardEvent) {
+  if (e.defaultPrevented || isEditableKeyTarget(e.target)) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (e.key === 'Escape') {
+    if (ui.closeTopOverlay()) {
+      e.preventDefault();
+    }
+    return;
+  }
+  if (!mod && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
+    if (player.currentSong) {
+      e.preventDefault();
+      void player.togglePlay();
+    }
+    return;
+  }
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    ui.nowPlayingOpen = false;
+    if (route.path !== '/search') void router.push('/search');
+    return;
+  }
+  if (mod && !e.shiftKey && !e.altKey && e.key === 'ArrowRight') {
+    e.preventDefault();
+    void player.next();
+    return;
+  }
+  if (mod && !e.shiftKey && !e.altKey && e.key === 'ArrowLeft') {
+    e.preventDefault();
+    void player.previous(true);
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onTabletHardwareKeydown);
+  }
+});
+
 onUnmounted(() => {
   removeBeforeEach();
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onTabletHardwareKeydown);
+  }
 });
 
 const tabs = computed(() => [
