@@ -19,21 +19,21 @@
       "iconURL": "https://cdn.jsdelivr.net/gh/HaydenXue/puretone@main/docs/icons/melune-icon-1024.png",
       "tintColor": "#3456be",
       "category": "entertainment",
-      "version": "2.8.5",
-      "buildVersion": "84",
-      "versionDate": "2026-12-17T15:06:40Z",
-      "versionDescription": "v2.8.5（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
-      "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5/MELUNE-v2.8.5-iOS-Unsigned.ipa",
-      "size": 4652167,
+      "version": "2.8.6-beta.1",
+      "buildVersion": "85",
+      "versionDate": "2026-12-19T09:17:19Z",
+      "versionDescription": "v2.8.6-beta.1（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
+      "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.6-beta.1/MELUNE-v2.8.6-beta.1-iOS-Unsigned.ipa",
+      "size": 4676625,
       "minOSVersion": "15.0",
       "versions": [
         {
-          "version": "2.8.5",
-          "buildVersion": "84",
-          "date": "2026-12-17T15:06:40Z",
-          "localizedDescription": "v2.8.5（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
-          "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.5/MELUNE-v2.8.5-iOS-Unsigned.ipa",
-          "size": 4652167,
+          "version": "2.8.6-beta.1",
+          "buildVersion": "85",
+          "date": "2026-12-19T09:17:19Z",
+          "localizedDescription": "v2.8.6-beta.1（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
+          "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.6-beta.1/MELUNE-v2.8.6-beta.1-iOS-Unsigned.ipa",
+          "size": 4676625,
           "minOSVersion": "15.0"
         }
       ]
