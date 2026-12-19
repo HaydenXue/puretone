@@ -1342,6 +1342,124 @@ pub fn scan_folder_upload_paths_sync(folder: &Path) -> Result<ScanUploadFolderRe
     })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAudioLyricsResult {
+    pub found: bool,
+    pub lyrics: String,
+    pub source: String,
+}
+
+fn decode_text_bytes_utf8_best_effort(bytes: &[u8]) -> String {
+    let trimmed_bom = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        bytes
+    };
+    String::from_utf8_lossy(trimmed_bom)
+        .replace('\0', "")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string()
+}
+
+fn read_local_audio_lyrics_sync(path: &Path) -> LocalAudioLyricsResult {
+    if !path.is_file() {
+        return LocalAudioLyricsResult {
+            found: false,
+            lyrics: String::new(),
+            source: "none".to_string(),
+        };
+    }
+
+    // 1. Offline-first embedded lyrics (ID3v2 USLT, FLAC VORBIS_COMMENT LYRICS, MP4 ©lyr, etc. via lofty)
+    if let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) {
+        let mut fallback = String::new();
+        for tag in tagged.tags() {
+            if let Some(txt) = tag.get_string(&ItemKey::Lyrics) {
+                let clean = txt.replace('\0', "").replace("\r\n", "\n").replace('\r', "\n").trim().to_string();
+                if !clean.is_empty() {
+                    if clean.contains('[') && clean.contains(']') {
+                        return LocalAudioLyricsResult {
+                            found: true,
+                            lyrics: clean,
+                            source: "embedded".to_string(),
+                        };
+                    }
+                    if fallback.is_empty() {
+                        fallback = clean;
+                    }
+                }
+            }
+            for item in tag.items() {
+                if let ItemKey::Unknown(k) = item.key() {
+                    let up = k.trim().to_uppercase();
+                    if up == "LYRICS" || up == "UNSYNCEDLYRICS" || up == "UNSYNCED LYRICS" || up == "SYNCEDLYRICS" || up == "LYRIC" || up == "USLT" {
+                        if let Some(txt) = item.value().text() {
+                            let clean = txt.replace('\0', "").replace("\r\n", "\n").replace('\r', "\n").trim().to_string();
+                            if !clean.is_empty() {
+                                if clean.contains('[') && clean.contains(']') {
+                                    return LocalAudioLyricsResult {
+                                        found: true,
+                                        lyrics: clean,
+                                        source: "embedded".to_string(),
+                                    };
+                                }
+                                if fallback.is_empty() {
+                                    fallback = clean;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !fallback.is_empty() {
+            return LocalAudioLyricsResult {
+                found: true,
+                lyrics: fallback,
+                source: "embedded".to_string(),
+            };
+        }
+    }
+
+    // 2. Sidecar .lrc / .LRC file next to audio file
+    for ext in ["lrc", "LRC"] {
+        let sidecar = path.with_extension(ext);
+        if sidecar.is_file() {
+            if let Ok(meta) = fs::metadata(&sidecar) {
+                if meta.len() > 0 && meta.len() <= 1024 * 1024 {
+                    if let Ok(bytes) = fs::read(&sidecar) {
+                        let text = decode_text_bytes_utf8_best_effort(&bytes);
+                        if !text.is_empty() {
+                            return LocalAudioLyricsResult {
+                                found: true,
+                                lyrics: text,
+                                source: "sidecar".to_string(),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LocalAudioLyricsResult {
+        found: false,
+        lyrics: String::new(),
+        source: "none".to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn echo_sys_read_local_audio_lyrics(path: String) -> Result<LocalAudioLyricsResult, String> {
+    let clean = normalize_local_fs_path_basic(&path);
+    tokio::task::spawn_blocking(move || read_local_audio_lyrics_sync(Path::new(&clean)))
+        .await
+        .map_err(|e| format!("读取本地歌词失败: {e}"))
+}
+
 #[tauri::command]
 pub async fn echo_sys_probe_upload_file(path: String) -> Result<UploadAudioProbeResult, String> {
     let clean = normalize_local_fs_path_basic(&path);
@@ -1451,6 +1569,25 @@ mod tests {
         let scanned = scan_folder_upload_paths_sync(&dir).unwrap();
         assert_eq!(scanned.paths.len(), 1);
         assert_eq!(scanned.skipped_too_large, 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_sidecar_lrc_offline_cleanly() {
+        let dir = std::env::temp_dir().join(format!("melune_lrc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("night_drive.flac");
+        let lrc = dir.join("night_drive.lrc");
+        fs::write(&audio, b"not-a-valid-flac").unwrap();
+        fs::write(&lrc, "\u{FEFF}[00:01.00]第一句离线歌词\n[00:05.50]第二句离线歌词").unwrap();
+
+        let res = read_local_audio_lyrics_sync(&audio);
+        assert!(res.found);
+        assert_eq!(res.source, "sidecar");
+        assert!(res.lyrics.contains("[00:01.00]第一句离线歌词"));
+        assert!(!res.lyrics.starts_with('\u{FEFF}'));
 
         let _ = fs::remove_dir_all(&dir);
     }

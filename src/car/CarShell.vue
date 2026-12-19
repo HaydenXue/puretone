@@ -29,6 +29,9 @@ import iconPlayerSkipBackFilled from '@iconify/icons-tabler/player-skip-back-fil
 import iconPlayerSkipForwardFilled from '@iconify/icons-tabler/player-skip-forward-filled';
 import iconTrophy from '@iconify/icons-tabler/trophy';
 import iconTypography from '@iconify/icons-tabler/typography';
+import iconPuzzle from '@iconify/icons-tabler/puzzle';
+import iconUser from '@iconify/icons-tabler/user';
+import iconLogout from '@iconify/icons-tabler/logout';
 import iconX from '@iconify/icons-tabler/x';
 import type { EqPresetId } from '@/constants/audioEq';
 import type { CloudSongItem, LyricWord, PlaylistSummary, SleepTimerMode, Song } from '@/types/music';
@@ -51,9 +54,21 @@ import { echoSystem } from '@/native/echoSystem';
 import type { UiFormFactorOverride } from '@/platform/runtime';
 import PureToneMark from '@/components/PureToneMark.vue';
 import MeluneBrandAboutCard from '@/components/MeluneBrandAboutCard.vue';
+import PluginHubTab from '@/components/PluginHubTab.vue';
 import './car-cockpit.css';
 
-type CarTabId = 'discover' | 'lyrics' | 'favorites' | 'playlists' | 'fm' | 'cloud' | 'local' | 'search' | 'settings';
+type CarTabId =
+  | 'discover'
+  | 'lyrics'
+  | 'favorites'
+  | 'playlists'
+  | 'fm'
+  | 'cloud'
+  | 'local'
+  | 'search'
+  | 'plugins'
+  | 'account'
+  | 'settings';
 type DiscoverFeedSub = 'recommend' | 'charts' | 'queue' | 'recent';
 
 const accounts = useAccountsStore();
@@ -154,6 +169,7 @@ const primaryRailTabs: Array<{ id: CarTabId; label: string; icon: any }> = [
   { id: 'cloud', label: '云盘', icon: iconCloud },
   { id: 'local', label: '本地', icon: iconDeviceSdCard },
   { id: 'search', label: '搜索', icon: iconSearch },
+  { id: 'plugins', label: '扩展', icon: iconPuzzle },
 ];
 
 const fmChoices: Array<{ id: PersonalFmMode; label: string; sub: string }> = [
@@ -276,6 +292,8 @@ const tabHeadingMap: Record<CarTabId, string> = {
   cloud: '音乐云盘',
   local: '本地曲库',
   search: '语音与搜索',
+  plugins: '扩展中心与插件',
+  account: '账号与同步',
   settings: '驾驶舱偏好',
 };
 
@@ -839,7 +857,7 @@ async function loadLocalMusic() {
   if (!granted) {
     await echoSystem.requestLocalAudioPermission().catch(() => false);
   }
-  const res = await echoSystem.scanLocalAudio({ minDurationSec: 10, limit: 2000, excludeRecordings: true }).catch(() => ({
+  const res = await echoSystem.scanLocalAudio({ minDurationSec: 10, limit: 10000, excludeRecordings: true }).catch(() => ({
     granted: false,
     tracks: [],
     total: 0,
@@ -1047,6 +1065,23 @@ onUnmounted(() => {
       </div>
 
       <div class="car-rail-group is-bottom">
+        <button
+          type="button"
+          class="car-rail-btn"
+          :class="{ 'is-active': activeTab === 'account' }"
+          data-car-tab="account"
+          aria-label="账号"
+          @click="selectTab('account')"
+        >
+          <img
+            v-if="accounts.activeAccount?.avatar"
+            :src="accounts.activeAccount.avatar"
+            alt=""
+            class="w-5.5 h-5.5 rounded-full object-cover shrink-0 border border-white/25"
+          />
+          <Icon v-else :icon="iconUser" class="w-5 h-5 shrink-0" />
+          <span class="car-rail-label">{{ accounts.isLoggedIn ? '账号' : '登录' }}</span>
+        </button>
         <button
           type="button"
           class="car-rail-btn"
@@ -1954,6 +1989,106 @@ onUnmounted(() => {
               </span>
               <span class="text-[13px] font-mono tabular-nums opacity-45 shrink-0">{{ formatSongDur(s.duration) }}</span>
             </button>
+          </div>
+        </div>
+
+        <!-- EMBEDDED CAR PLUGINS & EXTENSION HUB -->
+        <div v-else-if="activeTab === 'plugins'" key="plugins" class="pb-8 pr-1" data-car-plugins-page>
+          <PluginHubTab :visible="activeTab === 'plugins'" />
+        </div>
+
+        <!-- EMBEDDED CAR ACCOUNT & MULTI-ACCOUNT MANAGER -->
+        <div v-else-if="activeTab === 'account'" key="account" class="pb-8 pr-1 space-y-5" data-car-account-page>
+          <div
+            v-if="accounts.isLoggedIn && accounts.activeAccount"
+            class="rounded-[20px] p-5 bg-[var(--car-surface-soft)] border border-[var(--car-hairline)] flex items-center justify-between gap-4"
+          >
+            <div class="flex items-center gap-4 min-w-0">
+              <img
+                v-if="accounts.activeAccount.avatar"
+                :src="accounts.activeAccount.avatar"
+                alt=""
+                class="w-15 h-15 rounded-full object-cover shrink-0 border border-white/20"
+              />
+              <div
+                v-else
+                class="w-15 h-15 rounded-full bg-[var(--car-surface-hover)] flex items-center justify-center shrink-0"
+              >
+                <Icon :icon="iconUser" class="w-7 h-7 opacity-75" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-[20px] font-extrabold truncate">{{ accounts.activeAccount.nickname }}</div>
+                <div class="text-[13px] opacity-65 mt-0.5 truncate">
+                  UID: {{ accounts.activeAccount.userid }}
+                  <span v-if="accounts.activeAccount.vipEndTime"> · VIP 至 {{ accounts.activeAccount.vipEndTime }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" class="car-action-chip" @click="openCarQrLogin">
+                <Icon :icon="iconQrcode" class="w-4 h-4" />
+                <span>扫码添加账号</span>
+              </button>
+              <button type="button" class="car-action-chip" @click="ui.loginModalOpen = true">
+                <span>更多登录方式</span>
+              </button>
+              <button
+                type="button"
+                class="car-action-chip !text-[#ff453a]"
+                @click="accounts.removeAccount(accounts.activeAccount.userid); ui.showToast('已退出当前账号')"
+              >
+                <Icon :icon="iconLogout" class="w-4 h-4" />
+                <span>退出</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-else
+            class="rounded-[20px] p-6 bg-[var(--car-surface-soft)] border border-[var(--car-hairline)] space-y-4"
+          >
+            <div class="text-[19px] font-extrabold">登录弥音账号，同步云端曲库</div>
+            <div class="text-[13.5px] opacity-65 leading-relaxed">
+              登录后可同步酷狗概念版红心歌单、私人音乐云盘与畅听 VIP 状态；如车机无键盘，推荐直接扫码登录。
+            </div>
+            <div class="flex flex-wrap items-center gap-3 pt-1">
+              <button type="button" class="car-action-chip is-accent" data-car-account-qr-btn @click="openCarQrLogin">
+                <Icon :icon="iconQrcode" class="w-4 h-4" />
+                <span>手机扫码登录</span>
+              </button>
+              <button type="button" class="car-action-chip" data-car-account-full-login-btn @click="ui.loginModalOpen = true">
+                <Icon :icon="iconUser" class="w-4 h-4" />
+                <span>验证码 / 密码 / 微信登录</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="accounts.accounts.length > 1" class="space-y-2.5">
+            <div class="text-[15px] font-bold opacity-75">已保存账号切换</div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <button
+                v-for="acc in accounts.accounts"
+                :key="acc.userid"
+                type="button"
+                class="flex items-center gap-3 px-4 py-3 rounded-[16px] border text-left transition-colors"
+                :class="
+                  acc.userid === accounts.activeUserId
+                    ? 'border-[var(--accent)] bg-[var(--car-row-active)]'
+                    : 'border-[var(--car-hairline)] bg-[var(--car-surface-soft)]'
+                "
+                @click="accounts.switchAccount(acc.userid); void loadPlaylistsAndFavorites(); ui.showToast(`已切换账号：${acc.nickname}`)"
+              >
+                <img v-if="acc.avatar" :src="acc.avatar" alt="" class="w-10 h-10 rounded-full object-cover shrink-0" />
+                <div v-else class="w-10 h-10 rounded-full bg-[var(--car-surface-hover)] flex items-center justify-center shrink-0">
+                  <Icon :icon="iconUser" class="w-5 h-5 opacity-70" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="text-[15px] font-bold truncate">{{ acc.nickname }}</div>
+                  <div class="text-[12px] opacity-60 truncate">UID: {{ acc.userid }}</div>
+                </div>
+                <span v-if="acc.userid === accounts.activeUserId" class="car-count-pill is-syncing">当前</span>
+              </button>
+            </div>
           </div>
         </div>
 

@@ -9,6 +9,11 @@ import { echoSystem } from '@/native/echoSystem';
 export const useUiStore = defineStore('ui', () => {
   const nowPlayingOpen = ref(false);
   const nowPlayingMode = ref<'cover' | 'lyrics' | 'queue'>('cover');
+  /** Mobile/Stage lyric appearance half-sheet open state (shared between NowPlaying & SongActionSheet). */
+  const lyricAppearanceOpen = ref(false);
+  /** Issue #39: Remember to reopen NowPlaying when pressing Back from an Artist detail opened inside NowPlaying. */
+  const reopenNowPlayingAfterArtistBack = ref(false);
+  const reopenNowPlayingMode = ref<'cover' | 'lyrics' | 'queue'>('cover');
   /** Explicit user-triggered true-fullscreen landscape playback mode (defaults OFF -> phone stays locked portrait). */
   const nowPlayingLandscape = ref(false);
   /** Optional one-shot landscape stage override requested when launching preview from a plugin. */
@@ -322,6 +327,10 @@ export const useUiStore = defineStore('ui', () => {
       portraitCoverWallOpen.value = false;
       return true;
     }
+    if (lyricAppearanceOpen.value) {
+      lyricAppearanceOpen.value = false;
+      return true;
+    }
     if (nowPlayingLandscape.value) {
       setNowPlayingLandscape(false);
       return true;
@@ -342,6 +351,9 @@ export const useUiStore = defineStore('ui', () => {
   return {
     nowPlayingOpen,
     nowPlayingMode,
+    lyricAppearanceOpen,
+    reopenNowPlayingAfterArtistBack,
+    reopenNowPlayingMode,
     nowPlayingLandscape,
     requestedLandscapeStage,
     portraitCoverWallOpen,

@@ -2098,6 +2098,84 @@ class EchoSystemPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun readLocalAudioLyrics(call: PluginCall) {
+        val rawUri = call.getString("contentUri")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: call.getString("filePath")?.trim().orEmpty()
+        val formatHint = call.getString("formatHint")?.trim().orEmpty()
+        if (rawUri.isEmpty()) {
+            call.resolve(JSObject().put("found", false).put("lyrics", "").put("source", "none"))
+            return
+        }
+        Thread {
+            try {
+                // 1. Offline-first: read embedded ID3v2 USLT/ULT/TXXX or FLAC VORBIS_COMMENT LYRICS directly
+                val embedded = if (rawUri.startsWith("content://", ignoreCase = true) || rawUri.startsWith("file://", ignoreCase = true)) {
+                    LocalAudioTagParser.extractEmbeddedLyricsFromUri(context.applicationContext, rawUri, formatHint)
+                } else {
+                    val directFile = File(rawUri)
+                    if (directFile.isFile && directFile.canRead()) {
+                        runCatching {
+                            directFile.inputStream().use { ins ->
+                                LocalAudioTagParser.extractEmbeddedLyrics(ins, formatHint.ifEmpty { directFile.extension })
+                            }
+                        }.getOrDefault("")
+                    } else {
+                        ""
+                    }
+                }
+                if (embedded.isNotBlank()) {
+                    call.resolve(JSObject().put("found", true).put("lyrics", embedded).put("source", "embedded"))
+                    return@Thread
+                }
+
+                // 2. Sidecar .lrc file lookup in the same directory
+                val sidecarFile = resolveSidecarLrcFile(rawUri)
+                if (sidecarFile != null && sidecarFile.isFile && sidecarFile.canRead() && sidecarFile.length() in 1L..(1024L * 1024L)) {
+                    val sidecarText = runCatching {
+                        LocalAudioTagParser.decodeTextBytesAuto(sidecarFile.readBytes())
+                    }.getOrDefault("")
+                    if (sidecarText.isNotBlank()) {
+                        call.resolve(JSObject().put("found", true).put("lyrics", sidecarText).put("source", "sidecar"))
+                        return@Thread
+                    }
+                }
+                call.resolve(JSObject().put("found", false).put("lyrics", "").put("source", "none"))
+            } catch (_: Exception) {
+                call.resolve(JSObject().put("found", false).put("lyrics", "").put("source", "none"))
+            }
+        }.start()
+    }
+
+    private fun resolveSidecarLrcFile(rawUri: String): File? {
+        val candidatePath: String? = when {
+            rawUri.startsWith("file://", ignoreCase = true) -> runCatching { Uri.parse(rawUri).path }.getOrNull()
+            rawUri.startsWith("content://", ignoreCase = true) -> runCatching {
+                val uri = Uri.parse(rawUri)
+                val projection = arrayOf(MediaStore.Audio.Media.DATA)
+                context.applicationContext.contentResolver.query(uri, projection, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(MediaStore.Audio.Media.DATA)
+                        if (idx >= 0) c.getString(idx) else null
+                    } else null
+                }
+            }.getOrNull()
+            else -> rawUri
+        }
+        val cleanPath = candidatePath?.trim().orEmpty()
+        if (cleanPath.isEmpty()) return null
+        val audioFile = File(cleanPath)
+        val parent = audioFile.parentFile ?: return null
+        val baseName = audioFile.nameWithoutExtension
+        if (baseName.isEmpty()) return null
+        val lower = File(parent, "$baseName.lrc")
+        if (lower.isFile && lower.canRead()) return lower
+        val upper = File(parent, "$baseName.LRC")
+        if (upper.isFile && upper.canRead()) return upper
+        return null
+    }
+
+    @PluginMethod
     fun isIgnoringBatteryOptimizations(call: PluginCall) {
         val ignored = try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager

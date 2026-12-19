@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePlayerStore } from '@/stores/player';
+import { useSettingsStore } from '@/stores/settings';
 
 const props = withDefaults(
   defineProps<{
@@ -14,36 +15,76 @@ const props = withDefaults(
 );
 
 const player = usePlayerStore();
+const settings = useSettingsStore();
 const phase = ref(0);
+const docVisible = ref(typeof document === 'undefined' ? true : !document.hidden);
 let rafId: number | null = null;
+let lastFrameTs = 0;
 
-function tick(ts: number) {
-  rafId = null;
-  phase.value = ts * 0.0042;
-  if (player.isPlaying) {
-    rafId = requestAnimationFrame(tick);
-  }
+function hasLiveNativeBins(): boolean {
+  const raw = player.audioSpectrum;
+  return Array.isArray(raw) && raw.length === 16 && raw.some((v) => v > 0.015);
 }
 
-watch(
-  () => player.isPlaying,
-  (playing) => {
-    if (playing) {
-      if (rafId === null && typeof requestAnimationFrame === 'function') {
-        rafId = requestAnimationFrame(tick);
-      }
-    } else if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  },
-  { immediate: true },
-);
+function shouldRunFallbackRaf(): boolean {
+  return Boolean(
+    player.isPlaying &&
+      docVisible.value &&
+      !settings.desktopLowGpuMode &&
+      !hasLiveNativeBins(),
+  );
+}
 
-onUnmounted(() => {
+function stopRaf() {
   if (rafId !== null) {
     cancelAnimationFrame(rafId);
     rafId = null;
+  }
+}
+
+function tick(ts: number) {
+  rafId = null;
+  if (!shouldRunFallbackRaf()) return;
+  // Cap fallback wave animation to ~30fps to cut WebView2 GPU paint work by >50%
+  if (ts - lastFrameTs >= 33) {
+    lastFrameTs = ts;
+    phase.value = ts * 0.0042;
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
+function syncRafLifecycle() {
+  if (shouldRunFallbackRaf()) {
+    if (rafId === null && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(tick);
+    }
+  } else {
+    stopRaf();
+  }
+}
+
+function onVisibilityChange() {
+  docVisible.value = !document.hidden;
+  syncRafLifecycle();
+}
+
+watch(
+  () => [player.isPlaying, settings.desktopLowGpuMode, docVisible.value],
+  () => syncRafLifecycle(),
+  { immediate: true },
+);
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  syncRafLifecycle();
+});
+
+onUnmounted(() => {
+  stopRaf();
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
   }
 });
 

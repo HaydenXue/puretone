@@ -131,7 +131,7 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
-    expect(manifest.version).toBe('2.5.0');
+    expect(manifest.version).toBe('2.5.1');
     expect(manifest.name).toBe('本地音乐');
 
     const scanCalls: Array<{ safTreeUris?: string[] }> = [];
@@ -357,10 +357,10 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.5');
+    expect(pkg.version).toBe('2.8.6-beta.1');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 84');
-    expect(gradle).toContain('versionName "2.8.5"');
+    expect(gradle).toContain('versionCode 85');
+    expect(gradle).toContain('versionName "2.8.6-beta.1"');
   });
 
   it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {

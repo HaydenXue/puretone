@@ -92,7 +92,7 @@ describe('v2.8.3-beta.8 — Smart Form-Factor Escape Pill, Android Zero-Flicker 
 
     const settingsSrc = readApp('src/components/SettingsTabPanel.vue');
     expect(settingsSrc).not.toContain('name="am-fold"');
-    expect(settingsSrc.match(/<SmoothCollapse\b/g)?.length ?? 0).toBeGreaterThanOrEqual(10);
+    expect(settingsSrc.match(/<SmoothCollapse\b/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
 
     const sourceCardSrc = readApp('src/components/AudioSourcePriorityCard.vue');
     expect(sourceCardSrc).not.toContain('as-fold');
@@ -174,12 +174,12 @@ describe('v2.8.3-beta.8 — Smart Form-Factor Escape Pill, Android Zero-Flicker 
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
     const changelog = readApp('CHANGELOG.md');
-    expect(pkg.version).toBe('2.8.5');
-    expect(tauri.version).toBe('2.8.5');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.5');
-    expect(gradle).toContain('versionCode 84');
-    expect(gradle).toContain('versionName "2.8.5"');
-    expect(cargo).toContain('version = "2.8.5"');
+    expect(pkg.version).toBe('2.8.6-beta.1');
+    expect(tauri.version).toBe('2.8.6-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.1');
+    expect(gradle).toContain('versionCode 85');
+    expect(gradle).toContain('versionName "2.8.6-beta.1"');
+    expect(cargo).toContain('version = "2.8.6-beta.1"');
     expect(changelog).toContain('## v2.8.3-beta.8');
   });
 });

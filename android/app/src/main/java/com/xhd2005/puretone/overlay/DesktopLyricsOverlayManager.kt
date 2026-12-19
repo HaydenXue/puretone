@@ -127,7 +127,8 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
     private const val KEY_SHOW_IN_FOREGROUND = "show_in_foreground"
 
     const val ACTION_UNLOCK_DESKTOP_LYRICS = "com.xhd2005.puretone.ACTION_UNLOCK_DESKTOP_LYRICS"
-    private const val UNLOCK_CHANNEL_ID = "melune_desktop_lyrics_unlock_v1"
+    private const val UNLOCK_CHANNEL_ID = "melune_desktop_lyrics_unlock_v2"
+    private const val LEGACY_UNLOCK_CHANNEL_ID = "melune_desktop_lyrics_unlock_v1"
     private const val UNLOCK_NOTIFICATION_ID = 4109
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -315,6 +316,11 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
         }
     }
 
+    fun isLockedAndEnabled(context: Context): Boolean {
+        val cfg = readConfig(context)
+        return cfg.enabled && cfg.locked
+    }
+
     fun updateConfig(
         context: Context,
         enabled: Boolean? = null,
@@ -354,6 +360,7 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
             } else {
                 cancelUnlockNotification(ctx)
             }
+            EchoPlaybackService.activeService?.onDesktopLyricsLockStateChanged()
             refreshOverlayVisibility()
         }
         return updated to missingPermission
@@ -368,7 +375,7 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
                 controlsVisible = false
                 controlsBar?.visibility = View.GONE
                 dragHandlePill?.visibility = View.GONE
-                Toast.makeText(ctx, "桌面歌词已锁定，可在通知栏或弥音内一键解锁", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "桌面歌词已锁定，可在播放通知栏或弥音内一键解锁", Toast.LENGTH_SHORT).show()
             } else {
                 showControlsTemporarily()
                 Toast.makeText(ctx, "桌面歌词已解锁，可上下拖动位置", Toast.LENGTH_SHORT).show()
@@ -902,13 +909,16 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { nm.deleteNotificationChannel(LEGACY_UNLOCK_CHANNEL_ID) }
                 val channel = NotificationChannel(
                     UNLOCK_CHANNEL_ID,
                     "桌面悬浮歌词解锁控制",
-                    NotificationManager.IMPORTANCE_LOW,
+                    NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
-                    description = "锁定桌面悬浮歌词后，可从通知栏一键解锁拖动"
+                    description = "锁定桌面悬浮歌词后，在通知栏提供一键解锁入口（静音常驻，避免被系统折叠）"
                     setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -924,11 +934,13 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
             val notif = NotificationCompat.Builder(ctx, UNLOCK_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_puretone)
                 .setContentTitle("弥音桌面歌词已锁定")
-                .setContentText("已开启触摸穿透防误触 · 轻点此处一键解锁")
+                .setContentText("已开启触摸穿透防误触 · 轻点此处或在音乐播控卡片一键解锁")
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setOngoing(true)
                 .setSilent(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(pending)
+                .addAction(0, "立即解锁", pending)
                 .build()
             nm.notify(UNLOCK_NOTIFICATION_ID, notif)
         } catch (_: Exception) {

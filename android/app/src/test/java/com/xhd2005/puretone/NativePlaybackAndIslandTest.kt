@@ -147,6 +147,22 @@ class NativePlaybackAndIslandTest {
         assertFalse(ColorOsLyricsPublisher.shouldAttachLyricsToMetadata("如愿", "晴天"))
         assertFalse(ColorOsLyricsPublisher.shouldAttachLyricsToMetadata("如愿", ""))
 
+        // Issue #45 regression guard: Bluetooth AVRCP live-lyric title mode must NOT strip ColorOS 17 lockscreen lyrics
+        assertTrue(
+            ColorOsLyricsPublisher.shouldAttachLyricsToMetadata(
+                metaTitle = "故事的小黄花",
+                expectedTitle = "晴天",
+                activeLiveLyric = "故事的小黄花",
+            ),
+        )
+        assertFalse(
+            ColorOsLyricsPublisher.shouldAttachLyricsToMetadata(
+                metaTitle = "如愿",
+                expectedTitle = "晴天",
+                activeLiveLyric = "故事的小黄花",
+            ),
+        )
+
         val noLyric = ColorOsLyricsPublisher.buildNoLyricInfoJson("如愿", "王菲", "如愿", songId = "42")
         assertTrue(noLyric.contains("\"songName\":\"如愿\""))
         assertTrue(noLyric.contains("\"songId\":\"42\""))
@@ -492,5 +508,89 @@ class NativePlaybackAndIslandTest {
         assertTrue(truncated.endsWith("…"))
         assertEquals(0x01000000, EchoPlaybackService.FLAG_ALWAYS_SHOW_TICKER)
         assertEquals(0x02000000, EchoPlaybackService.FLAG_ONLY_UPDATE_TICKER)
+    }
+
+    @Test
+    fun localAudioTagParser_extractsEmbeddedFlacAndId3v2LyricsOffline() {
+        // 1. Synthetic FLAC with VORBIS_COMMENT LYRICS tag (Issue #46)
+        val lrcBody = "[00:01.00]窗外的麻雀\n[00:04.20]在电线杆上多嘴"
+        val vendor = "MELUNE".toByteArray(Charsets.UTF_8)
+        val comment = "LYRICS=$lrcBody".toByteArray(Charsets.UTF_8)
+        val vcOut = java.io.ByteArrayOutputStream()
+        fun writeLe32(v: Int) {
+            vcOut.write(v and 0xFF)
+            vcOut.write((v ushr 8) and 0xFF)
+            vcOut.write((v ushr 16) and 0xFF)
+            vcOut.write((v ushr 24) and 0xFF)
+        }
+        writeLe32(vendor.size)
+        vcOut.write(vendor)
+        writeLe32(1)
+        writeLe32(comment.size)
+        vcOut.write(comment)
+        val vcBytes = vcOut.toByteArray()
+
+        val flacOut = java.io.ByteArrayOutputStream()
+        flacOut.write("fLaC".toByteArray(Charsets.US_ASCII))
+        flacOut.write(0x80 or 4) // last block + VORBIS_COMMENT
+        flacOut.write((vcBytes.size ushr 16) and 0xFF)
+        flacOut.write((vcBytes.size ushr 8) and 0xFF)
+        flacOut.write(vcBytes.size and 0xFF)
+        flacOut.write(vcBytes)
+
+        val flacLyrics = com.xhd2005.puretone.plugins.LocalAudioTagParser.extractEmbeddedLyrics(
+            java.io.ByteArrayInputStream(flacOut.toByteArray()),
+            "FLAC",
+        )
+        assertEquals(lrcBody, flacLyrics)
+
+        // 2. Synthetic MP3 ID3v2.3 with large dummy APIC frame followed by UTF-8 USLT lyrics frame
+        val apicPayload = ByteArray(1024) { 0x55 }
+        val usltText = "[00:02.50]晴天离线内嵌歌词".toByteArray(Charsets.UTF_8)
+        val usltPayload = java.io.ByteArrayOutputStream().apply {
+            write(3) // UTF-8
+            write("chi".toByteArray(Charsets.ISO_8859_1))
+            write(0) // empty descriptor NUL
+            write(usltText)
+        }.toByteArray()
+
+        val framesOut = java.io.ByteArrayOutputStream()
+        fun writeBe32(dst: java.io.ByteArrayOutputStream, v: Int) {
+            dst.write((v ushr 24) and 0xFF)
+            dst.write((v ushr 16) and 0xFF)
+            dst.write((v ushr 8) and 0xFF)
+            dst.write(v and 0xFF)
+        }
+        framesOut.write("APIC".toByteArray(Charsets.ISO_8859_1))
+        writeBe32(framesOut, apicPayload.size)
+        framesOut.write(0); framesOut.write(0)
+        framesOut.write(apicPayload)
+
+        framesOut.write("USLT".toByteArray(Charsets.ISO_8859_1))
+        writeBe32(framesOut, usltPayload.size)
+        framesOut.write(0); framesOut.write(0)
+        framesOut.write(usltPayload)
+        val framesBytes = framesOut.toByteArray()
+
+        val tagSize = framesBytes.size
+        val id3Out = java.io.ByteArrayOutputStream().apply {
+            write("ID3".toByteArray(Charsets.ISO_8859_1))
+            write(3); write(0); write(0) // v2.3.0
+            write((tagSize ushr 21) and 0x7F)
+            write((tagSize ushr 14) and 0x7F)
+            write((tagSize ushr 7) and 0x7F)
+            write(tagSize and 0x7F)
+            write(framesBytes)
+        }.toByteArray()
+
+        val mp3Lyrics = com.xhd2005.puretone.plugins.LocalAudioTagParser.extractEmbeddedLyrics(
+            java.io.ByteArrayInputStream(id3Out),
+            "MP3",
+        )
+        assertEquals("[00:02.50]晴天离线内嵌歌词", mp3Lyrics)
+
+        // 3. UTF-8 BOM auto-decode for sidecar .lrc
+        val bomBytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "[00:00.50]离线LRC".toByteArray(Charsets.UTF_8)
+        assertEquals("[00:00.50]离线LRC", com.xhd2005.puretone.plugins.LocalAudioTagParser.decodeTextBytesAuto(bomBytes))
     }
 }

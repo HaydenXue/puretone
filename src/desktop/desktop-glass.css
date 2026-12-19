@@ -1216,3 +1216,20 @@ body.is-lyrics-overlay-window #app {
   background: transparent !important;
   overflow: hidden !important;
 }
+
+/* Issue #37: Low-GPU Power Saver Mode — removes live fullscreen backdrop-filter blurs & continuous ambient animations */
+.dt-low-gpu .dt-sidebar,
+.dt-low-gpu .dt-player-dock,
+.dt-low-gpu .dt-inspector,
+.dt-low-gpu .dt-popover,
+.dt-low-gpu .dt-liquid-card,
+.dt-low-gpu .dt-glass-card,
+.dt-low-gpu .dt-settings-rail {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.dt-low-gpu .dt-ambient-top-glow,
+.dt-low-gpu .dt-fm-spin {
+  animation: none !important;
+}

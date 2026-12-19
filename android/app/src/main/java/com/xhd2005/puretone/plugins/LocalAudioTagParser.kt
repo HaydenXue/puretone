@@ -261,6 +261,265 @@ object LocalAudioTagParser {
         return raw.replace("\u0000", " / ").trim().trim('/').trim()
     }
 
+    /**
+     * Decodes raw text bytes (e.g. sidecar `.lrc` files) supporting UTF-8 BOM, UTF-16 LE/BE,
+     * valid UTF-8, and GB18030/GBK fallback cleanly with zero mojibake.
+     */
+    fun decodeTextBytesAuto(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        if (bytes.size >= 3 &&
+            (bytes[0].toInt() and 0xFF) == 0xEF &&
+            (bytes[1].toInt() and 0xFF) == 0xBB &&
+            (bytes[2].toInt() and 0xFF) == 0xBF
+        ) {
+            return String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8).trim()
+        }
+        if (bytes.size >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)) {
+                return runCatching { String(bytes, StandardCharsets.UTF_16).trim() }.getOrDefault("")
+            }
+        }
+        val utf8 = String(bytes, StandardCharsets.UTF_8)
+        if (!utf8.contains('\uFFFD')) {
+            return utf8.trim()
+        }
+        val gb = runCatching { String(bytes, GB18030).trim() }.getOrDefault("")
+        return if (gb.isNotEmpty() && !gb.contains('\uFFFD')) gb else utf8.trim()
+    }
+
+    /**
+     * Extracts embedded lyrics from FLAC VORBIS_COMMENT (`LYRICS` / `UNSYNCEDLYRICS`) or
+     * MP3 ID3v2 (`USLT` / `ULT` / `TXXX:LYRICS`), streaming cleanly past large `APIC` cover frames.
+     */
+    fun extractEmbeddedLyrics(input: InputStream, formatHint: String = ""): String {
+        val bis = if (input is BufferedInputStream) input else BufferedInputStream(input, 8192)
+        bis.mark(16)
+        val head = ByteArray(4)
+        val n = bis.read(head)
+        bis.reset()
+        if (n < 3) return ""
+        val upper = formatHint.uppercase()
+        return when {
+            head[0] == 'f'.code.toByte() && head[1] == 'L'.code.toByte() && head[2] == 'a'.code.toByte() ->
+                parseFlacEmbeddedLyrics(bis)
+            head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte() ->
+                parseId3v2EmbeddedLyrics(bis)
+            upper == "FLAC" -> parseFlacEmbeddedLyrics(bis)
+            upper == "MP3" -> parseId3v2EmbeddedLyrics(bis)
+            else -> ""
+        }
+    }
+
+    fun extractEmbeddedLyricsFromUri(context: Context, contentUri: String, formatHint: String = ""): String {
+        val uri = runCatching { Uri.parse(contentUri) }.getOrNull() ?: return ""
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                extractEmbeddedLyrics(stream, formatHint)
+            }.orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun parseFlacEmbeddedLyrics(input: InputStream): String {
+        val bis = if (input is BufferedInputStream) input else BufferedInputStream(input, 8192)
+        val magic = ByteArray(4)
+        if (!readFully(bis, magic) || String(magic, StandardCharsets.US_ASCII) != "fLaC") {
+            return ""
+        }
+        var blocksRead = 0
+        while (blocksRead < 48) {
+            blocksRead += 1
+            val hdr = ByteArray(4)
+            if (!readFully(bis, hdr)) break
+            val isLast = (hdr[0].toInt() and 0x80) != 0
+            val blockType = hdr[0].toInt() and 0x7F
+            val length = ((hdr[1].toInt() and 0xFF) shl 16) or
+                ((hdr[2].toInt() and 0xFF) shl 8) or
+                (hdr[3].toInt() and 0xFF)
+
+            if (blockType == 4 && length in 8..(4 * 1024 * 1024)) {
+                val payload = ByteArray(length)
+                if (!readFully(bis, payload)) return ""
+                return decodeVorbisLyricsPayload(payload)
+            } else {
+                if (length > 0 && !skipFully(bis, length.toLong())) break
+            }
+            if (isLast) break
+        }
+        return ""
+    }
+
+    private fun decodeVorbisLyricsPayload(payload: ByteArray): String {
+        var offset = 0
+        if (payload.size < 8) return ""
+        val vendorLen = readLittleEndianInt(payload, offset)
+        offset += 4
+        if (vendorLen < 0 || offset + vendorLen + 4 > payload.size) return ""
+        offset += vendorLen
+        val commentCount = readLittleEndianInt(payload, offset).coerceIn(0, 512)
+        offset += 4
+        var fallbackLyrics = ""
+        for (i in 0 until commentCount) {
+            if (offset + 4 > payload.size) break
+            val len = readLittleEndianInt(payload, offset)
+            offset += 4
+            if (len <= 0 || offset + len > payload.size) break
+            val entry = String(payload, offset, len, StandardCharsets.UTF_8)
+            offset += len
+            val eq = entry.indexOf('=')
+            if (eq <= 0) continue
+            val key = entry.substring(0, eq).trim().uppercase()
+            if (key == "LYRICS" || key == "UNSYNCEDLYRICS" || key == "UNSYNCED LYRICS" || key == "SYNCEDLYRICS" || key == "LYRIC" || key == "USLT") {
+                val value = entry.substring(eq + 1).replace("\u0000", "").trim()
+                if (value.isNotEmpty()) {
+                    // Prefer timestamped LRC if multiple lyrics tags exist
+                    if (value.contains('[') && value.contains(']')) return value
+                    if (fallbackLyrics.isEmpty()) fallbackLyrics = value
+                }
+            }
+        }
+        return fallbackLyrics
+    }
+
+    fun parseId3v2EmbeddedLyrics(input: InputStream): String {
+        val bis = if (input is BufferedInputStream) input else BufferedInputStream(input, 8192)
+        val header = ByteArray(10)
+        if (!readFully(bis, header)) return ""
+        if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+            return ""
+        }
+        val majorVersion = header[3].toInt() and 0xFF
+        if (majorVersion !in 2..4) return ""
+        val flags = header[5].toInt() and 0xFF
+        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+            ((header[7].toInt() and 0x7F) shl 14) or
+            ((header[8].toInt() and 0x7F) shl 7) or
+            (header[9].toInt() and 0x7F)
+        if (tagSize <= 0) return ""
+
+        var remaining = tagSize.toLong()
+        if ((flags and 0x40) != 0 && majorVersion >= 3 && remaining >= 4L) {
+            val extLenBytes = ByteArray(4)
+            if (!readFully(bis, extLenBytes)) return ""
+            remaining -= 4L
+            val extBody = if (majorVersion == 4) {
+                (readSynchsafeInt(extLenBytes, 0) - 4).coerceAtLeast(0)
+            } else {
+                readBigEndianInt(extLenBytes, 0).coerceAtLeast(0)
+            }
+            if (extBody > 0 && extBody <= remaining) {
+                if (!skipFully(bis, extBody.toLong())) return ""
+                remaining -= extBody.toLong()
+            }
+        }
+
+        val frameHeaderLen = if (majorVersion == 2) 6 else 10
+        val fh = ByteArray(frameHeaderLen)
+        var fallbackLyrics = ""
+
+        while (remaining >= frameHeaderLen) {
+            if (!readFully(bis, fh)) break
+            remaining -= frameHeaderLen
+            if (fh[0].toInt() == 0) break // padding
+            val frameId: String
+            val frameSize: Int
+            if (majorVersion == 2) {
+                frameId = String(fh, 0, 3, StandardCharsets.ISO_8859_1)
+                frameSize = ((fh[3].toInt() and 0xFF) shl 16) or
+                    ((fh[4].toInt() and 0xFF) shl 8) or
+                    (fh[5].toInt() and 0xFF)
+            } else {
+                frameId = String(fh, 0, 4, StandardCharsets.ISO_8859_1)
+                frameSize = if (majorVersion == 4) {
+                    readSynchsafeInt(fh, 4)
+                } else {
+                    readBigEndianInt(fh, 4)
+                }
+            }
+            if (frameSize <= 0 || frameSize.toLong() > remaining) break
+
+            val isUslt = frameId == "USLT" || frameId == "ULT"
+            val isTxxx = frameId == "TXXX" || frameId == "TXX"
+            if ((isUslt || isTxxx) && frameSize <= 1024 * 1024) {
+                val frameBytes = ByteArray(frameSize)
+                if (!readFully(bis, frameBytes)) break
+                remaining -= frameSize
+                val extracted = if (isUslt) {
+                    decodeId3UsltFrame(frameBytes)
+                } else {
+                    decodeId3TxxxLyricsFrame(frameBytes)
+                }
+                if (extracted.isNotEmpty()) {
+                    if (extracted.contains('[') && extracted.contains(']')) return extracted
+                    if (fallbackLyrics.isEmpty()) fallbackLyrics = extracted
+                }
+            } else {
+                if (!skipFully(bis, frameSize.toLong())) break
+                remaining -= frameSize
+            }
+        }
+        return fallbackLyrics
+    }
+
+    private fun decodeId3UsltFrame(frame: ByteArray): String {
+        if (frame.size <= 5) return ""
+        val encoding = frame[0].toInt() and 0xFF
+        // Bytes 1..3 are 3-char ISO-639-2 language code; byte 4+ is content descriptor + NUL + lyrics
+        val isUtf16 = encoding == 1 || encoding == 2
+        val textStart = skipNullTerminatedString(frame, 4, isUtf16)
+        if (textStart >= frame.size) return ""
+        return decodeId3PayloadWithEncoding(frame, textStart, frame.size - textStart, encoding)
+    }
+
+    private fun decodeId3TxxxLyricsFrame(frame: ByteArray): String {
+        if (frame.size <= 2) return ""
+        val encoding = frame[0].toInt() and 0xFF
+        val isUtf16 = encoding == 1 || encoding == 2
+        val valueStart = skipNullTerminatedString(frame, 1, isUtf16)
+        if (valueStart <= 1 || valueStart >= frame.size) return ""
+        val descEnd = (valueStart - if (isUtf16) 2 else 1).coerceAtLeast(1)
+        val desc = decodeId3PayloadWithEncoding(frame, 1, descEnd - 1, encoding).uppercase()
+        if (desc != "LYRICS" && desc != "UNSYNCEDLYRICS" && desc != "UNSYNCED LYRICS" && desc != "LYRIC") {
+            return ""
+        }
+        return decodeId3PayloadWithEncoding(frame, valueStart, frame.size - valueStart, encoding)
+    }
+
+    private fun skipNullTerminatedString(buf: ByteArray, start: Int, isUtf16: Boolean): Int {
+        var i = start
+        if (isUtf16) {
+            while (i + 1 < buf.size) {
+                if (buf[i].toInt() == 0 && buf[i + 1].toInt() == 0) {
+                    return i + 2
+                }
+                i += 2
+            }
+            return buf.size
+        }
+        while (i < buf.size) {
+            if (buf[i].toInt() == 0) return i + 1
+            i += 1
+        }
+        return buf.size
+    }
+
+    private fun decodeId3PayloadWithEncoding(buf: ByteArray, offset: Int, length: Int, encoding: Int): String {
+        if (length <= 0 || offset >= buf.size) return ""
+        val safeLen = length.coerceAtMost(buf.size - offset)
+        val raw = when (encoding) {
+            0 -> {
+                val slice = buf.copyOfRange(offset, offset + safeLen)
+                decodeTextBytesAuto(slice)
+            }
+            1 -> runCatching { String(buf, offset, safeLen, StandardCharsets.UTF_16) }.getOrDefault("")
+            2 -> runCatching { String(buf, offset, safeLen, StandardCharsets.UTF_16BE) }.getOrDefault("")
+            3 -> String(buf, offset, safeLen, StandardCharsets.UTF_8)
+            else -> decodeTextBytesAuto(buf.copyOfRange(offset, offset + safeLen))
+        }
+        return raw.replace("\u0000", "").replace("\r\n", "\n").replace('\r', '\n').trim()
+    }
+
     fun parseEmbeddedTagsFromUri(context: Context, contentUri: String, formatHint: String): ExtractedAudioTags? {
         val uri = runCatching { Uri.parse(contentUri) }.getOrNull() ?: return null
         val upper = formatHint.uppercase()

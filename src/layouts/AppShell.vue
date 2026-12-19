@@ -78,6 +78,23 @@ const removeBeforeEach = router.beforeEach((to, from) => {
   }
 });
 
+// Issue #39: When user jumped to Artist detail directly from NowPlaying and taps Back, smoothly restore NowPlaying!
+const removeAfterEach = router.afterEach((to, from) => {
+  if (!ui.reopenNowPlayingAfterArtistBack) return;
+  const leftArtist = from.path.startsWith('/artist/') && !to.path.startsWith('/artist/');
+  if (leftArtist) {
+    const targetMode = ui.reopenNowPlayingMode || 'cover';
+    ui.reopenNowPlayingAfterArtistBack = false;
+    const toDepth = Number(to.meta?.depth ?? 0);
+    const fromDepth = Number(from.meta?.depth ?? 0);
+    if (toDepth < fromDepth && player.currentSong) {
+      ui.openNowPlaying(targetMode);
+    }
+  } else if (!to.path.startsWith('/artist/')) {
+    ui.reopenNowPlayingAfterArtistBack = false;
+  }
+});
+
 function isEditableKeyTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
@@ -130,6 +147,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   removeBeforeEach();
+  removeAfterEach();
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onTabletHardwareKeydown);
   }
@@ -185,6 +203,7 @@ const activeTabIndex = computed(() => {
 
 function goTab(path: string) {
   echoSystem.haptic('selection');
+  ui.reopenNowPlayingAfterArtistBack = false;
   if (route.path !== path) void router.push(path);
 }
 

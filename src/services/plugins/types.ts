@@ -389,6 +389,17 @@ export type MelunePanelBlock =
       sub?: string;
       value: boolean;
       action: string;
+      payload?: Record<string, unknown>;
+    }
+  | {
+      type: 'file-picker';
+      id: string;
+      label: string;
+      buttonLabel?: string;
+      accept?: string;
+      hint?: string;
+      action: string;
+      payload?: Record<string, unknown>;
     }
   | {
       type: 'text-input';

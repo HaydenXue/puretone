@@ -283,7 +283,7 @@ describe('v2.5.3 Native Portrait Lock, Anti-Flicker & UI Unification Gates', () 
     const npVue = readRel('src/components/NowPlayingSheet.vue');
     expect(npVue).toContain('data-enter-landscape-btn');
     expect(npVue).toContain('ui.nowPlayingLandscape');
-    expect(npVue).not.toContain('matchMedia(\'(orientation: landscape)');
+    expect(npVue).toContain('settings.autoLandscapeNowPlaying');
     expect(npVue).not.toContain('max-height: 240px');
     expect(npVue).not.toContain('max-height: 0');
     expect(npVue).not.toContain(':global(.dark)');

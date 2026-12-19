@@ -79,16 +79,41 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
-const lyricAppearanceOpen = ref(false);
 
 watch(
   () => [ui.nowPlayingOpen, ui.nowPlayingMode],
   ([open, mode]) => {
     if (!open || mode !== 'lyrics') {
-      lyricAppearanceOpen.value = false;
+      ui.lyricAppearanceOpen = false;
     }
   },
 );
+
+// Issue #41: Optional Auto-Landscape on physical rotation when NowPlaying is open
+let autoLandMedia: MediaQueryList | null = null;
+function handleAutoLandscapeOrientation() {
+  if (!settings.autoLandscapeNowPlaying || !ui.nowPlayingOpen || !plugins.hasLandscapeCapability) return;
+  if (isTabletLandscapeSplit.value) return;
+  const isPhysLandscape =
+    typeof window !== 'undefined' &&
+    (window.innerWidth > window.innerHeight * 1.15 ||
+      (window.screen?.orientation?.type || '').startsWith('landscape'));
+  if (isPhysLandscape && !ui.nowPlayingLandscape) {
+    ui.setNowPlayingLandscape(true);
+  } else if (!isPhysLandscape && ui.nowPlayingLandscape) {
+    ui.setNowPlayingLandscape(false);
+  }
+}
+onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    autoLandMedia = window.matchMedia('(orientation: landscape)');
+    autoLandMedia.addEventListener?.('change', handleAutoLandscapeOrientation);
+  }
+});
+onUnmounted(() => {
+  autoLandMedia?.removeEventListener?.('change', handleAutoLandscapeOrientation);
+  autoLandMedia = null;
+});
 const { t } = useI18n();
 
 const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() => {
@@ -1250,6 +1275,8 @@ async function openCurrentArtist() {
   const s = player.currentSong;
   if (!s) return;
   echoSystem.haptic('light');
+  ui.reopenNowPlayingAfterArtistBack = true;
+  ui.reopenNowPlayingMode = ui.nowPlayingMode;
   await openArtistProfileFromSong(s, router, ui, {
     resolving: t('artist.resolving'),
     notFound: t('artist.notFound'),
@@ -1925,63 +1952,27 @@ onUnmounted(() => {
               </div>
             </button>
 
-            <div class="np-mini-actions flex items-center gap-1.5 shrink-0">
+            <!-- Ultra-Clean Apple Music Lyrics Header: ONLY Favorite + More (gives song title 75%+ width!) -->
+            <div class="np-mini-actions flex items-center gap-2 shrink-0" data-np-minimal-mini-actions>
               <button
-                v-if="ui.nowPlayingMode === 'lyrics'"
-                type="button"
-                class="np-circle-btn np-glass-chip am-tap text-[12.5px] font-bold tracking-tight"
-                :class="{ '!bg-white/30 !text-white': lyricAppearanceOpen }"
-                aria-label="歌词外观设置"
-                data-lyric-appearance-btn
-                @click.stop="lyricAppearanceOpen = !lyricAppearanceOpen; echoSystem.haptic('selection')"
-              >
-                Aa
-              </button>
-              <button
-                v-if="ui.nowPlayingMode === 'lyrics'"
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
-                :aria-label="t('song.poster')"
-                @click="lyricAppearanceOpen = false; ui.lyricPosterSong = player.currentSong"
+                aria-label="收藏到我喜欢"
+                data-np-mini-fav-btn
+                @click.stop="handleFavoriteButtonClick"
               >
-                <Icon :icon="iconPhoto" class="w-5 h-5" />
-              </button>
-              <button
-                v-if="ui.nowPlayingMode === 'lyrics' && player.lyrics.hasRomanization"
-                type="button"
-                class="np-circle-btn np-glass-chip am-tap text-[13px] font-bold"
-                :class="{ '!bg-white/30 !text-white': settings.showRomanization }"
-                aria-label="切换音译或罗马音"
-                data-np-romanization-btn
-                @click="settings.showRomanization = !settings.showRomanization; echoSystem.haptic('selection')"
-              >
-                音
-              </button>
-              <button
-                v-if="ui.nowPlayingMode === 'lyrics' && player.lyrics.hasTranslation"
-                type="button"
-                class="np-circle-btn np-glass-chip am-tap"
-                :class="{ '!bg-white/30 !text-white': settings.showTranslation }"
-                aria-label="Toggle translation"
-                @click="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
-              >
-                <Icon :icon="iconLanguage" class="w-5 h-5" />
-              </button>
-              <button
-                v-if="plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
-                type="button"
-                class="np-circle-btn np-glass-chip am-tap"
-                :aria-label="t('np.enterLandscape')"
-                data-enter-landscape-btn
-                @click="enterLandscapeMode"
-              >
-                <Icon :icon="iconDeviceMobileRotated" class="w-4.5 h-4.5" />
+                <Icon
+                  :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+                  class="w-[19px] h-[19px] transition-transform duration-200"
+                  :class="player.isCurrentFavorite ? 'text-[#ff375f] scale-108' : 'text-white/95'"
+                />
               </button>
               <button
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
-                aria-label="More options"
-                @click="ui.openSongActions(player.currentSong)"
+                aria-label="更多选项与歌词工具"
+                data-np-mini-more-btn
+                @click="ui.lyricAppearanceOpen = false; ui.openSongActions(player.currentSong)"
               >
                 <Icon :icon="iconDots" class="w-5 h-5" />
               </button>
@@ -2111,28 +2102,29 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS (constant height, zero reflow!) -->
+          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS (with clean bottom fade mask above controls!) -->
           <div
             class="np-pane np-pane-detail np-pane-lyrics"
-            :class="{ 'is-active': ui.nowPlayingMode === 'lyrics' }"
+            :class="{
+              'is-active': ui.nowPlayingMode === 'lyrics',
+              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen,
+              'is-appearance-open': ui.lyricAppearanceOpen,
+            }"
           >
             <KrcLyricsView
               :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics'"
-              @user-scroll="lyricAppearanceOpen = false; onLyricsUserScroll()"
-              @tap-blank="lyricAppearanceOpen ? (lyricAppearanceOpen = false) : onLyricsTapBlank()"
-              @line-seek="lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
+              @user-scroll="ui.lyricAppearanceOpen = false; onLyricsUserScroll()"
+              @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
+              @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
             />
-            <div
-              v-if="ui.nowPlayingMode === 'lyrics' && lyricAppearanceOpen"
-              class="absolute top-[74px] right-4 z-[35]"
-            >
-              <LyricAppearancePopover
-                :open="lyricAppearanceOpen"
-                variant="mobile"
-                @close="lyricAppearanceOpen = false"
-              />
-            </div>
           </div>
+          <!-- Mobile Bottom Half-Sheet Live-Preview Lyric Appearance Drawer -->
+          <LyricAppearancePopover
+            v-if="ui.nowPlayingMode === 'lyrics'"
+            :open="ui.lyricAppearanceOpen"
+            variant="mobile"
+            @close="ui.lyricAppearanceOpen = false"
+          />
 
           <!-- PERSISTENT LAYER 3: WINDOWED UP NEXT QUEUE -->
           <div
@@ -3082,7 +3074,31 @@ onUnmounted(() => {
 }
 
 .np-pane-lyrics {
-  padding-bottom: calc(var(--safe-bottom) + 12px);
+  padding-top: 68px;
+  padding-bottom: calc(var(--safe-bottom) + 210px);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 32px,
+    #000 calc(100% - 44px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 32px,
+    #000 calc(100% - 44px),
+    transparent 100%
+  );
+  transition: padding-bottom 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.np-pane-lyrics.is-immersive {
+  padding-bottom: calc(var(--safe-bottom) + 28px);
+}
+
+.np-pane-lyrics.is-appearance-open {
+  padding-bottom: calc(var(--safe-bottom) + 46vh);
 }
 
 .np-pane-queue {

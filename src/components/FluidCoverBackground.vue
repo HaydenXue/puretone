@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { CoverPalette } from '@/types/music';
+import { useSettingsStore } from '@/stores/settings';
 
 type FluidQuad = [string, string, string, string];
 
@@ -36,6 +37,8 @@ const staticBgStyle = computed(() => {
   };
 });
 
+const settings = useSettingsStore();
+const useStaticLayer = computed(() => Boolean(props.staticMode || settings.desktopLowGpuMode));
 const docVisible = ref(typeof document === 'undefined' ? true : !document.hidden);
 
 // Dual-buffer crossfading palette layers (A / B) so track changes NEVER hard-snap
@@ -87,8 +90,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- Ultra-lightweight single-layer static mesh for landscape 3D/Studio (saves ~340MB GPU tiles!) -->
-  <div v-if="staticMode" class="fluid-static-bg" :style="staticBgStyle" aria-hidden="true" data-fluid-static>
+  <!-- Ultra-lightweight single-layer static mesh for landscape 3D/Studio & Desktop Low-GPU mode (saves ~340MB GPU tiles!) -->
+  <div v-if="useStaticLayer" class="fluid-static-bg" :style="staticBgStyle" aria-hidden="true" data-fluid-static>
     <div class="fluid-scrim" />
   </div>
 

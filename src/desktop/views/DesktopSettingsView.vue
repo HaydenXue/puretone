@@ -117,6 +117,7 @@ const { t } = useI18n();
 const activeCategory = ref<CategoryId>('appearance');
 const searchQuery = ref('');
 const deviceMenuOpen = ref(false);
+const showSidebarCustomizer = ref(false);
 const importInputRef = ref<HTMLInputElement | null>(null);
 
 const appVersion = ref(FALLBACK_APP_VERSION);
@@ -977,6 +978,26 @@ function bandHeightPct(db: number): number {
 
                 <div class="dt-settings-row">
                   <div>
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">低 GPU 节能渲染模式</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      关闭实时全屏高斯模糊与动态光球漂移，大幅降低 Windows / 核显 GPU 占用
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="settings.desktopLowGpuMode"
+                    class="dt-switch"
+                    :class="settings.desktopLowGpuMode ? 'is-on' : ''"
+                    data-settings-low-gpu-toggle
+                    @click="settings.desktopLowGpuMode = !settings.desktopLowGpuMode"
+                  >
+                    <span class="dt-switch-thumb" />
+                  </button>
+                </div>
+
+                <div class="dt-settings-row">
+                  <div>
                     <div class="text-[13.5px] font-medium text-[var(--text-primary)]">液态玻璃材质强度</div>
                     <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">调节侧边栏、底栏与卡片的光学折射通透度（Apple macOS 26 风格）</div>
                   </div>
@@ -1008,19 +1029,43 @@ function bandHeightPct(db: number): number {
               </div>
             </div>
 
-            <!-- Sidebar Visibility & Pinned Extensions Customizer -->
+            <!-- Collapsible Sidebar Visibility & Pinned Extensions Customizer (keeps Appearance crisp & clean!) -->
             <div class="space-y-2.5" data-settings-sidebar-customizer>
-              <div class="flex items-center justify-between gap-2">
-                <div class="dt-settings-outer-label">侧边栏显示项与已固定扩展</div>
+              <div class="dt-settings-group overflow-hidden">
                 <button
                   type="button"
-                  class="dt-ghost-btn !h-7 !px-2.5 !rounded-full !text-[11.5px]"
-                  @click="settings.resetDesktopSidebarItems()"
+                  class="dt-settings-row w-full bg-transparent border-0 text-left cursor-pointer hover:bg-[var(--dt-hover-row)] transition-colors"
+                  data-settings-sidebar-customizer-toggle
+                  @click="showSidebarCustomizer = !showSidebarCustomizer"
                 >
-                  恢复默认
+                  <div class="min-w-0">
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">自定义侧边栏显示项与固定扩展</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      按需隐藏低频导航项或将已安装扩展固定至左侧「扩展工具」区
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-[12px] text-[var(--text-secondary)]">
+                      {{ showSidebarCustomizer ? '收起' : '展开配置' }}
+                    </span>
+                    <Icon
+                      :icon="iconChevronDown"
+                      class="w-4 h-4 text-[var(--text-tertiary)] transition-transform duration-200"
+                      :class="{ 'rotate-180': showSidebarCustomizer }"
+                    />
+                  </div>
                 </button>
-              </div>
-              <div class="dt-settings-group p-4 space-y-4">
+
+                <div v-if="showSidebarCustomizer" class="p-4 pt-3 border-t border-[var(--dt-hairline)] space-y-4">
+                  <div class="flex justify-end">
+                    <button
+                      type="button"
+                      class="dt-ghost-btn !h-7 !px-2.5 !rounded-full !text-[11.5px]"
+                      @click="settings.resetDesktopSidebarItems()"
+                    >
+                      恢复默认
+                    </button>
+                  </div>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <button
                     v-for="item in sidebarCustomizableItems"
@@ -1087,6 +1132,7 @@ function bandHeightPct(db: number): number {
                       </button>
                     </div>
                   </div>
+                </div>
                 </div>
               </div>
             </div>

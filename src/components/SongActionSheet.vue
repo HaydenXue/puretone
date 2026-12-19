@@ -24,6 +24,10 @@ import iconSun from '@iconify/icons-tabler/sun';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconThumbDown from '@iconify/icons-tabler/thumb-down';
+import iconLanguage from '@iconify/icons-tabler/language';
+import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
+import iconTypography from '@iconify/icons-tabler/typography';
+import iconUserCircle from '@iconify/icons-tabler/user-circle';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
@@ -218,11 +222,53 @@ function openComments() {
 async function openArtist() {
   if (!song.value) return;
   const s = song.value;
+  const fromNowPlaying = ui.nowPlayingOpen;
+  const prevMode = ui.nowPlayingMode;
   close();
+  if (fromNowPlaying) {
+    ui.reopenNowPlayingAfterArtistBack = true;
+    ui.reopenNowPlayingMode = prevMode;
+  }
   await openArtistProfileFromSong(s, router, ui, {
     resolving: t('artist.resolving'),
     notFound: t('artist.notFound'),
   });
+}
+
+function openLyricAppearanceFromSheet() {
+  echoSystem.haptic('selection');
+  close();
+  if (!ui.nowPlayingOpen) ui.openNowPlaying('lyrics');
+  else ui.nowPlayingMode = 'lyrics';
+  requestAnimationFrame(() => {
+    ui.lyricAppearanceOpen = true;
+  });
+}
+
+function toggleRomanizationFromSheet() {
+  echoSystem.haptic('selection');
+  settings.showRomanization = !settings.showRomanization;
+}
+
+function toggleTranslationFromSheet() {
+  echoSystem.haptic('selection');
+  settings.showTranslation = !settings.showTranslation;
+}
+
+function enterLandscapeFromSheet() {
+  echoSystem.haptic('light');
+  close();
+  if (!plugins.hasLandscapeCapability) {
+    ui.showToast('请先在「我的 → 插件中心」启用「封面视界」体验横屏舞台');
+    return;
+  }
+  ui.setNowPlayingLandscape(true);
+}
+
+function openProfileCenterFromPlayer() {
+  echoSystem.haptic('light');
+  close();
+  ui.openAccountSheet('profile');
 }
 
 async function openAlbum() {
@@ -346,6 +392,101 @@ async function copyTitle() {
                   <Icon :icon="iconDownload" class="w-5 h-5" />
                 </span>
                 <span class="quick-tile-label">{{ t('song.download') }}</span>
+              </button>
+            </div>
+
+            <!-- NowPlaying Lyrics & Stage Tools Card (keeps Lyrics header ultra-clean + Issue #43 Profile shortcut) -->
+            <div
+              v-if="ui.nowPlayingOpen"
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs"
+              data-song-action-nowplaying-tools
+            >
+              <button
+                type="button"
+                class="sheet-item am-tap"
+                data-lyric-appearance-btn
+                @click="openLyricAppearanceFromSheet"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#5856d6]/14 text-[#5856d6]">
+                    <Icon :icon="iconTypography" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold">Aa 歌词外观与字体（底部实时预览）</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+
+              <button
+                v-if="player.lyrics.hasRomanization"
+                type="button"
+                class="sheet-item am-tap"
+                data-np-romanization-btn
+                @click="toggleRomanizationFromSheet"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#0ea5e9]/14 text-[#0284c7]">
+                    <span class="text-[11px] font-bold">音</span>
+                  </span>
+                  <span class="truncate">显示音译 / 罗马音</span>
+                </span>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0"
+                  :class="settings.showRomanization ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                >
+                  {{ settings.showRomanization ? '已开' : '已关' }}
+                </span>
+              </button>
+
+              <button
+                v-if="player.lyrics.hasTranslation"
+                type="button"
+                class="sheet-item am-tap"
+                data-np-translation-btn
+                @click="toggleTranslationFromSheet"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#10b981]/14 text-[#059669]">
+                    <Icon :icon="iconLanguage" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">显示双语翻译</span>
+                </span>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0"
+                  :class="settings.showTranslation ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                >
+                  {{ settings.showTranslation ? '已开' : '已关' }}
+                </span>
+              </button>
+
+              <button
+                v-if="plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
+                type="button"
+                class="sheet-item am-tap"
+                data-enter-landscape-btn
+                @click="enterLandscapeFromSheet"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#f59e0b]/14 text-[#d97706]">
+                    <Icon :icon="iconDeviceMobileRotated" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('np.enterLandscape') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                class="sheet-item am-tap"
+                data-song-action-open-profile
+                @click="openProfileCenterFromPlayer"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#fa2d48]/14 text-[#fa2d48]">
+                    <Icon :icon="iconUserCircle" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">个人中心 · 扩展与设置</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
             </div>
 

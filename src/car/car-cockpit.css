@@ -134,7 +134,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  justify-content: center;
+  justify-content: flex-start;
+  padding: 2px 0;
 }
 
 .car-rail-group.is-scroll::-webkit-scrollbar {
@@ -475,7 +476,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 18px 26px 12px;
+  overflow-x: hidden;
+  padding: 18px 24px 12px;
 }
 
 .car-feed-header {
@@ -634,6 +636,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-top: 6px;
   scrollbar-width: none;
 }
@@ -650,6 +653,7 @@
 /* Clean Borderless Hairline Track Row (Apple Music / CarPlay style — zero right-edge clipping) */
 .car-row {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
   overflow: hidden;
@@ -766,7 +770,7 @@
 /* Ultra-Wide 21:9 Panoramic Cockpit (1920x720) */
 @media (min-width: 1520px) {
   .car-root {
-    grid-template-columns: 76px 420px 1fr;
+    grid-template-columns: 76px 420px minmax(0, 1fr);
   }
 
   .car-track-list {

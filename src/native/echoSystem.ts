@@ -285,6 +285,11 @@ export interface EchoSystemPluginInterface {
   readAudioFileSliceBase64(options: { uri: string; offset: number; length: number }): Promise<FileSliceBase64Result>;
   scanUploadFolderPaths(options: { treeUri: string }): Promise<ScanUploadFolderResult>;
   scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult>;
+  readLocalAudioLyrics(options: { contentUri?: string; filePath?: string; formatHint?: string }): Promise<{
+    found: boolean;
+    lyrics: string;
+    source: 'embedded' | 'sidecar' | 'none';
+  }>;
   downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult>;
   cancelAudioDownload(options: { taskId: string }): Promise<{ cancelled: boolean }>;
   isIgnoringBatteryOptimizations(): Promise<{ ignored: boolean }>;
@@ -676,17 +681,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.5',
-        versionCode: 84,
+        versionName: '2.8.6-beta.1',
+        versionCode: 85,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.5', versionCode: 84 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.1', versionCode: 85 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.5', versionCode: 84 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.1', versionCode: 85 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -823,6 +828,33 @@ export const echoSystem = {
   async readLocalCoverDataUrl(filePath: string): Promise<string | null> {
     if (!isDesktopRuntime() || !filePath?.trim()) return null;
     return tauriSystemBridge.readCoverDataUrl(filePath.trim()).catch(() => null);
+  },
+
+  async readLocalAudioLyrics(
+    uriOrPath: string,
+    formatHint = '',
+  ): Promise<{ found: boolean; lyrics: string; source: 'embedded' | 'sidecar' | 'none' }> {
+    const clean = String(uriOrPath || '').trim();
+    if (!clean) return { found: false, lyrics: '', source: 'none' };
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.readLocalAudioLyrics(clean).catch(() => ({
+        found: false,
+        lyrics: '',
+        source: 'none' as const,
+      }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.readLocalAudioLyrics({
+        contentUri: clean,
+        filePath: clean,
+        formatHint,
+      }).catch(() => ({
+        found: false,
+        lyrics: '',
+        source: 'none' as const,
+      }));
+    }
+    return { found: false, lyrics: '', source: 'none' };
   },
 
   async revealFileInFolder(filePath: string): Promise<boolean> {

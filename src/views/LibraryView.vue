@@ -286,9 +286,9 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
         </h1>
       </div>
 
-      <!-- 2-Column Liquid Glass Quick Access Cards (Expands cleanly across full Tablet canvas!) -->
+      <!-- Aligned 2x2 Sleek Library Top Grid (Lighter Hero Duo + Compact 52px Utility Tiles, 4-col on Tablet) -->
       <section class="px-5 md:px-7 mt-1 max-w-[1380px] mx-auto w-full" data-library-quick-cards>
-        <div class="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
           <!-- Card 1: Liked Songs -->
           <div
             class="lib-quick-card quick-fav am-tap"
@@ -305,15 +305,15 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             />
             <div class="quick-card-scrim scrim-fav" />
             <div class="quick-card-body">
-              <div class="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-white">
-                <Icon :icon="iconHeartFilled" class="w-4.5 h-4.5" />
+              <div class="w-7.5 h-7.5 rounded-full bg-white/20 flex items-center justify-center text-white">
+                <Icon :icon="iconHeartFilled" class="w-4 h-4" />
               </div>
-              <div class="mt-auto flex items-end justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-[16px] font-bold text-white leading-tight truncate">
+              <div class="mt-auto flex items-end justify-between gap-1.5">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[15px] font-bold text-white leading-tight truncate">
                     {{ t('library.favorites') }}
                   </div>
-                  <div class="text-[11.5px] text-white/80 tabular-nums mt-0.5 truncate">
+                  <div class="text-[11px] text-white/80 tabular-nums mt-0.5 truncate">
                     {{
                       favoritePlaylist
                         ? t('common.songsCount', { count: favoritePlaylist.trackCount + player.localFavorites.length })
@@ -358,15 +358,15 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             />
             <div class="quick-card-scrim scrim-recent" />
             <div class="quick-card-body">
-              <div class="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-white">
-                <Icon :icon="iconClock" class="w-4.5 h-4.5" />
+              <div class="w-7.5 h-7.5 rounded-full bg-white/20 flex items-center justify-center text-white">
+                <Icon :icon="iconClock" class="w-4 h-4" />
               </div>
-              <div class="mt-auto flex items-end justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-[16px] font-bold text-white leading-tight truncate">
+              <div class="mt-auto flex items-end justify-between gap-1.5">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[15px] font-bold text-white leading-tight truncate">
                     {{ t('library.recent') }}
                   </div>
-                  <div class="text-[11.5px] text-white/80 tabular-nums mt-0.5 truncate">
+                  <div class="text-[11px] text-white/80 tabular-nums mt-0.5 truncate">
                     {{ t('common.songsCount', { count: player.recentPlays.length }) }}
                   </div>
                 </div>
@@ -381,52 +381,37 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
               </div>
             </div>
           </div>
-        <!-- Apple Music Hairline Grouped Entry: Cloud Disk & Followed Artists -->
-        <div class="col-span-2 md:col-span-1 grid grid-cols-1 gap-2.5">
+
+          <!-- Sleek Compact Aligned Pair: Cloud Disk & Followed Artists (~52px mobile, symmetric tile on tablet) -->
           <button
             type="button"
-            class="w-full rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+            class="lib-utility-tile am-tap"
             data-library-cloud-entry
             @click="echoSystem.haptic('light'); router.push('/cloud')"
           >
-            <div class="flex items-center gap-3 min-w-0 flex-1">
-              <span class="w-9 h-9 rounded-xl bg-[#007aff]/12 text-[#007aff] dark:bg-[#0a84ff]/16 dark:text-[#0a84ff] flex items-center justify-center shrink-0">
-                <Icon :icon="iconCloud" class="w-5 h-5" />
-              </span>
-              <div class="min-w-0">
-                <div class="text-[15px] font-semibold text-[var(--text-primary)] leading-tight truncate">
-                  我的音乐云盘
-                </div>
-                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
-                  {{ accounts.isLoggedIn ? '酷狗私有云曲库 · 跨端同步流式播放' : '登录后同步你的酷狗云盘曲目' }}
-                </div>
-              </div>
-            </div>
-            <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)] shrink-0" />
+            <span class="lib-utility-icon bg-[#007aff]/12 text-[#007aff] dark:bg-[#0a84ff]/18 dark:text-[#4ea5ff]">
+              <Icon :icon="iconCloud" class="w-4.5 h-4.5" />
+            </span>
+            <span class="text-[14px] font-semibold text-[var(--text-primary)] leading-tight truncate flex-1 text-left">
+              {{ t('library.cloudDisk') }}
+            </span>
+            <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
           </button>
 
           <button
             type="button"
-            class="w-full rounded-[18px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+            class="lib-utility-tile am-tap"
             data-library-followed-artists-entry
             @click="echoSystem.haptic('light'); router.push('/followed-artists')"
           >
-            <div class="flex items-center gap-3 min-w-0 flex-1">
-              <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/12 text-[#fa2d48] dark:bg-[#ff375f]/16 dark:text-[#ff375f] flex items-center justify-center shrink-0">
-                <Icon :icon="iconUserHeart" class="w-5 h-5" />
-              </span>
-              <div class="min-w-0">
-                <div class="text-[15px] font-semibold text-[var(--text-primary)] leading-tight truncate">
-                  关注的歌手
-                </div>
-                <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
-                  {{ accounts.isLoggedIn ? '查看酷狗已关注歌手 · 直达歌手详情' : '登录后同步你关注的酷狗歌手' }}
-                </div>
-              </div>
-            </div>
-            <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)] shrink-0" />
+            <span class="lib-utility-icon bg-[#fa2d48]/12 text-[#fa2d48] dark:bg-[#ff375f]/18 dark:text-[#ff5c7c]">
+              <Icon :icon="iconUserHeart" class="w-4.5 h-4.5" />
+            </span>
+            <span class="text-[14px] font-semibold text-[var(--text-primary)] leading-tight truncate flex-1 text-left">
+              {{ t('library.followedArtists') }}
+            </span>
+            <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
           </button>
-        </div>
         </div>
       </section>
 
@@ -767,11 +752,52 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
 <style scoped>
 .lib-quick-card {
   position: relative;
-  height: 112px;
-  border-radius: 22px;
+  height: 98px;
+  border-radius: 20px;
   overflow: hidden;
   cursor: pointer;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.lib-utility-tile {
+  height: 52px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 0.5px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.dark .lib-utility-tile {
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.26);
+}
+
+.lib-utility-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+@media (min-width: 768px) {
+  .lib-utility-tile {
+    height: 98px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-radius: 20px;
+  }
+  .lib-utility-tile > svg {
+    display: none;
+  }
 }
 
 .dark .lib-quick-card {

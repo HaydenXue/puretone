@@ -69,6 +69,16 @@ let lastLyricsBroadcastKey = '';
 let autoCollapsedByNarrowInspector = false;
 let autoCollapsedByCompactViewport = false;
 let lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1360;
+watch(
+  () => settings.desktopLowGpuMode,
+  (lowGpu) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dt-low-gpu', Boolean(lowGpu));
+    }
+  },
+  { immediate: true },
+);
+
 const audioFileDragOver = ref(false);
 const pullingContinueDesktop = ref(false);
 let audioDragDepth = 0;

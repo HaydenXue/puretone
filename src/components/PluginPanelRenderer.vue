@@ -14,6 +14,7 @@ import iconSearch from '@iconify/icons-tabler/search';
 import iconX from '@iconify/icons-tabler/x';
 import iconWand from '@iconify/icons-tabler/wand';
 import iconEdit from '@iconify/icons-tabler/edit';
+import iconUpload from '@iconify/icons-tabler/upload';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import type { MelunePanelBlock, MelunePanelSection, MelunePanelView } from '@/services/plugins/types';
 import { echoSystem } from '@/native/echoSystem';
@@ -162,6 +163,35 @@ async function runAction(
     await refresh();
   } finally {
     actingKey.value = '';
+  }
+}
+
+async function handleFilePickerChange(
+  ev: Event,
+  blk: { id: string; action: string; payload?: Record<string, unknown> },
+) {
+  const input = ev.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 2.5 * 1024 * 1024) {
+      ui.showToast('文件体积超过 2.5MB 上限，请选择精简版音源脚本', 3200);
+      return;
+    }
+    const content = await file.text();
+    if (!content.trim()) {
+      ui.showToast('所选文件内容为空', 2400);
+      return;
+    }
+    await runAction(
+      blk.action,
+      { ...(blk.payload || {}), id: blk.id, fileName: file.name, content },
+      `file-picker:${blk.id}`,
+    );
+  } catch (err) {
+    ui.showToast(`读取文件失败：${(err as Error)?.message || '请重试'}`, 3000);
+  } finally {
+    if (input) input.value = '';
   }
 }
 
@@ -828,9 +858,40 @@ onUnmounted(() => {
                 :disabled="Boolean(actingKey)"
                 type="checkbox"
                 class="ios-switch shrink-0"
-                @change="runAction(blk.action, { id: blk.id, value: !blk.value }, `toggle:${blk.id}`)"
+                @change="runAction(blk.action, { ...(blk.payload || {}), id: blk.id, value: !blk.value }, `toggle:${blk.id}`)"
               />
             </label>
+
+            <!-- Local File Picker (e.g. LX Music .js source script import) -->
+            <div
+              v-else-if="blk.type === 'file-picker'"
+              class="space-y-1.5"
+              :class="bi > 0 ? 'pt-3 am-hairline-t' : ''"
+              data-plugin-file-picker
+            >
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)] leading-snug">{{ blk.label }}</div>
+                  <div v-if="blk.hint" class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                    {{ blk.hint }}
+                  </div>
+                </div>
+                <label
+                  class="h-9 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer am-tap"
+                  :class="actingKey ? 'opacity-60 pointer-events-none' : ''"
+                >
+                  <Icon :icon="iconUpload" class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ blk.buttonLabel || '选择文件' }}</span>
+                  <input
+                    type="file"
+                    class="hidden"
+                    :accept="blk.accept || '.js,.txt,.json'"
+                    :disabled="Boolean(actingKey)"
+                    @change="handleFilePickerChange($event, blk)"
+                  />
+                </label>
+              </div>
+            </div>
 
             <!-- Text Input + Submit (Single-Line or Multiline Textarea) -->
             <div v-else-if="blk.type === 'text-input'" class="space-y-2">
@@ -1462,9 +1523,36 @@ onUnmounted(() => {
                       :disabled="Boolean(actingKey)"
                       type="checkbox"
                       class="ios-switch shrink-0"
-                      @change="runAction(sub.action, { id: sub.id, value: !sub.value }, `toggle:${sub.id}`)"
+                      @change="runAction(sub.action, { ...(sub.payload || {}), id: sub.id, value: !sub.value }, `toggle:${sub.id}`)"
                     />
                   </label>
+
+                  <div
+                    v-else-if="sub.type === 'file-picker'"
+                    class="flex items-center justify-between gap-3 py-1"
+                    data-plugin-file-picker
+                  >
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13px] font-medium text-[var(--text-primary)] leading-snug">{{ sub.label }}</div>
+                      <div v-if="sub.hint" class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                        {{ sub.hint }}
+                      </div>
+                    </div>
+                    <label
+                      class="h-8.5 px-3 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer am-tap"
+                      :class="actingKey ? 'opacity-60 pointer-events-none' : ''"
+                    >
+                      <Icon :icon="iconUpload" class="w-3.5 h-3.5 shrink-0" />
+                      <span>{{ sub.buttonLabel || '选择文件' }}</span>
+                      <input
+                        type="file"
+                        class="hidden"
+                        :accept="sub.accept || '.js,.txt,.json'"
+                        :disabled="Boolean(actingKey)"
+                        @change="handleFilePickerChange($event, sub)"
+                      />
+                    </label>
+                  </div>
                 </template>
               </div>
               </Transition>

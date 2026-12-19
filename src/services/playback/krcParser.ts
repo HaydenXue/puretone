@@ -3,6 +3,7 @@ import { Buffer } from 'buffer';
 import type { LyricLine, LyricWord, ParsedLyrics, Song } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { nativeHttpRequest } from '@/native/echoHttp';
+import { echoSystem } from '@/native/echoSystem';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 
 // Standard KuGou KRC XOR decryption key (16 bytes)
@@ -453,6 +454,75 @@ export interface FetchLyricsOptions {
   sourceTag?: string;
 }
 
+function isLocalAudioUriOrPath(raw?: string): boolean {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  if (/^(content:\/\/|file:\/\/|asset:\/\/)/i.test(s)) return true;
+  if (/^[a-zA-Z]:[\\/]/.test(s) || s.startsWith('/')) return true;
+  return false;
+}
+
+export function isLocalAudioSong(song: Song): boolean {
+  if (song.localFilePath && isLocalAudioUriOrPath(song.localFilePath)) return true;
+  if (song.resolvedUrl && isLocalAudioUriOrPath(song.resolvedUrl)) return true;
+  if (song.sourcePluginId === 'melune-local-music') return true;
+  if (/^本地/i.test(String(song.sourceTag || '').trim())) return true;
+  return false;
+}
+
+/**
+ * Parses offline embedded or sidecar local audio lyrics. Supports both timestamped LRC
+ * (`[mm:ss.xx]text`) and plain static lyrics (split into readable sequential lines).
+ */
+export function parseLocalEmbeddedOrPlainLyrics(rawText: string, durationSec = 0): ParsedLyrics | null {
+  const cleaned = String(rawText || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
+  if (!cleaned) return null;
+
+  const timed = parseLrcText(cleaned, undefined, 'local-embedded');
+  if (timed.lines.length > 0) {
+    return timed;
+  }
+
+  // Fallback for plain unsynced embedded ID3v2 USLT / FLAC LYRICS tags
+  const plainLines = cleaned
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^\[(?:ti|ar|al|by|offset|re|ve):/i.test(line));
+  if (!plainLines.length) return null;
+
+  const totalMs = Math.max(plainLines.length * 3000, Math.round((durationSec || 0) * 1000));
+  const stepMs = Math.max(1500, Math.floor(totalMs / plainLines.length));
+  const lines: LyricLine[] = plainLines.map((text, idx) => ({
+    startMs: idx * stepMs,
+    endMs: (idx + 1) * stepMs,
+    text,
+  }));
+  return {
+    lines,
+    hasWordTiming: false,
+    hasTranslation: false,
+    source: 'local-embedded',
+  };
+}
+
+async function fetchLocalOfflineLyrics(song: Song): Promise<ParsedLyrics | null> {
+  const localRef = String(song.localFilePath || song.resolvedUrl || '').trim();
+  if (!localRef || !isLocalAudioUriOrPath(localRef)) return null;
+  const formatMatch = /\.([a-z0-9]{2,5})$/i.exec(song.localFileName || localRef);
+  const formatHint = formatMatch ? formatMatch[1].toUpperCase() : '';
+  try {
+    const res = await echoSystem.readLocalAudioLyrics(localRef, formatHint);
+    if (!res?.found || !res.lyrics) return null;
+    return parseLocalEmbeddedOrPlainLyrics(res.lyrics, song.duration);
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLyricsForSong(song: Song, options?: FetchLyricsOptions): Promise<ParsedLyrics> {
   const rawId = String(song.id || '').trim();
   const explicitNcmId =
@@ -469,11 +539,21 @@ export async function fetchLyricsForSong(song: Song, options?: FetchLyricsOption
       /网易云|netease|ncm/i.test(String(options?.sourceTag || song.sourceTag || '')),
   );
 
-  const scopePrefix = preferNetease ? `ncm:${explicitNcmId || 'search'}` : 'default';
+  const localTrack = isLocalAudioSong(song);
+  const scopePrefix = localTrack ? 'local' : preferNetease ? `ncm:${explicitNcmId || 'search'}` : 'default';
   const cacheKey = `${scopePrefix}:${song.hash || song.id || `${song.artist}:${song.title}`}`;
   const cached = lyricsCache.get(cacheKey);
   if (cached) {
     return pluginRuntime.applyLyricFilters(cached, song);
+  }
+
+  // 0. Offline-first for local audio tracks: read embedded USLT / FLAC LYRICS / sidecar .lrc before any network call (Issue #46)
+  if (localTrack) {
+    const localLyrics = await fetchLocalOfflineLyrics(song);
+    if (localLyrics) {
+      lyricsCache.set(cacheKey, localLyrics);
+      return pluginRuntime.applyLyricFilters(localLyrics, song);
+    }
   }
 
   if (preferNetease) {

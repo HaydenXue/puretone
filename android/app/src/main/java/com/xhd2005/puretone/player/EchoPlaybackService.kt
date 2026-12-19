@@ -1125,7 +1125,9 @@ class EchoPlaybackService : MediaLibraryService() {
             isActive = isCurrentlyActive(),
             isAppInForeground = isAppInForeground,
             isScreenOn = isScreenOn,
-            hasDesktopLyrics = desktopLyricsListeners.isNotEmpty() || (externalLyricsBridge?.isLyricGetterActive() == true),
+            hasDesktopLyrics = desktopLyricsListeners.isNotEmpty() ||
+                (externalLyricsBridge?.isLyricGetterActive() == true) ||
+                ((lockScreenLyricsEnabled || bluetoothCarLyricsEnabled) && desktopLyricTimeline.isNotEmpty()),
         )
         if (interval <= 0L) return
         timeTickerScheduled = true
@@ -1309,7 +1311,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 isActive = active,
                 isAppInForeground = isAppInForeground,
                 isScreenOn = isScreenOn,
-                hasDesktopLyrics = desktopLyricsListeners.isNotEmpty() || (externalLyricsBridge?.isLyricGetterActive() == true),
+                hasDesktopLyrics = desktopLyricsListeners.isNotEmpty() ||
+                    (externalLyricsBridge?.isLyricGetterActive() == true) ||
+                    ((lockScreenLyricsEnabled || bluetoothCarLyricsEnabled) && desktopLyricTimeline.isNotEmpty()),
             )
             if (nextDelay > 0L) {
                 timeTickerScheduled = true
@@ -1328,6 +1332,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 .add(SessionCommand(SessionCommand.COMMAND_CODE_SESSION_SET_RATING))
                 .add(CMD_TOGGLE_FAVORITE)
                 .add(CMD_CYCLE_PLAY_MODE)
+                .add(CMD_UNLOCK_DESKTOP_LYRICS)
                 .build()
             val playerCmds = base.availablePlayerCommands.buildUpon()
                 .add(Player.COMMAND_PLAY_PAUSE)
@@ -1378,6 +1383,10 @@ class EchoPlaybackService : MediaLibraryService() {
                 }
                 ACTION_CYCLE_PLAY_MODE -> {
                     cyclePlayModeFromController()
+                }
+                ACTION_UNLOCK_DESKTOP_LYRICS -> {
+                    DesktopLyricsOverlayManager.setLocked(applicationContext, false)
+                    refreshCustomNotificationButtons()
                 }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -2574,8 +2583,15 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
+    fun onDesktopLyricsLockStateChanged() {
+        mainHandler.post { refreshCustomNotificationButtons() }
+    }
+
     private fun refreshCustomNotificationButtons() {
         val session = mediaSession ?: return
+        val desktopLyricsLocked = runCatching {
+            DesktopLyricsOverlayManager.isLockedAndEnabled(applicationContext)
+        }.getOrDefault(false)
         val modeIcon = resolvePlayModeCommandIcon(currentPlayMode)
         val modeLabel = resolvePlayModeLabel(currentPlayMode)
         val heartIcon = if (isCurrentFavorite) {
@@ -2584,19 +2600,33 @@ class EchoPlaybackService : MediaLibraryService() {
             CommandButton.ICON_HEART_UNFILLED
         }
         // Full 5-slot Android 13-17 system lock-screen media card:
-        // [PlayMode (SLOT_BACK_SECONDARY)] [Previous] [Play/Pause] [Next] [Heart (SLOT_FORWARD_SECONDARY)]
-        val modeButton = CommandButton.Builder(modeIcon)
-            .setDisplayName(modeLabel)
-            .setSessionCommand(CMD_CYCLE_PLAY_MODE)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
-            .build()
+        // [PlayMode or UnlockLyrics (SLOT_BACK_SECONDARY)] [Previous] [Play/Pause] [Next] [Heart (SLOT_FORWARD_SECONDARY)]
         val favButton = CommandButton.Builder(heartIcon)
             .setDisplayName(if (isCurrentFavorite) "取消红心" else "收藏红心")
             .setSessionCommand(CMD_TOGGLE_FAVORITE)
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
             .build()
 
-        val buttons = ImmutableList.of(modeButton, favButton)
+        val buttons = if (desktopLyricsLocked) {
+            val unlockButton = CommandButton.Builder(CommandButton.ICON_CLOSED_CAPTIONS_OFF)
+                .setDisplayName("解锁歌词")
+                .setSessionCommand(CMD_UNLOCK_DESKTOP_LYRICS)
+                .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+                .build()
+            val overflowModeButton = CommandButton.Builder(modeIcon)
+                .setDisplayName(modeLabel)
+                .setSessionCommand(CMD_CYCLE_PLAY_MODE)
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .build()
+            ImmutableList.of(unlockButton, favButton, overflowModeButton)
+        } else {
+            val modeButton = CommandButton.Builder(modeIcon)
+                .setDisplayName(modeLabel)
+                .setSessionCommand(CMD_CYCLE_PLAY_MODE)
+                .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+                .build()
+            ImmutableList.of(modeButton, favButton)
+        }
         session.setMediaButtonPreferences(buttons)
         session.setCustomLayout(buttons)
         forceRefreshNotification()
@@ -5047,6 +5077,9 @@ class EchoPlaybackService : MediaLibraryService() {
         desktopLyricShowTranslation = showTranslation
         val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
         syncDesktopLyricFromTimeline(pos, forceNotify = true)
+        if (desktopLyricTimeline.isNotEmpty() && isCurrentlyActive()) {
+            ensureTimeTickerRunning(immediate = true)
+        }
         currentMetadata?.let { meta ->
             val effectiveDur = if (isPlayerReady() && exoPlayer.duration > 0L) exoPlayer.duration else meta.durationMs
             val activeSongId = queuedTracks.firstOrNull()?.songId?.takeIf { it.isNotBlank() } ?: currentTrackSeq.toString()
@@ -5059,6 +5092,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 durationMs = effectiveDur,
                 songId = currentTrackSeq.toString(),
             )
+            // Guard against Media3 async replaceMediaItem -> platform MediaSession metadata overwrite race
+            // on ColorOS 17 / OriginOS / HyperOS lockscreen expanded cards (Issue #45).
+            mainHandler.postDelayed({ colorOsLyricsPublisher?.republishIfNeeded() }, 120L)
             externalLyricsBridge?.onLyricsTimelineUpdated(
                 songId = activeSongId,
                 title = meta.title,
@@ -5109,6 +5145,7 @@ class EchoPlaybackService : MediaLibraryService() {
             if (forceNotify || (now - lastTrackChangedAt >= 1400L && now - lastLiveLyricUpdatedAt >= 1500L)) {
                 lastLiveLyricUpdatedAt = now
                 currentLiveLyric = c
+                colorOsLyricsPublisher?.updateLiveLyric(c)
                 currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
             }
         }
@@ -5879,6 +5916,7 @@ class EchoPlaybackService : MediaLibraryService() {
         const val MAX_PREVIOUS_TRACK_HISTORY = 15
         const val ACTION_TOGGLE_FAVORITE = "com.xhd2005.puretone.ACTION_TOGGLE_FAVORITE"
         const val ACTION_CYCLE_PLAY_MODE = "com.xhd2005.puretone.ACTION_CYCLE_PLAY_MODE"
+        const val ACTION_UNLOCK_DESKTOP_LYRICS = "com.xhd2005.puretone.ACTION_UNLOCK_DESKTOP_LYRICS"
         private const val DEFAULT_NOTIFICATION_ACCENT = 0xFF1A2D70.toInt()
 
         private val desktopLyricsListeners = CopyOnWriteArraySet<DesktopLyricsStateListener>()
@@ -6125,6 +6163,7 @@ class EchoPlaybackService : MediaLibraryService() {
 
         val CMD_TOGGLE_FAVORITE by lazy { SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY) }
         val CMD_CYCLE_PLAY_MODE by lazy { SessionCommand(ACTION_CYCLE_PLAY_MODE, Bundle.EMPTY) }
+        val CMD_UNLOCK_DESKTOP_LYRICS by lazy { SessionCommand(ACTION_UNLOCK_DESKTOP_LYRICS, Bundle.EMPTY) }
 
         @Volatile
         var activeService: EchoPlaybackService? = null

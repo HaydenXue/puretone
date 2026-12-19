@@ -706,6 +706,11 @@ onUnmounted(() => {
               type="button"
               class="ls-art-style-btn am-tap"
               :aria-label="artStyle === 'cover' ? t('np.landscapeArtVinyl') : t('np.landscapeArtCover')"
+              data-ls-art-style-btn
+              @touchstart.stop
+              @touchmove.stop
+              @touchend.stop
+              @pointerdown.stop
               @click.stop="toggleArtStyle"
             >
               <Icon :icon="artStyle === 'cover' ? iconDisc : iconPhoto" class="w-3.5 h-3.5" />

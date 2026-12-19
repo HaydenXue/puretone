@@ -178,7 +178,7 @@ describe('MELUNE v2.8.3-beta.3 — Flagship Cloud Disk + Android TV 10-Foot Shel
     const carShellSrc = fs.readFileSync(path.join(ROOT, 'src/car/CarShell.vue'), 'utf8');
     expect(carShellSrc).toContain('data-car-qr-modal');
     expect(carShellSrc).toContain('data-car-eq-modal');
-    expect(carShellSrc).not.toContain('ui.loginModalOpen = true');
+    expect(carShellSrc).toContain('data-car-account-page');
 
     // Verify all sheets/modals/shells wire real Vue GPU Transitions (no broken sheet-fade)
     const loginDevicesSrc = fs.readFileSync(path.join(ROOT, 'src/components/LoginDevicesSheet.vue'), 'utf8');
@@ -198,12 +198,12 @@ describe('MELUNE v2.8.3-beta.3 — Flagship Cloud Disk + Android TV 10-Foot Shel
     const gradle = fs.readFileSync(path.join(ROOT, 'android/app/build.gradle'), 'utf8');
     const cargo = fs.readFileSync(path.join(ROOT, 'src-tauri/Cargo.toml'), 'utf8');
 
-    expect(pkg.version).toBe('2.8.5');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.5');
-    expect(gradle).toContain('versionCode 84');
-    expect(gradle).toContain('versionName "2.8.5"');
-    expect(tauri.version).toBe('2.8.5');
-    expect(cargo).toContain('version = "2.8.5"');
+    expect(pkg.version).toBe('2.8.6-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.1');
+    expect(gradle).toContain('versionCode 85');
+    expect(gradle).toContain('versionName "2.8.6-beta.1"');
+    expect(tauri.version).toBe('2.8.6-beta.1');
+    expect(cargo).toContain('version = "2.8.6-beta.1"');
     expect(compareSemver('2.8.3-beta.3', '2.8.3-beta.2')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.3', '2.8.2')).toBeGreaterThan(0);
   });

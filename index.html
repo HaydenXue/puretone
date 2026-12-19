@@ -13,7 +13,17 @@
       /* Synchronous pre-ESM Chromium 55-84 polyfill guard (runs BEFORE any module/legacy script) */
       (function () {
         var g = typeof window !== 'undefined' ? window : typeof self !== 'undefined' ? self : this;
-        try { if (typeof g.globalThis === 'undefined') g.globalThis = g; } catch (e) {}
+        if (typeof Object.values !== 'function') {
+          Object.values = function (o) {
+            return Object.keys(o || {}).map(function (k) { return o[k]; });
+          };
+        }
+        if (typeof Object.entries !== 'function') {
+          Object.entries = function (o) {
+            return Object.keys(o || {}).map(function (k) { return [k, o[k]]; });
+          };
+        }
+        if (typeof g.globalThis === 'undefined') { try { g.globalThis = g; } catch (e) {} }
         if (typeof Object.hasOwn !== 'function') {
           Object.hasOwn = function (o, p) { return Object.prototype.hasOwnProperty.call(o, p); };
         }

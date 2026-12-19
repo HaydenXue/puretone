@@ -620,6 +620,12 @@ export const tauriSystemBridge = {
   readCoverDataUrl(path: string): Promise<string | null> {
     return tauriInvoke<string | null>('echo_sys_read_cover_data_url', { path });
   },
+  readLocalAudioLyrics(path: string): Promise<{ found: boolean; lyrics: string; source: 'embedded' | 'sidecar' | 'none' }> {
+    return tauriInvoke<{ found: boolean; lyrics: string; source: 'embedded' | 'sidecar' | 'none' }>(
+      'echo_sys_read_local_audio_lyrics',
+      { path },
+    );
+  },
   downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult> {
     return tauriInvoke<DownloadAudioFileResult>('echo_sys_download_audio', { options });
   },

@@ -60,6 +60,7 @@ export type LyricFontFamily = 'system' | 'pingfang' | 'source-han' | 'lxgw';
 export type LyricHighlightColor = 'white' | 'accent' | 'gold' | 'cyan';
 export type LyricLineSpacing = 'compact' | 'normal' | 'relaxed';
 export type LyricAlignMode = 'auto' | 'center' | 'left';
+export type LyricSeekMode = 'tap' | 'centerline' | 'longpress' | 'off';
 export type LyricRenderMode = 'karaoke' | 'line';
 export type TrackTransitionFadeMs = 0 | 1500 | 3000 | 5000;
 export type { OutputGainDb, TransitionModeId };
@@ -86,6 +87,8 @@ export interface PersistedSettings {
   lyricHighlightColor?: LyricHighlightColor;
   lyricLineSpacing?: LyricLineSpacing;
   lyricAlign?: LyricAlignMode;
+  lyricSeekMode?: LyricSeekMode;
+  autoLandscapeNowPlaying?: boolean;
   lyricRenderMode: LyricRenderMode;
   quality: AudioQuality;
   songEffectId: SongEffectId;
@@ -139,6 +142,7 @@ export interface PersistedSettings {
   desktopGlobalShortcuts?: boolean;
   desktopSpectrumEnabled?: boolean;
   desktopImmersiveMotion?: boolean;
+  desktopLowGpuMode?: boolean;
   desktopCustomShortcuts?: Record<string, string>;
   desktopHiddenSidebarItems?: string[];
   desktopPinnedPluginIds?: string[];
@@ -171,6 +175,8 @@ const DEFAULTS: PersistedSettings = {
   lyricHighlightColor: 'white',
   lyricLineSpacing: 'normal',
   lyricAlign: 'auto',
+  lyricSeekMode: 'tap',
+  autoLandscapeNowPlaying: false,
   lyricRenderMode: 'karaoke',
   quality: 'flac',
   songEffectId: 'off',
@@ -223,6 +229,7 @@ const DEFAULTS: PersistedSettings = {
   desktopGlobalShortcuts: true,
   desktopSpectrumEnabled: true,
   desktopImmersiveMotion: true,
+  desktopLowGpuMode: false,
   desktopCustomShortcuts: {},
   desktopHiddenSidebarItems: [],
   desktopPinnedPluginIds: [],
@@ -399,6 +406,11 @@ export function sanitizeLyricAlign(raw: unknown): LyricAlignMode {
   return 'auto';
 }
 
+export function sanitizeLyricSeekMode(raw: unknown): LyricSeekMode {
+  if (raw === 'centerline' || raw === 'longpress' || raw === 'off') return raw;
+  return 'tap';
+}
+
 export function sanitizeDefaultPlaylistSort(raw: unknown): PlaylistSortMode {
   if (raw === 'newest' || raw === 'oldest' || raw === 'title' || raw === 'artist' || raw === 'default') {
     return raw;
@@ -477,6 +489,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const lyricHighlightColor = ref<LyricHighlightColor>(DEFAULTS.lyricHighlightColor ?? 'white');
   const lyricLineSpacing = ref<LyricLineSpacing>(DEFAULTS.lyricLineSpacing ?? 'normal');
   const lyricAlign = ref<LyricAlignMode>(DEFAULTS.lyricAlign ?? 'auto');
+  const lyricSeekMode = ref<LyricSeekMode>(DEFAULTS.lyricSeekMode ?? 'tap');
+  const autoLandscapeNowPlaying = ref<boolean>(DEFAULTS.autoLandscapeNowPlaying ?? false);
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
   const quality = ref<AudioQuality>(DEFAULTS.quality);
   const songEffectId = ref<SongEffectId>(DEFAULTS.songEffectId);
@@ -523,6 +537,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const desktopGlobalShortcuts = ref<boolean>(DEFAULTS.desktopGlobalShortcuts ?? true);
   const desktopSpectrumEnabled = ref<boolean>(DEFAULTS.desktopSpectrumEnabled ?? true);
   const desktopImmersiveMotion = ref<boolean>(DEFAULTS.desktopImmersiveMotion ?? true);
+  const desktopLowGpuMode = ref<boolean>(DEFAULTS.desktopLowGpuMode ?? false);
   const desktopCustomShortcuts = ref<Record<string, string>>({});
   const desktopHiddenSidebarItems = ref<string[]>([]);
   const desktopPinnedPluginIds = ref<string[]>([]);
@@ -826,6 +841,9 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricHighlightColor.value = sanitizeLyricHighlightColor(saved.lyricHighlightColor);
     lyricLineSpacing.value = sanitizeLyricLineSpacing(saved.lyricLineSpacing);
     lyricAlign.value = sanitizeLyricAlign(saved.lyricAlign);
+    lyricSeekMode.value = sanitizeLyricSeekMode(saved.lyricSeekMode);
+    autoLandscapeNowPlaying.value =
+      typeof saved.autoLandscapeNowPlaying === 'boolean' ? saved.autoLandscapeNowPlaying : false;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
     // Always cold-start in original vocal mix ('off') so a previous track's accompaniment session
@@ -913,6 +931,8 @@ export const useSettingsStore = defineStore('settings', () => {
       typeof saved.desktopSpectrumEnabled === 'boolean' ? saved.desktopSpectrumEnabled : true;
     desktopImmersiveMotion.value =
       typeof saved.desktopImmersiveMotion === 'boolean' ? saved.desktopImmersiveMotion : true;
+    desktopLowGpuMode.value =
+      typeof saved.desktopLowGpuMode === 'boolean' ? saved.desktopLowGpuMode : false;
     desktopCustomShortcuts.value =
       saved.desktopCustomShortcuts && typeof saved.desktopCustomShortcuts === 'object'
         ? Object.fromEntries(
@@ -1017,6 +1037,8 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricHighlightColor,
       lyricLineSpacing,
       lyricAlign,
+      lyricSeekMode,
+      autoLandscapeNowPlaying,
       lyricRenderMode,
       quality,
       songEffectId,
@@ -1067,6 +1089,7 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopGlobalShortcuts,
       desktopSpectrumEnabled,
       desktopImmersiveMotion,
+      desktopLowGpuMode,
       macosMenuBarLyrics,
       desktopCustomShortcuts,
       connectAllowControlled,
@@ -1141,6 +1164,8 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricHighlightColor: sanitizeLyricHighlightColor(lyricHighlightColor.value),
       lyricLineSpacing: sanitizeLyricLineSpacing(lyricLineSpacing.value),
       lyricAlign: sanitizeLyricAlign(lyricAlign.value),
+      lyricSeekMode: sanitizeLyricSeekMode(lyricSeekMode.value),
+      autoLandscapeNowPlaying: autoLandscapeNowPlaying.value,
       lyricRenderMode: lyricRenderMode.value,
       quality: quality.value,
       songEffectId: sanitizeSongEffectId(songEffectId.value),
@@ -1194,6 +1219,7 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopGlobalShortcuts: desktopGlobalShortcuts.value,
       desktopSpectrumEnabled: desktopSpectrumEnabled.value,
       desktopImmersiveMotion: desktopImmersiveMotion.value,
+      desktopLowGpuMode: desktopLowGpuMode.value,
       desktopCustomShortcuts: { ...desktopCustomShortcuts.value },
       desktopHiddenSidebarItems: [...desktopHiddenSidebarItems.value],
       desktopPinnedPluginIds: [...desktopPinnedPluginIds.value],
@@ -1234,6 +1260,10 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricLineSpacing.value = sanitizeLyricLineSpacing(saved.lyricLineSpacing);
     }
     if (saved.lyricAlign !== undefined) lyricAlign.value = sanitizeLyricAlign(saved.lyricAlign);
+    if (saved.lyricSeekMode !== undefined) lyricSeekMode.value = sanitizeLyricSeekMode(saved.lyricSeekMode);
+    if (typeof saved.autoLandscapeNowPlaying === 'boolean') {
+      autoLandscapeNowPlaying.value = saved.autoLandscapeNowPlaying;
+    }
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
     if (saved.songEffectId !== undefined) songEffectId.value = sanitizeSongEffectId(saved.songEffectId);
@@ -1325,6 +1355,9 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     if (typeof saved.desktopImmersiveMotion === 'boolean') {
       desktopImmersiveMotion.value = saved.desktopImmersiveMotion;
+    }
+    if (typeof saved.desktopLowGpuMode === 'boolean') {
+      desktopLowGpuMode.value = saved.desktopLowGpuMode;
     }
     if (saved.desktopCustomShortcuts && typeof saved.desktopCustomShortcuts === 'object') {
       desktopCustomShortcuts.value = Object.fromEntries(
@@ -1559,6 +1592,8 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricHighlightColor,
     lyricLineSpacing,
     lyricAlign,
+    lyricSeekMode,
+    autoLandscapeNowPlaying,
     lyricRenderMode,
     quality,
     songEffectId,
@@ -1619,6 +1654,7 @@ export const useSettingsStore = defineStore('settings', () => {
     desktopGlobalShortcuts,
     desktopSpectrumEnabled,
     desktopImmersiveMotion,
+    desktopLowGpuMode,
     desktopCustomShortcuts,
     desktopHiddenSidebarItems,
     desktopPinnedPluginIds,

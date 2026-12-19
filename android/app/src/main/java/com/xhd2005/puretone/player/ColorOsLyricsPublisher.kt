@@ -28,6 +28,7 @@ class ColorOsLyricsPublisher(
 
     private var trackTitle: String = ""
     private var trackSongId: String = ""
+    private var trackLiveLyric: String = ""
     private var trackDurationMs: Long = 0L
     private var lyricJson: String? = null
     private var plainLrc: String? = null
@@ -63,6 +64,7 @@ class ColorOsLyricsPublisher(
         if (released || platformSession == null) return
         trackTitle = title.trim()
         trackSongId = songId.trim()
+        trackLiveLyric = ""
         trackDurationMs = durationMs.coerceAtLeast(0L)
         plainLrc = null
         lyricJson = if (trackTitle.isNotEmpty()) {
@@ -72,6 +74,16 @@ class ColorOsLyricsPublisher(
         }
         lastPublishedSignature = null
         publishMetadata(force = true)
+    }
+
+    fun updateLiveLyric(liveLyric: String) {
+        if (released || platformSession == null) return
+        trackLiveLyric = liveLyric.trim()
+    }
+
+    fun republishIfNeeded() {
+        if (released || platformSession == null) return
+        publishMetadata(force = false)
     }
 
     fun updateTrackDuration(durationMs: Long) {
@@ -109,6 +121,7 @@ class ColorOsLyricsPublisher(
         if (released || platformSession == null) return
         trackTitle = ""
         trackSongId = ""
+        trackLiveLyric = ""
         trackDurationMs = 0L
         lyricJson = null
         plainLrc = null
@@ -131,7 +144,7 @@ class ColorOsLyricsPublisher(
         runCatching {
             val original = ctrl.metadata ?: return
             val metaTitle = original.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
-            val titleMatches = shouldAttachLyricsToMetadata(metaTitle, trackTitle)
+            val titleMatches = shouldAttachLyricsToMetadata(metaTitle, trackTitle, trackLiveLyric)
             val existingDuration = original.getLong(MediaMetadata.METADATA_KEY_DURATION)
             val needDurationFix = titleMatches && existingDuration <= 0L && trackDurationMs > 0L
             val currentJson = original.getString(LYRIC_INFO_KEY)
@@ -223,14 +236,21 @@ class ColorOsLyricsPublisher(
 
         /**
          * Guards against cross-track lyric bleed (Issue #20): never stamp cached Song A `lyricInfo`
-         * onto Song B's platform `MediaMetadata` if the titles disagree.
+         * onto Song B's platform `MediaMetadata` if the titles disagree, while still allowing
+         * Bluetooth AVRCP live-lyric title mode (Issue #45) to keep ColorOS 17 lockscreen lyrics intact.
          */
-        fun shouldAttachLyricsToMetadata(metaTitle: String?, expectedTitle: String): Boolean {
+        fun shouldAttachLyricsToMetadata(
+            metaTitle: String?,
+            expectedTitle: String,
+            activeLiveLyric: String = "",
+        ): Boolean {
             val cleanExpected = expectedTitle.trim()
             if (cleanExpected.isEmpty()) return false
             val cleanMeta = metaTitle?.trim().orEmpty()
             if (cleanMeta.isEmpty()) return true
-            return cleanMeta.equals(cleanExpected, ignoreCase = true)
+            if (cleanMeta.equals(cleanExpected, ignoreCase = true)) return true
+            val cleanLyric = activeLiveLyric.trim()
+            return cleanLyric.isNotEmpty() && cleanMeta.equals(cleanLyric, ignoreCase = true)
         }
 
         /**

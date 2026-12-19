@@ -1808,6 +1808,7 @@ pub fn run() {
             local_media::echo_sys_import_dropped_audio,
             local_media::echo_sys_scan_local_audio,
             local_media::echo_sys_read_cover_data_url,
+            local_media::echo_sys_read_local_audio_lyrics,
             local_media::echo_sys_download_audio,
             local_media::echo_sys_cancel_download,
             local_media::echo_sys_probe_upload_file,

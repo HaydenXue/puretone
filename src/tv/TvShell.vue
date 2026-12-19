@@ -401,6 +401,33 @@ const currentLyricSnippet = computed(() => {
   return ans?.text || '';
 });
 
+let lastDpadKeyAt = 0;
+
+function onTvDpadKeyTrack(ev: KeyboardEvent) {
+  const k = ev.key;
+  const kc = ev.keyCode;
+  if (
+    k === 'ArrowUp' ||
+    k === 'ArrowDown' ||
+    k === 'ArrowLeft' ||
+    k === 'ArrowRight' ||
+    k === 'DPadUp' ||
+    k === 'DPadDown' ||
+    k === 'DPadLeft' ||
+    k === 'DPadRight' ||
+    kc === 19 ||
+    kc === 20 ||
+    kc === 21 ||
+    kc === 22
+  ) {
+    lastDpadKeyAt = Date.now();
+  }
+}
+
+function isRecentDpadNavigation(): boolean {
+  return Date.now() - lastDpadKeyAt <= 1200;
+}
+
 function clearFocusSwitchTimers() {
   if (navFocusSwitchTimer) {
     clearTimeout(navFocusSwitchTimer);
@@ -414,10 +441,11 @@ function clearFocusSwitchTimers() {
 
 function scheduleNavFocusSwitch(sectionId: TvSectionId) {
   if (navFocusSwitchTimer) clearTimeout(navFocusSwitchTimer);
+  if (!isRecentDpadNavigation()) return;
   if (activeSection.value === sectionId && !activeChart.value && !activePlaylist.value) return;
   navFocusSwitchTimer = setTimeout(() => {
     navFocusSwitchTimer = null;
-    if (!activeModal.value && !ktvOpen.value) {
+    if (!activeModal.value && !ktvOpen.value && isRecentDpadNavigation()) {
       switchSection(sectionId, { keepTopNavFocus: true });
     }
   }, 140);
@@ -425,10 +453,11 @@ function scheduleNavFocusSwitch(sectionId: TvSectionId) {
 
 function scheduleSettingsTabFocusSwitch(tabId: TvSettingsTabId) {
   if (settingsTabFocusTimer) clearTimeout(settingsTabFocusTimer);
+  if (!isRecentDpadNavigation()) return;
   if (activeSettingsTab.value === tabId) return;
   settingsTabFocusTimer = setTimeout(() => {
     settingsTabFocusTimer = null;
-    if (activeSection.value === 'settings' && !activeModal.value && !ktvOpen.value) {
+    if (activeSection.value === 'settings' && !activeModal.value && !ktvOpen.value && isRecentDpadNavigation()) {
       activeSettingsTab.value = tabId;
     }
   }, 140);
@@ -809,6 +838,7 @@ async function runTvSearch(keyword?: string) {
 }
 
 function switchSection(id: TvSectionId, opts?: { keepTopNavFocus?: boolean }) {
+  clearFocusSwitchTimers();
   activeSection.value = id;
   chartAbortSignal.aborted = true;
   playlistAbortSignal.aborted = true;
@@ -863,6 +893,9 @@ watch(
 );
 
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onTvDpadKeyTrack, { capture: true, passive: true });
+  }
   updateTvClock();
   void getCurrentAppVersion()
     .then((v) => {
@@ -881,6 +914,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onTvDpadKeyTrack, { capture: true });
+  }
   clearFocusSwitchTimers();
   chartAbortSignal.aborted = true;
   playlistAbortSignal.aborted = true;
@@ -1608,7 +1644,38 @@ onUnmounted(() => {
 
       <!-- SETTINGS: Complete Dual-Pane Apple TV Settings + Official Brand & Author Card -->
       <div v-else-if="activeSection === 'settings'" key="settings" data-tv-settings-page>
-        <h2 class="tv-shelf-header">电视偏好设置</h2>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h2 class="tv-shelf-header !mb-0">电视偏好设置</h2>
+          <div class="flex flex-wrap items-center gap-2" data-tv-quick-form-factor>
+            <button
+              type="button"
+              class="tv-util-pill tv-focusable"
+              data-tv-focusable
+              data-tv-switch-car
+              @click="selectTvFormFactor('car')"
+            >
+              切回车机模式
+            </button>
+            <button
+              type="button"
+              class="tv-util-pill tv-focusable"
+              data-tv-focusable
+              data-tv-switch-mobile
+              @click="selectTvFormFactor('mobile')"
+            >
+              切回手机/平板
+            </button>
+            <button
+              type="button"
+              class="tv-util-pill tv-focusable"
+              data-tv-focusable
+              data-tv-switch-auto
+              @click="selectTvFormFactor('auto')"
+            >
+              恢复自动识别
+            </button>
+          </div>
+        </div>
         <div class="tv-settings-layout">
           <aside class="tv-settings-rail">
             <button
