@@ -15,10 +15,16 @@ export interface SafeAreaInsets {
   imeBottom: number;
 }
 
+export interface IncomingPluginBundlePayload {
+  fileName: string;
+  content: string;
+}
+
 export interface AppLaunchFlags {
   openNowPlaying: boolean;
   pendingDeepLink?: string;
   pendingOpenPluginId?: string;
+  pendingPluginBundle?: IncomingPluginBundlePayload | null;
   playbackServiceActive?: boolean;
   versionName: string;
   versionCode: number;
@@ -333,6 +339,7 @@ export interface EchoSystemPluginInterface {
     title?: string;
     mimeType?: string;
   }): Promise<{ saved: boolean; launched?: boolean; path?: string; message?: string }>;
+  consumePendingPluginBundle(): Promise<{ bundle?: IncomingPluginBundlePayload | null }>;
   shareQrToWeChat(options: { base64Image: string }): Promise<{ launched: boolean; message?: string }>;
   startAudioMatchCapture(options?: {
     maxDurationMs?: number;
@@ -391,6 +398,10 @@ export interface EchoSystemPluginInterface {
   addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'openPluginIntent', listener: (ev: { pluginId: string }) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'deepLink', listener: (ev: { url: string }) => void): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'incomingPluginBundle',
+    listener: (ev: IncomingPluginBundlePayload) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'updateDownloadProgress',
     listener: (ev: UpdateDownloadProgressEvent) => void,
@@ -688,17 +699,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.6-beta.3',
-        versionCode: 85,
+        versionName: '2.8.6-beta.4',
+        versionCode: 88,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.3', versionCode: 86 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.4', versionCode: 88 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.3', versionCode: 86 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.4', versionCode: 88 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1130,9 +1141,10 @@ export const echoSystem = {
     title?: string;
     mimeType?: string;
   }): Promise<{ saved: boolean; cancelled?: boolean; path?: string; message?: string }> {
-    const fileName = String(options.fileName || 'melune-export.json').trim() || 'melune-export.json';
+    const fileName = String(options.fileName || 'melune-plugin.melune').trim() || 'melune-plugin.melune';
     const content = String(options.content || '');
-    const mimeType = options.mimeType || 'application/json';
+    const mimeType =
+      options.mimeType || (fileName.toLowerCase().endsWith('.melune') ? 'application/octet-stream' : 'application/json');
     const title = options.title || '导出文件';
 
     if (isDesktopRuntime()) {
@@ -1147,16 +1159,23 @@ export const echoSystem = {
       }
     }
 
-    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    if (Capacitor.isNativePlatform()) {
       try {
         const res = await EchoSystemNative.shareTextFile({ fileName, content, title, mimeType });
-        return {
-          saved: Boolean(res?.saved || res?.launched),
-          path: res?.path,
-          message: res?.message,
-        };
+        if (res?.saved || res?.launched) {
+          return {
+            saved: true,
+            path: res?.path,
+            message: res?.message,
+          };
+        }
+        if (Capacitor.getPlatform() === 'android') {
+          return { saved: false, message: res?.message || '无法调起系统分享' };
+        }
       } catch (err: any) {
-        return { saved: false, message: err?.message || '无法调起系统分享' };
+        if (Capacitor.getPlatform() === 'android') {
+          return { saved: false, message: err?.message || '无法调起系统分享' };
+        }
       }
     }
 
@@ -1348,6 +1367,32 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('deepLink', (ev) => {
         if (ev?.url) cb(ev.url);
+      });
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async consumePendingPluginBundle(): Promise<IncomingPluginBundlePayload | null> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.consumePendingPluginBundle().catch(() => null);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.consumePendingPluginBundle().catch(() => ({ bundle: null }));
+      return res?.bundle?.content ? res.bundle : null;
+    }
+    return null;
+  },
+
+  async onIncomingPluginBundle(cb: (bundle: IncomingPluginBundlePayload) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.onIncomingPluginBundle((ev) => {
+        if (ev?.content) cb(ev);
+      });
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('incomingPluginBundle', (ev) => {
+        if (ev?.content) cb(ev);
       });
       return () => void h.remove();
     }

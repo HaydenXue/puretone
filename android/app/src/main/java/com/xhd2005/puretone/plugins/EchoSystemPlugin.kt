@@ -825,6 +825,7 @@ class EchoSystemPlugin : Plugin() {
         pendingDeepLink = ""
         val openPluginId = pendingOpenPluginId
         pendingOpenPluginId = ""
+        val pendingBundleObj = consumePendingPluginBundleObject()
 
         val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pkgInfo?.longVersionCode?.toInt() ?: BuildConfig.VERSION_CODE
@@ -833,18 +834,30 @@ class EchoSystemPlugin : Plugin() {
             pkgInfo?.versionCode ?: BuildConfig.VERSION_CODE
         }
         val formFactor = DeviceFormFactorDetector.detect(context)
-        call.resolve(
-            JSObject()
-                .put("openNowPlaying", openNowPlaying)
-                .put("pendingDeepLink", deepLink)
-                .put("pendingOpenPluginId", openPluginId)
-                .put("playbackServiceActive", com.xhd2005.puretone.player.EchoPlaybackService.isWarmResumeEligible())
-                .put("versionName", pkgInfo?.versionName ?: BuildConfig.VERSION_NAME)
-                .put("versionCode", versionCode)
-                .put("detectedFormFactor", formFactor.formFactor)
-                .put("detectedFormFactorReason", formFactor.reason)
-                .put("isUltraWide", formFactor.isUltraWide),
-        )
+        val result = JSObject()
+            .put("openNowPlaying", openNowPlaying)
+            .put("pendingDeepLink", deepLink)
+            .put("pendingOpenPluginId", openPluginId)
+            .put("playbackServiceActive", com.xhd2005.puretone.player.EchoPlaybackService.isWarmResumeEligible())
+            .put("versionName", pkgInfo?.versionName ?: BuildConfig.VERSION_NAME)
+            .put("versionCode", versionCode)
+            .put("detectedFormFactor", formFactor.formFactor)
+            .put("detectedFormFactorReason", formFactor.reason)
+            .put("isUltraWide", formFactor.isUltraWide)
+        if (pendingBundleObj != null) {
+            result.put("pendingPluginBundle", pendingBundleObj)
+        }
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun consumePendingPluginBundle(call: PluginCall) {
+        val obj = consumePendingPluginBundleObject()
+        val res = JSObject()
+        if (obj != null) {
+            res.put("bundle", obj)
+        }
+        call.resolve(res)
     }
 
     @PluginMethod
@@ -2921,12 +2934,16 @@ class EchoSystemPlugin : Plugin() {
             return
         }
         val title = call.getString("title")?.trim().takeIf { !it.isNullOrBlank() } ?: "导出离线插件包"
-        val mimeType = call.getString("mimeType")?.trim().takeIf { !it.isNullOrBlank() } ?: "application/json"
         val safeName = rawName
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .trimStart('.')
-            .ifBlank { "melune-plugin.melune-ext.json" }
-            .let { if (it.endsWith(".json", ignoreCase = true)) it else "$it.json" }
+            .ifBlank { "melune-plugin.melune" }
+            .let {
+                if (it.endsWith(".melune", ignoreCase = true) || it.endsWith(".json", ignoreCase = true)) it
+                else "$it.melune"
+            }
+        val defaultMime = if (safeName.endsWith(".melune", ignoreCase = true)) "application/octet-stream" else "application/json"
+        val mimeType = call.getString("mimeType")?.trim().takeIf { !it.isNullOrBlank() } ?: defaultMime
         ioExecutor.execute {
             try {
                 val shareDir = File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
@@ -4212,6 +4229,47 @@ class EchoSystemPlugin : Plugin() {
 
         @Volatile
         var pendingOpenPluginId: String = ""
+
+        @Volatile
+        private var pendingPluginBundleFileName: String = ""
+
+        @Volatile
+        private var pendingPluginBundleContent: String = ""
+
+        @Synchronized
+        fun consumePendingPluginBundleObject(): JSObject? {
+            if (pendingPluginBundleContent.isBlank()) return null
+            val obj = JSObject()
+                .put("fileName", pendingPluginBundleFileName.ifBlank { "plugin.melune" })
+                .put("content", pendingPluginBundleContent)
+            pendingPluginBundleFileName = ""
+            pendingPluginBundleContent = ""
+            return obj
+        }
+
+        @Synchronized
+        fun dispatchIncomingPluginBundle(fileName: String, content: String) {
+            val cleanContent = content.trim()
+            if (cleanContent.isEmpty()) return
+            val cleanName = fileName.trim().ifBlank { "plugin.melune" }
+            val plugin = instance
+            if (plugin != null && plugin.hasListeners("incomingPluginBundle")) {
+                val payload = JSObject()
+                    .put("fileName", cleanName)
+                    .put("content", cleanContent)
+                plugin.uiHandler.post {
+                    try {
+                        plugin.notifyListeners("incomingPluginBundle", payload)
+                    } catch (_: Exception) {
+                        pendingPluginBundleFileName = cleanName
+                        pendingPluginBundleContent = cleanContent
+                    }
+                }
+            } else {
+                pendingPluginBundleFileName = cleanName
+                pendingPluginBundleContent = cleanContent
+            }
+        }
 
         @Volatile
         var isLandscapeStageActive: Boolean = false

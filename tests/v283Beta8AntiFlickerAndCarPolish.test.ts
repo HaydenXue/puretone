@@ -174,12 +174,12 @@ describe('v2.8.3-beta.8 — Smart Form-Factor Escape Pill, Android Zero-Flicker 
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
     const changelog = readApp('CHANGELOG.md');
-    expect(pkg.version).toBe('2.8.6-beta.3');
-    expect(tauri.version).toBe('2.8.6-beta.3');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.3');
-    expect(gradle).toContain('versionCode 87');
-    expect(gradle).toContain('versionName "2.8.6-beta.3"');
-    expect(cargo).toContain('version = "2.8.6-beta.3"');
+    expect(pkg.version).toBe('2.8.6-beta.4');
+    expect(tauri.version).toBe('2.8.6-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.4');
+    expect(gradle).toContain('versionCode 88');
+    expect(gradle).toContain('versionName "2.8.6-beta.4"');
+    expect(cargo).toContain('version = "2.8.6-beta.4"');
     expect(changelog).toContain('## v2.8.3-beta.8');
   });
 });

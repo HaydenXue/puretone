@@ -434,7 +434,7 @@ async function handleUninstall() {
                   @click="handleExportBundle"
                 >
                   <Icon :icon="iconFileExport" class="w-4 h-4 am-accent-text" />
-                  <span>{{ exportingBundle ? '正在导出离线包…' : '导出离线插件包 (.melune-ext.json)' }}</span>
+                  <span>{{ exportingBundle ? '正在导出离线包…' : '导出离线插件包 (.melune)' }}</span>
                 </button>
 
                 <div class="grid grid-cols-2 gap-2.5">

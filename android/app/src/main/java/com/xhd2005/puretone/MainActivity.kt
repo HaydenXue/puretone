@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.webkit.WebView
@@ -25,6 +26,7 @@ import com.xhd2005.puretone.plugins.EchoPlayerPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
 import com.xhd2005.puretone.plugins.EchoWebAuthPlugin
 import com.xhd2005.puretone.plugins.TabletOrientationPolicy
+import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 
 class MainActivity : BridgeActivity() {
@@ -388,6 +390,63 @@ class MainActivity : BridgeActivity() {
         if (EchoSystemPlugin.isAllowedMeluneDeepLink(uriStr)) {
             if (isColdStart) EchoSystemPlugin.pendingDeepLink = uriStr
             else EchoSystemPlugin.dispatchDeepLink(uriStr)
+            return
         }
+        val dataUri = intent.data
+        if (intent.action == Intent.ACTION_VIEW && dataUri != null && (dataUri.scheme == "content" || dataUri.scheme == "file")) {
+            handleIncomingPluginFileUri(dataUri)
+        }
+    }
+
+    private fun handleIncomingPluginFileUri(uri: Uri) {
+        val resolver = applicationContext.contentResolver
+        Thread {
+            try {
+                var displayName = ""
+                if (uri.scheme == "content") {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = cursor.getString(idx)?.trim().orEmpty()
+                        }
+                    }
+                }
+                if (displayName.isBlank()) {
+                    displayName = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+                }
+                if (displayName.isBlank()) {
+                    displayName = "plugin.melune"
+                }
+
+                val maxBytes = 2 * 1024 * 1024
+                val rawBytes = resolver.openInputStream(uri)?.use { input ->
+                    val buf = ByteArray(16384)
+                    val out = ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return@Thread
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: return@Thread
+
+                val text = String(rawBytes, Charsets.UTF_8).trim()
+                if (text.isEmpty() || !text.startsWith("{")) return@Thread
+                val lowerName = displayName.lowercase()
+                val looksLikeMeluneBundle =
+                    lowerName.endsWith(".melune") ||
+                        text.contains("\"melune-ext-bundle/") ||
+                        text.contains("\"melune-ext-pack/") ||
+                        (lowerName.endsWith(".json") && text.contains("\"melune-ext/v1\""))
+                if (!looksLikeMeluneBundle) return@Thread
+
+                EchoSystemPlugin.dispatchIncomingPluginBundle(displayName, text)
+            } catch (_: Exception) {
+                // Ignore unreadable or non-plugin external files gracefully
+            }
+        }.start()
     }
 }

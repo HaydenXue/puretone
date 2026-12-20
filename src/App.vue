@@ -5,7 +5,7 @@ import { Icon } from '@iconify/vue';
 import iconX from '@iconify/icons-tabler/x';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
-import { echoSystem } from '@/native/echoSystem';
+import { echoSystem, type IncomingPluginBundlePayload } from '@/native/echoSystem';
 import {
   isDesktopUiMode,
   resolveActiveShellMode,
@@ -189,6 +189,21 @@ let resolvedAppVersion = FALLBACK_APP_VERSION;
 let pendingOpenNowPlayingOnConsent = false;
 let pendingDeepLinkOnConsent = '';
 let pendingOpenPluginIdOnConsent = '';
+let pendingPluginBundleOnConsent: IncomingPluginBundlePayload | null = null;
+let lastDeliveredBundleSig = '';
+let lastDeliveredBundleAtMs = 0;
+
+function deliverIncomingPluginBundle(bundle: IncomingPluginBundlePayload | null | undefined) {
+  if (!bundle?.content) return;
+  const sig = `${bundle.fileName}::${bundle.content.length}::${bundle.content.slice(0, 96)}`;
+  const now = Date.now();
+  if (sig === lastDeliveredBundleSig && now - lastDeliveredBundleAtMs < 1800) {
+    return;
+  }
+  lastDeliveredBundleSig = sig;
+  lastDeliveredBundleAtMs = now;
+  plugins.requestLocalPluginImportReview(bundle.content, bundle.fileName);
+}
 let removeAfterEachHook: (() => void) | null = null;
 let mobileHostSnapTimer: ReturnType<typeof setInterval> | null = null;
 let cachedMobileStatsEnvelopeJson = '';
@@ -497,6 +512,13 @@ function startOnlineServicesOnce() {
       openRequestedPluginSurface(pid);
     }, 550);
   }
+  if (pendingPluginBundleOnConsent) {
+    const bundle = pendingPluginBundleOnConsent;
+    pendingPluginBundleOnConsent = null;
+    setTimeout(() => {
+      deliverIncomingPluginBundle(bundle);
+    }, 320);
+  }
 
   setTimeout(() => {
     void plugins.runLaunchHooks();
@@ -584,7 +606,7 @@ watch(
     artistPicker: Boolean(ui.artistPickerCandidates && ui.artistPickerCandidates.length),
     unblockSource: Boolean(ui.unblockModalSong),
     pluginDetail: Boolean(plugins.detailPlugin),
-    pluginInstall: Boolean(plugins.pendingReview),
+    pluginInstall: Boolean(plugins.pendingReview || plugins.pendingLocalImport),
     lyricPoster: Boolean(ui.lyricPosterSong),
     verification: Boolean(accounts.pendingChallenge),
     update: Boolean(ui.updateReleaseInfo),
@@ -796,6 +818,9 @@ onMounted(async () => {
   pendingOpenNowPlayingOnConsent = Boolean(launchFlags.openNowPlaying);
   pendingDeepLinkOnConsent = String(launchFlags.pendingDeepLink || '').trim();
   pendingOpenPluginIdOnConsent = String(launchFlags.pendingOpenPluginId || '').trim();
+  if (launchFlags.pendingPluginBundle?.content) {
+    pendingPluginBundleOnConsent = launchFlags.pendingPluginBundle;
+  }
   // Warm resume while native background playback service is active -> skip 1.95s cold splash immediately!
   if (launchFlags.playbackServiceActive || launchFlags.openNowPlaying) {
     skipInitialSplash.value = true;
@@ -850,6 +875,10 @@ onMounted(async () => {
   }, 110);
 
   await echoSystem.onHardwareBack(() => {
+    if (plugins.pendingLocalImport) {
+      plugins.cancelLocalImportReview();
+      return;
+    }
     if (plugins.pendingReview) {
       plugins.cancelInstallReview();
       return;
@@ -880,6 +909,22 @@ onMounted(async () => {
       pendingDeepLinkOnConsent = uri;
     }
   });
+
+  await echoSystem.onIncomingPluginBundle((bundle) => {
+    if (complianceReady.value) {
+      deliverIncomingPluginBundle(bundle);
+    } else {
+      pendingPluginBundleOnConsent = bundle;
+    }
+  });
+  const latePendingBundle = await echoSystem.consumePendingPluginBundle();
+  if (latePendingBundle?.content) {
+    if (complianceReady.value) {
+      deliverIncomingPluginBundle(latePendingBundle);
+    } else {
+      pendingPluginBundleOnConsent = latePendingBundle;
+    }
+  }
 
   await echoSystem.onOpenPluginIntent((pluginId) => {
     if (complianceReady.value) {

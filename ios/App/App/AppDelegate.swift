@@ -11,7 +11,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         if let url = launchOptions?[.url] as? URL {
-            EchoSystemPlugin.recordIncomingDeepLink(url.absoluteString)
+            if url.isFileURL {
+                EchoSystemPlugin.recordIncomingPluginFileUrl(url)
+            } else {
+                EchoSystemPlugin.recordIncomingDeepLink(url.absoluteString)
+            }
         }
         return true
     }
@@ -31,6 +35,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         open url: URL,
         options: [UIApplication.OpenURLOptionsKey: Any] = [:]
     ) -> Bool {
+        if url.isFileURL {
+            EchoSystemPlugin.recordIncomingPluginFileUrl(url)
+            return true
+        }
         EchoSystemPlugin.recordIncomingDeepLink(url.absoluteString)
         return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
     }

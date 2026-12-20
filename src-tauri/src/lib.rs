@@ -33,10 +33,18 @@ use updater::UpdaterState;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PendingPluginBundle {
+    pub file_name: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppLaunchFlags {
     pub open_now_playing: bool,
     pub pending_deep_link: Option<String>,
     pub pending_open_plugin_id: Option<String>,
+    pub pending_plugin_bundle: Option<PendingPluginBundle>,
     pub version_name: String,
     pub version_code: u32,
     pub os: String,
@@ -155,6 +163,7 @@ pub struct DesktopAppState {
     pub audio_cache_dir: PathBuf,
     saved_geometry: Mutex<Option<SavedWindowGeometry>>,
     pub pending_deep_link: Mutex<Option<String>>,
+    pub pending_plugin_bundle: Mutex<Option<PendingPluginBundle>>,
     pub tray_state: Mutex<TrayMenuSyncPayload>,
     pub tray_last_opened_ms: AtomicU64,
     pub mini_geo_last_saved_ms: AtomicU64,
@@ -172,6 +181,7 @@ impl DesktopAppState {
             audio_cache_dir,
             saved_geometry: Mutex::new(None),
             pending_deep_link: Mutex::new(None),
+            pending_plugin_bundle: Mutex::new(None),
             tray_state: Mutex::new(TrayMenuSyncPayload::default()),
             tray_last_opened_ms: AtomicU64::new(0),
             mini_geo_last_saved_ms: AtomicU64::new(0),
@@ -623,6 +633,57 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
     st
 }
 
+const MAX_PLUGIN_BUNDLE_BYTES: u64 = 2 * 1024 * 1024;
+
+pub fn try_read_melune_bundle_path(path: &std::path::Path) -> Option<PendingPluginBundle> {
+    if !path.is_file() {
+        return None;
+    }
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() == 0 || meta.len() > MAX_PLUGIN_BUNDLE_BYTES {
+        return None;
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "melune" && ext != "json" {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let looks_like_bundle = ext == "melune"
+        || trimmed.contains("\"melune-ext-bundle/")
+        || trimmed.contains("\"melune-ext-pack/")
+        || (ext == "json" && trimmed.contains("\"melune-ext/v1\""));
+    if !looks_like_bundle {
+        return None;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "plugin.melune".to_string());
+    Some(PendingPluginBundle {
+        file_name,
+        content: trimmed.to_string(),
+    })
+}
+
+fn dispatch_incoming_plugin_bundle(app: &AppHandle, bundle: PendingPluginBundle) {
+    if let Some(ds) = app.try_state::<DesktopAppState>() {
+        if let Ok(mut pending) = ds.pending_plugin_bundle.lock() {
+            *pending = Some(bundle.clone());
+        }
+    }
+    let _ = app.emit("echo-sys://incoming-plugin-bundle", &bundle);
+}
+
 #[tauri::command]
 fn echo_sys_launch_flags(
     app: AppHandle,
@@ -633,18 +694,35 @@ fn echo_sys_launch_flags(
         .lock()
         .ok()
         .and_then(|mut g| g.take());
+    let bundle = desktop
+        .pending_plugin_bundle
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
     let host = updater::detect_host_runtime_arch();
     AppLaunchFlags {
         open_now_playing: false,
         pending_deep_link: deep,
         pending_open_plugin_id: None,
+        pending_plugin_bundle: bundle,
         version_name: app.package_info().version.to_string(),
-        version_code: 84,
+        version_code: 88,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,
         is_rosetta: host.is_rosetta,
     }
+}
+
+#[tauri::command]
+fn echo_sys_consume_pending_plugin_bundle(
+    desktop: State<'_, DesktopAppState>,
+) -> Option<PendingPluginBundle> {
+    desktop
+        .pending_plugin_bundle
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
 }
 
 #[tauri::command]
@@ -705,22 +783,30 @@ async fn echo_sys_save_text_file(
     content: String,
 ) -> Result<SaveImageResult, String> {
     let clean_raw = sanitize_file_name(default_name.trim());
+    let lower_raw = clean_raw.to_ascii_lowercase();
     let clean_name = if clean_raw.is_empty() {
-        "melune-backup.json".to_string()
-    } else if clean_raw.ends_with(".json") {
+        "melune-plugin.melune".to_string()
+    } else if lower_raw.ends_with(".melune") || lower_raw.ends_with(".json") {
         clean_raw
     } else {
-        format!("{clean_raw}.json")
+        format!("{clean_raw}.melune")
     };
+    let is_melune = clean_name.to_ascii_lowercase().ends_with(".melune");
 
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .set_file_name(&clean_name)
-        .add_filter("JSON Backup", &["json"])
-        .save_file(move |picked| {
-            let _ = tx.send(picked);
-        });
+    let mut dialog = app.dialog().file().set_file_name(&clean_name);
+    if is_melune {
+        dialog = dialog
+            .add_filter("MELUNE Plugin Bundle (.melune)", &["melune"])
+            .add_filter("JSON Backup (.json)", &["json"]);
+    } else {
+        dialog = dialog
+            .add_filter("JSON Backup (.json)", &["json"])
+            .add_filter("MELUNE Plugin Bundle (.melune)", &["melune"]);
+    }
+    dialog.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
 
     let picked = rx.await.map_err(|_| "Save dialog closed".to_string())?;
     let Some(file_path) = picked else {
@@ -1635,12 +1721,14 @@ pub fn run() {
                 let _ = win.unminimize();
                 let _ = win.set_focus();
             }
-            for arg in args {
+            for arg in args.into_iter().skip(1) {
                 if arg.starts_with("melune://") {
                     let _ = app.emit(
                         "echo-sys://deep-link",
                         serde_json::json!({ "url": arg }),
                     );
+                } else if let Some(bundle) = try_read_melune_bundle_path(std::path::Path::new(&arg)) {
+                    dispatch_incoming_plugin_bundle(app, bundle);
                 }
             }
         }))
@@ -1664,6 +1752,17 @@ pub fn run() {
             let storage_state = Arc::new(StorageState::open(&data_dir)?);
             let download_state = DownloadState::new();
             let desktop_state = DesktopAppState::new(cache_dir.join("audio_cache"));
+            for arg in std::env::args().skip(1) {
+                if arg.starts_with("melune://") {
+                    if let Ok(mut pending) = desktop_state.pending_deep_link.lock() {
+                        *pending = Some(arg);
+                    }
+                } else if let Some(bundle) = try_read_melune_bundle_path(std::path::Path::new(&arg)) {
+                    if let Ok(mut pending) = desktop_state.pending_plugin_bundle.lock() {
+                        *pending = Some(bundle);
+                    }
+                }
+            }
 
             #[cfg(target_os = "windows")]
             let hwnd_raw = app
@@ -1866,6 +1965,7 @@ pub fn run() {
             connect::echo_connect_send_local_track,
             // Desktop Window, MiniPlayer, Floating Lyrics, System & Theme
             echo_sys_launch_flags,
+            echo_sys_consume_pending_plugin_bundle,
             echo_sys_save_image,
             echo_sys_save_text_file,
             echo_sys_open_external,
@@ -1896,16 +1996,34 @@ pub fn run() {
         .expect("error while building MELUNE desktop application")
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
-                has_visible_windows: false,
-                ..
-            } = event
-            {
-                if let Some(win) = app_handle.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
+            match event {
+                tauri::RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                } => {
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.show();
+                        let _ = win.unminimize();
+                        let _ = win.set_focus();
+                    }
                 }
+                tauri::RunEvent::Opened { urls } => {
+                    for url in urls {
+                        if url.scheme() == "file" {
+                            if let Ok(path) = url.to_file_path() {
+                                if let Some(bundle) = try_read_melune_bundle_path(&path) {
+                                    if let Some(win) = app_handle.get_webview_window("main") {
+                                        let _ = win.show();
+                                        let _ = win.unminimize();
+                                        let _ = win.set_focus();
+                                    }
+                                    dispatch_incoming_plugin_bundle(app_handle, bundle);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app_handle, event);
@@ -1914,7 +2032,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tray_tests {
-    use super::{clamp_window_rect_to_monitors, compute_tray_menu_position, format_menubar_lyric_title};
+    use super::{
+        clamp_window_rect_to_monitors, compute_tray_menu_position, format_menubar_lyric_title,
+        try_read_melune_bundle_path,
+    };
 
     #[test]
     fn clamped_window_rect_preserves_valid_position_and_rejects_unplugged_monitor() {
@@ -1976,5 +2097,26 @@ mod tray_tests {
         assert!(formatted.starts_with("♪ "));
         assert!(formatted.ends_with('…'));
         assert!(formatted.chars().count() <= 26);
+    }
+
+    #[test]
+    fn reads_valid_melune_bundle_and_rejects_unrelated_files() {
+        let tmp = std::env::temp_dir().join(format!("melune_bundle_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let melune_path = tmp.join("demo-v1.0.0.melune");
+        let json_path = tmp.join("unrelated.json");
+        let txt_path = tmp.join("notes.txt");
+        let valid_body = r#"{"format":"melune-ext-bundle/v1","manifest":{"protocol":"melune-ext/v1"},"code":"module.exports={};"}"#;
+        std::fs::write(&melune_path, valid_body).unwrap();
+        std::fs::write(&json_path, r#"{"hello":"world"}"#).unwrap();
+        std::fs::write(&txt_path, valid_body).unwrap();
+
+        let parsed = try_read_melune_bundle_path(&melune_path).expect("should read .melune bundle");
+        assert_eq!(parsed.file_name, "demo-v1.0.0.melune");
+        assert!(parsed.content.contains("melune-ext-bundle/v1"));
+        assert!(try_read_melune_bundle_path(&json_path).is_none());
+        assert!(try_read_melune_bundle_path(&txt_path).is_none());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

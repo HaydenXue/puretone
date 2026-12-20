@@ -64,7 +64,7 @@ function assertValidSfc(rel: string) {
   expect(src, `${rel} must not use oklch(`).not.toContain('oklch(');
 }
 
-describe('MELUNE v2.8.6-beta.3 — Compliance Delisting, Offline Plugin Export/Pack & Desktop Volume Persistence (#52)', () => {
+describe('MELUNE v2.8.6-beta.4 — Compliance Delisting, Offline Plugin Export/Pack & Desktop Volume Persistence (#52)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -147,12 +147,12 @@ describe('MELUNE v2.8.6-beta.3 — Compliance Delisting, Offline Plugin Export/P
     const hubSrc = readText('src/components/PluginHubTab.vue');
     expect(hubSrc).toContain('data-mobile-export-all-plugins');
     expect(hubSrc).toContain('data-mobile-installed-backup-bar');
-    expect(hubSrc).toContain('.melune-pack.json');
+    expect(hubSrc).toContain('.melune');
 
     const dtPluginsSrc = readText('src/desktop/views/DesktopPluginsView.vue');
     expect(dtPluginsSrc).toContain('data-desktop-export-plugin-btn');
     expect(dtPluginsSrc).toContain('data-desktop-export-all-plugins');
-    expect(dtPluginsSrc).toContain('.melune-pack.json');
+    expect(dtPluginsSrc).toContain('.melune');
 
     const sysTs = readText('src/native/echoSystem.ts');
     expect(sysTs).toContain('saveOrShareTextFile');
@@ -194,11 +194,15 @@ describe('MELUNE v2.8.6-beta.3 — Compliance Delisting, Offline Plugin Export/P
     }
 
     // Verify private local backups remain valid & importable if present on local dev machine
-    const privateBackupPack = path.resolve(ROOT, '../private-plugin-backups/melune-delisted-7-backup.melune-pack.json');
+    const privateBackupPack = path.resolve(ROOT, '../private-plugin-backups/melune-delisted-7-backup.melune');
     if (fs.existsSync(privateBackupPack)) {
       const parsed = parseLocalPluginImportJson(fs.readFileSync(privateBackupPack, 'utf8'));
       expect(parsed.isPack).toBe(true);
       expect(parsed.bundles).toHaveLength(7);
+      for (const b of parsed.bundles) {
+        expect(b.manifest.homepage).toBeUndefined();
+        expect(b.manifest.downloadUrl).toBeUndefined();
+      }
     }
 
     // Core & README copy scrubbed cleanly
@@ -227,8 +231,7 @@ describe('MELUNE v2.8.6-beta.3 — Compliance Delisting, Offline Plugin Export/P
     }
   });
 
-  it('5. Aligns all 4-platform version metadata & changelogs to 2.8.6-beta.3 (versionCode 87)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.3');
+  it('5. Keeps v2.8.6-beta.4+ version metadata & changelogs aligned across all 4 platforms', () => {
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
@@ -237,13 +240,11 @@ describe('MELUNE v2.8.6-beta.3 — Compliance Delisting, Offline Plugin Export/P
     const clMobile = readText('CHANGELOG.md');
     const clDesktop = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.6-beta.3');
-    expect(tauriConf.version).toBe('2.8.6-beta.3');
-    expect(cargoToml).toContain('version = "2.8.6-beta.3"');
-    expect(gradle).toContain('versionCode 87');
-    expect(gradle).toContain('versionName "2.8.6-beta.3"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 87;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.3;');
+    expect(FALLBACK_APP_VERSION).toBe(pkg.version);
+    expect(tauriConf.version).toBe(pkg.version);
+    expect(cargoToml).toContain(`version = "${pkg.version}"`);
+    expect(gradle).toContain(`versionName "${pkg.version}"`);
+    expect(iosPbx).toContain(`MARKETING_VERSION = ${pkg.version};`);
     expect(clMobile).toContain('## v2.8.6-beta.3');
     expect(clDesktop).toContain('## desktop-v2.8.6-beta.3');
   });

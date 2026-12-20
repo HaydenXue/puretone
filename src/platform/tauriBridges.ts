@@ -21,6 +21,7 @@ import type {
   DownloadAudioFileOptions,
   DownloadAudioFileResult,
   FileSliceBase64Result,
+  IncomingPluginBundlePayload,
   LocalAudioScanOptions,
   LocalAudioScanResult,
   LocalAudioTrackInfo,
@@ -648,6 +649,9 @@ export const tauriSystemBridge = {
   saveTextFile(defaultName: string, content: string): Promise<{ saved: boolean; path?: string }> {
     return tauriInvoke<{ saved: boolean; path?: string }>('echo_sys_save_text_file', { defaultName, content });
   },
+  consumePendingPluginBundle(): Promise<IncomingPluginBundlePayload | null> {
+    return tauriInvoke<IncomingPluginBundlePayload | null>('echo_sys_consume_pending_plugin_bundle');
+  },
   openExternalUrl(url: string): Promise<{ opened: boolean }> {
     return tauriInvoke<{ opened: boolean }>('echo_sys_open_external', { url });
   },
@@ -722,6 +726,9 @@ export const tauriSystemBridge = {
   },
   onDeepLink(cb: (ev: { url: string }) => void): Promise<() => void> {
     return tauriListen<{ url: string }>('echo-sys://deep-link', cb);
+  },
+  onIncomingPluginBundle(cb: (ev: IncomingPluginBundlePayload) => void): Promise<() => void> {
+    return tauriListen<IncomingPluginBundlePayload>('echo-sys://incoming-plugin-bundle', cb);
   },
   onAudioDownloadProgress(cb: (ev: AudioDownloadProgressEvent) => void): Promise<() => void> {
     return tauriListen<AudioDownloadProgressEvent>('echo-sys://audio-download-progress', cb);

@@ -36,6 +36,7 @@ import { useDesktopStore } from './desktopState';
 import { useDesktopShortcuts } from './useDesktopShortcuts';
 import { useDesktopOverlayScrollbars } from './useDesktopOverlayScrollbars';
 import { importDroppedAudioFiles } from './localAudioHelper';
+import { isSupportedPluginBundleFileName } from '@/services/plugins/registryClient';
 import { ensureDesktopLiquidGlassSvgFilter } from '@/utils/liquidGlassLens';
 import './desktop-glass.css';
 
@@ -118,6 +119,16 @@ async function onShellDrop(e: DragEvent) {
   audioFileDragOver.value = false;
   const files = Array.from(e.dataTransfer?.files || []);
   if (!files.length) return;
+  const pluginBundleFile = files.find((f) => isSupportedPluginBundleFileName(f.name));
+  if (pluginBundleFile) {
+    try {
+      const rawText = await pluginBundleFile.text();
+      plugins.requestLocalPluginImportReview(rawText, pluginBundleFile.name);
+    } catch {
+      ui.showToast('读取本地插件包失败', 3000);
+    }
+    return;
+  }
   const { songs } = await importDroppedAudioFiles(files);
   if (!songs.length) {
     ui.showToast(t('desktop.local.noValidAudio'));
@@ -1134,7 +1145,7 @@ onUnmounted(() => {
             {{ t('desktop.local.dropTitle') }}
           </div>
           <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
-            {{ t('desktop.local.dropDesc') }}
+            {{ t('desktop.local.dropDesc') }} · 也可直接拖入 <span class="font-mono text-[var(--text-primary)]">.melune</span> 离线插件包
           </p>
         </div>
       </div>

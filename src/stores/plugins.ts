@@ -91,6 +91,20 @@ export interface PluginInstallReview {
   isUpdate: boolean;
 }
 
+export interface PendingLocalPluginImportItem {
+  manifest: MelunePluginManifest;
+  code: string;
+  sha256: string;
+  isUpdate: boolean;
+  compatible: boolean;
+}
+
+export interface PendingLocalPluginImport {
+  fileName: string;
+  isPack: boolean;
+  bundles: PendingLocalPluginImportItem[];
+}
+
 export interface PluginUpdateCandidate {
   manifest: MelunePluginManifest;
   registryUrl: string;
@@ -140,6 +154,7 @@ export const usePluginsStore = defineStore('plugins', () => {
   const pendingReturnTab = ref<'profile' | 'plugins' | 'settings'>('plugins');
   const hiddenPlayerShortcutIds = ref<string[]>([]);
   const pendingReview = ref<PluginInstallReview | null>(null);
+  const pendingLocalImport = ref<PendingLocalPluginImport | null>(null);
   const defaultRegistryDismissed = ref(false);
   const defaultLoading = ref(false);
   const defaultLoadError = ref('');
@@ -1184,10 +1199,12 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
   }
 
-  async function installLocalPluginBundle(rawJsonText: string): Promise<boolean> {
+  async function applyParsedLocalBundles(
+    bundles: Array<{ manifest: MelunePluginManifest; code: string; sha256: string }>,
+    isPack: boolean,
+  ): Promise<boolean> {
     const ui = useUiStore();
     try {
-      const { isPack, bundles } = parseLocalPluginImportJson(rawJsonText);
       const importedNames: string[] = [];
       const skippedReasons: string[] = [];
 
@@ -1204,7 +1221,7 @@ export const usePluginsStore = defineStore('plugins', () => {
         const record: InstalledMelunePlugin = {
           manifest: { ...manifest, sha256: parsed.sha256 },
           code: parsed.code,
-          sourceUrl: `local://${manifest.id}.melune-ext.json`,
+          sourceUrl: `local://${manifest.id}.melune`,
           registryUrl: existing?.registryUrl,
           enabled: true,
           installedAt: existing ? existing.installedAt : now,
@@ -1241,7 +1258,7 @@ export const usePluginsStore = defineStore('plugins', () => {
         echoSystem.haptic('success');
         if (isPack) {
           const skipSuffix = skippedReasons.length > 0 ? `（跳过 ${skippedReasons.length} 款）` : '';
-          ui.showToast(`已从备份包导入 ${importedNames.length} 款插件${skipSuffix}`, 3400);
+          ui.showToast(`已从离线包导入 ${importedNames.length} 款插件${skipSuffix}`, 3400);
         } else {
           ui.showToast(`已从本地导入并启用「${importedNames[0]}」`);
         }
@@ -1250,12 +1267,56 @@ export const usePluginsStore = defineStore('plugins', () => {
 
       ui.showToast(skippedReasons[0] || '未能导入插件包', 3400);
       return false;
-    } catch (err: any) {
-      ui.showToast(err?.message || '本地插件包解析失败', 3400);
-      return false;
     } finally {
       installingId.value = '';
       runtimeTick.value += 1;
+    }
+  }
+
+  function requestLocalPluginImportReview(rawJsonText: string, fileName = 'plugin.melune'): boolean {
+    const ui = useUiStore();
+    try {
+      const { isPack, bundles } = parseLocalPluginImportJson(rawJsonText);
+      const cleanName = String(fileName || '').trim() || 'plugin.melune';
+      pendingReview.value = null;
+      pendingLocalImport.value = {
+        fileName: cleanName,
+        isPack: isPack || bundles.length > 1,
+        bundles: bundles.map((b) => ({
+          manifest: b.manifest,
+          code: b.code,
+          sha256: b.sha256,
+          isUpdate: Boolean(getInstalledPlugin(b.manifest.id)),
+          compatible: isAppVersionCompatible(b.manifest),
+        })),
+      };
+      return true;
+    } catch (err: any) {
+      ui.showToast(err?.message || '本地插件包解析失败', 3400);
+      return false;
+    }
+  }
+
+  function cancelLocalImportReview() {
+    pendingLocalImport.value = null;
+  }
+
+  async function confirmLocalPluginImport(): Promise<boolean> {
+    const req = pendingLocalImport.value;
+    if (!req) return false;
+    const ok = await applyParsedLocalBundles(req.bundles, req.isPack);
+    pendingLocalImport.value = null;
+    return ok;
+  }
+
+  async function installLocalPluginBundle(rawJsonText: string): Promise<boolean> {
+    const ui = useUiStore();
+    try {
+      const { isPack, bundles } = parseLocalPluginImportJson(rawJsonText);
+      return await applyParsedLocalBundles(bundles, isPack);
+    } catch (err: any) {
+      ui.showToast(err?.message || '本地插件包解析失败', 3400);
+      return false;
     }
   }
 
@@ -1273,17 +1334,17 @@ export const usePluginsStore = defineStore('plugins', () => {
       });
       const safeId = record.manifest.id.replace(/[^a-zA-Z0-9._-]/g, '-');
       const safeVer = record.manifest.version.replace(/[^a-zA-Z0-9._-]/g, '-');
-      const fileName = `${safeId}-v${safeVer}.melune-ext.json`;
+      const fileName = `${safeId}-v${safeVer}.melune`;
       const res = await echoSystem.saveOrShareTextFile({
         fileName,
         content,
         title: `导出离线插件包 · ${record.manifest.name}`,
-        mimeType: 'application/json',
+        mimeType: 'application/octet-stream',
       });
       if (res.cancelled) return false;
       if (res.saved) {
         echoSystem.haptic('success');
-        ui.showToast(res.path ? `已导出「${record.manifest.name}」至本地` : `已导出「${record.manifest.name}」离线包`);
+        ui.showToast(res.path ? `已导出「${record.manifest.name}」(.melune)` : `已导出「${record.manifest.name}」离线包`);
         return true;
       }
       ui.showToast(res.message || '导出插件失败', 3000);
@@ -1308,17 +1369,17 @@ export const usePluginsStore = defineStore('plugins', () => {
         list.map((p) => ({ manifest: p.manifest, code: p.code })),
       );
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const fileName = `melune-plugins-backup-${stamp}.melune-pack.json`;
+      const fileName = `melune-plugins-backup-${stamp}.melune`;
       const res = await echoSystem.saveOrShareTextFile({
         fileName,
         content,
         title: `备份全部 ${list.length} 款弥音插件`,
-        mimeType: 'application/json',
+        mimeType: 'application/octet-stream',
       });
       if (res.cancelled) return false;
       if (res.saved) {
         echoSystem.haptic('success');
-        ui.showToast(`已打包导出 ${list.length} 款已安装插件备份`);
+        ui.showToast(`已打包导出 ${list.length} 款已安装插件备份 (.melune)`);
         return true;
       }
       ui.showToast(res.message || '批量导出插件失败', 3000);
@@ -1656,6 +1717,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     clearPendingReturnToHub,
     consumePendingReturnToHub,
     pendingReview,
+    pendingLocalImport,
     defaultRegistryDismissed,
     defaultLoading,
     defaultLoadError,
@@ -1685,6 +1747,9 @@ export const usePluginsStore = defineStore('plugins', () => {
     getPluginWorkbenchRoute,
     enqueueMediaDownload,
     installLocalPluginBundle,
+    requestLocalPluginImportReview,
+    cancelLocalImportReview,
+    confirmLocalPluginImport,
     exportPluginBundle,
     exportAllInstalledPlugins,
     hasKaraokeCapability,

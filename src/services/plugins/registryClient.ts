@@ -283,6 +283,38 @@ export interface SerializedPluginPackFile {
   }>;
 }
 
+export const MELUNE_PLUGIN_FILE_EXT = '.melune';
+
+export function isSupportedPluginBundleFileName(fileName: string): boolean {
+  const lower = String(fileName || '').trim().toLowerCase();
+  return (
+    lower.endsWith('.melune') ||
+    lower.endsWith('.melune-ext.json') ||
+    lower.endsWith('.melune-pack.json') ||
+    lower.endsWith('.json')
+  );
+}
+
+/**
+ * Strips remote store metadata (`downloadUrl`, `homepage`) from offline exported bundles so
+ * shared `.melune` packages remain 100% self-contained with zero stale GitHub links.
+ */
+function sanitizeManifestForOfflineExport(
+  manifest: MelunePluginManifest,
+  actualSha: string,
+): MelunePluginManifest {
+  const validated = validatePluginManifest({
+    ...manifest,
+    downloadUrl: undefined,
+    homepage: undefined,
+    sha256: actualSha,
+  });
+  const clean: MelunePluginManifest = { ...validated };
+  delete clean.downloadUrl;
+  delete clean.homepage;
+  return clean;
+}
+
 export function serializePluginBundleJson(input: {
   manifest: MelunePluginManifest;
   code: string;
@@ -292,7 +324,7 @@ export function serializePluginBundleJson(input: {
     throw new Error('插件代码为空，无法导出');
   }
   const actualSha = computeUtf8Sha256Hex(code);
-  const manifest = validatePluginManifest({ ...input.manifest, sha256: actualSha });
+  const manifest = sanitizeManifestForOfflineExport(input.manifest, actualSha);
   const payload: SerializedPluginBundleFile = {
     format: 'melune-ext-bundle/v1',
     exportedAt: new Date().toISOString(),
@@ -311,7 +343,7 @@ export function serializePluginPackJson(
   const plugins = items.map((item) => {
     const code = String(item.code || '');
     const actualSha = computeUtf8Sha256Hex(code);
-    const manifest = validatePluginManifest({ ...item.manifest, sha256: actualSha });
+    const manifest = sanitizeManifestForOfflineExport(item.manifest, actualSha);
     return { manifest, code };
   });
   const payload: SerializedPluginPackFile = {

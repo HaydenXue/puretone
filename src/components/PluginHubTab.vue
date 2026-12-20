@@ -69,7 +69,7 @@ async function handleLocalBundleFileChange(ev: Event) {
   importingBundle.value = true;
   try {
     const text = await file.text();
-    const ok = await plugins.installLocalPluginBundle(text);
+    const ok = plugins.requestLocalPluginImportReview(text, file.name);
     if (ok) {
       activeSubTab.value = 'installed';
       showMenuPanel.value = false;
@@ -377,21 +377,20 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         />
       </label>
 
-      <!-- 1-Tap Local Offline Plugin Bundle Importer (.melune-ext.json) -->
+      <!-- 1-Tap Local Offline Plugin Bundle Importer (.melune / legacy .json) -->
       <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 min-w-0">
           <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
             <Icon :icon="iconFileImport" class="w-4.5 h-4.5" />
           </div>
           <div class="min-w-0">
-            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地扩展包</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">支持单个 .melune-ext.json 或全量备份 .melune-pack.json</div>
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地插件包</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">支持 .melune 单包/合集（兼容旧版 .json，也可在微信中直接用弥音打开）</div>
           </div>
         </div>
         <input
           ref="localBundleInputRef"
           type="file"
-          accept=".json,.melune-ext.json,.melune-pack.json,application/json"
           class="hidden"
           @change="handleLocalBundleFileChange"
         />
@@ -648,7 +647,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             <Icon :icon="iconFileExport" class="w-4 h-4 am-accent-text shrink-0" />
             <span class="truncate">{{ exportingAll ? '正在打包导出全部插件…' : `一键导出全部 ${plugins.installed.length} 款插件离线备份` }}</span>
           </span>
-          <span class="text-[11px] am-accent-text shrink-0">.melune-pack.json</span>
+          <span class="text-[11px] am-accent-text shrink-0">.melune</span>
         </button>
       </section>
 

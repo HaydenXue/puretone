@@ -71,6 +71,8 @@ public class EchoSystemPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
         CAPPluginMethod(name: "launchWeChatScanWithQr", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveImageToGallery", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareImage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareTextFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumePendingPluginBundle", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareQrToWeChat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startAudioMatchCapture", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAudioMatchSnapshot", returnType: CAPPluginReturnPromise),
@@ -97,12 +99,72 @@ public class EchoSystemPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
     // Shared status bar & deep-link state accessed by MeluneBridgeViewController & AppDelegate
     static var preferDarkStatusBar: Bool = true
     private static var pendingDeepLink: String = ""
+    private static let pluginBundleLock = NSLock()
+    private static var pendingPluginBundleFileName: String = ""
+    private static var pendingPluginBundleContent: String = ""
     private static weak var sharedInstance: EchoSystemPlugin?
 
     static func recordIncomingDeepLink(_ url: String) {
         pendingDeepLink = url
         if let inst = sharedInstance {
             inst.notifyListeners("deepLink", data: ["url": url])
+        }
+    }
+
+    private static func consumePendingPluginBundleDict() -> [String: String]? {
+        pluginBundleLock.lock()
+        defer { pluginBundleLock.unlock() }
+        guard !pendingPluginBundleContent.isEmpty else { return nil }
+        let payload: [String: String] = [
+            "fileName": pendingPluginBundleFileName.isEmpty ? "plugin.melune" : pendingPluginBundleFileName,
+            "content": pendingPluginBundleContent,
+        ]
+        pendingPluginBundleFileName = ""
+        pendingPluginBundleContent = ""
+        return payload
+    }
+
+    static func recordIncomingPluginFileUrl(_ url: URL) {
+        guard url.isFileURL else { return }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        if let attrs = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let fileSize = attrs.fileSize,
+           fileSize > 2 * 1024 * 1024 {
+            return
+        }
+        guard let data = try? Data(contentsOf: url),
+              data.count <= 2 * 1024 * 1024,
+              let raw = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("{") else { return }
+        let fileName = url.lastPathComponent.isEmpty ? "plugin.melune" : url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        let looksLikeBundle =
+            ext == "melune" ||
+            text.contains("\"melune-ext-bundle/") ||
+            text.contains("\"melune-ext-pack/") ||
+            (ext == "json" && text.contains("\"melune-ext/v1\""))
+        guard looksLikeBundle else { return }
+
+        if let inst = sharedInstance, inst.hasListeners("incomingPluginBundle") {
+            DispatchQueue.main.async {
+                inst.notifyListeners("incomingPluginBundle", data: [
+                    "fileName": fileName,
+                    "content": text,
+                ])
+            }
+        } else {
+            pluginBundleLock.lock()
+            pendingPluginBundleFileName = fileName
+            pendingPluginBundleContent = text
+            pluginBundleLock.unlock()
         }
     }
 
@@ -541,8 +603,9 @@ public class EchoSystemPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         let pending = Self.pendingDeepLink
         Self.pendingDeepLink = ""
+        let pendingBundle = Self.consumePendingPluginBundleDict()
 
-        call.resolve([
+        var payload: [String: Any] = [
             "openNowPlaying": false,
             "pendingDeepLink": pending,
             "playbackServiceActive": EchoAudioEngineCore.shared.isPlaying,
@@ -551,7 +614,19 @@ public class EchoSystemPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
             "detectedFormFactor": isPad ? "tablet" : "phone",
             "detectedFormFactorReason": isPad ? "ios_ipad" : "ios_iphone",
             "isUltraWide": false,
-        ])
+        ]
+        if let pendingBundle = pendingBundle {
+            payload["pendingPluginBundle"] = pendingBundle
+        }
+        call.resolve(payload)
+    }
+
+    @objc func consumePendingPluginBundle(_ call: CAPPluginCall) {
+        if let pendingBundle = Self.consumePendingPluginBundleDict() {
+            call.resolve(["bundle": pendingBundle])
+        } else {
+            call.resolve([:])
+        }
     }
 
     @objc func checkNotificationPermission(_ call: CAPPluginCall) {
@@ -1235,6 +1310,47 @@ public class EchoSystemPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDele
             }
             vc.present(activity, animated: true)
             call.resolve(["launched": true])
+        }
+    }
+
+    @objc func shareTextFile(_ call: CAPPluginCall) {
+        let rawName = (call.getString("fileName") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = call.getString("content") ?? ""
+        guard !content.isEmpty else {
+            call.reject("Missing content")
+            return
+        }
+        let cleaned = rawName
+            .replacingOccurrences(of: "[^a-zA-Z0-9._-]", with: "_", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let baseName = cleaned.isEmpty ? "melune-plugin.melune" : cleaned
+        let lower = baseName.lowercased()
+        let safeName = (lower.hasSuffix(".melune") || lower.hasSuffix(".json")) ? baseName : "\(baseName).melune"
+
+        let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+        do {
+            try content.write(to: outUrl, atomically: true, encoding: .utf8)
+        } catch {
+            call.resolve(["saved": false, "launched": false, "message": error.localizedDescription])
+            return
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let vc = self?.bridge?.viewController else {
+                call.resolve(["saved": false, "launched": false, "message": "无法打开系统分享面板"])
+                return
+            }
+            let activity = UIActivityViewController(activityItems: [outUrl], applicationActivities: nil)
+            if let pop = activity.popoverPresentationController {
+                pop.sourceView = vc.view
+                pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
+            }
+            vc.present(activity, animated: true)
+            call.resolve([
+                "saved": true,
+                "launched": true,
+                "path": outUrl.path,
+            ])
         }
     }
 

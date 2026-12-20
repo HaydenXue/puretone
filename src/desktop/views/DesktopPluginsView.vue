@@ -103,12 +103,9 @@ async function handleLocalBundleFileChange(ev: Event) {
   importingBundle.value = true;
   try {
     const text = await file.text();
-    const ok = await plugins.installLocalPluginBundle(text);
+    const ok = plugins.requestLocalPluginImportReview(text, file.name);
     if (ok) {
       activeTab.value = 'installed';
-      if (visibleInstalled.value.length) {
-        selectedPluginId.value = visibleInstalled.value[0].manifest.id;
-      }
     }
   } finally {
     importingBundle.value = false;
@@ -260,7 +257,7 @@ onMounted(() => {
             <input
               ref="localBundleInputRef"
               type="file"
-              accept=".json,.melune-ext.json,.melune-pack.json,application/json"
+              accept=".melune,.json,.melune-ext.json,.melune-pack.json,application/json"
               class="hidden"
               @change="handleLocalBundleFileChange"
             />
