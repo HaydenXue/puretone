@@ -14,6 +14,7 @@ import iconSettings from '@iconify/icons-tabler/settings';
 import iconX from '@iconify/icons-tabler/x';
 import iconCode from '@iconify/icons-tabler/code';
 import iconFileImport from '@iconify/icons-tabler/file-import';
+import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
@@ -53,6 +54,7 @@ const sourceInput = ref('');
 const adding = ref(false);
 const checkingAll = ref(false);
 const localBundleInputRef = ref<HTMLInputElement | null>(null);
+const exportingAll = ref(false);
 const importingBundle = ref(false);
 
 function triggerLocalBundlePick() {
@@ -140,6 +142,17 @@ function switchSubTab(next: HubSubTab) {
   activeSubTab.value = next;
   if (next === 'store') {
     void plugins.syncRegistriesIfStale();
+  }
+}
+
+async function handleExportAllBundles() {
+  if (exportingAll.value || !plugins.installed.length) return;
+  echoSystem.haptic('light');
+  exportingAll.value = true;
+  try {
+    await plugins.exportAllInstalledPlugins();
+  } finally {
+    exportingAll.value = false;
   }
 }
 
@@ -372,13 +385,13 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           </div>
           <div class="min-w-0">
             <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地扩展包</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">选择 .melune-ext.json 离线一键安装</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">支持单个 .melune-ext.json 或全量备份 .melune-pack.json</div>
           </div>
         </div>
         <input
           ref="localBundleInputRef"
           type="file"
-          accept=".json,.melune-ext.json,application/json"
+          accept=".json,.melune-ext.json,.melune-pack.json,application/json"
           class="hidden"
           @change="handleLocalBundleFileChange"
         />
@@ -390,6 +403,28 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           @click="triggerLocalBundlePick"
         >
           {{ importingBundle ? '导入中…' : '选择文件' }}
+        </button>
+      </div>
+
+      <!-- 1-Tap Export All Installed Plugins Backup (.melune-pack.json) -->
+      <div v-if="plugins.installed.length > 0" class="pt-3 am-hairline-t flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+            <Icon :icon="iconFileExport" class="w-4.5 h-4.5" />
+          </div>
+          <div class="min-w-0">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">备份全部已装插件</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">打包导出当前 {{ plugins.installed.length }} 款扩展，换机可离线恢复</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+          :disabled="exportingAll"
+          data-mobile-export-all-plugins
+          @click="handleExportAllBundles"
+        >
+          {{ exportingAll ? '导出中…' : '导出备份' }}
         </button>
       </div>
 
@@ -601,6 +636,20 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          class="w-full h-10 rounded-[16px] bg-[var(--bg-card)] border-0 shadow-xs px-4 flex items-center justify-between text-[12.5px] font-semibold text-[var(--text-secondary)] am-row-press"
+          :disabled="exportingAll"
+          data-mobile-installed-backup-bar
+          @click="handleExportAllBundles"
+        >
+          <span class="inline-flex items-center gap-2 min-w-0 truncate">
+            <Icon :icon="iconFileExport" class="w-4 h-4 am-accent-text shrink-0" />
+            <span class="truncate">{{ exportingAll ? '正在打包导出全部插件…' : `一键导出全部 ${plugins.installed.length} 款插件离线备份` }}</span>
+          </span>
+          <span class="text-[11px] am-accent-text shrink-0">.melune-pack.json</span>
+        </button>
       </section>
 
       <!-- Clean Minimal Empty State -->

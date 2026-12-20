@@ -36,6 +36,51 @@ export interface DesktopContextMenuState {
   playlistContext: PlaylistActionContext | null;
 }
 
+export const DESKTOP_VOLUME_STORAGE_KEY = 'melune.desktop.volume.v1';
+
+interface PersistedDesktopVolume {
+  volume: number;
+  muted: boolean;
+  volumeBeforeMute: number;
+}
+
+function readPersistedDesktopVolume(): PersistedDesktopVolume {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { volume: 0.85, muted: false, volumeBeforeMute: 0.85 };
+    }
+    const raw = localStorage.getItem(DESKTOP_VOLUME_STORAGE_KEY);
+    if (!raw) return { volume: 0.85, muted: false, volumeBeforeMute: 0.85 };
+    const parsed = JSON.parse(raw) as Partial<PersistedDesktopVolume>;
+    const volRaw = typeof parsed.volume === 'number' && Number.isFinite(parsed.volume) ? parsed.volume : 0.85;
+    const cleanVol = Math.max(0, Math.min(1, volRaw));
+    const beforeRaw =
+      typeof parsed.volumeBeforeMute === 'number' && Number.isFinite(parsed.volumeBeforeMute)
+        ? parsed.volumeBeforeMute
+        : cleanVol > 0.001
+          ? cleanVol
+          : 0.85;
+    const cleanBefore = Math.max(0.05, Math.min(1, beforeRaw));
+    const isMuted = Boolean(parsed.muted) || cleanVol <= 0.001;
+    return {
+      volume: isMuted ? 0 : cleanVol,
+      muted: isMuted,
+      volumeBeforeMute: cleanBefore,
+    };
+  } catch {
+    return { volume: 0.85, muted: false, volumeBeforeMute: 0.85 };
+  }
+}
+
+function persistDesktopVolume(state: PersistedDesktopVolume): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(DESKTOP_VOLUME_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const useDesktopStore = defineStore('desktop', () => {
   const sidebarCollapsed = ref(false);
   const inspectorOpen = ref(typeof window !== 'undefined' && window.innerWidth >= 1220);
@@ -53,9 +98,10 @@ export const useDesktopStore = defineStore('desktop', () => {
   const locateCurrentSeq = ref(0);
   const pageFilterFocusSeq = ref(0);
   const trayHintVisible = ref(false);
-  const volume = ref(0.85);
-  const muted = ref(false);
-  const volumeBeforeMute = ref(0.85);
+  const initialAudioVol = readPersistedDesktopVolume();
+  const volume = ref(initialAudioVol.volume);
+  const muted = ref(initialAudioVol.muted);
+  const volumeBeforeMute = ref(initialAudioVol.volumeBeforeMute);
 
   const windowState = ref<DesktopWindowState>({
     maximized: false,
@@ -266,6 +312,11 @@ export const useDesktopStore = defineStore('desktop', () => {
     if (clean > 0.001) {
       volumeBeforeMute.value = clean;
     }
+    persistDesktopVolume({
+      volume: volume.value,
+      muted: muted.value,
+      volumeBeforeMute: volumeBeforeMute.value,
+    });
     void echoPlayer.setVolume(clean);
   }
 
@@ -278,11 +329,21 @@ export const useDesktopStore = defineStore('desktop', () => {
       const restore = Math.max(0.15, volumeBeforeMute.value || 0.85);
       muted.value = false;
       volume.value = restore;
+      persistDesktopVolume({
+        volume: volume.value,
+        muted: muted.value,
+        volumeBeforeMute: volumeBeforeMute.value,
+      });
       void echoPlayer.setVolume(restore);
     } else {
       volumeBeforeMute.value = volume.value;
       muted.value = true;
       volume.value = 0;
+      persistDesktopVolume({
+        volume: volume.value,
+        muted: muted.value,
+        volumeBeforeMute: volumeBeforeMute.value,
+      });
       void echoPlayer.setVolume(0);
     }
   }

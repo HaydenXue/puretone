@@ -15,6 +15,7 @@ import iconX from '@iconify/icons-tabler/x';
 import iconPin from '@iconify/icons-tabler/pin';
 import iconPinnedOff from '@iconify/icons-tabler/pinned-off';
 import iconFileImport from '@iconify/icons-tabler/file-import';
+import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconExternalLink from '@iconify/icons-tabler/external-link';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconMenu2 from '@iconify/icons-tabler/menu-2';
@@ -53,6 +54,8 @@ const repoUrlInput = ref('');
 const addingRepo = ref(false);
 const localBundleInputRef = ref<HTMLInputElement | null>(null);
 const importingBundle = ref(false);
+const exportingSingle = ref(false);
+const exportingAll = ref(false);
 
 const visibleInstalled = computed(() => getDesktopVisibleInstalledPlugins(plugins.installed));
 const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries));
@@ -181,6 +184,26 @@ async function submitAddRegistry() {
   }
 }
 
+async function handleExportSingle(id: string) {
+  if (exportingSingle.value) return;
+  exportingSingle.value = true;
+  try {
+    await plugins.exportPluginBundle(id);
+  } finally {
+    exportingSingle.value = false;
+  }
+}
+
+async function handleExportAll() {
+  if (exportingAll.value || !visibleInstalled.value.length) return;
+  exportingAll.value = true;
+  try {
+    await plugins.exportAllInstalledPlugins(visibleInstalled.value.map((p) => p.manifest.id));
+  } finally {
+    exportingAll.value = false;
+  }
+}
+
 async function handleUninstall(id: string) {
   await plugins.uninstallPlugin(id);
   if (selectedPluginId.value === id) {
@@ -211,7 +234,7 @@ onMounted(() => {
             </p>
           </div>
 
-          <div class="flex items-center flex-wrap gap-1.5 shrink-0">
+          <div class="flex items-center flex-wrap gap-1.5 min-w-0 max-w-full">
             <button
               v-if="activeTab === 'installed' && visibleInstalled.length > 0"
               type="button"
@@ -237,7 +260,7 @@ onMounted(() => {
             <input
               ref="localBundleInputRef"
               type="file"
-              accept=".json,.melune-ext.json,application/json"
+              accept=".json,.melune-ext.json,.melune-pack.json,application/json"
               class="hidden"
               @change="handleLocalBundleFileChange"
             />
@@ -250,6 +273,18 @@ onMounted(() => {
             >
               <Icon :icon="iconFileImport" class="w-4 h-4" />
               <span>{{ importingBundle ? '导入中…' : '导入本地包' }}</span>
+            </button>
+
+            <button
+              v-if="visibleInstalled.length > 0"
+              type="button"
+              class="dt-ghost-btn"
+              :disabled="exportingAll"
+              data-desktop-export-all-plugins
+              @click="handleExportAll"
+            >
+              <Icon :icon="iconFileExport" class="w-4 h-4" />
+              <span>{{ exportingAll ? '导出中…' : '导出全部' }}</span>
             </button>
 
             <button type="button" class="dt-ghost-btn" :disabled="plugins.busy" @click="handleRefresh">
@@ -520,6 +555,16 @@ onMounted(() => {
               >
                 <Icon :icon="iconInfoCircle" class="w-4 h-4" />
                 <span>{{ t('desktop.ext.detailsView') }}</span>
+              </button>
+              <button
+                type="button"
+                class="dt-ghost-btn"
+                :disabled="exportingSingle"
+                data-desktop-export-plugin-btn
+                @click="handleExportSingle(selectedInstalled.manifest.id)"
+              >
+                <Icon :icon="iconFileExport" class="w-4 h-4" />
+                <span>{{ exportingSingle ? '导出中…' : '导出离线包' }}</span>
               </button>
               <button
                 type="button"

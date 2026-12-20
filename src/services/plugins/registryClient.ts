@@ -260,17 +260,70 @@ export function resolvePluginDownloadUrl(manifest: MelunePluginManifest, registr
   return joined;
 }
 
-export function parseLocalPluginBundleJson(rawJsonText: string): {
+export interface ParsedLocalPluginBundle {
   manifest: MelunePluginManifest;
   code: string;
   sha256: string;
-} {
-  let parsed: any;
-  try {
-    parsed = JSON.parse(String(rawJsonText || ''));
-  } catch {
-    throw new Error('本地插件包不是有效的 JSON 文件');
+}
+
+export interface SerializedPluginBundleFile {
+  format: 'melune-ext-bundle/v1';
+  exportedAt: string;
+  manifest: MelunePluginManifest;
+  code: string;
+}
+
+export interface SerializedPluginPackFile {
+  format: 'melune-ext-pack/v1';
+  exportedAt: string;
+  count: number;
+  plugins: Array<{
+    manifest: MelunePluginManifest;
+    code: string;
+  }>;
+}
+
+export function serializePluginBundleJson(input: {
+  manifest: MelunePluginManifest;
+  code: string;
+}): string {
+  const code = String(input.code || '');
+  if (!code.trim()) {
+    throw new Error('插件代码为空，无法导出');
   }
+  const actualSha = computeUtf8Sha256Hex(code);
+  const manifest = validatePluginManifest({ ...input.manifest, sha256: actualSha });
+  const payload: SerializedPluginBundleFile = {
+    format: 'melune-ext-bundle/v1',
+    exportedAt: new Date().toISOString(),
+    manifest,
+    code,
+  };
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+export function serializePluginPackJson(
+  items: Array<{ manifest: MelunePluginManifest; code: string }>,
+): string {
+  if (!items.length) {
+    throw new Error('当前没有可导出的已安装插件');
+  }
+  const plugins = items.map((item) => {
+    const code = String(item.code || '');
+    const actualSha = computeUtf8Sha256Hex(code);
+    const manifest = validatePluginManifest({ ...item.manifest, sha256: actualSha });
+    return { manifest, code };
+  });
+  const payload: SerializedPluginPackFile = {
+    format: 'melune-ext-pack/v1',
+    exportedAt: new Date().toISOString(),
+    count: plugins.length,
+    plugins,
+  };
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+function parseSingleBundleObject(parsed: any): ParsedLocalPluginBundle {
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('本地插件包格式无效');
   }
@@ -289,6 +342,43 @@ export function parseLocalPluginBundleJson(rawJsonText: string): {
   rawManifest.sha256 = actualSha;
   const manifest = validatePluginManifest(rawManifest);
   return { manifest, code, sha256: actualSha };
+}
+
+export function parseLocalPluginBundleJson(rawJsonText: string): ParsedLocalPluginBundle {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(String(rawJsonText || ''));
+  } catch {
+    throw new Error('本地插件包不是有效的 JSON 文件');
+  }
+  return parseSingleBundleObject(parsed);
+}
+
+/**
+ * Parses EITHER a single `.melune-ext.json` bundle OR a multi-plugin `.melune-pack.json` backup archive.
+ * Every bundle undergoes strict SHA-256 tamper verification and manifest schema validation.
+ */
+export function parseLocalPluginImportJson(rawJsonText: string): {
+  isPack: boolean;
+  bundles: ParsedLocalPluginBundle[];
+} {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(String(rawJsonText || ''));
+  } catch {
+    throw new Error('本地插件包不是有效的 JSON 文件');
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('本地插件包格式无效');
+  }
+  if (Array.isArray(parsed.plugins)) {
+    if (parsed.plugins.length === 0) {
+      throw new Error('备份包内没有可导入的插件');
+    }
+    const bundles = parsed.plugins.map((entry: any) => parseSingleBundleObject(entry));
+    return { isPack: true, bundles };
+  }
+  return { isPack: false, bundles: [parseSingleBundleObject(parsed)] };
 }
 
 /**

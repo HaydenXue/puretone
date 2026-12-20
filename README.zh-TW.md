@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <strong>五塊螢幕，同一個播放器。</strong>專為 <strong>Windows PC</strong> 與 <strong>Android 手機 / 平板 / 車機 / TV</strong>（單一通用 APK 自動適配）打造的液態玻璃開源音樂客戶端，原生相容酷狗概念版曲庫、私人雲端硬碟與多音源擴充，純端側無廣告、雙端獨立原生音訊引擎。<em>音樂終會停止，餘音卻可以綿延。</em>
+  <strong>七塊螢幕，同一個播放器。</strong>專為 <strong>Windows / macOS PC</strong>、<strong>iOS / iPadOS</strong> 與 <strong>Android 手機 / 平板 / 車機 / TV</strong>（單一通用 APK 自動適配）打造的液態玻璃開源音樂客戶端，純端側無廣告、獨立原生音訊引擎與純淨外掛沙盒。<em>音樂終會停止，餘音卻可以綿延。</em>
 </p>
 
 <p align="center">
@@ -41,10 +41,10 @@
 | --- | --- | --- |
 | **五端合一形態** | **Windows PC (~5 MB)** + **單一通用 Android APK** 自動辨識**手機 / 平板 / 車機座艙 / Android TV**，不收車機/電視會員 | 多端割裂、車機電視常彈會員或開屏廣告 |
 | **原生音訊引擎** | 純 Rust **雙卡座無縫混音** · 原生 **DSD64–256** · 10 段 32-bit EQ · FFT 空間捲積 · **真實解碼規格上報 & 誠實音質上限** | 瀏覽器 `<audio>` 軟混、音質標示虛高 |
-| **多音源 & 雲端硬碟** | **雙端原生網頁安全登入**（零 2046 / -462）聚合 **酷狗 / 網易雲 / QQ 音樂 / 汽水音樂** + **雙端私人雲端上傳**與裝置管理 | 單一曲庫、手動複製 Cookie 或缺雲端同步 |
+| **本機曲庫 & 雲端硬碟** | 原生 **FLAC / MP3 / DSD 內嵌封面與歌詞掃描** + **雙端私人雲端上傳**與線上裝置管理 | 缺本機無損標籤解析或雲端同步 |
 | **弱網 & 藍牙體驗** | **4.0 秒環形緩衝 + 2.2 秒滯回防抖 + HTTP Range 續傳**；藍牙熱插拔自動切換 A2DP（規避免持 HFP） | 弱網高頻卡頓、連藍牙常需重啟 App |
 | **零後端跨端協同** | **「彌音接力 2.0」**：手機 ↔ 平板 ↔ PC ↔ TV 區網免密互控、續播提醒、**區網無損直傳 & 家庭 NAS 串流** | 依賴第三方雲服或無多端接力 |
-| **液態玻璃 & 隱私** | **光學折射液態玻璃** · 系統級零閃爍折疊與抽屜 · **`melune-ext/v1` 13 款沙盒外掛** · 硬體加密 · GPL-3.0 永久免費 0 廣告 | 閉源黑盒、閃爍卡頓或廣告彈窗堆砌 |
+| **液態玻璃 & 隱私** | **光學折射液態玻璃** · 系統級零閃爍折疊與抽屜 · **`melune-ext/v1` 純淨沙盒外掛 & 離線包匯出** · 硬體加密 · GPL-3.0 永久免費 0 廣告 | 閉源黑盒、閃爍卡頓或廣告彈窗堆砌 |
 
 > 💡 **喜歡彌音？** 點擊右上角 ⭐ **Star** 支持迭代，歡迎加入 [Discussions](https://github.com/HaydenXue/puretone/discussions) 一起討論下一代特性！
 
@@ -54,8 +54,8 @@
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-01-cover.webp" alt="彌音 v2.8.3 五塊螢幕，同一個播放器" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-02-multisource.webp" alt="外掛化多音源聚合搜尋與優先順序" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-01-cover.webp" alt="彌音五塊螢幕，同一個播放器" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v28-light-05-connect.webp" alt="彌音接力跨端互聯" /></td>
     <td align="center" width="25%"><img src="docs/screenshots/promo/v283-05-pc.webp" alt="Windows PC 液態玻璃三欄與側欄熱評" /></td>
     <td align="center" width="25%"><img src="docs/screenshots/promo/v283-03-phone.webp" alt="Android 手機光學液態玻璃與彌音接力" /></td>
   </tr>
@@ -83,7 +83,7 @@
     </tr>
     <tr>
       <td align="center" width="50%"><img src="docs/screenshots/tv-poster.webp" alt="Android TV OLED 防燒屏畫報屏保" /><br /><sub>TV 閒置 OLED 防燒屏畫報屏保</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-multisource.webp" alt="PC 多音源聚合搜尋" /><br /><sub>全端外掛化多音源聚合搜尋（酷狗 / 網易雲 / QQ / 汽水）</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-connect.webp" alt="PC 彌音接力工作台" /><br /><sub>彌音接力 2.0 協同工作台</sub></td>
     </tr>
   </table>
 
@@ -105,13 +105,13 @@
       <td align="center" width="25%"><img src="docs/screenshots/home-light.webp" alt="光學液態玻璃主頁" /><br /><sub>光學折射液態玻璃主頁</sub></td>
       <td align="center" width="25%"><img src="docs/screenshots/home-dark.webp" alt="深色 OLED 主頁" /><br /><sub>深色 OLED 主頁</sub></td>
       <td align="center" width="25%"><img src="docs/screenshots/np-moonsea.webp" alt="封面流體播放頁" /><br /><sub>封面流體播放頁</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/mobile-multisource.webp" alt="單行折疊多音源優先順序" /><br /><sub>多音源優先順序單行折疊</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/audio-workbench.webp" alt="4 標籤音訊工作台" /><br /><sub>4 標籤音訊與誠實音質台</sub></td>
     </tr>
     <tr>
       <td align="center" width="25%"><img src="docs/screenshots/mobile-connect.webp" alt="手機接力抽屜" /><br /><sub>彌音接力遙控抽屜</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/audio-workbench.webp" alt="4 標籤音訊工作台" /><br /><sub>4 標籤音訊與誠實音質台</sub></td>
       <td align="center" width="25%"><img src="docs/screenshots/stats-7d.webp" alt="Replay 聽歌檔案" /><br /><sub>Replay 檔案洞察</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/plugins-hub.webp" alt="沙盒擴充外掛商店" /><br /><sub>13 款官方沙盒外掛</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/landscape-vinyl.webp" alt="橫螢幕黑膠舞台" /><br /><sub>橫螢幕沉浸黑膠舞台</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/plugins-hub.webp" alt="純淨沙盒擴充中心" /><br /><sub>純淨沙盒外掛與離線包匯出匯入</sub></td>
     </tr>
   </table>
 
@@ -134,21 +134,21 @@
 
 ### 💻 Windows PC 桌面端（`v2.8.3` · Tauri v2 + Rust）
 - **純 Rust 雙卡座防爆音引擎**：`Symphonia` + 原生 **DSD64–256** + `cpal` 音效卡直出；內建 10 段 EQ、FFT 捲積空間音效（支援本機 `.irs/.wav` 匯入/刪除）、BS.1770 響度均衡（`-11 ~ -18 LUFS`）、4.0s 弱網緩衝滯回防抖、藍牙 A2DP 熱插拔自動切路由，以及**按實播上限自動置灰不可用高音質檔位**。
-- **獨立隔離 WebView2 官方網頁登入**：Rust 側獨立設定目錄（`web-auth-profile`、零 Tauri IPC 暴露）承載官方安全登入，配合三大音源外掛實現零風控一鍵同步網易雲 / QQ 音樂 / 汽水音樂歌單。
+- **純淨隔離與代理感知更新**：獨立 WebView 設定目錄零 IPC 暴露；更新器自動辨識 Windows / macOS 系統代理並並行測速擇優線路，支援音量記憶與懸浮視窗座標持久化。
 - **液態玻璃三欄 & 私人雲端工作台**：零白邊滾輪側欄、真透明系統匣控制台、底部獨立懸浮彈窗（矮視窗自適應限高）、原生 Apple 風格私人音樂雲端上傳（單曲/整資料夾/手動匹配封面歌詞）、線上登入裝置管理、2,000+ 曲目虛擬捲動與沉浸黑膠唱片舞台。
 - **全端對稱「彌音接力 2.0」**：雙向 TCP 免廣播發現、15 分鐘內暫停續播膠囊、遠端待播佇列點播、區網無損直傳（FLAC/DSD 傳完即播）與家庭無損 NAS 串流。
 
 ### 📱 Android 四端通用 APK（`v2.8.3` · Capacitor 7 + Media3）
 - **單一安裝包覆蓋手機 · 平板 · 車機 · Android TV**：自動辨識標準及主流車機（比亞迪 DiLink / 8155 / 8295 / 億咖通 / 德賽西威 / 深藍 / 阿維塔 / 領克 / UIS7862 / TS10 等）與 Android TV / 極米 / 堅果 / 當貝等投影盒子；支援 12 秒防誤觸切換預覽與寬螢幕自動隱藏懸浮出口。
-- **車機駕駛艙 & TV 客廳大螢幕**：共用手機端 0ms SQLite 歌單快照 + 全量漸進分頁（上限 5,000+ 首 + 120 首分批 60fps 渲染 + 100% 全曲入隊）；車機提供日夜防眩光座艙、駕駛場景電台、多音源搜尋與原生無裁切大開關；TV 提供 10-Foot 遙控器焦點導覽（臨底自動預擴）、KTV 逐字大螢幕歌詞、快捷抽屜與 OLED 防燒屏畫報屏保。
+- **車機駕駛艙 & TV 客廳大螢幕**：共用手機端 0ms SQLite 歌單快照 + 全量漸進分頁（上限 5,000+ 首 + 120 首分批 60fps 渲染 + 100% 全曲入隊）；車機提供日夜防眩光座艙、方向盤媒體鍵監聽與內嵌擴充檢視；TV 提供 10-Foot 遙控器焦點導覽（適配 960px 邏輯寬螢幕）、KTV 逐字大螢幕歌詞、快捷抽屜與 OLED 防燒屏畫報屏保。
 - **旗艦私人音樂雲端 & 帳號安全**：支援單曲/整資料夾/本機曲庫一鍵同步至酷狗私人雲端並手動匹配正版歌詞封面；新增「登入裝置管理」，折疊歸組多端工作階段並支援一鍵踢下線。
 - **誠實音質 & 4 標籤專業聲學工作台**：Android Media3 即時上報真實硬體解碼 `audioSpec` 並按實播上限自動置灰不可用高檔位；支援 7 大雲端音效（伴奏/人聲 0ms 秒切）、54 品牌耳機空間捲積（1,200+ 預設 + 本機 `.irs/.wav`）、32-bit 10 段 EQ 與無縫/淡入淡出/智慧節奏過渡。
 - **光學折射液態玻璃 & 系統級零閃爍**：真實光學折射底部膠囊、預設零白屏冷啟動、純高度測量折疊引擎 `SmoothCollapse` 根治設定頁與彈窗閃爍；支援 120Hz KRC 逐字雙語/羅馬音歌詞、原生 Kotlin 桌面懸浮歌詞、Android 16 即時活動/廠商靈動島標準協定與抗 Doze 睡眠定時。
 
-### 🧩 沙盒擴充外掛生態（`melune-ext/v1` · 13 款官方擴充）
-主程式保持極簡合規，所有進階擴充均託管於官方獨立源 [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins)（Android `melune-registry.json` 與 PC `melune-desktop-registry.json` 雙端隔離，按需安裝、強制 SHA-256 校驗、零明文 Token 暴露、雙端原生內建網頁安全登入橋接）：
-- **三大外部音源**：**網易雲源 v1.6.0** · **QQ 音樂 v1.4.0** · **汽水音樂 v1.3.0**（聚合搜尋 + 自訂多音源優先順序 + 官方網頁安全登入同步個人歌單）。
-- **10 款核心工具**：**彌音接力 2.0** · **音源解灰 2.0** · **歌曲下載 1.2**（64 KB 串流標籤/封面/歌詞內嵌） · **本機音樂 2.5**（支援 DSD/FLAC/ID3v2） · **聽歌識曲 2.0** · **封面視界 3.1**（3D 封面牆 / 蜂窩牆） · **歌單匯入 2.0** · **歌詞淨化** · **每日簽到** · **自動組隊**。
+### 🧩 純淨沙盒擴充生態（`melune-ext/v1` · 7 款官方合規外掛）
+主程式與官方商店嚴格遵守開源合規原則，不託管、不分發任何第三方平台版權抓取、自動化權益或下載外掛；官方源 [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins) 僅收錄純工具、視覺與中性協定擴充（強制 SHA-256 校驗、零明文 Token 暴露）：
+- **7 款官方純淨擴充**：**彌音接力 2.0** · **封面視界 3.2**（流光黑膠畫廊 / 3D 倒影 CoverFlow / 蜂窩牆） · **本機音樂 2.5**（SAF/MediaStore 無損掃描與內嵌封面歌詞讀取） · **聽歌識曲 2.0** · **歌詞淨化** · **歌單匯入 2.0** · **自訂音源空殼適配器**（零內建源，需使用者確認免責後自主匯入）。
+- **離線匯出與跨裝置備份**：全端內建**單外掛匯出（`.melune-ext.json`）**與**全量外掛備份匯出（`.melune-pack.json`）**及本機離線一鍵匯入，均附帶強制 SHA-256 防竄改校驗。
 - **開發者與演進文件**：👉 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ---
@@ -187,7 +187,7 @@
   <summary>🙏 鳴謝與靈感來源（點擊展開）</summary>
   <br />
 
-  - **靈感啟發**：[EchoMusic](https://github.com/hoowhoami/EchoMusic) · [md3Music](https://github.com/zzyoxml/md3Music) · [UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server) · [SPlayer](https://github.com/imsyy/SPlayer) · [MoeKoeMusic](https://github.com/MoeKoeMusic/MoeKoeMusic)
+  - **靈感啟發**：[EchoMusic](https://github.com/hoowhoami/EchoMusic) · [md3Music](https://github.com/zzyoxml/md3Music) · [SPlayer](https://github.com/imsyy/SPlayer) · [MoeKoeMusic](https://github.com/MoeKoeMusic/MoeKoeMusic)
   - **底層開源基石**：[KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) · [Tauri v2](https://v2.tauri.app/) & [Rust](https://www.rust-lang.org/)（Symphonia / cpal / lofty / souvlaki）· [Jetpack Media3](https://github.com/androidx/media) · [Capacitor](https://capacitorjs.com/) · [OkHttp](https://square.github.io/okhttp/) · [Vue 3](https://github.com/vuejs/core) · [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) · [Vite](https://github.com/vitejs/vite) & [Vitest](https://github.com/vitest-dev/vitest) · [Tabler Icons](https://github.com/tabler/tabler-icons) · [LRCLIB](https://github.com/tranxuanthang/lrclib) · 以及所有參與真機實測的社群夥伴（完整清單見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 </details>
 

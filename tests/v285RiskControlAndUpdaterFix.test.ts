@@ -32,8 +32,8 @@ describe('v2.8.5 Risk-Control Verification & Cross-Platform Updater Integrity', 
     expect(runtimeSrc).not.toContain('skipVerification: false');
     expect(runtimeSrc).toContain('structuredHeaders');
 
-    expect(resolveKugouRouteSourceLabel('/team/my')).toBe('自动组队活动');
-    expect(resolveKugouRouteSourceLabel('/youth/day/vip')).toBe('每日签到领 VIP');
+    expect(resolveKugouRouteSourceLabel('/team/my')).toBe('账号权益接口');
+    expect(resolveKugouRouteSourceLabel('/youth/day/vip')).toBe('账号权益接口');
     expect(resolveKugouRouteSourceLabel('/login/qr/check')).toBe('账号登录验证');
     expect(resolveKugouRouteSourceLabel('/user/detail')).toBe('账号资料与权益');
     expect(resolveKugouRouteSourceLabel('/song/url')).toBe('歌曲音频播放');

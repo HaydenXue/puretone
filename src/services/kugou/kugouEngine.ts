@@ -98,8 +98,7 @@ export function resolveKugouRouteSourceLabel(route?: string): string {
   const norm = String(route || '').trim().toLowerCase();
   if (!norm) return '酷狗接口';
   if (norm.startsWith('/login') || norm.startsWith('/captcha')) return '账号登录验证';
-  if (norm.startsWith('/team/')) return '自动组队活动';
-  if (norm.startsWith('/youth/')) return '每日签到领 VIP';
+  if (norm.startsWith('/team/') || norm.startsWith('/youth/')) return '账号权益接口';
   if (norm.startsWith('/user/cloud') || norm.startsWith('/cloud/')) return '私人音乐云盘';
   if (norm.startsWith('/user/playlist') || norm.startsWith('/playlist/')) return '歌单数据同步';
   if (norm.startsWith('/user/')) return '账号资料与权益';

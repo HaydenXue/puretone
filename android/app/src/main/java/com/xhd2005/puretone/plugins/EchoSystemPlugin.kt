@@ -2913,6 +2913,55 @@ class EchoSystemPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun shareTextFile(call: PluginCall) {
+        val rawName = call.getString("fileName")?.trim().orEmpty()
+        val content = call.getString("content") ?: ""
+        if (content.isEmpty()) {
+            call.reject("Missing content")
+            return
+        }
+        val title = call.getString("title")?.trim().takeIf { !it.isNullOrBlank() } ?: "导出离线插件包"
+        val mimeType = call.getString("mimeType")?.trim().takeIf { !it.isNullOrBlank() } ?: "application/json"
+        val safeName = rawName
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.')
+            .ifBlank { "melune-plugin.melune-ext.json" }
+            .let { if (it.endsWith(".json", ignoreCase = true)) it else "$it.json" }
+        ioExecutor.execute {
+            try {
+                val shareDir = File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
+                val outFile = File(shareDir, safeName)
+                outFile.writeText(content, Charsets.UTF_8)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TITLE, safeName)
+                    putExtra(Intent.EXTRA_SUBJECT, safeName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(shareIntent, title).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+                call.resolve(
+                    JSObject()
+                        .put("saved", true)
+                        .put("launched", true)
+                        .put("path", outFile.absolutePath),
+                )
+            } catch (e: Exception) {
+                call.resolve(
+                    JSObject()
+                        .put("saved", false)
+                        .put("launched", false)
+                        .put("message", e.message ?: "无法调起系统分享"),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
     fun shareQrToWeChat(call: PluginCall) {
         val rawB64 = call.getString("base64Image")?.trim() ?: ""
         if (rawB64.isEmpty()) {

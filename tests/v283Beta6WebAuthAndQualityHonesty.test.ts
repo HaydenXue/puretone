@@ -252,7 +252,7 @@ describe('v2.8.3-beta.6 — Issue #22 Honest Quality Ceiling, Media3 audioSpec &
   });
 
   it('5. Qishui 1.3.0, NetEase 1.6.0 & QQ 1.4.0 integrate ctx.auth.openWebLogin and QQ preserves 64-bit str_musicid & Android CGI', async () => {
-    if (!fs.existsSync(PLUGINS_ROOT)) return;
+    if (!fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-qq-music/index.js'))) return;
 
     const qqDef = loadPluginModule('melune-qq-music');
     const qqStore = new Map<string, any>();
@@ -314,12 +314,12 @@ describe('v2.8.3-beta.6 — Issue #22 Honest Quality Ceiling, Media3 audioSpec &
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
     const changelog = readApp('CHANGELOG.md');
-    expect(pkg.version).toBe('2.8.6-beta.2');
-    expect(tauri.version).toBe('2.8.6-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
-    expect(gradle).toContain('versionCode 86');
-    expect(gradle).toContain('versionName "2.8.6-beta.2"');
-    expect(cargo).toContain('version = "2.8.6-beta.2"');
+    expect(pkg.version).toBe('2.8.6-beta.3');
+    expect(tauri.version).toBe('2.8.6-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.3');
+    expect(gradle).toContain('versionCode 87');
+    expect(gradle).toContain('versionName "2.8.6-beta.3"');
+    expect(cargo).toContain('version = "2.8.6-beta.3"');
     expect(changelog).toContain('## v2.8.3-beta.6');
   });
 });

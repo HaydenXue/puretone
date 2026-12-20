@@ -17,12 +17,12 @@ describe('v2.8.4-beta.1 — Low-Android 32-Bit Compat, Car 2.5K/BYD/Inline Lyric
 
     const buildGradle = readApp('android/app/build.gradle');
     expect(buildGradle).toContain("'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'");
-    expect(buildGradle).toContain('versionCode 86');
-    expect(buildGradle).toContain('versionName "2.8.6-beta.2"');
+    expect(buildGradle).toContain('versionCode 87');
+    expect(buildGradle).toContain('versionName "2.8.6-beta.3"');
 
     const pkg = JSON.parse(readApp('package.json'));
-    expect(pkg.version).toBe('2.8.6-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
+    expect(pkg.version).toBe('2.8.6-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.3');
     expect(pkg.devDependencies['@vitejs/plugin-legacy']).toBeTruthy();
 
     const viteCfg = readApp('vite.config.ts');
@@ -207,7 +207,7 @@ describe('v2.8.4-beta.1 — Low-Android 32-Bit Compat, Car 2.5K/BYD/Inline Lyric
     expect(runtimeTs).toContain('resolveFromInstalledSources');
     expect(runtimeTs).toContain('crossPluginResolveDepth');
 
-    if (fs.existsSync(PLUGINS_ROOT)) {
+    if (fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-smart-unblock/index.js'))) {
       const unblockJs = fs.readFileSync(path.join(PLUGINS_ROOT, 'plugins/melune-smart-unblock/index.js'), 'utf8');
       const unblockMan = JSON.parse(
         fs.readFileSync(path.join(PLUGINS_ROOT, 'plugins/melune-smart-unblock/melune-plugin.json'), 'utf8'),

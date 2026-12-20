@@ -218,7 +218,7 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
     if (!fs.existsSync(registryPath)) return;
 
     const registry = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-    expect(registry.plugins).toHaveLength(14);
+    expect(registry.plugins).toHaveLength(7);
 
     // All curated plugins must have short <= 4 Chinese-char names (zero truncation on mobile!)
     for (const p of registry.plugins) {
@@ -336,6 +336,8 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
       ).toBe(true);
     };
 
+    // Delisted high-risk plugins are only exercised if still present in sibling repo
+    if (!registry.plugins.some((p) => p.id === 'melune-daily-checkin')) return;
     // 1. 每日签到 v1.2.0: explicit month=YYYY-MM + merges list & sign_list + live badge
     await loadReal('melune-daily-checkin');
     await pluginRuntime.dispatchPluginAction('melune-daily-checkin', 'sync_cloud');

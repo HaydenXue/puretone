@@ -20,7 +20,9 @@ import {
 import {
   downloadAndVerifyPluginBundle,
   fetchPluginRegistry,
-  parseLocalPluginBundleJson,
+  parseLocalPluginImportJson,
+  serializePluginBundleJson,
+  serializePluginPackJson,
   validatePluginManifest,
 } from '@/services/plugins/registryClient';
 import { isDesktopUiMode } from '@/platform/runtime';
@@ -1185,58 +1187,145 @@ export const usePluginsStore = defineStore('plugins', () => {
   async function installLocalPluginBundle(rawJsonText: string): Promise<boolean> {
     const ui = useUiStore();
     try {
-      const parsed = parseLocalPluginBundleJson(rawJsonText);
-      const manifest = parsed.manifest;
-      if (!isAppVersionCompatible(manifest)) {
-        ui.showToast(`「${manifest.name}」需要弥音 v${manifest.minAppVersion} 及以上版本`, 3400);
-        return false;
-      }
-      installingId.value = manifest.id;
-      const now = Date.now();
-      const existingIdx = installed.value.findIndex((p) => p.manifest.id === manifest.id);
-      const existing = existingIdx >= 0 ? installed.value[existingIdx] : null;
-      const record: InstalledMelunePlugin = {
-        manifest: { ...manifest, sha256: parsed.sha256 },
-        code: parsed.code,
-        sourceUrl: `local://${manifest.id}.melune-ext.json`,
-        registryUrl: existing?.registryUrl,
-        enabled: true,
-        installedAt: existing ? existing.installedAt : now,
-        updatedAt: now,
-        grantedPermissions: [...manifest.permissions],
-      };
-      if (existingIdx >= 0) {
-        installed.value.splice(existingIdx, 1, record);
-      } else {
-        installed.value.unshift(record);
-      }
-      await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
-      if (
-        isDefaultLibraryPlugin(record) &&
-        !libraryPinnedIds.value.includes(record.manifest.id) &&
-        !libraryDismissedIds.value.includes(record.manifest.id)
-      ) {
-        libraryPinnedIds.value.push(record.manifest.id);
-        await persistMeta();
-      }
-      if (!safeMode.value) {
-        bindHostBridge();
-        const ok = await pluginRuntime.loadPlugin(record);
-        if (!ok) {
-          const st = pluginRuntime.getPluginRuntimeStatus(record.manifest.id);
-          ui.showToast(st.lastError || '本地插件包导入成功，但初始化异常', 3400);
-          return false;
+      const { isPack, bundles } = parseLocalPluginImportJson(rawJsonText);
+      const importedNames: string[] = [];
+      const skippedReasons: string[] = [];
+
+      for (const parsed of bundles) {
+        const manifest = parsed.manifest;
+        if (!isAppVersionCompatible(manifest)) {
+          skippedReasons.push(`「${manifest.name}」需弥音 v${manifest.minAppVersion}+`);
+          continue;
         }
+        installingId.value = manifest.id;
+        const now = Date.now();
+        const existingIdx = installed.value.findIndex((p) => p.manifest.id === manifest.id);
+        const existing = existingIdx >= 0 ? installed.value[existingIdx] : null;
+        const record: InstalledMelunePlugin = {
+          manifest: { ...manifest, sha256: parsed.sha256 },
+          code: parsed.code,
+          sourceUrl: `local://${manifest.id}.melune-ext.json`,
+          registryUrl: existing?.registryUrl,
+          enabled: true,
+          installedAt: existing ? existing.installedAt : now,
+          updatedAt: now,
+          grantedPermissions: [...manifest.permissions],
+        };
+        if (existingIdx >= 0) {
+          installed.value.splice(existingIdx, 1, record);
+        } else {
+          installed.value.unshift(record);
+        }
+        if (
+          isDefaultLibraryPlugin(record) &&
+          !libraryPinnedIds.value.includes(record.manifest.id) &&
+          !libraryDismissedIds.value.includes(record.manifest.id)
+        ) {
+          libraryPinnedIds.value.push(record.manifest.id);
+          await persistMeta();
+        }
+        if (!safeMode.value) {
+          bindHostBridge();
+          const ok = await pluginRuntime.loadPlugin(record);
+          if (!ok) {
+            const st = pluginRuntime.getPluginRuntimeStatus(record.manifest.id);
+            skippedReasons.push(`「${manifest.name}」初始化异常: ${st.lastError || '未知错误'}`);
+            continue;
+          }
+        }
+        importedNames.push(record.manifest.name);
       }
-      echoSystem.haptic('success');
-      ui.showToast(`已从本地导入并启用「${record.manifest.name}」`);
-      return true;
+
+      if (importedNames.length > 0) {
+        await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
+        echoSystem.haptic('success');
+        if (isPack) {
+          const skipSuffix = skippedReasons.length > 0 ? `（跳过 ${skippedReasons.length} 款）` : '';
+          ui.showToast(`已从备份包导入 ${importedNames.length} 款插件${skipSuffix}`, 3400);
+        } else {
+          ui.showToast(`已从本地导入并启用「${importedNames[0]}」`);
+        }
+        return true;
+      }
+
+      ui.showToast(skippedReasons[0] || '未能导入插件包', 3400);
+      return false;
     } catch (err: any) {
       ui.showToast(err?.message || '本地插件包解析失败', 3400);
       return false;
     } finally {
       installingId.value = '';
       runtimeTick.value += 1;
+    }
+  }
+
+  async function exportPluginBundle(pluginId: string): Promise<boolean> {
+    const ui = useUiStore();
+    const record = installed.value.find((p) => p.manifest.id === pluginId);
+    if (!record) {
+      ui.showToast('未找到已安装的该插件');
+      return false;
+    }
+    try {
+      const content = serializePluginBundleJson({
+        manifest: record.manifest,
+        code: record.code,
+      });
+      const safeId = record.manifest.id.replace(/[^a-zA-Z0-9._-]/g, '-');
+      const safeVer = record.manifest.version.replace(/[^a-zA-Z0-9._-]/g, '-');
+      const fileName = `${safeId}-v${safeVer}.melune-ext.json`;
+      const res = await echoSystem.saveOrShareTextFile({
+        fileName,
+        content,
+        title: `导出离线插件包 · ${record.manifest.name}`,
+        mimeType: 'application/json',
+      });
+      if (res.cancelled) return false;
+      if (res.saved) {
+        echoSystem.haptic('success');
+        ui.showToast(res.path ? `已导出「${record.manifest.name}」至本地` : `已导出「${record.manifest.name}」离线包`);
+        return true;
+      }
+      ui.showToast(res.message || '导出插件失败', 3000);
+      return false;
+    } catch (err: any) {
+      ui.showToast(err?.message || '导出插件失败', 3000);
+      return false;
+    }
+  }
+
+  async function exportAllInstalledPlugins(filterIds?: string[]): Promise<boolean> {
+    const ui = useUiStore();
+    const list = filterIds?.length
+      ? installed.value.filter((p) => filterIds.includes(p.manifest.id))
+      : installed.value;
+    if (!list.length) {
+      ui.showToast('当前没有可导出的已安装插件');
+      return false;
+    }
+    try {
+      const content = serializePluginPackJson(
+        list.map((p) => ({ manifest: p.manifest, code: p.code })),
+      );
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const fileName = `melune-plugins-backup-${stamp}.melune-pack.json`;
+      const res = await echoSystem.saveOrShareTextFile({
+        fileName,
+        content,
+        title: `备份全部 ${list.length} 款弥音插件`,
+        mimeType: 'application/json',
+      });
+      if (res.cancelled) return false;
+      if (res.saved) {
+        echoSystem.haptic('success');
+        ui.showToast(`已打包导出 ${list.length} 款已安装插件备份`);
+        return true;
+      }
+      ui.showToast(res.message || '批量导出插件失败', 3000);
+      return false;
+    } catch (err: any) {
+      ui.showToast(err?.message || '批量导出插件失败', 3000);
+      return false;
     }
   }
 
@@ -1596,6 +1685,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     getPluginWorkbenchRoute,
     enqueueMediaDownload,
     installLocalPluginBundle,
+    exportPluginBundle,
+    exportAllInstalledPlugins,
     hasKaraokeCapability,
     karaokeState,
     setKaraokeMode,

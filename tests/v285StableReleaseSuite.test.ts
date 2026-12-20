@@ -151,21 +151,16 @@ describe('MELUNE v2.8.5 Formal Release — Login Risk Rescue, Followed Artists, 
       const featuredIds = reg.plugins.filter((p: any) => p.featured).map((p: any) => p.id).sort();
       expect(featuredIds).toEqual([
         'melune-connect',
-        'melune-daily-checkin',
         'melune-folia',
         'melune-local-music',
-        'melune-smart-unblock',
-        'melune-song-download',
       ]);
       const audioMatch = reg.plugins.find((p: any) => p.id === 'melune-audio-match');
       expect(audioMatch?.platforms).toEqual(['android', 'desktop']);
-      const teamVip = reg.plugins.find((p: any) => p.id === 'melune-team-vip');
-      expect(teamVip?.featured).toBe(false);
     }
   });
 
   it('5. Compiles all modified/new Vue SFCs cleanly with zero v-html and aligns v2.8.5 metadata', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.3');
     expect(readText('CHANGELOG.md')).toContain('## v2.8.5');
     expect(readText('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.8.5');
 

@@ -327,6 +327,12 @@ export interface EchoSystemPluginInterface {
   }>;
   saveImageToGallery(options: { base64Image: string; fileName?: string }): Promise<{ saved: boolean }>;
   shareImage(options: { base64Image: string; title?: string }): Promise<{ launched: boolean; message?: string }>;
+  shareTextFile(options: {
+    fileName: string;
+    content: string;
+    title?: string;
+    mimeType?: string;
+  }): Promise<{ saved: boolean; launched?: boolean; path?: string; message?: string }>;
   shareQrToWeChat(options: { base64Image: string }): Promise<{ launched: boolean; message?: string }>;
   startAudioMatchCapture(options?: {
     maxDurationMs?: number;
@@ -682,7 +688,7 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.6-beta.2',
+        versionName: '2.8.6-beta.3',
         versionCode: 85,
       }));
     }
@@ -690,9 +696,9 @@ export const echoSystem = {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.2', versionCode: 86 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.3', versionCode: 86 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.2', versionCode: 86 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.3', versionCode: 86 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1116,6 +1122,74 @@ export const echoSystem = {
     }
     const ok = await this.saveImageToGallery(base64Image);
     return { launched: ok, message: ok ? '已保存高清海报图片' : '浏览器暂不支持系统分享' };
+  },
+
+  async saveOrShareTextFile(options: {
+    fileName: string;
+    content: string;
+    title?: string;
+    mimeType?: string;
+  }): Promise<{ saved: boolean; cancelled?: boolean; path?: string; message?: string }> {
+    const fileName = String(options.fileName || 'melune-export.json').trim() || 'melune-export.json';
+    const content = String(options.content || '');
+    const mimeType = options.mimeType || 'application/json';
+    const title = options.title || '导出文件';
+
+    if (isDesktopRuntime()) {
+      try {
+        const res = await tauriSystemBridge.saveTextFile(fileName, content);
+        if (res?.saved) {
+          return { saved: true, path: res.path };
+        }
+        return { saved: false, cancelled: true };
+      } catch (err: any) {
+        return { saved: false, message: err?.message || '导出失败' };
+      }
+    }
+
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      try {
+        const res = await EchoSystemNative.shareTextFile({ fileName, content, title, mimeType });
+        return {
+          saved: Boolean(res?.saved || res?.launched),
+          path: res?.path,
+          message: res?.message,
+        };
+      } catch (err: any) {
+        return { saved: false, message: err?.message || '无法调起系统分享' };
+      }
+    }
+
+    // iOS 15+ native Web Share Sheet with File attachment (Save to Files / AirDrop) -> Blob download fallback
+    if (typeof navigator !== 'undefined' && typeof File !== 'undefined' && typeof (navigator as any).share === 'function') {
+      try {
+        const file = new File([content], fileName, { type: mimeType });
+        const canShare = typeof (navigator as any).canShare === 'function' ? (navigator as any).canShare({ files: [file] }) : true;
+        if (canShare) {
+          await (navigator as any).share({ files: [file], title });
+          return { saved: true };
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return { saved: false, cancelled: true };
+        }
+      }
+    }
+
+    if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+      const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      return { saved: true };
+    }
+
+    return { saved: false, message: '当前环境暂不支持文件导出' };
   },
 
   async shareQrToWeChat(base64Image: string): Promise<{ launched: boolean; message?: string }> {

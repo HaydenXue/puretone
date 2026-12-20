@@ -193,11 +193,8 @@ const allowLyricTapSeek = computed<boolean>({
 const primarySourceLabel = computed(() => {
   const first = settings.audioSourcePriority?.[0] || 'kugou';
   if (first === 'kugou') return '酷狗优先';
-  if (first === 'melune-netease-cloud') return '网易云优先';
-  if (first === 'melune-qq-music') return 'QQ音乐优先';
-  if (first === 'melune-qishui-music') return '汽水优先';
-  if (first === 'melune-lx-source-adapter') return '自定音源优先';
-  if (first === 'melune-smart-unblock') return '解灰优先';
+  const inst = plugins.getInstalledPlugin(first);
+  if (inst?.manifest?.name) return `${inst.manifest.name}优先`;
   return '自定义排序';
 });
 

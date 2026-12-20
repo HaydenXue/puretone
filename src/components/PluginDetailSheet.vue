@@ -10,6 +10,7 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconDatabase from '@iconify/icons-tabler/database';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDownload from '@iconify/icons-tabler/download';
+import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconTerminal from '@iconify/icons-tabler/terminal';
 import { usePluginsStore } from '@/stores/plugins';
@@ -28,6 +29,7 @@ const { t } = useI18n();
 const bodyScrollRef = ref<HTMLElement | null>(null);
 const confirmClear = ref(false);
 const clearingData = ref(false);
+const exportingBundle = ref(false);
 const diagTick = ref(0);
 
 const plugin = computed(() => plugins.detailPlugin);
@@ -177,6 +179,17 @@ async function handleClearData() {
     ui.showToast(`已清空 ${removed} 条插件独立数据`);
   } finally {
     clearingData.value = false;
+  }
+}
+
+async function handleExportBundle() {
+  if (!plugin.value || exportingBundle.value) return;
+  echoSystem.haptic('light');
+  exportingBundle.value = true;
+  try {
+    await plugins.exportPluginBundle(plugin.value.manifest.id);
+  } finally {
+    exportingBundle.value = false;
   }
 }
 
@@ -412,7 +425,19 @@ async function handleUninstall() {
                 />
               </label>
 
-              <div class="pt-3 am-hairline-t grid grid-cols-2 gap-2.5">
+              <div class="pt-3 am-hairline-t space-y-2.5">
+                <button
+                  type="button"
+                  class="w-full h-10 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
+                  :disabled="exportingBundle"
+                  data-plugin-export-btn
+                  @click="handleExportBundle"
+                >
+                  <Icon :icon="iconFileExport" class="w-4 h-4 am-accent-text" />
+                  <span>{{ exportingBundle ? '正在导出离线包…' : '导出离线插件包 (.melune-ext.json)' }}</span>
+                </button>
+
+                <div class="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   class="h-10 rounded-full text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
@@ -449,6 +474,7 @@ async function handleUninstall() {
                   <Icon :icon="iconTrash" class="w-4 h-4" />
                   <span>{{ t('plugins.uninstallExt') }}</span>
                 </button>
+                </div>
               </div>
             </section>
 

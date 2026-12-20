@@ -83,7 +83,7 @@ function createPluginHarness(httpHandler: (opts: any) => Promise<any>) {
 
 describe('v2.8.3-beta.6 QQ/Qishui Protocol Fixes, Collapsible Source Settings, 3-Plugin Polish & Car/TV Upgrades', () => {
   it('1. QQ Music v1.2.0 completes WeChat QR login via Android comm.tmeLoginType=1 + music.login.LoginServer/Login', async () => {
-    if (!fs.existsSync(PLUGINS_ROOT)) return;
+    if (!fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-qq-music/index.js'))) return;
 
     const musicuCalls: any[] = [];
     const harness = createPluginHarness(async (opts) => {
@@ -149,7 +149,7 @@ describe('v2.8.3-beta.6 QQ/Qishui Protocol Fixes, Collapsible Source Settings, 3
   });
 
   it('2. QQ Music v1.2.0 completes QQ QR via check_sig(no-redirect) -> authorize(no-redirect) -> QQConnectLogin.LoginServer/QQLogin & supports Phone SMS', async () => {
-    if (!fs.existsSync(PLUGINS_ROOT)) return;
+    if (!fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-qq-music/index.js'))) return;
 
     const qqCalls: any[] = [];
     const harness = createPluginHarness(async (opts) => {
@@ -271,7 +271,7 @@ describe('v2.8.3-beta.6 QQ/Qishui Protocol Fixes, Collapsible Source Settings, 3
   });
 
   it('3. Qishui Music v1.2.0 harvests 302 hop-by-hop cookies with followRedirects:false (preserving comma Expires) and handles 2046 clearly', async () => {
-    if (!fs.existsSync(PLUGINS_ROOT)) return;
+    if (!fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-qq-music/index.js'))) return;
 
     const qsCalls: any[] = [];
     const harness = createPluginHarness(async (opts) => {
@@ -399,13 +399,13 @@ describe('v2.8.3-beta.6 QQ/Qishui Protocol Fixes, Collapsible Source Settings, 3
     const tauri = JSON.parse(readApp('src-tauri/tauri.conf.json'));
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
-    expect(pkg.version).toBe('2.8.6-beta.2');
-    expect(tauri.version).toBe('2.8.6-beta.2');
-    expect(gradle).toContain('versionCode 86');
-    expect(gradle).toContain('versionName "2.8.6-beta.2"');
-    expect(cargo).toContain('version = "2.8.6-beta.2"');
+    expect(pkg.version).toBe('2.8.6-beta.3');
+    expect(tauri.version).toBe('2.8.6-beta.3');
+    expect(gradle).toContain('versionCode 87');
+    expect(gradle).toContain('versionName "2.8.6-beta.3"');
+    expect(cargo).toContain('version = "2.8.6-beta.3"');
 
-    if (fs.existsSync(PLUGINS_ROOT)) {
+    if (fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-netease-cloud/index.js'))) {
       const reg = JSON.parse(fs.readFileSync(path.join(PLUGINS_ROOT, 'melune-registry.json'), 'utf8'));
       const byId = new Map<string, any>(reg.plugins.map((p: any) => [p.id, p]));
       expect(byId.get('melune-netease-cloud')?.version).toBe('1.6.3');

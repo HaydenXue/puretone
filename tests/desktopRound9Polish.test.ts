@@ -91,7 +91,7 @@ describe('MELUNE Desktop Round 9 — Native Rounded Corners, Cover Art Restorati
       const parsed = JSON.parse(fs.readFileSync(siblingDesktopRegistry, 'utf-8'));
       expect(parsed.protocol).toBe('melune-registry/v1');
       expect(Array.isArray(parsed.plugins)).toBe(true);
-      expect(parsed.plugins.length).toBeGreaterThanOrEqual(4);
+      expect(parsed.plugins.length).toBeGreaterThanOrEqual(3);
       for (const plugin of parsed.plugins) {
         expect(isPluginDesktopCompatible(plugin), `${plugin.id} in desktop registry must be desktop-compatible`).toBe(
           true,

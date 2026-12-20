@@ -246,18 +246,11 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
     expect(registry.plugins.map((p) => p.id).sort()).toEqual([
       'melune-audio-match',
       'melune-connect',
-      'melune-daily-checkin',
       'melune-folia',
       'melune-local-music',
       'melune-lx-source-adapter',
       'melune-lyric-cleaner',
-      'melune-netease-cloud',
       'melune-playlist-import',
-      'melune-qishui-music',
-      'melune-qq-music',
-      'melune-smart-unblock',
-      'melune-song-download',
-      'melune-team-vip',
     ]);
 
     pluginRuntime.setHostBridge({
@@ -298,8 +291,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
       expect(panel!.sections.length).toBeGreaterThan(0);
     }
 
-    // Verify melune-smart-unblock registered an audio resolver and melune-lyric-cleaner strips metadata
-    expect(pluginRuntime.hasAudioResolvers()).toBe(true);
+    // Verify melune-lyric-cleaner strips metadata cleanly
     const cleaned = await pluginRuntime.applyLyricFilters(
       {
         lines: [

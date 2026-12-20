@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <strong>Five screens, one player.</strong> A minimalist, Liquid Glass open-source music client for <strong>Windows PC</strong> &amp; <strong>Android phones / tablets / car head units / Android TV</strong> (single universal APK with auto form-factor detection, private cloud disk, multi-source extensions, pure on-device, ad-free, independent native audio engines). <em>Music fades in time, yet echoes linger on.</em>
+  <strong>Seven screens, one player.</strong> A minimalist, Liquid Glass open-source music client for <strong>Windows / macOS</strong>, <strong>iOS / iPadOS</strong> &amp; <strong>Android phones / tablets / car head units / Android TV</strong> (pure on-device, ad-free, independent native audio engines &amp; compliant plugin sandbox). <em>Music fades in time, yet echoes linger on.</em>
 </p>
 
 <p align="center">
@@ -41,10 +41,10 @@
 | --- | --- | --- |
 | **5-Screen Coverage** | **Windows PC (~5 MB)** + **Single Universal Android APK** auto-adapting to **Phone / Tablet / Car Cockpit / Android TV** | Fragmented apps, paywalled car/TV modes, splash ads |
 | **Native Audio Engine** | Pure Rust **Dual-Deck Gapless Mixer** · Native **DSD64–256** · 10-Band 32-bit EQ · FFT Convolver · **Real Decoded Spec & Honest Quality Ceiling** | HTML `<audio>` mixing, misleading quality labels |
-| **Multi-Source & Cloud** | **Native In-App WebView Auth** (zero risk blocks) across **KuGou / NetEase / QQ Music / Qishui** + **Dual-Platform Private Cloud Upload** & Device Manager | Single catalog, manual cookies, or no cloud upload |
+| **Local Library & Cloud** | Native **FLAC / MP3 / DSD embedded artwork & lyrics** + **Dual-Platform Private Cloud Upload** & Login Device Manager | Missing native tag parsing or cloud sync |
 | **Weak-Network & BT** | **4.0s Ring Buffer + 2.2s Re-buffer Hysteresis + HTTP Range Resume**; Auto BT A2DP routing (avoids HFP mono) | Frequent stutter; requires restart on BT switch |
 | **Zero-Backend Continuity** | **MELUNE Connect 2.0**: Phone ↔ Tablet ↔ PC ↔ TV bidirectional TCP handoff, Continue-Playing, **Wireless FLAC/DSD & LAN NAS** | Requires cloud backend or unsupported |
-| **Liquid Glass & Privacy** | **Optical Liquid Glass** · Zero-Flicker `SmoothCollapse` & Drawers · **13 Official `melune-ext/v1` Sandboxed Plugins** · GPL-3.0 Free Forever | Closed-source, flicker-prone, or ad clutter |
+| **Liquid Glass & Privacy** | **Optical Liquid Glass** · Zero-Flicker `SmoothCollapse` & Drawers · **Compliant `melune-ext/v1` Sandbox + Offline Bundle Export** · GPL-3.0 Free Forever | Closed-source, flicker-prone, or ad clutter |
 
 > 💡 **Enjoying MELUNE?** Star ⭐ the repo and join [Discussions](https://github.com/HaydenXue/puretone/discussions) to help shape what comes next!
 
@@ -54,8 +54,8 @@
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-01-cover.webp" alt="MELUNE v2.8.3 Five-Screen Suite" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-02-multisource.webp" alt="Multi-Source Plugin Search & Priority" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-01-cover.webp" alt="MELUNE Five-Screen Suite" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v28-light-05-connect.webp" alt="MELUNE Connect Cross-Device Continuity" /></td>
     <td align="center" width="25%"><img src="docs/screenshots/promo/v283-05-pc.webp" alt="Windows PC Liquid Glass 3-Column & Comments" /></td>
     <td align="center" width="25%"><img src="docs/screenshots/promo/v283-03-phone.webp" alt="Android Phone Optical Liquid Glass & Connect" /></td>
   </tr>
@@ -134,21 +134,21 @@
 
 ### 💻 Windows PC Desktop (`v2.8.3` · Tauri v2 + Rust)
 - **Pure Rust Anti-Crackling Dual-Deck Engine**: `Symphonia` + native **DSD64–256** + `cpal` direct output, 10-band EQ, FFT spatial convolution (local `.irs/.wav`), ITU-R BS.1770 loudness (`-11 ~ -18 LUFS`), 4.0s weak-network hysteresis buffering, auto Bluetooth A2DP hot-plug routing, and **honest per-track quality ceilings**.
-- **Isolated WebView2 Official Auth Bridge**: Dedicated `web-auth-profile` directory with zero Tauri IPC exposure powers risk-free official login & playlist sync for NetEase Cloud, QQ Music, and Qishui plugins.
+- **System-Proxy-Aware Speed-Raced Updater & Persistence**: Automatically detects Windows/macOS system proxies for fast updates, and persists volume, mini-window, and floating lyrics coordinates across restarts.
 - **Liquid Glass Workbench & Private Cloud Disk**: Zero-gutter wheel sidebar, true transparent Liquid Glass tray console, detached bottom popovers with short-window scroll safety, native Apple-styled Cloud Disk upload (files / folders / manual tag & lyric match), Login Devices Manager, 2,000+ track virtual scrolling, and spinning Vinyl stage.
 - **MELUNE Connect 2.0**: Bidirectional TCP zero-broadcast discovery, 15-minute paused Continue-Playing floating capsule, remote queue playback, wireless lossless FLAC/DSD transfer, and LAN NAS streaming.
 
 ### 📱 Universal Android APK (`v2.8.3` · Phone · Tablet · Car · TV · Media3)
 - **Single APK Across 4 Android Form Factors**: Auto-detects Phones, Tablets (`sw ≥ 600dp`), Android Automotive & Chinese car head units (BYD DiLink / 8155 / 8295 / ECARX / DesaySV / UIS7862 / TS10 / Deepal / Avatr / Lynk & Co), and Android TV / XGIMI / JMGO / Dangbei boxes with 12-second anti-trap preview & smart wide-screen escape-pill hiding.
-- **Car Cockpit & Living-Room Android TV**: Shared 0ms SQLite playlist snapshots + full progressive pagination (5,000+ tracks, 120-row progressive DOM slicing with D-pad lookahead expansion, 100% full-queue Play All / Shuffle); Car adds day/night anti-glare cockpit, driving scene FM, multi-source search & unclipped native switches; TV adds KTV word-sweep stage, quick drawer & OLED poster screensaver.
+- **Car Cockpit & Living-Room Android TV**: Shared 0ms SQLite playlist snapshots + full progressive pagination (5,000+ tracks, 120-row progressive DOM slicing with D-pad lookahead expansion, 100% full-queue Play All / Shuffle); Car adds day/night anti-glare cockpit, steering-wheel media key capture, inline extensions & unclipped native switches; TV adds 960px compact topbar, KTV word-sweep stage, quick drawer & OLED poster screensaver.
 - **Flagship Private Cloud Disk & Login Device Management**: Single-track, batch folder, local library sync, and manual artwork/lyric-matched Cloud Disk uploads, plus grouped online-session device management with one-tap kick.
 - **Honest Quality & 4-Tab Acoustic Workbench**: Android Media3 real decoded `audioSpec` reporting with per-track honest ceiling dimming, 7 cloud FX (0ms vocal/instrumental stem swap), 54-brand spatial convolver (1,200+ presets + local `.irs/.wav`), 32-bit 10-band EQ, and unified transitions.
 - **Optical Liquid Glass & Systemic Zero-Flicker**: True refractive floating dock, instant zero-flash cold launch, pure height-measured `SmoothCollapse` across 12 settings/device foldables, pre-warmed `UpdateModal`, 120Hz KRC bilingual/Romaji lyrics, native Kotlin floating overlay lyrics, and Android 16 Live Updates / OEM Dynamic Island sync.
 
-### 🧩 Sandboxed Plugin Ecosystem (`melune-ext/v1` · 13 Official Plugins)
-Core remains clean and compliant; optional extensions live in [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins) with isolated Android and Desktop manifests, strict SHA-256 verification, zero token exposure, and dual-platform native WebView auth:
-- **3 External Music Sources**: **NetEase Cloud v1.6.0** · **QQ Music v1.4.0** · **Qishui Music v1.3.0** (aggregated search, customizable priority order, official WebView login & full playlist sync).
-- **10 Core Utilities**: **MELUNE Connect 2.0** · **Smart Unblock 2.0** · **Song Download 1.2** (64 KB streaming tag/cover/lyric embedding) · **Local Music 2.5** (DSD/FLAC/ID3v2) · **Audio Match 2.0** · **Cover Vision 3.1** (3D Cover Flow / Honeycomb) · **Playlist Import 2.0** · **Lyric Cleaner** · **Daily Check-in** · **Auto Team**.
+### 🧩 Clean Sandboxed Plugin Ecosystem (`melune-ext/v1` · 7 Compliant Official Plugins)
+Both the core app and [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins) stay strictly compliant — hosting zero copyright scrapers, downloaders, or automated VIP scripts. Every plugin runs in an isolated sandbox with mandatory SHA-256 verification:
+- **7 Official Clean Plugins**: **MELUNE Connect 2.0** (LAN cross-device continuity & lossless library sharing) · **Cover Vision 3.2** (Aurora Vinyl Gallery / 3D CoverFlow / Honeycomb) · **Local Music 2.5** (SAF/MediaStore lossless scanner & native ID3v2/FLAC cover/lyric tags) · **Audio Match 2.0** · **Lyric Cleaner** · **Playlist Import 2.0** · **Custom Source Shell Adapter** (empty protocol shell with zero built-in sources).
+- **Offline Bundle Export & Import**: Export any installed plugin (`.melune-ext.json`) or full backup archive (`.melune-pack.json`) with SHA-256 verification for offline restore across devices.
 - **Specs & Guides**: 👉 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ---
@@ -187,7 +187,7 @@ Core remains clean and compliant; optional extensions live in [**`HaydenXue/melu
   <summary>🙏 Acknowledgments & Inspiration (Expand)</summary>
   <br />
 
-  - **Inspiration**: [EchoMusic](https://github.com/hoowhoami/EchoMusic) · [md3Music](https://github.com/zzyoxml/md3Music) · [UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server) · [SPlayer](https://github.com/imsyy/SPlayer) · [MoeKoeMusic](https://github.com/MoeKoeMusic/MoeKoeMusic)
+  - **Inspiration**: [EchoMusic](https://github.com/hoowhoami/EchoMusic) · [md3Music](https://github.com/zzyoxml/md3Music) · [SPlayer](https://github.com/imsyy/SPlayer) · [MoeKoeMusic](https://github.com/MoeKoeMusic/MoeKoeMusic)
   - **Open-Source Foundations**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) · [Tauri v2](https://v2.tauri.app/) & [Rust](https://www.rust-lang.org/) (Symphonia / cpal / lofty / souvlaki) · [Jetpack Media3](https://github.com/androidx/media) · [Capacitor](https://capacitorjs.com/) · [OkHttp](https://square.github.io/okhttp/) · [Vue 3](https://github.com/vuejs/core) · [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) · [Vite](https://github.com/vitejs/vite) & [Vitest](https://github.com/vitest-dev/vitest) · [Tabler Icons](https://github.com/tabler/tabler-icons) · [LRCLIB](https://github.com/tranxuanthang/lrclib) · and community testers across Android & Windows (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 </details>
 
