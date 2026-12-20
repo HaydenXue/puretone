@@ -1,14 +1,14 @@
 {
-  "version": "2.8.6-beta.3",
-  "tag": "v2.8.6-beta.3",
+  "version": "2.8.6-beta.4",
+  "tag": "v2.8.6-beta.4",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.6-beta.3 (Beta)",
+  "title": "弥音 · MELUNE v2.8.6-beta.4 (Beta)",
   "publishedAt": "2026-12-20",
-  "releaseNotes": "### 扩展离线包导出与全量备份 · 官方商店纯净合规升级\n\n#### 重点更新\n- **插件支持单包与全量离线导出**：在扩展中心和插件管理页新增「导出离线插件包（`.melune-ext.json`）」与「一键备份全部已装插件（`.melune-pack.json`）」，换机或重装后可离线一键恢复，全程附带 SHA-256 防篡改校验。\n- **离线导入全面升级**：本地导入入口同时兼容单个 `.melune-ext.json` 与批量 `.melune-pack.json` 备份包。\n- **官方商店纯净合规调整**：官方扩展源已完成纯净收口，仅保留本地音乐、封面视界、弥音接力、歌词净化、听歌识曲、歌单导入与空壳协议适配器；您本机已安装的既有扩展仍可继续正常使用，并可随时自行导出备份。\n\n#### 问题修复与细节优化\n- **桌面端重启记住音量（Issue #52）**：修复 Windows / macOS 重新打开后音量恢复默认 85% 的问题，现在会完整保存上次音量与静音状态。\n- **设置页与主程序文案去硬编码**：多音源优先级标签改为动态读取已安装扩展名称，不再硬编码具体平台名。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.3",
-  "apkFileName": "MELUNE-v2.8.6-beta.3-release.apk",
-  "apkSizeBytes": 10952673,
-  "apkSha256": "41d1805a803444c39095536969f916ef74e5efc8998a3e9c17635dc9e26183cd",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6-beta.3/MELUNE-v2.8.6-beta.3-release.apk"
+  "releaseNotes": "### 专属 `.melune` 离线插件包 · 微信/系统一键打开确认安装\n\n#### 重点更新\n- **统一使用专属 `.melune` 后缀**：导出单个插件和全量备份现在统一保存为 `.melune` 离线包，同时完全兼容导入旧版 `.melune-ext.json` / `.melune-pack.json` 文件。\n- **彻底纯净离线、不再携带 GitHub 残留链接**：导出离线包时自动清理原来的 `downloadUrl` 与 `homepage`，真正做到单文件纯本地离线分享与安装，不依赖任何线上仓库。\n- **支持全端系统文件关联（点一下就能装）**：在微信、QQ、系统文件管理器收到好友发来的 `.melune` 文件，直接选择「用弥音打开」即可唤起弥音（iOS 同时支持隔空投送与「文件」App 原生分享导出）。\n- **新增本地导入安全确认卡片**：打开或导入 `.melune` 文件时，会先弹出清晰的确认框展示插件名、版本、包含数量、SHA-256 校验结果与声明权限，确认后再写入并启用，防止误点安装。\n\n#### 细节优化\n- **修复手机文件选择器灰选自定义后缀问题**：优化 Android / iOS 本地文件选取过滤策略，在系统文件管理器里可以直接点选 `.melune` 离线包。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.4",
+  "apkFileName": "MELUNE-v2.8.6-beta.4-release.apk",
+  "apkSizeBytes": 10963201,
+  "apkSha256": "4e5839b5f0de0cc0f2d5b22e2654a638183c33b260e1bbb093dd6bb2a787dfd0",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6-beta.4/MELUNE-v2.8.6-beta.4-release.apk"
 }
