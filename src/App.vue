@@ -888,6 +888,7 @@ onMounted(async () => {
       return;
     }
     if (ui.closeTopOverlay()) return;
+    if (ui.dispatchShellBack()) return;
     const isRootTab = ['/home', '/library', '/search'].includes(router.currentRoute.value.path);
     if (!isRootTab && window.history.length > 1) {
       router.back();

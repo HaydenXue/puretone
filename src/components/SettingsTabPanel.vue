@@ -39,6 +39,8 @@ import { echoSystem, type DeviceRomInfo } from '@/native/echoSystem';
 import { echoPlayer } from '@/native/echoPlayer';
 import {
   APP_AUTHOR,
+  APP_QQ_CHAT_GROUP,
+  APP_QQ_NOTICE_GROUP,
   APP_REPO_URL,
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
@@ -382,6 +384,67 @@ async function handleOpenLockScreenPerm() {
   await echoSystem.openLockScreenPermissionSettings();
 }
 
+const islandGuideMeta = computed(() => {
+  const rom = romInfo.value?.rom || 'aosp';
+  const promotedPending = Boolean(
+    romInfo.value?.supportsPromotedNotifications && !romInfo.value?.canPostPromotedNotifications,
+  );
+  if (rom === 'originos') {
+    return {
+      title: 'OriginOS 原子岛 / 原子随身听',
+      hint: promotedPending
+        ? '在「原子随身听 → 设置 → 播放器来源」勾选弥音，并开启系统实时通知权限'
+        : '在「原子随身听 → 设置 → 播放器来源」勾选弥音，即刻显示封面、进度、红心、列表与歌词',
+      btn: promotedPending ? '开启实时通知 / 原子岛' : '前往原子随身听设置',
+      pending: promotedPending,
+    };
+  }
+  if (rom === 'coloros') {
+    return {
+      title: 'ColorOS 流体云 / 锁屏歌词',
+      hint: promotedPending
+        ? '前往系统开启「实时通知 / 流体云」权限，即可在流体云与锁屏同步完整歌词'
+        : '已原生接入 ColorOS 流体云与锁屏歌词，未显示时可前往通知管理确认已放行',
+      btn: promotedPending ? '开启流体云权限' : '通知与流体云设置',
+      pending: promotedPending,
+    };
+  }
+  if (rom === 'hyperos') {
+    return {
+      title: 'HyperOS 超级岛 / 焦点通知',
+      hint: promotedPending
+        ? '前往系统开启「焦点通知 / 超级岛」权限，即可在顶部胶囊与状态栏同步实时歌词'
+        : '已接入焦点通知胶囊与状态栏歌词通道，未显示时可前往通知管理确认已允许',
+      btn: promotedPending ? '开启超级岛权限' : '焦点通知设置',
+      pending: promotedPending,
+    };
+  }
+  if (rom === 'flyme') {
+    return {
+      title: 'Flyme 状态栏歌词',
+      hint: '已接入 Flyme 原生状态栏歌词通道，如未滚动可在通知管理中确认状态栏权限',
+      btn: '通知与状态栏设置',
+      pending: false,
+    };
+  }
+  return {
+    title: promotedPending ? '系统灵动岛 / 实时通知待开启' : '系统灵动岛 / 媒体通知',
+    hint: promotedPending
+      ? 'Android 16 实时活动胶囊默认关闭，点右侧按钮放行后即可上岛显示实时歌词'
+      : '已接入原生媒体会话、实时胶囊与状态栏歌词通道，可在系统通知管理中调整显示',
+    btn: promotedPending ? '前往系统开启' : '系统通知设置',
+    pending: promotedPending,
+  };
+});
+
+async function handleOpenIslandSettings() {
+  echoSystem.haptic('light');
+  const res = await echoSystem.openIslandNotificationSettings();
+  if (!res.opened) {
+    await echoSystem.openAppNotificationSettings();
+  }
+}
+
 async function handleOpenOemBgSettings() {
   echoSystem.haptic('light');
   const res = await echoSystem.openOemBackgroundSettings();
@@ -465,6 +528,12 @@ async function handleCheckUpdate() {
 async function openExternalLink(url: string) {
   echoSystem.haptic('light');
   await echoSystem.openExternalUrl(url);
+}
+
+async function copyQqGroup(label: string, groupId: string) {
+  echoSystem.haptic('light');
+  await echoSystem.copyToClipboard(groupId);
+  ui.showToast(`已复制${label}：${groupId}`);
 }
 
 async function handleCopyDiagnostics() {
@@ -694,14 +763,44 @@ async function handleCopyDiagnostics() {
           <input v-model="allowLyricTapSeek" type="checkbox" class="ios-switch shrink-0" />
         </label>
 
-        <!-- Lockscreen / Fluid Cloud Lyrics -->
-        <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-          <div class="min-w-0">
-            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
+        <!-- Lockscreen / Live Island / Atomic Walkman Lyrics -->
+        <div class="px-4 py-3 space-y-2.5" data-live-island-lyrics-card>
+          <label class="flex items-center justify-between gap-3 cursor-pointer">
+            <div class="min-w-0">
+              <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">{{ t('settings.lockLyrics') }}</div>
+              <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('settings.lockLyricsSub') }}</div>
+            </div>
+            <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
+          </label>
+
+          <div
+            v-if="!isIos"
+            class="rounded-xl bg-[var(--bg-subtle)] px-3 py-2 flex items-center justify-between gap-2.5"
+            data-island-guide-box
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                <span
+                  class="w-1.5 h-1.5 rounded-full shrink-0"
+                  :class="islandGuideMeta.pending ? 'bg-[#ff9500]' : 'bg-[#34c759]'"
+                />
+                <span class="truncate">{{ islandGuideMeta.title }}</span>
+              </div>
+              <div class="text-[10.5px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                {{ islandGuideMeta.hint }}
+              </div>
+            </div>
+            <button
+              type="button"
+              class="h-7.5 px-2.5 rounded-lg text-[11px] font-semibold border-0 shrink-0 am-tap whitespace-nowrap"
+              :class="islandGuideMeta.pending ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--hairline)]'"
+              data-island-guide-btn
+              @click="handleOpenIslandSettings"
+            >
+              {{ islandGuideMeta.btn }}
+            </button>
           </div>
-          <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
-        </label>
+        </div>
 
         <!-- Car Bluetooth AVRCP Lyrics -->
         <label v-if="!isIos" class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-bluetooth-car-lyrics-setting>
@@ -1115,6 +1214,37 @@ async function handleCopyDiagnostics() {
             >
               <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text shrink-0" />
               <span class="truncate">{{ t('about.pluginRepoLabel') }}</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2" data-about-qq-groups>
+            <button
+              type="button"
+              class="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] border-0 flex items-center justify-between gap-1.5 text-left am-tap min-w-0"
+              data-copy-qq-chat
+              @click="copyQqGroup('官方交流群', APP_QQ_CHAT_GROUP)"
+            >
+              <div class="min-w-0">
+                <div class="text-[10px] font-semibold text-[var(--text-secondary)] truncate">官方交流群</div>
+                <div class="text-[11.5px] font-bold font-mono tabular-nums text-[var(--text-primary)] truncate">
+                  {{ APP_QQ_CHAT_GROUP }}
+                </div>
+              </div>
+              <Icon :icon="iconCopy" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+            <button
+              type="button"
+              class="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] border-0 flex items-center justify-between gap-1.5 text-left am-tap min-w-0"
+              data-copy-qq-notice
+              @click="copyQqGroup('信息通知群', APP_QQ_NOTICE_GROUP)"
+            >
+              <div class="min-w-0">
+                <div class="text-[10px] font-semibold text-[var(--text-secondary)] truncate">信息通知群</div>
+                <div class="text-[11.5px] font-bold font-mono tabular-nums text-[var(--text-primary)] truncate">
+                  {{ APP_QQ_NOTICE_GROUP }}
+                </div>
+              </div>
+              <Icon :icon="iconCopy" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
             </button>
           </div>
         </div>

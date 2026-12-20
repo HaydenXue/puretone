@@ -3593,6 +3593,18 @@ class EchoSystemPlugin : Plugin() {
         } else {
             true
         }
+        val supportsPromoted = Build.VERSION.SDK_INT >= 36
+        val canPostPromoted = if (supportsPromoted) {
+            try {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                val method = nm?.javaClass?.getMethod("canPostPromotedNotifications")
+                (method?.invoke(nm) as? Boolean) == true
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            true
+        }
         call.resolve(
             JSObject()
                 .put("rom", rom.id)
@@ -3601,7 +3613,75 @@ class EchoSystemPlugin : Plugin() {
                 .put("brand", Build.BRAND.orEmpty())
                 .put("model", Build.MODEL.orEmpty())
                 .put("sdkInt", Build.VERSION.SDK_INT)
-                .put("batteryOptimizationIgnored", batteryIgnored),
+                .put("batteryOptimizationIgnored", batteryIgnored)
+                .put("supportsPromotedNotifications", supportsPromoted)
+                .put("canPostPromotedNotifications", canPostPromoted),
+        )
+    }
+
+    @PluginMethod
+    fun openIslandNotificationSettings(call: PluginCall) {
+        val pkg = context.packageName
+        val rom = DeviceRomDetector.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        val candidates = mutableListOf<Pair<String, Intent>>()
+
+        // Android 16+ official Live Updates / Super Island / Atomic Island / Fluid Cloud permission screen
+        if (Build.VERSION.SDK_INT >= 36) {
+            candidates.add(
+                "android_promoted_notifications" to Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                    putExtra("app_package", pkg)
+                },
+            )
+        }
+
+        // vivo OriginOS Atomic Walkman / Island settings shortcuts
+        if (rom == DeviceRom.ORIGIN_OS) {
+            candidates.add(
+                "vivo_atomic_walkman_settings" to Intent().setComponent(
+                    ComponentName(
+                        "com.vivo.musicwidgetmix",
+                        "com.vivo.musicwidgetmix.settings.SettingsActivity",
+                    ),
+                ),
+            )
+            context.packageManager.getLaunchIntentForPackage("com.vivo.musicwidgetmix")?.let { launch ->
+                candidates.add("vivo_atomic_walkman" to launch)
+            }
+        }
+
+        // Universal Android app notification settings (controls HyperOS Focus / ColorOS Fluid Cloud / Flyme ticker / OriginOS Island)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            candidates.add(
+                "app_notification_settings" to Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                },
+            )
+        }
+        candidates.add(
+            "app_details" to Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$pkg"),
+            ),
+        )
+
+        var openedTarget = ""
+        for ((name, intent) in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    openedTarget = name
+                    break
+                }
+            } catch (_: Exception) {
+                // Try next candidate cleanly
+            }
+        }
+        call.resolve(
+            JSObject()
+                .put("opened", openedTarget.isNotEmpty())
+                .put("target", openedTarget),
         )
     }
 

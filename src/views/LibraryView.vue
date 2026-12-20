@@ -45,6 +45,9 @@ const { t } = useI18n();
 const { scrollContainerRef, largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
 const favoritePlaylist = computed(() => playlistsStore.favoritePlaylist);
+const favoriteCoverUrl = computed(
+  () => favoritePlaylist.value?.coverUrl || player.localFavorites[0]?.coverUrl || '',
+);
 const createdPlaylists = computed(() => playlistsStore.createdPlaylists);
 const collectedPlaylists = computed(() => playlistsStore.collectedPlaylists);
 const recentHeroCover = computed(() => player.recentPlays[0]?.coverUrl || '');
@@ -298,8 +301,8 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             @click="handleFavoriteCardClick"
           >
             <img
-              v-if="favoritePlaylist?.coverUrl"
-              :src="favoritePlaylist.coverUrl"
+              v-if="favoriteCoverUrl"
+              :src="favoriteCoverUrl"
               alt=""
               class="quick-card-bg"
             />

@@ -243,6 +243,8 @@ export interface DeviceRomInfo {
   model: string;
   sdkInt: number;
   batteryOptimizationIgnored: boolean;
+  supportsPromotedNotifications?: boolean;
+  canPostPromotedNotifications?: boolean;
 }
 
 export interface LocalAudioScanResult {
@@ -304,6 +306,7 @@ export interface EchoSystemPluginInterface {
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   getDeviceRomInfo(): Promise<DeviceRomInfo>;
   openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
+  openIslandNotificationSettings(): Promise<{ opened: boolean; target?: string }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
   downloadAndInstallApk(options: {
     url?: string;
@@ -699,17 +702,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.6-beta.4',
-        versionCode: 88,
+        versionName: '2.8.6-beta.5',
+        versionCode: 89,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.4', versionCode: 88 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.5', versionCode: 89 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.4', versionCode: 88 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.5', versionCode: 89 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1440,6 +1443,13 @@ export const echoSystem = {
   async openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }> {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.openOemBackgroundSettings().catch(() => ({ opened: false }));
+    }
+    return { opened: false };
+  },
+
+  async openIslandNotificationSettings(): Promise<{ opened: boolean; target?: string }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.openIslandNotificationSettings().catch(() => ({ opened: false }));
     }
     return { opened: false };
   },

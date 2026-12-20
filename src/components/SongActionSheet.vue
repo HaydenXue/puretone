@@ -66,7 +66,7 @@ async function pushSongNextToRemote() {
 const song = computed(() => ui.actionSheetSong);
 const playlistCtx = computed(() => ui.actionSheetContext);
 const canRemoveFromPlaylist = computed(() =>
-  Boolean(playlistCtx.value?.isOwner && playlistCtx.value.listId && song.value?.fileId),
+  Boolean(playlistCtx.value?.isOwner && playlistCtx.value.listId && (song.value?.fileId || song.value?.hash)),
 );
 const canDislikeDaily = computed(() =>
   Boolean(playlistCtx.value?.isDailyRecommend && playlistCtx.value.onDislike && song.value),
@@ -151,12 +151,17 @@ function openAddToPlaylist() {
 async function removeFromCurrentPlaylist() {
   const s = song.value;
   const ctx = playlistCtx.value;
-  if (!s || !ctx?.isOwner || !ctx.listId || !s.fileId) return;
+  if (!s || !ctx?.isOwner || !ctx.listId || (!s.fileId && !s.hash)) return;
   echoSystem.haptic('medium');
   close();
   try {
     const removed = await playlistsStore.removeSongsFromPlaylist(
-      { id: ctx.listId, listId: ctx.listId, isFavorite: ctx.isFavorite },
+      {
+        id: ctx.listId,
+        listId: ctx.listId,
+        globalCollectionId: ctx.globalCollectionId,
+        isFavorite: ctx.isFavorite,
+      },
       [s],
     );
     if (removed > 0) {
@@ -609,6 +614,21 @@ async function copyTitle() {
                 </span>
                 <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>
+              <button
+                v-if="canRemoveFromPlaylist"
+                type="button"
+                class="sheet-item am-tap text-[#ff3b30]"
+                data-song-action-remove-playlist
+                @click="removeFromCurrentPlaylist"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff3b30]/12 text-[#ff3b30]">
+                    <Icon :icon="iconTrash" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[#ff3b30]/60 shrink-0" />
+              </button>
               <button type="button" class="sheet-item am-tap" @click="openComments">
                 <span class="flex items-center gap-2.5 min-w-0">
                   <span class="sas-row-icon bg-[#0ea5e9]/12 text-[#0284c7]">
@@ -674,26 +694,6 @@ async function copyTitle() {
                   <span class="truncate font-semibold text-[var(--text-primary)]">不感兴趣（减少推荐）</span>
                 </span>
                 <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-              </button>
-            </div>
-
-            <!-- Context-Aware Remove From Current Self-Created Playlist -->
-            <div
-              v-if="canRemoveFromPlaylist"
-              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden shadow-xs"
-            >
-              <button
-                type="button"
-                class="sheet-item am-tap text-[#ff3b30]"
-                @click="removeFromCurrentPlaylist"
-              >
-                <span class="flex items-center gap-2.5 min-w-0">
-                  <span class="sas-row-icon bg-[#ff3b30]/12 text-[#ff3b30]">
-                    <Icon :icon="iconTrash" class="w-4 h-4" />
-                  </span>
-                  <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
-                </span>
-                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[#ff3b30]/60 shrink-0" />
               </button>
             </div>
 

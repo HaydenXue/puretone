@@ -277,7 +277,10 @@ export function layoutLyricLines(
 ): CanvasLyricDocumentLayout {
   const effectiveCentered =
     options.align === 'center' ? true : options.align === 'left' ? false : Boolean(options.centered);
-  const metrics = resolveCanvasLyricMetrics({ ...options, centered: effectiveCentered });
+  // Keep font metrics governed strictly by stage geometry (`options.centered` = landscape/TV stage),
+  // NEVER by horizontal text alignment (`align: 'center'`) — prevents mobile portrait centered lyrics
+  // from ballooning when bottom controls auto-hide and viewportHeight grows after 5s idle (Issue #54).
+  const metrics = resolveCanvasLyricMetrics(options);
   const maxWidth = Math.max(100, options.viewportWidth - metrics.padX * 2);
   const centered = effectiveCentered;
   const laidOut: CanvasLyricLineLayout[] = [];

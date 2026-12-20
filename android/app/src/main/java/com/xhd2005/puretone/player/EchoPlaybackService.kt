@@ -671,7 +671,7 @@ class EchoPlaybackService : MediaLibraryService() {
     private var currentLiveLyric: String = ""
     private var lastLiveLyricUpdatedAt: Long = 0L
     @Volatile
-    private var lockScreenLyricsEnabled: Boolean = false
+    private var lockScreenLyricsEnabled: Boolean = true
     @Volatile
     private var bluetoothCarLyricsEnabled: Boolean = false
     private var desktopLyricCurrent: String = ""
@@ -1161,6 +1161,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 if (exoDur > 0L) {
                     lastKnownStreamDurationMs = exoDur
                 }
+                colorOsLyricsPublisher?.republishVivoLyricsHeartbeatIfNeeded(elapsedNow)
 
                 val nowMs = System.currentTimeMillis()
                 // Drive desktop overlay lyrics (when screen-on) AND native Kotlin lockscreen/Bluetooth AVRCP
@@ -1341,6 +1342,8 @@ class EchoPlaybackService : MediaLibraryService() {
                 .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                 .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                 .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SET_REPEAT_MODE)
+                .add(Player.COMMAND_SET_SHUFFLE_MODE)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -1376,6 +1379,7 @@ class EchoPlaybackService : MediaLibraryService() {
             when (customCommand.customAction) {
                 ACTION_TOGGLE_FAVORITE -> {
                     isCurrentFavorite = !isCurrentFavorite
+                    colorOsLyricsPublisher?.updateFavoriteState(isCurrentFavorite)
                     refreshCustomNotificationButtons()
                     currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
                     syncWidgetState()
@@ -1421,10 +1425,10 @@ class EchoPlaybackService : MediaLibraryService() {
                     buildBrowsableFolderItem(LIBRARY_HISTORY_ID, "最近播放"),
                     buildBrowsableFolderItem(LIBRARY_LOCAL_ID, "本地音乐"),
                 )
-                LIBRARY_QUEUE_ID -> buildLibraryQueueItems()
-                LIBRARY_FAVORITES_ID -> buildLibraryCatalogItems(nativeFavoritesCatalog, LIBRARY_FAV_ITEM_PREFIX)
+                LIBRARY_QUEUE_ID, VIVO_CURRENT_LIST_ID -> buildLibraryQueueItems()
+                LIBRARY_FAVORITES_ID, VIVO_FAVORITE_LIST_ID -> buildLibraryCatalogItems(nativeFavoritesCatalog, LIBRARY_FAV_ITEM_PREFIX)
                 LIBRARY_HISTORY_ID -> buildLibraryHistoryItems()
-                LIBRARY_LOCAL_ID -> buildLibraryCatalogItems(nativeLocalCatalog, LIBRARY_LOCAL_ITEM_PREFIX)
+                LIBRARY_LOCAL_ID, VIVO_LOCAL_LIST_ID -> buildLibraryCatalogItems(nativeLocalCatalog, LIBRARY_LOCAL_ITEM_PREFIX)
                 else -> emptyList()
             }
             val from = (safePage * safeSize).coerceAtMost(allItems.size)
@@ -1441,13 +1445,13 @@ class EchoPlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val found = when {
                 mediaId == LIBRARY_ROOT_ID -> buildBrowsableFolderItem(LIBRARY_ROOT_ID, getString(R.string.app_name))
-                mediaId == LIBRARY_QUEUE_ID -> buildBrowsableFolderItem(LIBRARY_QUEUE_ID, "当前播放队列")
-                mediaId == LIBRARY_FAVORITES_ID -> buildBrowsableFolderItem(LIBRARY_FAVORITES_ID, "我喜欢的音乐")
+                mediaId == LIBRARY_QUEUE_ID || mediaId == VIVO_CURRENT_LIST_ID -> buildBrowsableFolderItem(mediaId, "当前播放队列")
+                mediaId == LIBRARY_FAVORITES_ID || mediaId == VIVO_FAVORITE_LIST_ID -> buildBrowsableFolderItem(mediaId, "我喜欢的音乐")
                 mediaId == LIBRARY_DAILY_ID -> buildPlayableStationItem(LIBRARY_DAILY_ID, "每日推荐", "根据你的听歌品味精选 30 首")
                 mediaId == LIBRARY_FM_ID -> buildPlayableStationItem(LIBRARY_FM_ID, "私人 FM", "一键开启随心漫游电台")
                 mediaId == LIBRARY_CLOUD_ID -> buildPlayableStationItem(LIBRARY_CLOUD_ID, "音乐云盘", "流式畅听酷狗私有云盘曲库")
                 mediaId == LIBRARY_HISTORY_ID -> buildBrowsableFolderItem(LIBRARY_HISTORY_ID, "最近播放")
-                mediaId == LIBRARY_LOCAL_ID -> buildBrowsableFolderItem(LIBRARY_LOCAL_ID, "本地音乐")
+                mediaId == LIBRARY_LOCAL_ID || mediaId == VIVO_LOCAL_LIST_ID -> buildBrowsableFolderItem(mediaId, "本地音乐")
                 mediaId.startsWith(LIBRARY_QUEUE_ITEM_PREFIX) -> {
                     val idx = mediaId.removePrefix(LIBRARY_QUEUE_ITEM_PREFIX).toIntOrNull()
                     if (idx != null) buildLibraryQueueItems().getOrNull(idx) else null
@@ -1473,28 +1477,66 @@ class EchoPlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val firstId = mediaItems.firstOrNull()?.mediaId.orEmpty()
+            if (dispatchExternalLibraryMediaId(firstId)) {
+                val keepCurrent = if (isPlayerReady()) exoPlayer.currentMediaItem else null
+                val keepList = if (keepCurrent != null) listOf(keepCurrent) else emptyList()
+                val keepPos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+                return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(keepList, 0, keepPos),
+                )
+            }
+            return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
             val firstId = mediaItems.firstOrNull()?.mediaId.orEmpty()
-            if (firstId.startsWith(LIBRARY_QUEUE_ITEM_PREFIX)) {
+            dispatchExternalLibraryMediaId(firstId)
+            return Futures.immediateFuture(mediaItems)
+        }
+    }
+
+    private fun dispatchExternalLibraryMediaId(firstId: String): Boolean {
+        return when {
+            firstId.startsWith(LIBRARY_QUEUE_ITEM_PREFIX) -> {
                 val idx = firstId.removePrefix(LIBRARY_QUEUE_ITEM_PREFIX).toIntOrNull()
                 if (idx != null && idx >= 0) {
                     mainHandler.post { playCatalogIndexFromExternalController(idx) }
+                    true
+                } else {
+                    false
                 }
-            } else if (firstId.startsWith(LIBRARY_FAV_ITEM_PREFIX)) {
+            }
+            firstId.startsWith(LIBRARY_FAV_ITEM_PREFIX) -> {
                 val idx = firstId.removePrefix(LIBRARY_FAV_ITEM_PREFIX).toIntOrNull()
                 if (idx != null && idx >= 0) {
                     mainHandler.post { playCollectionFromExternalController(nativeFavoritesCatalog, idx) }
+                    true
+                } else {
+                    false
                 }
-            } else if (firstId.startsWith(LIBRARY_LOCAL_ITEM_PREFIX)) {
+            }
+            firstId.startsWith(LIBRARY_LOCAL_ITEM_PREFIX) -> {
                 val idx = firstId.removePrefix(LIBRARY_LOCAL_ITEM_PREFIX).toIntOrNull()
                 if (idx != null && idx >= 0) {
                     mainHandler.post { playCollectionFromExternalController(nativeLocalCatalog, idx) }
+                    true
+                } else {
+                    false
                 }
-            } else if (firstId == LIBRARY_FM_ID) {
+            }
+            firstId == LIBRARY_FM_ID -> {
                 mainHandler.post {
                     val listener = bridgeListener
                     if (listener != null) {
@@ -1504,22 +1546,27 @@ class EchoPlaybackService : MediaLibraryService() {
                         launchNativeAutonomousNextFromCatalog(currentTrackSeq)
                     }
                 }
-            } else if (firstId == LIBRARY_DAILY_ID) {
-                mainHandler.post {
-                    bridgeListener?.onMediaCommand("playDailyRecommend", null)
-                }
-            } else if (firstId == LIBRARY_CLOUD_ID) {
-                mainHandler.post {
-                    bridgeListener?.onMediaCommand("playCloudDisk", null)
-                }
-            } else if (firstId.startsWith(LIBRARY_HISTORY_ITEM_PREFIX)) {
+                true
+            }
+            firstId == LIBRARY_DAILY_ID -> {
+                mainHandler.post { bridgeListener?.onMediaCommand("playDailyRecommend", null) }
+                true
+            }
+            firstId == LIBRARY_CLOUD_ID -> {
+                mainHandler.post { bridgeListener?.onMediaCommand("playCloudDisk", null) }
+                true
+            }
+            firstId.startsWith(LIBRARY_HISTORY_ITEM_PREFIX) -> {
                 val idx = firstId.removePrefix(LIBRARY_HISTORY_ITEM_PREFIX).toIntOrNull()
                 val hist = previousTracksHistory.toList().reversed().getOrNull(idx ?: -1)
                 if (hist != null) {
                     mainHandler.post { commitNativeDirectEntry(hist, queuedTracks.toList()) }
+                    true
+                } else {
+                    false
                 }
             }
-            return Futures.immediateFuture(mediaItems)
+            else -> false
         }
     }
 
@@ -1577,6 +1624,7 @@ class EchoPlaybackService : MediaLibraryService() {
         nativeQueueCursor = safeIdx
         queuedTracks.clear()
         mediaSession?.notifyChildrenChanged(LIBRARY_QUEUE_ID, snapshot.size, null)
+        mediaSession?.notifyChildrenChanged(VIVO_CURRENT_LIST_ID, snapshot.size, null)
         launchNativePlayCatalogTrack(snapshot[safeIdx], safeIdx, resumePosMs = 0L, isRecovery = false)
     }
 
@@ -2090,6 +2138,13 @@ class EchoPlaybackService : MediaLibraryService() {
                         lastPlayingPositionMs = pos
                         if (dur > 0L) {
                             lastKnownStreamDurationMs = dur
+                            colorOsLyricsPublisher?.updateTrackDuration(dur)
+                            val curMeta = currentMetadata
+                            if (curMeta != null && curMeta.durationMs <= 0L) {
+                                val enriched = curMeta.copy(durationMs = dur)
+                                currentMetadata = enriched
+                                applyMetadataToActiveItem(enriched, currentArtworkBytes)
+                            }
                         }
                         emitActiveAudioSpecFromPlayer(player)
 
@@ -2368,6 +2423,8 @@ class EchoPlaybackService : MediaLibraryService() {
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .add(Player.COMMAND_SET_REPEAT_MODE)
+                    .add(Player.COMMAND_SET_SHUFFLE_MODE)
                     .build()
             }
 
@@ -2378,8 +2435,38 @@ class EchoPlaybackService : MediaLibraryService() {
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SET_REPEAT_MODE,
+                    Player.COMMAND_SET_SHUFFLE_MODE,
                     -> true
                     else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun setRepeatMode(repeatMode: Int) {
+                super.setRepeatMode(repeatMode)
+                val targetMode = when (repeatMode) {
+                    Player.REPEAT_MODE_ONE -> "repeat-one"
+                    else -> if (currentPlayMode == "shuffle") "shuffle" else "sequence"
+                }
+                if (currentPlayMode != targetMode) {
+                    currentPlayMode = targetMode
+                    applyUpcomingQueuePlan()
+                    refreshCustomNotificationButtons()
+                    bridgeListener?.onMediaCommand("cyclePlayMode", null)
+                }
+            }
+
+            override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+                super.setShuffleModeEnabled(shuffleModeEnabled)
+                val targetMode = if (shuffleModeEnabled) "shuffle" else "sequence"
+                if (currentPlayMode != targetMode) {
+                    currentPlayMode = targetMode
+                    if (shuffleModeEnabled) {
+                        super.setRepeatMode(Player.REPEAT_MODE_OFF)
+                    }
+                    applyUpcomingQueuePlan()
+                    refreshCustomNotificationButtons()
+                    bridgeListener?.onMediaCommand("cyclePlayMode", null)
                 }
             }
 
@@ -3317,6 +3404,7 @@ class EchoPlaybackService : MediaLibraryService() {
             nativeQueueCatalog.addAll(tracks)
             nativeQueueCursor = currentIndex.coerceIn(-1, tracks.lastIndex)
             mediaSession?.notifyChildrenChanged(LIBRARY_QUEUE_ID, tracks.size, null)
+            mediaSession?.notifyChildrenChanged(VIVO_CURRENT_LIST_ID, tracks.size, null)
         }
     }
 
@@ -3330,7 +3418,9 @@ class EchoPlaybackService : MediaLibraryService() {
             nativeLocalCatalog.clear()
             nativeLocalCatalog.addAll(localTracks.take(300))
             mediaSession?.notifyChildrenChanged(LIBRARY_FAVORITES_ID, nativeFavoritesCatalog.size, null)
+            mediaSession?.notifyChildrenChanged(VIVO_FAVORITE_LIST_ID, nativeFavoritesCatalog.size, null)
             mediaSession?.notifyChildrenChanged(LIBRARY_LOCAL_ID, nativeLocalCatalog.size, null)
+            mediaSession?.notifyChildrenChanged(VIVO_LOCAL_LIST_ID, nativeLocalCatalog.size, null)
         }
     }
 
@@ -3547,6 +3637,8 @@ class EchoPlaybackService : MediaLibraryService() {
             album = incomingEntry.metadata.album,
             songId = newSeq.toString(),
             durationMs = incomingEntry.metadata.durationMs,
+            coverUrl = incomingEntry.metadata.coverUrl,
+            isFavorite = isCurrentFavorite,
         )
         externalLyricsBridge?.onTrackChanged()
         val cachedBytes = seedArtworkFromMemoryCache(incomingEntry.metadata.coverUrl)
@@ -3641,6 +3733,8 @@ class EchoPlaybackService : MediaLibraryService() {
             album = matched.metadata.album,
             songId = newSeq.toString(),
             durationMs = matched.metadata.durationMs,
+            coverUrl = matched.metadata.coverUrl,
+            isFavorite = isCurrentFavorite,
         )
         externalLyricsBridge?.onTrackChanged()
         val cachedBytes = seedArtworkFromMemoryCache(matched.metadata.coverUrl)
@@ -3799,6 +3893,8 @@ class EchoPlaybackService : MediaLibraryService() {
                     album = metadata.album,
                     songId = trackSeq.toString(),
                     durationMs = metadata.durationMs,
+                    coverUrl = metadata.coverUrl,
+                    isFavorite = isCurrentFavorite,
                 )
                 externalLyricsBridge?.onTrackChanged()
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
@@ -3983,6 +4079,8 @@ class EchoPlaybackService : MediaLibraryService() {
                     album = metadata.album,
                     songId = trackSeq.toString(),
                     durationMs = metadata.durationMs,
+                    coverUrl = metadata.coverUrl,
+                    isFavorite = isCurrentFavorite,
                 )
                 externalLyricsBridge?.onTrackChanged()
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
@@ -4568,6 +4666,7 @@ class EchoPlaybackService : MediaLibraryService() {
     fun setFavoriteState(favorite: Boolean) = mainHandler.post {
         if (isCurrentFavorite != favorite) {
             isCurrentFavorite = favorite
+            colorOsLyricsPublisher?.updateFavoriteState(favorite)
             refreshCustomNotificationButtons()
             currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
             syncWidgetState()
@@ -4578,6 +4677,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val desired = resolveHeartRatingFavorite(rating, isCurrentFavorite)
         if (desired != isCurrentFavorite) {
             isCurrentFavorite = desired
+            colorOsLyricsPublisher?.updateFavoriteState(desired)
             refreshCustomNotificationButtons()
             currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
             syncWidgetState()
@@ -5063,7 +5163,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val btActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
         if (!enabled && !btActive && currentLiveLyric.isNotEmpty()) {
             currentLiveLyric = ""
-            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+            forceRefreshNotification()
         } else if (enabled && isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             syncDesktopLyricFromTimeline(pos, forceNotify = true)
@@ -5189,7 +5289,13 @@ class EchoPlaybackService : MediaLibraryService() {
                 lastLiveLyricUpdatedAt = now
                 currentLiveLyric = c
                 colorOsLyricsPublisher?.updateLiveLyric(c)
-                currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+                if (btLyricsActive) {
+                    currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+                } else {
+                    // Non-intrusive refresh: updates Android 16 shortCriticalText & Flyme/HyperOS tickerText
+                    // without replacing MediaItem or resetting OEM progress bar interpolation.
+                    forceRefreshNotification()
+                }
             }
         }
     }
@@ -5420,6 +5526,8 @@ class EchoPlaybackService : MediaLibraryService() {
             album = targetEntry.metadata.album,
             songId = newSeq.toString(),
             durationMs = targetEntry.metadata.durationMs,
+            coverUrl = targetEntry.metadata.coverUrl,
+            isFavorite = isCurrentFavorite,
         )
         externalLyricsBridge?.onTrackChanged()
         val cachedBytes = seedArtworkFromMemoryCache(targetEntry.metadata.coverUrl)
@@ -5568,53 +5676,58 @@ class EchoPlaybackService : MediaLibraryService() {
         val resolvedTitle = if (btAvrcpTitleLyric) currentLiveLyric else meta.title
         val artistSubtitle = when {
             btAvrcpTitleLyric -> if (meta.artist.isNotBlank()) "${meta.title} - ${meta.artist}" else meta.title
-            lockScreenLyricsEnabled && currentLiveLyric.isNotBlank() -> currentLiveLyric
             else -> meta.artist
         }
+        val resolvedDurationMs = meta.durationMs.takeIf { it > 0L }
+            ?: lastKnownStreamDurationMs.takeIf { it > 0L }
+            ?: 0L
+        val normalizedArtUri = ColorOsLyricsPublisher.normalizeArtworkUriForMediaSession(meta.coverUrl)
         val lrcWhole = formatTimelineToLrc(desktopLyricTimeline, desktopLyricOffsetMs)
         return MediaMetadata.Builder()
             .setTitle(resolvedTitle)
             .setDisplayTitle(resolvedTitle)
             .setArtist(artistSubtitle)
-            .setSubtitle(
-                when {
-                    btAvrcpTitleLyric -> meta.album
-                    lockScreenLyricsEnabled && currentLiveLyric.isNotBlank() -> meta.artist
-                    else -> meta.album
-                },
-            )
+            .setSubtitle(meta.album)
             .setAlbumTitle(meta.album)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setUserRating(HeartRating(isCurrentFavorite))
+            .setOverallRating(HeartRating(isCurrentFavorite))
             .apply {
-                if (meta.durationMs > 0L) {
-                    setDurationMs(meta.durationMs)
+                if (resolvedDurationMs > 0L) {
+                    setDurationMs(resolvedDurationMs)
+                }
+                if (!normalizedArtUri.isNullOrEmpty()) {
+                    setArtworkUri(Uri.parse(normalizedArtUri))
                 }
                 if (artworkBytes != null && artworkBytes.isNotEmpty()) {
                     setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                 }
-                if (lrcWhole.isNotBlank() || currentLiveLyric.isNotBlank()) {
-                    val extras = Bundle().apply {
-                        if (currentLiveLyric.isNotBlank()) {
-                            putString("ucar.media.metadata.LYRIC_LINE", currentLiveLyric)
-                            putString("com.android.bluetooth.avrcp.LYRIC", currentLiveLyric)
-                        }
-                        if (lrcWhole.isNotBlank()) {
-                            putString("android.media.metadata.LYRIC", lrcWhole)
-                            putString("ucar.media.metadata.LYRICS_WHOLE", lrcWhole)
-                            val lyricJson = org.json.JSONObject()
-                                .put("songName", meta.title)
-                                .put("artist", meta.artist)
-                                .put("songId", currentTrackSeq.toString())
-                                .put("lyricType", 0)
-                                .put("lyric", lrcWhole)
-                                .put("noLyric", false)
-                                .toString()
-                            putString("lyricInfo", lyricJson)
-                        }
+                val extras = Bundle().apply {
+                    putLong(
+                        ColorOsLyricsPublisher.VIVO_SUPPORT_EVENT_KEY,
+                        ColorOsLyricsPublisher.VIVO_SUPPORT_EVENT_ALL,
+                    )
+                    if (currentLiveLyric.isNotBlank() && btAvrcpTitleLyric) {
+                        putString("com.android.bluetooth.avrcp.LYRIC", currentLiveLyric)
                     }
-                    setExtras(extras)
+                    if (lrcWhole.isNotBlank()) {
+                        putString("android.media.metadata.LYRIC", lrcWhole)
+                        putString("ucar.media.metadata.LYRICS_WHOLE", lrcWhole)
+                        putLong("ucar.media.metadata.LYRICS_STATUS", 0L)
+                        putString("ucar.media.metadata.UCAR_TITLE", meta.title)
+                        putString("ucar.media.metadata.UCAR_ARTIST", meta.artist)
+                        val lyricJson = org.json.JSONObject()
+                            .put("songName", meta.title)
+                            .put("artist", meta.artist)
+                            .put("songId", currentTrackSeq.toString())
+                            .put("lyricType", 0)
+                            .put("lyric", lrcWhole)
+                            .put("noLyric", false)
+                            .toString()
+                        putString(ColorOsLyricsPublisher.LYRIC_INFO_KEY, lyricJson)
+                    }
                 }
+                setExtras(extras)
             }
             .build()
     }
@@ -5926,6 +6039,10 @@ class EchoPlaybackService : MediaLibraryService() {
         const val LIBRARY_FAV_ITEM_PREFIX = "melune_fav_"
         const val LIBRARY_LOCAL_ITEM_PREFIX = "melune_loc_"
         const val LIBRARY_HISTORY_ITEM_PREFIX = "melune_h_"
+        // Fixed browse tree IDs queried by vivo OriginOS Atomic Walkman (com.vivo.musicwidgetmix)
+        const val VIVO_CURRENT_LIST_ID = "vivomusicmix_current_list"
+        const val VIVO_FAVORITE_LIST_ID = "vivomusicmix_favorite_list"
+        const val VIVO_LOCAL_LIST_ID = "vivomusicmix_local_list"
 
         fun isQueuedEntryStale(
             resolvedAtMs: Long,
@@ -6478,12 +6595,24 @@ class EchoPlaybackService : MediaLibraryService() {
                     bestB = b
                 }
             }
-            val factor = if ((0.299 * bestR + 0.587 * bestG + 0.114 * bestB) > 145) 0.62 else 0.84
-            return Triple(
-                (bestR * factor).roundToInt().coerceIn(24, 185),
-                (bestG * factor).roundToInt().coerceIn(24, 185),
-                (bestB * factor).roundToInt().coerceIn(24, 185),
-            )
+            val rawLuma = 0.299 * bestR + 0.587 * bestG + 0.114 * bestB
+            val factor = when {
+                rawLuma > 155 -> 0.48
+                rawLuma > 118 -> 0.58
+                else -> 0.80
+            }
+            var outR = (bestR * factor).roundToInt().coerceIn(18, 148)
+            var outG = (bestG * factor).roundToInt().coerceIn(18, 148)
+            var outB = (bestB * factor).roundToInt().coerceIn(18, 148)
+            // Enforce strict contrast ceiling so white media action icons remain crisp on OriginOS / HyperOS / Pixel
+            val outLuma = 0.299 * outR + 0.587 * outG + 0.114 * outB
+            if (outLuma > 116.0) {
+                val shrink = 116.0 / outLuma
+                outR = (outR * shrink).roundToInt().coerceIn(18, 148)
+                outG = (outG * shrink).roundToInt().coerceIn(18, 148)
+                outB = (outB * shrink).roundToInt().coerceIn(18, 148)
+            }
+            return Triple(outR, outG, outB)
         }
 
         private fun extractAccentColorFromBitmap(bmp: Bitmap): Int {

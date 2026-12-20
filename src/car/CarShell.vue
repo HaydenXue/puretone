@@ -981,7 +981,40 @@ function selectTab(id: CarTabId) {
   }
 }
 
+let unregisterCarHardwareBack: (() => void) | null = null;
+
+function handleCarBackPress(): boolean {
+  if (qrModalOpen.value) {
+    qrModalOpen.value = false;
+    return true;
+  }
+  if (eqModalOpen.value) {
+    eqModalOpen.value = false;
+    return true;
+  }
+  if (plugins.carActivePluginId) {
+    plugins.closeCarPlugin();
+    return true;
+  }
+  if (openedChart.value) {
+    openedChart.value = null;
+    openedChartSongs.value = [];
+    return true;
+  }
+  if (openedPlaylist.value) {
+    openedPlaylist.value = null;
+    openedPlaylistSongs.value = [];
+    return true;
+  }
+  if (activeTab.value !== 'discover') {
+    activeTab.value = 'discover';
+    return true;
+  }
+  return false;
+}
+
 onMounted(() => {
+  unregisterCarHardwareBack = ui.registerShellBackHandler(handleCarBackPress);
   syncCarViewport();
   window.addEventListener('resize', syncCarViewport, { passive: true });
   window.addEventListener('orientationchange', syncCarViewport, { passive: true });
@@ -1013,6 +1046,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  unregisterCarHardwareBack?.();
+  unregisterCarHardwareBack = null;
   chartAbortSignal.aborted = true;
   favoriteAbortSignal.aborted = true;
   playlistAbortSignal.aborted = true;

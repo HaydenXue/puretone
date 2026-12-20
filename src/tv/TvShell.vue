@@ -497,29 +497,7 @@ const { focusFirstInScope } = useSpatialNav({
     }
   },
   onBack: () => {
-    if (activeModal.value) {
-      activeModal.value = '';
-      stopLoginPoll();
-      void nextTick(() => focusFirstInScope(ktvOpen.value ? '[data-tv-autofocus]' : '[data-tv-hero-play]'));
-      return;
-    }
-    if (ktvOpen.value) {
-      ktvOpen.value = false;
-      void nextTick(() => focusFirstInScope('[data-tv-hero-play]'));
-      return;
-    }
-    if (activeChart.value) {
-      closeChartDrill();
-      return;
-    }
-    if (activePlaylist.value) {
-      closePlaylistDrill();
-      return;
-    }
-    if (activeSection.value !== 'home') {
-      activeSection.value = 'home';
-      void nextTick(() => focusFirstInScope('[data-tv-nav="home"]'));
-    }
+    handleTvBackPress();
   },
   onMediaKey: (key) => {
     if (key === 'MediaPlayPause') void player.togglePlay();
@@ -528,6 +506,35 @@ const { focusFirstInScope } = useSpatialNav({
   },
 });
 
+function handleTvBackPress(): boolean {
+  if (activeModal.value) {
+    activeModal.value = '';
+    stopLoginPoll();
+    void nextTick(() => focusFirstInScope(ktvOpen.value ? '[data-tv-autofocus]' : '[data-tv-hero-play]'));
+    return true;
+  }
+  if (ktvOpen.value) {
+    ktvOpen.value = false;
+    void nextTick(() => focusFirstInScope('[data-tv-hero-play]'));
+    return true;
+  }
+  if (activeChart.value) {
+    closeChartDrill();
+    return true;
+  }
+  if (activePlaylist.value) {
+    closePlaylistDrill();
+    return true;
+  }
+  if (activeSection.value !== 'home') {
+    activeSection.value = 'home';
+    void nextTick(() => focusFirstInScope('[data-tv-nav="home"]'));
+    return true;
+  }
+  return false;
+}
+
+let unregisterTvHardwareBack: (() => void) | null = null;
 function stopLoginPoll() {
   if (loginPollTimer) {
     clearInterval(loginPollTimer);
@@ -893,6 +900,7 @@ watch(
 );
 
 onMounted(() => {
+  unregisterTvHardwareBack = ui.registerShellBackHandler(handleTvBackPress);
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onTvDpadKeyTrack, { capture: true, passive: true });
   }
@@ -914,6 +922,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  unregisterTvHardwareBack?.();
+  unregisterTvHardwareBack = null;
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onTvDpadKeyTrack, { capture: true });
   }

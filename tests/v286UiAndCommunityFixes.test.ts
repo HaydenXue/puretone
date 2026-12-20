@@ -22,7 +22,7 @@ function assertValidSfcTemplate(relPath: string) {
   }
 }
 
-describe('MELUNE v2.8.6-beta.4 — UI Redesign & 13 Community Issues Closure', () => {
+describe('MELUNE v2.8.6-beta.5 — UI Redesign & 13 Community Issues Closure', () => {
   it('1. Mobile LibraryView uses compact 2-col hero + side-by-side Cloud & Followed Artists utility tiles with full i18n', () => {
     assertValidSfcTemplate('src/views/LibraryView.vue');
     const libSrc = readText('src/views/LibraryView.vue');
@@ -220,20 +220,20 @@ describe('MELUNE v2.8.6-beta.4 — UI Redesign & 13 Community Issues Closure', (
     expect(rustLocalMedia).toContain('echo_sys_read_local_audio_lyrics');
   });
 
-  it('8. All 4-platform version descriptors align to 2.8.6-beta.4 / versionCode 88', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.4');
+  it('8. All 4-platform version descriptors align to 2.8.6-beta.5 / versionCode 89', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.5');
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
     const gradle = readText('android/app/build.gradle');
     const iosPbx = readText('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.8.6-beta.4');
-    expect(tauriConf.version).toBe('2.8.6-beta.4');
-    expect(cargoToml).toContain('version = "2.8.6-beta.4"');
-    expect(gradle).toContain('versionCode 88');
-    expect(gradle).toContain('versionName "2.8.6-beta.4"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 88;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.4;');
+    expect(pkg.version).toBe('2.8.6-beta.5');
+    expect(tauriConf.version).toBe('2.8.6-beta.5');
+    expect(cargoToml).toContain('version = "2.8.6-beta.5"');
+    expect(gradle).toContain('versionCode 89');
+    expect(gradle).toContain('versionName "2.8.6-beta.5"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 89;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.5;');
   });
 });

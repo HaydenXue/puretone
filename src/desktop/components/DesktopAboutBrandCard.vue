@@ -14,6 +14,8 @@ import PureToneMark from '@/components/PureToneMark.vue';
 import { echoSystem } from '@/native/echoSystem';
 import {
   APP_AUTHOR,
+  APP_QQ_CHAT_GROUP,
+  APP_QQ_NOTICE_GROUP,
   APP_REPO_URL,
   FALLBACK_APP_VERSION,
   getCurrentAppVersion,
@@ -43,6 +45,11 @@ async function openUrl(url: string) {
   await echoSystem.openExternalUrl(url);
 }
 
+async function copyQqGroup(label: string, groupId: string) {
+  await echoSystem.copyToClipboard(groupId);
+  ui.showToast(`已复制${label}：${groupId}`);
+}
+
 async function copyDiagnostics() {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
   const info = [
@@ -61,19 +68,19 @@ async function copyDiagnostics() {
 
 <template>
   <div class="space-y-5" data-desktop-about-brand>
-    <!-- Dual Column Editorial Brand Philosophy & Author Identity -->
+    <!-- Dual Column Brand Identity & Author Links -->
     <div class="dt-about-hero-grid" data-desktop-about-grid>
-      <!-- Left: Brand Philosophy Card ("弥" & "音") -->
+      <!-- Left: Slim Brand Hero & Official QQ Groups -->
       <section
         class="dt-editorial-hero p-6 flex flex-col justify-between relative min-w-0"
-        data-brand-philosophy
+        data-desktop-brand-hero
       >
         <div
           class="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full opacity-28 blur-3xl"
           style="background: radial-gradient(circle, var(--accent) 0%, transparent 70%);"
         />
 
-        <div class="relative z-10">
+        <div class="relative z-10 space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-4">
             <div class="flex items-center gap-3.5 min-w-0">
               <PureToneMark
@@ -89,8 +96,8 @@ async function copyDiagnostics() {
                     v{{ appVersion }} · GPL-3.0
                   </span>
                 </div>
-                <p class="mt-1 mb-0 text-[13px] font-medium text-[var(--text-secondary)]">
-                  {{ t('app.slogan') }}
+                <p class="mt-1 mb-0 text-[12px] font-medium text-[var(--text-tertiary)]">
+                  {{ t('app.sloganEn') }}
                 </p>
               </div>
             </div>
@@ -106,46 +113,52 @@ async function copyDiagnostics() {
             </button>
           </div>
 
-          <div class="mt-5 pt-4 border-t border-[var(--hairline)] space-y-3">
-            <div class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              {{ t('about.philosophyToggle') }}
+          <div class="p-4 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--hairline)]">
+            <p class="m-0 text-[16px] font-bold tracking-[0.02em] text-[var(--text-primary)]">
+              {{ t('app.slogan') }}
+            </p>
+            <p class="m-0 mt-1.5 text-[12px] text-[var(--text-secondary)]">
+              免费开源 · 纯端侧直连零广告 · 严禁倒卖与收费分发
+            </p>
+          </div>
+
+          <div class="space-y-2" data-about-qq-groups>
+            <div class="text-[11.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+              官方 QQ 群（点击复制群号）
             </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div class="p-3.5 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] space-y-1.5">
-                <div class="flex items-center gap-2">
-                  <span class="w-6 h-6 rounded-lg am-accent-bg text-[var(--accent-fg)] text-[12px] font-extrabold inline-flex items-center justify-center shadow-xs">
-                    {{ t('about.miChar') }}
-                  </span>
-                  <span class="text-[12.5px] font-bold text-[var(--text-primary)]">
-                    {{ t('about.miChar') }} · 弥散余韵
-                  </span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="dt-liquid-card dt-liquid-card-interactive dt-spring-press px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer"
+                data-copy-qq-chat
+                @click="copyQqGroup('官方交流群', APP_QQ_CHAT_GROUP)"
+              >
+                <div class="min-w-0">
+                  <div class="text-[11.5px] font-semibold text-[var(--text-secondary)]">官方交流群</div>
+                  <div class="text-[13.5px] font-bold font-mono tabular-nums text-[var(--text-primary)]">
+                    {{ APP_QQ_CHAT_GROUP }}
+                  </div>
                 </div>
-                <p class="m-0 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                  {{ t('about.miDesc') }}
-                </p>
-              </div>
+                <Icon :icon="iconCopy" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+              </button>
 
-              <div class="p-3.5 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] space-y-1.5">
-                <div class="flex items-center gap-2">
-                  <span class="w-6 h-6 rounded-lg bg-[#0f172a] dark:bg-white dark:text-[#0f172a] text-white text-[12px] font-extrabold inline-flex items-center justify-center shadow-xs">
-                    {{ t('about.yinChar') }}
-                  </span>
-                  <span class="text-[12.5px] font-bold text-[var(--text-primary)]">
-                    {{ t('about.yinChar') }} · 纯粹本音
-                  </span>
+              <button
+                type="button"
+                class="dt-liquid-card dt-liquid-card-interactive dt-spring-press px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer"
+                data-copy-qq-notice
+                @click="copyQqGroup('信息通知群', APP_QQ_NOTICE_GROUP)"
+              >
+                <div class="min-w-0">
+                  <div class="text-[11.5px] font-semibold text-[var(--text-secondary)]">信息通知群</div>
+                  <div class="text-[13.5px] font-bold font-mono tabular-nums text-[var(--text-primary)]">
+                    {{ APP_QQ_NOTICE_GROUP }}
+                  </div>
                 </div>
-                <p class="m-0 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                  {{ t('about.yinDesc') }}
-                </p>
-              </div>
+                <Icon :icon="iconCopy" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+              </button>
             </div>
           </div>
         </div>
-
-        <p class="relative z-10 m-0 mt-4 pt-3 border-t border-[var(--hairline)] text-[12.5px] font-semibold am-accent-text">
-          {{ t('about.closing') }}
-        </p>
       </section>
 
       <!-- Right: Author Identity & Direct Community Links -->
@@ -156,7 +169,7 @@ async function copyDiagnostics() {
         <div class="space-y-4">
           <div class="flex items-center gap-3.5">
             <div
-              class="w-12 h-12 rounded-2xl am-accent-bg text-[var(--accent-fg)] text-[16px] font-black tracking-tight flex items-center justify-center shrink-0 shadow-[0_10px_22px_color-mix(in_srgb,var(--accent)_34%,transparent)]"
+              class="w-12 h-12 rounded-2xl am-accent-bg text-[var(--accent-fg)] text-[16px] font-black tracking-tight flex items-center justify-center shrink-0 shadow-[0_10px_22px_rgba(15,23,42,0.22)]"
             >
               HX
             </div>

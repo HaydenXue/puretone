@@ -196,6 +196,10 @@
 ## 💬 下載、社群與支援
 
 - **官方網站**：[melune.eu.cc](https://melune.eu.cc/) · **作者**：Hayden Xue（[@HaydenXue](https://github.com/HaydenXue)）
+- **官方 QQ 群**：
+  - **官方交流群**：`1136216873`（日常交流、功能建議、實機適配回饋）
+  - **資訊通知群**：`1140527028`（版本更新播報與公告，專注推播免打擾）
+  - <sub>⚠️ 彌音永久免費開源，任何以群名義收費或倒賣安裝包/外掛源的行為皆屬詐欺。</sub>
 - **Android 正式版**：[GitHub Releases (Latest)](https://github.com/HaydenXue/puretone/releases/latest) · [更新日誌](CHANGELOG.md)
 - **Windows PC 正式版**：[desktop-v2.8.3](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3) · [桌面端更新日誌](CHANGELOG-DESKTOP.md)
 - **參與貢獻 & 交流**：[GitHub Discussions](https://github.com/HaydenXue/puretone/discussions) · [GitHub Issues](https://github.com/HaydenXue/puretone/issues) · [貢獻指南](CONTRIBUTING.md)

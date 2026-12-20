@@ -84,7 +84,7 @@ describe('v2.5.4 Two-Phase Landscape Choreography, Direct Previous & Native Edit
 
   it('ensures full-screen customLockScreen option and UI card are removed while showLockScreenLyrics remains', () => {
     const settings = useSettingsStore();
-    expect(settings.showLockScreenLyrics).toBe(false);
+    expect(settings.showLockScreenLyrics).toBe(true);
     expect('customLockScreen' in settings).toBe(false);
     expect('customLockScreen' in settings.exportSnapshot()).toBe(false);
   });

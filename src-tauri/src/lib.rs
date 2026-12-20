@@ -706,7 +706,7 @@ fn echo_sys_launch_flags(
         pending_open_plugin_id: None,
         pending_plugin_bundle: bundle,
         version_name: app.package_info().version.to_string(),
-        version_code: 88,
+        version_code: 89,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,

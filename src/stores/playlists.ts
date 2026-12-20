@@ -13,6 +13,7 @@ import {
   prependSongsToPlaylistSnapshot,
   readPlaylistSnapshot,
   removeSongsFromPlaylistSnapshot,
+  sortPlaylistSongs,
   stampPlaylistSnapshotVersion,
   writePlaylistSnapshot,
 } from '@/services/playback/playlistSnapshotCache';
@@ -20,8 +21,20 @@ import { useAccountsStore } from './accounts';
 import { usePlayerStore } from './player';
 
 const PLAYLISTS_LIST_PREFIX = 'playlists.list.v1:';
+const FAVORITE_COVER_PREFIX = 'playlists.favCover.v1:';
 const PENDING_GUARD_TTL_MS = 25_000;
 const CLOUD_RECONCILE_DELAY_MS = 1800;
+
+/** Picks the newest liked track's cover URL (respecting KuGou's oldest-first ordering). */
+export function pickLatestFavoriteCover(tracks: readonly Song[]): string {
+  if (!tracks.length) return '';
+  const sorted = sortPlaylistSongs([...tracks], 'newest');
+  for (const s of sorted) {
+    const cover = String(s?.coverUrl || '').trim();
+    if (cover) return cover;
+  }
+  return '';
+}
 
 export interface PendingCreatedGuard {
   playlist: PlaylistSummary;
@@ -209,6 +222,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   const loadedUserId = ref('');
   const lastSyncError = ref('');
   const playlistMutationSeq = ref(0);
+  const favoriteCoverOverride = ref('');
 
   const guards: PendingPlaylistGuards = {
     created: [],
@@ -290,6 +304,33 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     reconcileTimers.set(key, timer);
   }
 
+  function applyFavoriteCoverOverride(list: PlaylistSummary[]): PlaylistSummary[] {
+    const override = favoriteCoverOverride.value.trim();
+    if (!override) return list;
+    return list.map((p) => (p.isFavorite ? { ...p, coverUrl: override } : p));
+  }
+
+  function updateFavoriteCover(coverUrl: string) {
+    const clean = String(coverUrl || '').trim();
+    if (!clean) return;
+    const prevOverride = favoriteCoverOverride.value;
+    favoriteCoverOverride.value = clean;
+    const fav = playlists.value.find((p) => p.isFavorite);
+    let mutated = prevOverride !== clean;
+    if (fav && fav.coverUrl !== clean) {
+      fav.coverUrl = clean;
+      mutated = true;
+    }
+    const uid = loadedUserId.value || accounts.activeAccount?.userid || '';
+    if (uid) {
+      void echoSystem.kvSetJson(`${FAVORITE_COVER_PREFIX}${uid}`, clean);
+    }
+    if (mutated) {
+      playlistMutationSeq.value += 1;
+      persistPlaylistsNow(uid);
+    }
+  }
+
   function reset() {
     clearReconcileTimers();
     guards.created = [];
@@ -298,6 +339,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     playlists.value = [];
     loadedUserId.value = '';
     lastSyncError.value = '';
+    favoriteCoverOverride.value = '';
   }
 
   function findById(globalOrListId: string): PlaylistSummary | null {
@@ -332,13 +374,20 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       guards.created = [];
       guards.counts = {};
       guards.deleted = [];
+      favoriteCoverOverride.value = '';
     }
 
     // 1. Instant 0ms SQLite cache hydration on cold start / account switch (zero skeleton wait!)
     if (loadedUserId.value !== uid || playlists.value.length === 0) {
+      if (!favoriteCoverOverride.value) {
+        const savedFavCover = await echoSystem.kvGetJson<string>(`${FAVORITE_COVER_PREFIX}${uid}`, '');
+        if (typeof savedFavCover === 'string' && savedFavCover.trim()) {
+          favoriteCoverOverride.value = savedFavCover.trim();
+        }
+      }
       const cached = await echoSystem.kvGetJson<PlaylistSummary[]>(`${PLAYLISTS_LIST_PREFIX}${uid}`, []);
       if (Array.isArray(cached) && cached.length > 0) {
-        playlists.value = mergeCloudPlaylistsWithPendingGuards(cached, guards);
+        playlists.value = applyFavoriteCoverOverride(mergeCloudPlaylistsWithPendingGuards(cached, guards));
         loadedUserId.value = uid;
       }
     }
@@ -355,7 +404,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       if (list.length > 0 || !hadLocal) {
         const now = Date.now();
         pruneExpiredGuards(now);
-        const merged = mergeCloudPlaylistsWithPendingGuards(list, guards, now);
+        const merged = applyFavoriteCoverOverride(mergeCloudPlaylistsWithPendingGuards(list, guards, now));
         playlists.value = merged;
         loadedUserId.value = uid;
         void echoSystem.kvSetJson(`${PLAYLISTS_LIST_PREFIX}${uid}`, merged);
@@ -587,7 +636,9 @@ export const usePlaylistsStore = defineStore('playlists', () => {
 
     if (found) {
       found.trackCount = nextCount;
-      if (!found.coverUrl && firstCover) {
+      if (playlist.isFavorite && firstCover) {
+        found.coverUrl = firstCover;
+      } else if (!found.coverUrl && firstCover) {
         found.coverUrl = firstCover;
       }
     }
@@ -625,6 +676,9 @@ export const usePlaylistsStore = defineStore('playlists', () => {
         if (s.hash) nextFav.add(s.hash.toLowerCase());
       }
       player.favoriteHashes = nextFav;
+      if (firstCover) {
+        updateFavoriteCover(firstCover);
+      }
     }
 
     playlistMutationSeq.value += 1;
@@ -644,8 +698,89 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     songs: Song[],
   ): Promise<number> {
     const targetListId = playlist.listId || playlist.id;
-    const fileIds = songs.map((s) => Number(s.fileId || 0)).filter((fid) => Number.isFinite(fid) && fid > 0);
-    if (!targetListId || !fileIds.length) return 0;
+    if (!targetListId || !songs.length) return 0;
+
+    const found = playlists.value.find(
+      (p) =>
+        p.listId === targetListId ||
+        p.id === playlist.id ||
+        (playlist.globalCollectionId && p.globalCollectionId === playlist.globalCollectionId),
+    );
+    const cacheKey = getPlaylistCacheKey({
+      id: playlist.id,
+      listId: playlist.listId,
+      globalCollectionId: playlist.globalCollectionId || found?.globalCollectionId || '',
+    });
+
+    const resolvedFileIds = new Set<number>();
+    const missingHashes: string[] = [];
+    for (const s of songs) {
+      const fid = Number(s.fileId || 0);
+      if (Number.isFinite(fid) && fid > 0) {
+        resolvedFileIds.add(fid);
+        continue;
+      }
+      const h = String(s.hash || '').trim().toLowerCase();
+      if (!h) continue;
+      if (playlist.isFavorite) {
+        const favFid = player.favoriteFileIds.get(h);
+        if (favFid && favFid > 0) {
+          resolvedFileIds.add(favFid);
+          continue;
+        }
+      }
+      missingHashes.push(h);
+    }
+
+    // Fallback resolution when a track row lacks fileId (e.g. opened from snapshot/search cache)
+    if (missingHashes.length > 0) {
+      const missingSet = new Set(missingHashes);
+      const snap = await readPlaylistSnapshot(cacheKey).catch(() => null);
+      if (snap?.songs?.length) {
+        for (const item of snap.songs) {
+          const ih = String(item.hash || '').trim().toLowerCase();
+          if (ih && missingSet.has(ih) && item.fileId && item.fileId > 0) {
+            resolvedFileIds.add(item.fileId);
+            missingSet.delete(ih);
+          }
+        }
+      }
+      if (missingSet.size > 0) {
+        try {
+          const firstPage = await kugouApi.getPlaylistTracksPaged({
+            listId: targetListId,
+            globalCollectionId: playlist.globalCollectionId || found?.globalCollectionId || '',
+            page: 1,
+            pagesize: 100,
+          });
+          for (const item of firstPage.songs) {
+            const ih = String(item.hash || '').trim().toLowerCase();
+            if (ih && missingSet.has(ih) && item.fileId && item.fileId > 0) {
+              resolvedFileIds.add(item.fileId);
+              missingSet.delete(ih);
+            }
+          }
+          if (missingSet.size > 0) {
+            const all = await kugouApi.fetchAllPlaylistTracks({
+              listId: targetListId,
+              globalCollectionId: playlist.globalCollectionId || found?.globalCollectionId || '',
+            });
+            for (const item of all.songs) {
+              const ih = String(item.hash || '').trim().toLowerCase();
+              if (ih && missingSet.has(ih) && item.fileId && item.fileId > 0) {
+                resolvedFileIds.add(item.fileId);
+                missingSet.delete(ih);
+              }
+            }
+          }
+        } catch {
+          // non-fatal; proceed with any resolved fileIds
+        }
+      }
+    }
+
+    const fileIds = Array.from(resolvedFileIds);
+    if (!fileIds.length) return 0;
 
     for (let i = 0; i < fileIds.length; i += 50) {
       const chunk = fileIds.slice(i, i + 50);
@@ -653,12 +788,6 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     }
 
     const now = Date.now();
-    const found = playlists.value.find(
-      (p) =>
-        p.listId === targetListId ||
-        p.id === playlist.id ||
-        (playlist.globalCollectionId && p.globalCollectionId === playlist.globalCollectionId),
-    );
     const nextCount = Math.max(0, (found?.trackCount ?? 0) - fileIds.length);
     if (found) {
       found.trackCount = nextCount;
@@ -678,18 +807,17 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       };
     }
 
-    const cacheKey = getPlaylistCacheKey({
-      id: playlist.id,
-      listId: playlist.listId,
-      globalCollectionId: playlist.globalCollectionId || found?.globalCollectionId || '',
-    });
-    await removeSongsFromPlaylistSnapshot(cacheKey, songs);
+    const nextSnap = await removeSongsFromPlaylistSnapshot(cacheKey, songs);
     if (playlist.isFavorite) {
       const nextFav = new Set(player.favoriteHashes);
       for (const s of songs) {
         if (s.hash) nextFav.delete(s.hash.toLowerCase());
       }
       player.favoriteHashes = nextFav;
+      if (nextSnap?.songs?.length) {
+        const nextCover = pickLatestFavoriteCover(nextSnap.songs);
+        if (nextCover) updateFavoriteCover(nextCover);
+      }
     }
 
     playlistMutationSeq.value += 1;
@@ -708,6 +836,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     loading,
     lastSyncError,
     playlistMutationSeq,
+    favoriteCoverOverride,
     favoritePlaylist,
     createdPlaylists,
     collectedPlaylists,
@@ -715,6 +844,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     reset,
     findById,
     isCollected,
+    updateFavoriteCover,
     fetchPlaylists,
     createPlaylist,
     updatePlaylist,

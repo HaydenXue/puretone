@@ -246,7 +246,8 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     expect(svcKt).toContain('LIBRARY_LOCAL_ID');
     expect(svcKt).toContain('LIBRARY_FM_ID');
     expect(svcKt).toContain('syncCarBrowseCollections');
-    expect(svcKt).toContain('ucar.media.metadata.LYRIC_LINE');
+    expect(svcKt).toContain('ucar.media.metadata.LYRICS_WHOLE');
+    expect(svcKt).toContain('vivomusicmix_current_list');
 
     const pluginKt = read('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoPlayerPlugin.kt');
     expect(pluginKt).toContain('fun syncCarBrowseCollections');
@@ -451,14 +452,14 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     const tauri = JSON.parse(read('src-tauri/tauri.conf.json'));
     const cargo = read('src-tauri/Cargo.toml');
 
-    expect(pkg.version).toBe('2.8.6-beta.4');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.4');
-    expect(gradle).toContain('versionCode 88');
-    expect(gradle).toContain('versionName "2.8.6-beta.4"');
+    expect(pkg.version).toBe('2.8.6-beta.5');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.5');
+    expect(gradle).toContain('versionCode 89');
+    expect(gradle).toContain('versionName "2.8.6-beta.5"');
     expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
-    expect(tauri.version).toBe('2.8.6-beta.4');
+    expect(tauri.version).toBe('2.8.6-beta.5');
     expect(tauri.identifier).toBe('com.xhd2005.puretone');
-    expect(cargo).toContain('version = "2.8.6-beta.4"');
+    expect(cargo).toContain('version = "2.8.6-beta.5"');
     expect(compareSemver('2.8.3-beta.2', '2.8.3-beta.1')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.2')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.1')).toBeGreaterThan(0);

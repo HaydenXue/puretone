@@ -167,6 +167,33 @@ class NativePlaybackAndIslandTest {
         assertTrue(noLyric.contains("\"songName\":\"如愿\""))
         assertTrue(noLyric.contains("\"songId\":\"42\""))
         assertTrue(noLyric.contains("\"noLyric\":true"))
+
+        // vivo OriginOS Atomic Walkman / Island (com.vivo.musicwidgetmix) full 4095 bitmask & lrc_change contract
+        assertEquals(4095L, ColorOsLyricsPublisher.VIVO_SUPPORT_EVENT_ALL)
+        assertEquals("vivomusicmix.media.metadata.support_event", ColorOsLyricsPublisher.VIVO_SUPPORT_EVENT_KEY)
+        assertEquals("vivomusicmix.meida.extra.key.action", ColorOsLyricsPublisher.VIVO_EXTRA_KEY_ACTION)
+        assertEquals("vivomusicmix.extra.lrc_change", ColorOsLyricsPublisher.VIVO_ACTION_LRC_CHANGE)
+        assertEquals("vivomusicmix.extra.key.lyric", ColorOsLyricsPublisher.VIVO_EXTRA_KEY_LYRIC)
+        assertEquals("vivomusicmix.extra.key.meidia_id", ColorOsLyricsPublisher.VIVO_EXTRA_KEY_MEDIA_ID)
+        assertNull(ColorOsLyricsPublisher.buildVivoLrcChangeParams("", "pt_1"))
+        val lrcParams = ColorOsLyricsPublisher.buildVivoLrcChangeParams("[00:01.000]晴天", "pt_1_0")
+        assertNotNull(lrcParams)
+        assertEquals("vivomusicmix.extra.lrc_change", lrcParams!!["vivomusicmix.meida.extra.key.action"])
+        assertEquals("[00:01.000]晴天", lrcParams["vivomusicmix.extra.key.lyric"])
+        assertEquals("pt_1_0", lrcParams["vivomusicmix.extra.key.meidia_id"])
+
+        // Cover artUri normalization for vivo / JoviInCar / ColorOS widget consumers
+        assertEquals(
+            "https://img.kugou.com/stdmusic/480/cover.jpg",
+            ColorOsLyricsPublisher.normalizeArtworkUriForMediaSession("http://img.kugou.com/stdmusic/{size}/cover.jpg"),
+        )
+        assertNull(ColorOsLyricsPublisher.normalizeArtworkUriForMediaSession("content://media/external/audio/1"))
+        assertNull(ColorOsLyricsPublisher.normalizeArtworkUriForMediaSession("file:///sdcard/cover.jpg"))
+
+        // vivo fixed MediaBrowser browse tree IDs
+        assertEquals("vivomusicmix_current_list", EchoPlaybackService.VIVO_CURRENT_LIST_ID)
+        assertEquals("vivomusicmix_favorite_list", EchoPlaybackService.VIVO_FAVORITE_LIST_ID)
+        assertEquals("vivomusicmix_local_list", EchoPlaybackService.VIVO_LOCAL_LIST_ID)
     }
 
     @Test

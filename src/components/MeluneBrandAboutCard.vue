@@ -2,11 +2,14 @@
 import { onMounted, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconBrandGithub from '@iconify/icons-tabler/brand-github';
+import iconCopy from '@iconify/icons-tabler/copy';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import PureToneMark from './PureToneMark.vue';
 import {
   APP_AUTHOR,
+  APP_QQ_CHAT_GROUP,
+  APP_QQ_NOTICE_GROUP,
   APP_REPO_URL,
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
@@ -69,6 +72,12 @@ function openGithub() {
   echoSystem.haptic('light');
   void echoSystem.openExternalUrl(APP_REPO_URL);
 }
+
+async function copyQqGroup(label: string, groupId: string) {
+  echoSystem.haptic('light');
+  await echoSystem.copyToClipboard(groupId);
+  ui.showToast(`已复制${label}：${groupId}`);
+}
 </script>
 
 <template>
@@ -85,20 +94,36 @@ function openGithub() {
           <span class="ml-brand-ver">v{{ appVersion }} · GPL-3.0</span>
         </div>
         <p class="ml-brand-slogan">
-          流光入耳，纯粹如初 · 跨手机 / 平板 / PC / TV / 车机五端一体化原生无损音乐播放器
+          音乐终会停止，余音却可以绵延。 · Where Music Becomes Memory.
         </p>
       </div>
     </div>
 
-    <div class="ml-brand-philosophy">
-      <div class="ml-phil-item">
-        <span class="ml-phil-char">弥</span>
-        <span>满溢流转，随封面光影与多端场景自由呼吸</span>
-      </div>
-      <div class="ml-phil-item">
-        <span class="ml-phil-char">音</span>
-        <span>纯端侧直连零广告，还原 Hi-Res / FLAC 母带质感</span>
-      </div>
+    <div class="ml-brand-qq-row" data-about-qq-groups>
+      <button
+        type="button"
+        class="ml-qq-pill"
+        :class="props.variant === 'tv' ? 'tv-focusable' : ''"
+        :data-tv-focusable="props.variant === 'tv' ? '' : undefined"
+        data-copy-qq-chat
+        @click="copyQqGroup('官方交流群', APP_QQ_CHAT_GROUP)"
+      >
+        <span class="ml-qq-label">官方交流群</span>
+        <span class="ml-qq-num">{{ APP_QQ_CHAT_GROUP }}</span>
+        <Icon :icon="iconCopy" class="w-3.5 h-3.5 shrink-0 opacity-75" />
+      </button>
+      <button
+        type="button"
+        class="ml-qq-pill"
+        :class="props.variant === 'tv' ? 'tv-focusable' : ''"
+        :data-tv-focusable="props.variant === 'tv' ? '' : undefined"
+        data-copy-qq-notice
+        @click="copyQqGroup('信息通知群', APP_QQ_NOTICE_GROUP)"
+      >
+        <span class="ml-qq-label">信息通知群</span>
+        <span class="ml-qq-num">{{ APP_QQ_NOTICE_GROUP }}</span>
+        <Icon :icon="iconCopy" class="w-3.5 h-3.5 shrink-0 opacity-75" />
+      </button>
     </div>
 
     <div class="ml-brand-author" data-melune-brand-author>
@@ -221,38 +246,37 @@ function openGithub() {
   color: rgba(246, 247, 251, 0.78);
 }
 
-.ml-brand-philosophy {
+.ml-brand-qq-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  padding: 11px 13px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.ml-phil-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: rgba(246, 247, 251, 0.84);
-}
-
-.ml-phil-char {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: rgba(92, 124, 250, 0.32);
-  color: #dbe4ff;
-  font-size: 11px;
-  font-weight: 800;
+.ml-qq-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 1px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(246, 247, 251, 0.92);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ml-qq-label {
+  color: rgba(246, 247, 251, 0.72);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ml-qq-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
 }
 
 .ml-brand-author {
@@ -348,7 +372,7 @@ function openGithub() {
 }
 
 @media (max-width: 720px) {
-  .ml-brand-philosophy {
+  .ml-brand-qq-row {
     grid-template-columns: 1fr;
   }
 }

@@ -50,6 +50,20 @@ export const useUiStore = defineStore('ui', () => {
   /** When true (e.g. playlist batch selection), AppShell smoothly hides MiniPlayer & TabBar for a bottom takeover dock. */
   const batchDockActive = ref(false);
   let batchExitHandler: (() => void) | null = null;
+  let shellBackHandler: (() => boolean) | null = null;
+
+  function registerShellBackHandler(handler: () => boolean): () => void {
+    shellBackHandler = handler;
+    return () => {
+      if (shellBackHandler === handler) {
+        shellBackHandler = null;
+      }
+    };
+  }
+
+  function dispatchShellBack(): boolean {
+    return shellBackHandler ? Boolean(shellBackHandler()) : false;
+  }
   /** Incrementing counter to smoothly replay the moonlit brand splash from Settings -> About. */
   const splashReplaySeq = ref(0);
 
@@ -404,6 +418,8 @@ export const useUiStore = defineStore('ui', () => {
     closeSongActions,
     openAddToPlaylist,
     setBatchDock,
+    registerShellBackHandler,
+    dispatchShellBack,
     replaySplash,
     closeTopOverlay,
   };

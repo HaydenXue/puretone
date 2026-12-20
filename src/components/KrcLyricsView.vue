@@ -79,6 +79,22 @@ function formatHoverMs(ms: number): string {
   const s = Math.max(0, Math.floor((ms || 0) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+function canUseHoverSeekPill(): boolean {
+  if (settings.lyricSeekMode === 'off') return false;
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+}
+
+function clearHoverPreview() {
+  if (hoverPreview.value.visible) {
+    hoverPreview.value = { visible: false, topPx: 0, timeLabel: '' };
+  }
+  if (hoverIndex !== -1) {
+    hoverIndex = -1;
+    drawNow();
+  }
+}
 let displayTimeMs = -1;
 let userScrolling = false;
 let isTouching = false;
@@ -441,6 +457,7 @@ let lastScrollGestureEndAt = 0;
 function onTouchStart(e: TouchEvent) {
   const t0 = e.touches[0];
   if (!t0) return;
+  clearHoverPreview();
   isTouching = true;
   cancelMotion();
   touchStartY = t0.clientY;
@@ -482,6 +499,7 @@ function onTouchMove(e: TouchEvent) {
 
 function onTouchEnd(e: TouchEvent) {
   lastTouchEndAt = Date.now();
+  clearHoverPreview();
   isTouching = false;
   const maxY = getMaxScrollY();
   if (scrollY < 0 || scrollY > maxY) {
@@ -528,7 +546,10 @@ function onCanvasClick(e: MouseEvent) {
 }
 
 function onCanvasMouseMove(e: MouseEvent) {
-  if (Date.now() - lastTouchEndAt < 600) return;
+  if (!canUseHoverSeekPill() || Date.now() - lastTouchEndAt < 1200) {
+    clearHoverPreview();
+    return;
+  }
   const canvas = canvasRef.value;
   if (!canvas || !docLayout) return;
   const rect = canvas.getBoundingClientRect();
@@ -553,13 +574,7 @@ function onCanvasMouseMove(e: MouseEvent) {
 }
 
 function onCanvasMouseLeave() {
-  if (hoverPreview.value.visible) {
-    hoverPreview.value = { visible: false, topPx: 0, timeLabel: '' };
-  }
-  if (hoverIndex !== -1) {
-    hoverIndex = -1;
-    drawNow();
-  }
+  clearHoverPreview();
 }
 
 let tapGuardUntilPerf = 0;
@@ -719,9 +734,17 @@ watch(
 );
 
 watch(
+  () => settings.lyricSeekMode,
+  (mode) => {
+    if (mode === 'off') clearHoverPreview();
+  },
+);
+
+watch(
   () => props.active,
   (isActive) => {
     if (isActive) snapToActiveNow();
+    else clearHoverPreview();
   },
   { immediate: true },
 );
@@ -788,9 +811,9 @@ onUnmounted(() => {
       @click="onCanvasClick"
     />
 
-    <!-- Desktop Hover Timestamp Seek Indicator Pill (Click anywhere on hovered line to seek) -->
+    <!-- Desktop Hover Timestamp Seek Indicator Pill (strictly fine-pointer mouse & seek enabled) -->
     <div
-      v-if="hoverPreview.visible"
+      v-if="hoverPreview.visible && settings.lyricSeekMode !== 'off'"
       class="krc-hover-seek-pill pointer-events-none"
       :class="props.theme === 'light' ? 'is-light' : 'is-dark'"
       :style="{ top: `${hoverPreview.topPx}px` }"
@@ -832,50 +855,6 @@ onUnmounted(() => {
 .krc-dots {
   display: flex;
   gap: 8px;
-}
-
-.krc-centerline-bar {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  top: 42%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  z-index: 8;
-  pointer-events: none;
-}
-
-.krc-centerline-time {
-  font-size: 11px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.82);
-  background: rgba(12, 16, 26, 0.56);
-  padding: 2px 7px;
-  border-radius: 999px;
-}
-
-.krc-centerline-rule {
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.35));
-}
-
-.krc-centerline-play {
-  pointer-events: auto;
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(12px);
-  color: #fff;
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
 }
 
 .krc-dots span {

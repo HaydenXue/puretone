@@ -3,19 +3,25 @@ package com.xhd2005.puretone.player
 import android.media.MediaMetadata
 import android.media.Rating
 import android.media.session.MediaController
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.PlatformLyricsSessionAccess
+import kotlin.math.abs
 
 /**
- * Publishes standard platform MediaMetadata lyrics (`lyricInfo` JSON, `android.media.metadata.LYRIC`,
- * `ucar.media.metadata.LYRICS_WHOLE`) and duration fallback (`METADATA_KEY_DURATION`) onto the active
- * Android platform MediaSession across ALL OEMs (ColorOS, OriginOS, HyperOS, One UI, CarLink/AVRCP)
- * since Media3 strips custom `MediaMetadata.extras` when bridging to the platform MediaSession.
+ * Publishes standard & OEM platform MediaMetadata lyrics (`lyricInfo` JSON,
+ * `android.media.metadata.LYRIC`, `ucar.media.metadata.LYRICS_WHOLE` + `LYRICS_STATUS=0`),
+ * vivo OriginOS Atomic Walkman / Island capability bitmask (`vivomusicmix.media.metadata.support_event=4095`),
+ * vivo `lrc_change` extras event, framework heart `RATING`, `ART_URI`, and duration fallback
+ * (`METADATA_KEY_DURATION`) onto the active Android platform MediaSession across ALL OEMs
+ * (OriginOS, ColorOS, HyperOS, Flyme, One UI, JoviInCar / CarLink / AVRCP), since Media3 strips
+ * custom `MediaMetadata.extras` when bridging to the platform MediaSession.
  */
 @OptIn(UnstableApi::class)
 class ColorOsLyricsPublisher(
@@ -27,12 +33,17 @@ class ColorOsLyricsPublisher(
     private val controller: MediaController? = platformSession?.controller
 
     private var trackTitle: String = ""
+    private var trackArtist: String = ""
     private var trackSongId: String = ""
     private var trackLiveLyric: String = ""
     private var trackDurationMs: Long = 0L
+    private var trackCoverUrl: String? = null
+    private var trackIsFavorite: Boolean = false
     private var lyricJson: String? = null
     private var plainLrc: String? = null
     private var lastPublishedSignature: String? = null
+    private var lastVivoLrcSignature: String = ""
+    private var lastVivoLrcPushElapsedMs: Long = 0L
     private var released = false
 
     private val callback = object : MediaController.Callback() {
@@ -60,19 +71,26 @@ class ColorOsLyricsPublisher(
         album: String = "",
         songId: String = "",
         durationMs: Long = 0L,
+        coverUrl: String? = null,
+        isFavorite: Boolean = false,
     ) {
         if (released || platformSession == null) return
         trackTitle = title.trim()
+        trackArtist = artist.trim()
         trackSongId = songId.trim()
         trackLiveLyric = ""
         trackDurationMs = durationMs.coerceAtLeast(0L)
+        trackCoverUrl = normalizeArtworkUriForMediaSession(coverUrl)
+        trackIsFavorite = isFavorite
         plainLrc = null
         lyricJson = if (trackTitle.isNotEmpty()) {
-            buildNoLyricInfoJson(trackTitle, artist.trim(), album.trim(), trackSongId)
+            buildNoLyricInfoJson(trackTitle, trackArtist, album.trim(), trackSongId)
         } else {
             null
         }
         lastPublishedSignature = null
+        lastVivoLrcSignature = ""
+        lastVivoLrcPushElapsedMs = 0L
         publishMetadata(force = true)
     }
 
@@ -81,15 +99,41 @@ class ColorOsLyricsPublisher(
         trackLiveLyric = liveLyric.trim()
     }
 
+    fun updateFavoriteState(favorite: Boolean) {
+        if (released || platformSession == null) return
+        if (trackIsFavorite == favorite) return
+        trackIsFavorite = favorite
+        publishMetadata(force = true)
+    }
+
+    fun updateTrackCover(coverUrl: String?) {
+        if (released || platformSession == null) return
+        val normalized = normalizeArtworkUriForMediaSession(coverUrl)
+        if (normalized == null || normalized == trackCoverUrl) return
+        trackCoverUrl = normalized
+        publishMetadata(force = false)
+    }
+
     fun republishIfNeeded() {
         if (released || platformSession == null) return
         publishMetadata(force = false)
     }
 
+    /**
+     * Gentle ~25s heartbeat for vivo Atomic Walkman / JoviInCar when a device connects mid-song.
+     * Strictly no-op when no LRC is loaded (never clears extras with an empty Bundle).
+     */
+    fun republishVivoLyricsHeartbeatIfNeeded(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        if (released || platformSession == null) return
+        if (plainLrc.isNullOrBlank()) return
+        if (nowElapsedMs - lastVivoLrcPushElapsedMs < VIVO_LRC_HEARTBEAT_INTERVAL_MS) return
+        publishVivoLrcExtras(force = true, nowElapsedMs = nowElapsedMs)
+    }
+
     fun updateTrackDuration(durationMs: Long) {
         if (released || platformSession == null) return
         val safe = durationMs.coerceAtLeast(0L)
-        if (safe == trackDurationMs) return
+        if (safe <= 0L || safe == trackDurationMs) return
         trackDurationMs = safe
         publishMetadata(force = false)
     }
@@ -105,6 +149,7 @@ class ColorOsLyricsPublisher(
         if (released || platformSession == null) return
         val cleanTitle = title.trim()
         trackTitle = cleanTitle
+        if (artist.isNotBlank()) trackArtist = artist.trim()
         if (songId.isNotBlank()) trackSongId = songId.trim()
         if (durationMs > 0L) trackDurationMs = durationMs
         val builtJson = buildLyricInfoJson(cleanTitle, artist, album, lines, trackSongId)
@@ -115,17 +160,22 @@ class ColorOsLyricsPublisher(
         }
         plainLrc = buildPlainLrcText(lines)
         publishMetadata(force = true)
+        publishVivoLrcExtras(force = true)
     }
 
     fun clear() {
         if (released || platformSession == null) return
         trackTitle = ""
+        trackArtist = ""
         trackSongId = ""
         trackLiveLyric = ""
         trackDurationMs = 0L
+        trackCoverUrl = null
         lyricJson = null
         plainLrc = null
         lastPublishedSignature = null
+        lastVivoLrcSignature = ""
+        lastVivoLrcPushElapsedMs = 0L
         publishMetadata(force = true)
     }
 
@@ -137,6 +187,35 @@ class ColorOsLyricsPublisher(
         plainLrc = null
     }
 
+    private fun publishVivoLrcExtras(
+        force: Boolean = false,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    ) {
+        if (released) return
+        val session = platformSession ?: return
+        val lrc = plainLrc?.takeIf { it.isNotBlank() } ?: return
+        val activeMediaId = controller?.metadata
+            ?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: trackSongId.ifEmpty { trackTitle }
+        val params = buildVivoLrcChangeParams(lrc, activeMediaId) ?: return
+        val sig = "$activeMediaId|${lrc.length}|${lrc.hashCode()}"
+        if (!force && sig == lastVivoLrcSignature && nowElapsedMs - lastVivoLrcPushElapsedMs < VIVO_LRC_HEARTBEAT_INTERVAL_MS) {
+            return
+        }
+        runCatching {
+            val extras = Bundle().apply {
+                for ((k, v) in params) {
+                    putString(k, v)
+                }
+            }
+            session.setExtras(extras)
+            lastVivoLrcSignature = sig
+            lastVivoLrcPushElapsedMs = nowElapsedMs
+        }
+    }
+
     private fun publishMetadata(force: Boolean = false) {
         if (released) return
         val session = platformSession ?: return
@@ -146,18 +225,53 @@ class ColorOsLyricsPublisher(
             val metaTitle = original.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
             val titleMatches = shouldAttachLyricsToMetadata(metaTitle, trackTitle, trackLiveLyric)
             val existingDuration = original.getLong(MediaMetadata.METADATA_KEY_DURATION)
-            val needDurationFix = titleMatches && existingDuration <= 0L && trackDurationMs > 0L
+            val needDurationFix = titleMatches && trackDurationMs > 0L && (
+                existingDuration <= 0L || abs(existingDuration - trackDurationMs) > 1_500L
+            )
+            val existingSupportEvent = if (original.containsKey(VIVO_SUPPORT_EVENT_KEY)) {
+                original.getLong(VIVO_SUPPORT_EVENT_KEY)
+            } else {
+                0L
+            }
+            val needVivoSupportFix = existingSupportEvent != VIVO_SUPPORT_EVENT_ALL
+            val existingRating = original.getRating(MediaMetadata.METADATA_KEY_RATING)
+            val needRatingFix = titleMatches && (
+                existingRating == null || !existingRating.isRated || existingRating.hasHeart() != trackIsFavorite
+            )
+            val existingArtUri = original.getString(MediaMetadata.METADATA_KEY_ART_URI)?.trim().orEmpty()
+            val needArtUriFix = titleMatches && !trackCoverUrl.isNullOrEmpty() && existingArtUri != trackCoverUrl
             val currentJson = original.getString(LYRIC_INFO_KEY)
             val currentLrc = original.getString(ANDROID_LYRIC_KEY)
             val desiredJson = if (titleMatches) lyricJson else null
             val desiredLrc = if (titleMatches) plainLrc else null
-            val sig = "$metaTitle|$trackSongId|${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}"
-            if (!force && currentJson == desiredJson && currentLrc == desiredLrc && !needDurationFix) return
-            if (desiredJson == null && desiredLrc == null && currentJson == null && currentLrc == null && !needDurationFix) return
+            val needUcarStatusFix = desiredLrc != null && !original.containsKey(UCAR_LYRICS_STATUS_KEY)
+            val sig = "$metaTitle|$trackSongId|$trackIsFavorite|${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}|$VIVO_SUPPORT_EVENT_ALL"
+            if (!force &&
+                currentJson == desiredJson &&
+                currentLrc == desiredLrc &&
+                !needDurationFix &&
+                !needVivoSupportFix &&
+                !needRatingFix &&
+                !needArtUriFix &&
+                !needUcarStatusFix
+            ) {
+                return
+            }
 
             val candidate = copyMetadata(original).apply {
+                // Always stamp full vivo vivomusicmix capability bitmask (4095L = playback + lyrics + progress + heart + loop + 3 playlists)
+                putLong(VIVO_SUPPORT_EVENT_KEY, VIVO_SUPPORT_EVENT_ALL)
                 if (needDurationFix) {
                     putLong(MediaMetadata.METADATA_KEY_DURATION, trackDurationMs)
+                }
+                if (needRatingFix) {
+                    val heart = Rating.newHeartRating(trackIsFavorite)
+                    putRating(MediaMetadata.METADATA_KEY_RATING, heart)
+                    putRating(MediaMetadata.METADATA_KEY_USER_RATING, heart)
+                }
+                if (needArtUriFix && !trackCoverUrl.isNullOrEmpty()) {
+                    putString(MediaMetadata.METADATA_KEY_ART_URI, trackCoverUrl)
+                    putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, trackCoverUrl)
                 }
                 if (desiredJson != null) {
                     putString(LYRIC_INFO_KEY, desiredJson)
@@ -165,6 +279,9 @@ class ColorOsLyricsPublisher(
                 if (desiredLrc != null) {
                     putString(ANDROID_LYRIC_KEY, desiredLrc)
                     putString(UCAR_LYRICS_WHOLE_KEY, desiredLrc)
+                    putLong(UCAR_LYRICS_STATUS_KEY, 0L)
+                    if (trackTitle.isNotEmpty()) putString(UCAR_TITLE_KEY, trackTitle)
+                    if (trackArtist.isNotEmpty()) putString(UCAR_ARTIST_KEY, trackArtist)
                 }
             }.build()
 
@@ -178,6 +295,9 @@ class ColorOsLyricsPublisher(
             if ((desiredJson != null || desiredLrc != null) && !fits) return
             session.setMetadata(candidate)
             lastPublishedSignature = sig
+            if (desiredLrc != null) {
+                publishVivoLrcExtras(force = false)
+            }
         }
     }
 
@@ -193,7 +313,16 @@ class ColorOsLyricsPublisher(
         }
         return MediaMetadata.Builder().apply {
             values.keySet().forEach { key ->
-                if (key == LYRIC_INFO_KEY || key == ANDROID_LYRIC_KEY || key == UCAR_LYRICS_WHOLE_KEY) return@forEach
+                if (key == LYRIC_INFO_KEY ||
+                    key == ANDROID_LYRIC_KEY ||
+                    key == UCAR_LYRICS_WHOLE_KEY ||
+                    key == UCAR_LYRICS_STATUS_KEY ||
+                    key == UCAR_TITLE_KEY ||
+                    key == UCAR_ARTIST_KEY ||
+                    key == VIVO_SUPPORT_EVENT_KEY
+                ) {
+                    return@forEach
+                }
                 when (val v = values.get(key)) {
                     is android.graphics.Bitmap -> putBitmap(key, v)
                     is Rating -> putRating(key, v)
@@ -217,7 +346,54 @@ class ColorOsLyricsPublisher(
         const val LYRIC_INFO_KEY = "lyricInfo"
         const val ANDROID_LYRIC_KEY = "android.media.metadata.LYRIC"
         const val UCAR_LYRICS_WHOLE_KEY = "ucar.media.metadata.LYRICS_WHOLE"
+        const val UCAR_LYRICS_STATUS_KEY = "ucar.media.metadata.LYRICS_STATUS"
+        const val UCAR_TITLE_KEY = "ucar.media.metadata.UCAR_TITLE"
+        const val UCAR_ARTIST_KEY = "ucar.media.metadata.UCAR_ARTIST"
+
+        // vivo OriginOS Atomic Walkman / Atomic Island (com.vivo.musicwidgetmix CooperateController)
+        const val VIVO_SUPPORT_EVENT_KEY = "vivomusicmix.media.metadata.support_event"
+        /** Full capability bitmask: 1|2|4 (controls) | 8 (lyrics) | 16 (progress/seek) | 32 (color) | 64 (heart) | 128 (loop) | 256 (queue) | 512 (favorites) | 1024 (local) = 4095 */
+        const val VIVO_SUPPORT_EVENT_ALL = 4095L
+        // Exact vivo official key spellings ("meida" and "meidia_id" are intentional OEM protocol spellings!)
+        const val VIVO_EXTRA_KEY_ACTION = "vivomusicmix.meida.extra.key.action"
+        const val VIVO_ACTION_LRC_CHANGE = "vivomusicmix.extra.lrc_change"
+        const val VIVO_EXTRA_KEY_LYRIC = "vivomusicmix.extra.key.lyric"
+        const val VIVO_EXTRA_KEY_MEDIA_ID = "vivomusicmix.extra.key.meidia_id"
+        const val VIVO_LRC_HEARTBEAT_INTERVAL_MS = 25_000L
+
         private const val MAX_METADATA_BYTES = 512 * 1024
+
+        /**
+         * Normalizes cover artwork URL for system widget / island `artUri` consumers:
+         * requires http(s), upgrades http -> https, and replaces `{size}` with `480` to avoid large-image timeouts.
+         */
+        fun normalizeArtworkUriForMediaSession(rawUrl: String?): String? {
+            val trimmed = rawUrl?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase()
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+            val sized = trimmed.replace("{size}", "480", ignoreCase = true)
+            return if (sized.startsWith("http://", ignoreCase = true)) {
+                "https://" + sized.substring("http://".length)
+            } else {
+                sized
+            }
+        }
+
+        /**
+         * Pure JVM-testable builder for vivo `vivomusicmix.extra.lrc_change` MediaSession extras payload.
+         * Returns `null` when lyrics are blank so callers never wipe existing extras with an empty Bundle.
+         */
+        fun buildVivoLrcChangeParams(lrc: String?, mediaId: String?): Map<String, String>? {
+            val cleanLrc = lrc?.trim().orEmpty()
+            if (cleanLrc.isEmpty()) return null
+            val cleanId = mediaId?.trim().orEmpty()
+            return linkedMapOf(
+                VIVO_EXTRA_KEY_ACTION to VIVO_ACTION_LRC_CHANGE,
+                VIVO_EXTRA_KEY_LYRIC to cleanLrc,
+                VIVO_EXTRA_KEY_MEDIA_ID to cleanId,
+            )
+        }
 
         /**
          * Builds standard line-timed LRC text (`[mm:ss.SSS]line`) for OriginOS Atomic Player,

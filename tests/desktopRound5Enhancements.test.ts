@@ -156,10 +156,13 @@ describe('MELUNE Round 5 Enhancements & Fixes', () => {
     expect(foliaSrc).not.toContain('shadowBlur');
   });
 
-  it('includes Brand Philosophy, Author Card (@xhd2005), 12-category Tahoe Settings, and 3 Live Previews', () => {
+  it('includes Slim Brand Hero, Official QQ Groups, Author Card, Tahoe Settings, and 3 Live Previews', () => {
     const aboutSrc = read('src/desktop/components/DesktopAboutBrandCard.vue');
-    expect(aboutSrc).toContain('about.miChar');
-    expect(aboutSrc).toContain('about.yinChar');
+    expect(aboutSrc).toContain('app.slogan');
+    expect(aboutSrc).toContain('APP_QQ_CHAT_GROUP');
+    expect(aboutSrc).toContain('APP_QQ_NOTICE_GROUP');
+    expect(aboutSrc).not.toContain('about.miChar');
+    expect(aboutSrc).not.toContain('about.yinChar');
     expect(aboutSrc).toContain('https://melune.eu.cc');
     expect(aboutSrc).toContain('melune-plugins');
     expect(aboutSrc).toContain('APP_AUTHOR');

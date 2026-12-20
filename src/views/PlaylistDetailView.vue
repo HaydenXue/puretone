@@ -57,7 +57,7 @@ const { t } = useI18n();
 
 const id = computed(() => decodeURIComponent(String(route.params.id || '')));
 const queryName = computed(() => String(route.query.name || t('playlist.defaultName')));
-const cover = computed(() => String(route.query.cover || ''));
+const queryCover = computed(() => String(route.query.cover || ''));
 const queryListId = computed(() => String(route.query.listId || ''));
 const expectedCount = computed(() => Math.max(0, Number(route.query.count || 0)));
 const isLocalFavoritesOnly = computed(() => id.value === 'local-favorites');
@@ -69,6 +69,13 @@ const createListId = computed(() => String(route.query.createListId || ''));
 const storePlaylist = computed(
   () => playlistsStore.findById(id.value) || playlistsStore.findById(queryListId.value),
 );
+
+const cover = computed(() => {
+  if (isFavorite.value) {
+    return storePlaylist.value?.coverUrl || queryCover.value || player.localFavorites[0]?.coverUrl || '';
+  }
+  return storePlaylist.value?.coverUrl || queryCover.value;
+});
 
 const localNameOverride = ref('');
 const localIntroOverride = ref<string | null>(null);

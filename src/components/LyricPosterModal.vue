@@ -99,6 +99,7 @@ function pickDefaultLines(all: LyricLine[]) {
 let previewSeq = 0;
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
 let previewRaf = 0;
+const mobilePreviewUrl = ref('');
 
 function cancelScheduledPreview() {
   if (previewTimer) {
@@ -136,10 +137,21 @@ function schedulePreviewRender(delayMs = 16) {
   const runPaint = () => {
     previewRaf = requestAnimationFrame(async () => {
       previewRaf = 0;
-      const canvas = previewCanvasRef.value;
-      if (!song.value || !canvas) return;
+      if (!song.value) return;
       const seq = ++previewSeq;
       try {
+        if (!isDesktopViewport.value) {
+          // Issue #57: Render mobile poster preview to a static decoded <img> data URL instead of
+          // dragging a live 2D <canvas> inside a margin-bottom animated sheet (zero HyperOS/HWUI tearing!).
+          const dataUrl = await renderLyricPosterToDataUrl(buildRenderConfig(0.45));
+          if (seq === previewSeq) {
+            mobilePreviewUrl.value = dataUrl;
+            previewReady.value = true;
+          }
+          return;
+        }
+        const canvas = previewCanvasRef.value;
+        if (!canvas) return;
         await renderLyricPosterToCanvas(canvas, buildRenderConfig(0.42));
         if (seq === previewSeq) {
           previewReady.value = true;
@@ -165,11 +177,13 @@ watch(
     cancelScheduledPreview();
     if (!s) {
       previewReady.value = false;
+      mobilePreviewUrl.value = '';
       return;
     }
     dragSheet.reset();
     echoSystem.haptic('light');
     previewReady.value = false;
+    mobilePreviewUrl.value = '';
 
     const isCurrent = Boolean(
       player.currentSong &&
@@ -504,12 +518,20 @@ watch(
               </button>
             </div>
 
-            <!-- 100% Direct-Painted Live Canvas Preview (<4ms, zero PNG encoding stall!) -->
-            <div class="relative mx-auto w-full max-w-[266px] aspect-[1080/1520] rounded-[22px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center">
-              <canvas
-                ref="previewCanvasRef"
-                class="w-full h-full block transition-opacity duration-220"
+            <!-- Static Decoded Image Preview on Mobile (eliminates HyperOS/Android HWUI <canvas> drag tearing #57) -->
+            <div
+              class="relative mx-auto w-full max-w-[266px] aspect-[1080/1520] rounded-[22px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center"
+              style="contain: layout paint; transform: translateZ(0);"
+              data-mobile-poster-preview-box
+            >
+              <img
+                v-if="mobilePreviewUrl"
+                :src="mobilePreviewUrl"
+                :alt="song.title"
+                draggable="false"
+                class="w-full h-full block object-cover transition-opacity duration-200"
                 :class="previewReady ? 'opacity-100' : 'opacity-0'"
+                data-mobile-poster-preview-img
               />
               <div
                 v-if="!previewReady"

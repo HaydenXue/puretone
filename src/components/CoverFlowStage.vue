@@ -37,6 +37,7 @@ const centerIndex = ref(Math.max(0, player.currentIndex));
 const cardSizePx = ref(200);
 const controlsVisible = ref(true);
 const showVinylDisc = ref(true);
+const isDeckInMotion = ref(false);
 let controlsHideTimer: ReturnType<typeof setTimeout> | null = null;
 
 const auroraBackdropStyle = computed(() => {
@@ -157,10 +158,13 @@ function applySingleCardTransform(
   const txPx = g.cx - cx;
   const angleDeg = (g.angleRad * 180) / Math.PI;
   const yawDeg = offset < 0 ? angleDeg : offset > 0 ? -angleDeg : 0;
+  // Quantize z-index to 0.25-card bands so Chromium never rebuilds stacking order 120 times/sec while
+  // strictly guaranteeing the closer card wins the 0.5 crossover (center = 1000, vinyl = 960, side = <=900).
+  const quantizedZ = 1000 - Math.round(Math.abs(offset) * 4) * 25;
 
-  if (lastZByIndex.get(idx) !== g.zOrder) {
-    lastZByIndex.set(idx, g.zOrder);
-    el.style.zIndex = String(g.zOrder);
+  if (lastZByIndex.get(idx) !== quantizedZ) {
+    lastZByIndex.set(idx, quantizedZ);
+    el.style.zIndex = String(quantizedZ);
   }
 
   if (g.alpha <= 0.01) {
@@ -172,22 +176,19 @@ function applySingleCardTransform(
 
   el.style.opacity = g.alpha >= 0.995 ? '1' : g.alpha.toFixed(3);
   el.style.pointerEvents = 'auto';
-  // Outer slot carries ONLY flat 2D transform + cached z-index; inner .cf-tilt isolates 3D perspective
+  // Outer slot carries ONLY flat 2D transform + quantized z-index; inner .cf-tilt isolates permanent 3D perspective
   el.style.transform = `translate3d(${txPx.toFixed(2)}px, 0, 0) scale(${g.scale.toFixed(4)})`;
 
+  // Permanent 3D GPU matrix: NEVER toggle between `none` and `perspective(...) rotateY(...)` at center
+  // crossing (switching to `none` destroys/recreates Chromium RenderSurface and causes a 1-frame flash!).
+  const safeYaw = Math.abs(yawDeg) < 0.08 ? 0 : yawDeg;
   const tiltEl = tiltElByIndex.get(idx);
-  const tiltTransform =
-    Math.abs(yawDeg) < 0.25 ? 'none' : `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg)`;
   if (tiltEl) {
-    // Center hero card stays 100% flat (zero perspective distortion / WebView shimmer)
-    tiltEl.style.transform = tiltTransform;
+    tiltEl.style.transform = `perspective(920px) rotateY(${safeYaw.toFixed(2)}deg) translate3d(0, 0, 0)`;
   }
   const refEl = refElByIndex.get(idx);
   if (refEl) {
-    refEl.style.transform =
-      Math.abs(yawDeg) < 0.25
-        ? 'scaleY(-1)'
-        : `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg) scaleY(-1)`;
+    refEl.style.transform = `perspective(920px) rotateY(${safeYaw.toFixed(2)}deg) scaleY(-1) translate3d(0, 0, 0)`;
   }
 
   const shadeL = shadeLElByIndex.get(idx);
@@ -202,6 +203,35 @@ function applySingleCardTransform(
     if (rimEl.classList.contains('is-center') !== isCenter) {
       rimEl.classList.toggle('is-center', isCenter);
     }
+  }
+}
+
+function bindSlotElement(idx: number, rawEl: unknown) {
+  const el = rawEl instanceof HTMLElement ? rawEl : null;
+  if (!el) {
+    slotElByIndex.delete(idx);
+    tiltElByIndex.delete(idx);
+    refElByIndex.delete(idx);
+    shadeLElByIndex.delete(idx);
+    shadeRElByIndex.delete(idx);
+    rimElByIndex.delete(idx);
+    lastZByIndex.delete(idx);
+    return;
+  }
+  slotElByIndex.set(idx, el);
+  const tilt = el.querySelector<HTMLElement>('[data-cf-tilt]');
+  const refl = el.querySelector<HTMLElement>('[data-coverflow-reflection]');
+  const shadeL = el.querySelector<HTMLElement>('[data-cf-shade-l]');
+  const shadeR = el.querySelector<HTMLElement>('[data-cf-shade-r]');
+  const rim = el.querySelector<HTMLElement>('[data-cf-rim]');
+  if (tilt) tiltElByIndex.set(idx, tilt);
+  if (refl) refElByIndex.set(idx, refl);
+  if (shadeL) shadeLElByIndex.set(idx, shadeL);
+  if (shadeR) shadeRElByIndex.set(idx, shadeR);
+  if (rim) rimElByIndex.set(idx, rim);
+  // Position newly entering edge slots synchronously on mount — zero 1-frame unpositioned flash!
+  if (stageW > 0 && stageH > 0) {
+    applySingleCardTransform(idx, el, stageW * 0.5, stageH * 0.49, projectionTuning.value);
   }
 }
 
@@ -315,6 +345,7 @@ function stopAnim() {
   lastRafNow = 0;
   animTarget = null;
   velocity = 0;
+  isDeckInMotion.value = false;
 }
 
 function ensureRaf() {
@@ -342,6 +373,7 @@ function stepFrame(now: number) {
       syncCenterDetent();
       animTarget = null;
       velocity = 0;
+      isDeckInMotion.value = false;
     } else {
       needMore = true;
     }
@@ -362,6 +394,9 @@ function springToIndex(targetIdx: number, initialVelocity = 0) {
   const clamped = Math.max(0, Math.min(maxIndex.value, Math.round(targetIdx)));
   animTarget = clamped;
   velocity = initialVelocity;
+  if (Math.abs(scrollPos - clamped) > 0.04 || Math.abs(initialVelocity) > 0.2) {
+    isDeckInMotion.value = true;
+  }
   ensureRaf();
 }
 
@@ -388,7 +423,10 @@ function onPointerDown(e: PointerEvent) {
 function onPointerMove(e: PointerEvent) {
   if (!isDragging || e.pointerId !== activePointerId) return;
   const dx = e.clientX - dragStartX;
-  if (Math.abs(dx) > 7) didDragMove = true;
+  if (Math.abs(dx) > 7) {
+    didDragMove = true;
+    if (!isDeckInMotion.value) isDeckInMotion.value = true;
+  }
   const stepPx = Math.max(88, cardSize * 0.76);
   let nextScroll = dragStartScroll - dx / stepPx;
   if (nextScroll < 0) nextScroll = nextScroll * 0.26;
@@ -613,9 +651,44 @@ onUnmounted(() => {
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
     >
+      <!-- Single Persistent Center Vinyl Sleeve (tucks smoothly during swipe — ZERO DOM mount/unmount flicker!) -->
+      <div
+        v-if="showVinylDisc && focusedSong"
+        class="cf-center-vinyl-anchor"
+        :class="{ 'is-tucked': isDeckInMotion }"
+        :style="{
+          width: `${cardSizePx}px`,
+          height: `${cardSizePx}px`,
+          marginLeft: `${-cardSizePx * 0.5}px`,
+          marginTop: `${-cardSizePx * 0.5}px`,
+        }"
+        data-coverflow-vinyl
+        aria-hidden="true"
+      >
+        <div
+          class="cf-vinyl-sleeve"
+          :class="{
+            'is-spinning': !isDeckInMotion && isFocusedCurrent && player.isPlaying && settings.liquidGlassPreset !== 'off',
+          }"
+        >
+          <div class="cf-vinyl-grooves" />
+          <div class="cf-vinyl-sheen" />
+          <div class="cf-vinyl-label">
+            <img
+              v-if="focusedSong.coverUrl"
+              :src="focusedSong.coverUrl"
+              alt=""
+              class="w-full h-full object-cover"
+            />
+          </div>
+          <div class="cf-vinyl-hole" />
+        </div>
+      </div>
+
       <div
         v-for="slot in visibleDeckSlots"
         :key="slot.index"
+        :ref="(el) => bindSlotElement(slot.index, el)"
         :data-cf-index="slot.index"
         class="cf-slot"
         :style="{
@@ -625,30 +698,6 @@ onUnmounted(() => {
           marginTop: `${-cardSizePx * 0.5}px`,
         }"
       >
-        <!-- Half-Exposed Spinning Vinyl Record behind the focused playing card -->
-        <div
-          v-if="showVinylDisc && slot.index === centerIndex"
-          class="cf-vinyl-sleeve"
-          :class="{
-            'is-spinning': isFocusedCurrent && player.isPlaying && settings.liquidGlassPreset !== 'off',
-            'is-revealed': slot.index === centerIndex,
-          }"
-          data-coverflow-vinyl
-          aria-hidden="true"
-        >
-          <div class="cf-vinyl-grooves" />
-          <div class="cf-vinyl-sheen" />
-          <div class="cf-vinyl-label">
-            <img
-              v-if="slot.song.coverUrl"
-              :src="slot.song.coverUrl"
-              alt=""
-              class="w-full h-full object-cover"
-            />
-          </div>
-          <div class="cf-vinyl-hole" />
-        </div>
-
         <div
           data-cf-tilt
           class="cf-tilt"
@@ -848,8 +897,29 @@ onUnmounted(() => {
   top: 44%;
   opacity: 0;
   pointer-events: none;
-  isolation: isolate;
   transform-origin: center center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.cf-center-vinyl-anchor {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  z-index: 960;
+  pointer-events: none;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity 220ms ease,
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.cf-center-vinyl-anchor.is-tucked {
+  opacity: 0;
+  transform: translate3d(-18%, 0, 0) scale(0.92);
 }
 
 .cf-tilt {
@@ -860,6 +930,8 @@ onUnmounted(() => {
   border-radius: 18px;
   overflow: hidden;
   backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: perspective(920px) rotateY(0deg) translate3d(0, 0, 0);
   transform-origin: center center;
   box-shadow: 0 22px 46px rgba(0, 0, 0, 0.56);
 }
@@ -881,7 +953,9 @@ onUnmounted(() => {
   overflow: hidden;
   pointer-events: none;
   opacity: 0.36;
-  transform: scaleY(-1);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: perspective(920px) rotateY(0deg) scaleY(-1) translate3d(0, 0, 0);
   -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 86%);
   mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 86%);
 }

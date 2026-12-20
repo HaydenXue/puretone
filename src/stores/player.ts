@@ -42,6 +42,7 @@ import {
   prependSongsToPlaylistSnapshot,
   readPlaylistSnapshot,
   removeSongsFromPlaylistSnapshot,
+  resolveFavoriteQuickPlaySongs,
   stampPlaylistSnapshotVersion,
 } from '@/services/playback/playlistSnapshotCache';
 import { useSettingsStore } from './settings';
@@ -2748,7 +2749,19 @@ export const usePlayerStore = defineStore('player', () => {
     }
     favoriteHashes.value = set;
     favoriteFileIds.value = fidMap;
-    syncCarBrowseCollections(tracks);
+    const newestFirstFavorites = resolveFavoriteQuickPlaySongs(tracks);
+    syncCarBrowseCollections(newestFirstFavorites);
+    if (newestFirstFavorites.length > 0) {
+      const latestCover =
+        newestFirstFavorites.find((s) => Boolean(String(s.coverUrl || '').trim()))?.coverUrl || '';
+      if (latestCover) {
+        void import('./playlists')
+          .then(({ usePlaylistsStore }) => {
+            usePlaylistsStore().updateFavoriteCover(latestCover);
+          })
+          .catch(() => {});
+      }
+    }
   }
 
   async function refreshFavoriteFileId(targetHashLower: string) {
@@ -2882,7 +2895,19 @@ export const usePlayerStore = defineStore('player', () => {
         favoriteHashes.value.delete(key);
         favoriteFileIds.value.delete(key);
         favoriteHashes.value = new Set(favoriteHashes.value);
-        await removeSongsFromPlaylistSnapshot(favSnapKey, [{ ...song, fileId }]);
+        const nextSnap = await removeSongsFromPlaylistSnapshot(favSnapKey, [{ ...song, fileId }]);
+        if (nextSnap?.songs?.length) {
+          const nextCover =
+            resolveFavoriteQuickPlaySongs(nextSnap.songs).find((s) => Boolean(String(s.coverUrl || '').trim()))?.coverUrl ||
+            '';
+          if (nextCover) {
+            void import('./playlists')
+              .then(({ usePlaylistsStore }) => {
+                usePlaylistsStore().updateFavoriteCover(nextCover);
+              })
+              .catch(() => {});
+          }
+        }
         syncFavoriteSnapshotVersion(favSnapKey);
         ui.showToast(fileId ? '已从“我喜欢”移除' : '已取消红心标记');
       } catch {
@@ -2907,6 +2932,13 @@ export const usePlayerStore = defineStore('player', () => {
       favoriteHashes.value.add(key);
       favoriteHashes.value = new Set(favoriteHashes.value);
       await prependSongsToPlaylistSnapshot(favSnapKey, [song]);
+      if (song.coverUrl) {
+        void import('./playlists')
+          .then(({ usePlaylistsStore }) => {
+            usePlaylistsStore().updateFavoriteCover(song.coverUrl);
+          })
+          .catch(() => {});
+      }
       clearCachedResolvedStream(song);
       void refreshFavoriteFileId(key);
       syncFavoriteSnapshotVersion(favSnapKey);
@@ -3214,6 +3246,7 @@ export const usePlayerStore = defineStore('player', () => {
     localFavorites,
     localFavoriteKeys,
     favoriteHashes,
+    favoriteFileIds,
     isSongFavorite,
     isCurrentFavorite,
     sleepTimerMode,

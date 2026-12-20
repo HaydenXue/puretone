@@ -202,7 +202,7 @@ const DEFAULTS: PersistedSettings = {
   showRomanization: true,
   showCoverLyricsPreview: true,
   coverLyricsFontSize: 'large',
-  showLockScreenLyrics: false,
+  showLockScreenLyrics: true,
   bluetoothCarLyrics: false,
   defaultPlaylistSort: 'default',
   keepScreenOnMode: 'off',

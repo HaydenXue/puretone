@@ -29,19 +29,19 @@
   <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3"><img src="https://img.shields.io/badge/Desktop-v2.8.3-3456be?logo=windows" alt="Desktop v2.8.3 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6-beta.3"><img src="https://img.shields.io/badge/macOS-v2.8.6--beta.3-0f172a?logo=apple" alt="macOS Beta Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6-beta.3"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6--beta.3-0f172a?logo=apple" alt="iOS & iPadOS Beta Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6-beta.5"><img src="https://img.shields.io/badge/macOS-v2.8.6--beta.5-0f172a?logo=apple" alt="macOS Beta Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6-beta.5"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6--beta.5-0f172a?logo=apple" alt="iOS & iPadOS Beta Release" /></a>
   <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3" /></a>
 </p>
 
 > [!TIP]
-> ### 🚀 `v2.8.6-beta.3` 七块屏全平台公测通道已开放（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机/TV）
+> ### 🚀 `v2.8.6-beta.5` 七块屏全平台公测通道已开放（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机/TV）
 >
-> - 🍎 **macOS（Apple Silicon + Intel）**：[下载 `macos-v2.8.6-beta.3` DMG](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6-beta.3)（原生圆角图标、状态栏歌词与自动识别系统代理竞速更新；首次打开终端执行 `xattr -cr /Applications/MELUNE.app`）
-> - 📱 **iOS & iPadOS（iPhone & iPad 15.0+ 通用版）**：[下载 `ios-v2.8.6-beta.3` IPA](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6-beta.3) · [📖 小白零门槛安装指南](docs/IOS_INSTALL_GUIDE.md) · **SideStore / AltStore / Feather / ESign 官方源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
-> - 📺 **Android 手机 / 平板 / 车机 / TV（32 + 64 位通用包）**：[下载 `v2.8.6-beta.3` APK](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.3)（单页扁平设置、竞速更新器、插件离线导出/备份、本地无损内嵌封面解析与 960px 电视紧凑适配）
-> - 💻 **Windows PC（NSIS / Portable）**：[下载 `desktop-v2.8.6-beta.3`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6-beta.3)（ClearType 清晰字体、音量持久化、代理感知竞速更新器、插件离线单包/全量导出与流光黑胶画廊）
+> - 🍎 **macOS（Apple Silicon + Intel）**：[下载 `macos-v2.8.6-beta.5` DMG](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6-beta.5)（支持 `.melune` 插件包双击/拖入直装、零闪烁 3D 封面画廊、状态栏歌词与代理感知更新；首次打开执行 `xattr -cr /Applications/MELUNE.app`）
+> - 📱 **iOS & iPadOS（iPhone & iPad 15.0+ 通用版）**：[下载 `ios-v2.8.6-beta.5` IPA](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6-beta.5) · [📖 小白零门槛安装指南](docs/IOS_INSTALL_GUIDE.md) · **SideStore / AltStore / Feather / ESign 官方源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
+> - 📺 **Android 手机 / 平板 / 车机 / TV（32 + 64 位通用包）**：[下载 `v2.8.6-beta.5` APK](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.5)（vivo 原子岛/原子随身听满血适配进度条·红心·三大列表·歌词、全厂商灵动岛引导、TV/车机多级返回栈、我喜欢封面同步、OriginOS 通知栏高对比与 HyperOS 歌词海报零撕裂）
+> - 💻 **Windows PC（NSIS / Portable）**：[下载 `desktop-v2.8.6-beta.5`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6-beta.5)（`.melune` 离线包双击/拖入直装、3D 封面画廊丝滑不闪屏、代理感知竞速更新器与音量持久化）
 >
 > <sub>💡 应用内「设置 → 检查更新」切换至 **Beta 测试通道** 也可一键直连更新；正式版稳定下载仍保留在 [Latest Releases](https://github.com/HaydenXue/puretone/releases/latest)。</sub>
 
@@ -226,6 +226,10 @@
 ## 💬 下载、社区与支持
 
 - **官方网站**：[melune.eu.cc](https://melune.eu.cc/) · **作者**：Hayden Xue（[@HaydenXue](https://github.com/HaydenXue)）
+- **官方 QQ 群**：
+  - **官方交流群**：`1136216873`（日常交流、功能建议、真机适配反馈）
+  - **信息通知群**：`1140527028`（版本更新播报与公告，专注推送免打扰）
+  - <sub>⚠️ 弥音永久免费开源，任何以群名义收费或倒卖安装包/插件源的行为均为欺诈。</sub>
 - **Android 正式版**：[GitHub Releases (Latest)](https://github.com/HaydenXue/puretone/releases/latest) · [更新日志](CHANGELOG.md)
 - **Windows PC 正式版**：[desktop-v2.8.3](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3) · [桌面端更新日志](CHANGELOG-DESKTOP.md)
 - **参与贡献 & 交流**：[GitHub Discussions](https://github.com/HaydenXue/puretone/discussions) · [GitHub Issues](https://github.com/HaydenXue/puretone/issues) · [贡献指南](CONTRIBUTING.md)
