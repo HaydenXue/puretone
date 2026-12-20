@@ -1,14 +1,14 @@
 {
-  "version": "2.8.6-beta.2",
-  "tag": "v2.8.6-beta.2",
+  "version": "2.8.6-beta.3",
+  "tag": "v2.8.6-beta.3",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.6-beta.2 (Beta)",
+  "title": "弥音 · MELUNE v2.8.6-beta.3 (Beta)",
   "publishedAt": "2026-12-20",
-  "releaseNotes": "### 下载更新更快更稳 · 手机设置回归清爽单页 · 封面视界「流光黑胶画廊」\n\n#### 重点更新\n- **更新下载大幅提速**：下载前自动并行测速选最快线路，卡顿 6 秒自动换源不死等；进度条固定在窗口底部一眼可见，还能一键「换线路」。\n- **手机偏好设置回归单页**：取消多层来回跳转，所有常用项一滑到底；顺手砍掉一堆用不上的细碎开关，切歌默认改为纯净无缝衔接。\n- **「封面视界」视觉重做**：告别纯黑网格，升级为专辑极光底色、半露旋转黑胶唱片与 3D 镜面地板倒影，边听歌边看封面更有质感。\n- **车机、电视与本地曲库问题修复**：车机里可直接点开扩展插件、支持方向盘物理切歌键；电视端「设置」按钮不再被挤出屏幕；本地歌逐字歌词不再重复显示，MP3/FLAC 内嵌封面识别率大幅提升。\n\n#### 问题修复与细节优化\n- **本地音乐逐字歌词去重**：修复部分本地歌曲内嵌逐字歌词显示重复多行的问题，并支持流畅逐字高亮。\n- **本地内嵌封面补全**：新增离线二进制封面提取兜底，重新扫描即可补回此前缺失的大批 MP3/FLAC 封面。\n- **车机扩展与方向盘切歌**：车机模式下点选扩展可直接全宽使用；兼容车机方向盘媒体键与车载广播切歌指令。\n- **电视端布局与遥控器**：适配更多 1080p 缩放电视顶栏防遮挡，方向键不再乱跳到屏幕外。\n- **外部歌单导入防撞名**：网易云、QQ 音乐、汽水音乐插件同步更新，导入「我喜欢」会自动建新歌单，不再混进原有红心歌单，并支持一键复制歌单链接。\n- **精简多余选项**：取消定时关闭自动偷偷压低音量；歌词防误触收敛为单一开关；桌面端把「液态玻璃 → 关闭」直接做成省电低占用档。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.2",
-  "apkFileName": "MELUNE-v2.8.6-beta.2-release.apk",
-  "apkSizeBytes": 10945101,
-  "apkSha256": "1815a12ba9043dcf504954f1a00c038d0aa4c35cdd5d1fa6251d7de32205f731",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6-beta.2/MELUNE-v2.8.6-beta.2-release.apk"
+  "releaseNotes": "### 扩展离线包导出与全量备份 · 官方商店纯净合规升级\n\n#### 重点更新\n- **插件支持单包与全量离线导出**：在扩展中心和插件管理页新增「导出离线插件包（`.melune-ext.json`）」与「一键备份全部已装插件（`.melune-pack.json`）」，换机或重装后可离线一键恢复，全程附带 SHA-256 防篡改校验。\n- **离线导入全面升级**：本地导入入口同时兼容单个 `.melune-ext.json` 与批量 `.melune-pack.json` 备份包。\n- **官方商店纯净合规调整**：官方扩展源已完成纯净收口，仅保留本地音乐、封面视界、弥音接力、歌词净化、听歌识曲、歌单导入与空壳协议适配器；您本机已安装的既有扩展仍可继续正常使用，并可随时自行导出备份。\n\n#### 问题修复与细节优化\n- **桌面端重启记住音量（Issue #52）**：修复 Windows / macOS 重新打开后音量恢复默认 85% 的问题，现在会完整保存上次音量与静音状态。\n- **设置页与主程序文案去硬编码**：多音源优先级标签改为动态读取已安装扩展名称，不再硬编码具体平台名。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.3",
+  "apkFileName": "MELUNE-v2.8.6-beta.3-release.apk",
+  "apkSizeBytes": 10952673,
+  "apkSha256": "41d1805a803444c39095536969f916ef74e5efc8998a3e9c17635dc9e26183cd",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6-beta.3/MELUNE-v2.8.6-beta.3-release.apk"
 }
