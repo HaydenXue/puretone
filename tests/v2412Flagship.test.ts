@@ -193,7 +193,7 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
     const settingsVue = read('src/components/SettingsTabPanel.vue');
     expect(settingsVue).toContain('data-settings-update');
     expect(settingsVue).toContain('data-settings-about');
-    expect(settingsVue).toContain('data-brand-philosophy');
+    expect(settingsVue).toContain('data-about-author-card');
     expect(settingsVue).not.toContain(':global(.dark)');
 
     const audioSheetVue = read('src/components/AudioEffectSheet.vue');

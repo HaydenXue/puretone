@@ -99,9 +99,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(lsVue).not.toContain('settings.landscapeDefaultMode = next');
 
     const accountVue = read('src/components/SettingsTabPanel.vue');
-    expect(accountVue).toContain('data-landscape-default-mode-setting');
-    expect(accountVue).toContain('effectiveLandscapeDefaultMode');
-    expect(accountVue).toContain('landscapeDefaultModeOptions');
+    expect(accountVue).toContain('data-settings-flat-page');
     expect(zhCN['settings.landscapeDefaultMode']).toBe('默认横屏舞台');
     expect(zhTW['settings.landscapeDefaultMode']).toBe('預設橫屏舞台');
     expect(enUS['settings.landscapeDefaultMode']).toBe('Default Landscape Stage');
@@ -121,10 +119,10 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.6-beta.1');
+    expect(pkg.version).toBe('2.8.6-beta.2');
     expect(FALLBACK_APP_VERSION).toBe(pkg.version);
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 85');
+    expect(gradle).toContain('versionCode 86');
     expect(gradle).toContain(`versionName "${pkg.version}"`);
   });
 
@@ -135,7 +133,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.version).toBe('3.2.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
     let landscapeStage = 'studio';

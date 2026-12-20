@@ -50,8 +50,8 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     ).toBe(false);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 85');
-    expect(gradle).toContain('versionName "2.8.6-beta.1"');
+    expect(gradle).toContain('versionCode 86');
+    expect(gradle).toContain('versionName "2.8.6-beta.2"');
     expect(gradle).not.toContain('onnxruntime-android');
 
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
@@ -267,11 +267,11 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
   it('compiles SettingsTabPanel cleanly with 4 groups, CSS safety, anti-flicker rules & concise outputGain labels', () => {
     const settingsSrc = read('src/components/SettingsTabPanel.vue');
     expect(settingsSrc).toContain('data-settings-audio-entry');
-    expect(settingsSrc).toContain('data-settings-root-directory');
-    expect(settingsSrc).toContain('data-settings-cat="appearance"');
-    expect(settingsSrc).toContain('data-settings-cat="playback"');
-    expect(settingsSrc).toContain('data-settings-cat="system"');
-    expect(settingsSrc).toContain('data-settings-cat="about"');
+    expect(settingsSrc).toContain('data-settings-flat-page');
+    expect(settingsSrc).toContain('data-settings-group="appearance"');
+    expect(settingsSrc).toContain('data-settings-group="playback"');
+    expect(settingsSrc).toContain('data-settings-group="system"');
+    expect(settingsSrc).toContain('data-settings-about');
     expect(settingsSrc).not.toContain('<AudioEngineSettingsPanel');
     expect(settingsSrc).not.toContain(':global(.dark)');
     expect(settingsSrc).not.toContain('color-mix(');

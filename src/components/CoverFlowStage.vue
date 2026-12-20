@@ -11,6 +11,7 @@ import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconRepeat from '@iconify/icons-tabler/repeat';
 import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
+import iconDisc from '@iconify/icons-tabler/disc';
 import type { MeluneLandscapeStageOptions } from '@/services/plugins/types';
 import {
   computeCoverFlowCanvasCard,
@@ -18,6 +19,7 @@ import {
   type CoverFlowProjectionOptions,
 } from '@/utils/heroMorph';
 import { usePlayerStore } from '@/stores/player';
+import { useSettingsStore } from '@/stores/settings';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 
@@ -27,13 +29,23 @@ const props = defineProps<{
 }>();
 
 const player = usePlayerStore();
+const settings = useSettingsStore();
 const { t } = useI18n();
 
 const stageRef = ref<HTMLElement | null>(null);
 const centerIndex = ref(Math.max(0, player.currentIndex));
 const cardSizePx = ref(200);
 const controlsVisible = ref(true);
+const showVinylDisc = ref(true);
 let controlsHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+const auroraBackdropStyle = computed(() => {
+  const c0 = player.palette.fluidColors?.[0] || '#243665';
+  const c1 = player.palette.fluidColors?.[1] || '#3d2148';
+  return {
+    background: `radial-gradient(ellipse 68% 54% at 32% 28%, ${c0}77 0%, transparent 66%), radial-gradient(ellipse 62% 52% at 72% 68%, ${c1}66 0%, transparent 68%)`,
+  };
+});
 
 function clearControlsTimer() {
   if (controlsHideTimer) {
@@ -127,6 +139,7 @@ const visibleDeckSlots = computed(() => {
 
 const slotElByIndex = new Map<number, HTMLElement>();
 const tiltElByIndex = new Map<number, HTMLElement>();
+const refElByIndex = new Map<number, HTMLElement>();
 const shadeLElByIndex = new Map<number, HTMLElement>();
 const shadeRElByIndex = new Map<number, HTMLElement>();
 const rimElByIndex = new Map<number, HTMLElement>();
@@ -163,10 +176,18 @@ function applySingleCardTransform(
   el.style.transform = `translate3d(${txPx.toFixed(2)}px, 0, 0) scale(${g.scale.toFixed(4)})`;
 
   const tiltEl = tiltElByIndex.get(idx);
+  const tiltTransform =
+    Math.abs(yawDeg) < 0.25 ? 'none' : `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg)`;
   if (tiltEl) {
     // Center hero card stays 100% flat (zero perspective distortion / WebView shimmer)
-    tiltEl.style.transform =
-      Math.abs(yawDeg) < 0.25 ? 'none' : `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg)`;
+    tiltEl.style.transform = tiltTransform;
+  }
+  const refEl = refElByIndex.get(idx);
+  if (refEl) {
+    refEl.style.transform =
+      Math.abs(yawDeg) < 0.25
+        ? 'scaleY(-1)'
+        : `perspective(920px) rotateY(${yawDeg.toFixed(2)}deg) scaleY(-1)`;
   }
 
   const shadeL = shadeLElByIndex.get(idx);
@@ -187,6 +208,7 @@ function applySingleCardTransform(
 function syncCardDomCache() {
   slotElByIndex.clear();
   tiltElByIndex.clear();
+  refElByIndex.clear();
   shadeLElByIndex.clear();
   shadeRElByIndex.clear();
   rimElByIndex.clear();
@@ -200,10 +222,12 @@ function syncCardDomCache() {
     if (!Number.isFinite(idx)) continue;
     slotElByIndex.set(idx, el);
     const tilt = el.querySelector<HTMLElement>('[data-cf-tilt]');
+    const refl = el.querySelector<HTMLElement>('[data-coverflow-reflection]');
     const shadeL = el.querySelector<HTMLElement>('[data-cf-shade-l]');
     const shadeR = el.querySelector<HTMLElement>('[data-cf-shade-r]');
     const rim = el.querySelector<HTMLElement>('[data-cf-rim]');
     if (tilt) tiltElByIndex.set(idx, tilt);
+    if (refl) refElByIndex.set(idx, refl);
     if (shadeL) shadeLElByIndex.set(idx, shadeL);
     if (shadeR) shadeRElByIndex.set(idx, shadeR);
     if (rim) rimElByIndex.set(idx, rim);
@@ -569,7 +593,16 @@ onUnmounted(() => {
 
 <template>
   <div class="cf-root" data-coverflow-stage>
-    <!-- Pure GPU Flat 17-Slot 3D Card Deck (Zero 2D Slice Jitter, Zero Idle Redraws!) -->
+    <!-- Dynamic Album Aurora Backdrop + Classic Glass Floor Horizon Line -->
+    <div
+      v-if="settings.liquidGlassPreset !== 'off'"
+      class="cf-aurora-bg"
+      :style="auroraBackdropStyle"
+      aria-hidden="true"
+    />
+    <div class="cf-floor-horizon" aria-hidden="true" />
+
+    <!-- Pure GPU Flat 17-Slot 3D Card Deck with Glass Floor Reflection & Center Spinning Vinyl -->
     <div
       ref="stageRef"
       class="cf-stage"
@@ -592,6 +625,30 @@ onUnmounted(() => {
           marginTop: `${-cardSizePx * 0.5}px`,
         }"
       >
+        <!-- Half-Exposed Spinning Vinyl Record behind the focused playing card -->
+        <div
+          v-if="showVinylDisc && slot.index === centerIndex"
+          class="cf-vinyl-sleeve"
+          :class="{
+            'is-spinning': isFocusedCurrent && player.isPlaying && settings.liquidGlassPreset !== 'off',
+            'is-revealed': slot.index === centerIndex,
+          }"
+          data-coverflow-vinyl
+          aria-hidden="true"
+        >
+          <div class="cf-vinyl-grooves" />
+          <div class="cf-vinyl-sheen" />
+          <div class="cf-vinyl-label">
+            <img
+              v-if="slot.song.coverUrl"
+              :src="slot.song.coverUrl"
+              alt=""
+              class="w-full h-full object-cover"
+            />
+          </div>
+          <div class="cf-vinyl-hole" />
+        </div>
+
         <div
           data-cf-tilt
           class="cf-tilt"
@@ -610,9 +667,27 @@ onUnmounted(() => {
             <Icon :icon="iconMusic" class="w-14 h-14 text-white/35" />
           </div>
 
+          <div class="cf-acrylic-sheen" aria-hidden="true" />
           <div data-cf-shade-l class="cf-shade-l" />
           <div data-cf-shade-r class="cf-shade-r" />
           <div data-cf-rim class="cf-card-rim" />
+        </div>
+
+        <!-- Classic Apple CoverFlow Glass Floor Mirror Reflection -->
+        <div
+          v-if="slot.song.coverUrl && settings.liquidGlassPreset !== 'off'"
+          class="cf-reflection"
+          data-coverflow-reflection
+          aria-hidden="true"
+        >
+          <img
+            :src="slot.song.coverUrl"
+            alt=""
+            decoding="async"
+            referrerpolicy="no-referrer"
+            draggable="false"
+            class="cf-card-img"
+          />
         </div>
 
         <!-- Outside 3D perspective & overflow-hidden so Android GPU never re-rasters card corners every frame -->
@@ -704,6 +779,17 @@ onUnmounted(() => {
         >
           <Icon :icon="playModeIcon" class="w-4.5 h-4.5 text-white/85" />
         </button>
+
+        <button
+          type="button"
+          class="cf-icon-btn am-tap ml-1.5"
+          :class="{ '!bg-white/18': showVinylDisc }"
+          title="切换黑胶唱片视觉"
+          data-coverflow-vinyl-toggle
+          @click="wakeControls(true); showVinylDisc = !showVinylDisc"
+        >
+          <Icon :icon="iconDisc" class="w-4.5 h-4.5" :class="showVinylDisc ? 'text-white' : 'text-white/60'" />
+        </button>
       </div>
     </div>
   </div>
@@ -722,12 +808,32 @@ onUnmounted(() => {
   user-select: none;
 }
 
+.cf-aurora-bg {
+  position: absolute;
+  inset: -8%;
+  z-index: 0;
+  pointer-events: none;
+  transition: background 0.7s ease;
+}
+
+.cf-floor-horizon {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 72%;
+  height: 1px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.14) 50%, transparent 100%);
+}
+
 .cf-stage {
   position: relative;
+  z-index: 2;
   flex: 1;
   min-height: 0;
   width: 100%;
-  overflow: hidden;
+  overflow: visible;
   touch-action: none;
   cursor: grab;
 }
@@ -739,22 +845,123 @@ onUnmounted(() => {
 .cf-slot {
   position: absolute;
   left: 50%;
-  top: 49%;
+  top: 44%;
   opacity: 0;
   pointer-events: none;
-  contain: layout style paint;
   isolation: isolate;
   transform-origin: center center;
 }
 
 .cf-tilt {
   position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
-  border-radius: 16px;
+  border-radius: 18px;
   overflow: hidden;
   backface-visibility: hidden;
   transform-origin: center center;
+  box-shadow: 0 22px 46px rgba(0, 0, 0, 0.56);
+}
+
+.cf-acrylic-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 36%, transparent 62%);
+}
+
+.cf-reflection {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  height: 46%;
+  border-radius: 16px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.36;
+  transform: scaleY(-1);
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 86%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 86%);
+}
+
+.cf-vinyl-sleeve {
+  position: absolute;
+  top: 5%;
+  right: -36%;
+  width: 90%;
+  height: 90%;
+  z-index: 1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, #191b25 0%, #0b0c12 52%, #171923 93%, #2e3244 100%);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: cf-vinyl-spin 12s linear infinite;
+  animation-play-state: paused;
+}
+
+.cf-vinyl-sleeve.is-spinning {
+  animation-play-state: running;
+}
+
+.cf-vinyl-grooves {
+  position: absolute;
+  inset: 6%;
+  border-radius: 50%;
+  background: repeating-radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.05) 0px,
+    rgba(255, 255, 255, 0.05) 1px,
+    transparent 1px,
+    transparent 5px
+  );
+}
+
+.cf-vinyl-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 25deg,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.14) 24deg,
+    transparent 52deg,
+    transparent 180deg,
+    rgba(255, 255, 255, 0.14) 204deg,
+    transparent 232deg
+  );
+}
+
+.cf-vinyl-label {
+  position: relative;
+  width: 34%;
+  height: 34%;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: #222638;
+}
+
+.cf-vinyl-hole {
+  position: absolute;
+  width: 8%;
+  height: 8%;
+  border-radius: 50%;
+  background: #07080d;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+@keyframes cf-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .cf-card-img {

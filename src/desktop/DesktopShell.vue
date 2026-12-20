@@ -70,7 +70,7 @@ let autoCollapsedByNarrowInspector = false;
 let autoCollapsedByCompactViewport = false;
 let lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1360;
 watch(
-  () => settings.desktopLowGpuMode,
+  () => settings.liquidGlassPreset === 'off',
   (lowGpu) => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dt-low-gpu', Boolean(lowGpu));
@@ -751,6 +751,7 @@ watch(
 onMounted(async () => {
   if (typeof document !== 'undefined') {
     document.body.classList.add('is-desktop-mode');
+    document.body.classList.toggle('is-macos-desktop', isMacDesktopRuntime());
     ensureDesktopLiquidGlassSvgFilter();
   }
   if (typeof window !== 'undefined') {

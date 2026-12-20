@@ -303,9 +303,9 @@ describe('v2.8.3-beta.6 — Issue #22 Honest Quality Ceiling, Media3 audioSpec &
 
     const reg = JSON.parse(fs.readFileSync(path.join(PLUGINS_ROOT, 'melune-registry.json'), 'utf8'));
     const byId = new Map<string, any>(reg.plugins.map((p: any) => [p.id, p]));
-    expect(byId.get('melune-qishui-music')?.version).toBe('1.4.1');
-    expect(byId.get('melune-netease-cloud')?.version).toBe('1.6.2');
-    expect(byId.get('melune-qq-music')?.version).toBe('1.4.1');
+    expect(byId.get('melune-qishui-music')?.version).toBe('1.4.2');
+    expect(byId.get('melune-netease-cloud')?.version).toBe('1.6.3');
+    expect(byId.get('melune-qq-music')?.version).toBe('1.4.2');
   });
 
   it('6. Dual-platform metadata & CHANGELOG align cleanly on v2.8.3-beta.6 (versionCode 80)', () => {
@@ -314,12 +314,12 @@ describe('v2.8.3-beta.6 — Issue #22 Honest Quality Ceiling, Media3 audioSpec &
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
     const changelog = readApp('CHANGELOG.md');
-    expect(pkg.version).toBe('2.8.6-beta.1');
-    expect(tauri.version).toBe('2.8.6-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.1');
-    expect(gradle).toContain('versionCode 85');
-    expect(gradle).toContain('versionName "2.8.6-beta.1"');
-    expect(cargo).toContain('version = "2.8.6-beta.1"');
+    expect(pkg.version).toBe('2.8.6-beta.2');
+    expect(tauri.version).toBe('2.8.6-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
+    expect(gradle).toContain('versionCode 86');
+    expect(gradle).toContain('versionName "2.8.6-beta.2"');
+    expect(cargo).toContain('version = "2.8.6-beta.2"');
     expect(changelog).toContain('## v2.8.3-beta.6');
   });
 });

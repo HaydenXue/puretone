@@ -155,7 +155,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.version).toBe('3.2.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.0-beta.3',
@@ -204,7 +204,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
 
   it('migrates legacy transitionFadeMs, validates audio settings sanitizers & sleep comfort guard, and adds portrait playMode button', async () => {
     expect(sanitizeTransitionMode('rhythm')).toBe('rhythm');
-    expect(sanitizeTransitionMode('bad')).toBe('rhythm');
+    expect(sanitizeTransitionMode('bad')).toBe('gapless');
     expect(sanitizeTransitionDurationMs(0)).toBe(0);
     expect(sanitizeTransitionDurationMs(500)).toBe(1500);
     expect(sanitizeFadeInMs(1040)).toBe(1000);
@@ -219,7 +219,8 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     const player = usePlayerStore();
     expect(player.loudnessTelemetry.targetLufs).toBe(-11);
     player.setSleepTimer('15');
-    expect(player.sleepGuardActive).toBe(true);
+    // Sleep timer no longer silently lowers user volume (removed sleepComfort implicit damping)
+    expect(player.sleepGuardActive).toBe(false);
     player.clearSleepTimer();
     expect(player.sleepGuardActive).toBe(false);
 
@@ -227,7 +228,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     expect(audioPanel).toContain('data-audio-engine-panel');
     expect(audioPanel).toContain('data-transition-mode-control');
     expect(audioPanel).toContain('data-leveling-preset-control');
-    expect(audioPanel).toContain('data-fadein-toggle');
+    expect(audioPanel).not.toContain('data-fadein-toggle');
     expect(audioPanel).not.toContain('data-lufs-slider');
     expect(audioPanel).not.toContain('data-fadein-ms-slider');
     expect(audioPanel).not.toContain('aspect-ratio');

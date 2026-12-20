@@ -94,10 +94,9 @@ describe('MELUNE v2.7.4-beta.3 — Background Survival, Personal FM Fix, Liquid 
     expect(resolver).toContain('executeWithTransientRetry');
     expect(resolver).toContain('ensureDfid');
 
-    // Collapsible diagnostics UI in Settings
+    // Diagnostics copy button remains accessible in flattened Settings without noisy black-box panel
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
-    expect(settingsPanel).toContain('data-bg-diag-toggle');
-    expect(settingsPanel).toContain('data-bg-diag-panel');
+    expect(settingsPanel).toContain('data-copy-diagnostics-btn');
     expect(settingsPanel).toContain('getPlaybackDiagnostics');
   });
 

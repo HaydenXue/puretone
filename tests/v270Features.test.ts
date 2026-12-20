@@ -103,7 +103,7 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
 
     const foliaVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FoliaPortraitWallStage.vue'), 'utf8');
     expect(foliaVue).toContain('data-portrait-wall-focus-artist');
-    expect(foliaVue).toContain('#000000');
+    expect(foliaVue).toContain('Dynamic Album Aurora Gallery');
   });
 
   it('uses wider wing spacing (0.84*size), larger hero bounds, and 18-32 deg yaw for v2.7.0-beta.2 3D Cover Flow', () => {
@@ -285,8 +285,7 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     expect(ls).toContain('plugins.effectiveLandscapeStages');
 
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
-    expect(settingsPanel).toContain('v-if="landscapeDefaultModeOptions.length > 0"');
-    expect(settingsPanel).toContain('data-landscape-plugin-hint');
+    expect(settingsPanel).toContain('data-settings-flat-page');
 
     const router = read('src/router/index.ts');
     expect(router).toContain("path: '/plugin/:id'");
@@ -309,7 +308,7 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.1.0');
+    expect(manifest.version).toBe('3.2.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.0-beta.3',
@@ -357,10 +356,10 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.6-beta.1');
+    expect(pkg.version).toBe('2.8.6-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 85');
-    expect(gradle).toContain('versionName "2.8.6-beta.1"');
+    expect(gradle).toContain('versionCode 86');
+    expect(gradle).toContain('versionName "2.8.6-beta.2"');
   });
 
   it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {

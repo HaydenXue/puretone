@@ -226,7 +226,28 @@ impl HttpState {
             .map_err(|e| format!("Invalid HTTP method: {e}"))?;
 
         let follow = options.follow_redirects.unwrap_or(true);
-        let client = if follow {
+        let url_lower = options.url.trim().to_lowercase();
+        let is_github_host = url_lower.starts_with("https://github.com/")
+            || url_lower.starts_with("https://api.github.com/")
+            || url_lower.starts_with("https://raw.githubusercontent.com/")
+            || url_lower.starts_with("https://objects.githubusercontent.com/")
+            || url_lower.starts_with("https://release-assets.githubusercontent.com/");
+        let dynamic_proxy_client = if follow && is_github_host {
+            crate::updater::detect_system_http_proxy().and_then(|proxy_url| {
+                reqwest::Proxy::all(&proxy_url).ok().and_then(|p| {
+                    Client::builder()
+                        .proxy(p)
+                        .connect_timeout(Duration::from_secs(8))
+                        .build()
+                        .ok()
+                })
+            })
+        } else {
+            None
+        };
+        let client = if let Some(ref pc) = dynamic_proxy_client {
+            pc
+        } else if follow {
             &self.client_follow
         } else {
             &self.client_no_redirect

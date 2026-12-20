@@ -1051,9 +1051,19 @@
   }
 
   .tv-topbar {
-    gap: 12px;
-    padding: 0 12px;
+    gap: 10px;
+    padding: 0 8px;
     margin-bottom: 10px;
+  }
+
+  .tv-pill-nav {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .tv-top-actions {
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .tv-canvas {
@@ -1098,6 +1108,12 @@
     padding: 0 10px;
     font-size: 11.5px;
     gap: 5px;
+    max-width: 148px;
+  }
+
+  .tv-util-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tv-settings-layout {
@@ -1289,6 +1305,39 @@
 
   .tv-ktv-trans {
     font-size: 13.5px;
+  }
+}
+
+/* 1080p DPR=2 Real Android TV Safety Guard (960x540 logical dp, e.g. TCL / Xiaomi / Dangbei TVs, Issue #51) */
+@media (max-width: 1120px) {
+  .tv-topbar {
+    gap: 8px;
+    padding: 0 4px;
+  }
+
+  .tv-brand-en,
+  .tv-clock-pill {
+    display: none;
+  }
+
+  .tv-pill-tab {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .tv-util-pill {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11px;
+    gap: 4px;
+    max-width: 116px;
+  }
+
+  .tv-util-pill[data-tv-settings-btn] {
+    min-width: 34px;
+    padding: 0 8px !important;
+    flex-shrink: 0;
   }
 }
 

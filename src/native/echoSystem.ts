@@ -305,6 +305,7 @@ export interface EchoSystemPluginInterface {
     fileName?: string;
     expectedSha256?: string;
     expectedSizeBytes?: number;
+    skipLabels?: string[];
   }): Promise<{
     started: boolean;
     needsInstallPermission?: boolean;
@@ -681,7 +682,7 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.6-beta.1',
+        versionName: '2.8.6-beta.2',
         versionCode: 85,
       }));
     }
@@ -689,9 +690,9 @@ export const echoSystem = {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.1', versionCode: 85 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.2', versionCode: 86 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.1', versionCode: 85 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.2', versionCode: 86 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1027,6 +1028,7 @@ export const echoSystem = {
           fileName?: string;
           expectedSha256?: string;
           expectedSizeBytes?: number;
+          skipLabels?: string[];
         },
     fileName?: string,
   ): Promise<{ started: boolean; needsInstallPermission?: boolean; message?: string }> {

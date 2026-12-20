@@ -313,8 +313,10 @@ class ColorOsLyricsPublisher(
             if (songId.isNotBlank()) {
                 sb.append(",\"songId\":\"").append(escapeJson(songId.trim())).append('"')
             }
+            val escapedLrc = escapeJson(lyricSb.toString())
             sb.append(",\"lyricType\":0,\"noLyric\":false")
-            sb.append(",\"lyric\":\"").append(escapeJson(lyricSb.toString())).append('"')
+            sb.append(",\"lyric\":\"").append(escapedLrc).append('"')
+            sb.append(",\"rawLyric\":\"").append(escapedLrc).append('"')
             if (transSb.isNotEmpty()) {
                 sb.append(",\"translation\":\"").append(escapeJson(transSb.toString())).append('"')
             }

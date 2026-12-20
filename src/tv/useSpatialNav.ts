@@ -134,6 +134,9 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
     if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1920;
+    // Reject elements clipped completely off the left/right edges of the TV viewport (Issue #51)
+    if (vw > 0 && (rect.right <= 2 || rect.left >= vw - 2)) return false;
     const style = window.getComputedStyle(el);
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
@@ -226,13 +229,25 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
     if (currentZone) zoneMemory.set(currentZone, active);
 
     const currentRect = toSpatialRect(active.getBoundingClientRect());
-    const candidates: Array<SpatialCandidate<HTMLElement>> = [];
+    const allCandidates: Array<SpatialCandidate<HTMLElement>> = [];
+    const sameZoneCandidates: Array<SpatialCandidate<HTMLElement>> = [];
     for (const el of focusables) {
       if (el === active) continue;
-      candidates.push({ item: el, rect: toSpatialRect(el.getBoundingClientRect()) });
+      const cand: SpatialCandidate<HTMLElement> = { item: el, rect: toSpatialRect(el.getBoundingClientRect()) };
+      allCandidates.push(cand);
+      if (currentZone && el.closest<HTMLElement>('[data-tv-zone]')?.dataset.tvZone === currentZone) {
+        sameZoneCandidates.push(cand);
+      }
     }
 
-    const next = findNextSpatialCandidate(currentRect, candidates, direction);
+    // Keep Left/Right D-Pad navigation locked inside topbar / dock when peers exist so focus never jumps randomly
+    const preferSameZone =
+      (direction === 'ArrowLeft' || direction === 'ArrowRight') &&
+      (currentZone === 'topbar' || currentZone === 'dock') &&
+      sameZoneCandidates.length > 0;
+    const next =
+      (preferSameZone ? findNextSpatialCandidate(currentRect, sameZoneCandidates, direction) : null) ||
+      (preferSameZone ? null : findNextSpatialCandidate(currentRect, allCandidates, direction));
     if (!next) return false;
 
     // Restore zone memory when jumping back into the left navigation rail

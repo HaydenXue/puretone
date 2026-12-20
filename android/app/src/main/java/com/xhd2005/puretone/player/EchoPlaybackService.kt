@@ -1787,6 +1787,15 @@ class EchoPlaybackService : MediaLibraryService() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                carMediaCommandReceiver,
+                IntentFilter("com.android.music.musicservicecommand"),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        } catch (_: Exception) {
+        }
         registerExternalAudioRouteMonitor()
 
         DesktopLyricsOverlayManager.attach(applicationContext)
@@ -2439,6 +2448,10 @@ class EchoPlaybackService : MediaLibraryService() {
         }
         try {
             unregisterReceiver(screenStateReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            unregisterReceiver(carMediaCommandReceiver)
         } catch (_: Exception) {
         }
         unregisterExternalAudioRouteMonitor()
@@ -4142,6 +4155,36 @@ class EchoPlaybackService : MediaLibraryService() {
         syncUpcomingTracks(emptyList())
     }
 
+    private val carMediaCommandReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != "com.android.music.musicservicecommand") return
+            val cmd = intent.getStringExtra("command")?.trim()?.lowercase().orEmpty()
+            when (cmd) {
+                "next" -> mainHandler.post { handleSkipNextNative() }
+                "previous", "prev" -> mainHandler.post { handleSkipPreviousNative() }
+                "play" -> play()
+                "pause", "stop" -> pause()
+                "togglepause" -> mainHandler.post {
+                    if (isPlayerReady() && effectiveIsPlaying()) pause() else play()
+                }
+            }
+        }
+    }
+
+    fun handleHardwareMediaKey(keyCode: Int) = mainHandler.post {
+        when (keyCode) {
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> handleSkipNextNative()
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> handleSkipPreviousNative()
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> play()
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> pause()
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+            -> {
+                if (isPlayerReady() && effectiveIsPlaying()) pause() else play()
+            }
+        }
+    }
+
     fun play() = mainHandler.post {
         if (!isPlayerReady()) return@post
         requestServiceAudioFocus()
@@ -5047,8 +5090,8 @@ class EchoPlaybackService : MediaLibraryService() {
         val now = System.currentTimeMillis()
         if (clean.isNotEmpty()) {
             // Allow live lyric metadata updates even when screen-off for Bluetooth AVRCP car/headset displays
-            if (now - lastTrackChangedAt < 1400L) return@post
-            if (now - lastLiveLyricUpdatedAt < 1500L) return@post
+            if (now - lastTrackChangedAt < 900L) return@post
+            if (now - lastLiveLyricUpdatedAt < 700L) return@post
             lastLiveLyricUpdatedAt = now
         }
         currentLiveLyric = clean
@@ -5142,7 +5185,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val btLyricsActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
         if ((lockScreenLyricsEnabled || btLyricsActive) && c.isNotBlank() && c != currentLiveLyric) {
             val now = System.currentTimeMillis()
-            if (forceNotify || (now - lastTrackChangedAt >= 1400L && now - lastLiveLyricUpdatedAt >= 1500L)) {
+            if (forceNotify || (now - lastTrackChangedAt >= 900L && now - lastLiveLyricUpdatedAt >= 700L)) {
                 lastLiveLyricUpdatedAt = now
                 currentLiveLyric = c
                 colorOsLyricsPublisher?.updateLiveLyric(c)

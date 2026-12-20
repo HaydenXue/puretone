@@ -22,7 +22,7 @@ function assertValidSfcTemplate(relPath: string) {
   }
 }
 
-describe('MELUNE v2.8.6-beta.1 — UI Redesign & 13 Community Issues Closure', () => {
+describe('MELUNE v2.8.6-beta.2 — UI Redesign & 13 Community Issues Closure', () => {
   it('1. Mobile LibraryView uses compact 2-col hero + side-by-side Cloud & Followed Artists utility tiles with full i18n', () => {
     assertValidSfcTemplate('src/views/LibraryView.vue');
     const libSrc = readText('src/views/LibraryView.vue');
@@ -78,9 +78,8 @@ describe('MELUNE v2.8.6-beta.1 — UI Redesign & 13 Community Issues Closure', (
     expect(settingsSrc).toContain('desktopLowGpuMode');
 
     const krcViewSrc = readText('src/components/KrcLyricsView.vue');
-    expect(krcViewSrc).toContain('data-lyric-centerline-bar');
-    expect(krcViewSrc).toContain('centerline');
-    expect(krcViewSrc).toContain('longpress');
+    expect(krcViewSrc).not.toContain('data-lyric-centerline-bar');
+    expect(krcViewSrc).toContain('lyricSeekMode');
     expect(krcViewSrc).toContain('350');
 
     const stageSrc = readText('src/components/LandscapeStudioStage.vue');
@@ -99,24 +98,22 @@ describe('MELUNE v2.8.6-beta.1 — UI Redesign & 13 Community Issues Closure', (
     assertValidSfcTemplate('src/components/FluidCoverBackground.vue');
 
     const mobileSettingsSrc = readText('src/components/SettingsTabPanel.vue');
-    expect(mobileSettingsSrc).toContain('data-settings-root-directory');
-    expect(mobileSettingsSrc).toContain('data-settings-subpage-header');
-    expect(mobileSettingsSrc).toContain('data-settings-cat="appearance"');
-    expect(mobileSettingsSrc).toContain('data-settings-cat="sources"');
-    expect(mobileSettingsSrc).toContain('data-settings-cat="playback"');
-    expect(mobileSettingsSrc).toContain('data-settings-cat="general"');
-    expect(mobileSettingsSrc).toContain('data-settings-cat="system"');
-    expect(mobileSettingsSrc).toContain('data-settings-cat="about"');
-    expect(mobileSettingsSrc).toContain('lyricSeekMode');
+    expect(mobileSettingsSrc).toContain('data-settings-flat-page');
+    expect(mobileSettingsSrc).not.toContain('data-settings-subpage-header');
+    expect(mobileSettingsSrc).toContain('data-settings-group="appearance"');
+    expect(mobileSettingsSrc).toContain('data-settings-group="playback"');
+    expect(mobileSettingsSrc).toContain('data-settings-group="system"');
+    expect(mobileSettingsSrc).toContain('data-settings-about');
+    expect(mobileSettingsSrc).toContain('data-lyric-seek-toggle');
     expect(mobileSettingsSrc).toContain('autoLandscapeNowPlaying');
 
     const dtSettingsSrc = readText('src/desktop/views/DesktopSettingsView.vue');
-    expect(dtSettingsSrc).toContain('data-settings-low-gpu-toggle');
-    expect(dtSettingsSrc).toContain('desktopLowGpuMode');
-    expect(dtSettingsSrc).toContain('data-settings-sidebar-customizer-toggle');
+    expect(dtSettingsSrc).toContain('data-settings-liquid-glass-selector');
+    expect(dtSettingsSrc).not.toContain('data-settings-low-gpu-toggle');
+    expect(dtSettingsSrc).not.toContain('data-settings-sidebar-customizer-toggle');
 
     const dtSpecSrc = readText('src/desktop/components/DesktopSpectrumVisualizer.vue');
-    expect(dtSpecSrc).toContain('desktopLowGpuMode');
+    expect(dtSpecSrc).toContain("liquidGlassPreset === 'off'");
     expect(dtSpecSrc).toContain('visibilitychange');
 
     const dtGlassCss = readText('src/desktop/desktop-glass.css');
@@ -223,20 +220,20 @@ describe('MELUNE v2.8.6-beta.1 — UI Redesign & 13 Community Issues Closure', (
     expect(rustLocalMedia).toContain('echo_sys_read_local_audio_lyrics');
   });
 
-  it('8. All 4-platform version descriptors align to 2.8.6-beta.1 / versionCode 85', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.1');
+  it('8. All 4-platform version descriptors align to 2.8.6-beta.2 / versionCode 86', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
     const gradle = readText('android/app/build.gradle');
     const iosPbx = readText('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.8.6-beta.1');
-    expect(tauriConf.version).toBe('2.8.6-beta.1');
-    expect(cargoToml).toContain('version = "2.8.6-beta.1"');
-    expect(gradle).toContain('versionCode 85');
-    expect(gradle).toContain('versionName "2.8.6-beta.1"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 85;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.1;');
+    expect(pkg.version).toBe('2.8.6-beta.2');
+    expect(tauriConf.version).toBe('2.8.6-beta.2');
+    expect(cargoToml).toContain('version = "2.8.6-beta.2"');
+    expect(gradle).toContain('versionCode 86');
+    expect(gradle).toContain('versionName "2.8.6-beta.2"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 86;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.2;');
   });
 });

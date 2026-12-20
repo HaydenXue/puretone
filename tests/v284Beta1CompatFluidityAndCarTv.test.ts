@@ -17,12 +17,12 @@ describe('v2.8.4-beta.1 — Low-Android 32-Bit Compat, Car 2.5K/BYD/Inline Lyric
 
     const buildGradle = readApp('android/app/build.gradle');
     expect(buildGradle).toContain("'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'");
-    expect(buildGradle).toContain('versionCode 85');
-    expect(buildGradle).toContain('versionName "2.8.6-beta.1"');
+    expect(buildGradle).toContain('versionCode 86');
+    expect(buildGradle).toContain('versionName "2.8.6-beta.2"');
 
     const pkg = JSON.parse(readApp('package.json'));
-    expect(pkg.version).toBe('2.8.6-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.1');
+    expect(pkg.version).toBe('2.8.6-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
     expect(pkg.devDependencies['@vitejs/plugin-legacy']).toBeTruthy();
 
     const viteCfg = readApp('vite.config.ts');
@@ -196,7 +196,7 @@ describe('v2.8.4-beta.1 — Low-Android 32-Bit Compat, Car 2.5K/BYD/Inline Lyric
 
     // Guardrail: SettingsTabPanel.vue keeps Android WebView CSS hygiene
     const settingsVue = readApp('src/components/SettingsTabPanel.vue');
-    expect(settingsVue).toContain('enableOpticalGlassRefraction');
+    expect(settingsVue).toContain('liquidGlassPreset');
     expect(settingsVue).toContain('ignoreBriefAudioFocusLoss');
     expect(settingsVue).not.toContain(':global(.dark)');
     expect(settingsVue).not.toContain('color-mix(');
@@ -223,7 +223,7 @@ describe('v2.8.4-beta.1 — Low-Android 32-Bit Compat, Car 2.5K/BYD/Inline Lyric
       const qishuiMan = JSON.parse(
         fs.readFileSync(path.join(PLUGINS_ROOT, 'plugins/melune-qishui-music/melune-plugin.json'), 'utf8'),
       );
-      expect(qishuiMan.version).toBe('1.4.1');
+      expect(qishuiMan.version).toBe('1.4.2');
       expect(qishuiJs).toContain("url: 'https://www.douyin.com/'");
       expect(qishuiJs).not.toContain("url: 'https://music.douyin.com/qishui'");
       expect(qishuiJs).toContain('normalizePastedCookie');

@@ -587,6 +587,7 @@ export const tauriSystemBridge = {
     fileName: string;
     expectedSha256?: string;
     candidates: Array<{ url: string; label: string }>;
+    skipLabels?: string[];
   }): Promise<DesktopUpdateDownloadResult> {
     return tauriInvoke<DesktopUpdateDownloadResult>('echo_sys_download_desktop_update', { options });
   },

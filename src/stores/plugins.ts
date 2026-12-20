@@ -128,6 +128,7 @@ export const usePluginsStore = defineStore('plugins', () => {
   const updatingAll = ref(false);
   const installingId = ref('');
   const activePanelPluginId = ref('');
+  const carActivePluginId = ref('');
   const detailPluginId = ref('');
   const detailMode = ref<'panel' | 'manage'>('panel');
   const detailCanReturnToPanel = ref(false);
@@ -1325,9 +1326,26 @@ export const usePluginsStore = defineStore('plugins', () => {
     detailPluginId.value = pluginId;
   }
 
+  function closeCarPlugin() {
+    carActivePluginId.value = '';
+  }
+
   function openPlugin(pluginId: string): boolean {
     if (!getInstalledPlugin(pluginId)) return false;
     const ui = useUiStore();
+    const inCarShell =
+      typeof document !== 'undefined' && document.documentElement.classList.contains('is-car-mode');
+    if (inCarShell) {
+      if (!isPluginActive(pluginId) || !getStatus(pluginId).hasPanel) {
+        openPluginManage(pluginId, false);
+        return true;
+      }
+      activePanelPluginId.value = pluginId;
+      carActivePluginId.value = pluginId;
+      detailPluginId.value = '';
+      detailCanReturnToPanel.value = false;
+      return true;
+    }
     const nativeRoute = isPluginActive(pluginId) ? pluginRuntime.getNativeWorkbenchRoute(pluginId) : null;
     if (nativeRoute) {
       if (ui.accountSheetOpen) {
@@ -1420,6 +1438,9 @@ export const usePluginsStore = defineStore('plugins', () => {
       bindHostBridge();
       await pluginRuntime.loadPlugin(updated);
     } else {
+      if (carActivePluginId.value === pluginId) {
+        carActivePluginId.value = '';
+      }
       await pluginRuntime.unloadPlugin(pluginId);
     }
     runtimeTick.value += 1;
@@ -1436,6 +1457,9 @@ export const usePluginsStore = defineStore('plugins', () => {
     installed.value = installed.value.filter((p) => p.manifest.id !== pluginId);
     if (activePanelPluginId.value === pluginId) {
       activePanelPluginId.value = '';
+    }
+    if (carActivePluginId.value === pluginId) {
+      carActivePluginId.value = '';
     }
     if (detailPluginId.value === pluginId) {
       detailPluginId.value = '';
@@ -1529,6 +1553,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     updatingAll,
     installingId,
     activePanelPluginId,
+    carActivePluginId,
+    closeCarPlugin,
     detailPluginId,
     detailMode,
     detailCanReturnToPanel,

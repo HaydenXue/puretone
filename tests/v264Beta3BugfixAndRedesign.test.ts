@@ -95,7 +95,7 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
     expect(panel).toContain('SegmentedControl');
     expect(panel).toContain('data-transition-mode-control');
     expect(panel).toContain('data-leveling-preset-control');
-    expect(panel).toContain('data-fadein-toggle');
+    expect(panel).not.toContain('data-fadein-toggle');
     expect(panel).not.toContain('type="range"');
     expect(panel).not.toContain('ITU-R BS.1770');
     expect(panel).not.toContain('lufsTelemetry');

@@ -30,6 +30,8 @@ const progressPct = ref(0);
 const downloadedText = ref('');
 const speedText = ref('');
 const activeNodeLabel = ref('');
+const skippedNodeLabels = ref<string[]>([]);
+const switchingNode = ref(false);
 const errorText = ref('');
 let unsubProgress: (() => void) | null = null;
 let listenerSetupPromise: Promise<void> | null = null;
@@ -41,6 +43,7 @@ async function ensureProgressListener(): Promise<void> {
       .onUpdateDownloadProgress((ev) => {
         if (ev.sourceLabel) activeNodeLabel.value = ev.sourceLabel;
         if (ev.cancelled) {
+          if (switchingNode.value) return;
           downloading.value = false;
           cancelling.value = false;
           progressPct.value = 0;
@@ -92,6 +95,8 @@ watch(
     downloadedText.value = '';
     speedText.value = '';
     activeNodeLabel.value = '';
+    skippedNodeLabels.value = [];
+    switchingNode.value = false;
     downloading.value = false;
     cancelling.value = false;
     if (val) {
@@ -112,8 +117,8 @@ function close() {
   ui.updateReleaseInfo = null;
 }
 
-async function handleDownloadInstall() {
-  if (!info.value || downloading.value) return;
+async function handleDownloadInstall(skipOverride?: string[]) {
+  if (!info.value || (downloading.value && !skipOverride)) return;
   echoSystem.haptic('medium');
   errorText.value = '';
 
@@ -128,7 +133,7 @@ async function handleDownloadInstall() {
   const candidates = info.value.downloadCandidates?.length
     ? info.value.downloadCandidates
     : info.value.apkUrl
-      ? [{ url: info.value.apkUrl, label: 'GitHub' }]
+      ? [{ url: info.value.apkUrl, label: 'GitHub 直连' }]
       : [];
 
   if (!candidates.length) {
@@ -136,18 +141,21 @@ async function handleDownloadInstall() {
     return;
   }
 
+  const activeSkips = skipOverride ?? skippedNodeLabels.value;
   await ensureProgressListener();
   downloading.value = true;
   cancelling.value = false;
-  progressPct.value = 2;
+  progressPct.value = 1;
+  downloadedText.value = '';
   speedText.value = '';
-  activeNodeLabel.value = candidates[0].label;
+  activeNodeLabel.value = '正在测速优选最快线路…';
   const res = await echoSystem.downloadAndInstallApk({
     url: candidates[0].url,
     candidates,
     fileName: info.value.apkFileName,
     expectedSha256: info.value.apkSha256,
     expectedSizeBytes: info.value.apkSizeBytes || 0,
+    skipLabels: activeSkips.length ? activeSkips : undefined,
   });
   if (!res.started) {
     downloading.value = false;
@@ -157,6 +165,27 @@ async function handleDownloadInstall() {
       ui.showToast(res.message, 3200);
     }
   }
+}
+
+async function handleSwitchNode() {
+  if (!info.value || !downloading.value || switchingNode.value) return;
+  echoSystem.haptic('selection');
+  switchingNode.value = true;
+  const cur = activeNodeLabel.value.trim();
+  const nextSkips = [...skippedNodeLabels.value];
+  if (cur && !cur.includes('测速') && !nextSkips.includes(cur)) {
+    nextSkips.push(cur);
+  }
+  const totalNodes = info.value.downloadCandidates?.length || 1;
+  if (nextSkips.length >= totalNodes) {
+    nextSkips.length = 0;
+  }
+  skippedNodeLabels.value = nextSkips;
+  await echoSystem.cancelUpdateDownload();
+  setTimeout(() => {
+    switchingNode.value = false;
+    void handleDownloadInstall(nextSkips);
+  }, 220);
 }
 
 async function handleCancelDownload() {
@@ -247,39 +276,58 @@ async function handleSkip() {
           </button>
         </div>
 
-        <!-- Release Notes Changelog (Apple App Store Highlight Cards) -->
-        <div class="flex-1 am-scroll py-3.5 space-y-2.5">
+        <!-- Release Notes Changelog (Plain-Chinese Highlights first, full details collapsible) -->
+        <div class="flex-1 am-scroll py-3.5 space-y-2.5 min-h-0">
           <div class="flex items-center text-[12px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             <Icon :icon="iconSparkles" class="w-3.5 h-3.5 am-accent-text mr-1.5" />
             <span>{{ t('update.changelog') }}</span>
           </div>
 
-          <ChangelogCardView :markdown="info.releaseNotes || ''" />
+          <ChangelogCardView :markdown="info.releaseNotes || ''" collapse-details />
+        </div>
 
-          <!-- Download Progress Bar + Active Mirror Node -->
-          <div v-if="downloading || progressPct > 0" class="rounded-[16px] bg-[var(--bg-card)] p-3.5 space-y-1.5">
-            <div class="flex items-center justify-between text-[12px] font-semibold">
-              <span class="text-[var(--text-primary)]">
-                {{ progressPct >= 100 ? '校验通过，正在拉起安装…' : '正在下载安装包…' }}
+        <!-- Pinned Bottom Download Progress Card (Always visible without scrolling + 1-Tap Switch Route) -->
+        <div
+          v-if="downloading || progressPct > 0 || errorText"
+          class="pt-2.5 pb-1 shrink-0 space-y-2"
+          data-mobile-update-progress-pinned
+        >
+          <div
+            v-if="downloading || progressPct > 0"
+            class="rounded-[16px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3.5 space-y-2"
+          >
+            <div class="flex items-center justify-between gap-2 text-[12.5px] font-semibold">
+              <span class="text-[var(--text-primary)] truncate">
+                {{ progressPct >= 100 ? '校验通过，正在拉起安装…' : activeNodeLabel || '正在测速优选线路…' }}
               </span>
-              <span class="am-accent-text tabular-nums">
-                {{ progressPct }}%
-                <template v-if="speedText"> · {{ speedText }}</template>
-                <template v-if="downloadedText"> ({{ downloadedText }})</template>
-              </span>
-            </div>
-            <div v-if="activeNodeLabel" class="text-[11px] text-[var(--text-secondary)] truncate">
-              {{ t('update.sourceNode', { node: activeNodeLabel }) }}
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="am-accent-text tabular-nums">
+                  {{ progressPct }}%
+                  <template v-if="speedText"> · {{ speedText }}</template>
+                </span>
+                <button
+                  v-if="downloading && (info.downloadCandidates?.length || 0) > 1"
+                  type="button"
+                  class="h-6 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text border-0 am-tap"
+                  data-mobile-update-switch-node
+                  @click="handleSwitchNode"
+                >
+                  换线路
+                </button>
+              </div>
             </div>
             <div class="h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
               <div
                 class="h-full rounded-full am-accent-bg transition-all duration-200"
-                :style="{ width: `${progressPct}%` }"
+                :style="{ width: `${Math.max(3, progressPct)}%` }"
               />
+            </div>
+            <div v-if="downloadedText" class="text-[11px] text-[var(--text-secondary)] tabular-nums">
+              {{ downloadedText }}
             </div>
           </div>
 
-          <p v-if="errorText" class="text-[12px] text-[#ff3b30] px-1">{{ errorText }}</p>
+          <p v-if="errorText" class="text-[12px] text-[#ff3b30] px-1 m-0">{{ errorText }}</p>
         </div>
 
         <!-- Actions -->
@@ -288,7 +336,7 @@ async function handleSkip() {
             type="button"
             class="w-full h-12 rounded-[15px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center am-tap"
             :disabled="downloading"
-            @click="handleDownloadInstall"
+            @click="handleDownloadInstall()"
           >
             <Icon :icon="iconDownload" class="w-4.5 h-4.5 mr-2" />
             <span>

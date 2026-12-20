@@ -55,6 +55,7 @@ import type { UiFormFactorOverride } from '@/platform/runtime';
 import PureToneMark from '@/components/PureToneMark.vue';
 import MeluneBrandAboutCard from '@/components/MeluneBrandAboutCard.vue';
 import PluginHubTab from '@/components/PluginHubTab.vue';
+import PluginPanelRenderer from '@/components/PluginPanelRenderer.vue';
 import './car-cockpit.css';
 
 type CarTabId =
@@ -347,6 +348,16 @@ const playModeLabel = computed(() => {
   if (player.playMode === 'repeat-one') return '单曲';
   if (player.playMode === 'shuffle') return '随机';
   return '循环';
+});
+
+const carOpenedPlugin = computed(() =>
+  plugins.carActivePluginId ? plugins.getInstalledPlugin(plugins.carActivePluginId) : null,
+);
+
+watch(activeTab, (tab) => {
+  if (tab !== 'plugins' && plugins.carActivePluginId) {
+    plugins.closeCarPlugin();
+  }
 });
 
 const activeEqShortLabel = computed(() => {
@@ -1343,6 +1354,20 @@ onUnmounted(() => {
             <span>译文</span>
           </button>
         </div>
+        <div v-else-if="activeTab === 'plugins' && carOpenedPlugin" class="flex items-center gap-2.5 min-w-0 flex-1" data-car-plugin-inline-header>
+          <button
+            type="button"
+            class="car-action-chip"
+            data-car-plugin-back
+            @click="plugins.closeCarPlugin()"
+          >
+            <Icon :icon="iconArrowLeft" class="w-4 h-4" />
+            <span>返回扩展中心</span>
+          </button>
+          <h2 class="car-feed-title truncate">
+            {{ carOpenedPlugin.manifest.name }}
+          </h2>
+        </div>
         <div v-else class="flex items-center gap-2.5 min-w-0 flex-1">
           <h2 class="car-feed-title truncate">
             {{ activeTab === 'playlists' && openedPlaylistName ? openedPlaylistName : tabHeadingMap[activeTab] }}
@@ -1992,9 +2017,12 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- EMBEDDED CAR PLUGINS & EXTENSION HUB -->
+        <!-- EMBEDDED CAR PLUGINS & EXTENSION HUB (Issue #49: Inline full-page panel rendering) -->
         <div v-else-if="activeTab === 'plugins'" key="plugins" class="pb-8 pr-1" data-car-plugins-page>
-          <PluginHubTab :visible="activeTab === 'plugins'" />
+          <div v-if="plugins.carActivePluginId" class="pt-1" data-car-plugin-inline-panel>
+            <PluginPanelRenderer :plugin-id="plugins.carActivePluginId" full-page />
+          </div>
+          <PluginHubTab v-else :visible="activeTab === 'plugins'" />
         </div>
 
         <!-- EMBEDDED CAR ACCOUNT & MULTI-ACCOUNT MANAGER -->

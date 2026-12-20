@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
+use futures_util::{future::join_all, StreamExt};
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
@@ -27,6 +28,222 @@ pub struct DesktopUpdateDownloadOptions {
     pub file_name: String,
     pub expected_sha256: Option<String>,
     pub candidates: Vec<DesktopUpdateCandidate>,
+    #[serde(default)]
+    pub skip_labels: Option<Vec<String>>,
+}
+
+/// Parses Windows `ProxyServer` registry value (e.g. `127.0.0.1:7897` or
+/// `http=127.0.0.1:7897;https=127.0.0.1:7897`) into an HTTP proxy URL usable by reqwest.
+pub fn parse_windows_proxy_server(raw: &str) -> Option<String> {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    if !clean.contains('=') {
+        let normalized = if clean.starts_with("http://") || clean.starts_with("https://") {
+            clean.to_string()
+        } else if clean.starts_with("socks") {
+            return None;
+        } else {
+            format!("http://{clean}")
+        };
+        return url::Url::parse(&normalized).ok().map(|u| u.to_string());
+    }
+    let mut https_proxy: Option<String> = None;
+    let mut http_proxy: Option<String> = None;
+    for seg in clean.split(';') {
+        let mut parts = seg.trim().splitn(2, '=');
+        let scheme = parts.next().unwrap_or("").trim().to_lowercase();
+        let addr = parts.next().unwrap_or("").trim();
+        if addr.is_empty() {
+            continue;
+        }
+        let candidate = if addr.starts_with("http://") || addr.starts_with("https://") {
+            addr.to_string()
+        } else {
+            format!("http://{addr}")
+        };
+        if let Ok(parsed) = url::Url::parse(&candidate) {
+            let normalized = parsed.to_string();
+            if scheme == "https" {
+                https_proxy = Some(normalized);
+            } else if scheme == "http" {
+                http_proxy = Some(normalized);
+            }
+        }
+    }
+    https_proxy.or(http_proxy)
+}
+
+/// Detects active HTTP/HTTPS system proxy dynamically (env vars + Windows Registry + macOS scutil)
+/// so enabling Clash / v2rayN / Surge after app startup is respected immediately.
+pub fn detect_system_http_proxy() -> Option<String> {
+    for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(parsed) = parse_windows_proxy_server(&val) {
+                return Some(parsed);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut enabled = false;
+        let mut server = String::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("ProxyEnable") {
+                if let Some(val) = trimmed.split_whitespace().last() {
+                    enabled = val.eq_ignore_ascii_case("0x1") || val == "1";
+                }
+            } else if trimmed.starts_with("ProxyServer") {
+                if let Some(pos) = trimmed.find("REG_SZ") {
+                    server = trimmed[pos + 6..].trim().to_string();
+                }
+            }
+        }
+        if enabled && !server.is_empty() {
+            return parse_windows_proxy_server(&server);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("scutil")
+            .args(["--proxy"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut https_on = false;
+        let mut https_host = String::new();
+        let mut https_port = String::new();
+        let mut http_on = false;
+        let mut http_host = String::new();
+        let mut http_port = String::new();
+        for line in text.lines() {
+            let mut parts = line.splitn(2, ':');
+            let k = parts.next().unwrap_or("").trim();
+            let v = parts.next().unwrap_or("").trim();
+            match k {
+                "HTTPSEnable" => https_on = v == "1",
+                "HTTPSProxy" => https_host = v.to_string(),
+                "HTTPSPort" => https_port = v.to_string(),
+                "HTTPEnable" => http_on = v == "1",
+                "HTTPProxy" => http_host = v.to_string(),
+                "HTTPPort" => http_port = v.to_string(),
+                _ => {}
+            }
+        }
+        if https_on && !https_host.is_empty() && !https_port.is_empty() {
+            return parse_windows_proxy_server(&format!("{https_host}:{https_port}"));
+        }
+        if http_on && !http_host.is_empty() && !http_port.is_empty() {
+            return parse_windows_proxy_server(&format!("{http_host}:{http_port}"));
+        }
+    }
+
+    None
+}
+
+fn is_github_direct_url(raw_url: &str) -> bool {
+    let lower = raw_url.trim().to_lowercase();
+    lower.starts_with("https://github.com/")
+        || lower.starts_with("https://objects.githubusercontent.com/")
+        || lower.starts_with("https://release-assets.githubusercontent.com/")
+}
+
+fn build_updater_client(proxy_url: Option<&str>, connect_secs: u64, read_secs: u64) -> Option<Client> {
+    let mut b = Client::builder()
+        .connect_timeout(Duration::from_secs(connect_secs))
+        .read_timeout(Duration::from_secs(read_secs))
+        .pool_idle_timeout(Duration::from_secs(20));
+    if let Some(p) = proxy_url {
+        let proxy = reqwest::Proxy::all(p).ok()?;
+        b = b.proxy(proxy);
+    } else {
+        b = b.no_proxy();
+    }
+    b.build().ok()
+}
+
+#[derive(Clone)]
+pub struct RacedUpdateRoute {
+    url: String,
+    label: String,
+    use_proxy: bool,
+}
+
+pub fn build_raced_route_plan(
+    candidates: &[DesktopUpdateCandidate],
+    has_system_proxy: bool,
+    skip_labels: &[String],
+) -> Vec<RacedUpdateRoute> {
+    let skip_set: std::collections::HashSet<String> = skip_labels
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut all_routes: Vec<RacedUpdateRoute> = Vec::new();
+    // When a system proxy is active, prioritize testing GitHub Direct through the proxy first
+    if has_system_proxy {
+        for cand in candidates {
+            let clean = cand.url.trim();
+            if clean.starts_with("https://") && is_github_direct_url(clean) {
+                all_routes.push(RacedUpdateRoute {
+                    url: clean.to_string(),
+                    label: "GitHub 直连 · 系统代理".to_string(),
+                    use_proxy: true,
+                });
+            }
+        }
+    }
+    for cand in candidates {
+        let clean = cand.url.trim();
+        if !clean.starts_with("https://") {
+            continue;
+        }
+        all_routes.push(RacedUpdateRoute {
+            url: clean.to_string(),
+            label: cand.label.trim().to_string(),
+            use_proxy: false,
+        });
+    }
+
+    if skip_set.is_empty() {
+        return all_routes;
+    }
+    let mut preferred = Vec::new();
+    let mut skipped = Vec::new();
+    for r in all_routes {
+        if skip_set.contains(&r.label.to_lowercase()) {
+            skipped.push(r);
+        } else {
+            preferred.push(r);
+        }
+    }
+    if preferred.is_empty() {
+        skipped
+    } else {
+        preferred
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -407,10 +624,109 @@ pub async fn echo_sys_download_desktop_update(
         }
     }
 
-    let client = http.client_for_downloads();
-    let mut last_error = String::from("所有更新节点下载失败");
+    let detected_proxy = detect_system_http_proxy();
+    let direct_client = build_updater_client(None, 7, 10)
+        .unwrap_or_else(|| http.client_for_downloads());
+    let proxy_client = detected_proxy
+        .as_deref()
+        .and_then(|p| build_updater_client(Some(p), 7, 10));
 
-    for cand in &options.candidates {
+    let skip_labels = options.skip_labels.clone().unwrap_or_default();
+    let initial_routes =
+        build_raced_route_plan(&options.candidates, proxy_client.is_some(), &skip_labels);
+
+    let _ = app.emit(
+        "echo-system://desktop-update-progress",
+        DesktopUpdateProgressEvent {
+            stage: "downloading".to_string(),
+            version: options.version.clone(),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: 1.0,
+            speed_bytes_per_sec: 0,
+            active_mirror_label: if proxy_client.is_some() {
+                "正在并发测速（已检测到系统代理）".to_string()
+            } else {
+                "正在并发测速优选最快线路".to_string()
+            },
+            file_path: None,
+            sha256: None,
+            verified: false,
+            message: Some("正在测速选择最快下载线路...".to_string()),
+        },
+    );
+
+    // 3.2s parallel range probe race so proxy users immediately hit GitHub Direct and direct users hit the fastest mirror
+    let probe_futs = initial_routes.iter().enumerate().map(|(idx, route)| {
+        let client = if route.use_proxy {
+            proxy_client.clone().unwrap_or_else(|| direct_client.clone())
+        } else {
+            direct_client.clone()
+        };
+        let url = route.url.clone();
+        async move {
+            let t0 = Instant::now();
+            let req = client
+                .get(&url)
+                .header("Range", "bytes=0-1023")
+                .header("User-Agent", "MELUNE-Desktop-Updater/2.8");
+            let ok_latency = match tokio::time::timeout(Duration::from_millis(3200), req.send()).await {
+                Ok(Ok(resp)) if resp.status().is_success() || resp.status().as_u16() == 206 => {
+                    let ct = resp
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if ct.contains("text/html") {
+                        None
+                    } else {
+                        match tokio::time::timeout(Duration::from_millis(1200), resp.bytes()).await {
+                            Ok(Ok(b)) if b.len() >= 16 => Some(t0.elapsed().as_millis() as u64),
+                            _ => None,
+                        }
+                    }
+                }
+                _ => None,
+            };
+            (idx, ok_latency)
+        }
+    });
+
+    let probe_results = tokio::select! {
+        _ = token.cancelled() => {
+            updater.clear_active_token();
+            return Ok(DesktopUpdateDownloadResult {
+                ok: false,
+                file_path: None,
+                sha256: None,
+                verified: false,
+                mirror_label: None,
+                error: Some("已取消下载".to_string()),
+            });
+        }
+        res = join_all(probe_futs) => res,
+    };
+
+    let mut ranked_fast: Vec<(u64, RacedUpdateRoute)> = Vec::new();
+    let mut ranked_fallback: Vec<RacedUpdateRoute> = Vec::new();
+    for (idx, lat_opt) in probe_results {
+        if let Some(route) = initial_routes.get(idx).cloned() {
+            if let Some(ms) = lat_opt {
+                ranked_fast.push((ms, route));
+            } else {
+                ranked_fallback.push(route);
+            }
+        }
+    }
+    ranked_fast.sort_by_key(|(ms, _)| *ms);
+    let mut ordered_routes: Vec<RacedUpdateRoute> =
+        ranked_fast.into_iter().map(|(_, r)| r).collect();
+    ordered_routes.extend(ranked_fallback);
+
+    let mut last_error = String::from("所有更新线路均暂不可用，请检查网络或点击浏览器下载");
+
+    for route in &ordered_routes {
         if token.is_cancelled() {
             let _ = fs::remove_file(&part_path);
             updater.clear_active_token();
@@ -423,7 +739,7 @@ pub async fn echo_sys_download_desktop_update(
                     total_bytes: 0,
                     percent: 0.0,
                     speed_bytes_per_sec: 0,
-                    active_mirror_label: cand.label.clone(),
+                    active_mirror_label: route.label.clone(),
                     file_path: None,
                     sha256: None,
                     verified: false,
@@ -440,10 +756,11 @@ pub async fn echo_sys_download_desktop_update(
             });
         }
 
-        let clean_url = cand.url.trim();
-        if !clean_url.starts_with("https://") {
-            continue;
-        }
+        let active_client = if route.use_proxy {
+            proxy_client.as_ref().unwrap_or(&direct_client)
+        } else {
+            &direct_client
+        };
 
         let _ = app.emit(
             "echo-system://desktop-update-progress",
@@ -452,20 +769,23 @@ pub async fn echo_sys_download_desktop_update(
                 version: options.version.clone(),
                 downloaded_bytes: 0,
                 total_bytes: 0,
-                percent: 0.0,
+                percent: 2.0,
                 speed_bytes_per_sec: 0,
-                active_mirror_label: cand.label.clone(),
+                active_mirror_label: route.label.clone(),
                 file_path: None,
                 sha256: None,
                 verified: false,
-                message: Some(format!("正在连接 {}...", cand.label)),
+                message: Some(format!("正在连接 {}...", route.label)),
             },
         );
 
-        let send_fut = client
-            .get(clean_url)
-            .timeout(Duration::from_secs(180))
-            .send();
+        let send_fut = tokio::time::timeout(
+            Duration::from_secs(10),
+            active_client
+                .get(&route.url)
+                .header("User-Agent", "MELUNE-Desktop-Updater/2.8")
+                .send(),
+        );
 
         let resp = tokio::select! {
             _ = token.cancelled() => {
@@ -481,13 +801,29 @@ pub async fn echo_sys_download_desktop_update(
                 });
             }
             r = send_fut => match r {
-                Ok(resp) if resp.status().is_success() => resp,
-                Ok(resp) => {
-                    last_error = format!("{} 返回 HTTP {}", cand.label, resp.status());
+                Ok(Ok(resp)) if resp.status().is_success() => {
+                    let ct = resp
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if ct.contains("text/html") {
+                        last_error = format!("{} 返回网页拦截，已自动切换下一线路", route.label);
+                        continue;
+                    }
+                    resp
+                }
+                Ok(Ok(resp)) => {
+                    last_error = format!("{} 返回 HTTP {}", route.label, resp.status());
                     continue;
                 }
-                Err(e) => {
-                    last_error = format!("{} 连接失败: {e}", cand.label);
+                Ok(Err(e)) => {
+                    last_error = format!("{} 连接失败: {e}", route.label);
+                    continue;
+                }
+                Err(_) => {
+                    last_error = format!("{} 连接超时，已自动切换下一线路", route.label);
                     continue;
                 }
             }
@@ -508,10 +844,14 @@ pub async fn echo_sys_download_desktop_update(
         let mut stream = resp.bytes_stream();
         let started_at = Instant::now();
         let mut last_emit = Instant::now();
+        let mut window_start = Instant::now();
+        let mut window_bytes: u64 = 0;
+        let mut live_speed_bps: u64 = 0;
+        let mut low_speed_streak_windows: u32 = 0;
         let mut failed_stream = false;
 
         loop {
-            let chunk_opt = tokio::select! {
+            let chunk_res = tokio::select! {
                 _ = token.cancelled() => {
                     drop(out_file);
                     let _ = fs::remove_file(&part_path);
@@ -525,7 +865,7 @@ pub async fn echo_sys_download_desktop_update(
                             total_bytes,
                             percent: 0.0,
                             speed_bytes_per_sec: 0,
-                            active_mirror_label: cand.label.clone(),
+                            active_mirror_label: route.label.clone(),
                             file_path: None,
                             sha256: None,
                             verified: false,
@@ -541,7 +881,16 @@ pub async fn echo_sys_download_desktop_update(
                         error: Some("已取消下载".to_string()),
                     });
                 }
-                next = stream.next() => next,
+                next = tokio::time::timeout(Duration::from_secs(8), stream.next()) => next,
+            };
+
+            let chunk_opt = match chunk_res {
+                Ok(opt) => opt,
+                Err(_) => {
+                    last_error = format!("{} 连续 8 秒无数据，正在切换更快线路...", route.label);
+                    failed_stream = true;
+                    break;
+                }
             };
 
             match chunk_opt {
@@ -552,12 +901,39 @@ pub async fn echo_sys_download_desktop_update(
                         break;
                     }
                     hasher.update(&bytes);
-                    downloaded = downloaded.saturating_add(bytes.len() as u64);
+                    let len = bytes.len() as u64;
+                    downloaded = downloaded.saturating_add(len);
+                    window_bytes = window_bytes.saturating_add(len);
+
+                    // Rolling 2-second low-speed watchdog: abort if < 30 KB/s for 6 consecutive seconds after 3s warmup
+                    let win_elapsed = window_start.elapsed().as_secs_f64();
+                    if win_elapsed >= 2.0 {
+                        let win_speed = (window_bytes as f64 / win_elapsed) as u64;
+                        live_speed_bps = win_speed;
+                        window_start = Instant::now();
+                        window_bytes = 0;
+                        if started_at.elapsed() >= Duration::from_secs(3) {
+                            if win_speed < 30 * 1024 {
+                                low_speed_streak_windows += 1;
+                                if low_speed_streak_windows >= 3 {
+                                    last_error = format!("{} 速度过慢（<30KB/s），正在切换更快线路...", route.label);
+                                    failed_stream = true;
+                                    break;
+                                }
+                            } else {
+                                low_speed_streak_windows = 0;
+                            }
+                        }
+                    }
 
                     if last_emit.elapsed() >= Duration::from_millis(120) {
                         last_emit = Instant::now();
                         let elapsed = started_at.elapsed().as_secs_f64().max(0.05);
-                        let speed = (downloaded as f64 / elapsed) as u64;
+                        let speed = if live_speed_bps > 0 {
+                            live_speed_bps
+                        } else {
+                            (downloaded as f64 / elapsed) as u64
+                        };
                         let percent = if total_bytes > 0 {
                             ((downloaded as f64 / total_bytes as f64) * 100.0).clamp(0.0, 99.5)
                                 as f32
@@ -573,7 +949,7 @@ pub async fn echo_sys_download_desktop_update(
                                 total_bytes,
                                 percent,
                                 speed_bytes_per_sec: speed,
-                                active_mirror_label: cand.label.clone(),
+                                active_mirror_label: route.label.clone(),
                                 file_path: None,
                                 sha256: None,
                                 verified: false,
@@ -583,7 +959,7 @@ pub async fn echo_sys_download_desktop_update(
                     }
                 }
                 Some(Err(e)) => {
-                    last_error = format!("{} 下载中断: {e}", cand.label);
+                    last_error = format!("{} 下载中断: {e}", route.label);
                     failed_stream = true;
                     break;
                 }
@@ -597,7 +973,7 @@ pub async fn echo_sys_download_desktop_update(
         if failed_stream || downloaded < 512 * 1024 {
             let _ = fs::remove_file(&part_path);
             if !failed_stream {
-                last_error = format!("{} 返回的安装包体积极异常 ({downloaded} bytes)", cand.label);
+                last_error = format!("{} 返回的安装包体积极异常 ({downloaded} bytes)", route.label);
             }
             continue;
         }
@@ -612,11 +988,11 @@ pub async fn echo_sys_download_desktop_update(
                 total_bytes: total_bytes.max(downloaded),
                 percent: 99.8,
                 speed_bytes_per_sec: 0,
-                active_mirror_label: cand.label.clone(),
+                active_mirror_label: route.label.clone(),
                 file_path: None,
                 sha256: None,
                 verified: false,
-                message: Some("正在校验 SHA-256 完整性...".to_string()),
+                message: Some("正在校验安装包完整性...".to_string()),
             },
         );
 
@@ -625,8 +1001,8 @@ pub async fn echo_sys_download_desktop_update(
             if actual_sha != expected_sha {
                 let _ = fs::remove_file(&part_path);
                 last_error = format!(
-                    "{} SHA-256 校验未通过（已拦截损坏或被劫持的安装包），正在切换节点...",
-                    cand.label
+                    "{} 完整性校验未通过，正在切换下一线路...",
+                    route.label
                 );
                 continue;
             }
@@ -655,15 +1031,15 @@ pub async fn echo_sys_download_desktop_update(
                 total_bytes: total_bytes.max(downloaded),
                 percent: 100.0,
                 speed_bytes_per_sec: 0,
-                active_mirror_label: cand.label.clone(),
+                active_mirror_label: route.label.clone(),
                 file_path: Some(final_str.clone()),
                 sha256: Some(actual_sha.clone()),
                 verified,
                 message: Some(if verified {
                     if cfg!(target_os = "macos") {
-                        "SHA-256 校验通过，点击「打开并挂载镜像」完成升级".to_string()
+                        "校验通过，点击「打开并挂载镜像」完成升级".to_string()
                     } else {
-                        "SHA-256 校验通过，点击「立即安装并重启」完成升级".to_string()
+                        "校验通过，点击「立即安装并重启」完成升级".to_string()
                     }
                 } else {
                     "更新包已下载完毕，可立即安装".to_string()
@@ -676,7 +1052,7 @@ pub async fn echo_sys_download_desktop_update(
             file_path: Some(final_str),
             sha256: Some(actual_sha),
             verified,
-            mirror_label: Some(cand.label.clone()),
+            mirror_label: Some(route.label.clone()),
             error: None,
         });
     }
@@ -887,5 +1263,44 @@ mod tests {
             &["https://github.com/HaydenXue/puretone/releases/download/desktop-v2.8.5-beta.2/MELUNE-v2.8.5-beta.2-x64-setup.exe"]
         )
         .is_ok());
+    }
+
+    #[test]
+    fn windows_proxy_server_parser_handles_clash_v2ray_and_multi_scheme() {
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7897").as_deref(),
+            Some("http://127.0.0.1:7897/")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http=127.0.0.1:10809;https=127.0.0.1:10809").as_deref(),
+            Some("http://127.0.0.1:10809/")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http=127.0.0.1:7890;socks=127.0.0.1:7891").as_deref(),
+            Some("http://127.0.0.1:7890/")
+        );
+        assert_eq!(parse_windows_proxy_server("socks=127.0.0.1:10808"), None);
+        assert_eq!(parse_windows_proxy_server(""), None);
+    }
+
+    #[test]
+    fn raced_route_plan_prioritizes_proxy_github_and_honors_skip_labels() {
+        let cands = vec![
+            DesktopUpdateCandidate {
+                url: "https://gh-proxy.com/https://github.com/HaydenXue/puretone/releases/download/desktop-v2.8.6/setup.exe".into(),
+                label: "国内加速 · gh-proxy".into(),
+            },
+            DesktopUpdateCandidate {
+                url: "https://github.com/HaydenXue/puretone/releases/download/desktop-v2.8.6/setup.exe".into(),
+                label: "GitHub 直连".into(),
+            },
+        ];
+        let with_proxy = build_raced_route_plan(&cands, true, &[]);
+        assert_eq!(with_proxy[0].label, "GitHub 直连 · 系统代理");
+        assert!(with_proxy[0].use_proxy);
+
+        let after_skip = build_raced_route_plan(&cands, true, &["GitHub 直连 · 系统代理".into()]);
+        assert!(after_skip.iter().all(|r| r.label != "GitHub 直连 · 系统代理"));
+        assert_eq!(after_skip[0].label, "国内加速 · gh-proxy");
     }
 }

@@ -1167,14 +1167,9 @@ export const usePlayerStore = defineStore('player', () => {
       ui.showToast('已关闭睡眠定时');
       return;
     }
-    applySleepComfortIfNeeded();
     if (mode === 'track') {
       void echoPlayer.setSleepTimer?.('track', 0);
-      ui.showToast(
-        settingsStore.sleepComfortEnabled
-          ? '已设定：本曲后停止 · 夜间 -18 LUFS 护耳已开启'
-          : '已设定：播完当前曲目后柔和停止',
-      );
+      ui.showToast('已设定：播完当前曲目后柔和停止');
       return;
     }
     const mins = Number(mode);
@@ -1182,11 +1177,7 @@ export const usePlayerStore = defineStore('player', () => {
     sleepDeadlineAtMs = Date.now() + durationMs;
     sleepRemainingSec.value = Math.ceil(durationMs / 1000);
     void echoPlayer.setSleepTimer?.('countdown', durationMs);
-    ui.showToast(
-      settingsStore.sleepComfortEnabled
-        ? `睡眠定时 ${mins} 分钟 · 已开启 -18 LUFS 柔和防炸耳`
-        : `睡眠定时已开启：${mins} 分钟后柔和淡出暂停`,
-    );
+    ui.showToast(`睡眠定时已开启：${mins} 分钟后柔和淡出暂停`);
     if (!sleepVisibilityBound && typeof document !== 'undefined') {
       sleepVisibilityBound = true;
       document.addEventListener('visibilitychange', () => {

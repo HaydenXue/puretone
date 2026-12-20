@@ -21,6 +21,7 @@ import {
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { echoSystem } from '@/native/echoSystem';
@@ -38,6 +39,7 @@ const router = useRouter();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
 const plugins = usePluginsStore();
+const settings = useSettingsStore();
 const stats = useStatsStore();
 const ui = useUiStore();
 
@@ -379,11 +381,20 @@ function getOrBakeTileSprite(
     const label = captionTitle.length > maxChars ? `${captionTitle.slice(0, maxChars - 1)}…` : captionTitle;
     sctx.fillText(label, 12, spriteSize - 10);
   }
+  // Bake delicate acrylic diagonal glass highlight sheen once into sprite (zero per-frame gradient overhead!)
+  if (shape !== 'circle') {
+    const sheen = sctx.createLinearGradient(0, 0, spriteSize * 0.72, spriteSize * 0.72);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.20)');
+    sheen.addColorStop(0.32, 'rgba(255, 255, 255, 0.05)');
+    sheen.addColorStop(0.65, 'rgba(255, 255, 255, 0)');
+    sctx.fillStyle = sheen;
+    sctx.fillRect(0, 0, spriteSize, spriteSize);
+  }
   sctx.restore();
 
-  // Bake crisp subtle rim once inside sprite (zero per-frame stroke overhead)
-  sctx.strokeStyle = shape === 'circle' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.14)';
-  sctx.lineWidth = 1.5;
+  // Bake crisp specular rim once inside sprite (zero per-frame stroke overhead)
+  sctx.strokeStyle = shape === 'circle' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.19)';
+  sctx.lineWidth = 1.6;
   if (shape === 'circle') {
     sctx.beginPath();
     sctx.arc(spriteSize * 0.5, spriteSize * 0.5, spriteSize * 0.5 - 0.75, 0, Math.PI * 2);
@@ -423,6 +434,7 @@ let lastMoveY = 0;
 let lastMoveAt = 0;
 let rafId = 0;
 let lastRafTs = 0;
+let lastPulseDrawAt = 0;
 let dirty = true;
 let needsMoreBakes = false;
 let motionSettleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -507,8 +519,46 @@ function renderWall(nowMs: number) {
   if (!ctx) return;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = activeTab.value === 'artists' ? '#000000' : '#07080d';
+  const lowGpu = settings.liquidGlassPreset === 'off';
+  const fluidColors = player.palette.fluidColors || ['#1b2848', '#2a1d3d', '#142a2e', '#1c2238'];
+  const energy = Math.max(0, Math.min(1, Number(player.audioEnergy || 0)));
+
+  // Dynamic Album Aurora Gallery backdrop (replaces flat dead black!)
+  ctx.fillStyle = '#060810';
   ctx.fillRect(0, 0, viewW, viewH);
+  if (!lowGpu) {
+    const drift = Math.sin(nowMs * 0.00045) * 0.08;
+    const orb1 = ctx.createRadialGradient(
+      viewW * (0.24 + drift),
+      viewH * 0.22,
+      16,
+      viewW * (0.24 + drift),
+      viewH * 0.22,
+      Math.max(viewW, viewH) * 0.72,
+    );
+    orb1.addColorStop(0, fluidColors[0] || '#243665');
+    orb1.addColorStop(0.55, 'rgba(12, 16, 30, 0.35)');
+    orb1.addColorStop(1, 'rgba(6, 8, 16, 0)');
+    ctx.globalAlpha = 0.72 + energy * 0.18;
+    ctx.fillStyle = orb1;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    const orb2 = ctx.createRadialGradient(
+      viewW * (0.82 - drift),
+      viewH * 0.76,
+      16,
+      viewW * (0.82 - drift),
+      viewH * 0.76,
+      Math.max(viewW, viewH) * 0.68,
+    );
+    orb2.addColorStop(0, fluidColors[1] || '#3d2148');
+    orb2.addColorStop(0.6, 'rgba(10, 12, 22, 0.22)');
+    orb2.addColorStop(1, 'rgba(6, 8, 16, 0)');
+    ctx.globalAlpha = 0.65;
+    ctx.fillStyle = orb2;
+    ctx.fillRect(0, 0, viewW, viewH);
+    ctx.globalAlpha = 1;
+  }
 
   const items = wallItems.value;
   const spec = resolvePortraitWallGridSpec(viewW, stageGapPx.value, items.length);
@@ -575,17 +625,45 @@ function renderWall(nowMs: number) {
     let drawY = cell.y;
     let tileAlpha = cell.alpha ?? 1;
 
+    // Spherical Micro-Lens 3D Depth on square cover walls: center tiles lift gently & glow crisper
+    if (activeTab.value !== 'artists') {
+      const cellCx = cell.x + baseSize * 0.5;
+      const cellCy = cell.y + baseSize * 0.5;
+      const distNorm = Math.min(1, Math.hypot(cellCx - vcx, cellCy - vcy) / maxDiag);
+      const lensScale = 1.045 - 0.115 * Math.pow(distNorm, 1.35);
+      s = baseSize * lensScale;
+      drawX = cellCx - s * 0.5;
+      drawY = cellCy - s * 0.5;
+      tileAlpha = (cell.alpha ?? 1) * (1 - 0.22 * Math.pow(distNorm, 1.55));
+    }
+
     if (tabAnimating) {
-      const cx = cell.x + baseSize * 0.5;
-      const cy = cell.y + baseSize * 0.5;
+      const cx = drawX + s * 0.5;
+      const cy = drawY + s * 0.5;
       const delay = Math.min(0.28, (Math.hypot(cx - vcx, cy - vcy) / maxDiag) * 0.28);
       const rawT = Math.max(0, Math.min(1, (tabElapsed / TAB_TRANSITION_MS - delay) / (1 - delay)));
       const easeOutBack = 1 + 2.1 * Math.pow(rawT - 1, 3) + 1.1 * Math.pow(rawT - 1, 2);
       const animScale = Math.max(0.76, 0.82 + 0.18 * easeOutBack);
-      s = baseSize * animScale;
+      s = s * animScale;
       drawX = cx - s * 0.5;
       drawY = cy - s * 0.5;
-      tileAlpha = (cell.alpha ?? 1) * Math.min(1, rawT * 1.25);
+      tileAlpha = tileAlpha * Math.min(1, rawT * 1.25);
+    }
+
+    // Audio-reactive breathing backlight halo behind active playing cover
+    if (cell.item.active && !lowGpu) {
+      const haloR = s * (0.72 + energy * 0.22);
+      const cx = drawX + s * 0.5;
+      const cy = drawY + s * 0.5;
+      const accentHex = player.palette.accentDark || player.palette.accentLight || '#fa2d48';
+      const haloGrad = ctx.createRadialGradient(cx, cy, s * 0.3, cx, cy, haloR);
+      haloGrad.addColorStop(0, accentHex);
+      haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.save();
+      ctx.globalAlpha = 0.42 + energy * 0.34;
+      ctx.fillStyle = haloGrad;
+      ctx.fillRect(cx - haloR, cy - haloR, haloR * 2, haloR * 2);
+      ctx.restore();
     }
 
     const isCircle = cell.item.shape === 'circle';
@@ -643,21 +721,27 @@ function renderWall(nowMs: number) {
     if (cell.item.active) {
       ctx.save();
       ctx.globalAlpha = tileAlpha;
-      const badgeW = 22;
-      const badgeH = 16;
+      const badgeW = 24;
+      const badgeH = 18;
       const bx = drawX + s - badgeW - 6;
       const by = drawY + 6;
-      traceRoundBox(ctx, bx, by, badgeW, badgeH, 8);
-      ctx.fillStyle = 'rgba(8, 10, 18, 0.72)';
+      traceRoundBox(ctx, bx, by, badgeW, badgeH, 9);
+      ctx.fillStyle = 'rgba(8, 10, 18, 0.78)';
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      const barHeights = [5.5, 8.5, 4.5];
+      const phaseT = nowMs * 0.0085;
+      const liveBoost = player.isPlaying ? 0.55 + energy * 0.75 : 0.25;
+      const barHeights = [
+        3.5 + Math.abs(Math.sin(phaseT)) * 6.5 * liveBoost,
+        3.5 + Math.abs(Math.sin(phaseT * 1.28 + 1.4)) * 8.0 * liveBoost,
+        3.5 + Math.abs(Math.sin(phaseT * 0.92 + 2.7)) * 6.0 * liveBoost,
+      ];
       for (let b = 0; b < 3; b += 1) {
-        const bh = barHeights[b];
-        ctx.fillRect(bx + 5 + b * 4.5, by + badgeH - 4 - bh, 2, bh);
+        const bh = Math.min(11, barHeights[b]);
+        ctx.fillRect(bx + 6 + b * 4.8, by + badgeH - 4 - bh, 2.2, bh);
       }
       ctx.strokeStyle = player.palette.accentLight || '#ff5d7d';
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.4;
       if (isCircle) {
         ctx.beginPath();
         ctx.arc(drawX + s * 0.5, drawY + s * 0.5, Math.max(1, s * 0.5 - 1), 0, Math.PI * 2);
@@ -717,6 +801,12 @@ function stepFrame(now: number) {
     }
   }
 
+  const livePulseActive = player.isPlaying && settings.liquidGlassPreset !== 'off';
+  if (livePulseActive && !dirty && !needMore && now - lastPulseDrawAt >= 33) {
+    lastPulseDrawAt = now;
+    dirty = true;
+  }
+
   if (dirty) {
     renderWall(now);
     dirty = false;
@@ -726,7 +816,7 @@ function stepFrame(now: number) {
     }
   }
 
-  if (needMore) {
+  if (needMore || livePulseActive) {
     rafId = requestAnimationFrame(stepFrame);
   }
 }

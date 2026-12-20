@@ -2,6 +2,11 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconFocus2 from '@iconify/icons-tabler/focus-2';
+import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
+import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
+import iconPlayerTrackPrevFilled from '@iconify/icons-tabler/player-track-prev-filled';
+import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
+import iconDisc from '@iconify/icons-tabler/disc';
 import type { MeluneLandscapeStageOptions } from '@/services/plugins/types';
 import type { Song } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
@@ -37,6 +42,11 @@ const stageRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const pannedAway = ref(false);
 const zoomBadgeText = ref('1.00×');
+const showVinylSleeve = ref(true);
+const floatingLyricText = ref('');
+const floatingProgressPct = ref(0);
+let vinylAngleRad = 0;
+let lastDomHudSyncTs = 0;
 const hoveredTileMeta = ref<{
   key: string;
   song: Song;
@@ -530,6 +540,108 @@ function drawPlayModeBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.stroke();
 }
 
+function drawVinylDiscHalfExposed(
+  ctx: CanvasRenderingContext2D,
+  hx: number,
+  hy: number,
+  hw: number,
+  hh: number,
+  angleRad: number,
+  heroImg: HTMLImageElement | null,
+  accentHex: string,
+) {
+  const radius = Math.min(hw, hh) * 0.455;
+  const cx = hx + hw * 0.94;
+  const cy = hy + hh * 0.5;
+
+  // Soft GPU-fast radial drop shadow under the emerging vinyl record (zero canvas blur stall)
+  const vShadowGrad = ctx.createRadialGradient(
+    cx + 5,
+    cy + 7,
+    radius * 0.72,
+    cx + 5,
+    cy + 7,
+    radius * 1.18,
+  );
+  vShadowGrad.addColorStop(0, 'rgba(0, 0, 0, 0.56)');
+  vShadowGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0.24)');
+  vShadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = vShadowGrad;
+  ctx.beginPath();
+  ctx.arc(cx + 5, cy + 7, radius * 1.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleRad);
+
+  // Outer beveled vinyl rim + matte dark disc base
+  const discGrad = ctx.createRadialGradient(0, 0, radius * 0.26, 0, 0, radius);
+  discGrad.addColorStop(0, '#171923');
+  discGrad.addColorStop(0.55, '#0b0c12');
+  discGrad.addColorStop(0.94, '#151722');
+  discGrad.addColorStop(1, '#2a2d3d');
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = discGrad;
+  ctx.fill();
+
+  // Dual anisotropic brushed-vinyl metallic specular light cones (45deg & 225deg)
+  const coneAlpha = 0.14;
+  for (const baseAng of [-Math.PI * 0.28, Math.PI * 0.72]) {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, radius * 0.97, baseAng - 0.34, baseAng + 0.34);
+    ctx.closePath();
+    const sheenGrad = ctx.createRadialGradient(0, 0, radius * 0.32, 0, 0, radius);
+    sheenGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    sheenGrad.addColorStop(0.55, `rgba(255,255,255,${coneAlpha})`);
+    sheenGrad.addColorStop(1, 'rgba(255,255,255,0.03)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fill();
+  }
+
+  // Concentric fine vinyl record grooves
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+  ctx.lineWidth = 0.85;
+  for (let g = 0; g < 7; g += 1) {
+    const gr = radius * (0.44 + g * 0.075);
+    ctx.beginPath();
+    ctx.arc(0, 0, gr, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Center circular album-art vinyl label
+  const labelR = radius * 0.34;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, labelR, 0, Math.PI * 2);
+  ctx.clip();
+  if (heroImg) {
+    drawCoverBitmap(ctx, heroImg, -labelR, -labelR, labelR * 2, labelR * 2);
+  } else {
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(-labelR, -labelR, labelR * 2, labelR * 2);
+  }
+  ctx.restore();
+
+  // Label border + metallic spindle ring + center hole
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, labelR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#090a0f';
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(3.5, radius * 0.065), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+}
+
 function renderCanvasFrame() {
   const el = stageRef.value;
   const canvas = canvasRef.value;
@@ -712,215 +824,75 @@ function renderCanvasFrame() {
   hitControls = [];
 
   if (hx + hw >= -24 && hx <= viewportW + 24 && hy + hh >= -24 && hy <= viewportH + 24) {
-    const heroRadius = (layout.gap === 0 ? 8 : 14) * z;
+    const heroRadius = (layout.gap === 0 ? 10 : 18) * z;
     const heroCoverUrl = props.displayedCoverUrl || h.song.coverUrl || '';
     const heroImg = requestCoverImage(heroCoverUrl);
     if (heroImg && heroBlurKey !== heroCoverUrl) {
       buildBlurredHeroTexture(heroCoverUrl, heroImg);
     }
 
-    // Audio-energy Monet pulse halo behind crisp 2x2 Hero album square
-    if (player.isPlaying) {
-      const haloExpand = (6 + energy * 18) * z;
-      const haloColor = player.palette.accentDark || player.palette.accentLight || '#6b96ff';
+    const lowGpu = settings.liquidGlassPreset === 'off';
+    const haloColor = player.palette.accentDark || player.palette.accentLight || '#6b96ff';
+
+    // Audio-energy Aurora halo behind the crisp 2x2 Hero Album Jacket
+    if (!lowGpu) {
+      const haloExpand = (10 + energy * 24) * z;
       const haloGrad = ctx.createRadialGradient(
-        hx + hw / 2,
-        hy + hh / 2,
-        hw * 0.42,
-        hx + hw / 2,
-        hy + hh / 2,
-        hw * 0.68 + haloExpand,
+        hx + hw * 0.56,
+        hy + hh * 0.5,
+        hw * 0.36,
+        hx + hw * 0.56,
+        hy + hh * 0.5,
+        hw * 0.78 + haloExpand,
       );
-      haloGrad.addColorStop(0, `${haloColor}${Math.round((0.22 + energy * 0.36) * 255).toString(16).padStart(2, '0')}`);
+      haloGrad.addColorStop(0, `${haloColor}${Math.round((0.26 + energy * 0.34) * 255).toString(16).padStart(2, '0')}`);
       haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = haloGrad;
-      ctx.fillRect(hx - haloExpand * 2, hy - haloExpand * 2, hw + haloExpand * 4, hh + haloExpand * 4);
+      ctx.fillRect(hx - haloExpand * 2, hy - haloExpand * 2, hw + haloExpand * 5.2, hh + haloExpand * 4);
+    }
+
+    // Half-exposed rotating Vinyl Record emerging cleanly from behind the right edge of the 2x2 album jacket!
+    if (showVinylSleeve.value && hw >= 110) {
+      drawVinylDiscHalfExposed(ctx, hx, hy, hw, hh, vinylAngleRad, heroImg, haloColor);
+    }
+
+    // Layered GPU-fast soft drop shadow under album sleeve (zero canvas blur overhead)
+    for (let layer = 2; layer >= 0; layer -= 1) {
+      const spread = (layer + 1) * 5 * z;
+      const offsetY = (layer + 1) * 4 * z;
+      ctx.fillStyle = layer === 0 ? 'rgba(0, 0, 0, 0.34)' : layer === 1 ? 'rgba(0, 0, 0, 0.2)' : 'rgba(0, 0, 0, 0.1)';
+      traceRoundedRect(
+        ctx,
+        hx - spread * 0.4,
+        hy + offsetY - spread * 0.15,
+        hw + spread * 0.8,
+        hh + spread * 0.55,
+        heroRadius + spread * 0.45,
+      );
+      ctx.fill();
     }
 
     ctx.save();
     traceRoundedRect(ctx, hx, hy, hw, hh, heroRadius);
     ctx.clip();
 
+    // Always draw CRISP unobstructed high-resolution album cover art (zero muddy 36px blur!)
     ctx.fillStyle = '#121521';
     ctx.fillRect(hx, hy, hw, hh);
-    if (props.cleanHeroMode && heroImg) {
-      // Desktop Folia mode: crisp sharp album artwork unobstructed by blurred mud
+    if (heroImg) {
       drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
-      const sheen = ctx.createLinearGradient(0, hy, 0, hy + hh * 0.25);
-      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
-      sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = sheen;
-      ctx.fillRect(hx, hy, hw, hh * 0.25);
-    } else {
-      if (heroBlurCanvas && heroBlurKey === heroCoverUrl) {
-        ctx.drawImage(heroBlurCanvas, hx, hy, hw, hh);
-      } else if (heroImg) {
-        drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
-      }
     }
 
-    // Balanced readability scrim over blurred cover art (sharper when high-contrast is enabled)
-    if (!props.cleanHeroMode) {
-    const scrim = ctx.createLinearGradient(0, hy, 0, hy + hh);
-    scrim.addColorStop(0, highContrast ? 'rgba(6, 7, 14, 0.72)' : 'rgba(8, 10, 18, 0.56)');
-    scrim.addColorStop(0.5, highContrast ? 'rgba(6, 7, 14, 0.60)' : 'rgba(8, 10, 18, 0.42)');
-    scrim.addColorStop(1, highContrast ? 'rgba(4, 5, 10, 0.88)' : 'rgba(6, 8, 14, 0.76)');
-    ctx.fillStyle = scrim;
+    // Subtle Apple Acrylic diagonal glass specular sheen across the upper-left corner of the album jacket
+    const acrylicSheen = ctx.createLinearGradient(hx, hy, hx + hw * 0.75, hy + hh * 0.65);
+    acrylicSheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    acrylicSheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.06)');
+    acrylicSheen.addColorStop(0.62, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = acrylicSheen;
     ctx.fillRect(hx, hy, hw, hh);
 
-    const pad = Math.round(Math.max(12, hw * 0.065));
-    const innerW = hw - pad * 2;
-
-    // Top metadata (track title + artist)
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `700 ${Math.round(Math.max(12, hw * 0.056))}px ${SYSTEM_FONT}`;
-    ctx.fillStyle = '#ffffff';
-    const titleLines = wrapCanvasText(ctx, h.song.title, innerW, 1);
-    if (titleLines[0]) {
-      ctx.fillText(titleLines[0], hx + pad, hy + pad);
-    }
-
-    ctx.font = `500 ${Math.round(Math.max(10.5, hw * 0.044))}px ${SYSTEM_FONT}`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
-    const artistLines = wrapCanvasText(ctx, h.song.artist || '', innerW, 1);
-    if (artistLines[0]) {
-      ctx.fillText(artistLines[0], hx + pad, hy + pad + Math.round(hw * 0.075));
-    }
-
-    // Center Folia Lyrics Block
-    const nowMs = computeInterpolatedNowMs();
-    const lines = player.lyrics.lines;
-    let activeIdx = -1;
-    if (lines.length > 0) {
-      for (let i = 0; i < lines.length; i += 1) {
-        if (lines[i].startMs <= nowMs + 140) activeIdx = i;
-        else break;
-      }
-      if (activeIdx < 0) activeIdx = 0;
-    }
-
-    const activeLine = activeIdx >= 0 ? lines[activeIdx] : null;
-    const nextLine = activeIdx >= 0 && activeIdx + 1 < lines.length ? lines[activeIdx + 1] : null;
-
-    const lyricTop = hy + Math.round(hh * 0.34);
-    const lyricFontPx = Math.round(Math.max(16, Math.min(24, hw * 0.088)));
-    const lyricLineH = Math.round(lyricFontPx * 1.28);
-    ctx.font = `800 ${lyricFontPx}px ${SYSTEM_FONT}`;
-
-    if (activeLine && activeLine.text) {
-      const cachedActive = getCachedLyricLayout(ctx, activeLine.text, innerW, 2, `a-${lyricFontPx}`);
-      const wrappedActive = cachedActive.lines;
-      const sweepRatio = computeActiveLineSweepRatio(activeLine, nowMs);
-      const totalChars = wrappedActive.reduce((acc, s) => acc + Math.max(1, s.length), 0);
-      let passedChars = 0;
-
-      if (highContrast && wrappedActive.length > 0) {
-        let maxRowW = 0;
-        for (let r = 0; r < cachedActive.widths.length; r += 1) {
-          maxRowW = Math.max(maxRowW, cachedActive.widths[r]);
-        }
-        const pillX = Math.max(hx + 6, hx + pad - 10);
-        const pillW = Math.min(hw - 12, maxRowW + 20);
-        const pillY = lyricTop - 6;
-        const pillH = wrappedActive.length * lyricLineH + 10;
-        ctx.save();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.lineWidth = 1;
-        traceRoundedRect(ctx, pillX, pillY, pillW, pillH, 10);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      for (let r = 0; r < wrappedActive.length; r += 1) {
-        const rowText = wrappedActive[r];
-        const ry = lyricTop + r * lyricLineH;
-        const rowW = cachedActive.widths[r] ?? ctx.measureText(rowText).width;
-        const rowLen = Math.max(1, rowText.length);
-        const startRatio = passedChars / totalChars;
-        const endRatio = (passedChars + rowLen) / totalChars;
-        passedChars += rowLen;
-
-        ctx.fillStyle = highContrast ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.48)';
-        ctx.fillText(rowText, hx + pad, ry);
-
-        if (sweepRatio > startRatio) {
-          const rowFrac = sweepRatio >= endRatio ? 1 : (sweepRatio - startRatio) / Math.max(0.001, endRatio - startRatio);
-          const sweepW = rowW * Math.max(0, Math.min(1, rowFrac));
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(hx + pad - 2, ry - 4, sweepW + 3, lyricLineH + 6);
-          ctx.clip();
-          if (highlightGlow) {
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
-            ctx.lineWidth = 3;
-            ctx.strokeText(rowText, hx + pad, ry);
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.fillText(rowText, hx + pad, ry);
-          ctx.restore();
-        }
-      }
-
-      const subStartY = lyricTop + wrappedActive.length * lyricLineH + 8;
-      if (settings.showTranslation && activeLine.translation) {
-        ctx.font = `500 ${Math.round(Math.max(11.5, lyricFontPx * 0.62))}px ${SYSTEM_FONT}`;
-        ctx.fillStyle = highContrast ? 'rgba(255, 255, 255, 0.80)' : 'rgba(255, 255, 255, 0.72)';
-        const transLine = wrapCanvasText(ctx, activeLine.translation, innerW, 1)[0];
-        if (transLine) ctx.fillText(transLine, hx + pad, subStartY);
-      } else if (nextLine?.text) {
-        ctx.font = `600 ${Math.round(Math.max(12, lyricFontPx * 0.66))}px ${SYSTEM_FONT}`;
-        ctx.fillStyle = highContrast ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.52)';
-        const nextStr = wrapCanvasText(ctx, nextLine.text, innerW, 1)[0];
-        if (nextStr) ctx.fillText(nextStr, hx + pad, subStartY);
-      }
-    } else {
-      ctx.font = `700 ${Math.round(Math.max(15, hw * 0.072))}px ${SYSTEM_FONT}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-      const fallbackText = h.song.album || h.song.artist || t('np.mosaicNoLyrics');
-      const wrapped = wrapCanvasText(ctx, fallbackText, innerW, 2);
-      wrapped.forEach((line, idx) => {
-        ctx.fillText(line, hx + pad, lyricTop + idx * lyricLineH);
-      });
-    }
-
-    // Bottom minimalist transport bar & progress scrubber
-    const footerH = 38;
-    const footerY = hy + hh - footerH - 4;
-    const btnY = footerY + 14;
-    const stepX = 28;
-    const startX = hx + pad + 10;
-
-    drawPlayIcon(ctx, startX, btnY, player.isPlaying);
-    hitControls.push({ id: 'play', x: startX - 14, y: footerY, w: 28, h: 30 });
-
-    drawPrevNextIcon(ctx, startX + stepX, btnY, false);
-    hitControls.push({ id: 'prev', x: startX + stepX - 14, y: footerY, w: 28, h: 30 });
-
-    drawPlayModeBadge(ctx, startX + stepX * 2, btnY);
-    hitControls.push({ id: 'mode', x: startX + stepX * 2 - 14, y: footerY, w: 28, h: 30 });
-
-    drawPrevNextIcon(ctx, startX + stepX * 3, btnY, true);
-    hitControls.push({ id: 'next', x: startX + stepX * 3 - 14, y: footerY, w: 28, h: 30 });
-
-    const clockText = `${formatClock(nowMs)} / ${formatClock(player.durationMs)}`;
-    ctx.font = `600 10px ${SYSTEM_FONT}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.fillText(clockText, hx + hw - pad, btnY);
-
-    // Thin interactive scrubber along bottom edge of hero card
-    const barY = hy + hh - 7;
-    const ratio = player.durationMs > 0 ? Math.max(0, Math.min(1, nowMs / player.durationMs)) : 0;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.20)';
-    ctx.fillRect(hx + pad, barY, innerW, 2.5);
-    ctx.fillStyle = rimGlow ? player.palette.accentLight || '#ff5d7d' : '#ffffff';
-    ctx.fillRect(hx + pad, barY, innerW * ratio, 2.5);
-    hitControls.push({ id: 'scrub', x: hx + pad, y: barY - 10, w: innerW, h: 18 });
-    } // close !props.cleanHeroMode embedded hero HUD
+    // Clicking anywhere on the crisp album sleeve toggles Play/Pause cleanly
+    hitControls.push({ id: 'play', x: hx, y: hy, w: hw, h: hh });
 
     ctx.restore();
 
@@ -1032,6 +1004,25 @@ function stepFrame(now: number) {
   }
 
   if (player.isPlaying) {
+    if (settings.liquidGlassPreset !== 'off') {
+      vinylAngleRad = (vinylAngleRad + dt * 0.55) % (Math.PI * 2);
+    }
+    if (now - lastDomHudSyncTs >= 180) {
+      lastDomHudSyncTs = now;
+      const ms = computeInterpolatedNowMs();
+      floatingProgressPct.value = player.durationMs > 0 ? Math.max(0, Math.min(100, (ms / player.durationMs) * 100)) : 0;
+      const lines = player.lyrics.lines;
+      if (lines.length > 0) {
+        let activeIdx = 0;
+        for (let i = 0; i < lines.length; i += 1) {
+          if (lines[i].startMs <= ms + 140) activeIdx = i;
+          else break;
+        }
+        floatingLyricText.value = lines[activeIdx]?.text || '';
+      } else {
+        floatingLyricText.value = '';
+      }
+    }
     dirty = true;
     needsMoreFrames = true;
   }
@@ -1345,6 +1336,61 @@ onUnmounted(() => {
       <span class="opacity-65 truncate max-w-[120px]">{{ hoveredTileMeta.song.artist }}</span>
     </div>
 
+    <!-- Native Liquid Glass Floating Now-Playing & Lyrics Dock (Replaces crude Canvas buttons!) -->
+    <div
+      v-if="!cleanHeroMode && player.currentSong"
+      class="fc-vinyl-dock"
+      data-folia-vinyl-dock
+      @pointerdown.stop
+    >
+      <div class="fc-vinyl-dock-meta">
+        <div class="fc-vinyl-dock-title truncate">{{ player.currentSong.title }}</div>
+        <div class="fc-vinyl-dock-sub truncate">
+          {{ floatingLyricText || player.currentSong.artist }}
+        </div>
+      </div>
+
+      <div class="fc-vinyl-dock-actions">
+        <button
+          type="button"
+          class="fc-dock-icon am-tap"
+          aria-label="上一首"
+          @click="echoSystem.haptic('light'); player.previous(true)"
+        >
+          <Icon :icon="iconPlayerTrackPrevFilled" class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          class="fc-dock-play am-tap"
+          aria-label="播放暂停"
+          @click="echoSystem.haptic('light'); player.togglePlay()"
+        >
+          <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-4.5 h-4.5" />
+        </button>
+        <button
+          type="button"
+          class="fc-dock-icon am-tap"
+          aria-label="下一首"
+          @click="echoSystem.haptic('light'); player.next()"
+        >
+          <Icon :icon="iconPlayerTrackNextFilled" class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          class="fc-dock-icon am-tap"
+          :class="{ 'is-active': showVinylSleeve }"
+          title="切换黑胶唱片视觉"
+          @click="echoSystem.haptic('selection'); showVinylSleeve = !showVinylSleeve; markDirty()"
+        >
+          <Icon :icon="iconDisc" class="w-4 h-4" />
+        </button>
+      </div>
+
+      <div class="fc-vinyl-dock-progress">
+        <div class="fc-vinyl-dock-fill" :style="{ width: `${floatingProgressPct}%` }" />
+      </div>
+    </div>
+
     <div class="fc-bottom-pills">
       <button
         v-if="canShowRecenter"
@@ -1432,6 +1478,7 @@ onUnmounted(() => {
   border-radius: 999px;
   border: 0.5px solid rgba(255, 255, 255, 0.26);
   background: rgba(10, 12, 22, 0.78);
+  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   color: #ffffff;
   font-size: 11.5px;
@@ -1439,5 +1486,100 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.fc-vinyl-dock {
+  position: absolute;
+  left: 50%;
+  bottom: max(var(--safe-bottom), 14px);
+  transform: translate3d(-50%, 0, 0);
+  z-index: 21;
+  width: min(460px, calc(100vw - 148px));
+  padding: 9px 14px 11px;
+  border-radius: 22px;
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(180deg, rgba(22, 26, 40, 0.72) 0%, rgba(11, 13, 22, 0.84) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(1.65);
+  backdrop-filter: blur(26px) saturate(1.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 16px 38px rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.fc-vinyl-dock-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.fc-vinyl-dock-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.fc-vinyl-dock-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+  line-height: 1.3;
+}
+
+.fc-vinyl-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fc-dock-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.fc-dock-icon.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.fc-dock-play {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.94);
+  color: #10121a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.fc-vinyl-dock-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.fc-vinyl-dock-fill {
+  height: 100%;
+  background: var(--accent, #fa2d48);
+  transition: width 180ms linear;
 }
 </style>

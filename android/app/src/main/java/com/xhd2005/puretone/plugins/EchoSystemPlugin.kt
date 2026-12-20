@@ -253,6 +253,18 @@ class EchoSystemPlugin : Plugin() {
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+    private val apkProbeHttpClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+    private val apkFastDownloadClient = OkHttpClient.Builder()
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
     private var latestInsets: JSObject = JSObject().apply {
         put("top", 0)
         put("bottom", 0)
@@ -1583,7 +1595,7 @@ class EchoSystemPlugin : Plugin() {
                         val recIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
 
                         val coverDir = File(context.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
-                        val coverExtractDeadline = android.os.SystemClock.elapsedRealtime() + 2800L
+                        val coverExtractDeadline = android.os.SystemClock.elapsedRealtime() + 12_000L
                         var coverFreshExtracted = 0
 
                         while (cursor.moveToNext()) {
@@ -1663,7 +1675,7 @@ class EchoSystemPlugin : Plugin() {
                                 formatHint = format,
                                 coverDir = coverDir,
                                 needTags = needsEmbeddedTags,
-                                allowFreshExtract = coverFreshExtracted < 220 && android.os.SystemClock.elapsedRealtime() < coverExtractDeadline,
+                                allowFreshExtract = coverFreshExtracted < 600 && android.os.SystemClock.elapsedRealtime() < coverExtractDeadline,
                             )
                             if (didExtractFresh) coverFreshExtracted += 1
 
@@ -1961,7 +1973,7 @@ class EchoSystemPlugin : Plugin() {
         if (contentUri.isBlank()) return Triple("", null, false)
         val key = sha256Hex("${contentUri}_${sizeBytes}".toByteArray(Charsets.UTF_8)).take(20)
         val imgFile = File(coverDir, "$key.jpg")
-        val missFile = File(coverDir, "$key.none")
+        val missFile = File(coverDir, "$key.none2")
         val tagsFile = File(coverDir, "$key.tags.json")
 
         val hasCachedCover = imgFile.isFile && imgFile.length() > 128L
@@ -2052,6 +2064,27 @@ class EchoSystemPlugin : Plugin() {
 
         var resolvedCoverPath = if (hasCachedCover) imgFile.absolutePath else ""
         if (!coverKnown) {
+            if (bmp == null) {
+                val directBytes = LocalAudioTagParser.extractEmbeddedCoverBytesFromUri(
+                    context.applicationContext,
+                    contentUri,
+                    formatHint,
+                )
+                if (directBytes != null && directBytes.size > 64) {
+                    try {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(directBytes, 0, directBytes.size, bounds)
+                        var sample = 1
+                        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                        while (maxDim / sample > 480) {
+                            sample *= 2
+                        }
+                        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        bmp = BitmapFactory.decodeByteArray(directBytes, 0, directBytes.size, decodeOpts)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             if (bmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
                     bmp = context.applicationContext.contentResolver.loadThumbnail(uri, Size(320, 320), null)
@@ -2339,7 +2372,15 @@ class EchoSystemPlugin : Plugin() {
     fun downloadAndInstallApk(call: PluginCall) {
         val expectedSha256 = call.getString("expectedSha256")?.trim()?.lowercase().orEmpty()
         val expectedSizeBytes = (call.getData().optLong("expectedSizeBytes", 0L)).coerceAtLeast(0L)
-        val candidateList = mutableListOf<Pair<String, String>>()
+        val skipLabels = mutableSetOf<String>()
+        val rawSkipLabels = call.getArray("skipLabels")
+        if (rawSkipLabels != null) {
+            for (i in 0 until rawSkipLabels.length()) {
+                val lbl = rawSkipLabels.optString(i, "").trim().lowercase()
+                if (lbl.isNotEmpty()) skipLabels.add(lbl)
+            }
+        }
+        val allCandidates = mutableListOf<Pair<String, String>>()
         val rawCandidates = call.getArray("candidates")
         if (rawCandidates != null) {
             for (i in 0 until rawCandidates.length()) {
@@ -2347,14 +2388,16 @@ class EchoSystemPlugin : Plugin() {
                 val u = obj.optString("url", "").trim()
                 val lbl = obj.optString("label", "").trim().ifEmpty { "线路 ${i + 1}" }
                 if (isUpdateCandidateAllowed(u, expectedSha256)) {
-                    candidateList.add(u to lbl)
+                    allCandidates.add(u to lbl)
                 }
             }
         }
         val fallbackUrl = call.getString("url")?.trim() ?: ""
-        if (candidateList.isEmpty() && isUpdateCandidateAllowed(fallbackUrl, expectedSha256)) {
-            candidateList.add(fallbackUrl to "GitHub")
+        if (allCandidates.isEmpty() && isUpdateCandidateAllowed(fallbackUrl, expectedSha256)) {
+            allCandidates.add(fallbackUrl to "GitHub 直连")
         }
+        val filteredCandidates = allCandidates.filter { it.second.trim().lowercase() !in skipLabels }
+        val candidateList = (if (filteredCandidates.isNotEmpty()) filteredCandidates else allCandidates).toMutableList()
         if (candidateList.isEmpty()) {
             call.resolve(
                 JSObject()
@@ -2405,10 +2448,71 @@ class EchoSystemPlugin : Plugin() {
             val updatesDir = File(context.cacheDir, "updates")
             if (!updatesDir.exists()) updatesDir.mkdirs()
             val apkFile = File(updatesDir, safeName)
-            var lastError = "所有更新线路均暂不可达，请稍后重试或点击浏览器加速下载"
+            var lastError = "所有更新线路均暂不可达，请稍后重试或点击浏览器下载"
 
             try {
-                for ((idx, pair) in candidateList.withIndex()) {
+                // 3.2s parallel range probe race: automatically picks the fastest healthy mirror (or GitHub Direct on VPN)
+                val orderedCandidates = if (candidateList.size > 1 && !updateDownloadCancelled.get()) {
+                    notifyUpdateProgress(0L, expectedSizeBytes, 1, false, "正在测速优选最快线路…", null, 0L, false)
+                    val probePool = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, candidateList.size))
+                    val futures = candidateList.map { pair ->
+                        probePool.submit<Triple<Pair<String, String>, Boolean, Long>> {
+                            val t0 = android.os.SystemClock.elapsedRealtime()
+                            val ok = try {
+                                val probeReq = Request.Builder()
+                                    .url(pair.first)
+                                    .header("Range", "bytes=0-1023")
+                                    .header("User-Agent", "MELUNE-Android/${BuildConfig.VERSION_NAME}")
+                                    .header("Accept-Encoding", "identity")
+                                    .build()
+                                apkProbeHttpClient.newCall(probeReq).execute().use { res ->
+                                    if (!res.isSuccessful && res.code != 206) {
+                                        false
+                                    } else {
+                                        val ct = res.header("Content-Type").orEmpty().lowercase()
+                                        if (ct.contains("text/html")) {
+                                            false
+                                        } else {
+                                            val body = res.body ?: return@use false
+                                            val head = ByteArray(4)
+                                            var got = 0
+                                            body.byteStream().use { ins ->
+                                                while (got < 4) {
+                                                    val n = ins.read(head, got, 4 - got)
+                                                    if (n <= 0) break
+                                                    got += n
+                                                }
+                                            }
+                                            got == 4 && isValidApkHeader(head)
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                false
+                            }
+                            Triple(pair, ok, android.os.SystemClock.elapsedRealtime() - t0)
+                        }
+                    }
+                    probePool.shutdown()
+                    val fast = mutableListOf<Pair<Long, Pair<String, String>>>()
+                    val slow = mutableListOf<Pair<String, String>>()
+                    for ((i, f) in futures.withIndex()) {
+                        val res = try {
+                            f.get(3400L, TimeUnit.MILLISECONDS)
+                        } catch (_: Exception) {
+                            f.cancel(true)
+                            Triple(candidateList[i], false, 99999L)
+                        }
+                        if (res.second) fast.add(res.third to res.first) else slow.add(res.first)
+                    }
+                    probePool.shutdownNow()
+                    fast.sortBy { it.first }
+                    fast.map { it.second } + slow
+                } else {
+                    candidateList
+                }
+
+                for ((idx, pair) in orderedCandidates.withIndex()) {
                     if (updateDownloadCancelled.get()) break
                     val (targetUrl, nodeLabel) = pair
                     if (apkFile.exists()) apkFile.delete()
@@ -2420,7 +2524,7 @@ class EchoSystemPlugin : Plugin() {
                             .header("User-Agent", "MELUNE-Android/${BuildConfig.VERSION_NAME}")
                             .header("Accept-Encoding", "identity")
                             .build()
-                        val httpCall = updateHttpClient.newCall(req)
+                        val httpCall = apkFastDownloadClient.newCall(req)
                         activeUpdateCall.set(httpCall)
                         val downloadedOk = httpCall.execute().use { res ->
                             if (!res.isSuccessful) {
@@ -2436,6 +2540,10 @@ class EchoSystemPlugin : Plugin() {
                             var downloaded = 0L
                             var lastEmit = 0L
                             val startedAt = System.currentTimeMillis()
+                            var windowStart = startedAt
+                            var windowBytes = 0L
+                            var liveSpeedBps = 0L
+                            var lowSpeedStreak = 0
                             val buf = ByteArray(16 * 1024)
                             val headerBytes = ByteArray(4)
                             var headerRead = 0
@@ -2462,11 +2570,29 @@ class EchoSystemPlugin : Plugin() {
                                         out.write(buf, 0, read)
                                         shaDigest.update(buf, 0, read)
                                         downloaded += read
+                                        windowBytes += read
                                         val now = System.currentTimeMillis()
+                                        val winElapsed = now - windowStart
+                                        if (winElapsed >= 2000L) {
+                                            liveSpeedBps = (windowBytes * 1000L) / winElapsed.coerceAtLeast(1L)
+                                            windowStart = now
+                                            windowBytes = 0L
+                                            if (now - startedAt >= 3000L) {
+                                                if (liveSpeedBps < 30L * 1024L) {
+                                                    lowSpeedStreak += 1
+                                                    if (lowSpeedStreak >= 3) {
+                                                        lastError = "$nodeLabel 速度过慢（<30KB/s），正在切换更快线路"
+                                                        return@use false
+                                                    }
+                                                } else {
+                                                    lowSpeedStreak = 0
+                                                }
+                                            }
+                                        }
                                         if (now - lastEmit >= 150L) {
                                             lastEmit = now
                                             val elapsedMs = (now - startedAt).coerceAtLeast(1L)
-                                            val speedBps = (downloaded * 1000L) / elapsedMs
+                                            val speedBps = if (liveSpeedBps > 0L) liveSpeedBps else (downloaded * 1000L) / elapsedMs
                                             val pct = if (total > 0L) {
                                                 ((downloaded * 100L) / total).toInt().coerceIn(2, 99)
                                             } else {

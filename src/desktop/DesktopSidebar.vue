@@ -171,7 +171,7 @@ function openPinnedExtension(item: { id: string; routePath: string; isDirectWork
     void router.push(item.routePath);
     return;
   }
-  void router.push({ path: '/desktop/plugins', query: { select: item.id } });
+  void router.push({ path: '/desktop/plugins', query: { select: item.id, focus: '1' } });
 }
 
 function isPinnedExtensionActive(item: { id: string; routePath: string; isDirectWorkbench: boolean }): boolean {

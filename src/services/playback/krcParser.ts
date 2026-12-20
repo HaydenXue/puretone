@@ -138,25 +138,100 @@ function parseLrcOffsetMs(text: string): { hasTag: boolean; offsetMs: number } {
 
 interface TimestampedTextEntry {
   startMs: number;
+  endMs?: number;
   text: string;
+  words?: LyricWord[];
+}
+
+function parseLrcTagToMs(minStr: string, secStr: string, fracStr: string | undefined, offsetMs: number): number {
+  const min = Number(minStr) || 0;
+  const sec = Number(secStr) || 0;
+  const ms = Number(String(fracStr || '0').padEnd(3, '0').slice(0, 3)) || 0;
+  return Math.max(0, min * 60000 + sec * 1000 + ms - offsetMs);
+}
+
+function parseInlineWordTimedLrcLine(rawLine: string, offsetMs: number): TimestampedTextEntry | null {
+  const tokenRe = /(?:\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]|<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>)/g;
+  const tokens: Array<{ ms: number; index: number; end: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(rawLine)) !== null) {
+    const ms =
+      m[1] !== undefined
+        ? parseLrcTagToMs(m[1], m[2], m[3], offsetMs)
+        : parseLrcTagToMs(m[4], m[5], m[6], offsetMs);
+    tokens.push({ ms, index: m.index, end: m.index + m[0].length });
+  }
+  if (tokens.length < 2) return null;
+
+  const words: LyricWord[] = [];
+  let fullText = '';
+  let explicitEndMs: number | undefined;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const cur = tokens[i];
+    const next = tokens[i + 1];
+    const seg = rawLine.slice(cur.end, next ? next.index : rawLine.length);
+    if (!seg) {
+      if (!next && words.length > 0 && cur.ms >= words[words.length - 1].startMs) {
+        explicitEndMs = cur.ms;
+      }
+      continue;
+    }
+    const nextMs = next ? next.ms : cur.ms + 320;
+    const durationMs = Math.max(60, nextMs > cur.ms ? nextMs - cur.ms : 220);
+    words.push({
+      startMs: cur.ms,
+      durationMs,
+      text: seg,
+    });
+    fullText += seg;
+  }
+
+  const trimmed = fullText.trim();
+  if (!trimmed || trimmed === '//') return null;
+  const lineStartMs = words.length ? words[0].startMs : tokens[0].ms;
+  const lastWord = words[words.length - 1];
+  const computedEndMs = explicitEndMs ?? (lastWord ? lastWord.startMs + lastWord.durationMs : lineStartMs + 3000);
+  return {
+    startMs: lineStartMs,
+    endMs: Math.max(lineStartMs + 200, computedEndMs),
+    text: trimmed,
+    words: words.length >= 2 ? words : undefined,
+  };
 }
 
 function parseTimestampedLrcEntries(text: string, fallbackOffsetMs = 0): TimestampedTextEntry[] {
-  const timeRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+  const leadingTagsRe = /^((?:\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+)/;
+  const singleBracketTagRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+  const inlineAnyTagRe = /(?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>)/;
   const parsedOffset = parseLrcOffsetMs(text);
   const offsetMs = parsedOffset.hasTag ? parsedOffset.offsetMs : fallbackOffsetMs;
   const out: TimestampedTextEntry[] = [];
-  for (const raw of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    const matches = [...raw.matchAll(timeRe)];
-    if (!matches.length) continue;
-    const content = raw.replace(timeRe, '').trim();
+
+  for (const rawLine of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const raw = rawLine.trim();
+    if (!raw) continue;
+    const leading = leadingTagsRe.exec(raw);
+    if (!leading) continue;
+    const bodyAfterLeading = raw.slice(leading[0].length);
+
+    // Inline word-timed LRC (e.g. `[00:01.00]编[00:01.20]曲[00:01.40]` or `[00:01.00]<00:01.00>word`):
+    // Emit ONE line with per-word timings instead of repeating the whole sentence N times!
+    if (inlineAnyTagRe.test(bodyAfterLeading)) {
+      const parsedWordLine = parseInlineWordTimedLrcLine(raw, offsetMs);
+      if (parsedWordLine) {
+        out.push(parsedWordLine);
+      }
+      continue;
+    }
+
+    const content = bodyAfterLeading.trim();
     if (!content || content === '//') continue;
-    for (const m of matches) {
-      const min = Number(m[1]) || 0;
-      const sec = Number(m[2]) || 0;
-      const ms = Number(String(m[3] || '0').padEnd(3, '0').slice(0, 3)) || 0;
-      // Standard LRC [offset:+ms] makes lyrics appear earlier (subtract offset); negative delays them.
-      const startMs = Math.max(0, min * 60000 + sec * 1000 + ms - offsetMs);
+
+    // Classic leading multi-timestamp chorus line (e.g. `[00:10.00][01:20.00]Chorus`)
+    const leadingMatches = [...leading[0].matchAll(singleBracketTagRe)];
+    for (const m of leadingMatches) {
+      const startMs = parseLrcTagToMs(m[1], m[2], m[3], offsetMs);
       out.push({ startMs, text: content });
     }
   }
@@ -277,24 +352,41 @@ export function parseLrcText(
 ): ParsedLyrics {
   const mainOffset = parseLrcOffsetMs(lrcText).offsetMs;
   const mainEntries = parseTimestampedLrcEntries(lrcText);
-  const grouped = new Map<number, string[]>();
+  const grouped = new Map<number, TimestampedTextEntry[]>();
   for (const item of mainEntries) {
     const bucket = grouped.get(item.startMs) ?? [];
-    if (!bucket.includes(item.text)) bucket.push(item.text);
+    if (!bucket.some((b) => b.text === item.text)) bucket.push(item);
     grouped.set(item.startMs, bucket);
   }
 
   const sortedTimes = Array.from(grouped.keys()).sort((a, b) => a - b);
-  const lines: LyricLine[] = sortedTimes.map((startMs, idx) => {
-    const texts = grouped.get(startMs)!;
-    const nextStart = sortedTimes[idx + 1] ?? startMs + 4000;
+  const rawLines: LyricLine[] = sortedTimes.map((startMs, idx) => {
+    const entries = grouped.get(startMs)!;
+    const primary = entries[0];
+    const nextStart = sortedTimes[idx + 1] ?? (primary.endMs ?? startMs + 4000);
+    const endMs = primary.endMs
+      ? Math.max(startMs + 250, Math.min(primary.endMs, Math.max(startMs + 300, nextStart)))
+      : Math.max(startMs + 300, nextStart);
     return {
       startMs,
-      endMs: Math.max(startMs + 300, nextStart),
-      text: texts[0],
-      translation: texts.length > 1 ? texts[1] : undefined,
+      endMs,
+      text: primary.text,
+      translation: entries.length > 1 ? entries[1].text : undefined,
+      words: primary.words,
     };
   });
+
+  // Deduplicate accidental near-identical consecutive timestamps (<= 150ms apart with identical text)
+  const lines: LyricLine[] = [];
+  for (const line of rawLines) {
+    const prev = lines[lines.length - 1];
+    if (prev && prev.text === line.text && Math.abs(line.startMs - prev.startMs) <= 150) {
+      if (!prev.words && line.words) prev.words = line.words;
+      if (!prev.translation && line.translation) prev.translation = line.translation;
+      continue;
+    }
+    lines.push(line);
+  }
 
   if (translationLrc) {
     attachSecondaryTrackFuzzy(lines, parseTimestampedLrcEntries(translationLrc, mainOffset), 'translation', 250);
@@ -305,7 +397,7 @@ export function parseLrcText(
 
   return {
     lines,
-    hasWordTiming: false,
+    hasWordTiming: lines.some((l) => Boolean(l.words && l.words.length > 0)),
     hasTranslation: lines.some((l) => Boolean(l.translation)),
     hasRomanization: lines.some((l) => Boolean(l.romanization)),
     source,

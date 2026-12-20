@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -97,14 +97,63 @@ const canDislikeDaily = computed(() =>
   Boolean(!isBatch.value && playlistCtx.value?.isDailyRecommend && playlistCtx.value.onDislike && song.value),
 );
 
+const menuRef = ref<HTMLElement | null>(null);
+const measuredMenuSize = ref<{ width: number; height: number } | null>(null);
+
+watch(
+  () => [
+    desktop.contextMenu.open,
+    desktop.contextMenu.x,
+    desktop.contextMenu.y,
+    desktop.contextMenu.songs.length,
+    canRemoveFromPlaylist.value,
+    canDislikeDaily.value,
+    canPushNextToRemote.value,
+    canWirelessSendLocal.value,
+  ],
+  async ([isOpen]) => {
+    if (!isOpen) {
+      measuredMenuSize.value = null;
+      return;
+    }
+    await nextTick();
+    const el = menuRef.value;
+    if (el) {
+      measuredMenuSize.value = {
+        width: el.offsetWidth || 224,
+        height: el.offsetHeight || 0,
+      };
+    }
+  },
+  { flush: 'post' },
+);
+
 const menuStyle = computed(() => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const menuW = 224;
-  const estimatedH = isBatch.value ? 186 : canRemoveFromPlaylist.value ? 444 : 406;
-  const left = Math.max(12, Math.min(desktop.contextMenu.x, vw - menuW - 12));
-  const top = Math.max(12, Math.min(desktop.contextMenu.y, vh - estimatedH - 12));
-  return { left: `${left}px`, top: `${top}px`, width: `${menuW}px` };
+  const menuW = measuredMenuSize.value?.width || 224;
+  const estimatedH = isBatch.value ? 186 : canRemoveFromPlaylist.value ? 464 : 424;
+  const menuH = measuredMenuSize.value?.height || estimatedH;
+  const margin = 12;
+  let left = desktop.contextMenu.x;
+  if (left + menuW > vw - margin) {
+    left = desktop.contextMenu.x - menuW;
+  }
+  left = Math.max(margin, Math.min(left, vw - menuW - margin));
+
+  let top = desktop.contextMenu.y;
+  if (top + menuH > vh - margin) {
+    top = desktop.contextMenu.y - menuH;
+  }
+  top = Math.max(margin, Math.min(top, Math.max(margin, vh - menuH - margin)));
+
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${Math.max(224, menuW)}px`,
+    maxHeight: 'calc(100vh - 24px)',
+    overflowY: 'auto' as const,
+  };
 });
 
 function close() {
@@ -250,8 +299,9 @@ onUnmounted(() => {
   <Transition name="dt-popover">
     <div
       v-if="desktop.contextMenu.open && song"
+      ref="menuRef"
       data-desktop-context-menu
-      class="dt-popover fixed z-[140] rounded-[16px] p-1.5 select-none"
+      class="dt-popover fixed z-[140] rounded-[16px] p-1.5 select-none dt-scroll"
       :style="menuStyle"
       @contextmenu.prevent
     >

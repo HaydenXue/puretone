@@ -297,6 +297,24 @@ class MainActivity : BridgeActivity() {
                 return true
             }
         }
+        // Global Android Car / Head-Unit / Headset hardware media key interception (Issue #44)
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_HEADSETHOOK,
+            -> {
+                val svc = EchoPlaybackService.activeService
+                if (svc != null) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        svc.handleHardwareMediaKey(event.keyCode)
+                    }
+                    return true
+                }
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
 

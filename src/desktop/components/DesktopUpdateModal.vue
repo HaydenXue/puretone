@@ -89,6 +89,8 @@ const downloadedBytes = ref(0);
 const totalBytes = ref(0);
 const speedBytesPerSec = ref(0);
 const activeMirrorLabel = ref('');
+const skippedMirrorLabels = ref<string[]>([]);
+const switchingRoute = ref(false);
 const downloadedFilePath = ref('');
 const verifiedSha256 = ref(false);
 const actualSha256 = ref('');
@@ -130,6 +132,8 @@ function resetDownloadUi() {
   totalBytes.value = effectiveSizeBytes.value || 0;
   speedBytesPerSec.value = 0;
   activeMirrorLabel.value = '';
+  skippedMirrorLabels.value = [];
+  switchingRoute.value = false;
   downloadedFilePath.value = '';
   verifiedSha256.value = false;
   actualSha256.value = '';
@@ -201,9 +205,9 @@ onUnmounted(() => {
   unlistenProgress = null;
 });
 
-async function startInAppDownload() {
+async function startInAppDownload(skipOverride?: string[]) {
   const rel = info.value;
-  if (!rel || stage.value === 'downloading' || stage.value === 'verifying') return;
+  if (!rel || (stage.value === 'downloading' && !skipOverride) || stage.value === 'verifying') return;
 
   const candidates = effectiveCandidates.value;
 
@@ -213,15 +217,19 @@ async function startInAppDownload() {
     return;
   }
 
+  const activeSkips = skipOverride ?? skippedMirrorLabels.value;
   stage.value = 'downloading';
-  progressPercent.value = 0;
-  statusMessage.value = '正在选择最快国内镜像节点...';
+  progressPercent.value = 1;
+  downloadedBytes.value = 0;
+  speedBytesPerSec.value = 0;
+  statusMessage.value = '正在测速优选最快线路（自动识别系统代理）...';
   try {
     const res = await tauriSystemBridge.downloadDesktopUpdate({
       version: rel.latestVersion,
       fileName: effectiveFileName.value,
       expectedSha256: effectiveSha256.value || undefined,
       candidates,
+      skipLabels: activeSkips.length ? activeSkips : undefined,
     });
 
     if (res.ok && res.filePath) {
@@ -231,14 +239,35 @@ async function startInAppDownload() {
       verifiedSha256.value = Boolean(res.verified);
       actualSha256.value = res.sha256 || '';
       activeMirrorLabel.value = res.mirrorLabel || activeMirrorLabel.value;
-    } else if ((stage.value as string) !== 'idle') {
+    } else if (!switchingRoute.value && (stage.value as string) !== 'idle') {
       stage.value = 'error';
-      statusMessage.value = res.error || '下载失败，可尝试手动前往 GitHub 下载';
+      statusMessage.value = res.error || '下载失败，可切换线路或前往浏览器下载';
     }
   } catch (err: any) {
-    stage.value = 'error';
-    statusMessage.value = err?.message || '应用内更新下载异常';
+    if (!switchingRoute.value) {
+      stage.value = 'error';
+      statusMessage.value = err?.message || '应用内更新下载异常';
+    }
   }
+}
+
+async function switchDownloadRoute() {
+  if (!isDesktopRuntime() || switchingRoute.value) return;
+  switchingRoute.value = true;
+  const current = activeMirrorLabel.value.trim();
+  const nextSkips = [...skippedMirrorLabels.value];
+  if (current && !current.includes('测速') && !nextSkips.includes(current)) {
+    nextSkips.push(current);
+  }
+  if (nextSkips.length >= Math.max(2, effectiveCandidates.value.length)) {
+    nextSkips.length = 0;
+  }
+  skippedMirrorLabels.value = nextSkips;
+  await tauriSystemBridge.cancelDesktopUpdate().catch(() => {});
+  setTimeout(() => {
+    switchingRoute.value = false;
+    void startInAppDownload(nextSkips);
+  }, 160);
 }
 
 async function cancelDownload() {
@@ -416,15 +445,16 @@ function closeModal() {
             </button>
           </div>
 
-          <!-- Release Notes Body -->
+          <!-- Release Notes Body (Plain-language Highlights first, full details collapsible) -->
           <div class="flex-1 min-h-0 overflow-y-auto dt-scroll px-6 py-4">
-            <ChangelogCardView :markdown="info.releaseNotes" />
+            <ChangelogCardView :markdown="info.releaseNotes" collapse-details />
           </div>
 
-          <!-- Download / Verify Progress Strip -->
+          <!-- Pinned Bottom Download / Verify Progress Strip (Always Visible + 1-Click Route Switch) -->
           <div
             v-if="stage !== 'idle'"
-            class="px-6 py-3.5 border-t border-[var(--hairline)] bg-[var(--bg-subtle)]/45"
+            class="px-6 py-3.5 border-t border-[var(--hairline)] bg-[var(--bg-subtle)]/55 shrink-0"
+            data-desktop-update-progress-bar
           >
             <div class="flex items-center justify-between gap-2 text-[12px]">
               <div class="flex items-center gap-1.5 min-w-0">
@@ -445,13 +475,13 @@ function closeModal() {
                 />
                 <span class="font-semibold text-[var(--text-primary)] truncate">
                   <template v-if="stage === 'downloading'">
-                    正在下载 {{ activeMirrorLabel ? `(${activeMirrorLabel})` : '' }}
+                    {{ activeMirrorLabel ? activeMirrorLabel : '正在测速连接...' }}
                   </template>
                   <template v-else-if="stage === 'verifying'">
-                    正在进行 SHA-256 完整性校验...
+                    正在校验安装包完整性...
                   </template>
                   <template v-else-if="stage === 'ready'">
-                    {{ verifiedSha256 ? 'SHA-256 校验通过，安装包已就绪' : '安装包已下载完成' }}
+                    {{ verifiedSha256 ? '校验通过，安装包已就绪' : '安装包已下载完成' }}
                   </template>
                   <template v-else>
                     {{ statusMessage || '下载失败' }}
@@ -459,19 +489,30 @@ function closeModal() {
                 </span>
               </div>
 
-              <span
-                v-if="stage === 'downloading'"
-                class="text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0"
-              >
-                {{ formatBytes(downloadedBytes) }}
-                <template v-if="totalBytes > 0"> / {{ formatBytes(totalBytes) }}</template>
-                <template v-if="speedBytesPerSec > 0"> · {{ formatSpeed(speedBytesPerSec) }}</template>
-              </span>
+              <div class="flex items-center gap-2 shrink-0">
+                <span
+                  v-if="stage === 'downloading'"
+                  class="text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)]"
+                >
+                  {{ Math.round(progressPercent) }}%
+                  <template v-if="speedBytesPerSec > 0"> · {{ formatSpeed(speedBytesPerSec) }}</template>
+                  <template v-if="totalBytes > 0"> · {{ formatBytes(downloadedBytes) }}/{{ formatBytes(totalBytes) }}</template>
+                </span>
+                <button
+                  v-if="stage === 'downloading' && effectiveCandidates.length > 1"
+                  type="button"
+                  class="h-6 px-2.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text cursor-pointer transition-colors"
+                  data-desktop-update-switch-route
+                  @click="switchDownloadRoute"
+                >
+                  换线路
+                </button>
+              </div>
             </div>
 
             <div
               v-if="stage === 'downloading' || stage === 'verifying' || stage === 'ready'"
-              class="mt-2 h-1.5 w-full rounded-full bg-[var(--hairline)] overflow-hidden"
+              class="mt-2 h-2 w-full rounded-full bg-[var(--hairline)] overflow-hidden"
             >
               <div
                 class="h-full rounded-full transition-all duration-150"
@@ -563,7 +604,7 @@ function closeModal() {
                   type="button"
                   class="h-9 px-5 rounded-[10px] border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-92 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-sm transition-opacity"
                   data-desktop-start-update-btn
-                  @click="startInAppDownload"
+                  @click="startInAppDownload()"
                 >
                   <Icon :icon="iconDownload" class="w-4 h-4" />
                   <span>{{ stage === 'error' ? '重试应用内下载' : '立即应用内更新' }}</span>

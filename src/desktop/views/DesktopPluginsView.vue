@@ -16,6 +16,8 @@ import iconPin from '@iconify/icons-tabler/pin';
 import iconPinnedOff from '@iconify/icons-tabler/pinned-off';
 import iconFileImport from '@iconify/icons-tabler/file-import';
 import iconExternalLink from '@iconify/icons-tabler/external-link';
+import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
+import iconMenu2 from '@iconify/icons-tabler/menu-2';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
@@ -44,6 +46,7 @@ type InspectorMode = 'panel' | 'info';
 
 const activeTab = ref<HubTab>('installed');
 const selectedPluginId = ref<string>('');
+const listCollapsed = ref(false);
 const inspectorMode = ref<InspectorMode>('panel');
 const addRepoOpen = ref(false);
 const repoUrlInput = ref('');
@@ -111,16 +114,26 @@ async function handleLocalBundleFileChange(ev: Event) {
 }
 
 watch(
-  () => route.query.select,
-  (sel) => {
+  () => [route.query.select, route.query.focus],
+  ([sel, focus]) => {
     const id = String(sel || '').trim();
+    const shouldFocus = String(focus || '') === '1';
     if (id && visibleInstalled.value.some((p) => p.manifest.id === id)) {
       activeTab.value = 'installed';
       selectedPluginId.value = id;
+      listCollapsed.value = shouldFocus;
+    } else if (!shouldFocus) {
+      listCollapsed.value = false;
     }
   },
   { immediate: true },
 );
+
+watch(activeTab, (tab) => {
+  if (tab === 'store') {
+    listCollapsed.value = false;
+  }
+});
 
 watch(
   [activeTab, visibleInstalled, visibleStore],
@@ -199,6 +212,17 @@ onMounted(() => {
           </div>
 
           <div class="flex items-center flex-wrap gap-1.5 shrink-0">
+            <button
+              v-if="activeTab === 'installed' && visibleInstalled.length > 0"
+              type="button"
+              class="dt-ghost-btn"
+              data-desktop-ext-collapse-btn
+              @click="listCollapsed = !listCollapsed"
+            >
+              <Icon :icon="listCollapsed ? iconMenu2 : iconChevronLeft" class="w-4 h-4" />
+              <span>{{ listCollapsed ? '展开列表' : '收起列表' }}</span>
+            </button>
+
             <DesktopSegmentedGlider
               :model-value="activeTab"
               :options="tabOptions"
@@ -273,8 +297,9 @@ onMounted(() => {
 
     <!-- Native 2-Pane Desktop Extension Workbench (Zero Mobile Bottom-Sheet Shell!) -->
     <div class="flex-1 min-h-0 flex overflow-hidden max-w-[1384px] w-full mx-auto px-8 pt-4 pb-6 gap-6">
-      <!-- Left Master List -->
+      <!-- Left Master List (Collapsible for full-width pinned plugin focus, Issue #48) -->
       <aside
+        v-if="!listCollapsed"
         class="w-[300px] xl:w-[336px] shrink-0 h-full overflow-y-auto dt-scroll pr-3 border-r border-[var(--dt-hairline)] space-y-1.5"
         data-desktop-ext-list
       >

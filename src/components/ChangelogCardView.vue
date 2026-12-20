@@ -1,21 +1,36 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconBolt from '@iconify/icons-tabler/bolt';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import { useI18n } from '@/i18n';
 import { parseStructuredChangelog, type ChangelogCategory } from '@/utils/changelogParser';
 
-const props = defineProps<{
-  markdown: string;
-  compact?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    markdown: string;
+    compact?: boolean;
+    collapseDetails?: boolean;
+  }>(),
+  {
+    compact: false,
+    collapseDetails: false,
+  },
+);
 
 const { t } = useI18n();
+const detailsExpanded = ref(false);
 
 const structured = computed(() => parseStructuredChangelog(props.markdown));
+const totalDetailCount = computed(() =>
+  structured.value.groups.reduce((acc, g) => acc + g.items.length, 0),
+);
+const showDetailsBody = computed(() =>
+  !props.collapseDetails || !structured.value.highlights.length || detailsExpanded.value,
+);
 
 function categoryMeta(cat: ChangelogCategory) {
   switch (cat) {
@@ -82,32 +97,55 @@ function categoryMeta(cat: ChangelogCategory) {
       </div>
     </div>
 
-    <!-- Categorized Detail Sections -->
-    <div v-if="structured.groups.length" class="cl-groups">
-      <div
-        v-for="group in structured.groups"
-        :key="group.category"
-        class="cl-group-card"
-        :data-changelog-group="group.category"
+    <!-- Categorized Detail Sections (optionally collapsed behind clean toggle in update modals) -->
+    <template v-if="structured.groups.length">
+      <button
+        v-if="collapseDetails && structured.highlights.length"
+        type="button"
+        class="cl-expand-btn am-tap"
+        data-changelog-expand-btn
+        @click="detailsExpanded = !detailsExpanded"
       >
-        <div class="cl-group-head">
-          <span class="cl-cat-pill" :class="categoryMeta(group.category).badgeClass">
-            {{ categoryMeta(group.category).label }}
-          </span>
-          <span class="cl-group-count tabular-nums">{{ group.items.length }}</span>
-        </div>
+        <span>
+          {{
+            detailsExpanded
+              ? '收起更多更新细节'
+              : `查看全部更新细节（还有 ${totalDetailCount} 项）`
+          }}
+        </span>
+        <Icon
+          :icon="iconChevronDown"
+          class="w-3.5 h-3.5 transition-transform duration-200"
+          :class="{ 'rotate-180': detailsExpanded }"
+        />
+      </button>
 
-        <ul class="cl-list">
-          <li v-for="(item, idx) in group.items" :key="`${group.category}-${idx}`" class="cl-item">
-            <span class="cl-dot" :class="categoryMeta(group.category).dotClass" />
-            <div class="min-w-0 flex-1">
-              <span class="cl-item-title">{{ item.title }}</span>
-              <span v-if="item.detail" class="cl-item-detail"> · {{ item.detail }}</span>
-            </div>
-          </li>
-        </ul>
+      <div v-if="showDetailsBody" class="cl-groups">
+        <div
+          v-for="group in structured.groups"
+          :key="group.category"
+          class="cl-group-card"
+          :data-changelog-group="group.category"
+        >
+          <div class="cl-group-head">
+            <span class="cl-cat-pill" :class="categoryMeta(group.category).badgeClass">
+              {{ categoryMeta(group.category).label }}
+            </span>
+            <span class="cl-group-count tabular-nums">{{ group.items.length }}</span>
+          </div>
+
+          <ul class="cl-list">
+            <li v-for="(item, idx) in group.items" :key="`${group.category}-${idx}`" class="cl-item">
+              <span class="cl-dot" :class="categoryMeta(group.category).dotClass" />
+              <div class="min-w-0 flex-1">
+                <span class="cl-item-title">{{ item.title }}</span>
+                <span v-if="item.detail" class="cl-item-detail"> · {{ item.detail }}</span>
+              </div>
+            </li>
+          </ul>
+        </div>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
@@ -324,5 +362,22 @@ function categoryMeta(cat: ChangelogCategory) {
 
 .cl-item-detail {
   color: var(--text-secondary);
+}
+
+.cl-expand-btn {
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--hairline);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
 }
 </style>

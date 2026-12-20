@@ -943,63 +943,10 @@ function bandHeightPct(db: number): number {
 
                 <div class="dt-settings-row">
                   <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.ambientGlow') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.ambientGlowSub') }}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    :aria-checked="settings.desktopAmbientTint"
-                    class="dt-switch"
-                    :class="settings.desktopAmbientTint ? 'is-on' : ''"
-                    @click="settings.setDesktopAmbientTint(!settings.desktopAmbientTint)"
-                  >
-                    <span class="dt-switch-thumb" />
-                  </button>
-                </div>
-
-                <div class="dt-settings-row">
-                  <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.immersiveMotion') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.immersiveMotionDesc') }}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    :aria-checked="settings.desktopImmersiveMotion"
-                    class="dt-switch"
-                    :class="settings.desktopImmersiveMotion ? 'is-on' : ''"
-                    data-settings-immersive-motion-toggle
-                    @click="settings.desktopImmersiveMotion = !settings.desktopImmersiveMotion"
-                  >
-                    <span class="dt-switch-thumb" />
-                  </button>
-                </div>
-
-                <div class="dt-settings-row">
-                  <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">低 GPU 节能渲染模式</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-                      关闭实时全屏高斯模糊与动态光球漂移，大幅降低 Windows / 核显 GPU 占用
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    :aria-checked="settings.desktopLowGpuMode"
-                    class="dt-switch"
-                    :class="settings.desktopLowGpuMode ? 'is-on' : ''"
-                    data-settings-low-gpu-toggle
-                    @click="settings.desktopLowGpuMode = !settings.desktopLowGpuMode"
-                  >
-                    <span class="dt-switch-thumb" />
-                  </button>
-                </div>
-
-                <div class="dt-settings-row">
-                  <div>
                     <div class="text-[13.5px] font-medium text-[var(--text-primary)]">液态玻璃材质强度</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">调节侧边栏、底栏与卡片的光学折射通透度（Apple macOS 26 风格）</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      调节侧边栏、底栏与卡片的通透质感；选择「关闭」即全面停用毛玻璃模糊与动态光效，显著降低低配核显 GPU 占用
+                    </div>
                   </div>
                   <DesktopSegmentedGlider
                     :model-value="settings.liquidGlassPreset"
@@ -1008,131 +955,6 @@ function bandHeightPct(db: number): number {
                     data-settings-liquid-glass-selector
                     @update:model-value="(val) => (settings.liquidGlassPreset = val as LiquidGlassPreset)"
                   />
-                </div>
-
-                <div class="dt-settings-row">
-                  <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.searchHotwords') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.searchHotwordsSub') }}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    :aria-checked="settings.desktopShowSearchHotwords"
-                    class="dt-switch"
-                    :class="settings.desktopShowSearchHotwords ? 'is-on' : ''"
-                    @click="settings.desktopShowSearchHotwords = !settings.desktopShowSearchHotwords"
-                  >
-                    <span class="dt-switch-thumb" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Collapsible Sidebar Visibility & Pinned Extensions Customizer (keeps Appearance crisp & clean!) -->
-            <div class="space-y-2.5" data-settings-sidebar-customizer>
-              <div class="dt-settings-group overflow-hidden">
-                <button
-                  type="button"
-                  class="dt-settings-row w-full bg-transparent border-0 text-left cursor-pointer hover:bg-[var(--dt-hover-row)] transition-colors"
-                  data-settings-sidebar-customizer-toggle
-                  @click="showSidebarCustomizer = !showSidebarCustomizer"
-                >
-                  <div class="min-w-0">
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">自定义侧边栏显示项与固定扩展</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-                      按需隐藏低频导航项或将已安装扩展固定至左侧「扩展工具」区
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-[12px] text-[var(--text-secondary)]">
-                      {{ showSidebarCustomizer ? '收起' : '展开配置' }}
-                    </span>
-                    <Icon
-                      :icon="iconChevronDown"
-                      class="w-4 h-4 text-[var(--text-tertiary)] transition-transform duration-200"
-                      :class="{ 'rotate-180': showSidebarCustomizer }"
-                    />
-                  </div>
-                </button>
-
-                <div v-if="showSidebarCustomizer" class="p-4 pt-3 border-t border-[var(--dt-hairline)] space-y-4">
-                  <div class="flex justify-end">
-                    <button
-                      type="button"
-                      class="dt-ghost-btn !h-7 !px-2.5 !rounded-full !text-[11.5px]"
-                      @click="settings.resetDesktopSidebarItems()"
-                    >
-                      恢复默认
-                    </button>
-                  </div>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  <button
-                    v-for="item in sidebarCustomizableItems"
-                    :key="item.id"
-                    type="button"
-                    :disabled="item.locked"
-                    class="px-3 py-2.5 rounded-[12px] border flex items-center justify-between gap-2 text-left transition-all"
-                    :class="
-                      item.locked
-                        ? 'border-[var(--dt-hairline)] bg-[var(--bg-subtle)]/55 opacity-75 cursor-default'
-                        : settings.isDesktopSidebarItemVisible(item.id)
-                          ? 'border-[var(--accent)]/45 bg-[var(--accent)]/10 text-[var(--text-primary)] cursor-pointer'
-                          : 'border-[var(--dt-hairline)] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] cursor-pointer'
-                    "
-                    :data-sidebar-toggle-item="item.id"
-                    @click="settings.toggleDesktopSidebarItem(item.id)"
-                  >
-                    <div class="min-w-0">
-                      <div class="text-[12.5px] font-semibold truncate">{{ item.label }}</div>
-                      <div class="text-[10.5px] text-[var(--text-tertiary)]">
-                        {{ item.locked ? '核心常驻' : item.group }}
-                      </div>
-                    </div>
-                    <span
-                      class="w-4.5 h-4.5 rounded-full flex items-center justify-center shrink-0"
-                      :class="
-                        settings.isDesktopSidebarItemVisible(item.id)
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                          : 'border border-[var(--dt-panel-border)]'
-                      "
-                    >
-                      <Icon v-if="settings.isDesktopSidebarItemVisible(item.id)" :icon="iconCheck" class="w-3 h-3" />
-                    </span>
-                  </button>
-                </div>
-
-                <div v-if="desktopInstalledPlugins.length" class="pt-3 border-t border-[var(--dt-hairline)] space-y-2">
-                  <div class="text-[11.5px] font-semibold text-[var(--text-secondary)]">
-                    已安装桌面扩展（勾选后显示于侧边栏「扩展工具」区）
-                  </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div
-                      v-for="ext in desktopInstalledPlugins"
-                      :key="ext.manifest.id"
-                      class="px-3 py-2.5 rounded-[12px] border border-[var(--dt-hairline)] bg-[var(--dt-glass-pill-bg)] flex items-center justify-between gap-3"
-                    >
-                      <div class="min-w-0">
-                        <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
-                          {{ ext.manifest.name }}
-                        </div>
-                        <div class="text-[10.5px] text-[var(--text-tertiary)] truncate">
-                          v{{ ext.manifest.version }} · {{ ext.enabled ? '已启用' : '已停用' }}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        :aria-checked="settings.isDesktopPluginPinnedToSidebar(ext.manifest)"
-                        class="dt-switch shrink-0"
-                        :class="settings.isDesktopPluginPinnedToSidebar(ext.manifest) ? 'is-on' : ''"
-                        @click="settings.toggleDesktopPluginSidebarPin(ext.manifest)"
-                      >
-                        <span class="dt-switch-thumb" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
                 </div>
               </div>
             </div>
@@ -1211,23 +1033,6 @@ function bandHeightPct(db: number): number {
                       settings.macosMenuBarLyrics = !settings.macosMenuBarLyrics;
                       if (isDesktopRuntime()) void tauriSystemBridge.setMenuBarLyricsEnabled(settings.macosMenuBarLyrics).catch(() => {});
                     "
-                  >
-                    <span class="dt-switch-thumb" />
-                  </button>
-                </div>
-
-                <div class="dt-settings-row">
-                  <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.titlebarFullscreen') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.titlebarFullscreenSub') }}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    :aria-checked="settings.desktopShowTitlebarFullscreen"
-                    class="dt-switch"
-                    :class="settings.desktopShowTitlebarFullscreen ? 'is-on' : ''"
-                    @click="settings.desktopShowTitlebarFullscreen = !settings.desktopShowTitlebarFullscreen"
                   >
                     <span class="dt-switch-thumb" />
                   </button>
@@ -2153,31 +1958,6 @@ function bandHeightPct(db: number): number {
                   >
                     <span class="dt-switch-thumb" />
                   </button>
-                </div>
-
-                <div class="dt-settings-row">
-                  <div>
-                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.mirrorMode') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.mirrorModeSub') }}</div>
-                  </div>
-                  <DesktopSegmentedGlider
-                    :model-value="settings.updateMirrorMode"
-                    :options="[
-                      { id: 'auto', label: t('desktop.settings.mirrorAuto') },
-                      { id: 'direct', label: t('desktop.settings.mirrorDirect') },
-                    ]"
-                    @update:model-value="(val) => (settings.updateMirrorMode = val as any)"
-                  />
-                </div>
-
-                <div class="p-5 space-y-1.5 border-t border-[var(--dt-hairline)]">
-                  <label class="text-[12.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.customMirror') }}</label>
-                  <input
-                    v-model="settings.customUpdateMirror"
-                    type="text"
-                    class="w-full h-9 px-3.5 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                    :placeholder="t('desktop.settings.customMirrorPlaceholder')"
-                  />
                 </div>
 
                 <div class="dt-settings-row text-[12px] text-[var(--text-secondary)]">

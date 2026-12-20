@@ -30,7 +30,7 @@ function shouldRunFallbackRaf(): boolean {
   return Boolean(
     player.isPlaying &&
       docVisible.value &&
-      !settings.desktopLowGpuMode &&
+      settings.liquidGlassPreset !== 'off' &&
       !hasLiveNativeBins(),
   );
 }
@@ -69,7 +69,7 @@ function onVisibilityChange() {
 }
 
 watch(
-  () => [player.isPlaying, settings.desktopLowGpuMode, docVisible.value],
+  () => [player.isPlaying, settings.liquidGlassPreset === 'off', docVisible.value],
   () => syncRafLifecycle(),
   { immediate: true },
 );

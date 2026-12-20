@@ -89,8 +89,13 @@
 
 body.is-desktop-mode {
   font-family: var(--dt-font-sans);
-  -webkit-font-smoothing: antialiased;
+  /* Preserve crisp Windows ClearType subpixel rendering (Issue #50b); macOS keeps Retina antialiased */
+  -webkit-font-smoothing: subpixel-antialiased;
   text-rendering: optimizeLegibility;
+}
+
+body.is-desktop-mode.is-macos-desktop {
+  -webkit-font-smoothing: antialiased;
 }
 
 /* ============================================================================
@@ -1217,9 +1222,11 @@ body.is-lyrics-overlay-window #app {
   overflow: hidden !important;
 }
 
-/* Issue #37: Low-GPU Power Saver Mode — removes live fullscreen backdrop-filter blurs & continuous ambient animations */
+/* Liquid Glass Off = Ultra Low-GPU Power Saver Mode (Issue #37)
+   Disables ALL backdrop-filter blurs, SVG refraction filters, and continuous ambient GPU animations */
 .dt-low-gpu .dt-sidebar,
 .dt-low-gpu .dt-player-dock,
+.dt-low-gpu .dt-dock-glass,
 .dt-low-gpu .dt-inspector,
 .dt-low-gpu .dt-popover,
 .dt-low-gpu .dt-liquid-card,
@@ -1229,7 +1236,17 @@ body.is-lyrics-overlay-window #app {
   backdrop-filter: none !important;
 }
 
+.dt-low-gpu .dt-dock-glass::before,
+.dt-low-gpu .dt-player-dock::before {
+  display: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  animation: none !important;
+}
+
 .dt-low-gpu .dt-ambient-top-glow,
-.dt-low-gpu .dt-fm-spin {
+.dt-low-gpu .dt-fm-spin,
+.dt-low-gpu .dt-eq-bar,
+.dt-low-gpu .dt-stage-orb {
   animation: none !important;
 }

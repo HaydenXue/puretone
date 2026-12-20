@@ -106,12 +106,12 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
     expect(fxSrc).toContain('data-song-effect-cancel-btn');
     expect(fxSrc).not.toContain(':disabled="player.songEffectSwitching"');
 
-    // SettingsTabPanel: iOS 2-level directory with visual 3 theme cards, 2 accent swatch cards & dedicated playback subpage
+    // SettingsTabPanel: single-page flat Apple cards with visual 3 theme cards, 2 accent swatch cards & playback group
     const settingsSrc = read('src/components/SettingsTabPanel.vue');
     expect(settingsSrc).toContain('data-appearance-cards');
     expect(settingsSrc).toContain('data-accent-cards');
     expect(settingsSrc).toContain('data-language-fold');
-    expect(settingsSrc).toContain('data-settings-subpage="playback"');
+    expect(settingsSrc).toContain('data-settings-group="playback"');
     expect(settingsSrc).toContain('data-lyric-render-mode-setting');
     expect(settingsSrc).toContain('data-settings-audio-entry');
 
@@ -338,11 +338,11 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
     expect(appVue).toContain('consumePendingReturnToHub');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.6-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.1');
+    expect(pkg.version).toBe('2.8.6-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 85');
-    expect(gradle).toContain('versionName "2.8.6-beta.1"');
+    expect(gradle).toContain('versionCode 86');
+    expect(gradle).toContain('versionName "2.8.6-beta.2"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.5');
     expect(notes).toContain('SegmentedControl.vue');

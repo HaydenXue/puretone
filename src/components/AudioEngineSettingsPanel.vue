@@ -26,15 +26,18 @@ const transitionOptions = computed<ReadonlyArray<SegmentedOption<TransitionModeI
   { id: 'off', label: t('settings.transitionMode.off') },
   { id: 'gapless', label: t('settings.transitionMode.gapless') },
   { id: 'fade', label: t('settings.transitionMode.fade') },
-  { id: 'rhythm', label: t('settings.transitionMode.rhythm') },
 ]);
 
 const transitionModel = computed<TransitionModeId>({
-  get: () => (settings.transitionMode === 'natural' ? 'rhythm' : settings.transitionMode),
+  get: () => {
+    const raw = settings.transitionMode;
+    if (raw === 'off' || raw === 'fade') return raw;
+    return 'gapless';
+  },
   set: (id) => {
     settings.transitionMode = id;
-    settings.transitionFadeMs = id === 'off' ? 0 : id === 'fade' ? 3000 : 5000;
-    settings.transitionDurationMs = id === 'off' ? 0 : id === 'gapless' ? 1500 : id === 'fade' ? 3000 : 4500;
+    settings.transitionFadeMs = id === 'off' ? 0 : id === 'fade' ? 3000 : 1500;
+    settings.transitionDurationMs = id === 'off' ? 0 : id === 'fade' ? 3000 : 1500;
   },
 });
 
@@ -42,7 +45,6 @@ const activeTransitionHint = computed(() => {
   const mode = transitionModel.value;
   if (mode === 'gapless') return t('settings.transitionDesc.gapless');
   if (mode === 'fade') return t('settings.transitionDesc.fade');
-  if (mode === 'rhythm') return t('settings.transitionDesc.rhythm');
   return t('settings.transitionDesc.off');
 });
 
@@ -64,9 +66,6 @@ const levelingModel = computed<LevelingPresetId>({
     }
     settings.volumeLeveling = true;
     settings.volumeTargetLufs = preset === 'night' ? -18 : -11;
-    if (preset === 'night') {
-      settings.sleepComfortEnabled = true;
-    }
   },
 });
 
@@ -133,23 +132,5 @@ const activeOutputGainHint = computed(() => {
         {{ activeLevelingHint }}
       </p>
     </div>
-
-    <!-- 3. Gentle Playback Fade-In Toggle (Logarithmic Curve) -->
-    <label :class="compact ? 'px-4 py-2.5' : 'px-4 py-3'" class="flex items-center justify-between gap-3 cursor-pointer">
-      <div class="min-w-0">
-        <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">
-          {{ t('settings.fadeInTitle') }}
-        </div>
-        <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
-          {{ t('settings.fadeInSub') }}
-        </div>
-      </div>
-      <input
-        v-model="settings.playbackFadeInEnabled"
-        type="checkbox"
-        class="ios-switch shrink-0"
-        data-fadein-toggle
-      />
-    </label>
   </div>
 </template>

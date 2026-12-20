@@ -429,83 +429,25 @@ function scheduleAutoResume() {
   scrollResumeTimer = setTimeout(() => {
     scrollResumeTimer = null;
     userScrolling = false;
-    centerlinePreview.value = { visible: false, lineIndex: -1, timeLabel: '', startMs: 0 };
     alphasConverging = true;
     scrollToActive(true);
     ensureRafRunning();
   }, 3000);
 }
 
-// Issue #34: Anti-accidental-tap guard + 4-mode seek (tap | centerline | longpress | off)
+// Anti-accidental-tap shield (350ms post-scroll + 28px bottom safe zone)
 let lastScrollGestureEndAt = 0;
-let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-let longPressFired = false;
-const centerlinePreview = ref<{ visible: boolean; lineIndex: number; timeLabel: string; startMs: number }>({
-  visible: false,
-  lineIndex: -1,
-  timeLabel: '',
-  startMs: 0,
-});
-
-function clearLongPressTimer() {
-  if (longPressTimer) {
-    clearTimeout(longPressTimer);
-    longPressTimer = null;
-  }
-}
-
-function updateCenterlinePreview() {
-  if (settings.lyricSeekMode !== 'centerline' || !userScrolling || !docLayout || !player.lyrics.lines.length) {
-    if (centerlinePreview.value.visible) {
-      centerlinePreview.value = { visible: false, lineIndex: -1, timeLabel: '', startMs: 0 };
-    }
-    return;
-  }
-  const focusY = scrollY + Math.max(40, viewportH * 0.42);
-  const hit = hitTestLyricLine(docLayout, focusY, 36);
-  if (hit && player.lyrics.lines[hit.index]) {
-    const startMs = player.lyrics.lines[hit.index].startMs;
-    const audioMs = Math.max(0, startMs - lyricOffsetMs.value);
-    centerlinePreview.value = {
-      visible: true,
-      lineIndex: hit.index,
-      timeLabel: formatHoverMs(audioMs),
-      startMs,
-    };
-  }
-}
-
-function commitCenterlineSeek() {
-  const cur = centerlinePreview.value;
-  if (!cur.visible || cur.lineIndex < 0) return;
-  const line = player.lyrics.lines[cur.lineIndex];
-  if (!line) return;
-  centerlinePreview.value = { visible: false, lineIndex: -1, timeLabel: '', startMs: 0 };
-  seekToLyricLine(cur.lineIndex, line.startMs);
-}
 
 function onTouchStart(e: TouchEvent) {
   const t0 = e.touches[0];
   if (!t0) return;
   isTouching = true;
-  longPressFired = false;
-  clearLongPressTimer();
   cancelMotion();
   touchStartY = t0.clientY;
   touchStartX = t0.clientX;
   lastTouchY = t0.clientY;
   lastTouchTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   didScrollGesture = false;
-
-  if (settings.lyricSeekMode === 'longpress') {
-    const startClientY = t0.clientY;
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      if (!isTouching || didScrollGesture) return;
-      longPressFired = true;
-      handlePointTap(startClientY, true);
-    }, 320);
-  }
 }
 
 function onTouchMove(e: TouchEvent) {
@@ -513,9 +455,6 @@ function onTouchMove(e: TouchEvent) {
   if (!t0 || !docLayout) return;
   const dyTotal = t0.clientY - touchStartY;
   const dxTotal = t0.clientX - touchStartX;
-  if (Math.abs(dyTotal) > 8 || Math.abs(dxTotal) > 8) {
-    clearLongPressTimer();
-  }
   if (!didScrollGesture && Math.abs(dyTotal) > 6 && Math.abs(dyTotal) >= Math.abs(dxTotal) * 0.75) {
     didScrollGesture = true;
     userScrolling = true;
@@ -537,7 +476,6 @@ function onTouchMove(e: TouchEvent) {
   else if (nextY > maxY) nextY = scrollY + deltaY * 0.28;
   scrollY = Math.max(-72, Math.min(maxY + 72, nextY));
   inertiaVelocity = (deltaY / dtMs) * 1000;
-  updateCenterlinePreview();
   drawNow();
   ensureRafRunning();
 }
@@ -545,11 +483,6 @@ function onTouchMove(e: TouchEvent) {
 function onTouchEnd(e: TouchEvent) {
   lastTouchEndAt = Date.now();
   isTouching = false;
-  clearLongPressTimer();
-  if (longPressFired) {
-    longPressFired = false;
-    return;
-  }
   const maxY = getMaxScrollY();
   if (scrollY < 0 || scrollY > maxY) {
     lastScrollGestureEndAt = Date.now();
@@ -557,7 +490,6 @@ function onTouchEnd(e: TouchEvent) {
     springTargetY = clampScrollY(scrollY);
     springActive = true;
     userScrolling = false;
-    centerlinePreview.value = { visible: false, lineIndex: -1, timeLabel: '', startMs: 0 };
     scheduleAutoResume();
     ensureRafRunning();
     return;
@@ -567,26 +499,23 @@ function onTouchEnd(e: TouchEvent) {
     didScrollGesture = false;
     lastScrollGestureEndAt = Date.now();
     inertiaVelocity = Math.max(-2400, Math.min(2400, inertiaVelocity));
-    updateCenterlinePreview();
     scheduleAutoResume();
     ensureRafRunning();
     return;
   }
 
-  // Crisp Tap: honor lyricSeekMode & 350ms post-scroll anti-accidental-tap shield
+  // Crisp Tap: honor lyric seek toggle & 350ms post-scroll anti-accidental-tap shield
   const t0 = e.changedTouches[0];
   if (!t0 || !canvasRef.value || !docLayout) {
     emit('tapBlank');
     return;
   }
-  handlePointTap(t0.clientY, false);
+  handlePointTap(t0.clientY);
 }
 
 function onTouchCancel() {
   isTouching = false;
   didScrollGesture = false;
-  longPressFired = false;
-  clearLongPressTimer();
   scrollY = clampScrollY(scrollY);
   inertiaVelocity = 0;
   drawNow();
@@ -595,7 +524,7 @@ function onTouchCancel() {
 function onCanvasClick(e: MouseEvent) {
   // Ignore synthetic click synthesized right after touchEnd; never block mouse clicks on Windows touch laptops!
   if (Date.now() - lastTouchEndAt < 450) return;
-  handlePointTap(e.clientY, false);
+  handlePointTap(e.clientY);
 }
 
 function onCanvasMouseMove(e: MouseEvent) {
@@ -664,18 +593,13 @@ function seekToLyricLine(index: number, startMs: number) {
   emit('lineSeek');
 }
 
-function handlePointTap(clientY: number, isLongPress = false) {
-  const mode = settings.lyricSeekMode || 'tap';
-  if (mode === 'off' || mode === 'centerline') {
-    emit('tapBlank');
-    return;
-  }
-  if (mode === 'longpress' && !isLongPress) {
+function handlePointTap(clientY: number) {
+  if (settings.lyricSeekMode === 'off') {
     emit('tapBlank');
     return;
   }
   // 350ms post-scroll shield prevents accidental jump right after flicking lyrics
-  if (!isLongPress && Date.now() - lastScrollGestureEndAt < 350) {
+  if (Date.now() - lastScrollGestureEndAt < 350) {
     return;
   }
   const canvas = canvasRef.value;
@@ -686,7 +610,7 @@ function handlePointTap(clientY: number, isLongPress = false) {
   const rect = canvas.getBoundingClientRect();
   const localY = clientY - rect.top;
   // Bottom 28px safe guard strip prevents accidental lyric seek when reaching for progress bar / audio quality pill
-  if (!isLongPress && rect.height > 120 && localY > rect.height - 28) {
+  if (rect.height > 120 && localY > rect.height - 28) {
     return;
   }
 
@@ -710,7 +634,6 @@ function onWheel(e: WheelEvent) {
   alphasConverging = true;
   emit('userScroll');
   scrollY = clampScrollY(scrollY + e.deltaY * 0.85);
-  updateCenterlinePreview();
   scheduleAutoResume();
   drawNow();
   ensureRafRunning();
@@ -822,7 +745,6 @@ onUnmounted(() => {
   stopRaf();
   if (scrollResumeTimer) clearTimeout(scrollResumeTimer);
   if (tapPulseTimer) clearTimeout(tapPulseTimer);
-  clearLongPressTimer();
   resizeObserver?.disconnect();
   resizeObserver = null;
 });
@@ -865,27 +787,6 @@ onUnmounted(() => {
       @mouseleave="onCanvasMouseLeave"
       @click="onCanvasClick"
     />
-
-    <!-- Centerline Scroll Seek Bar (Issue #34: active in 'centerline' mode during manual lyric scroll) -->
-    <div
-      v-if="centerlinePreview.visible"
-      class="krc-centerline-bar"
-      data-lyric-centerline-bar
-      @click.stop
-      @touchstart.stop
-    >
-      <span class="krc-centerline-time tabular-nums">{{ centerlinePreview.timeLabel }}</span>
-      <span class="krc-centerline-rule" />
-      <button
-        type="button"
-        class="krc-centerline-play am-tap"
-        aria-label="跳转到当前高亮歌词进度"
-        data-lyric-centerline-play
-        @click.stop="commitCenterlineSeek"
-      >
-        ▶
-      </button>
-    </div>
 
     <!-- Desktop Hover Timestamp Seek Indicator Pill (Click anywhere on hovered line to seek) -->
     <div

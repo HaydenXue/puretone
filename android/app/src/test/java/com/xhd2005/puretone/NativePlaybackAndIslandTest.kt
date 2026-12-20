@@ -593,4 +593,107 @@ class NativePlaybackAndIslandTest {
         val bomBytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "[00:00.50]离线LRC".toByteArray(Charsets.UTF_8)
         assertEquals("[00:00.50]离线LRC", com.xhd2005.puretone.plugins.LocalAudioTagParser.decodeTextBytesAuto(bomBytes))
     }
+
+    @Test
+    fun localAudioTagParser_extractsEmbeddedMp3ApicAndFlacPictureCoversOffline() {
+        fun writeBe32(dst: java.io.ByteArrayOutputStream, v: Int) {
+            dst.write((v ushr 24) and 0xFF)
+            dst.write((v ushr 16) and 0xFF)
+            dst.write((v ushr 8) and 0xFF)
+            dst.write(v and 0xFF)
+        }
+
+        // Synthetic 128-byte JPEG & PNG payloads with valid signatures
+        val fakeJpeg = ByteArray(128) { idx ->
+            when (idx) {
+                0 -> 0xFF.toByte()
+                1 -> 0xD8.toByte()
+                2 -> 0xFF.toByte()
+                3 -> 0xE0.toByte()
+                else -> (idx and 0x7F).toByte()
+            }
+        }
+        val fakePng = ByteArray(128) { idx ->
+            when (idx) {
+                0 -> 0x89.toByte()
+                1 -> 0x50.toByte()
+                2 -> 0x4E.toByte()
+                3 -> 0x47.toByte()
+                else -> ((idx * 3) and 0x7F).toByte()
+            }
+        }
+
+        // 1. Synthetic MP3 ID3v2.3 with APIC Front Cover (picType = 3)
+        val apicPayload = java.io.ByteArrayOutputStream().apply {
+            write(0) // ISO-8859-1 encoding
+            write("image/jpeg".toByteArray(Charsets.ISO_8859_1))
+            write(0) // NUL mime terminator
+            write(3) // Picture type: Front Cover
+            write("cover".toByteArray(Charsets.ISO_8859_1))
+            write(0) // NUL description terminator
+            write(fakeJpeg)
+        }.toByteArray()
+
+        val framesOut = java.io.ByteArrayOutputStream().apply {
+            write("APIC".toByteArray(Charsets.ISO_8859_1))
+            writeBe32(this, apicPayload.size)
+            write(0); write(0)
+            write(apicPayload)
+        }.toByteArray()
+
+        val tagSize = framesOut.size
+        val id3Bytes = java.io.ByteArrayOutputStream().apply {
+            write("ID3".toByteArray(Charsets.ISO_8859_1))
+            write(3); write(0); write(0) // v2.3.0
+            write((tagSize ushr 21) and 0x7F)
+            write((tagSize ushr 14) and 0x7F)
+            write((tagSize ushr 7) and 0x7F)
+            write(tagSize and 0x7F)
+            write(framesOut)
+        }.toByteArray()
+
+        val extractedMp3Cover = com.xhd2005.puretone.plugins.LocalAudioTagParser.extractEmbeddedCoverBytes(
+            java.io.ByteArrayInputStream(id3Bytes),
+            "MP3",
+        )
+        assertNotNull("Expected pure-Kotlin ID3v2 APIC cover bytes", extractedMp3Cover)
+        assertEquals(fakeJpeg.size, extractedMp3Cover!!.size)
+        assertEquals(0xFF.toByte(), extractedMp3Cover[0])
+        assertEquals(0xD8.toByte(), extractedMp3Cover[1])
+
+        // 2. Synthetic FLAC with METADATA_BLOCK_PICTURE (blockType = 6, picType = 3 Front Cover PNG)
+        val mime = "image/png".toByteArray(Charsets.US_ASCII)
+        val desc = "front".toByteArray(Charsets.UTF_8)
+        val picPayload = java.io.ByteArrayOutputStream().apply {
+            writeBe32(this, 3) // Front Cover
+            writeBe32(this, mime.size)
+            write(mime)
+            writeBe32(this, desc.size)
+            write(desc)
+            writeBe32(this, 500) // width
+            writeBe32(this, 500) // height
+            writeBe32(this, 24)  // depth
+            writeBe32(this, 0)   // colors
+            writeBe32(this, fakePng.size)
+            write(fakePng)
+        }.toByteArray()
+
+        val flacBytes = java.io.ByteArrayOutputStream().apply {
+            write("fLaC".toByteArray(Charsets.US_ASCII))
+            write(0x80 or 6) // last block + PICTURE
+            write((picPayload.size ushr 16) and 0xFF)
+            write((picPayload.size ushr 8) and 0xFF)
+            write(picPayload.size and 0xFF)
+            write(picPayload)
+        }.toByteArray()
+
+        val extractedFlacCover = com.xhd2005.puretone.plugins.LocalAudioTagParser.extractEmbeddedCoverBytes(
+            java.io.ByteArrayInputStream(flacBytes),
+            "FLAC",
+        )
+        assertNotNull("Expected pure-Kotlin FLAC METADATA_BLOCK_PICTURE cover bytes", extractedFlacCover)
+        assertEquals(fakePng.size, extractedFlacCover!!.size)
+        assertEquals(0x89.toByte(), extractedFlacCover[0])
+        assertEquals(0x50.toByte(), extractedFlacCover[1])
+    }
 }

@@ -105,8 +105,8 @@ describe('MELUNE v2.8.0 Final 8-Pillar Master Overhaul', () => {
     expect(settings.isDesktopPluginPinnedToSidebar(sheetPlugin)).toBe(true);
 
     const settingsView = read('src/desktop/views/DesktopSettingsView.vue');
-    expect(settingsView).toContain('data-settings-sidebar-customizer');
     expect(settingsView).toContain('data-settings-liquid-glass-selector');
+    expect(settingsView).not.toContain('data-settings-sidebar-customizer');
   });
 
   it('Pillar 6: ships PC Apple springs, 4-tier responsive scaling, and macOS 26 Tahoe Liquid Glass presets', () => {

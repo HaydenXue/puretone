@@ -195,7 +195,7 @@ describe('MELUNE Desktop Round 8 — Editorial Redesign, Plugin Isolation & Nati
     expect(css).toContain('scale(0.972)');
 
     const settingsViewSrc = read('src/desktop/views/DesktopSettingsView.vue');
-    expect(settingsViewSrc).toContain('data-settings-immersive-motion-toggle');
+    expect(settingsViewSrc).toContain('data-settings-liquid-glass-selector');
     expect(settingsViewSrc).toContain('getDesktopVisibleInstalledPlugins');
   });
 
