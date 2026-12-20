@@ -1,14 +1,14 @@
 {
-  "version": "2.8.6-beta.4",
-  "tag": "v2.8.6-beta.4",
+  "version": "2.8.6-beta.5",
+  "tag": "v2.8.6-beta.5",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.6-beta.4 (Beta)",
+  "title": "弥音 · MELUNE v2.8.6-beta.5 (Beta)",
   "publishedAt": "2026-12-20",
-  "releaseNotes": "### 专属 `.melune` 离线插件包 · 微信/系统一键打开确认安装\n\n#### 重点更新\n- **统一使用专属 `.melune` 后缀**：导出单个插件和全量备份现在统一保存为 `.melune` 离线包，同时完全兼容导入旧版 `.melune-ext.json` / `.melune-pack.json` 文件。\n- **彻底纯净离线、不再携带 GitHub 残留链接**：导出离线包时自动清理原来的 `downloadUrl` 与 `homepage`，真正做到单文件纯本地离线分享与安装，不依赖任何线上仓库。\n- **支持全端系统文件关联（点一下就能装）**：在微信、QQ、系统文件管理器收到好友发来的 `.melune` 文件，直接选择「用弥音打开」即可唤起弥音（iOS 同时支持隔空投送与「文件」App 原生分享导出）。\n- **新增本地导入安全确认卡片**：打开或导入 `.melune` 文件时，会先弹出清晰的确认框展示插件名、版本、包含数量、SHA-256 校验结果与声明权限，确认后再写入并启用，防止误点安装。\n\n#### 细节优化\n- **修复手机文件选择器灰选自定义后缀问题**：优化 Android / iOS 本地文件选取过滤策略，在系统文件管理器里可以直接点选 `.melune` 离线包。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.4",
-  "apkFileName": "MELUNE-v2.8.6-beta.4-release.apk",
-  "apkSizeBytes": 10963201,
-  "apkSha256": "4e5839b5f0de0cc0f2d5b22e2654a638183c33b260e1bbb093dd6bb2a787dfd0",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6-beta.4/MELUNE-v2.8.6-beta.4-release.apk"
+  "releaseNotes": "### vivo 原子岛 / 原子随身听满血适配 · 封面视界 3D 零闪屏 · 6 项真机反馈修复 · 官方 QQ 群\n\n#### 重点新特性与适配\n- **vivo OriginOS 原子岛 / 原子随身听满血适配**：完整写入 `vivomusicmix` `4095` 全能力位、`lrc_change` 整段 LRC 歌词同步、真实流时长回写、`overallRating` 红心状态双向同步、循环切换及「当前播放 / 我喜欢 / 本地音乐」三大列表（`vivomusicmix_*_list`）点歌直播，并补齐 480px HTTPS 封面地址；在系统「原子随身听 → 设置 → 播放器来源」勾选弥音后即可正常显示封面、进度条、红心收藏、歌单列表与歌词。\n- **全厂商灵动岛 / 状态栏实时歌词默认即用且不篡改歌手名**：默认开启非侵入式的系统胶囊与状态栏实时歌词推送（OriginOS 原子岛 / ColorOS 流体云 / HyperOS 超级岛 / Flyme 状态栏 / JoviInCar 车联），不再强行把锁屏卡片的歌手栏改写成歌词，也不再因逐句替换媒体项导致进度条抖动；Android 设置页新增按机型识别的 1 行引导与一键直达系统实时通知/原子岛开启页。\n\n#### 重点修复\n- **封面视界 3D 专辑滑动不再闪屏**：锁定 3D 卡片合成层矩阵并改用常驻中央黑胶锚点与分档层级排序，彻底消除滑动经过正中瞬间的 GPU 合成层切换闪烁。\n- **修复「我喜欢」封面不随最新红心更新（Issue #58）**：红心收藏、取消收藏及歌单同步后，「我喜欢」卡片与歌单页头会自动同步为最新收藏歌曲的专辑封面，并持久化防云端旧缓存回滚。\n- **修复单曲移出歌单入口难找 & 通知栏按钮对比度（Issue #55）**：将红色「从当前歌单移出」提至歌曲操作弹窗主列表「添加到歌单」正下方，同时补齐缺失 `fileId` 时的自动按 hash 解析；压低 Android 媒体通知栏强调色亮度上限，修复 OriginOS 5 下通知栏控制按钮发白难辨。\n- **修复 TV / 车机二级页按遥控器返回键直接退到桌面（Issue #56）**：接入壳层返回栈拦截，弹窗 → KTV/全屏 → 榜单/歌单详情 → 非主页标签逐级平滑回退。\n- **修复 HyperOS 4 歌词海报下拉松手残影撕裂（Issue #57）**：移动端海报预览改为静态解码图像帧渲染，彻底消除拖拽 `margin-bottom` 过程中的 HWUI 画布撕裂。\n- **修复居中歌词 5 秒后字号突然变大 & 安卓右侧时间胶囊卡住（Issue #54 / #34）**：歌词字号改按舞台几何计算不再因底部栏隐藏跳变；右侧悬浮跳转时间胶囊限定仅桌面精确指针且开启歌词点击跳转时显示。\n\n#### 界面精简与社区入口\n- **精简四端「关于」品牌卡片**：移除冗长的品牌理念双栏说明，全端统一回归经典标语「音乐终会停止，余音却可以绵延。」。\n- **新增官方 QQ 群一键复制**：四端关于页同步展示官方交流群（`1136216873`）与信息通知群（`1140527028`），点击即可复制群号。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6-beta.5",
+  "apkFileName": "MELUNE-v2.8.6-beta.5-release.apk",
+  "apkSizeBytes": 10976415,
+  "apkSha256": "edb649e559a3362130302259d545b0f2bebf7fdf06dec2a6b35e4f96229094c6",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6-beta.5/MELUNE-v2.8.6-beta.5-release.apk"
 }
