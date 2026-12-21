@@ -389,7 +389,7 @@ onMounted(() => {
 });
 
 // Track active landscape sub-mode / opacity so opaque plugin stages pause hidden FluidCoverBackground (saves GPU!)
-const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow'>('studio');
+const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow' | 'clock'>('studio');
 const activeLandscapeOpaque = ref(false);
 
 // Shared Chorus Climax marker unified from player store (KuGou climax -> native acoustic -> lyric/golden fallback)
@@ -1738,21 +1738,29 @@ function handleClearQueue() {
   ui.showToast(t('np.queueCleared'));
 }
 
+const hasBlockingOverlaySheet = computed(() =>
+  Boolean(
+    ui.audioEffectSheetOpen ||
+      ui.commentsSheetSong ||
+      ui.actionSheetSong ||
+      (ui.addToPlaylistSongs && ui.addToPlaylistSongs.length > 0) ||
+      ui.lyricPosterSong ||
+      ui.listeningReceiptOpen ||
+      ui.listenTogetherOpen ||
+      ui.unblockModalSong ||
+      ui.accountSheetOpen ||
+      ui.loginModalOpen ||
+      ui.artistPickerCandidates ||
+      ui.portraitCoverWallOpen,
+  ),
+);
+
 const fluidBgActive = computed(
   () =>
     ui.nowPlayingOpen &&
     !isLandscape.value &&
-    !ui.portraitCoverWallOpen &&
     ui.nowPlayingMode !== 'lyrics' &&
-    !ui.audioEffectSheetOpen &&
-    !ui.commentsSheetSong &&
-    !ui.actionSheetSong &&
-    !(ui.addToPlaylistSongs && ui.addToPlaylistSongs.length > 0) &&
-    !ui.lyricPosterSong &&
-    !ui.unblockModalSong &&
-    !ui.accountSheetOpen &&
-    !ui.loginModalOpen &&
-    !ui.artistPickerCandidates,
+    !hasBlockingOverlaySheet.value,
 );
 
 function openAudioEffectSheet() {
@@ -2112,7 +2120,7 @@ onUnmounted(() => {
             }"
           >
             <KrcLyricsView
-              :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics'"
+              :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
               @user-scroll="ui.lyricAppearanceOpen = false; onLyricsUserScroll()"
               @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
               @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
@@ -2741,7 +2749,7 @@ onUnmounted(() => {
               <div class="flex-1 min-h-0 relative overflow-hidden">
                 <KrcLyricsView
                   v-if="tabletRightTab === 'lyrics'"
-                  :active="ui.nowPlayingOpen && !isLandscape && isTabletLandscapeSplit && tabletRightTab === 'lyrics'"
+                  :active="ui.nowPlayingOpen && !isLandscape && isTabletLandscapeSplit && tabletRightTab === 'lyrics' && !hasBlockingOverlaySheet"
                 />
 
                 <div v-else class="h-full am-scroll px-4 pb-4 space-y-1">

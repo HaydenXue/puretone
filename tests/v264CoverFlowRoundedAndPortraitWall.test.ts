@@ -71,12 +71,11 @@ describe('v2.6.4-beta.2 Pinhole Rounded 3D CoverFlow, Distinct Folia Lyrics & Po
 
     const cfVue = read('src/components/CoverFlowStage.vue');
     expect(cfVue).toContain('data-coverflow-deck');
-    expect(cfVue).toContain('perspective(920px)');
-    expect(cfVue).toContain('rotateY(');
-    expect(cfVue).toContain('is-idle-hidden');
+    expect(cfVue).toContain('data-coverflow-canvas');
+    expect(cfVue).toContain('drawPerspectiveCard');
+    expect(cfVue).toContain('is-idle');
     expect(cfVue).not.toContain('preserve-3d');
-    expect(cfVue).not.toContain('getReflectionCanvas');
-    expect(cfVue).not.toContain('drawPerspectiveTiltedCard');
+    expect(cfVue).not.toContain('-webkit-mask-image');
     expect(cfVue).not.toContain('will-change');
     expect(cfVue).not.toContain('v-html');
     expect(cfVue).not.toContain('aspect-ratio');

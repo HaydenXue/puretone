@@ -74,7 +74,7 @@ export function computeFolia2DLayout(
   const len = queue.length;
   if (len === 0) return null;
 
-  const cellSize = Math.max(84, Math.min(168, Math.round(cellSizePx) || 112));
+  const cellSize = Math.max(72, Math.min(168, Math.round(cellSizePx) || 112));
   const rawGap = Number.isFinite(gapPx) ? Math.round(gapPx) : 4;
   const gap = Math.max(0, Math.min(8, rawGap));
   const stride = cellSize + gap;
@@ -247,17 +247,20 @@ export function computeVisibleFoliaCells(
 
 /**
  * Computes clamped camera (camX, camY) that centers the hero 2x2 tile cleanly inside the viewport.
+ * Optional `opticalOffsetX` shifts the hero left when a half-exposed vinyl disc protrudes right,
+ * keeping the combined [2x2 cover + vinyl disc] optically dead-center!
  */
 export function computeCenteredHeroCamera(
   layout: Folia2DLayout,
   viewportW: number,
   viewportH: number,
   zoom = 1,
+  opticalOffsetX = 0,
 ): { camX: number; camY: number } {
   const z = clampFoliaZoom(zoom);
   const heroCx = (layout.hero.x + layout.hero.width / 2) * z;
   const heroCy = (layout.hero.y + layout.hero.height / 2) * z;
-  const rawX = viewportW / 2 - heroCx;
+  const rawX = viewportW / 2 - heroCx + opticalOffsetX;
   const rawY = viewportH / 2 - heroCy;
   return clampFoliaCamera(layout, rawX, rawY, viewportW, viewportH, 12, z);
 }
@@ -404,12 +407,39 @@ export function computeMosaicSpriteCapacity(visibleCount: number): number {
   return Math.max(384, safeCount * 2);
 }
 
-export function resolveFoliaTileSize(viewportW: number, viewportH: number): number {
+export type FoliaMosaicDensity = 'auto' | 'compact' | 'spacious';
+
+export function resolveFoliaTileSize(
+  viewportW: number,
+  viewportH: number,
+  density: FoliaMosaicDensity = 'auto',
+): number {
   const w = viewportW || 800;
   const h = viewportH || 390;
   const minDim = Math.max(240, Math.min(w, h));
+  const densityScale = density === 'compact' ? 0.84 : density === 'spacious' ? 1.14 : 1;
+
+  // Wide Desktop / 2K+ Display (preserves >= 140px at 2560x1440!)
   if (w >= 1100 && h >= 640) {
-    return Math.max(120, Math.min(164, Math.round(minDim * 0.145)));
+    const base = Math.max(120, Math.min(164, Math.round(minDim * 0.145)));
+    return Math.max(96, Math.min(168, Math.round(base * densityScale)));
   }
-  return Math.max(92, Math.min(138, Math.round((minDim - 44) / 2.25)));
+
+  // Mobile Landscape (e.g. 844x390): shrink 2x2 Hero to ~154-186px so a full surrounding ring of covers
+  // stays cleanly visible on all 4 sides without colliding against the top HUD or bottom floating dock!
+  if (h < 500 && w > h) {
+    const safeUsableH = Math.max(180, h - 134);
+    const base = Math.max(76, Math.min(94, Math.round(safeUsableH * 0.35)));
+    return Math.max(72, Math.min(116, Math.round(base * densityScale)));
+  }
+
+  // Mobile Portrait (e.g. 390x844): comfortably shows 4 columns across with crisp 2x2 Hero
+  if (w < 560) {
+    const base = Math.max(82, Math.min(104, Math.round((w - 24) / 4.2)));
+    return Math.max(72, Math.min(126, Math.round(base * densityScale)));
+  }
+
+  // Tablet / Mid-size window
+  const base = Math.max(92, Math.min(134, Math.round((minDim - 44) / 3.4)));
+  return Math.max(78, Math.min(156, Math.round(base * densityScale)));
 }

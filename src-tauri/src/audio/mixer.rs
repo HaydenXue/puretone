@@ -300,6 +300,7 @@ pub struct MixerSharedState {
     pub dsp: Mutex<MeluneDspProcessor>,
     pub decks: Mutex<DualDeckSlots>,
     pub stream_error_flag: Arc<AtomicBool>,
+    pub bit_perfect_bypass: AtomicBool,
     last_out_l_bits: AtomicU32,
     last_out_r_bits: AtomicU32,
 }
@@ -334,8 +335,29 @@ impl MixerSharedState {
             dsp_atomics,
             decks: Mutex::new(DualDeckSlots::default()),
             stream_error_flag: Arc::new(AtomicBool::new(false)),
+            bit_perfect_bypass: AtomicBool::new(false),
             last_out_l_bits: AtomicU32::new(0.0_f32.to_bits()),
             last_out_r_bits: AtomicU32::new(0.0_f32.to_bits()),
+        }
+    }
+
+    pub fn notify_output_sample_rate(&self, sample_rate: u32) {
+        let sr = sample_rate.max(8_000);
+        self.output_sample_rate.store(sr, Ordering::Release);
+        self.stream_error_flag.store(false, Ordering::Release);
+        if let Ok(mut dsp) = self.dsp.lock() {
+            dsp.set_sample_rate(sr);
+        }
+        if let Ok(slots) = self.decks.lock() {
+            if let Some(d) = slots.primary.as_ref() {
+                d.control.commit_output_sample_rate_change(sr);
+            }
+            if let Some(d) = slots.fading_out.as_ref() {
+                d.control.commit_output_sample_rate_change(sr);
+            }
+            if let Some(d) = slots.staged_gapless.as_ref() {
+                d.control.commit_output_sample_rate_change(sr);
+            }
         }
     }
 
@@ -599,7 +621,23 @@ impl MixerSharedState {
 
         if any_audio_frames > 0 {
             let active_slice = &mut stereo[..any_audio_frames * 2];
-            if let Ok(mut dsp) = self.dsp.try_lock() {
+            if self.bit_perfect_bypass.load(Ordering::Acquire) {
+                // True Bit-Perfect Exclusive bypass: skip EQ, spatial convolver, loudness AGC,
+                // vocal removal, and output gain. Only apply linear volume attenuation when < 100%
+                // and sanitize non-finite samples so DAC hardware receives pristine PCM.
+                let vol = self.dsp_atomics.volume();
+                if vol < 0.999 {
+                    for s in active_slice.iter_mut() {
+                        *s = if s.is_finite() { (*s * vol).clamp(-1.0, 1.0) } else { 0.0 };
+                    }
+                } else {
+                    for s in active_slice.iter_mut() {
+                        if !s.is_finite() {
+                            *s = 0.0;
+                        }
+                    }
+                }
+            } else if let Ok(mut dsp) = self.dsp.try_lock() {
                 dsp.process_stereo_interleaved(active_slice);
             } else {
                 // CRITICAL anti-crackle guard: if DSP lock is briefly held (e.g., loading a spatial IR
@@ -666,6 +704,7 @@ impl MixerSharedState {
 pub struct PersistentAudioOutput {
     _stream: Stream,
     pub sample_rate: u32,
+    pub bit_depth: u16,
     pub device_name: String,
 }
 
@@ -673,33 +712,44 @@ pub fn open_persistent_output_stream(
     device: &Device,
     shared: Arc<MixerSharedState>,
 ) -> Result<PersistentAudioOutput, String> {
+    open_persistent_output_stream_with_rate(device, shared, None)
+}
+
+pub fn open_persistent_output_stream_with_rate(
+    device: &Device,
+    shared: Arc<MixerSharedState>,
+    preferred_sample_rate: Option<u32>,
+) -> Result<PersistentAudioOutput, String> {
     let default_cfg = device
         .default_output_config()
         .map_err(|e| format!("无法获取音频设备输出配置: {e}"))?;
-    let sample_rate = default_cfg.sample_rate().0.max(8_000);
+    let mut sample_rate = default_cfg.sample_rate().0.max(8_000);
     let out_channels = default_cfg.channels().max(1) as usize;
     let sample_format = default_cfg.sample_format();
-    let config: StreamConfig = default_cfg.into();
+    let bit_depth: u16 = match sample_format {
+        SampleFormat::F32 => 32,
+        SampleFormat::I16 | SampleFormat::U16 => 16,
+        _ => 16,
+    };
+    let mut config: StreamConfig = default_cfg.into();
+    if let Some(target_sr) = preferred_sample_rate.filter(|&r| r >= 8_000) {
+        if let Ok(ranges) = device.supported_output_configs() {
+            for r in ranges {
+                if r.channels() as usize == out_channels
+                    && r.sample_format() == sample_format
+                    && target_sr >= r.min_sample_rate().0
+                    && target_sr <= r.max_sample_rate().0
+                {
+                    config.sample_rate = cpal::SampleRate(target_sr);
+                    sample_rate = target_sr;
+                    break;
+                }
+            }
+        }
+    }
     let device_name = device.name().unwrap_or_else(|_| "Default Output".to_string());
 
-    shared
-        .output_sample_rate
-        .store(sample_rate, Ordering::Release);
-    shared.stream_error_flag.store(false, Ordering::Release);
-    if let Ok(mut dsp) = shared.dsp.lock() {
-        dsp.set_sample_rate(sample_rate);
-    }
-    if let Ok(slots) = shared.decks.lock() {
-        if let Some(d) = slots.primary.as_ref() {
-            d.control.commit_output_sample_rate_change(sample_rate);
-        }
-        if let Some(d) = slots.fading_out.as_ref() {
-            d.control.commit_output_sample_rate_change(sample_rate);
-        }
-        if let Some(d) = slots.staged_gapless.as_ref() {
-            d.control.commit_output_sample_rate_change(sample_rate);
-        }
-    }
+    shared.notify_output_sample_rate(sample_rate);
 
     let err_flag = shared.stream_error_flag.clone();
     let err_fn = move |err| {
@@ -802,6 +852,7 @@ pub fn open_persistent_output_stream(
     Ok(PersistentAudioOutput {
         _stream: stream,
         sample_rate,
+        bit_depth,
         device_name,
     })
 }

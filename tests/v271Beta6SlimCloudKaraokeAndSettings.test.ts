@@ -50,8 +50,8 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     ).toBe(false);
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 89');
-    expect(gradle).toContain('versionName "2.8.6-beta.5"');
+    expect(gradle).toContain('versionCode 90');
+    expect(gradle).toContain('versionName "2.8.6-beta.6"');
     expect(gradle).not.toContain('onnxruntime-android');
 
     const manifestXml = read('android/app/src/main/AndroidManifest.xml');
@@ -200,7 +200,7 @@ describe('v2.7.1-beta.6 APK Slimming, Cloud Accompany/Effects, Settings Refactor
     const registryPath = path.resolve(process.cwd(), '../melune-plugins/melune-registry.json');
     if (fs.existsSync(registryPath)) {
       const reg = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-      expect(reg.plugins).toHaveLength(7);
+      expect(reg.plugins).toHaveLength(8);
       expect(reg.plugins.some((p) => p.id === 'melune-sleep-timer')).toBe(false);
       expect(reg.plugins.some((p) => p.id === 'melune-karaoke')).toBe(false);
     }

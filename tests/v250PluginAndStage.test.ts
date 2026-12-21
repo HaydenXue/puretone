@@ -247,6 +247,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
       'melune-audio-match',
       'melune-connect',
       'melune-folia',
+      'melune-listen-together',
       'melune-local-music',
       'melune-lx-source-adapter',
       'melune-lyric-cleaner',

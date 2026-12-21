@@ -1274,6 +1274,47 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         notifyListeners("sleepTimerEnded", JSObject().put("mode", mode))
     }
 
+    @PluginMethod
+    fun setExclusiveAudioMode(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        ensureServiceBound(onTimeout = {
+            call.resolve(
+                JSObject()
+                    .put("requested", enabled)
+                    .put("active", false)
+                    .put("mode", "shared")
+                    .put("deviceName", "")
+                    .put("sampleRate", 48000)
+                    .put("bitDepth", 16)
+                    .put("isUsbDevice", false)
+                    .put("dspBypassed", false)
+                    .put("fallbackReason", "播放服务尚未就绪"),
+            )
+        }) { svc ->
+            val st = svc.setExclusiveAudioMode(enabled)
+            call.resolve(JSObject(st.toString()))
+        }
+    }
+
+    @PluginMethod
+    fun getExclusiveAudioStatus(call: PluginCall) {
+        ensureServiceBound(onTimeout = {
+            call.resolve(
+                JSObject()
+                    .put("requested", false)
+                    .put("active", false)
+                    .put("mode", "shared")
+                    .put("deviceName", "")
+                    .put("sampleRate", 48000)
+                    .put("bitDepth", 16)
+                    .put("isUsbDevice", false)
+                    .put("dspBypassed", false),
+            )
+        }) { svc ->
+            call.resolve(JSObject(svc.getExclusiveAudioStatusJson().toString()))
+        }
+    }
+
     override fun onAudioSpec(
         codec: String,
         sampleRate: Int,
@@ -1294,5 +1335,12 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 .put("outputSampleRate", outputSampleRate)
                 .put("trackSeq", trackSeq),
         )
+    }
+
+    override fun onExclusiveAudioStatus(status: JSONObject) {
+        try {
+            notifyListeners("exclusiveAudioStatus", JSObject(status.toString()))
+        } catch (_: Exception) {
+        }
     }
 }

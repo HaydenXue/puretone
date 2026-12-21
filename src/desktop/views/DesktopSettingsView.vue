@@ -613,7 +613,11 @@ async function onExportJsonFile() {
   exportingBackup.value = true;
   backupStatusNotice.value = null;
   try {
-    const raw = await exportLocalBackupJson(stats.exportSnapshot(), settings.exportSnapshot());
+    const raw = await exportLocalBackupJson(
+      stats.exportSnapshot(),
+      settings.exportSnapshot(),
+      pluginsStore.installed.map((p) => p.manifest.id),
+    );
     const fileName = `melune-backup-${new Date().toISOString().slice(0, 10)}.json`;
     const res = await echoSystem.saveBackupJsonFile(fileName, raw);
     if (res.saved) {
@@ -634,7 +638,11 @@ async function onExportJsonFile() {
 
 async function onCopyBackupJson() {
   backupStatusNotice.value = null;
-  const raw = await exportLocalBackupJson(stats.exportSnapshot(), settings.exportSnapshot());
+  const raw = await exportLocalBackupJson(
+    stats.exportSnapshot(),
+    settings.exportSnapshot(),
+    pluginsStore.installed.map((p) => p.manifest.id),
+  );
   try {
     await navigator.clipboard.writeText(raw);
     backupStatusNotice.value = { tone: 'success', text: t('desktop.settings.backupCopiedNotice') };
@@ -657,11 +665,22 @@ async function applyBackupRawJson(raw: string) {
     const result = await restoreLocalBackupJson(raw, {
       applyStats: (s) => stats.importSnapshot(s),
       applySettings: (s) => settings.importSnapshot(s),
+      onPluginConfigsRestored: async (pluginIds) => {
+        for (const pid of pluginIds) {
+          const rec = pluginsStore.installed.find((p) => p.manifest.id === pid && p.enabled);
+          if (rec) {
+            await pluginsStore.togglePluginEnabled(pid);
+            await pluginsStore.togglePluginEnabled(pid);
+          }
+        }
+      },
     });
-    const msg = t('desktop.settings.backupRestoreSuccess', {
+    const baseMsg = t('desktop.settings.backupRestoreSuccess', {
       plays: result.totalPlays,
       pinned: result.pinnedCount,
     });
+    const msg =
+      result.pluginConfigCount > 0 ? `${baseMsg}（含 ${result.pluginConfigCount} 款插件配置）` : baseMsg;
     backupStatusNotice.value = { tone: 'success', text: msg };
     pasteBackupJson.value = '';
     ui.showToast(msg);
@@ -1339,6 +1358,78 @@ function bandHeightPct(db: number): number {
                       </button>
                     </div>
                   </div>
+                </div>
+
+                <!-- Exclusive Audio / USB DAC Bit-Perfect Output -->
+                <div
+                  class="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[var(--dt-hairline)]"
+                  data-desktop-exclusive-audio
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[13.5px] font-medium text-[var(--text-primary)]">
+                        音频独占 / USB DAC 位完美直通
+                      </span>
+                      <span
+                        class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                        :class="
+                          player.exclusiveAudioStatus.active
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : settings.exclusiveAudioMode
+                              ? 'bg-amber-500/15 text-amber-500'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-tertiary)]'
+                        "
+                      >
+                        {{
+                          player.exclusiveAudioStatus.active
+                            ? player.exclusiveAudioStatus.mode === 'coreaudio-hog'
+                              ? 'CoreAudio 独占'
+                              : 'WASAPI 独占'
+                            : settings.exclusiveAudioMode
+                              ? '回退共享'
+                              : '共享模式'
+                        }}
+                      </span>
+                    </div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      绕过系统混音器与 SRC 重采样，按曲目原采样率直驱声卡 / USB DAC（开启后自动旁路 EQ 与空间音效）
+                    </div>
+                    <div
+                      v-if="settings.exclusiveAudioMode"
+                      class="mt-2 px-3 py-1.5 rounded-[10px] bg-[var(--bg-subtle)] text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span class="truncate">
+                        链路：{{ player.exclusiveAudioStatus.deviceName || selectedOutputDeviceLabel }} ·
+                        {{ ((player.exclusiveAudioStatus.sampleRate || 48000) / 1000).toFixed((player.exclusiveAudioStatus.sampleRate || 48000) % 1000 === 0 ? 0 : 1) }} kHz /
+                        {{ player.exclusiveAudioStatus.bitDepth || 24 }}-bit
+                      </span>
+                      <span
+                        v-if="player.exclusiveAudioStatus.fallbackReason"
+                        class="text-amber-500"
+                      >
+                        {{ player.exclusiveAudioStatus.fallbackReason }}
+                      </span>
+                      <span
+                        v-else-if="player.exclusiveAudioStatus.dspBypassed"
+                        class="text-emerald-500 font-semibold"
+                      >
+                        Bit-Perfect · DSP 已旁路
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="settings.exclusiveAudioMode"
+                    class="w-11 h-6 rounded-full p-0.5 transition-colors border-0 shrink-0 cursor-pointer"
+                    :class="settings.exclusiveAudioMode ? 'am-accent-bg' : 'bg-[var(--text-tertiary)]/30'"
+                    @click="settings.exclusiveAudioMode = !settings.exclusiveAudioMode"
+                  >
+                    <span
+                      class="block w-5 h-5 rounded-full bg-white shadow-sm transition-transform"
+                      :class="settings.exclusiveAudioMode ? 'translate-x-5' : 'translate-x-0'"
+                    />
+                  </button>
                 </div>
               </div>
             </div>

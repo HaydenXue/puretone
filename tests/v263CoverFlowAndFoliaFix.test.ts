@@ -85,7 +85,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     const cfVue = read('src/components/CoverFlowStage.vue');
     expect(cfVue).toContain('data-coverflow-deck');
     expect(cfVue).toContain('computeCoverFlowCanvasCard');
-    expect(cfVue).toContain('elementFromPoint');
+    expect(cfVue).toContain('data-coverflow-canvas');
     expect(cfVue).toContain('cf-bottom-bar');
     expect(cfVue).not.toContain('will-change');
     expect(cfVue).not.toContain('aspect-ratio');
@@ -119,10 +119,10 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(rendererVue).toContain('flex-wrap: wrap');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.6-beta.5');
+    expect(pkg.version).toBe('2.8.6-beta.6');
     expect(FALLBACK_APP_VERSION).toBe(pkg.version);
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 89');
+    expect(gradle).toContain('versionCode 90');
     expect(gradle).toContain(`versionName "${pkg.version}"`);
   });
 
@@ -133,7 +133,7 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.2.0');
+    expect(manifest.version).toBe('3.3.0');
     expect(manifest.name.length).toBeLessThanOrEqual(4);
 
     let landscapeStage = 'studio';

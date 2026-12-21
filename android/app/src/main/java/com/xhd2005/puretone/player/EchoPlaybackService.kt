@@ -15,7 +15,10 @@ import android.graphics.Color
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioMixerAttributes
+import androidx.annotation.RequiresApi
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -59,6 +62,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import org.json.JSONObject
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -188,6 +192,7 @@ interface PlayerBridgeListener {
         outputSampleRate: Int,
         trackSeq: Int,
     ) {}
+    fun onExclusiveAudioStatus(status: JSONObject) {}
 }
 
 @OptIn(UnstableApi::class)
@@ -620,11 +625,15 @@ class EchoPlaybackService : MediaLibraryService() {
                 bitDepth = bitDepth,
                 bitrateKbps = bitrateKbps,
                 channels = channels,
-                outputSampleRate = sampleRate,
+                outputSampleRate = if (exclusiveAudioActive && exclusiveOutputSampleRate > 0) exclusiveOutputSampleRate else sampleRate,
                 trackSeq = currentTrackSeq,
             )
             if (snap == latestAudioSpec) return
             latestAudioSpec = snap
+            if (exclusiveAudioEnabled && sampleRate > 0 && sampleRate != lastExclusiveTargetSampleRate) {
+                lastExclusiveTargetSampleRate = sampleRate
+                applyExclusiveAudioRoute(rebindAudioTrack = false)
+            }
             bridgeListener?.onAudioSpec(
                 codec = snap.codec,
                 sampleRate = snap.sampleRate,
@@ -816,6 +825,264 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private var audioDeviceCallbackRegisteredAtMs: Long = 0L
+
+    // USB DAC Exclusive / Android 14+ Bit-Perfect state
+    @Volatile private var exclusiveAudioEnabled: Boolean = false
+    @Volatile private var exclusiveAudioActive: Boolean = false
+    @Volatile private var exclusiveOutputSampleRate: Int = 0
+    @Volatile private var exclusiveOutputBitDepth: Int = 0
+    @Volatile private var exclusiveOutputMode: String = "shared"
+    @Volatile private var exclusiveOutputDeviceName: String = ""
+    @Volatile private var exclusiveIsUsbDevice: Boolean = false
+    @Volatile private var exclusiveFallbackReason: String? = null
+    @Volatile private var lastExclusiveTargetSampleRate: Int = 0
+    private var pinnedBitPerfectUsbDevice: AudioDeviceInfo? = null
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private object Android14BitPerfectHelper {
+        data class BitPerfectResult(
+            val ok: Boolean,
+            val sampleRate: Int = 0,
+            val bitDepth: Int = 0,
+            val reason: String? = null,
+        )
+
+        fun tryApply(
+            am: AudioManager,
+            device: AudioDeviceInfo,
+            desiredSampleRate: Int,
+        ): BitPerfectResult {
+            return try {
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val supported = am.getSupportedMixerAttributes(device)
+                val bitPerfectList = supported.filter {
+                    it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
+                }
+                if (bitPerfectList.isEmpty()) {
+                    return BitPerfectResult(
+                        ok = false,
+                        reason = "当前 USB DAC 驱动未声明 Bit-Perfect 通道，已启用定向直通并旁路内置 DSP",
+                    )
+                }
+                fun encodingRank(enc: Int): Int = when (enc) {
+                    AudioFormat.ENCODING_PCM_32BIT -> 5
+                    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 4
+                    AudioFormat.ENCODING_PCM_FLOAT -> 3
+                    AudioFormat.ENCODING_PCM_16BIT -> 2
+                    else -> 1
+                }
+                fun bitDepthForEncoding(enc: Int): Int = when (enc) {
+                    AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+                    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                    else -> 16
+                }
+                val chosen = bitPerfectList.maxWithOrNull(
+                    compareBy<AudioMixerAttributes>(
+                        { if (desiredSampleRate > 0 && it.format.sampleRate == desiredSampleRate) 1 else 0 },
+                        { encodingRank(it.format.encoding) },
+                        { it.format.sampleRate },
+                    ),
+                ) ?: bitPerfectList.first()
+
+                val applied = am.setPreferredMixerAttributes(attrs, device, chosen)
+                if (applied) {
+                    BitPerfectResult(
+                        ok = true,
+                        sampleRate = chosen.format.sampleRate,
+                        bitDepth = bitDepthForEncoding(chosen.format.encoding),
+                    )
+                } else {
+                    BitPerfectResult(
+                        ok = false,
+                        reason = "系统未能授予 USB Bit-Perfect 独占（可能被其他音频占用），已回退定向直通",
+                    )
+                }
+            } catch (e: Exception) {
+                BitPerfectResult(
+                    ok = false,
+                    reason = "USB Bit-Perfect 协商受限 (${e.message ?: "HAL"})，已回退定向直通",
+                )
+            }
+        }
+
+        fun clear(am: AudioManager, device: AudioDeviceInfo?) {
+            if (device == null) return
+            try {
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                am.clearPreferredMixerAttributes(attrs, device)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun findConnectedUsbOutputDevice(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+            ?: return null
+        return try {
+            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            outputs.firstOrNull { d ->
+                d.isSink && (
+                    d.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                        d.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        d.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                    )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getExclusiveAudioStatusJson(): JSONObject {
+        return JSONObject()
+            .put("requested", exclusiveAudioEnabled)
+            .put("active", exclusiveAudioActive)
+            .put("mode", exclusiveOutputMode)
+            .put("deviceName", exclusiveOutputDeviceName)
+            .put("sampleRate", exclusiveOutputSampleRate)
+            .put("bitDepth", exclusiveOutputBitDepth)
+            .put("isUsbDevice", exclusiveIsUsbDevice)
+            .put("dspBypassed", exclusiveAudioActive)
+            .put("fallbackReason", exclusiveFallbackReason ?: JSONObject.NULL)
+    }
+
+    fun setExclusiveAudioMode(enabled: Boolean): JSONObject {
+        exclusiveAudioEnabled = enabled
+        mainHandler.post {
+            applyExclusiveAudioRoute(rebindAudioTrack = true)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyExclusiveAudioRoute(rebindAudioTrack = true)
+        }
+        return getExclusiveAudioStatusJson()
+    }
+
+    private fun setAllDecksExclusiveBypass(bypass: Boolean, preferredUsb: AudioDeviceInfo?) {
+        if (!isPlayerReady()) return
+        for (deck in decks) {
+            deck.dsp.setExclusiveBypass(bypass)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    deck.player.setPreferredAudioDevice(preferredUsb)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun applyExclusiveAudioRoute(rebindAudioTrack: Boolean) {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+        val usbDevice = findConnectedUsbOutputDevice()
+        val desiredSr = latestAudioSpec?.sampleRate?.takeIf { it > 0 } ?: 0
+
+        if (!exclusiveAudioEnabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && am != null) {
+                Android14BitPerfectHelper.clear(am, pinnedBitPerfectUsbDevice)
+            }
+            pinnedBitPerfectUsbDevice = null
+            setAllDecksExclusiveBypass(bypass = false, preferredUsb = null)
+            exclusiveAudioActive = false
+            exclusiveOutputMode = "shared"
+            exclusiveOutputDeviceName = usbDevice?.productName?.toString()?.trim().orEmpty().ifEmpty { "系统默认音频输出" }
+            exclusiveOutputSampleRate = desiredSr.takeIf { it > 0 } ?: 48000
+            exclusiveOutputBitDepth = latestAudioSpec?.bitDepth?.takeIf { it > 0 } ?: 16
+            exclusiveIsUsbDevice = usbDevice != null
+            exclusiveFallbackReason = null
+            bridgeListener?.onExclusiveAudioStatus(getExclusiveAudioStatusJson())
+            return
+        }
+
+        if (usbDevice == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && am != null) {
+                Android14BitPerfectHelper.clear(am, pinnedBitPerfectUsbDevice)
+            }
+            pinnedBitPerfectUsbDevice = null
+            setAllDecksExclusiveBypass(bypass = false, preferredUsb = null)
+            exclusiveAudioActive = false
+            exclusiveOutputMode = "shared"
+            exclusiveOutputDeviceName = "未检测到 USB DAC / 小尾巴"
+            exclusiveOutputSampleRate = desiredSr.takeIf { it > 0 } ?: 48000
+            exclusiveOutputBitDepth = latestAudioSpec?.bitDepth?.takeIf { it > 0 } ?: 16
+            exclusiveIsUsbDevice = false
+            exclusiveFallbackReason = "等待插入 USB DAC / 小尾巴，插入后将自动启用位完美直通"
+            bridgeListener?.onExclusiveAudioStatus(getExclusiveAudioStatusJson())
+            return
+        }
+
+        val usbName = usbDevice.productName?.toString()?.trim().orEmpty().ifEmpty { "USB DAC" }
+        val maxRate = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val rates = usbDevice.sampleRates
+                when {
+                    rates.isEmpty() -> desiredSr.takeIf { it > 0 } ?: 48000
+                    desiredSr > 0 && rates.contains(desiredSr) -> desiredSr
+                    else -> rates.maxOrNull() ?: 48000
+                }
+            } else {
+                48000
+            }
+        } catch (_: Exception) {
+            48000
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && am != null) {
+            val res = Android14BitPerfectHelper.tryApply(am, usbDevice, desiredSr)
+            if (res.ok) {
+                pinnedBitPerfectUsbDevice = usbDevice
+                setAllDecksExclusiveBypass(bypass = true, preferredUsb = usbDevice)
+                exclusiveAudioActive = true
+                exclusiveOutputMode = "android-bit-perfect"
+                exclusiveOutputDeviceName = usbName
+                exclusiveOutputSampleRate = if (res.sampleRate > 0) res.sampleRate else maxRate
+                exclusiveOutputBitDepth = if (res.bitDepth > 0) res.bitDepth else 24
+                exclusiveIsUsbDevice = true
+                exclusiveFallbackReason = null
+            } else {
+                pinnedBitPerfectUsbDevice = null
+                setAllDecksExclusiveBypass(bypass = true, preferredUsb = usbDevice)
+                exclusiveAudioActive = true
+                exclusiveOutputMode = "android-usb-direct"
+                exclusiveOutputDeviceName = usbName
+                exclusiveOutputSampleRate = maxRate
+                exclusiveOutputBitDepth = latestAudioSpec?.bitDepth?.takeIf { it > 0 } ?: 24
+                exclusiveIsUsbDevice = true
+                exclusiveFallbackReason = res.reason
+            }
+        } else {
+            pinnedBitPerfectUsbDevice = null
+            setAllDecksExclusiveBypass(bypass = true, preferredUsb = usbDevice)
+            exclusiveAudioActive = true
+            exclusiveOutputMode = "android-usb-direct"
+            exclusiveOutputDeviceName = usbName
+            exclusiveOutputSampleRate = maxRate
+            exclusiveOutputBitDepth = latestAudioSpec?.bitDepth?.takeIf { it > 0 } ?: 24
+            exclusiveIsUsbDevice = true
+            exclusiveFallbackReason = "Android ${Build.VERSION.RELEASE} 不支持 API 34 原生位完美接口，已启用 USB DAC 定向直通并旁路内置 DSP"
+        }
+
+        if (rebindAudioTrack && isPlayerReady() && (exoPlayer.isPlaying || exoPlayer.playWhenReady) && fadingOutDeckIndex < 0) {
+            try {
+                val newSessionId = am?.generateAudioSessionId() ?: AudioManager.ERROR
+                if (newSessionId != AudioManager.ERROR && newSessionId > 0) {
+                    exoPlayer.audioSessionId = newSessionId
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        PlaybackFlightRecorder.record(
+            applicationContext,
+            "EXCLUSIVE_AUDIO_ROUTE",
+            "mode=$exclusiveOutputMode, device=$exclusiveOutputDeviceName, sr=$exclusiveOutputSampleRate, bits=$exclusiveOutputBitDepth",
+        )
+        bridgeListener?.onExclusiveAudioStatus(getExclusiveAudioStatusJson())
+    }
     private var audioRouteRecoveryRunnable: Runnable? = null
 
     private fun requestServiceAudioFocus(forceRefresh: Boolean = false): Boolean {
@@ -879,6 +1146,14 @@ class EchoPlaybackService : MediaLibraryService() {
                     if (name.isNotEmpty()) "$name(t=${d.type})" else "type=${d.type}"
                 }
                 scheduleAudioRouteRecovery(label)
+                if (exclusiveAudioEnabled && externalSinks.any {
+                        it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                    }
+                ) {
+                    mainHandler.postDelayed({ applyExclusiveAudioRoute(rebindAudioTrack = true) }, 450L)
+                }
                 if (bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()) {
                     val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
                     if (desktopLyricTimeline.isNotEmpty()) {
@@ -891,6 +1166,16 @@ class EchoPlaybackService : MediaLibraryService() {
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
                 if (removedDevices.isNullOrEmpty()) return
+                if (exclusiveAudioEnabled && removedDevices.any {
+                        it.isSink && (
+                            it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                            )
+                    }
+                ) {
+                    applyExclusiveAudioRoute(rebindAudioTrack = true)
+                }
                 if (!bluetoothCarLyricsEnabled) return
                 val hadBluetooth = removedDevices.any { it.isSink && isBluetoothMusicOutputDeviceType(it.type) }
                 if (hadBluetooth && !isBluetoothAudioSinkConnected()) {
@@ -980,7 +1265,7 @@ class EchoPlaybackService : MediaLibraryService() {
         if (wasPlaying && fadingOutDeckIndex < 0) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    exoPlayer.setPreferredAudioDevice(null)
+                    exoPlayer.setPreferredAudioDevice(if (exclusiveAudioActive) pinnedBitPerfectUsbDevice else null)
                 }
                 val newSessionId = am?.generateAudioSessionId() ?: AudioManager.ERROR
                 if (newSessionId != AudioManager.ERROR && newSessionId > 0) {
@@ -1590,11 +1875,15 @@ class EchoPlaybackService : MediaLibraryService() {
         prefix: String,
     ): List<MediaItem> {
         return list.mapIndexed { idx, track ->
+            val titleLabel = track.title.ifBlank { "未知歌曲" }
+            val artistLabel = track.artist.ifBlank { "未知歌手" }
             val meta = MediaMetadata.Builder()
-                .setTitle(track.title.ifBlank { "未知歌曲" })
-                .setDisplayTitle(track.title.ifBlank { "未知歌曲" })
-                .setArtist(track.artist.ifBlank { "未知歌手" })
+                .setTitle(titleLabel)
+                .setDisplayTitle(titleLabel)
+                .setSubtitle(artistLabel)
+                .setArtist(artistLabel)
                 .setAlbumTitle(track.album)
+                .setDescription(track.album.ifBlank { artistLabel })
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -1645,11 +1934,15 @@ class EchoPlaybackService : MediaLibraryService() {
     private fun buildLibraryQueueItems(): List<MediaItem> {
         if (nativeQueueCatalog.isNotEmpty()) {
             return nativeQueueCatalog.mapIndexed { idx, track ->
+                val titleLabel = track.title.ifBlank { "未知歌曲" }
+                val artistLabel = track.artist.ifBlank { "未知歌手" }
                 val meta = MediaMetadata.Builder()
-                    .setTitle(track.title.ifBlank { "未知歌曲" })
-                    .setDisplayTitle(track.title.ifBlank { "未知歌曲" })
-                    .setArtist(track.artist.ifBlank { "未知歌手" })
+                    .setTitle(titleLabel)
+                    .setDisplayTitle(titleLabel)
+                    .setSubtitle(artistLabel)
+                    .setArtist(artistLabel)
                     .setAlbumTitle(track.album)
+                    .setDescription(track.album.ifBlank { artistLabel })
                     .setIsBrowsable(false)
                     .setIsPlayable(true)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -1667,11 +1960,15 @@ class EchoPlaybackService : MediaLibraryService() {
             }
         }
         return queuedTracks.mapIndexed { idx, entry ->
+            val titleLabel = entry.metadata.title.ifBlank { "未知歌曲" }
+            val artistLabel = entry.metadata.artist.ifBlank { "未知歌手" }
             val meta = MediaMetadata.Builder()
-                .setTitle(entry.metadata.title)
-                .setDisplayTitle(entry.metadata.title)
-                .setArtist(entry.metadata.artist)
+                .setTitle(titleLabel)
+                .setDisplayTitle(titleLabel)
+                .setSubtitle(artistLabel)
+                .setArtist(artistLabel)
                 .setAlbumTitle(entry.metadata.album)
+                .setDescription(entry.metadata.album.ifBlank { artistLabel })
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -1691,11 +1988,15 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private fun buildLibraryHistoryItems(): List<MediaItem> {
         return previousTracksHistory.toList().reversed().mapIndexed { idx, entry ->
+            val titleLabel = entry.metadata.title.ifBlank { "未知歌曲" }
+            val artistLabel = entry.metadata.artist.ifBlank { "未知歌手" }
             val meta = MediaMetadata.Builder()
-                .setTitle(entry.metadata.title)
-                .setDisplayTitle(entry.metadata.title)
-                .setArtist(entry.metadata.artist)
+                .setTitle(titleLabel)
+                .setDisplayTitle(titleLabel)
+                .setSubtitle(artistLabel)
+                .setArtist(artistLabel)
                 .setAlbumTitle(entry.metadata.album)
+                .setDescription(entry.metadata.album.ifBlank { artistLabel })
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -2509,6 +2810,10 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && pinnedBitPerfectUsbDevice != null) {
+            audioManager?.let { Android14BitPerfectHelper.clear(it, pinnedBitPerfectUsbDevice) }
+            pinnedBitPerfectUsbDevice = null
+        }
         PlaybackFlightRecorder.record(applicationContext, "SERVICE_DESTROY", "seq=$currentTrackSeq")
         resetTrackVariantStateForNewTrack()
         cancelFade()
@@ -5687,8 +5992,9 @@ class EchoPlaybackService : MediaLibraryService() {
             .setTitle(resolvedTitle)
             .setDisplayTitle(resolvedTitle)
             .setArtist(artistSubtitle)
-            .setSubtitle(meta.album)
+            .setSubtitle(artistSubtitle.ifBlank { meta.album })
             .setAlbumTitle(meta.album)
+            .setDescription(meta.album.ifBlank { artistSubtitle })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setUserRating(HeartRating(isCurrentFavorite))
             .setOverallRating(HeartRating(isCurrentFavorite))

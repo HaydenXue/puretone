@@ -16,6 +16,9 @@ import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconDisc from '@iconify/icons-tabler/disc';
 import iconUser from '@iconify/icons-tabler/user';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
+import iconArrowsSort from '@iconify/icons-tabler/arrows-sort';
+import iconArrowUp from '@iconify/icons-tabler/arrow-up';
+import iconArrowDown from '@iconify/icons-tabler/arrow-down';
 import type { LocalAudioFolderInfo, LocalAudioTrackInfo } from '@/native/echoSystem';
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopRuntime } from '@/platform/runtime';
@@ -41,6 +44,65 @@ const ui = useUiStore();
 const { t } = useI18n();
 
 type LocalViewMode = 'songs' | 'favorites' | 'albums' | 'artists' | 'folders';
+type LocalSortKey = 'dateAdded' | 'title' | 'artist' | 'album' | 'duration' | 'sizeBytes';
+type LocalSortOrder = 'desc' | 'asc';
+
+const LOCAL_SORT_STORAGE_KEY = 'melune.desktop.local.sort.v1';
+const LOCAL_SORT_OPTIONS: ReadonlyArray<{ id: LocalSortKey; label: string; defaultOrder: LocalSortOrder }> = [
+  { id: 'dateAdded', label: '最新添加', defaultOrder: 'desc' },
+  { id: 'title', label: '歌名', defaultOrder: 'asc' },
+  { id: 'artist', label: '歌手', defaultOrder: 'asc' },
+  { id: 'album', label: '专辑', defaultOrder: 'asc' },
+  { id: 'duration', label: '时长', defaultOrder: 'desc' },
+  { id: 'sizeBytes', label: '大小', defaultOrder: 'desc' },
+];
+
+function loadSavedLocalSort(): { by: LocalSortKey; order: LocalSortOrder } {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_SORT_STORAGE_KEY) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const validBy = LOCAL_SORT_OPTIONS.some((o) => o.id === parsed?.by)
+        ? (parsed.by as LocalSortKey)
+        : 'dateAdded';
+      const validOrder: LocalSortOrder = parsed?.order === 'asc' ? 'asc' : 'desc';
+      return { by: validBy, order: validOrder };
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return { by: 'dateAdded', order: 'desc' };
+}
+
+const initialSort = loadSavedLocalSort();
+const sortBy = ref<LocalSortKey>(initialSort.by);
+const sortOrder = ref<LocalSortOrder>(initialSort.order);
+
+function persistLocalSort() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LOCAL_SORT_STORAGE_KEY, JSON.stringify({ by: sortBy.value, order: sortOrder.value }));
+    }
+  } catch {
+    // ignore storage write error
+  }
+}
+
+function selectLocalSort(nextBy: LocalSortKey) {
+  if (sortBy.value === nextBy) {
+    sortOrder.value = sortOrder.value === 'desc' ? 'asc' : 'desc';
+  } else {
+    sortBy.value = nextBy;
+    const opt = LOCAL_SORT_OPTIONS.find((o) => o.id === nextBy);
+    sortOrder.value = opt ? opt.defaultOrder : 'desc';
+  }
+  persistLocalSort();
+}
+
+function toggleLocalSortOrder() {
+  sortOrder.value = sortOrder.value === 'desc' ? 'asc' : 'desc';
+  persistLocalSort();
+}
 
 const { scanning, hasScanned, customFolders, tracks, discoveredFolders } = storeToRefs(localLib);
 const matchingCovers = ref(false);
@@ -83,7 +145,7 @@ const missingCoverCount = computed(() =>
 const filteredTracks = computed<LocalAudioTrackInfo[]>(() => {
   const q = keyword.value.trim().toLowerCase();
   const group = drillGroup.value;
-  return tracks.value.filter((tr) => {
+  const list = tracks.value.filter((tr) => {
     if (viewMode.value === 'favorites' && !group) {
       if (!player.isSongFavorite(localTrackToSong(tr))) return false;
     }
@@ -106,6 +168,31 @@ const filteredTracks = computed<LocalAudioTrackInfo[]>(() => {
       tr.album.toLowerCase().includes(q) ||
       tr.fileName.toLowerCase().includes(q)
     );
+  });
+
+  const dir = sortOrder.value === 'asc' ? 1 : -1;
+  const key = sortBy.value;
+  return [...list].sort((a, b) => {
+    let cmp = 0;
+    if (key === 'dateAdded') {
+      cmp = Number(a.dateAdded || 0) - Number(b.dateAdded || 0);
+    } else if (key === 'duration') {
+      cmp = Number(a.duration || 0) - Number(b.duration || 0);
+    } else if (key === 'sizeBytes') {
+      cmp = Number(a.sizeBytes || 0) - Number(b.sizeBytes || 0);
+    } else if (key === 'artist') {
+      cmp = String(a.artist || '').localeCompare(String(b.artist || ''), 'zh-Hans-CN', { numeric: true });
+    } else if (key === 'album') {
+      cmp = String(a.album || '').localeCompare(String(b.album || ''), 'zh-Hans-CN', { numeric: true });
+    } else {
+      cmp = String(a.title || a.fileName || '').localeCompare(String(b.title || b.fileName || ''), 'zh-Hans-CN', {
+        numeric: true,
+      });
+    }
+    if (cmp !== 0) return cmp * dir;
+    return String(a.title || a.fileName || '').localeCompare(String(b.title || b.fileName || ''), 'zh-Hans-CN', {
+      numeric: true,
+    });
   });
 });
 
@@ -450,24 +537,58 @@ onUnmounted(() => {
           </template>
         </div>
 
-        <div
-          class="h-8.5 w-full lg:w-[236px] px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)] focus-within:border-[var(--accent)] flex items-center gap-2 shrink-0 transition-colors"
-        >
-          <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
-          <input
-            v-model="keyword"
-            type="text"
-            :placeholder="t('desktop.local.searchPlaceholder')"
-            class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
-          />
-          <button
-            v-if="keyword"
-            type="button"
-            class="w-4 h-4 rounded-full border-0 bg-transparent text-[var(--text-tertiary)] flex items-center justify-center cursor-pointer"
-            @click="keyword = ''"
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <div
+            v-if="viewMode === 'songs' || viewMode === 'favorites' || drillGroup"
+            class="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)]"
+            data-desktop-local-sort-bar
           >
-            <Icon :icon="iconX" class="w-3 h-3" />
-          </button>
+            <Icon :icon="iconArrowsSort" class="w-3.5 h-3.5 text-[var(--text-tertiary)] ml-1.5 shrink-0" />
+            <button
+              v-for="opt in LOCAL_SORT_OPTIONS"
+              :key="opt.id"
+              type="button"
+              class="h-7 px-2 rounded-md border-0 text-[11.5px] font-medium cursor-pointer transition-colors"
+              :class="
+                sortBy === opt.id
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
+                  : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              "
+              :data-local-sort-opt="opt.id"
+              @click="selectLocalSort(opt.id)"
+            >
+              {{ opt.label }}
+            </button>
+            <button
+              type="button"
+              class="w-7 h-7 rounded-md border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors"
+              :title="sortOrder === 'desc' ? '当前：降序（点击切升序）' : '当前：升序（点击切降序）'"
+              data-local-sort-order-btn
+              @click="toggleLocalSortOrder"
+            >
+              <Icon :icon="sortOrder === 'desc' ? iconArrowDown : iconArrowUp" class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div
+            class="h-8.5 w-full lg:w-[216px] px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)] focus-within:border-[var(--accent)] flex items-center gap-2 shrink-0 transition-colors"
+          >
+            <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+            <input
+              v-model="keyword"
+              type="text"
+              :placeholder="t('desktop.local.searchPlaceholder')"
+              class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+            />
+            <button
+              v-if="keyword"
+              type="button"
+              class="w-4 h-4 rounded-full border-0 bg-transparent text-[var(--text-tertiary)] flex items-center justify-center cursor-pointer"
+              @click="keyword = ''"
+            >
+              <Icon :icon="iconX" class="w-3 h-3" />
+            </button>
+          </div>
         </div>
       </section>
 

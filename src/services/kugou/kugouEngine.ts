@@ -667,6 +667,11 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   }),
   '/search/lyric': () => import('@kugou/module/search_lyric.js'),
   '/lyric': () => import('@kugou/module/lyric.js'),
+  '/listen/together/music': () => import('@kugou/module/listen_together_music.js'),
+  '/listen/together/room': () => import('@kugou/module/listen_together_room.js'),
+  '/listen/together/chat': () => import('@kugou/module/listen_together_chat.js'),
+  '/listen/together/discovery': () => import('@kugou/module/listen_together_discovery.js'),
+  '/listen/together/study': () => import('@kugou/module/listen_together_study.js'),
   '/comment/music': () => import('@kugou/module/comment_music.js'),
   '/comment/music/hot': async () => ({
     default: (params, useAxios) =>
@@ -3413,11 +3418,21 @@ export const kugouApi = {
       });
   },
 
-  async searchLyric(keyword: string, hash: string, durationMs?: number) {
+  async searchLyric(
+    keyword: string,
+    hash: string,
+    durationMs?: number,
+    options?: { albumAudioId?: number | string; man?: 'yes' | 'no' },
+  ) {
+    const safeDuration = Math.max(0, Math.round(Number(durationMs || 0)));
+    const safeAlbumAudioId = Number(options?.albumAudioId || 0) || 0;
     return callKugouRoute('/search/lyric', {
       keywords: keyword,
       hash,
-      timelength: durationMs || undefined,
+      duration: safeDuration || undefined,
+      timelength: safeDuration || undefined,
+      album_audio_id: safeAlbumAudioId || undefined,
+      man: options?.man ?? 'no',
     });
   },
 
@@ -4405,6 +4420,18 @@ export const kugouApi = {
       const info = extractKugouErrorInfo(err);
       return { ok: false, message: info.message || '下线设备失败' };
     }
+  },
+
+  async listenTogetherCall(
+    domain: 'music' | 'room' | 'chat' | 'discovery' | 'study',
+    operation: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<KugouApiResponse> {
+    return callKugouRoute(`/listen/together/${domain}`, {
+      operation,
+      ...payload,
+      body: payload,
+    });
   },
 };
 

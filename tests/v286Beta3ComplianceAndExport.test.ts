@@ -64,7 +64,7 @@ function assertValidSfc(rel: string) {
   expect(src, `${rel} must not use oklch(`).not.toContain('oklch(');
 }
 
-describe('MELUNE v2.8.6-beta.5 — Compliance Delisting, Offline Plugin Export/Pack & Desktop Volume Persistence (#52)', () => {
+describe('MELUNE v2.8.6-beta.6 — Compliance Delisting, Offline Plugin Export/Pack & Desktop Volume Persistence (#52)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -183,8 +183,8 @@ describe('MELUNE v2.8.6-beta.5 — Compliance Delisting, Offline Plugin Export/P
       const mobileIds = (mobileReg.plugins || []).map((p: any) => p.id);
       const desktopIds = (desktopReg.plugins || []).map((p: any) => p.id);
 
-      expect(mobileIds).toHaveLength(7);
-      expect(desktopIds).toHaveLength(3);
+      expect(mobileIds).toHaveLength(8);
+      expect(desktopIds).toHaveLength(4);
       for (const banned of delistedIds) {
         expect(mobileIds).not.toContain(banned);
         expect(desktopIds).not.toContain(banned);
@@ -231,7 +231,7 @@ describe('MELUNE v2.8.6-beta.5 — Compliance Delisting, Offline Plugin Export/P
     }
   });
 
-  it('5. Keeps v2.8.6-beta.5+ version metadata & changelogs aligned across all 4 platforms', () => {
+  it('5. Keeps v2.8.6-beta.6+ version metadata & changelogs aligned across all 4 platforms', () => {
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');

@@ -114,10 +114,9 @@ describe('v2.6.4-beta.3 Bugfixes, Audio Minimalism, Panoramic CoverFlow & Global
 
   it('expands landscape 3D CoverFlow deck cleanly across wide viewports with layered overlap', () => {
     const cf = readRepo('src/components/CoverFlowStage.vue');
-    expect(cf).toContain('center - 8');
-    expect(cf).toContain('center + 8');
+    expect(cf).toContain('data-coverflow-canvas');
+    expect(cf).toContain('drawPerspectiveCard');
     expect(cf).toContain('data-coverflow-deck');
-    expect(cf).toContain('300');
 
     const wing4Right = computeCoverFlowCanvasCard(4, 200, 500, 200);
     const wing4Left = computeCoverFlowCanvasCard(-4, 200, 500, 200);

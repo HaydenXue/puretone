@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
-import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-filled';
@@ -33,20 +32,25 @@ const settings = useSettingsStore();
 const { t } = useI18n();
 
 const stageRef = ref<HTMLElement | null>(null);
+const canvasRef = ref<HTMLCanvasElement | null>(null);
 const centerIndex = ref(Math.max(0, player.currentIndex));
-const cardSizePx = ref(200);
+const cardSizePx = ref(190);
 const controlsVisible = ref(true);
-const showVinylDisc = ref(true);
-const isDeckInMotion = ref(false);
+const showVinylDisc = ref(props.stageOptions?.showVinyl !== false);
 let controlsHideTimer: ReturnType<typeof setTimeout> | null = null;
 
-const auroraBackdropStyle = computed(() => {
-  const c0 = player.palette.fluidColors?.[0] || '#243665';
-  const c1 = player.palette.fluidColors?.[1] || '#3d2148';
-  return {
-    background: `radial-gradient(ellipse 68% 54% at 32% 28%, ${c0}77 0%, transparent 66%), radial-gradient(ellipse 62% 52% at 72% 68%, ${c1}66 0%, transparent 68%)`,
-  };
-});
+const coverFlowStyle = computed<'aurora' | 'minimal'>(() =>
+  props.stageOptions?.coverFlowStyle === 'minimal' ? 'minimal' : 'aurora',
+);
+
+const CARD_FALLBACK_COLORS: readonly string[] = [
+  '#232b42',
+  '#35223e',
+  '#1d3533',
+  '#3d232b',
+  '#272c46',
+  '#352d22',
+];
 
 function clearControlsTimer() {
   if (controlsHideTimer) {
@@ -71,6 +75,15 @@ function wakeControls(autoHide = true) {
   else clearControlsTimer();
 }
 
+const maxIndex = computed(() => Math.max(0, player.queue.length - 1));
+
+const focusedSong = computed(() => {
+  const idx = centerIndex.value;
+  return idx >= 0 && idx < player.queue.length ? player.queue[idx] : null;
+});
+
+const isFocusedCurrent = computed(() => centerIndex.value === player.currentIndex);
+
 const focusedQualityBadge = computed(() => {
   if (!isFocusedCurrent.value || !player.sourceTag) return '';
   const tag = String(player.sourceTag).trim();
@@ -79,15 +92,6 @@ const focusedQualityBadge = computed(() => {
   }
   return tag;
 });
-
-const CARD_FALLBACK_COLORS: readonly string[] = [
-  '#232b42',
-  '#35223e',
-  '#1d3533',
-  '#3d232b',
-  '#272c46',
-  '#352d22',
-];
 
 const playModeIcon = computed(() => {
   if (player.playMode === 'shuffle') return iconArrowsShuffle;
@@ -102,742 +106,1196 @@ const playModeLabel = computed(() => {
   return t('np.mode.sequence');
 });
 
-const maxIndex = computed(() => Math.max(0, player.queue.length - 1));
-
-const focusedSong = computed(() => {
-  const idx = centerIndex.value;
-  return idx >= 0 && idx < player.queue.length ? player.queue[idx] : null;
-});
-
-const isFocusedCurrent = computed(() => centerIndex.value === player.currentIndex);
-
 const projectionTuning = computed<CoverFlowProjectionOptions>(() => {
   const compactSpread = props.stageOptions?.coverFlowSpread === 'compact';
   return compactSpread
-    ? { spreadRatio: 0.72, outerStepRatio: 0.36, baseTiltDeg: 18, maxTiltDeg: 32 }
-    : { spreadRatio: 0.84, outerStepRatio: 0.46, baseTiltDeg: 18, maxTiltDeg: 32 };
+    ? { spreadRatio: 0.72, outerStepRatio: 0.36, baseTiltDeg: 22, maxTiltDeg: 38 }
+    : { spreadRatio: 0.84, outerStepRatio: 0.46, baseTiltDeg: 24, maxTiltDeg: 40 };
 });
 
-// Bounded center ± 8 window so DOM nodes & decoded cover <img> elements stay stable during pan
-const visibleDeckSlots = computed(() => {
-  const total = player.queue.length;
-  if (!total) return [];
-  const center = Math.max(0, Math.min(total - 1, centerIndex.value));
-  const start = Math.max(0, center - 8);
-  const end = Math.min(total - 1, center + 8);
-  const list: Array<{ index: number; song: (typeof player.queue)[number]; fallbackColor: string }> = [];
-  for (let i = start; i <= end; i += 1) {
-    const song = player.queue[i];
-    if (!song) continue;
-    list.push({
-      index: i,
-      song,
-      fallbackColor: CARD_FALLBACK_COLORS[i % CARD_FALLBACK_COLORS.length],
-    });
-  }
-  return list;
-});
+// ==================== Pure GPU 120Hz Single-Canvas 3D CoverFlow Engine ====================
+// Eliminates Android WebView 3D RenderSurface tearing, CSS mask flicker,
+// and DOM slot mount/unmount glitches during rapid left/right swiping.
 
-const slotElByIndex = new Map<number, HTMLElement>();
-const tiltElByIndex = new Map<number, HTMLElement>();
-const refElByIndex = new Map<number, HTMLElement>();
-const shadeLElByIndex = new Map<number, HTMLElement>();
-const shadeRElByIndex = new Map<number, HTMLElement>();
-const rimElByIndex = new Map<number, HTMLElement>();
-const lastZByIndex = new Map<number, number>();
-
-function applySingleCardTransform(
-  idx: number,
-  el: HTMLElement,
-  cx = stageW * 0.5,
-  cy = stageH * 0.49,
-  opts = projectionTuning.value,
-) {
-  const offset = idx - scrollPos;
-  const g = computeCoverFlowCanvasCard(offset, cardSize, cx, cy, opts);
-  const txPx = g.cx - cx;
-  const angleDeg = (g.angleRad * 180) / Math.PI;
-  const yawDeg = offset < 0 ? angleDeg : offset > 0 ? -angleDeg : 0;
-  // Quantize z-index to 0.25-card bands so Chromium never rebuilds stacking order 120 times/sec while
-  // strictly guaranteeing the closer card wins the 0.5 crossover (center = 1000, vinyl = 960, side = <=900).
-  const quantizedZ = 1000 - Math.round(Math.abs(offset) * 4) * 25;
-
-  if (lastZByIndex.get(idx) !== quantizedZ) {
-    lastZByIndex.set(idx, quantizedZ);
-    el.style.zIndex = String(quantizedZ);
-  }
-
-  if (g.alpha <= 0.01) {
-    el.style.opacity = '0';
-    el.style.pointerEvents = 'none';
-    el.style.transform = `translate3d(${txPx.toFixed(1)}px, 0, 0) scale(0.5)`;
-    return;
-  }
-
-  el.style.opacity = g.alpha >= 0.995 ? '1' : g.alpha.toFixed(3);
-  el.style.pointerEvents = 'auto';
-  // Outer slot carries ONLY flat 2D transform + quantized z-index; inner .cf-tilt isolates permanent 3D perspective
-  el.style.transform = `translate3d(${txPx.toFixed(2)}px, 0, 0) scale(${g.scale.toFixed(4)})`;
-
-  // Permanent 3D GPU matrix: NEVER toggle between `none` and `perspective(...) rotateY(...)` at center
-  // crossing (switching to `none` destroys/recreates Chromium RenderSurface and causes a 1-frame flash!).
-  const safeYaw = Math.abs(yawDeg) < 0.08 ? 0 : yawDeg;
-  const tiltEl = tiltElByIndex.get(idx);
-  if (tiltEl) {
-    tiltEl.style.transform = `perspective(920px) rotateY(${safeYaw.toFixed(2)}deg) translate3d(0, 0, 0)`;
-  }
-  const refEl = refElByIndex.get(idx);
-  if (refEl) {
-    refEl.style.transform = `perspective(920px) rotateY(${safeYaw.toFixed(2)}deg) scaleY(-1) translate3d(0, 0, 0)`;
-  }
-
-  const shadeL = shadeLElByIndex.get(idx);
-  const shadeR = shadeRElByIndex.get(idx);
-  const shadeStr = g.shadeAlpha <= 0.01 ? '0' : g.shadeAlpha.toFixed(3);
-  if (shadeL) shadeL.style.opacity = offset < -0.02 ? shadeStr : '0';
-  if (shadeR) shadeR.style.opacity = offset > 0.02 ? shadeStr : '0';
-
-  const rimEl = rimElByIndex.get(idx);
-  if (rimEl) {
-    const isCenter = idx === centerIndex.value;
-    if (rimEl.classList.contains('is-center') !== isCenter) {
-      rimEl.classList.toggle('is-center', isCenter);
-    }
-  }
+interface CoverImageEntry {
+  img: HTMLImageElement;
+  status: 'loading' | 'ready' | 'error';
 }
 
-function bindSlotElement(idx: number, rawEl: unknown) {
-  const el = rawEl instanceof HTMLElement ? rawEl : null;
-  if (!el) {
-    slotElByIndex.delete(idx);
-    tiltElByIndex.delete(idx);
-    refElByIndex.delete(idx);
-    shadeLElByIndex.delete(idx);
-    shadeRElByIndex.delete(idx);
-    rimElByIndex.delete(idx);
-    lastZByIndex.delete(idx);
-    return;
-  }
-  slotElByIndex.set(idx, el);
-  const tilt = el.querySelector<HTMLElement>('[data-cf-tilt]');
-  const refl = el.querySelector<HTMLElement>('[data-coverflow-reflection]');
-  const shadeL = el.querySelector<HTMLElement>('[data-cf-shade-l]');
-  const shadeR = el.querySelector<HTMLElement>('[data-cf-shade-r]');
-  const rim = el.querySelector<HTMLElement>('[data-cf-rim]');
-  if (tilt) tiltElByIndex.set(idx, tilt);
-  if (refl) refElByIndex.set(idx, refl);
-  if (shadeL) shadeLElByIndex.set(idx, shadeL);
-  if (shadeR) shadeRElByIndex.set(idx, shadeR);
-  if (rim) rimElByIndex.set(idx, rim);
-  // Position newly entering edge slots synchronously on mount — zero 1-frame unpositioned flash!
-  if (stageW > 0 && stageH > 0) {
-    applySingleCardTransform(idx, el, stageW * 0.5, stageH * 0.49, projectionTuning.value);
-  }
-}
+const MAX_IMAGE_CACHE = 96;
+const MAX_SPRITE_CACHE = 48;
+const MAX_CONCURRENT_LOADS = 6;
+const imageCache = new Map<string, CoverImageEntry>();
+const spriteCache = new Map<string, HTMLCanvasElement>();
+const loadQueue: string[] = [];
+let inFlightLoads = 0;
 
-function syncCardDomCache() {
-  slotElByIndex.clear();
-  tiltElByIndex.clear();
-  refElByIndex.clear();
-  shadeLElByIndex.clear();
-  shadeRElByIndex.clear();
-  rimElByIndex.clear();
-  const deck = stageRef.value;
-  if (!deck) return;
-  const nodes = deck.querySelectorAll<HTMLElement>('[data-cf-index]');
-  for (let i = 0; i < nodes.length; i += 1) {
-    const el = nodes[i];
-    const rawIdx = el.getAttribute('data-cf-index');
-    const idx = rawIdx !== null ? Number(rawIdx) : NaN;
-    if (!Number.isFinite(idx)) continue;
-    slotElByIndex.set(idx, el);
-    const tilt = el.querySelector<HTMLElement>('[data-cf-tilt]');
-    const refl = el.querySelector<HTMLElement>('[data-coverflow-reflection]');
-    const shadeL = el.querySelector<HTMLElement>('[data-cf-shade-l]');
-    const shadeR = el.querySelector<HTMLElement>('[data-cf-shade-r]');
-    const rim = el.querySelector<HTMLElement>('[data-cf-rim]');
-    if (tilt) tiltElByIndex.set(idx, tilt);
-    if (refl) refElByIndex.set(idx, refl);
-    if (shadeL) shadeLElByIndex.set(idx, shadeL);
-    if (shadeR) shadeRElByIndex.set(idx, shadeR);
-    if (rim) rimElByIndex.set(idx, rim);
-  }
-  const activeKeys = new Set(slotElByIndex.keys());
-  lastZByIndex.forEach((_v, k) => {
-    if (!activeKeys.has(k)) lastZByIndex.delete(k);
-  });
-}
+let reflectScratchCanvas: HTMLCanvasElement | null = null;
+let lastCanvasW = 0;
+let lastCanvasH = 0;
+let lastCanvasDpr = 1;
 
-// ---- Flattened 2-Layer GPU Perspective Deck Physics (ZERO center-flash, ZERO gradient repaint!) ----
-let stageW = 760;
-let stageH = 260;
-let cardSize = 200;
-let scrollPos = Math.max(0, player.currentIndex);
-let velocity = 0;
-let animTarget: number | null = null;
+let stageW = 844;
+let stageH = 390;
+let deckPos = Math.max(0, player.currentIndex);
+let deckTarget = deckPos;
+let deckVel = 0;
+let vinylReveal = showVinylDisc.value ? 1 : 0;
+let vinylAngleRad = 0;
 let isDragging = false;
-let didDragMove = false;
+let didDrag = false;
 let dragStartX = 0;
-let dragStartScroll = 0;
+let dragStartY = 0;
+let dragStartPos = 0;
 let lastDragX = 0;
-let lastDragTime = 0;
+let lastDragTs = 0;
+let dragVelPx = 0;
 let activePointerId = -1;
+let wheelSnapTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface DrawnCardHitBox {
+  index: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  zDepth: number;
+}
+let lastDrawnHitBoxes: DrawnCardHitBox[] = [];
+
 let rafId = 0;
-let lastRafNow = 0;
+let lastFrameTs = 0;
 let dirty = true;
-let lastHapticIdx = Math.max(0, player.currentIndex);
-
-function resolveCardSizePx(w: number, h: number): number {
-  const scalePreset = props.stageOptions?.coverFlowScale;
-  const maxPx = scalePreset === 'compact' ? 248 : 300;
-  const ratioH = scalePreset === 'compact' ? 0.68 : 0.78;
-  const ratioW = scalePreset === 'compact' ? 0.30 : 0.35;
-  return Math.round(Math.max(156, Math.min(maxPx, (h - 24) * ratioH, w * ratioW)));
-}
-
-function applyDeckTransforms() {
-  if (stageW <= 0 || stageH <= 0 || slotElByIndex.size === 0) return;
-  const cx = stageW * 0.5;
-  const cy = stageH * 0.49;
-  const opts = projectionTuning.value;
-
-  slotElByIndex.forEach((el, idx) => {
-    applySingleCardTransform(idx, el, cx, cy, opts);
-  });
-}
-
-function measureStage() {
-  const el = stageRef.value;
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  const w = Math.round(rect.width || el.clientWidth);
-  const h = Math.round(rect.height || el.clientHeight);
-  if (w < 120 || h < 80) return;
-  stageW = w;
-  stageH = h;
-  cardSize = resolveCardSizePx(w, h);
-  cardSizePx.value = cardSize;
-  markDirty();
-}
-
-function syncCenterDetent() {
-  const rounded = Math.max(0, Math.min(maxIndex.value, Math.round(scrollPos)));
-  if (rounded !== centerIndex.value) {
-    centerIndex.value = rounded;
-    if (rounded !== lastHapticIdx) {
-      lastHapticIdx = rounded;
-      echoSystem.haptic('selection');
-    }
-    void nextTick(() => applyDeckTransforms());
-  }
-}
 
 function markDirty() {
   dirty = true;
   ensureRaf();
 }
 
-function stopAnim() {
+function releaseCanvas(c: HTMLCanvasElement) {
+  c.width = 0;
+  c.height = 0;
+}
+
+function clearSpriteCaches() {
+  spriteCache.forEach((c) => releaseCanvas(c));
+  spriteCache.clear();
+  if (reflectScratchCanvas) {
+    releaseCanvas(reflectScratchCanvas);
+    reflectScratchCanvas = null;
+  }
+}
+
+function pumpCoverLoads() {
+  if (!props.active) return;
+  while (inFlightLoads < MAX_CONCURRENT_LOADS && loadQueue.length > 0) {
+    const url = loadQueue.shift();
+    if (!url) continue;
+    const entry = imageCache.get(url);
+    if (!entry || entry.status !== 'loading') continue;
+    inFlightLoads += 1;
+    entry.img.onload = () => {
+      inFlightLoads = Math.max(0, inFlightLoads - 1);
+      entry.status = 'ready';
+      markDirty();
+      pumpCoverLoads();
+    };
+    entry.img.onerror = () => {
+      inFlightLoads = Math.max(0, inFlightLoads - 1);
+      entry.status = 'error';
+      pumpCoverLoads();
+    };
+    entry.img.src = url;
+  }
+}
+
+function requestCoverImage(url: string): HTMLImageElement | null {
+  const clean = String(url || '').trim();
+  if (!clean) return null;
+  const hit = imageCache.get(clean);
+  if (hit) {
+    imageCache.delete(clean);
+    imageCache.set(clean, hit);
+    return hit.status === 'ready' ? hit.img : null;
+  }
+  const img = new Image();
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  imageCache.set(clean, { img, status: 'loading' });
+  while (imageCache.size > MAX_IMAGE_CACHE) {
+    const oldest = imageCache.keys().next().value;
+    if (!oldest) break;
+    imageCache.delete(oldest);
+  }
+  loadQueue.push(clean);
+  pumpCoverLoads();
+  return null;
+}
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const rr = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function drawCoverFit(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const targetRatio = dw / dh;
+  const imgRatio = iw / ih;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (imgRatio > targetRatio) {
+    sw = ih * targetRatio;
+    sx = (iw - sw) * 0.5;
+  } else {
+    sh = iw / targetRatio;
+    sy = (ih - sh) * 0.5;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function getRoundedCardSprite(
+  coverUrl: string,
+  fallbackColor: string,
+  spritePx: number,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const img = requestCoverImage(coverUrl);
+  const key = `${img ? coverUrl : `fb:${fallbackColor}`}|${spritePx}`;
+  const cached = spriteCache.get(key);
+  if (cached) {
+    spriteCache.delete(key);
+    spriteCache.set(key, cached);
+    return cached;
+  }
+
+  const off = document.createElement('canvas');
+  off.width = spritePx;
+  off.height = spritePx;
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+
+  const radius = Math.round(spritePx * 0.082);
+  octx.save();
+  traceRoundedRect(octx, 0, 0, spritePx, spritePx, radius);
+  octx.clip();
+
+  if (img) {
+    drawCoverFit(octx, img, 0, 0, spritePx, spritePx);
+  } else {
+    const bg = octx.createLinearGradient(0, 0, spritePx, spritePx);
+    bg.addColorStop(0, fallbackColor);
+    bg.addColorStop(1, '#101320');
+    octx.fillStyle = bg;
+    octx.fillRect(0, 0, spritePx, spritePx);
+
+    // Subtle crisp eighth-note silhouette
+    octx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    const cx = spritePx * 0.5;
+    const cy = spritePx * 0.52;
+    const rNote = spritePx * 0.095;
+    octx.beginPath();
+    octx.ellipse(cx - rNote * 0.6, cy + rNote * 0.9, rNote, rNote * 0.72, -0.35, 0, Math.PI * 2);
+    octx.fill();
+    octx.fillRect(cx + rNote * 0.12, cy - rNote * 1.9, Math.max(4, spritePx * 0.032), rNote * 2.8);
+    octx.fillRect(cx + rNote * 0.12, cy - rNote * 1.9, rNote * 1.35, Math.max(6, spritePx * 0.048));
+  }
+
+  // Subtle top studio specular bevel
+  const sheen = octx.createLinearGradient(0, 0, 0, spritePx * 0.45);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  octx.fillStyle = sheen;
+  octx.fillRect(0, 0, spritePx, spritePx * 0.45);
+  octx.restore();
+
+  // Crisp 1.5px glass rim hairline
+  octx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  octx.lineWidth = Math.max(1.5, spritePx * 0.006);
+  traceRoundedRect(octx, 1, 1, spritePx - 2, spritePx - 2, Math.max(2, radius - 1));
+  octx.stroke();
+
+  spriteCache.set(key, off);
+  while (spriteCache.size > MAX_SPRITE_CACHE) {
+    const oldest = spriteCache.entries().next().value as [string, HTMLCanvasElement] | undefined;
+    if (!oldest) break;
+    spriteCache.delete(oldest[0]);
+    releaseCanvas(oldest[1]);
+  }
+  return off;
+}
+
+function drawVinylBehindCenterCard(
+  ctx: CanvasRenderingContext2D,
+  cardCx: number,
+  cardCy: number,
+  cardSize: number,
+  reveal: number,
+  angleRad: number,
+  coverImg: HTMLImageElement | null,
+  accentHex: string,
+) {
+  if (reveal <= 0.02) return;
+  const discR = cardSize * 0.445;
+  const discCx = cardCx + cardSize * (0.04 + 0.36 * reveal);
+  const discCy = cardCy;
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, reveal * 1.15);
+  ctx.translate(discCx, discCy);
+
+  // Soft disc drop shadow
+  const shadow = ctx.createRadialGradient(0, 4, discR * 0.72, 0, 4, discR * 1.18);
+  shadow.addColorStop(0, 'rgba(0, 0, 0, 0.52)');
+  shadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = shadow;
+  ctx.beginPath();
+  ctx.arc(0, 4, discR * 1.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.rotate(angleRad);
+
+  // Vinyl body
+  const body = ctx.createRadialGradient(0, 0, discR * 0.14, 0, 0, discR);
+  body.addColorStop(0, '#161820');
+  body.addColorStop(0.55, '#0b0c12');
+  body.addColorStop(0.86, '#151722');
+  body.addColorStop(1, '#08090e');
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(0, 0, discR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric vinyl micro-grooves
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+  ctx.lineWidth = 0.85;
+  for (let frac = 0.42; frac <= 0.92; frac += 0.085) {
+    ctx.beginPath();
+    ctx.arc(0, 0, discR * frac, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Diagonal studio highlight sheen on vinyl surface
+  const sheen = ctx.createLinearGradient(-discR, -discR * 0.6, discR, discR * 0.6);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.12)');
+  sheen.addColorStop(0.55, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.beginPath();
+  ctx.arc(0, 0, discR * 0.97, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Center artwork label
+  const labelR = discR * 0.34;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, labelR, 0, Math.PI * 2);
+  ctx.clip();
+  if (coverImg) {
+    drawCoverFit(ctx, coverImg, -labelR, -labelR, labelR * 2, labelR * 2);
+  } else {
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(-labelR, -labelR, labelR * 2, labelR * 2);
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, labelR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Spindle hole
+  ctx.fillStyle = '#090a10';
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(3, discR * 0.068), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Outer vinyl rim
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, discR - 0.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws a true 3D perspective-tilted album cover directly onto 2D Canvas.
+ * - Center card (`|yawDeg| < 0.8`) renders in a single crisp `drawImage` (zero strip seam).
+ * - Side cards project vertical strips with foreshortened width & perspective trapezoid heights,
+ *   plus directional studio depth shading so the 3D shelf looks crisp and physically solid.
+ */
+function drawPerspectiveCard(
+  ctx: CanvasRenderingContext2D,
+  sprite: HTMLCanvasElement,
+  cx: number,
+  cy: number,
+  size: number,
+  yawDeg: number,
+  opacity: number,
+  isCenterFocused: boolean,
+  accentHex: string,
+  drawReflection: boolean,
+  dpr: number,
+): DrawnCardHitBox {
+  const yawRad = (yawDeg * Math.PI) / 180;
+  const cosYaw = Math.max(0.28, Math.cos(yawRad));
+  const sinYaw = Math.sin(yawRad);
+  const focal = Math.max(380, size * 3.1);
+
+  const halfW = size * 0.5;
+  const halfH = size * 0.5;
+  const projX = (lx: number) => {
+    const z = lx * sinYaw;
+    const persp = focal / Math.max(80, focal + z);
+    return { x: cx + lx * cosYaw * persp, persp };
+  };
+
+  const leftEdge = projX(-halfW);
+  const rightEdge = projX(halfW);
+  const minX = Math.min(leftEdge.x, rightEdge.x);
+  const maxX = Math.max(leftEdge.x, rightEdge.x);
+  const maxHalfH = halfH * Math.max(leftEdge.persp, rightEdge.persp);
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
+
+  // Soft studio contact shadow underneath card
+  const shadowY = cy + halfH + 8;
+  const shadowGrad = ctx.createRadialGradient(
+    cx,
+    shadowY,
+    size * 0.12,
+    cx,
+    shadowY,
+    Math.max(24, (maxX - minX) * 0.62),
+  );
+  shadowGrad.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.56)' : 'rgba(0, 0, 0, 0.36)');
+  shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = shadowGrad;
+  ctx.fillRect(minX - 24, shadowY - 14, maxX - minX + 48, 28);
+
+  if (Math.abs(yawDeg) < 0.85) {
+    const dx = cx - halfW;
+    const dy = cy - halfH;
+    if (isCenterFocused && coverFlowStyle.value === 'aurora') {
+      ctx.save();
+      const glow = ctx.createRadialGradient(cx, cy, size * 0.32, cx, cy, size * 0.78);
+      glow.addColorStop(0, `${accentHex}44`);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(dx - size * 0.35, dy - size * 0.35, size * 1.7, size * 1.7);
+      ctx.restore();
+    }
+    ctx.drawImage(sprite, dx, dy, size, size);
+  } else {
+    const slices = 22;
+    const sw = sprite.width / slices;
+    for (let i = 0; i < slices; i += 1) {
+      const t0 = i / slices;
+      const t1 = (i + 1) / slices;
+      const lx0 = -halfW + t0 * size;
+      const lx1 = -halfW + t1 * size;
+      const p0 = projX(lx0);
+      const p1 = projX(lx1);
+      const x0 = p0.x;
+      const x1 = p1.x;
+      const stripW = Math.max(0.75, Math.abs(x1 - x0) + 0.65);
+      const drawX = Math.min(x0, x1);
+      const perspMid = (p0.persp + p1.persp) * 0.5;
+      const drawH = size * perspMid;
+      const drawY = cy - drawH * 0.5;
+      ctx.drawImage(sprite, i * sw, 0, sw, sprite.height, drawX, drawY, stripW, drawH);
+    }
+
+    // Directional 3D shading across tilted card face (farther edge darker)
+    const shadeGrad = ctx.createLinearGradient(minX, cy, maxX, cy);
+    if (yawDeg > 0) {
+      shadeGrad.addColorStop(0, 'rgba(0, 0, 0, 0.04)');
+      shadeGrad.addColorStop(1, 'rgba(0, 0, 0, 0.38)');
+    } else {
+      shadeGrad.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
+      shadeGrad.addColorStop(1, 'rgba(0, 0, 0, 0.04)');
+    }
+    ctx.fillStyle = shadeGrad;
+    ctx.beginPath();
+    ctx.moveTo(leftEdge.x, cy - halfH * leftEdge.persp);
+    ctx.lineTo(rightEdge.x, cy - halfH * rightEdge.persp);
+    ctx.lineTo(rightEdge.x, cy + halfH * rightEdge.persp);
+    ctx.lineTo(leftEdge.x, cy + halfH * leftEdge.persp);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Native Canvas floor reflection (ZERO CSS mask -> physically impossible to flicker!)
+  if (drawReflection && typeof document !== 'undefined') {
+    const reflH = Math.round(size * 0.42);
+    const reflW = Math.max(16, Math.ceil(maxX - minX) + 4);
+    if (!reflectScratchCanvas) {
+      reflectScratchCanvas = document.createElement('canvas');
+    }
+    const rpxW = Math.max(16, Math.ceil(reflW * dpr));
+    const rpxH = Math.max(16, Math.ceil(reflH * dpr));
+    if (reflectScratchCanvas.width < rpxW || reflectScratchCanvas.height < rpxH) {
+      reflectScratchCanvas.width = Math.max(reflectScratchCanvas.width, rpxW);
+      reflectScratchCanvas.height = Math.max(reflectScratchCanvas.height, rpxH);
+    }
+    const rctx = reflectScratchCanvas.getContext('2d');
+    if (rctx) {
+      rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rctx.clearRect(0, 0, reflW, reflH);
+      rctx.save();
+      rctx.translate(0, reflH);
+      rctx.scale(1, -1);
+
+      const offsetX = minX - 2;
+      if (Math.abs(yawDeg) < 0.85) {
+        rctx.drawImage(
+          sprite,
+          0,
+          sprite.height * 0.58,
+          sprite.width,
+          sprite.height * 0.42,
+          2,
+          0,
+          size,
+          reflH,
+        );
+      } else {
+        const slices = 16;
+        const sw = sprite.width / slices;
+        for (let i = 0; i < slices; i += 1) {
+          const t0 = i / slices;
+          const t1 = (i + 1) / slices;
+          const p0 = projX(-halfW + t0 * size);
+          const p1 = projX(-halfW + t1 * size);
+          const stripW = Math.max(0.75, Math.abs(p1.x - p0.x) + 0.65);
+          const drawX = Math.min(p0.x, p1.x) - offsetX;
+          const perspMid = (p0.persp + p1.persp) * 0.5;
+          const sliceH = reflH * perspMid;
+          rctx.drawImage(
+            sprite,
+            i * sw,
+            sprite.height * 0.58,
+            sw,
+            sprite.height * 0.42,
+            drawX,
+            reflH - sliceH,
+            stripW,
+            sliceH,
+          );
+        }
+      }
+      rctx.restore();
+
+      // Smooth alpha fade-out downward into obsidian stage floor
+      rctx.globalCompositeOperation = 'destination-in';
+      const fade = rctx.createLinearGradient(0, 0, 0, reflH);
+      fade.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.34)' : 'rgba(0, 0, 0, 0.22)');
+      fade.addColorStop(0.55, 'rgba(0, 0, 0, 0.08)');
+      fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      rctx.fillStyle = fade;
+      rctx.fillRect(0, 0, reflW, reflH);
+      rctx.globalCompositeOperation = 'source-over';
+
+      const floorTop = cy + halfH + 6;
+      ctx.drawImage(
+        reflectScratchCanvas,
+        0,
+        0,
+        Math.round(reflW * dpr),
+        Math.round(reflH * dpr),
+        offsetX,
+        floorTop,
+        reflW,
+        reflH,
+      );
+    }
+  }
+
+  ctx.restore();
+  return {
+    index: -1,
+    left: minX,
+    right: maxX,
+    top: cy - maxHalfH,
+    bottom: cy + maxHalfH,
+    zDepth: 0,
+  };
+}
+
+function computeSafeCardSize(w: number, h: number): number {
+  const scalePref = props.stageOptions?.coverFlowScale;
+  const scaleFactor = scalePref === 'compact' ? 0.88 : scalePref === 'large' ? 1.1 : 1;
+  // Reserve strict vertical clearance for top corner HUD + bottom controls bar + floor reflection
+  const isCompactMobile = h < 500;
+  const topPad = isCompactMobile ? 34 : 52;
+  const bottomPad = isCompactMobile ? 104 : 138;
+  const usableH = Math.max(150, h - topPad - bottomPad);
+  // Card + 0.32x visible reflection fits cleanly inside usableH with zero overlap
+  const maxByHeight = usableH / 1.32;
+  const maxByWidth = w * (isCompactMobile ? 0.34 : 0.38);
+  const raw = Math.min(maxByHeight, maxByWidth) * scaleFactor;
+  return Math.max(114, Math.min(286, Math.round(raw)));
+}
+
+function renderFrame() {
+  const el = stageRef.value;
+  const canvas = canvasRef.value;
+  if (!el || !canvas) return;
+
+  const cw = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+  const ch = el.clientHeight || Math.round(el.getBoundingClientRect().height);
+  if (cw > 40 && ch > 40 && (cw !== stageW || ch !== stageH)) {
+    stageW = cw;
+    stageH = ch;
+    cardSizePx.value = computeSafeCardSize(stageW, stageH);
+  }
+  if (stageW <= 0 || stageH <= 0) return;
+
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  const pxW = Math.round(stageW * dpr);
+  const pxH = Math.round(stageH * dpr);
+  if (canvas.width !== pxW || canvas.height !== pxH || lastCanvasDpr !== dpr) {
+    canvas.width = pxW;
+    canvas.height = pxH;
+    lastCanvasW = pxW;
+    lastCanvasH = pxH;
+    lastCanvasDpr = dpr;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const fluid = player.palette.fluidColors || ['#243665', '#3d2148', '#151c36', '#211530'];
+  const accentHex = player.palette.accentDark || player.palette.accentLight || '#6b96ff';
+
+  // 1. Stage atmospheric backdrop (aurora vs minimal gallery)
+  ctx.fillStyle = '#06070d';
+  ctx.fillRect(0, 0, stageW, stageH);
+
+  if (coverFlowStyle.value === 'aurora') {
+    const g1 = ctx.createRadialGradient(
+      stageW * 0.32,
+      stageH * 0.28,
+      10,
+      stageW * 0.32,
+      stageH * 0.28,
+      Math.max(stageW, stageH) * 0.68,
+    );
+    g1.addColorStop(0, `${fluid[0] || '#243665'}72`);
+    g1.addColorStop(1, 'rgba(6, 7, 13, 0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, stageW, stageH);
+
+    const g2 = ctx.createRadialGradient(
+      stageW * 0.72,
+      stageH * 0.68,
+      10,
+      stageW * 0.72,
+      stageH * 0.68,
+      Math.max(stageW, stageH) * 0.62,
+    );
+    g2.addColorStop(0, `${fluid[1] || '#3d2148'}5c`);
+    g2.addColorStop(1, 'rgba(6, 7, 13, 0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, stageW, stageH);
+  } else {
+    const gMin = ctx.createRadialGradient(
+      stageW * 0.5,
+      stageH * 0.42,
+      10,
+      stageW * 0.5,
+      stageH * 0.42,
+      Math.max(stageW, stageH) * 0.65,
+    );
+    gMin.addColorStop(0, 'rgba(34, 38, 52, 0.55)');
+    gMin.addColorStop(1, 'rgba(6, 7, 13, 0)');
+    ctx.fillStyle = gMin;
+    ctx.fillRect(0, 0, stageW, stageH);
+  }
+
+  const total = player.queue.length;
+  if (total === 0) {
+    lastDrawnHitBoxes = [];
+    return;
+  }
+
+  const cardSize = cardSizePx.value;
+  const isCompactMobile = stageH < 500;
+  const deckCy = stageH * (isCompactMobile ? 0.42 : 0.44);
+  const deckCx = stageW * 0.5;
+
+  // Subtle glass shelf horizon line directly below centered card
+  const horizonY = deckCy + cardSize * 0.5 + 5;
+  const floorGrad = ctx.createLinearGradient(0, horizonY, 0, stageH);
+  floorGrad.addColorStop(0, 'rgba(255, 255, 255, 0.045)');
+  floorGrad.addColorStop(0.28, 'rgba(8, 10, 18, 0.25)');
+  floorGrad.addColorStop(1, 'rgba(4, 5, 10, 0.78)');
+  ctx.fillStyle = floorGrad;
+  ctx.fillRect(0, horizonY, stageW, stageH - horizonY);
+
+  const horizonLine = ctx.createLinearGradient(stageW * 0.1, horizonY, stageW * 0.9, horizonY);
+  horizonLine.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  horizonLine.addColorStop(0.5, 'rgba(255, 255, 255, 0.14)');
+  horizonLine.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = horizonLine;
+  ctx.fillRect(0, horizonY, stageW, 1);
+
+  const centerSlot = Math.max(0, Math.min(total - 1, Math.round(deckPos)));
+  const start = Math.max(0, centerSlot - 7);
+  const end = Math.min(total - 1, centerSlot + 7);
+  const tuning = projectionTuning.value;
+  const spritePx = Math.max(192, Math.min(440, Math.round(cardSize * dpr)));
+
+  interface RenderSlot {
+    index: number;
+    offset: number;
+    x: number;
+    scale: number;
+    yawDeg: number;
+    opacity: number;
+    zIndex: number;
+  }
+
+  const slots: RenderSlot[] = [];
+  for (let i = start; i <= end; i += 1) {
+    const offset = i - deckPos;
+    const card = computeCoverFlowCanvasCard(offset, cardSize, deckCx, deckCy, tuning);
+    if (card.alpha <= 0.01) continue;
+    const yawDeg = (offset >= 0 ? 1 : -1) * ((card.angleRad * 180) / Math.PI);
+    slots.push({
+      index: i,
+      offset,
+      x: card.cx,
+      scale: card.scale,
+      yawDeg,
+      opacity: card.alpha,
+      zIndex: card.zOrder,
+    });
+  }
+
+  // Painter's order: draw farthest cards first, centered card last!
+  slots.sort((a, b) => a.zIndex - b.zIndex);
+
+  const hitBoxes: DrawnCardHitBox[] = [];
+  const lowGpu = settings.liquidGlassPreset === 'off';
+
+  for (const s of slots) {
+    const song = player.queue[s.index];
+    if (!song) continue;
+    const fallbackColor = CARD_FALLBACK_COLORS[s.index % CARD_FALLBACK_COLORS.length];
+    const sprite = getRoundedCardSprite(song.coverUrl || '', fallbackColor, spritePx);
+    if (!sprite) continue;
+
+    const effSize = cardSize * s.scale;
+    const isCenter = s.index === centerSlot && Math.abs(s.offset) < 0.35;
+
+    // Draw emerging spinning vinyl disc right behind the centered card!
+    if (isCenter && showVinylDisc.value && vinylReveal > 0.02) {
+      const centerImg = requestCoverImage(song.coverUrl || '');
+      drawVinylBehindCenterCard(
+        ctx,
+        s.x,
+        deckCy,
+        effSize,
+        vinylReveal,
+        vinylAngleRad,
+        centerImg,
+        accentHex,
+      );
+    }
+
+    const box = drawPerspectiveCard(
+      ctx,
+      sprite,
+      s.x,
+      deckCy,
+      effSize,
+      s.yawDeg,
+      s.opacity,
+      isCenter,
+      accentHex,
+      !lowGpu,
+      dpr,
+    );
+    box.index = s.index;
+    box.zDepth = s.zIndex;
+    hitBoxes.push(box);
+  }
+
+  lastDrawnHitBoxes = hitBoxes;
+}
+
+function ensureRaf() {
+  if (rafId || !props.active) return;
+  lastFrameTs = performance.now();
+  rafId = requestAnimationFrame(stepFrame);
+}
+
+function stopRaf() {
   if (rafId) {
     cancelAnimationFrame(rafId);
     rafId = 0;
   }
-  lastRafNow = 0;
-  animTarget = null;
-  velocity = 0;
-  isDeckInMotion.value = false;
-}
-
-function ensureRaf() {
-  if (!props.active || rafId) return;
-  lastRafNow = performance.now();
-  rafId = requestAnimationFrame(stepFrame);
 }
 
 function stepFrame(now: number) {
   rafId = 0;
   if (!props.active) return;
 
-  const dt = lastRafNow > 0 ? Math.min(0.05, Math.max(0.001, (now - lastRafNow) / 1000)) : 1 / 120;
-  lastRafNow = now;
-  let needMore = false;
+  const dtSec = Math.min(0.05, Math.max(0.004, (now - lastFrameTs) / 1000));
+  lastFrameTs = now;
+  let needsMoreFrames = false;
 
-  if (animTarget !== null && !isDragging) {
-    const step = stepCriticallyDampedSpring(scrollPos, animTarget, velocity, dt, 13.5, 0.004, 0.04);
-    scrollPos = step.position;
-    velocity = step.velocity;
-    syncCenterDetent();
-    dirty = true;
-    if (step.settled) {
-      scrollPos = animTarget;
-      syncCenterDetent();
-      animTarget = null;
-      velocity = 0;
-      isDeckInMotion.value = false;
+  if (!isDragging) {
+    const next = stepCriticallyDampedSpring(deckPos, deckTarget, deckVel, dtSec, 15, 0.0018, 0.004);
+    deckPos = next.position;
+    deckVel = next.velocity;
+    if (next.settled) {
+      deckPos = deckTarget;
+      deckVel = 0;
     } else {
-      needMore = true;
+      needsMoreFrames = true;
+      dirty = true;
     }
+  } else {
+    needsMoreFrames = true;
   }
 
-  // Zero idle redraws: RAF halts completely when spring has settled & user is not dragging!
+  const rounded = Math.max(0, Math.min(maxIndex.value, Math.round(deckPos)));
+  if (rounded !== centerIndex.value) {
+    centerIndex.value = rounded;
+  }
+
+  // Smoothly emerge vinyl behind center card when settled; retract while swiping
+  const inMotion = isDragging || Math.abs(deckTarget - deckPos) > 0.03 || Math.abs(deckVel) > 0.08;
+  const targetReveal = showVinylDisc.value && !inMotion ? 1 : 0;
+  if (Math.abs(targetReveal - vinylReveal) > 0.004) {
+    const k = 1 - Math.exp(-dtSec * 12);
+    vinylReveal += (targetReveal - vinylReveal) * k;
+    dirty = true;
+    needsMoreFrames = true;
+  } else if (vinylReveal !== targetReveal) {
+    vinylReveal = targetReveal;
+    dirty = true;
+  }
+
+  if (showVinylDisc.value && vinylReveal > 0.05 && player.isPlaying && isFocusedCurrent.value) {
+    vinylAngleRad = (vinylAngleRad + dtSec * 0.42) % (Math.PI * 2);
+    dirty = true;
+    needsMoreFrames = true;
+  }
+
   if (dirty) {
-    applyDeckTransforms();
+    renderFrame();
     dirty = false;
   }
 
-  if (needMore) {
+  if (needsMoreFrames) {
     rafId = requestAnimationFrame(stepFrame);
   }
 }
 
-function springToIndex(targetIdx: number, initialVelocity = 0) {
-  const clamped = Math.max(0, Math.min(maxIndex.value, Math.round(targetIdx)));
-  animTarget = clamped;
-  velocity = initialVelocity;
-  if (Math.abs(scrollPos - clamped) > 0.04 || Math.abs(initialVelocity) > 0.2) {
-    isDeckInMotion.value = true;
+function clampIndex(idx: number): number {
+  return Math.max(0, Math.min(maxIndex.value, idx));
+}
+
+function goToIndex(idx: number, animate = true) {
+  const clamped = clampIndex(idx);
+  deckTarget = clamped;
+  centerIndex.value = clamped;
+  if (!animate) {
+    deckPos = clamped;
+    deckVel = 0;
+  }
+  markDirty();
+}
+
+function stepBy(delta: number) {
+  if (!player.queue.length) return;
+  echoSystem.haptic('selection');
+  wakeControls(true);
+  goToIndex(Math.round(deckTarget) + delta, true);
+}
+
+function toggleFocusedPlay() {
+  const idx = centerIndex.value;
+  if (idx < 0 || idx >= player.queue.length) return;
+  echoSystem.haptic('light');
+  wakeControls(true);
+  if (idx === player.currentIndex) {
+    void player.togglePlay();
+  } else {
+    void player.playQueue(player.queue, idx);
+  }
+}
+
+function handleStagePointerDown(e: PointerEvent) {
+  if (!props.active || (e.button !== 0 && e.pointerType === 'mouse')) return;
+  activePointerId = e.pointerId;
+  isDragging = true;
+  didDrag = false;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+  dragStartPos = deckPos;
+  lastDragX = e.clientX;
+  lastDragTs = performance.now();
+  dragVelPx = 0;
+  deckVel = 0;
+  wakeControls(false);
+  try {
+    canvasRef.value?.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore
   }
   ensureRaf();
 }
 
-function onPointerDown(e: PointerEvent) {
-  if (!props.active || !player.queue.length || (e.button !== 0 && e.pointerType === 'mouse')) return;
-  e.stopPropagation();
-  wakeControls(false);
-  animTarget = null;
-  velocity = 0;
-  activePointerId = e.pointerId;
-  isDragging = true;
-  didDragMove = false;
-  dragStartX = e.clientX;
-  dragStartScroll = scrollPos;
-  lastDragX = e.clientX;
-  lastDragTime = performance.now();
-  try {
-    stageRef.value?.setPointerCapture(e.pointerId);
-  } catch {
-    // ignore synthetic pointer capture
-  }
-}
-
-function onPointerMove(e: PointerEvent) {
+function handleStagePointerMove(e: PointerEvent) {
   if (!isDragging || e.pointerId !== activePointerId) return;
   const dx = e.clientX - dragStartX;
-  if (Math.abs(dx) > 7) {
-    didDragMove = true;
-    if (!isDeckInMotion.value) isDeckInMotion.value = true;
+  const dy = e.clientY - dragStartY;
+  if (!didDrag && Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) * 0.8) {
+    didDrag = true;
   }
-  const stepPx = Math.max(88, cardSize * 0.76);
-  let nextScroll = dragStartScroll - dx / stepPx;
-  if (nextScroll < 0) nextScroll = nextScroll * 0.26;
-  else if (nextScroll > maxIndex.value) nextScroll = maxIndex.value + (nextScroll - maxIndex.value) * 0.26;
+  if (!didDrag) return;
+
+  const pxPerCard = Math.max(92, cardSizePx.value * 0.72);
+  let raw = dragStartPos - dx / pxPerCard;
+  if (raw < 0) raw *= 0.28;
+  else if (raw > maxIndex.value) raw = maxIndex.value + (raw - maxIndex.value) * 0.28;
+
+  deckPos = raw;
+  deckTarget = clampIndex(Math.round(raw));
 
   const now = performance.now();
-  const dtMs = Math.max(4, now - lastDragTime);
-  velocity = (-(e.clientX - lastDragX) / stepPx / dtMs) * 1000;
+  const dt = Math.max(4, now - lastDragTs);
+  dragVelPx = (e.clientX - lastDragX) / dt; // px/ms
   lastDragX = e.clientX;
-  lastDragTime = now;
-  scrollPos = nextScroll;
-  syncCenterDetent();
-  markDirty();
+  lastDragTs = now;
+  dirty = true;
+  ensureRaf();
 }
 
-function handleCardOrStageTap(targetIdx: number | null) {
-  if (targetIdx === null) {
-    if (controlsVisible.value && player.isPlaying) {
-      clearControlsTimer();
-      controlsVisible.value = false;
-    } else {
-      wakeControls(true);
-    }
-    return;
-  }
-
-  if (Math.abs(targetIdx - scrollPos) > 0.35) {
-    echoSystem.haptic('selection');
-    springToIndex(targetIdx);
-    wakeControls(true);
-    return;
-  }
-  wakeControls(true);
-  if (targetIdx === player.currentIndex) {
-    void player.togglePlay();
-  } else {
-    echoSystem.haptic('medium');
-    void player.playQueue(player.queue, targetIdx);
-  }
-}
-
-function onPointerUp(e: PointerEvent) {
+function handleStagePointerUp(e: PointerEvent) {
   if (e.pointerId !== activePointerId) return;
   isDragging = false;
   activePointerId = -1;
   try {
-    stageRef.value?.releasePointerCapture(e.pointerId);
+    canvasRef.value?.releasePointerCapture(e.pointerId);
   } catch {
     // ignore
   }
 
-  if (didDragMove) {
-    const projected = scrollPos + Math.max(-5, Math.min(5, velocity * 0.24));
-    springToIndex(projected, Math.max(-16, Math.min(16, velocity * 0.5)));
-    wakeControls(true);
+  if (didDrag) {
+    const pxPerCard = Math.max(92, cardSizePx.value * 0.72);
+    const velCardsPerSec = (-dragVelPx * 1000) / pxPerCard;
+    const projected = deckPos + velCardsPerSec * 0.14;
+    const target = clampIndex(Math.round(projected));
+    deckVel = Math.max(-14, Math.min(14, velCardsPerSec * 0.55));
+    goToIndex(target, true);
+    scheduleControlsAutoHide();
     return;
   }
 
-  // Hit-test topmost card under release coordinates (respects pointer capture redirect)
-  const hitEl = typeof document !== 'undefined' ? document.elementFromPoint(e.clientX, e.clientY) : null;
-  const cardNode = hitEl?.closest?.('[data-cf-index]') as HTMLElement | null;
-  const rawIdx = cardNode?.getAttribute('data-cf-index');
-  const targetIdx = rawIdx !== null && rawIdx !== undefined ? Number(rawIdx) : null;
-  handleCardOrStageTap(Number.isFinite(targetIdx as number) ? targetIdx : null);
-}
+  // Hit-test cards top-to-bottom (highest zDepth first!)
+  const rect = canvasRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  const lx = e.clientX - rect.left;
+  const ly = e.clientY - rect.top;
+  const ordered = [...lastDrawnHitBoxes].sort((a, b) => b.zDepth - a.zDepth);
+  const hit = ordered.find((b) => lx >= b.left && lx <= b.right && ly >= b.top && ly <= b.bottom);
 
-function onWheel(e: WheelEvent) {
-  if (!player.queue.length) return;
-  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-  if (Math.abs(delta) < 4) return;
-  wakeControls(true);
-  springToIndex(Math.round(scrollPos) + (delta > 0 ? 1 : -1));
-}
-
-function playFocusedTrack() {
-  wakeControls(true);
-  const idx = centerIndex.value;
-  if (idx < 0 || idx >= player.queue.length) return;
-  if (idx === player.currentIndex) {
-    void player.togglePlay();
+  if (hit) {
+    if (hit.index === centerIndex.value) {
+      toggleFocusedPlay();
+    } else {
+      echoSystem.haptic('selection');
+      wakeControls(true);
+      goToIndex(hit.index, true);
+    }
   } else {
-    echoSystem.haptic('medium');
-    void player.playQueue(player.queue, idx);
+    controlsVisible.value = !controlsVisible.value;
+    if (controlsVisible.value) scheduleControlsAutoHide();
+    else clearControlsTimer();
+  }
+}
+
+function handleWheel(e: WheelEvent) {
+  if (!props.active || !player.queue.length) return;
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (Math.abs(delta) < 1) return;
+  wakeControls(true);
+  const step = delta / Math.max(120, cardSizePx.value * 0.9);
+  deckTarget = Math.max(0, Math.min(maxIndex.value, deckTarget + step));
+  ensureRaf();
+  if (wheelSnapTimer) clearTimeout(wheelSnapTimer);
+  wheelSnapTimer = setTimeout(() => {
+    wheelSnapTimer = null;
+    goToIndex(Math.round(deckTarget), true);
+  }, 110);
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if (!props.active) return;
+  const target = e.target as HTMLElement | null;
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+    return;
+  }
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    stepBy(-1);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    stepBy(1);
+  } else if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    toggleFocusedPlay();
+  }
+}
+
+function toggleVinylDisc() {
+  echoSystem.haptic('selection');
+  showVinylDisc.value = !showVinylDisc.value;
+  wakeControls(true);
+  markDirty();
+}
+
+function handleToggleFavorite() {
+  if (!focusedSong.value) return;
+  echoSystem.haptic('light');
+  wakeControls(true);
+  void player.toggleFavorite(focusedSong.value);
+}
+
+function handleCyclePlayMode() {
+  echoSystem.haptic('selection');
+  wakeControls(true);
+  player.cyclePlayMode();
+}
+
+const isFocusedFavorite = computed(() => {
+  const h = focusedSong.value?.hash?.toLowerCase();
+  return Boolean(h && player.favoriteHashes.has(h));
+});
+
+function syncStageSize() {
+  const el = stageRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.width > 40 && rect.height > 40) {
+    stageW = Math.round(rect.width);
+    stageH = Math.round(rect.height);
+    cardSizePx.value = computeSafeCardSize(stageW, stageH);
+    markDirty();
   }
 }
 
 watch(
   () => player.currentIndex,
-  (nextIdx) => {
-    if (nextIdx >= 0 && !isDragging) {
-      if (props.active) {
-        springToIndex(nextIdx);
-        wakeControls(true);
-      } else {
-        scrollPos = nextIdx;
-        centerIndex.value = nextIdx;
-        lastHapticIdx = nextIdx;
-      }
+  (idx) => {
+    if (idx >= 0 && !isDragging) {
+      goToIndex(idx, props.active);
     }
   },
 );
 
 watch(
-  () => props.active,
-  (isAct) => {
-    if (isAct) {
-      if (player.currentIndex >= 0 && !isDragging) {
-        stopAnim();
-        scrollPos = player.currentIndex;
-        centerIndex.value = player.currentIndex;
-        lastHapticIdx = player.currentIndex;
-      }
-      measureStage();
-      void nextTick(() => {
-        syncCardDomCache();
-        applyDeckTransforms();
-      });
-      wakeControls(player.isPlaying);
+  () => props.stageOptions?.showVinyl,
+  (val) => {
+    if (typeof val === 'boolean') {
+      showVinylDisc.value = val;
+      markDirty();
+    }
+  },
+);
+
+watch(
+  () => [
+    props.active,
+    props.stageOptions?.coverFlowScale,
+    props.stageOptions?.coverFlowSpread,
+    props.stageOptions?.coverFlowStyle,
+    player.queue.length,
+    player.isPlaying,
+    player.palette.accentDark,
+  ],
+  ([act]) => {
+    cardSizePx.value = computeSafeCardSize(stageW, stageH);
+    if (act) {
+      wakeControls(true);
+      pumpCoverLoads();
+      markDirty();
     } else {
-      stopAnim();
+      stopRaf();
       clearControlsTimer();
+      clearSpriteCaches();
     }
-  },
-  { immediate: true },
-);
-
-watch(
-  () => player.queue.length,
-  (len) => {
-    const safeMax = Math.max(0, len - 1);
-    if (scrollPos > safeMax) {
-      scrollPos = safeMax;
-      centerIndex.value = safeMax;
-    }
-    if (props.active) {
-      void nextTick(() => applyDeckTransforms());
-    }
-  },
-);
-
-watch(
-  () => player.isPlaying,
-  (playingNow) => {
-    if (props.active) {
-      wakeControls(Boolean(playingNow));
-    }
-  },
-);
-
-watch(
-  () => [props.stageOptions?.coverFlowScale, props.stageOptions?.coverFlowSpread],
-  () => {
-    if (props.active) {
-      measureStage();
-      void nextTick(() => applyDeckTransforms());
-    }
-  },
-);
-
-watch(
-  visibleDeckSlots,
-  () => {
-    void nextTick(() => {
-      syncCardDomCache();
-      if (props.active) {
-        applyDeckTransforms();
-      }
-    });
   },
 );
 
 let resizeObs: ResizeObserver | null = null;
+
 onMounted(() => {
-  syncCardDomCache();
-  measureStage();
+  syncStageSize();
+  goToIndex(Math.max(0, player.currentIndex), false);
   if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
-    resizeObs = new ResizeObserver(() => measureStage());
+    resizeObs = new ResizeObserver(() => syncStageSize());
     resizeObs.observe(stageRef.value);
   }
+  window.addEventListener('keydown', handleKeydown);
   if (props.active) {
-    void nextTick(() => {
-      syncCardDomCache();
-      applyDeckTransforms();
-    });
-    wakeControls(player.isPlaying);
+    wakeControls(true);
+    markDirty();
   }
 });
 
 onUnmounted(() => {
-  stopAnim();
+  stopRaf();
   clearControlsTimer();
+  if (wheelSnapTimer) clearTimeout(wheelSnapTimer);
+  clearSpriteCaches();
   resizeObs?.disconnect();
   resizeObs = null;
-  slotElByIndex.clear();
-  tiltElByIndex.clear();
-  shadeLElByIndex.clear();
-  shadeRElByIndex.clear();
-  rimElByIndex.clear();
-  lastZByIndex.clear();
+  window.removeEventListener('keydown', handleKeydown);
 });
 </script>
 
 <template>
-  <div class="cf-root" data-coverflow-stage>
-    <!-- Dynamic Album Aurora Backdrop + Classic Glass Floor Horizon Line -->
-    <div
-      v-if="settings.liquidGlassPreset !== 'off'"
-      class="cf-aurora-bg"
-      :style="auroraBackdropStyle"
-      aria-hidden="true"
-    />
-    <div class="cf-floor-horizon" aria-hidden="true" />
-
-    <!-- Pure GPU Flat 17-Slot 3D Card Deck with Glass Floor Reflection & Center Spinning Vinyl -->
-    <div
-      ref="stageRef"
-      class="cf-stage"
-      data-coverflow-deck
-      @wheel.passive="onWheel"
-      @pointerdown="onPointerDown"
-      @pointermove="onPointerMove"
-      @pointerup="onPointerUp"
-      @pointercancel="onPointerUp"
-    >
-      <!-- Single Persistent Center Vinyl Sleeve (tucks smoothly during swipe — ZERO DOM mount/unmount flicker!) -->
-      <div
-        v-if="showVinylDisc && focusedSong"
-        class="cf-center-vinyl-anchor"
-        :class="{ 'is-tucked': isDeckInMotion }"
-        :style="{
-          width: `${cardSizePx}px`,
-          height: `${cardSizePx}px`,
-          marginLeft: `${-cardSizePx * 0.5}px`,
-          marginTop: `${-cardSizePx * 0.5}px`,
-        }"
-        data-coverflow-vinyl
-        aria-hidden="true"
-      >
-        <div
-          class="cf-vinyl-sleeve"
-          :class="{
-            'is-spinning': !isDeckInMotion && isFocusedCurrent && player.isPlaying && settings.liquidGlassPreset !== 'off',
-          }"
-        >
-          <div class="cf-vinyl-grooves" />
-          <div class="cf-vinyl-sheen" />
-          <div class="cf-vinyl-label">
-            <img
-              v-if="focusedSong.coverUrl"
-              :src="focusedSong.coverUrl"
-              alt=""
-              class="w-full h-full object-cover"
-            />
-          </div>
-          <div class="cf-vinyl-hole" />
-        </div>
-      </div>
-
-      <div
-        v-for="slot in visibleDeckSlots"
-        :key="slot.index"
-        :ref="(el) => bindSlotElement(slot.index, el)"
-        :data-cf-index="slot.index"
-        class="cf-slot"
-        :style="{
-          width: `${cardSizePx}px`,
-          height: `${cardSizePx}px`,
-          marginLeft: `${-cardSizePx * 0.5}px`,
-          marginTop: `${-cardSizePx * 0.5}px`,
-        }"
-      >
-        <div
-          data-cf-tilt
-          class="cf-tilt"
-          :style="{ background: slot.fallbackColor }"
-        >
-          <img
-            v-if="slot.song.coverUrl"
-            :src="slot.song.coverUrl"
-            :alt="slot.song.title"
-            decoding="async"
-            referrerpolicy="no-referrer"
-            draggable="false"
-            class="cf-card-img"
-          />
-          <div v-else class="cf-card-fallback">
-            <Icon :icon="iconMusic" class="w-14 h-14 text-white/35" />
-          </div>
-
-          <div class="cf-acrylic-sheen" aria-hidden="true" />
-          <div data-cf-shade-l class="cf-shade-l" />
-          <div data-cf-shade-r class="cf-shade-r" />
-          <div data-cf-rim class="cf-card-rim" />
-        </div>
-
-        <!-- Classic Apple CoverFlow Glass Floor Mirror Reflection -->
-        <div
-          v-if="slot.song.coverUrl && settings.liquidGlassPreset !== 'off'"
-          class="cf-reflection"
-          data-coverflow-reflection
-          aria-hidden="true"
-        >
-          <img
-            :src="slot.song.coverUrl"
-            alt=""
-            decoding="async"
-            referrerpolicy="no-referrer"
-            draggable="false"
-            class="cf-card-img"
-          />
-        </div>
-
-        <!-- Outside 3D perspective & overflow-hidden so Android GPU never re-rasters card corners every frame -->
-        <div
-          v-if="slot.index === player.currentIndex && slot.index === centerIndex"
-          class="cf-eq-badge"
-          :class="{ 'is-paused': !player.isPlaying }"
-        >
-          <span class="cf-eq-bar cf-eq-1" />
-          <span class="cf-eq-bar cf-eq-2" />
-          <span class="cf-eq-bar cf-eq-3" />
-        </div>
-      </div>
+  <div
+    ref="stageRef"
+    class="cf-stage"
+    data-coverflow-stage
+    @wheel.prevent="handleWheel"
+  >
+    <div class="cf-deck" data-coverflow-deck>
+      <canvas
+        ref="canvasRef"
+        class="cf-canvas"
+        data-coverflow-canvas
+        @pointerdown="handleStagePointerDown"
+        @pointermove="handleStagePointerMove"
+        @pointerup="handleStagePointerUp"
+        @pointercancel="handleStagePointerUp"
+      />
     </div>
 
-    <!-- Compact Centered Track Metadata + Auto-Hiding Floating Glass Controls -->
-    <div v-if="focusedSong" class="cf-bottom-bar" @touchstart.stop>
+    <!-- Floating Bottom Metadata & Minimal Glass Transport Bar -->
+    <div
+      v-if="focusedSong"
+      class="cf-bottom-bar"
+      :class="{ 'is-idle': !controlsVisible }"
+      data-coverflow-controls
+      @pointerdown.stop
+      @click.stop
+    >
       <div class="cf-meta-block">
-        <div class="flex items-center justify-center min-w-0">
-          <span class="text-[16.5px] font-bold text-white truncate max-w-[54vw] leading-tight">
-            {{ focusedSong.title }}
-          </span>
-          <span
-            v-if="focusedQualityBadge"
-            class="ml-2 px-2 py-0.5 rounded-[6px] bg-white/14 border border-white/18 text-white/90 text-[10px] font-semibold tracking-wide shrink-0"
-          >
+        <div class="cf-title-row">
+          <span class="cf-title truncate">{{ focusedSong.title }}</span>
+          <span v-if="focusedQualityBadge" class="cf-quality-pill">
             {{ focusedQualityBadge }}
           </span>
         </div>
-        <div class="text-[12px] text-white/68 truncate mt-1 leading-tight">
+        <div class="cf-artist truncate">
           {{ focusedSong.artist }}
-          <span v-if="focusedSong.album" class="opacity-70"> · {{ focusedSong.album }}</span>
-          <span class="opacity-55 ml-2 tabular-nums">{{ centerIndex + 1 }} / {{ player.queue.length }}</span>
+          <span v-if="player.queue.length > 1" class="cf-counter tabular-nums">
+            · {{ centerIndex + 1 }} / {{ player.queue.length }}
+          </span>
         </div>
       </div>
 
-      <div class="cf-controls-row mt-2" :class="{ 'is-idle-hidden': !controlsVisible }" data-coverflow-controls>
+      <div class="cf-transport-row">
         <button
           type="button"
           class="cf-icon-btn am-tap"
-          :aria-label="t('song.favorite')"
-          @click="wakeControls(true); player.currentSong && player.toggleFavorite(player.currentSong)"
+          :class="{ 'is-fav': isFocusedFavorite }"
+          aria-label="喜欢"
+          @click="handleToggleFavorite"
         >
-          <Icon
-            :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
-            class="w-4.5 h-4.5"
-            :class="player.isCurrentFavorite ? 'text-[#ff375f]' : 'text-white/85'"
-          />
+          <Icon :icon="isFocusedFavorite ? iconHeartFilled : iconHeart" class="w-4 h-4" />
         </button>
 
         <button
           type="button"
-          class="cf-icon-btn am-tap ml-2.5"
-          aria-label="上一首"
-          @click="wakeControls(true); player.previous(true)"
+          class="cf-icon-btn am-tap"
+          aria-label="上一张"
+          @click="stepBy(-1)"
         >
-          <Icon :icon="iconPlayerTrackPrevFilled" class="w-5.5 h-5.5 text-white" />
+          <Icon :icon="iconPlayerTrackPrevFilled" class="w-4.5 h-4.5" />
         </button>
 
         <button
           type="button"
-          class="cf-primary-btn am-tap ml-2.5"
-          @click="playFocusedTrack"
+          class="cf-play-btn am-tap"
+          aria-label="播放暂停"
+          @click="toggleFocusedPlay"
         >
           <Icon
             :icon="isFocusedCurrent && player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-            class="w-5.5 h-5.5"
+            class="w-5 h-5"
           />
-          <span v-if="!isFocusedCurrent" class="text-[11.5px] font-semibold pr-1 ml-1">
-            {{ t('common.play') }}
-          </span>
         </button>
 
         <button
           type="button"
-          class="cf-icon-btn am-tap ml-2.5"
-          aria-label="下一首"
-          @click="wakeControls(true); player.next()"
+          class="cf-icon-btn am-tap"
+          aria-label="下一张"
+          @click="stepBy(1)"
         >
-          <Icon :icon="iconPlayerTrackNextFilled" class="w-5.5 h-5.5 text-white" />
+          <Icon :icon="iconPlayerTrackNextFilled" class="w-4.5 h-4.5" />
         </button>
 
         <button
           type="button"
-          class="cf-icon-btn am-tap ml-2.5"
+          class="cf-icon-btn am-tap"
+          :title="playModeLabel"
           :aria-label="playModeLabel"
           data-coverflow-playmode-btn
-          @click="wakeControls(true); player.cyclePlayMode()"
+          @click="handleCyclePlayMode"
         >
-          <Icon :icon="playModeIcon" class="w-4.5 h-4.5 text-white/85" />
+          <Icon :icon="playModeIcon" class="w-4 h-4" />
         </button>
 
         <button
           type="button"
-          class="cf-icon-btn am-tap ml-1.5"
-          :class="{ '!bg-white/18': showVinylDisc }"
-          title="切换黑胶唱片视觉"
+          class="cf-icon-btn am-tap"
+          :class="{ 'is-active': showVinylDisc }"
+          title="切换旋转黑胶"
+          aria-label="切换旋转黑胶"
           data-coverflow-vinyl-toggle
-          @click="wakeControls(true); showVinylDisc = !showVinylDisc"
+          @click="toggleVinylDisc"
         >
-          <Icon :icon="iconDisc" class="w-4.5 h-4.5" :class="showVinylDisc ? 'text-white' : 'text-white/60'" />
+          <Icon :icon="iconDisc" class="w-4 h-4" />
         </button>
       </div>
     </div>
@@ -845,361 +1303,163 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.cf-root {
+.cf-stage {
   position: relative;
   width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: max(var(--safe-top), 32px) max(var(--safe-right), 18px) max(var(--safe-bottom), 14px) max(var(--safe-left), 18px);
   overflow: hidden;
+  background: #06070d;
   user-select: none;
 }
 
-.cf-aurora-bg {
+.cf-deck {
   position: absolute;
-  inset: -8%;
-  z-index: 0;
-  pointer-events: none;
-  transition: background 0.7s ease;
-}
-
-.cf-floor-horizon {
-  position: absolute;
-  left: 6%;
-  right: 6%;
-  top: 72%;
-  height: 1px;
-  z-index: 1;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.14) 50%, transparent 100%);
-}
-
-.cf-stage {
-  position: relative;
-  z-index: 2;
-  flex: 1;
-  min-height: 0;
+  inset: 0;
   width: 100%;
-  overflow: visible;
+  height: 100%;
+}
+
+.cf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
   touch-action: none;
   cursor: grab;
 }
 
-.cf-stage:active {
+.cf-canvas:active {
   cursor: grabbing;
 }
 
-.cf-slot {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  opacity: 0;
-  pointer-events: none;
-  transform-origin: center center;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-
-.cf-center-vinyl-anchor {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  z-index: 960;
-  pointer-events: none;
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-  transition:
-    opacity 220ms ease,
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-
-.cf-center-vinyl-anchor.is-tucked {
-  opacity: 0;
-  transform: translate3d(-18%, 0, 0) scale(0.92);
-}
-
-.cf-tilt {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  height: 100%;
-  border-radius: 18px;
-  overflow: hidden;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  transform: perspective(920px) rotateY(0deg) translate3d(0, 0, 0);
-  transform-origin: center center;
-  box-shadow: 0 22px 46px rgba(0, 0, 0, 0.56);
-}
-
-.cf-acrylic-sheen {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 36%, transparent 62%);
-}
-
-.cf-reflection {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 6px);
-  height: 46%;
-  border-radius: 16px;
-  overflow: hidden;
-  pointer-events: none;
-  opacity: 0.36;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  transform: perspective(920px) rotateY(0deg) scaleY(-1) translate3d(0, 0, 0);
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 86%);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 86%);
-}
-
-.cf-vinyl-sleeve {
-  position: absolute;
-  top: 5%;
-  right: -36%;
-  width: 90%;
-  height: 90%;
-  z-index: 1;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, #191b25 0%, #0b0c12 52%, #171923 93%, #2e3244 100%);
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: cf-vinyl-spin 12s linear infinite;
-  animation-play-state: paused;
-}
-
-.cf-vinyl-sleeve.is-spinning {
-  animation-play-state: running;
-}
-
-.cf-vinyl-grooves {
-  position: absolute;
-  inset: 6%;
-  border-radius: 50%;
-  background: repeating-radial-gradient(
-    circle at 50% 50%,
-    rgba(255, 255, 255, 0.05) 0px,
-    rgba(255, 255, 255, 0.05) 1px,
-    transparent 1px,
-    transparent 5px
-  );
-}
-
-.cf-vinyl-sheen {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 25deg,
-    transparent 0deg,
-    rgba(255, 255, 255, 0.14) 24deg,
-    transparent 52deg,
-    transparent 180deg,
-    rgba(255, 255, 255, 0.14) 204deg,
-    transparent 232deg
-  );
-}
-
-.cf-vinyl-label {
-  position: relative;
-  width: 34%;
-  height: 34%;
-  border-radius: 50%;
-  overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
-  background: #222638;
-}
-
-.cf-vinyl-hole {
-  position: absolute;
-  width: 8%;
-  height: 8%;
-  border-radius: 50%;
-  background: #07080d;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-}
-
-@keyframes cf-vinyl-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.cf-card-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
-
-.cf-card-fallback {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cf-shade-l,
-.cf-shade-r {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  pointer-events: none;
-  opacity: 0;
-}
-
-.cf-shade-l {
-  background: linear-gradient(90deg, rgba(6, 8, 16, 0.90) 0%, rgba(6, 8, 16, 0.16) 100%);
-}
-
-.cf-shade-r {
-  background: linear-gradient(270deg, rgba(6, 8, 16, 0.90) 0%, rgba(6, 8, 16, 0.16) 100%);
-}
-
-.cf-card-rim {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.20);
-  pointer-events: none;
-}
-
-.cf-card-rim.is-center {
-  border-color: rgba(255, 255, 255, 0.42);
-}
-
-.cf-eq-badge {
-  position: absolute;
-  right: 8%;
-  bottom: 8%;
-  z-index: 4;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(18, 22, 32, 0.72);
-  border: 0.8px solid rgba(255, 255, 255, 0.24);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 8px;
-  pointer-events: none;
-}
-
-.cf-eq-bar {
-  display: block;
-  width: 2.4px;
-  height: 11px;
-  margin: 0 1.1px;
-  border-radius: 1.2px;
-  background: #ffffff;
-  transform-origin: bottom center;
-  animation: cf-eq-pulse 0.76s ease-in-out infinite alternate;
-}
-
-.cf-eq-2 {
-  animation-delay: 0.24s;
-}
-
-.cf-eq-3 {
-  animation-delay: 0.46s;
-}
-
-.cf-eq-badge.is-paused .cf-eq-bar {
-  animation-play-state: paused;
-  transform: scaleY(0.45);
-}
-
-.cf-eq-badge.is-paused .cf-eq-2 {
-  transform: scaleY(0.72);
-}
-
-@keyframes cf-eq-pulse {
-  0% {
-    transform: scaleY(0.32);
-  }
-  100% {
-    transform: scaleY(1);
-  }
-}
-
 .cf-bottom-bar {
-  position: relative;
+  position: absolute;
+  left: 50%;
+  bottom: max(var(--safe-bottom), 14px);
+  transform: translate3d(-50%, 0, 0);
   z-index: 20;
-  transform: translate3d(0, 0, 0);
-  flex-shrink: 0;
+  width: min(560px, calc(100vw - 28px));
+  padding: 10px 16px;
+  border-radius: 22px;
+  border: 0.5px solid rgba(255, 255, 255, 0.2);
+  background: rgba(14, 16, 26, 0.78);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 16px 36px rgba(0, 0, 0, 0.45);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 2px 12px 0;
+  justify-content: space-between;
+  gap: 14px;
+  transition: opacity 260ms ease, transform 280ms var(--spring-ease);
+}
+
+.cf-bottom-bar.is-idle {
+  opacity: 0.34;
 }
 
 .cf-meta-block {
-  text-align: center;
-  max-width: 82vw;
+  min-width: 0;
+  flex: 1;
 }
 
-.cf-controls-row {
+.cf-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cf-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.cf-quality-pill {
+  flex-shrink: 0;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.cf-artist {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.cf-counter {
+  opacity: 0.72;
+}
+
+.cf-transport-row {
   display: inline-flex;
   align-items: center;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
-  border: 0.5px solid rgba(255, 255, 255, 0.20);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 22px rgba(0, 0, 0, 0.24);
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  transition: opacity 280ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.cf-controls-row.is-idle-hidden {
-  opacity: 0;
-  transform: translate3d(0, 10px, 0);
-  pointer-events: none;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .cf-icon-btn {
   width: 32px;
   height: 32px;
-  border-radius: 50%;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cf-primary-btn {
-  min-width: 38px;
-  height: 38px;
-  padding: 0 10px;
   border-radius: 999px;
   border: 0;
-  background: rgba(255, 255, 255, 0.94);
-  color: #111116;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.84);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+.cf-icon-btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.cf-icon-btn.is-fav {
+  color: #ff4568;
+}
+
+.cf-play-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.95);
+  color: #0e1018;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-height: 460px) {
+  .cf-bottom-bar {
+    padding: 7px 12px;
+    border-radius: 18px;
+    bottom: max(var(--safe-bottom), 10px);
+    gap: 10px;
+  }
+
+  .cf-title {
+    font-size: 13px;
+  }
+
+  .cf-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .cf-play-btn {
+    width: 34px;
+    height: 34px;
+  }
 }
 </style>

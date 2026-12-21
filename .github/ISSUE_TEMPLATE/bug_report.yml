@@ -3,6 +3,13 @@ description: 反馈 Android 或 Windows PC 端播放、音频、蓝牙、多端�
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        > **欢迎加入弥音 MELUNE 官方 QQ 群交流反馈 & 第一时间获取新版本通知：**
+        > - 官方交流群：`1136216873`（问题排查、设备适配交流、插件分享）
+        > - 信息通知群：`1140527028`（仅发重要版本更新与公告，安静不刷屏）
+
   - type: dropdown
     id: platform
     attributes:
@@ -10,9 +17,11 @@ body:
       options:
         - Android 手机 (Phone)
         - Android 平板 / 折叠屏 (Tablet / Foldable)
-        - Windows 11 / 10 PC 桌面端（安装版）
-        - Windows 11 / 10 PC 桌面端（绿色便携版）
-        - 双端联动（弥音接力 MELUNE Connect）
+        - Android 车机 / TV 大屏 (Car / TV)
+        - Windows 11 / 10 PC 桌面端（安装版 / 便携版）
+        - macOS 桌面端（Apple Silicon / Intel）
+        - iOS / iPadOS
+        - 多端联动（弥音接力 / 弥音一起听）
     validations:
       required: true
 
@@ -20,7 +29,7 @@ body:
     id: version
     attributes:
       label: 弥音版本号 / App Version
-      placeholder: "例如 v2.8.1-beta.4 / desktop-v2.8.1-beta.4"
+      placeholder: "例如 v2.8.6-beta.6 / desktop-v2.8.6-beta.6"
     validations:
       required: true
 

@@ -42,7 +42,8 @@ const stageRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const pannedAway = ref(false);
 const zoomBadgeText = ref('1.00×');
-const showVinylSleeve = ref(true);
+const showVinylSleeve = ref(props.stageOptions?.showVinyl !== false);
+const hudHidden = ref(false);
 const floatingLyricText = ref('');
 const floatingProgressPct = ref(0);
 let vinylAngleRad = 0;
@@ -425,8 +426,17 @@ function computeInterpolatedNowMs(): number {
   return player.durationMs > 0 ? Math.min(player.durationMs, est) : est;
 }
 
+function computeVinylOpticalOffsetX(layout: Folia2DLayout, zoom: number): number {
+  if (!showVinylSleeve.value) return 0;
+  const hw = layout.hero.width * clampFoliaZoom(zoom);
+  if (hw < 110) return 0;
+  // Half-exposed vinyl protrudes right by ~0.34*hw; shift camera left by ~0.16*hw so [cover + vinyl] sits optically dead-center!
+  return -Math.round(hw * 0.16);
+}
+
 function rebuildLayout(centerHero: boolean) {
-  const tileSize = resolveFoliaTileSize(viewportW, viewportH);
+  const density = props.stageOptions?.mosaicDensity || 'auto';
+  const tileSize = resolveFoliaTileSize(viewportW, viewportH, density);
   const gap = props.stageOptions?.gap ?? 2;
   const next = computeFolia2DLayout(player.queue, player.currentIndex, tileSize, gap);
   cachedLayout = next;
@@ -436,7 +446,13 @@ function rebuildLayout(centerHero: boolean) {
     camZoom = 1;
     targetZoom = null;
     zoomBadgeText.value = '1.00×';
-    const centered = computeCenteredHeroCamera(next, viewportW, viewportH, camZoom);
+    const centered = computeCenteredHeroCamera(
+      next,
+      viewportW,
+      viewportH,
+      camZoom,
+      computeVinylOpticalOffsetX(next, camZoom),
+    );
     camX = centered.camX;
     camY = centered.camY;
     targetCamX = null;
@@ -458,7 +474,13 @@ function updatePannedState() {
     pannedAway.value = false;
     return;
   }
-  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH, camZoom);
+  const centered = computeCenteredHeroCamera(
+    cachedLayout,
+    viewportW,
+    viewportH,
+    camZoom,
+    computeVinylOpticalOffsetX(cachedLayout, camZoom),
+  );
   const dist = Math.hypot(camX - centered.camX, camY - centered.camY);
   const away = dist > 72 || Math.abs(camZoom - 1) > 0.04;
   if (pannedAway.value !== away) {
@@ -468,7 +490,13 @@ function updatePannedState() {
 
 function recenterCamera(smooth = true) {
   if (!cachedLayout) return;
-  const centered = computeCenteredHeroCamera(cachedLayout, viewportW, viewportH, 1);
+  const centered = computeCenteredHeroCamera(
+    cachedLayout,
+    viewportW,
+    viewportH,
+    1,
+    computeVinylOpticalOffsetX(cachedLayout, 1),
+  );
   velX = 0;
   velY = 0;
   if (smooth) {
@@ -1047,8 +1075,36 @@ function getLocalPoint(clientX: number, clientY: number): { x: number; y: number
   return { x: clientX - rect.left, y: clientY - rect.top };
 }
 
+const activePointers = new Map<number, { x: number; y: number }>();
+let isPinching = false;
+let pinchStartDist = 0;
+let pinchStartZoom = 1;
+
 function handlePointerDown(e: PointerEvent) {
   if (!props.active || (e.button !== 0 && e.pointerType === 'mouse')) return;
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try {
+    canvasRef.value?.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore pointer capture issues on synthetic tests
+  }
+
+  // Two-finger mobile pinch-to-zoom!
+  if (activePointers.size >= 2) {
+    const pts = Array.from(activePointers.values());
+    pinchStartDist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    pinchStartZoom = camZoom;
+    isPinching = true;
+    isDragging = false;
+    didDragMove = true;
+    targetCamX = null;
+    targetCamY = null;
+    targetZoom = null;
+    velX = 0;
+    velY = 0;
+    return;
+  }
+
   activePointerId = e.pointerId;
   isDragging = true;
   didDragMove = false;
@@ -1063,14 +1119,39 @@ function handlePointerDown(e: PointerEvent) {
   lastMoveX = e.clientX;
   lastMoveY = e.clientY;
   lastMoveTs = performance.now();
-  try {
-    canvasRef.value?.setPointerCapture(e.pointerId);
-  } catch {
-    // ignore pointer capture issues on synthetic tests
-  }
 }
 
 function handlePointerMove(e: PointerEvent) {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  if (isPinching && activePointers.size >= 2 && cachedLayout) {
+    const pts = Array.from(activePointers.values());
+    const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    const nextZoom = clampFoliaZoom(pinchStartZoom * (dist / pinchStartDist));
+    const mid = getLocalPoint((pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5);
+    const zoomed = computeZoomedFoliaCamera(
+      cachedLayout,
+      camX,
+      camY,
+      camZoom,
+      nextZoom,
+      mid.x,
+      mid.y,
+      viewportW,
+      viewportH,
+      16,
+    );
+    camX = zoomed.camX;
+    camY = zoomed.camY;
+    camZoom = zoomed.zoom;
+    zoomBadgeText.value = `${camZoom.toFixed(2)}×`;
+    hoveredTileMeta.value = null;
+    updatePannedState();
+    markDirty();
+    return;
+  }
+
   if (!isDragging || e.pointerId !== activePointerId || !cachedLayout) {
     if (props.active && cachedLayout && !isDragging) {
       const pt = getLocalPoint(e.clientX, e.clientY);
@@ -1136,14 +1217,23 @@ function handlePointerLeave() {
 }
 
 function handlePointerUp(e: PointerEvent) {
-  if (e.pointerId !== activePointerId) return;
-  isDragging = false;
-  activePointerId = -1;
+  activePointers.delete(e.pointerId);
   try {
     canvasRef.value?.releasePointerCapture(e.pointerId);
   } catch {
     // ignore
   }
+  if (isPinching) {
+    if (activePointers.size < 2) {
+      isPinching = false;
+      activePointerId = -1;
+      isDragging = false;
+    }
+    return;
+  }
+  if (e.pointerId !== activePointerId) return;
+  isDragging = false;
+  activePointerId = -1;
 
   if (didDragMove) {
     ensureRaf();
@@ -1176,6 +1266,9 @@ function handlePointerUp(e: PointerEvent) {
     } else {
       void player.playQueue(player.queue, hit.cell.queueIndex);
     }
+  } else {
+    // Tapping the hero or empty backdrop smoothly toggles floating dock visibility for pure wallpaper view
+    hudHidden.value = !hudHidden.value;
   }
 }
 
@@ -1238,7 +1331,7 @@ function syncViewportSize() {
 }
 
 watch(
-  () => [props.active, player.queue.length, player.currentIndex, props.stageOptions?.gap],
+  () => [props.active, player.queue.length, player.currentIndex, props.stageOptions?.gap, props.stageOptions?.mosaicDensity],
   ([act], prev) => {
     const prevIdx = Array.isArray(prev) ? prev[2] : -1;
     const trackChanged = player.currentIndex !== prevIdx;
@@ -1249,6 +1342,17 @@ watch(
     } else {
       stopRaf();
       clearMosaicSpritePool();
+    }
+  },
+);
+
+watch(
+  () => props.stageOptions?.showVinyl,
+  (val) => {
+    if (typeof val === 'boolean') {
+      showVinylSleeve.value = val;
+      if (!pannedAway.value) recenterCamera(true);
+      markDirty();
     }
   },
 );
@@ -1340,6 +1444,7 @@ onUnmounted(() => {
     <div
       v-if="!cleanHeroMode && player.currentSong"
       class="fc-vinyl-dock"
+      :class="{ 'is-hidden': hudHidden }"
       data-folia-vinyl-dock
       @pointerdown.stop
     >
@@ -1380,7 +1485,7 @@ onUnmounted(() => {
           class="fc-dock-icon am-tap"
           :class="{ 'is-active': showVinylSleeve }"
           title="切换黑胶唱片视觉"
-          @click="echoSystem.haptic('selection'); showVinylSleeve = !showVinylSleeve; markDirty()"
+          @click="echoSystem.haptic('selection'); showVinylSleeve = !showVinylSleeve; if (!pannedAway) recenterCamera(true); markDirty()"
         >
           <Icon :icon="iconDisc" class="w-4 h-4" />
         </button>
@@ -1494,7 +1599,7 @@ onUnmounted(() => {
   bottom: max(var(--safe-bottom), 14px);
   transform: translate3d(-50%, 0, 0);
   z-index: 21;
-  width: min(460px, calc(100vw - 148px));
+  width: min(460px, calc(100vw - 24px));
   padding: 9px 14px 11px;
   border-radius: 22px;
   border: 0.5px solid rgba(255, 255, 255, 0.22);
@@ -1507,6 +1612,29 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 12px;
   overflow: hidden;
+  transition: opacity 240ms ease, transform 280ms var(--spring-ease);
+}
+
+.fc-vinyl-dock.is-hidden {
+  opacity: 0;
+  transform: translate3d(-50%, 16px, 0);
+  pointer-events: none;
+}
+
+@media (max-width: 760px), (max-height: 480px) {
+  .fc-bottom-pills {
+    top: max(var(--safe-top), 14px);
+    bottom: auto;
+    left: max(var(--safe-left), 14px);
+  }
+
+  .fc-vinyl-dock {
+    width: min(420px, calc(100vw - 24px));
+    padding: 7px 12px 9px;
+    border-radius: 18px;
+    bottom: max(var(--safe-bottom), 10px);
+    gap: 8px;
+  }
 }
 
 .fc-vinyl-dock-meta {

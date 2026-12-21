@@ -394,8 +394,9 @@ describe('v2.6.2 Unbundled Folia Plugin, Single-Canvas Mosaic, Folia Lyrics & Re
     const listBlk = collectBlocks(enrichedView!.sections.flatMap((s) => s.blocks)).find((b) => b.type === 'track-list');
     expect(listBlk?.type).toBe('track-list');
     if (listBlk?.type === 'track-list') {
-      expect(listBlk.items[0].coverUrl).toBe('https://img.example/qlx.jpg');
-      expect(listBlk.items[0].badgeTone).toBe('accent');
+      const flacItem = listBlk.items.find((i) => i.id === 'loc_1');
+      expect(flacItem?.coverUrl).toBe('https://img.example/qlx.jpg');
+      expect(flacItem?.badgeTone).toBe('accent');
     }
     searchSpy.mockRestore();
     void playedLists;

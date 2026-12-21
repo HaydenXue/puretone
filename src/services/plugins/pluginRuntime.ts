@@ -30,6 +30,8 @@ import type {
   MeluneAudioResolverProvider,
   MeluneConnectStatusSnapshot,
   MeluneDeviceConnectProvider,
+  MeluneListenTogetherProvider,
+  MeluneListenTogetherStatusSnapshot,
   MeluneKaraokeMode,
   MeluneLandscapeStagePreset,
   MeluneLyricFilter,
@@ -112,10 +114,13 @@ export interface PluginHostBridge {
   openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => boolean | void;
   openPlaylist?: (playlistId: string) => void;
   openPluginPanel?: (pluginId: string) => void;
-  openHostWorkbench?: (target: 'downloads' | 'connect') => void;
+  openHostWorkbench?: (target: 'downloads' | 'connect' | 'listen-together') => void;
   activateConnect?: () => Promise<void>;
   deactivateConnect?: () => Promise<void>;
   getConnectStatus?: () => MeluneConnectStatusSnapshot;
+  getListenTogetherStatus?: () => MeluneListenTogetherStatusSnapshot;
+  joinListenTogetherRoom?: (roomId: string) => Promise<boolean>;
+  leaveListenTogetherRoom?: () => Promise<void>;
   syncLanStatsNow?: () => Promise<{ ok: boolean; message: string }>;
   syncWebDavFullNow?: () => Promise<{ ok: boolean; message: string }>;
   scanQrCode?: () => Promise<{ cancelled: boolean; content: string; error?: string }>;
@@ -249,6 +254,7 @@ interface LoadedPluginEntry {
   panelProvider: MelunePanelProvider | null;
   mediaDownloader: MeluneMediaDownloader | null;
   deviceConnect: MeluneDeviceConnectProvider | null;
+  listenTogether: MeluneListenTogetherProvider | null;
   audioEffectHandler: MeluneAudioEffectHandler | null;
   playerActions: MelunePlayerFooterAction[];
   downloadProgressUnsubs: Array<() => void>;
@@ -401,6 +407,7 @@ class MelunePluginRuntime {
       panelProvider: null,
       mediaDownloader: null,
       deviceConnect: null,
+      listenTogether: null,
       audioEffectHandler: null,
       playerActions: [],
       downloadProgressUnsubs: [],
@@ -444,11 +451,13 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'storage');
           const safeKey = this.assertSafeStorageKey(key);
           await echoSystem.kvSetJson(`${storagePrefix}${safeKey}`, value);
+          void trackPluginStorageKey(id, safeKey, true);
         },
         remove: async (key: string): Promise<void> => {
           this.assertPermission(id, granted, 'storage');
           const safeKey = this.assertSafeStorageKey(key);
           await echoSystem.kvDelete(`${storagePrefix}${safeKey}`);
+          void trackPluginStorageKey(id, safeKey, false);
         },
       },
       http: {
@@ -710,9 +719,11 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'ui.panel');
           this.host.openPluginPanel?.(id);
         },
-        openHostWorkbench: (target: 'downloads' | 'connect') => {
+        openHostWorkbench: (target: 'downloads' | 'connect' | 'listen-together') => {
           if (target === 'connect') {
             this.assertPermission(id, granted, 'device.connect');
+          } else if (target === 'listen-together') {
+            this.assertPermission(id, granted, 'listen.together');
           } else {
             this.assertPermission(id, granted, 'media.download');
           }
@@ -772,6 +783,33 @@ class MelunePluginRuntime {
         scanQrCode: async () => {
           this.assertPermission(id, granted, 'device.connect');
           return this.host.scanQrCode ? this.host.scanQrCode() : echoSystem.scanQrCode();
+        },
+      },
+      listenTogether: {
+        openWorkbench: () => {
+          this.assertPermission(id, granted, 'listen.together');
+          this.host.openHostWorkbench?.('listen-together');
+        },
+        getStatus: () => {
+          this.assertPermission(id, granted, 'listen.together');
+          if (this.host.getListenTogetherStatus) return this.host.getListenTogetherStatus();
+          return {
+            joined: false,
+            roomId: '',
+            roomName: '',
+            memberCount: 0,
+            isOwner: false,
+            currentSongTitle: '',
+          };
+        },
+        joinRoomById: async (roomId: string) => {
+          this.assertPermission(id, granted, 'listen.together');
+          return this.host.joinListenTogetherRoom ? this.host.joinListenTogetherRoom(roomId) : false;
+        },
+        leaveRoom: async () => {
+          this.assertPermission(id, granted, 'listen.together');
+          await this.host.leaveListenTogetherRoom?.();
+          this.emitStatusChange();
         },
       },
       player: {
@@ -1058,6 +1096,11 @@ class MelunePluginRuntime {
         entry.deviceConnect = handler || {};
         this.emitStatusChange();
       },
+      registerListenTogether: (handler: MeluneListenTogetherProvider) => {
+        this.assertPermission(id, granted, 'listen.together');
+        entry.listenTogether = handler || {};
+        this.emitStatusChange();
+      },
       registerPlayerAction: (action: Omit<MelunePlayerFooterAction, 'pluginId'>) => {
         this.assertPermission(id, granted, 'ui.panel');
         if (!action || !action.id || typeof action.onTap !== 'function') return;
@@ -1150,6 +1193,7 @@ class MelunePluginRuntime {
       panelProvider: null,
       mediaDownloader: null,
       deviceConnect: null,
+      listenTogether: null,
       audioEffectHandler: null,
       playerActions: [],
       downloadProgressUnsubs: [],
@@ -1174,6 +1218,13 @@ class MelunePluginRuntime {
         await this.host.deactivateConnect?.();
       } catch {
         // non-fatal connect cleanup error
+      }
+    }
+    if (existing.listenTogether && !this.hasListenTogether()) {
+      try {
+        await this.host.leaveListenTogetherRoom?.();
+      } catch {
+        // non-fatal listen-together cleanup error
       }
     }
     for (const unsub of existing.downloadProgressUnsubs) {
@@ -1568,11 +1619,20 @@ class MelunePluginRuntime {
     return false;
   }
 
-  hasPluginCapability(pluginId: string, capability: 'device.connect' | 'media.download'): boolean {
+  hasListenTogether(): boolean {
+    if (this.safeMode) return false;
+    for (const entry of this.loaded.values()) {
+      if (!entry.lastError && entry.listenTogether) return true;
+    }
+    return false;
+  }
+
+  hasPluginCapability(pluginId: string, capability: 'device.connect' | 'media.download' | 'listen.together'): boolean {
     if (this.safeMode) return false;
     const entry = this.loaded.get(pluginId);
     if (!entry || entry.lastError) return false;
     if (capability === 'device.connect') return Boolean(entry.deviceConnect);
+    if (capability === 'listen.together') return Boolean(entry.listenTogether);
     return Boolean(entry.mediaDownloader);
   }
 
@@ -1829,3 +1889,137 @@ class MelunePluginRuntime {
 }
 
 export const pluginRuntime = new MelunePluginRuntime();
+
+const PLUGIN_STORAGE_KEY_INDEX = 'plugins.storage.keys.v1';
+const SENSITIVE_CONFIG_KEY_RE =
+  /(token|cookie|password|passwd|secret|session|auth|credential|dfid|t_key|refresh_?token|access_?token)/i;
+const SKIP_TOP_LEVEL_STORAGE_KEY_RE =
+  /(lastscan|cache|token|cookie|session|auth|secret|password|credential|history)/i;
+const KNOWN_PLUGIN_CONFIG_KEYS = [
+  'prefs.v1',
+  'folia.prefs.v3',
+  'config.v1',
+  'settings.v1',
+  'sources.v1',
+  'scripts.v1',
+  'lx.scripts.v1',
+  'lx.prefs.v1',
+  'customScripts.v1',
+  'rules.v1',
+] as const;
+const MAX_PLUGIN_CONFIG_ENTRY_BYTES = 64 * 1024;
+
+let cachedStorageKeyIndex: Record<string, string[]> | null = null;
+
+async function readStorageKeyIndex(): Promise<Record<string, string[]>> {
+  if (cachedStorageKeyIndex) return cachedStorageKeyIndex;
+  const raw = await echoSystem.kvGetJson<Record<string, string[]>>(PLUGIN_STORAGE_KEY_INDEX, {});
+  cachedStorageKeyIndex = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  return cachedStorageKeyIndex;
+}
+
+async function trackPluginStorageKey(pluginId: string, key: string, present: boolean): Promise<void> {
+  try {
+    const idx = await readStorageKeyIndex();
+    const list = new Set(Array.isArray(idx[pluginId]) ? idx[pluginId] : []);
+    if (present) {
+      if (list.has(key)) return;
+      list.add(key);
+    } else {
+      if (!list.has(key)) return;
+      list.delete(key);
+    }
+    idx[pluginId] = Array.from(list).slice(0, 60);
+    cachedStorageKeyIndex = idx;
+    await echoSystem.kvSetJson(PLUGIN_STORAGE_KEY_INDEX, idx);
+  } catch {
+    // non-fatal key index error
+  }
+}
+
+export function sanitizePluginConfigValue(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 300).map((item) => sanitizePluginConfigValue(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_CONFIG_KEY_RE.test(k)) continue;
+      out[k] = sanitizePluginConfigValue(v, depth + 1);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export async function exportSanitizedPluginConfigs(
+  pluginIds: readonly string[],
+): Promise<Record<string, Record<string, unknown>>> {
+  const idx = await readStorageKeyIndex();
+  const targetIds = Array.from(
+    new Set([...pluginIds, ...Object.keys(idx)].map((id) => String(id || '').trim()).filter(Boolean)),
+  );
+  const out: Record<string, Record<string, unknown>> = {};
+  const sentinel = Symbol('missing');
+
+  for (const pluginId of targetIds) {
+    const candidateKeys = new Set<string>([
+      ...(Array.isArray(idx[pluginId]) ? idx[pluginId] : []),
+      ...KNOWN_PLUGIN_CONFIG_KEYS,
+    ]);
+    const bucket: Record<string, unknown> = {};
+    for (const rawKey of candidateKeys) {
+      const key = String(rawKey || '').trim();
+      if (!key || key.length > 120 || key.includes('..')) continue;
+      if (SKIP_TOP_LEVEL_STORAGE_KEY_RE.test(key)) continue;
+      const val = await echoSystem.kvGetJson<unknown>(`ext.data.${pluginId}:${key}`, sentinel);
+      if (val === sentinel || val === undefined) continue;
+      const clean = sanitizePluginConfigValue(val);
+      try {
+        if (JSON.stringify(clean).length > MAX_PLUGIN_CONFIG_ENTRY_BYTES) continue;
+      } catch {
+        continue;
+      }
+      bucket[key] = clean;
+    }
+    if (Object.keys(bucket).length > 0) {
+      out[pluginId] = bucket;
+    }
+  }
+  return out;
+}
+
+export async function importSanitizedPluginConfigs(
+  configs: Record<string, Record<string, unknown>> | undefined,
+): Promise<string[]> {
+  if (!configs || typeof configs !== 'object' || Array.isArray(configs)) return [];
+  const touchedPluginIds: string[] = [];
+  for (const [rawPluginId, entries] of Object.entries(configs)) {
+    const pluginId = String(rawPluginId || '').trim();
+    if (!pluginId || pluginId.includes('..') || !entries || typeof entries !== 'object' || Array.isArray(entries)) {
+      continue;
+    }
+    let wroteAny = false;
+    for (const [rawKey, rawVal] of Object.entries(entries)) {
+      const key = String(rawKey || '').trim();
+      if (!key || key.length > 120 || key.includes('..') || SKIP_TOP_LEVEL_STORAGE_KEY_RE.test(key)) {
+        continue;
+      }
+      const clean = sanitizePluginConfigValue(rawVal);
+      try {
+        if (JSON.stringify(clean).length > MAX_PLUGIN_CONFIG_ENTRY_BYTES) continue;
+      } catch {
+        continue;
+      }
+      await echoSystem.kvSetJson(`ext.data.${pluginId}:${key}`, clean);
+      await trackPluginStorageKey(pluginId, key, true);
+      wroteAny = true;
+    }
+    if (wroteAny) {
+      touchedPluginIds.push(pluginId);
+    }
+  }
+  return touchedPluginIds;
+}

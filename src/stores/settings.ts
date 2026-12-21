@@ -68,7 +68,7 @@ export type UpdateMirrorMode = 'auto' | 'direct';
 export type UpdateChannel = 'stable' | 'beta';
 export type DesktopLyricsColorPreset = 'dynamic' | 'white' | 'gold' | 'cyan';
 export type DesktopLyricsStyle = 'glass' | 'clean';
-export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow';
+export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow' | 'clock';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 export type CarUiScaleMode = 'auto' | 0.85 | 1 | 1.15 | 1.3 | 1.5 | 1.75 | 2;
 
@@ -108,6 +108,7 @@ export interface PersistedSettings {
   volumeLeveling: boolean;
   volumeTargetLufs: number;
   outputGainDb: OutputGainDb;
+  exclusiveAudioMode: boolean;
   sleepComfortEnabled: boolean;
   lyricOffsets: Record<string, number>;
   showTranslation: boolean;
@@ -196,6 +197,7 @@ const DEFAULTS: PersistedSettings = {
   volumeLeveling: false,
   volumeTargetLufs: -11,
   outputGainDb: 2.5,
+  exclusiveAudioMode: false,
   sleepComfortEnabled: false,
   lyricOffsets: {},
   showTranslation: true,
@@ -419,7 +421,7 @@ export function sanitizeDefaultPlaylistSort(raw: unknown): PlaylistSortMode {
 }
 
 function sanitizeLandscapeMode(raw: unknown): LandscapeStageMode {
-  if (raw === 'mosaic' || raw === 'coverflow' || raw === 'studio') return raw;
+  if (raw === 'mosaic' || raw === 'coverflow' || raw === 'studio' || raw === 'clock') return raw;
   return DEFAULTS.landscapeDefaultMode;
 }
 
@@ -510,6 +512,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const volumeLeveling = ref<boolean>(DEFAULTS.volumeLeveling);
   const volumeTargetLufs = ref<number>(DEFAULTS.volumeTargetLufs);
   const outputGainDb = ref<OutputGainDb>(DEFAULTS.outputGainDb);
+  const exclusiveAudioMode = ref<boolean>(DEFAULTS.exclusiveAudioMode);
   const sleepComfortEnabled = ref<boolean>(DEFAULTS.sleepComfortEnabled);
   const lyricOffsets = ref<Record<string, number>>({});
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
@@ -763,6 +766,9 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(outputGainDb, (gainDb) => {
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(gainDb));
   });
+  watch(exclusiveAudioMode, (enabled) => {
+    void echoPlayer.setExclusiveAudioMode?.(Boolean(enabled));
+  });
   watch(showLockScreenLyrics, (enabled) => {
     void echoPlayer.setNativeLiveLyricSyncEnabled?.(enabled);
     if (!enabled && !bluetoothCarLyrics.value) void echoPlayer.setLiveLyric('');
@@ -873,6 +879,7 @@ export const useSettingsStore = defineStore('settings', () => {
     volumeLeveling.value = saved.volumeLeveling ?? DEFAULTS.volumeLeveling;
     volumeTargetLufs.value = sanitizeTargetLufs(saved.volumeTargetLufs);
     outputGainDb.value = sanitizeOutputGainDb(saved.outputGainDb);
+    exclusiveAudioMode.value = saved.exclusiveAudioMode ?? DEFAULTS.exclusiveAudioMode;
     sleepComfortEnabled.value = saved.sleepComfortEnabled ?? DEFAULTS.sleepComfortEnabled;
     lyricOffsets.value =
       saved.lyricOffsets && typeof saved.lyricOffsets === 'object' ? { ...saved.lyricOffsets } : {};
@@ -941,6 +948,21 @@ export const useSettingsStore = defineStore('settings', () => {
             ),
           )
         : {};
+    desktopHiddenSidebarItems.value = Array.isArray(saved.desktopHiddenSidebarItems)
+      ? Array.from(
+          new Set(
+            saved.desktopHiddenSidebarItems
+              .map((id) => String(id || '').trim())
+              .filter((id) => Boolean(id) && id !== 'home' && id !== 'library'),
+          ),
+        )
+      : [];
+    desktopPinnedPluginIds.value = Array.isArray(saved.desktopPinnedPluginIds)
+      ? Array.from(new Set(saved.desktopPinnedPluginIds.map((id) => String(id || '').trim()).filter(Boolean)))
+      : [];
+    desktopUnpinnedPluginIds.value = Array.isArray(saved.desktopUnpinnedPluginIds)
+      ? Array.from(new Set(saved.desktopUnpinnedPluginIds.map((id) => String(id || '').trim()).filter(Boolean)))
+      : [];
     const alreadyMigratedPhoneHostV285 = saved.connectPhoneHostMigratedV285 === true;
     connectPhoneHostMigratedV285.value = true;
     connectAllowControlled.value =
@@ -996,6 +1018,9 @@ export const useSettingsStore = defineStore('settings', () => {
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
+    if (exclusiveAudioMode.value) {
+      void echoPlayer.setExclusiveAudioMode?.(true);
+    }
     void echoPlayer.setIgnoreBriefAudioFocusLoss?.(ignoreBriefAudioFocusLoss.value);
     void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
     void echoPlayer.setBluetoothCarLyrics?.(bluetoothCarLyrics.value);
@@ -1058,6 +1083,7 @@ export const useSettingsStore = defineStore('settings', () => {
       volumeLeveling,
       volumeTargetLufs,
       outputGainDb,
+      exclusiveAudioMode,
       sleepComfortEnabled,
       lyricOffsets,
       showTranslation,
@@ -1092,6 +1118,9 @@ export const useSettingsStore = defineStore('settings', () => {
       desktopLowGpuMode,
       macosMenuBarLyrics,
       desktopCustomShortcuts,
+      desktopHiddenSidebarItems,
+      desktopPinnedPluginIds,
+      desktopUnpinnedPluginIds,
       connectAllowControlled,
       connectExclusivePlayback,
       connectContinuePromptEnabled,
@@ -1185,6 +1214,7 @@ export const useSettingsStore = defineStore('settings', () => {
       volumeLeveling: volumeLeveling.value,
       volumeTargetLufs: sanitizeTargetLufs(volumeTargetLufs.value),
       outputGainDb: sanitizeOutputGainDb(outputGainDb.value),
+      exclusiveAudioMode: exclusiveAudioMode.value,
       sleepComfortEnabled: sleepComfortEnabled.value,
       lyricOffsets: { ...lyricOffsets.value },
       showTranslation: showTranslation.value,
@@ -1293,6 +1323,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (typeof saved.volumeLeveling === 'boolean') volumeLeveling.value = saved.volumeLeveling;
     if (saved.volumeTargetLufs !== undefined) volumeTargetLufs.value = sanitizeTargetLufs(saved.volumeTargetLufs);
     if (saved.outputGainDb !== undefined) outputGainDb.value = sanitizeOutputGainDb(saved.outputGainDb);
+    if (typeof saved.exclusiveAudioMode === 'boolean') exclusiveAudioMode.value = saved.exclusiveAudioMode;
     if (typeof saved.sleepComfortEnabled === 'boolean') sleepComfortEnabled.value = saved.sleepComfortEnabled;
     if (saved.lyricOffsets && typeof saved.lyricOffsets === 'object') {
       lyricOffsets.value = { ...saved.lyricOffsets };
@@ -1450,6 +1481,9 @@ export const useSettingsStore = defineStore('settings', () => {
     pushTransitionConfigToNative();
     pushLoudnessConfigToNative();
     void echoPlayer.setOutputGainDb?.(sanitizeOutputGainDb(outputGainDb.value));
+    if (exclusiveAudioMode.value) {
+      void echoPlayer.setExclusiveAudioMode?.(true);
+    }
     void echoPlayer.setIgnoreBriefAudioFocusLoss?.(ignoreBriefAudioFocusLoss.value);
     void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
     void echoPlayer.setBluetoothCarLyrics?.(bluetoothCarLyrics.value);
@@ -1619,6 +1653,7 @@ export const useSettingsStore = defineStore('settings', () => {
     volumeLeveling,
     volumeTargetLufs,
     outputGainDb,
+    exclusiveAudioMode,
     sleepComfortEnabled,
     pushTransitionConfigToNative,
     pushLoudnessConfigToNative,

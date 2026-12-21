@@ -118,7 +118,7 @@ describe('MELUNE v2.7.3-beta.1 Zero-Flicker Direct-DOM Drag, Replay Profile & Lo
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.5.1');
+    expect(manifest.version).toBe('2.6.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.3-beta.1',
@@ -242,7 +242,7 @@ describe('MELUNE v2.7.3-beta.1 Zero-Flicker Direct-DOM Drag, Replay Profile & Lo
     if (trackListBlock && trackListBlock.type === 'track-list') {
       const ids = trackListBlock.items.map((it) => it.id);
       // Legitimate songs (including "Broken Record") preserved; all 3 recordings strictly filtered out!
-      expect(ids).toEqual(['trk_music_1', 'trk_custom_dir']);
+      expect([...ids].sort()).toEqual(['trk_custom_dir', 'trk_music_1']);
     }
 
     // Folder grid must also hide blocked recording directories

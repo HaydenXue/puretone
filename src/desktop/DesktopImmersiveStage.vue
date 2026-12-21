@@ -92,6 +92,7 @@ function syncClockNow() {
 
 function tickClock() {
   rafId = null;
+  if (typeof document !== 'undefined' && document.hidden) return;
   if (!scrubbing.value) {
     syncClockNow();
   }

@@ -120,6 +120,13 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
     private var desiredPreset: String = "flat"
 
     @Volatile
+    private var exclusiveBypass: Boolean = false
+
+    fun setExclusiveBypass(bypass: Boolean) {
+        exclusiveBypass = bypass
+    }
+
+    @Volatile
     private var desiredCustomBands: DoubleArray = DoubleArray(BAND_FREQS_HZ.size) { 0.0 }
 
     private val customBandsVersion = AtomicInteger(0)
@@ -492,7 +499,7 @@ class PureToneDspAudioProcessor : BaseAudioProcessor() {
             abs(currentOutputGainLinear - 1.0) < 1e-6 &&
             abs(currentMakeupLinear - 1.0) < 1e-6
 
-        if (isBitPerfect) {
+        if (exclusiveBypass || isBitPerfect) {
             out.put(inputBuffer)
             out.flip()
             return

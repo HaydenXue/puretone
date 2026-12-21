@@ -16,15 +16,14 @@ function readRel(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
-describe('MELUNE v2.8.6-beta.5 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Slim About & Official QQ Groups', () => {
-  it('1. Locks 3D CoverFlow compositor layers and persistent vinyl anchor to prevent center-crossing flicker', () => {
+describe('MELUNE v2.8.6-beta.6 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Slim About & Official QQ Groups', () => {
+  it('1. Renders 3D CoverFlow on a single pure-GPU 120Hz canvas to eliminate DOM center-crossing flicker', () => {
     const cf = readRel('src/components/CoverFlowStage.vue');
-    expect(cf).toContain('cf-center-vinyl-anchor');
-    expect(cf).toContain('bindSlotElement');
-    // No transform: none toggling at center crossing (prevents GPU RenderSurface re-creation flash)
-    expect(cf).not.toMatch(/style\.transform\s*=\s*['"]none['"]/);
-    expect(cf).toContain('translate3d(0, 0, 0)');
-    expect(cf).toContain('Math.round(Math.abs(offset) * 4)');
+    expect(cf).toContain('data-coverflow-canvas');
+    expect(cf).toContain('drawPerspectiveCard');
+    expect(cf).not.toContain('-webkit-mask-image');
+    expect(cf).not.toContain('preserve-3d');
+    expect(cf).not.toContain('shadowBlur');
   });
 
   it('2. Fixes Issue #34 (desktop-only hover seek pill + clean hide when off) and Issue #54 (centered mobile lyric font stability)', () => {
@@ -193,13 +192,13 @@ describe('MELUNE v2.8.6-beta.5 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Sli
     expect(sys).toContain('canPostPromotedNotifications');
 
     expect(settingsTs).toContain('showLockScreenLyrics: true');
-    expect(settingsVue).toContain('data-island-guide-box');
-    expect(settingsVue).toContain('data-island-guide-btn');
-    expect(settingsVue).toContain('handleOpenIslandSettings');
+    expect(settingsVue).not.toContain('data-island-guide-box');
+    expect(settingsVue).not.toContain('data-island-guide-btn');
+    expect(svc).toContain('.setSubtitle(artistLabel)');
   });
 
-  it('7. Aligns all 4-platform version metadata & changelogs to 2.8.6-beta.5 (versionCode 89)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.5');
+  it('7. Aligns all 4-platform version metadata & changelogs to 2.8.6-beta.6 (versionCode 90)', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.6');
 
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
@@ -210,15 +209,15 @@ describe('MELUNE v2.8.6-beta.5 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Sli
     const clMobile = readRel('CHANGELOG.md');
     const clDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.6-beta.5');
-    expect(tauriConf.version).toBe('2.8.6-beta.5');
-    expect(cargoToml).toContain('version = "2.8.6-beta.5"');
-    expect(libRs).toContain('version_code: 89');
-    expect(gradle).toContain('versionCode 89');
-    expect(gradle).toContain('versionName "2.8.6-beta.5"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 89;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.5;');
-    expect(clMobile).toContain('## v2.8.6-beta.5');
-    expect(clDesktop).toContain('## desktop-v2.8.6-beta.5');
+    expect(pkg.version).toBe('2.8.6-beta.6');
+    expect(tauriConf.version).toBe('2.8.6-beta.6');
+    expect(cargoToml).toContain('version = "2.8.6-beta.6"');
+    expect(libRs).toContain('version_code: 90');
+    expect(gradle).toContain('versionCode 90');
+    expect(gradle).toContain('versionName "2.8.6-beta.6"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 90;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.6;');
+    expect(clMobile).toContain('## v2.8.6-beta.6');
+    expect(clDesktop).toContain('## desktop-v2.8.6-beta.6');
   });
 });

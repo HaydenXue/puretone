@@ -6,6 +6,7 @@ import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconFlame from '@iconify/icons-tabler/flame';
 import iconClock from '@iconify/icons-tabler/clock';
+import iconReceipt from '@iconify/icons-tabler/receipt';
 import iconUser from '@iconify/icons-tabler/user';
 import { buildLast7DaysSeries, useStatsStore } from '@/stores/stats';
 import { usePlayerStore } from '@/stores/player';
@@ -113,7 +114,18 @@ function playTopStatSong(key: string) {
         </div>
       </div>
 
-      <div class="flex p-0.5 rounded-xl bg-[var(--bg-subtle)] shrink-0">
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          class="px-2.5 h-8 rounded-xl bg-[var(--accent)]/12 am-accent-text text-[12px] font-semibold border-0 inline-flex items-center gap-1 cursor-pointer am-tap"
+          data-open-listening-receipt-btn
+          @click="echoSystem.haptic('light'); ui.listeningReceiptOpen = true"
+        >
+          <Icon :icon="iconReceipt" class="w-3.5 h-3.5 shrink-0" />
+          <span>听歌小票</span>
+        </button>
+
+        <div class="flex p-0.5 rounded-xl bg-[var(--bg-subtle)] shrink-0">
         <button
           type="button"
           class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
@@ -138,6 +150,7 @@ function playTopStatSong(key: string) {
         >
           {{ t('stats.mode24h') }}
         </button>
+        </div>
       </div>
     </div>
 

@@ -213,6 +213,25 @@ export interface OutputDeviceChangedEvent {
   fellBackToDefault: boolean;
 }
 
+export type ExclusiveAudioModeKind =
+  | 'shared'
+  | 'wasapi-exclusive'
+  | 'coreaudio-hog'
+  | 'android-bit-perfect'
+  | 'android-usb-direct';
+
+export interface ExclusiveAudioStatus {
+  requested: boolean;
+  active: boolean;
+  mode: ExclusiveAudioModeKind;
+  deviceName: string;
+  sampleRate: number;
+  bitDepth: number;
+  isUsbDevice: boolean;
+  dspBypassed: boolean;
+  fallbackReason?: string | null;
+}
+
 export interface DesktopWindowState {
   maximized: boolean;
   fullscreen: boolean;
@@ -433,6 +452,12 @@ export const tauriPlayerBridge = {
   setAudioDevice(deviceId: string): Promise<{ ok: boolean }> {
     return tauriInvoke<{ ok: boolean }>('echo_player_set_device', { deviceId });
   },
+  setExclusiveAudioMode(enabled: boolean): Promise<ExclusiveAudioStatus> {
+    return tauriInvoke<ExclusiveAudioStatus>('echo_player_set_exclusive_mode', { enabled });
+  },
+  getExclusiveAudioStatus(): Promise<ExclusiveAudioStatus> {
+    return tauriInvoke<ExclusiveAudioStatus>('echo_player_get_exclusive_status');
+  },
   onTimeUpdate(cb: (ev: PlayerTimeEvent) => void): Promise<() => void> {
     return tauriListen<PlayerTimeEvent>('echo-player://time-update', cb);
   },
@@ -472,6 +497,9 @@ export const tauriPlayerBridge = {
   },
   onOutputDeviceChanged(cb: (ev: OutputDeviceChangedEvent) => void): Promise<() => void> {
     return tauriListen<OutputDeviceChangedEvent>('echo-player://output-device-changed', cb);
+  },
+  onExclusiveAudioStatus(cb: (ev: ExclusiveAudioStatus) => void): Promise<() => void> {
+    return tauriListen<ExclusiveAudioStatus>('echo-player://exclusive-audio-status', cb);
   },
 };
 

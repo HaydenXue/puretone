@@ -65,7 +65,8 @@ export type MelunePermission =
   | 'player.control'
   | 'media.local'
   | 'media.download'
-  | 'device.connect';
+  | 'device.connect'
+  | 'listen.together';
 
 export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'storage',
@@ -84,6 +85,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'media.local',
   'media.download',
   'device.connect',
+  'listen.together',
 ] as const;
 
 export type MelunePluginCategory = 'audio' | 'lyrics' | 'account' | 'utility';
@@ -202,6 +204,11 @@ export interface MeluneLandscapeStageOptions {
   portraitDefaultTab?: 'playlists' | 'albums' | 'artists' | 'queue';
   coverFlowScale?: 'compact' | 'standard' | 'large';
   coverFlowSpread?: 'compact' | 'wide';
+  coverFlowStyle?: 'aurora' | 'minimal';
+  mosaicDensity?: 'auto' | 'compact' | 'spacious';
+  showVinyl?: boolean;
+  clockStyle?: 'standby' | 'vinyl-desk' | 'minimal';
+  clockShowSeconds?: boolean;
   honeycombScale?: 'compact' | 'standard' | 'large';
 }
 
@@ -209,7 +216,7 @@ export interface MeluneLandscapeStagePreset {
   id: string;
   label: string;
   shortLabel?: string;
-  engine: 'landscape-studio' | 'coverflow-3d' | 'folia-canvas-mosaic';
+  engine: 'landscape-studio' | 'coverflow-3d' | 'folia-canvas-mosaic' | 'folia-vinyl-clock';
   opaque?: boolean;
   supportsPortraitWall?: boolean;
   options?: MeluneLandscapeStageOptions;
@@ -748,7 +755,7 @@ export interface MelunePluginContext {
     openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
     openSelfPanel?: () => void;
-    openHostWorkbench?: (target: 'downloads' | 'connect') => void;
+    openHostWorkbench?: (target: 'downloads' | 'connect' | 'listen-together') => void;
     getPlayerShortcutVisible?: () => boolean;
     setPlayerShortcutVisible?: (visible: boolean) => void;
   };
@@ -760,6 +767,12 @@ export interface MelunePluginContext {
     syncLanStatsNow: () => Promise<{ ok: boolean; message: string }>;
     syncWebDavFullNow: () => Promise<{ ok: boolean; message: string }>;
     scanQrCode: () => Promise<{ cancelled: boolean; content: string; error?: string }>;
+  };
+  readonly listenTogether?: {
+    openWorkbench: () => void;
+    getStatus: () => MeluneListenTogetherStatusSnapshot;
+    joinRoomById: (roomId: string) => Promise<boolean>;
+    leaveRoom: () => Promise<void>;
   };
   readonly player: {
     getCurrentTrack: () => PluginTrackSummary | null;
@@ -864,6 +877,7 @@ export interface MelunePluginContext {
   readonly clearLandscapeStages?: () => void;
   readonly registerMediaDownloader?: (handler: MeluneMediaDownloader) => void;
   readonly registerDeviceConnect?: (handler: MeluneDeviceConnectProvider) => void;
+  readonly registerListenTogether?: (handler: MeluneListenTogetherProvider) => void;
   readonly registerPlayerAction?: (action: Omit<MelunePlayerFooterAction, 'pluginId'>) => void;
   readonly registerPanel: (provider: MelunePanelProvider) => void;
   readonly onAppLaunch: (handler: () => Promise<void> | void) => void;
@@ -875,6 +889,20 @@ export interface MeluneSearchProvider {
   label: string;
   badge?: string;
   search: (query: string, page?: number, pageSize?: number) => Promise<{ songs: Song[]; total?: number }>;
+}
+
+export interface MeluneListenTogetherStatusSnapshot {
+  joined: boolean;
+  roomId: string;
+  roomName: string;
+  memberCount: number;
+  isOwner: boolean;
+  currentSongTitle: string;
+}
+
+export interface MeluneListenTogetherProvider {
+  openWorkbench?: () => void;
+  getBadge?: () => MelunePanelBadge | null;
 }
 
 export interface MelunePluginDefinition {

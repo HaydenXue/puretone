@@ -28,12 +28,14 @@ import iconLanguage from '@iconify/icons-tabler/language';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
 import iconTypography from '@iconify/icons-tabler/typography';
 import iconUserCircle from '@iconify/icons-tabler/user-circle';
+import iconHeadphones from '@iconify/icons-tabler/headphones';
 import type { SleepTimerMode } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore, type KeepScreenOnMode } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
+import { useListenTogetherStore } from '@/stores/listenTogether';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
@@ -47,6 +49,7 @@ const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const connect = useConnectStore();
+const listenTogether = useListenTogetherStore();
 const { t } = useI18n();
 
 const canPushNextToRemote = computed(
@@ -61,6 +64,27 @@ async function pushSongNextToRemote() {
   close();
   const ok = await connect.pushSongNextToRemoteHost(s);
   ui.showToast(ok ? `已推送《${s.title}》到「${targetName}」下一首播放` : connect.lastActionError || '推送失败');
+}
+
+async function handleListenTogetherAction() {
+  if (!plugins.hasListenTogetherCapability) return;
+  const s = song.value;
+  echoSystem.haptic('light');
+  close();
+  if (listenTogether.joined && s) {
+    const ok = await listenTogether.requestSong(s);
+    if (ok) {
+      ui.showToast(
+        listenTogether.isOwner
+          ? `已将《${s.title}》加入众乐房歌单`
+          : `已向房主点歌《${s.title}》`,
+      );
+    } else {
+      ui.showToast(listenTogether.lastError || '点歌失败');
+    }
+    return;
+  }
+  ui.listenTogetherOpen = true;
 }
 
 const song = computed(() => ui.actionSheetSong);
@@ -602,6 +626,29 @@ async function copyTitle() {
                     <Icon :icon="iconDevices" class="w-4 h-4" />
                   </span>
                   <span class="truncate font-semibold">推送到「{{ connect.activeRemoteHost?.deviceName }}」下一首</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+              <button
+                v-if="plugins.hasListenTogetherCapability"
+                type="button"
+                class="sheet-item am-tap"
+                data-song-action-listen-together
+                @click="handleListenTogetherAction"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#a855f7]/14 text-[#9333ea]">
+                    <Icon :icon="iconHeadphones" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold">
+                    {{
+                      listenTogether.joined
+                        ? listenTogether.isOwner
+                          ? `加入众乐房「${listenTogether.activeRoom?.name || '一起听'}」`
+                          : `向众乐房点歌「${listenTogether.activeRoom?.name || '一起听'}」`
+                        : '一起听 · 进入众乐房'
+                    }}
+                  </span>
                 </span>
                 <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
               </button>

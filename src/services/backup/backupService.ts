@@ -1,4 +1,8 @@
 import { echoSystem } from '@/native/echoSystem';
+import {
+  exportSanitizedPluginConfigs,
+  importSanitizedPluginConfigs,
+} from '@/services/plugins/pluginRuntime';
 import type { PersistedListeningStatsV2 } from '@/stores/stats';
 import type { PersistedSettings } from '@/stores/settings';
 import type { PinnedSource } from '@/types/music';
@@ -13,6 +17,8 @@ export interface PureToneBackupPayload {
   stats: Partial<PersistedListeningStatsV2>;
   settings: Partial<PersistedSettings>;
   pinnedSources: Record<string, PinnedSource>;
+  /** Non-sensitive plugin sandbox configurations (e.g. custom source scripts, Folia prefs, local folder rules) */
+  pluginConfigs?: Record<string, Record<string, unknown>>;
 }
 
 /**
@@ -22,6 +28,7 @@ export function buildPureToneBackupJson(input: {
   stats: Partial<PersistedListeningStatsV2>;
   settings: Partial<PersistedSettings>;
   pinnedSources: Record<string, PinnedSource>;
+  pluginConfigs?: Record<string, Record<string, unknown>>;
 }): string {
   const payload: PureToneBackupPayload = {
     app: 'MELUNE',
@@ -30,6 +37,9 @@ export function buildPureToneBackupJson(input: {
     stats: input.stats,
     settings: input.settings,
     pinnedSources: input.pinnedSources,
+    ...(input.pluginConfigs && Object.keys(input.pluginConfigs).length > 0
+      ? { pluginConfigs: input.pluginConfigs }
+      : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -55,6 +65,10 @@ export function parsePureToneBackupJson(raw: string): PureToneBackupPayload {
   const settings = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {};
   const pinnedSources =
     parsed.pinnedSources && typeof parsed.pinnedSources === 'object' ? parsed.pinnedSources : {};
+  const pluginConfigs =
+    parsed.pluginConfigs && typeof parsed.pluginConfigs === 'object' && !Array.isArray(parsed.pluginConfigs)
+      ? (parsed.pluginConfigs as Record<string, Record<string, unknown>>)
+      : {};
   return {
     app: parsed.app,
     schemaVersion: 1,
@@ -62,18 +76,24 @@ export function parsePureToneBackupJson(raw: string): PureToneBackupPayload {
     stats,
     settings,
     pinnedSources,
+    pluginConfigs,
   };
 }
 
 export async function exportLocalBackupJson(
   statsSnapshot: Partial<PersistedListeningStatsV2>,
   settingsSnapshot: Partial<PersistedSettings>,
+  pluginIds: readonly string[] = [],
 ): Promise<string> {
-  const pinnedSources = await echoSystem.kvGetJson<Record<string, PinnedSource>>(PINNED_STORAGE_KEY, {});
+  const [pinnedSources, pluginConfigs] = await Promise.all([
+    echoSystem.kvGetJson<Record<string, PinnedSource>>(PINNED_STORAGE_KEY, {}),
+    exportSanitizedPluginConfigs(pluginIds),
+  ]);
   return buildPureToneBackupJson({
     stats: statsSnapshot,
     settings: settingsSnapshot,
     pinnedSources,
+    pluginConfigs,
   });
 }
 
@@ -82,8 +102,9 @@ export async function restoreLocalBackupJson(
   appliers: {
     applyStats: (s: Partial<PersistedListeningStatsV2>) => Promise<void>;
     applySettings: (s: Partial<PersistedSettings>) => Promise<void>;
+    onPluginConfigsRestored?: (pluginIds: string[]) => Promise<void>;
   },
-): Promise<{ pinnedCount: number; totalPlays: number }> {
+): Promise<{ pinnedCount: number; totalPlays: number; pluginConfigCount: number }> {
   const backup = parsePureToneBackupJson(raw);
   await appliers.applyStats(backup.stats);
   await appliers.applySettings(backup.settings);
@@ -92,8 +113,13 @@ export async function restoreLocalBackupJson(
     const existing = await echoSystem.kvGetJson<Record<string, PinnedSource>>(PINNED_STORAGE_KEY, {});
     await echoSystem.kvSetJson(PINNED_STORAGE_KEY, { ...existing, ...backup.pinnedSources });
   }
+  const restoredPluginIds = await importSanitizedPluginConfigs(backup.pluginConfigs);
+  if (restoredPluginIds.length > 0 && appliers.onPluginConfigsRestored) {
+    await appliers.onPluginConfigsRestored(restoredPluginIds);
+  }
   return {
     pinnedCount: pinnedKeys.length,
     totalPlays: Number(backup.stats.totalPlays || 0),
+    pluginConfigCount: restoredPluginIds.length,
   };
 }

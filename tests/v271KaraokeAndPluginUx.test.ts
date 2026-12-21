@@ -130,12 +130,12 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
       }
     };
 
-    checkManifest('melune-local-music', '2.5.1', 'page', 'library');
+    checkManifest('melune-local-music', '2.6.0', 'page', 'library');
     checkManifest('melune-song-download', '1.2.0', 'page', 'library');
     checkManifest('melune-playlist-import', '2.0.2', 'page');
     checkManifest('melune-audio-match', '2.0.1', 'sheet', 'none');
     checkManifest('melune-smart-unblock', '2.1.1', 'sheet');
-    checkManifest('melune-folia', '3.2.0', 'sheet');
+    checkManifest('melune-folia', '3.3.0', 'sheet');
 
     // Invalid presentation / entrySurface values are safely ignored
     const sanitized = validatePluginManifest({
@@ -364,7 +364,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
     const studioStage = read('src/components/LandscapeStudioStage.vue');
     expect(studioStage).toContain('scaleX(');
     const cfStage = read('src/components/CoverFlowStage.vue');
-    expect(cfStage).toContain('syncCardDomCache');
+    expect(cfStage).toContain('data-coverflow-canvas');
     expect(cfStage).not.toContain('will-change: transform');
 
     // 4. Playlist bulk-download confirmation guard & melune-song-download v1.1.0

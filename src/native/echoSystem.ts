@@ -702,17 +702,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.6-beta.5',
-        versionCode: 89,
+        versionName: '2.8.6-beta.6',
+        versionCode: 90,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.5', versionCode: 89 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.6', versionCode: 90 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.5', versionCode: 89 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.6', versionCode: 90 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

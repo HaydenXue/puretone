@@ -39,6 +39,7 @@ let rafId: number | null = null;
 
 function tick() {
   rafId = null;
+  if (typeof document !== 'undefined' && document.hidden) return;
   if (!scrubbing.value) {
     const maxMs = durationMs.value;
     const interp = player.getInterpolatedTimeMs();

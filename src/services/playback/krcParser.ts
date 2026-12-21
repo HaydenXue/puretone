@@ -34,24 +34,38 @@ interface KrcLanguageTrack {
   lyricContent: string[][];
 }
 
-function parseKrcLanguageHeader(krcText: string): { translations: string[]; romanizations: string[] } {
-  const m = /\[language:([A-Za-z0-9+/=]+)\]/i.exec(krcText);
+export function parseKrcLanguageHeader(krcText: string): { translations: string[]; romanizations: string[] } {
+  const m = /\[language:([^\]]+)\]/i.exec(krcText);
   if (!m) return { translations: [], romanizations: [] };
   try {
-    const jsonStr = Buffer.from(m[1], 'base64').toString('utf8');
+    const cleanedB64 = m[1].replace(/[^A-Za-z0-9+/=]/g, '');
+    if (!cleanedB64) return { translations: [], romanizations: [] };
+    const padLen = (4 - (cleanedB64.length % 4)) % 4;
+    const paddedB64 = `${cleanedB64}${'='.repeat(padLen)}`;
+    const jsonStr = Buffer.from(paddedB64, 'base64').toString('utf8');
     const parsed = JSON.parse(jsonStr) as { content?: KrcLanguageTrack[] };
     const tracks = Array.isArray(parsed?.content) ? parsed.content : [];
-    const translations: string[] = [];
-    const romanizations: string[] = [];
+    let translations: string[] = [];
+    let romanizations: string[] = [];
     for (const track of tracks) {
       if (!Array.isArray(track?.lyricContent)) continue;
       if (track.type === 1) {
-        for (const row of track.lyricContent) {
-          translations.push(Array.isArray(row) ? row.join('').trim() : String(row || '').trim());
+        const rows = track.lyricContent.map((row) =>
+          Array.isArray(row) ? row.join('').trim() : String(row || '').trim(),
+        );
+        const nonEmpty = rows.filter((r) => r && r !== '//').length;
+        const prevNonEmpty = translations.filter((r) => r && r !== '//').length;
+        if (nonEmpty > prevNonEmpty) {
+          translations = rows;
         }
       } else if (track.type === 0) {
-        for (const row of track.lyricContent) {
-          romanizations.push(Array.isArray(row) ? row.join(' ').trim() : String(row || '').trim());
+        const rows = track.lyricContent.map((row) =>
+          Array.isArray(row) ? row.join(' ').trim() : String(row || '').trim(),
+        );
+        const nonEmpty = rows.filter((r) => r && r !== '//').length;
+        const prevNonEmpty = romanizations.filter((r) => r && r !== '//').length;
+        if (nonEmpty > prevNonEmpty) {
+          romanizations = rows;
         }
       }
     }
@@ -488,26 +502,117 @@ async function fetchNeteaseFallbackLyrics(song: Song): Promise<ParsedLyrics | nu
   }
 }
 
+function looksForeignLanguageLyrics(parsed: ParsedLyrics): boolean {
+  if (parsed.hasRomanization) return true;
+  const sample = parsed.lines
+    .slice(0, 14)
+    .map((l) => l.text)
+    .join(' ');
+  // Japanese Kana or Korean Hangul -> almost always benefits from Chinese translation
+  if (/[\u3040-\u30ff\uac00-\ud7af]/.test(sample)) return true;
+  // Predominantly Latin / European song lyrics (few or zero CJK ideographs)
+  const latinCount = (sample.match(/[A-Za-z]/g) || []).length;
+  const cjkCount = (sample.match(/[\u4e00-\u9fff]/g) || []).length;
+  return latinCount >= 24 && cjkCount < Math.max(4, latinCount * 0.12);
+}
+
+function mergeSecondaryFieldFromParsed(
+  target: ParsedLyrics,
+  donor: ParsedLyrics,
+  field: 'translation' | 'romanization',
+  toleranceMs = 450,
+): boolean {
+  const entries: TimestampedTextEntry[] = [];
+  for (const line of donor.lines) {
+    const value = line[field];
+    if (value) entries.push({ startMs: line.startMs, text: value });
+  }
+  if (!entries.length) return false;
+  attachSecondaryTrackFuzzy(target.lines, entries, field, toleranceMs);
+  if (field === 'translation') {
+    target.hasTranslation = target.lines.some((l) => Boolean(l.translation));
+    return target.hasTranslation;
+  }
+  target.hasRomanization = target.lines.some((l) => Boolean(l.romanization));
+  return target.hasRomanization;
+}
+
+async function downloadAndParseKugouCandidate(cand: any): Promise<ParsedLyrics | null> {
+  if (!cand?.id || !cand?.accesskey) return null;
+  const dlRes = await kugouApi.downloadLyric(String(cand.id), String(cand.accesskey), 'krc');
+  const content = String(dlRes?.body?.content || '');
+  if (!content) return null;
+  const decoded = decodeKrcBase64(content);
+  const parsed =
+    decoded.includes('<') && /\[\d+,\d+\]/.test(decoded)
+      ? parseKrcText(decoded)
+      : parseLrcText(decoded, undefined, 'kugou-lrc');
+  return parsed.lines.length > 0 ? parsed : null;
+}
+
 async function fetchKugouLyrics(song: Song): Promise<ParsedLyrics | null> {
   try {
     const keyword = `${song.artist} - ${song.title}`.trim();
-    const searchRes = await kugouApi.searchLyric(keyword, song.hash, song.duration * 1000);
-    const candidates = searchRes?.body?.candidates ?? [];
-    if (Array.isArray(candidates) && candidates.length > 0) {
-      const best = candidates[0];
-      const dlRes = await kugouApi.downloadLyric(String(best.id), String(best.accesskey), 'krc');
-      const content = String(dlRes?.body?.content || '');
-      if (content) {
-        const decoded = decodeKrcBase64(content);
-        const parsed =
-          decoded.includes('<') && /\[\d+,\d+\]/.test(decoded)
-            ? parseKrcText(decoded)
-            : parseLrcText(decoded, undefined, 'kugou-lrc');
-        if (parsed.lines.length > 0) {
-          return parsed;
+    const durationMs = Math.max(0, Math.round((song.duration || 0) * 1000));
+    const searchOpts = { albumAudioId: song.mixSongId, man: 'yes' as const };
+    let searchRes = await kugouApi.searchLyric(keyword, song.hash, durationMs, searchOpts);
+    let candidates: any[] = Array.isArray(searchRes?.body?.candidates) ? searchRes.body.candidates : [];
+    if (candidates.length === 0) {
+      searchRes = await kugouApi.searchLyric(keyword, song.hash, durationMs, {
+        albumAudioId: song.mixSongId,
+        man: 'no',
+      });
+      candidates = Array.isArray(searchRes?.body?.candidates) ? searchRes.body.candidates : [];
+    }
+    if (!candidates.length) return null;
+
+    const primary = await downloadAndParseKugouCandidate(candidates[0]);
+    if (!primary) return null;
+
+    // Issue #59: If candidate[0] lacks Chinese translation on a foreign / romanized track,
+    // probe up to 3 top KuGou candidates (closest duration / highest score) for an official
+    // bilingual KRC before falling back to NetEase translation enrichment.
+    if (!primary.hasTranslation && looksForeignLanguageLyrics(primary)) {
+      const altCandidates = candidates
+        .slice(1, 8)
+        .filter((c) => {
+          if (!c?.id || !c?.accesskey) return false;
+          if (durationMs > 0 && Number(c.duration || 0) > 0) {
+            return Math.abs(Number(c.duration) - durationMs) <= 6000;
+          }
+          return true;
+        })
+        .sort((a, b) => Number(b?.score || 0) - Number(a?.score || 0))
+        .slice(0, 3);
+
+      for (const alt of altCandidates) {
+        try {
+          const parsedAlt = await downloadAndParseKugouCandidate(alt);
+          if (parsedAlt?.hasTranslation) {
+            // Preserve romanization track from primary if the bilingual candidate omitted it
+            if (!parsedAlt.hasRomanization && primary.hasRomanization) {
+              mergeSecondaryFieldFromParsed(parsedAlt, primary, 'romanization', 350);
+            }
+            return parsedAlt;
+          }
+        } catch {
+          // ignore individual candidate fetch failure
         }
       }
+
+      // Final bilingual safety net: enrich primary KuGou KRC with NetEase Chinese translation
+      // while keeping KuGou's exact word-by-word karaoke timestamps intact!
+      try {
+        const neDonor = await fetchNeteaseFallbackLyrics(song);
+        if (neDonor?.hasTranslation) {
+          mergeSecondaryFieldFromParsed(primary, neDonor, 'translation', 480);
+        }
+      } catch {
+        // non-fatal
+      }
     }
+
+    return primary;
   } catch {
     // non-fatal
   }

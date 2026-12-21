@@ -17,7 +17,7 @@ export const useUiStore = defineStore('ui', () => {
   /** Explicit user-triggered true-fullscreen landscape playback mode (defaults OFF -> phone stays locked portrait). */
   const nowPlayingLandscape = ref(false);
   /** Optional one-shot landscape stage override requested when launching preview from a plugin. */
-  const requestedLandscapeStage = ref<'studio' | 'mosaic' | 'coverflow' | null>(null);
+  const requestedLandscapeStage = ref<'studio' | 'mosaic' | 'coverflow' | 'clock' | null>(null);
   /** Plugin-unlocked full-screen portrait infinite cover mosaic wall (`melune-folia`). */
   const portraitCoverWallOpen = ref(false);
   const portraitCoverWallTab = ref<'playlists' | 'albums' | 'artists' | 'queue'>('albums');
@@ -31,6 +31,8 @@ export const useUiStore = defineStore('ui', () => {
   const addToPlaylistSongs = ref<Song[] | null>(null);
   const unblockModalSong = ref<Song | null>(null);
   const lyricPosterSong = ref<Song | null>(null);
+  const listeningReceiptOpen = ref(false);
+  const listenTogetherOpen = ref(false);
   const commentsSheetSong = ref<Song | null>(null);
   const commentsSheetTab = ref<'details' | 'comments'>('comments');
   const artistPickerCandidates = ref<SongArtistRef[] | null>(null);
@@ -85,6 +87,8 @@ export const useUiStore = defineStore('ui', () => {
         addToPlaylistSongs.value?.length ||
         unblockModalSong.value ||
         lyricPosterSong.value ||
+        listeningReceiptOpen.value ||
+        listenTogetherOpen.value ||
         commentsSheetSong.value ||
         artistPickerCandidates.value ||
         updateReleaseInfo.value ||
@@ -181,7 +185,7 @@ export const useUiStore = defineStore('ui', () => {
     }
   }
 
-  function openNowPlayingLandscape(stageId?: 'studio' | 'mosaic' | 'coverflow') {
+  function openNowPlayingLandscape(stageId?: 'studio' | 'mosaic' | 'coverflow' | 'clock') {
     portraitCoverWallOpen.value = false;
     requestedLandscapeStage.value = stageId ?? null;
     nowPlayingMode.value = 'cover';
@@ -309,6 +313,14 @@ export const useUiStore = defineStore('ui', () => {
       lyricPosterSong.value = null;
       return true;
     }
+    if (listeningReceiptOpen.value) {
+      listeningReceiptOpen.value = false;
+      return true;
+    }
+    if (listenTogetherOpen.value) {
+      listenTogetherOpen.value = false;
+      return true;
+    }
     if (commentsSheetSong.value) {
       commentsSheetSong.value = null;
       return true;
@@ -382,6 +394,8 @@ export const useUiStore = defineStore('ui', () => {
     addToPlaylistSongs,
     unblockModalSong,
     lyricPosterSong,
+    listeningReceiptOpen,
+    listenTogetherOpen,
     commentsSheetSong,
     commentsSheetTab,
     artistPickerCandidates,

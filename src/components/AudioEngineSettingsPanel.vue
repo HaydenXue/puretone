@@ -3,9 +3,13 @@ import { computed } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconAdjustments from '@iconify/icons-tabler/adjustments-horizontal';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
+import iconUsb from '@iconify/icons-tabler/usb';
 import type { TransitionModeId, OutputGainDb } from '@/native/echoPlayer';
 import { useSettingsStore } from '@/stores/settings';
+import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
+import { isDesktopRuntime, isMacDesktopRuntime } from '@/platform/runtime';
+import { echoSystem } from '@/native/echoSystem';
 import SegmentedControl, { type SegmentedOption } from './SegmentedControl.vue';
 
 withDefaults(
@@ -20,7 +24,52 @@ withDefaults(
 export type LevelingPresetId = 'off' | 'balanced' | 'night';
 
 const settings = useSettingsStore();
+const player = usePlayerStore();
 const { t } = useI18n();
+
+const exclusiveTitle = computed(() => {
+  if (isMacDesktopRuntime()) return 'CoreAudio 独占模式 (Hog Mode)';
+  if (isDesktopRuntime()) return 'WASAPI 音频独占 / USB DAC 直通';
+  return 'USB DAC 独占 / 位完美直通';
+});
+
+const exclusiveSubtitle = computed(() => {
+  if (isMacDesktopRuntime()) return '绕过系统混音器，自动按原曲采样率驱动 DAC 并旁路内置 DSP';
+  if (isDesktopRuntime()) return '绕过 Windows 系统混音与重采样，硬件原率直出（自动旁路 EQ / 音效）';
+  return 'Android 14+ 自动启用原生 USB Bit-Perfect，旧版系统定向直连小尾巴并旁路 DSP';
+});
+
+const exclusiveModeBadge = computed(() => {
+  const st = player.exclusiveAudioStatus;
+  if (!settings.exclusiveAudioMode) return '已关闭';
+  if (st.active) {
+    if (st.mode === 'wasapi-exclusive') return 'WASAPI 独占';
+    if (st.mode === 'coreaudio-hog') return 'CoreAudio 独占';
+    if (st.mode === 'android-bit-perfect') return 'USB Bit-Perfect';
+    if (st.mode === 'android-usb-direct') return 'USB 定向直通';
+  }
+  return st.isUsbDevice ? '协商中' : '等待外设';
+});
+
+const exclusiveSignalPathText = computed(() => {
+  const st = player.exclusiveAudioStatus;
+  const spec = player.activeAudioSpec;
+  const srcParts: string[] = [];
+  if (spec?.codec) srcParts.push(spec.codec);
+  if (spec?.sampleRate) srcParts.push(`${(spec.sampleRate / 1000).toFixed(spec.sampleRate % 1000 === 0 ? 0 : 1)}kHz`);
+  if (spec?.bitDepth) srcParts.push(`${spec.bitDepth}-bit`);
+  const srcLabel = srcParts.length ? srcParts.join(' · ') : '原曲源码';
+
+  const outSr = st.sampleRate > 0 ? `${(st.sampleRate / 1000).toFixed(st.sampleRate % 1000 === 0 ? 0 : 1)}kHz` : '48kHz';
+  const outBits = st.bitDepth > 0 ? `${st.bitDepth}-bit` : '24-bit';
+  const dev = st.deviceName || (st.isUsbDevice ? 'USB DAC' : '默认输出');
+  return `${srcLabel} → ${dev} (${outSr} / ${outBits})`;
+});
+
+function toggleExclusiveMode() {
+  echoSystem.haptic('selection');
+  settings.exclusiveAudioMode = !settings.exclusiveAudioMode;
+}
 
 const transitionOptions = computed<ReadonlyArray<SegmentedOption<TransitionModeId>>>(() => [
   { id: 'off', label: t('settings.transitionMode.off') },
@@ -97,6 +146,67 @@ const activeOutputGainHint = computed(() => {
 
 <template>
   <div class="divide-y divide-[var(--hairline)]" data-audio-engine-panel>
+    <!-- 0. Hardware Exclusive / USB DAC Bit-Perfect Output -->
+    <div :class="compact ? 'px-4 py-2.5' : 'px-4 py-3'" class="space-y-2" data-exclusive-audio-control>
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
+            <Icon :icon="iconUsb" class="w-4 h-4 am-accent-text shrink-0" />
+            <span class="truncate">{{ exclusiveTitle }}</span>
+            <span
+              class="px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+              :class="
+                player.exclusiveAudioStatus.active
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : settings.exclusiveAudioMode
+                    ? 'bg-amber-500/15 text-amber-500'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-tertiary)]'
+              "
+            >
+              {{ exclusiveModeBadge }}
+            </span>
+          </div>
+          <p class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+            {{ exclusiveSubtitle }}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          :aria-checked="settings.exclusiveAudioMode"
+          class="w-11 h-6.5 rounded-full p-0.5 transition-colors border-0 shrink-0 cursor-pointer"
+          :class="settings.exclusiveAudioMode ? 'am-accent-bg' : 'bg-[var(--text-tertiary)]/30'"
+          data-exclusive-audio-toggle
+          @click="toggleExclusiveMode"
+        >
+          <span
+            class="block w-5.5 h-5.5 rounded-full bg-white shadow-sm transition-transform"
+            :class="settings.exclusiveAudioMode ? 'translate-x-[18px]' : 'translate-x-0'"
+          />
+        </button>
+      </div>
+
+      <!-- Live Signal Path Telemetry Pill -->
+      <div
+        v-if="settings.exclusiveAudioMode || player.exclusiveAudioStatus.active"
+        class="rounded-[12px] px-3 py-2 text-[11px] leading-relaxed bg-[var(--bg-subtle)] border border-[var(--hairline)] space-y-1"
+        data-exclusive-signal-path
+      >
+        <div class="flex items-center justify-between gap-2 font-medium text-[var(--text-primary)]">
+          <span class="truncate">{{ exclusiveSignalPathText }}</span>
+          <span v-if="player.exclusiveAudioStatus.dspBypassed" class="text-[10px] text-emerald-500 font-semibold shrink-0">
+            DSP 已自动旁路
+          </span>
+        </div>
+        <p
+          v-if="player.exclusiveAudioStatus.fallbackReason"
+          class="text-[10.5px] text-amber-500/90 leading-snug m-0"
+        >
+          {{ player.exclusiveAudioStatus.fallbackReason }}
+        </p>
+      </div>
+    </div>
+
     <!-- 1. Track Transition Mode (4 Clean Segmented Pills) -->
     <div :class="compact ? 'px-4 py-2.5' : 'px-4 py-3'" class="space-y-2" data-transition-mode-control>
       <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">

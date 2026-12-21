@@ -3,6 +3,7 @@ pub mod convolver;
 pub mod decoder;
 pub mod dsd;
 pub mod dsp;
+pub mod exclusive;
 pub mod loudness;
 pub mod mixer;
 pub mod smtc;
@@ -26,12 +27,13 @@ use convolver::{
 };
 use decoder::{
     decode_file_into_deck, decode_source_into_deck, list_output_devices,
-    resolve_effective_default_device_name, resolve_output_device, DesktopAudioOutputDevice,
+    resolve_effective_default_device_name, DesktopAudioOutputDevice,
 };
 use dsp::preset_bands;
+use exclusive::{open_desktop_output_stream, DesktopOutputHandle, ExclusiveAudioStatus};
 use loudness::LoudnessStats;
 use mixer::{
-    create_deck_ringbuf, open_persistent_output_stream, AudioStreamSpec, DeckControl, DeckEnvelope,
+    create_deck_ringbuf, AudioStreamSpec, DeckControl, DeckEnvelope,
     MixerDeckSlot, MixerSharedState, TransitionMode,
 };
 use smtc::SystemMediaControls;
@@ -189,11 +191,18 @@ pub struct SpatialApplyResult {
 enum OutputThreadMsg {
     Ensure {
         preferred_device: Option<String>,
+        exclusive: bool,
+        desired_sample_rate: Option<u32>,
         reply: mpsc::Sender<Result<u32, String>>,
     },
     Rebuild {
         preferred_device: Option<String>,
+        exclusive: bool,
+        desired_sample_rate: Option<u32>,
         reply: mpsc::Sender<Result<u32, String>>,
+    },
+    SyncTrackRate {
+        sample_rate: u32,
     },
 }
 
@@ -230,6 +239,9 @@ pub struct AudioEngineState {
     active_stream: Mutex<Option<Arc<ProgressiveStreamState>>>,
     active_audio_track_index: Mutex<Option<i32>>,
     preferred_device: Arc<Mutex<Option<String>>>,
+    exclusive_requested: Arc<AtomicBool>,
+    exclusive_status: Arc<Mutex<ExclusiveAudioStatus>>,
+    last_track_sample_rate: Arc<AtomicU32>,
     track_seq: AtomicU64,
     is_buffering: AtomicBool,
     volume: Mutex<f32>,
@@ -257,40 +269,64 @@ impl AudioEngineState {
 
         let mixer = Arc::new(MixerSharedState::new(48_000));
         let preferred_device = Arc::new(Mutex::new(None::<String>));
+        let exclusive_requested = Arc::new(AtomicBool::new(false));
+        let exclusive_status = Arc::new(Mutex::new(ExclusiveAudioStatus::default()));
+        let last_track_sample_rate = Arc::new(AtomicU32::new(48_000));
 
-        // Dedicated OS thread owning the !Send cpal::Stream (WASAPI COM thread-safe!)
-        // Also monitors Windows default output changes (Bluetooth/wired headphones connect/disconnect)
-        // and recovers automatically from cpal StreamError::DeviceNotAvailable without dropping streams.
+        // Dedicated OS thread owning the !Send audio output stream (WASAPI Exclusive / CoreAudio Hog / cpal shared)
+        // Also monitors default output changes (Bluetooth/USB DAC hot-plug) and recovers cleanly.
         let (output_tx, output_rx) = mpsc::channel::<OutputThreadMsg>();
         let out_mixer = mixer.clone();
         let out_app = app.clone();
         let out_pref = preferred_device.clone();
+        let out_excl_status = exclusive_status.clone();
         thread::spawn(move || {
-            let mut active_stream: Option<mixer::PersistentAudioOutput> = None;
+            let mut active_stream: Option<DesktopOutputHandle> = None;
             let mut tracked_preferred: Option<String> = None;
+            let mut tracked_exclusive = false;
+            let mut tracked_desired_sr: Option<u32> = None;
             let mut poll_ticks: u32 = 0;
+
+            let publish_exclusive = |status: &ExclusiveAudioStatus| {
+                if let Ok(mut g) = out_excl_status.lock() {
+                    *g = status.clone();
+                }
+                let _ = out_app.emit("echo-player://exclusive-audio-status", status);
+            };
 
             loop {
                 match output_rx.recv_timeout(Duration::from_millis(350)) {
                     Ok(OutputThreadMsg::Ensure {
                         preferred_device,
+                        exclusive,
+                        desired_sample_rate,
                         reply,
                     }) => {
                         tracked_preferred =
                             preferred_device.filter(|s| !s.trim().is_empty());
+                        tracked_exclusive = exclusive;
+                        if desired_sample_rate.is_some() {
+                            tracked_desired_sr = desired_sample_rate;
+                        }
                         if let Some(existing) = active_stream.as_ref() {
-                            if !out_mixer.stream_error_flag.load(Ordering::Acquire) {
-                                let _ = reply.send(Ok(existing.sample_rate));
+                            if !out_mixer.stream_error_flag.load(Ordering::Acquire)
+                                && existing.is_exclusive() == tracked_exclusive
+                            {
+                                let _ = reply.send(Ok(existing.sample_rate()));
                                 continue;
                             }
                             active_stream.take();
                         }
-                        let res = resolve_output_device(tracked_preferred.as_deref())
-                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
-                        match res {
-                            Ok(out) => {
-                                let sr = out.sample_rate;
+                        match open_desktop_output_stream(
+                            tracked_preferred.as_deref(),
+                            tracked_exclusive,
+                            tracked_desired_sr,
+                            out_mixer.clone(),
+                        ) {
+                            Ok((out, status)) => {
+                                let sr = out.sample_rate();
                                 active_stream = Some(out);
+                                publish_exclusive(&status);
                                 let _ = reply.send(Ok(sr));
                             }
                             Err(e) => {
@@ -300,22 +336,34 @@ impl AudioEngineState {
                     }
                     Ok(OutputThreadMsg::Rebuild {
                         preferred_device,
+                        exclusive,
+                        desired_sample_rate,
                         reply,
                     }) => {
                         tracked_preferred =
                             preferred_device.filter(|s| !s.trim().is_empty());
+                        tracked_exclusive = exclusive;
+                        if desired_sample_rate.is_some() {
+                            tracked_desired_sr = desired_sample_rate;
+                        }
                         active_stream.take();
-                        let res = resolve_output_device(tracked_preferred.as_deref())
-                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
-                        match res {
-                            Ok(out) => {
-                                let sr = out.sample_rate;
-                                let name = out.device_name.clone();
-                                if let Ok(mut dsp) = out_mixer.dsp.lock() {
-                                    dsp.start_fade(0.0, 0);
-                                    dsp.start_fade(1.0, 25);
+                        match open_desktop_output_stream(
+                            tracked_preferred.as_deref(),
+                            tracked_exclusive,
+                            tracked_desired_sr,
+                            out_mixer.clone(),
+                        ) {
+                            Ok((out, status)) => {
+                                let sr = out.sample_rate();
+                                let name = out.device_name().to_string();
+                                if !out.is_exclusive() {
+                                    if let Ok(mut dsp) = out_mixer.dsp.lock() {
+                                        dsp.start_fade(0.0, 0);
+                                        dsp.start_fade(1.0, 25);
+                                    }
                                 }
                                 active_stream = Some(out);
+                                publish_exclusive(&status);
                                 let _ = out_app.emit(
                                     "echo-player://output-device-changed",
                                     OutputDeviceChangedEvent {
@@ -332,9 +380,46 @@ impl AudioEngineState {
                             }
                         }
                     }
+                    Ok(OutputThreadMsg::SyncTrackRate { sample_rate }) => {
+                        if sample_rate < 8_000 {
+                            continue;
+                        }
+                        tracked_desired_sr = Some(sample_rate);
+                        if !tracked_exclusive {
+                            continue;
+                        }
+                        let already_matched = active_stream
+                            .as_ref()
+                            .map(|s| s.is_exclusive() && s.sample_rate() == sample_rate)
+                            .unwrap_or(false);
+                        if already_matched {
+                            continue;
+                        }
+                        active_stream.take();
+                        if let Ok((out, status)) = open_desktop_output_stream(
+                            tracked_preferred.as_deref(),
+                            true,
+                            Some(sample_rate),
+                            out_mixer.clone(),
+                        ) {
+                            let sr = out.sample_rate();
+                            let name = out.device_name().to_string();
+                            active_stream = Some(out);
+                            publish_exclusive(&status);
+                            let _ = out_app.emit(
+                                "echo-player://output-device-changed",
+                                OutputDeviceChangedEvent {
+                                    device_name: name,
+                                    sample_rate: sr,
+                                    is_auto: tracked_preferred.is_none(),
+                                    fell_back_to_default: false,
+                                },
+                            );
+                        }
+                    }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         let Some(cur_name) =
-                            active_stream.as_ref().map(|s| s.device_name.clone())
+                            active_stream.as_ref().map(|s| s.device_name().to_string())
                         else {
                             continue;
                         };
@@ -364,15 +449,18 @@ impl AudioEngineState {
                             continue;
                         }
 
-                        // Let Windows WASAPI settle Bluetooth A2DP stereo endpoints cleanly (~250ms)
+                        // Let Windows WASAPI settle Bluetooth A2DP / USB DAC endpoints cleanly (~250ms)
                         thread::sleep(Duration::from_millis(250));
                         active_stream.take();
 
-                        let res = resolve_output_device(tracked_preferred.as_deref())
-                            .and_then(|dev| open_persistent_output_stream(&dev, out_mixer.clone()));
-                        if let Ok(out) = res {
-                            let sr = out.sample_rate;
-                            let new_name = out.device_name.clone();
+                        if let Ok((out, status)) = open_desktop_output_stream(
+                            tracked_preferred.as_deref(),
+                            tracked_exclusive,
+                            tracked_desired_sr,
+                            out_mixer.clone(),
+                        ) {
+                            let sr = out.sample_rate();
+                            let new_name = out.device_name().to_string();
                             let fell_back = tracked_preferred
                                 .as_deref()
                                 .map(|p| p != new_name)
@@ -383,11 +471,14 @@ impl AudioEngineState {
                                     *pref = None;
                                 }
                             }
-                            if let Ok(mut dsp) = out_mixer.dsp.lock() {
-                                dsp.start_fade(0.0, 0);
-                                dsp.start_fade(1.0, 25);
+                            if !out.is_exclusive() {
+                                if let Ok(mut dsp) = out_mixer.dsp.lock() {
+                                    dsp.start_fade(0.0, 0);
+                                    dsp.start_fade(1.0, 25);
+                                }
                             }
                             active_stream = Some(out);
+                            publish_exclusive(&status);
                             let _ = out_app.emit(
                                 "echo-player://output-device-changed",
                                 OutputDeviceChangedEvent {
@@ -449,6 +540,9 @@ impl AudioEngineState {
             active_stream: Mutex::new(None),
             active_audio_track_index: Mutex::new(None),
             preferred_device,
+            exclusive_requested,
+            exclusive_status,
+            last_track_sample_rate,
             track_seq: AtomicU64::new(0),
             is_buffering: AtomicBool::new(false),
             volume: Mutex::new(1.0),
@@ -466,12 +560,17 @@ impl AudioEngineState {
 
     fn ensure_output_stream(&self) -> Result<u32, String> {
         let pref = self.preferred_device.lock().ok().and_then(|g| g.clone());
+        let exclusive = self.exclusive_requested.load(Ordering::Acquire);
+        let sr = self.last_track_sample_rate.load(Ordering::Acquire);
+        let desired_sr = if sr >= 8_000 { Some(sr) } else { None };
         let (tx, rx) = mpsc::channel();
         self.output_tx
             .lock()
             .map_err(|_| "音频输出线程锁异常".to_string())?
             .send(OutputThreadMsg::Ensure {
                 preferred_device: pref,
+                exclusive,
+                desired_sample_rate: desired_sr,
                 reply: tx,
             })
             .map_err(|_| "音频输出线程已停止".to_string())?;
@@ -480,16 +579,57 @@ impl AudioEngineState {
 
     fn rebuild_output_stream(&self) -> Result<u32, String> {
         let pref = self.preferred_device.lock().ok().and_then(|g| g.clone());
+        let exclusive = self.exclusive_requested.load(Ordering::Acquire);
+        let sr = self.last_track_sample_rate.load(Ordering::Acquire);
+        let desired_sr = if sr >= 8_000 { Some(sr) } else { None };
         let (tx, rx) = mpsc::channel();
         self.output_tx
             .lock()
             .map_err(|_| "音频输出线程锁异常".to_string())?
             .send(OutputThreadMsg::Rebuild {
                 preferred_device: pref,
+                exclusive,
+                desired_sample_rate: desired_sr,
                 reply: tx,
             })
             .map_err(|_| "音频输出线程已停止".to_string())?;
         rx.recv().map_err(|_| "音频输出响应超时".to_string())?
+    }
+
+    fn sync_exclusive_track_sample_rate(&self, sample_rate: u32) {
+        if sample_rate < 8_000 {
+            return;
+        }
+        self.last_track_sample_rate
+            .store(sample_rate, Ordering::Release);
+        if !self.exclusive_requested.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(tx) = self.output_tx.lock() {
+            let _ = tx.send(OutputThreadMsg::SyncTrackRate { sample_rate });
+        }
+    }
+
+    pub fn set_exclusive_mode(&self, enabled: bool) -> ExclusiveAudioStatus {
+        self.exclusive_requested.store(enabled, Ordering::Release);
+        let _ = self.rebuild_output_stream();
+        if let Ok(guard) = self.active_control.lock() {
+            if let Some(ctrl) = guard.as_ref() {
+                let spec = ctrl.get_spec();
+            if spec.sample_rate >= 8_000 {
+                self.sync_exclusive_track_sample_rate(spec.sample_rate);
+            }
+            let _ = self.app.emit("echo-player://audio-spec", spec);
+            }
+        }
+        self.get_exclusive_status()
+    }
+
+    pub fn get_exclusive_status(&self) -> ExclusiveAudioStatus {
+        self.exclusive_status
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn spawn_time_ticker(engine: Arc<Self>) {
@@ -592,7 +732,11 @@ impl AudioEngineState {
             if let Ok(mut dsp) = self.mixer.dsp.lock() {
                 dsp.reset_for_new_track();
             }
-            let _ = self.app.emit("echo-player://audio-spec", ctrl.get_spec());
+            let spec = ctrl.get_spec();
+            if spec.sample_rate >= 8_000 {
+                self.sync_exclusive_track_sample_rate(spec.sample_rate);
+            }
+            let _ = self.app.emit("echo-player://audio-spec", spec);
         }
 
         if let Some(item) = upcoming_opt {
@@ -988,6 +1132,9 @@ impl AudioEngineState {
             position_ms: start_position_ms,
         });
 
+        let excl_tx_file = self.output_tx.lock().ok().map(|tx| tx.clone());
+        let excl_flag_file = self.exclusive_requested.clone();
+        let last_sr_file = self.last_track_sample_rate.clone();
         thread::spawn(move || {
             let _ = decode_file_into_deck(
                 &file_path,
@@ -997,6 +1144,16 @@ impl AudioEngineState {
                 prod,
                 ctrl,
                 move |spec| {
+                    if spec.sample_rate >= 8_000 {
+                        last_sr_file.store(spec.sample_rate, Ordering::Release);
+                        if excl_flag_file.load(Ordering::Acquire) {
+                            if let Some(tx) = excl_tx_file.as_ref() {
+                                let _ = tx.send(OutputThreadMsg::SyncTrackRate {
+                                    sample_rate: spec.sample_rate,
+                                });
+                            }
+                        }
+                    }
                     let _ = app_spec.emit("echo-player://audio-spec", spec);
                 },
                 move |msg| {
@@ -1094,6 +1251,9 @@ impl AudioEngineState {
             position_ms: start_position_ms,
         });
 
+        let excl_tx_stream = self.output_tx.lock().ok().map(|tx| tx.clone());
+        let excl_flag_stream = self.exclusive_requested.clone();
+        let last_sr_stream = self.last_track_sample_rate.clone();
         thread::spawn(move || {
             let _ = decode_source_into_deck(
                 source,
@@ -1105,6 +1265,16 @@ impl AudioEngineState {
                 prod,
                 ctrl,
                 move |spec| {
+                    if spec.sample_rate >= 8_000 {
+                        last_sr_stream.store(spec.sample_rate, Ordering::Release);
+                        if excl_flag_stream.load(Ordering::Acquire) {
+                            if let Some(tx) = excl_tx_stream.as_ref() {
+                                let _ = tx.send(OutputThreadMsg::SyncTrackRate {
+                                    sample_rate: spec.sample_rate,
+                                });
+                            }
+                        }
+                    }
                     let _ = app_spec.emit("echo-player://audio-spec", spec);
                 },
                 move |msg| {
@@ -1684,7 +1854,11 @@ impl AudioEngineState {
         // without tearing down cached files or progressive HTTP streams! Just refresh audio-spec.
         if let Ok(guard) = self.active_control.lock() {
             if let Some(ctrl) = guard.as_ref() {
-                let _ = self.app.emit("echo-player://audio-spec", ctrl.get_spec());
+                let spec = ctrl.get_spec();
+            if spec.sample_rate >= 8_000 {
+                self.sync_exclusive_track_sample_rate(spec.sample_rate);
+            }
+            let _ = self.app.emit("echo-player://audio-spec", spec);
             }
         }
         true
@@ -2014,4 +2188,22 @@ pub async fn echo_player_set_device(
         .await
         .map_err(|e| format!("Set device failed: {e}"))?;
     Ok(OkResult { ok })
+}
+
+#[tauri::command]
+pub async fn echo_player_set_exclusive_mode(
+    audio: State<'_, Arc<AudioEngineState>>,
+    enabled: bool,
+) -> Result<ExclusiveAudioStatus, String> {
+    let eng = Arc::clone(&audio);
+    tauri::async_runtime::spawn_blocking(move || eng.set_exclusive_mode(enabled))
+        .await
+        .map_err(|e| format!("Set exclusive audio mode failed: {e}"))
+}
+
+#[tauri::command]
+pub fn echo_player_get_exclusive_status(
+    audio: State<'_, Arc<AudioEngineState>>,
+) -> ExclusiveAudioStatus {
+    audio.get_exclusive_status()
 }

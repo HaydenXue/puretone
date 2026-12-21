@@ -457,7 +457,7 @@ textarea::placeholder {
     box-shadow 220ms ease;
 }
 
-/* iOS 26 Liquid Glass Sheet Panel (isolated clean hairline edge + persistent GPU layer — zero end-of-slide demotion flash on Android WebView) */
+/* iOS 26 Liquid Glass Sheet Panel (isolated clean hairline edge + persistent GPU layer — zero end-of-slide demotion flash or Vulkan tile tearing on HyperOS/Android WebView) */
 .lg-sheet-panel {
   background: var(--lg-sheet-bg);
   box-shadow: 0 -10px 36px rgba(15, 23, 42, 0.14);
@@ -465,6 +465,8 @@ textarea::placeholder {
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  isolation: isolate;
+  contain: layout paint;
 }
 
 .dark .lg-sheet-panel {
@@ -480,6 +482,7 @@ textarea::placeholder {
   justify-content: flex-end;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  isolation: isolate;
 }
 
 /* Tablet / Large Foldable Adaptation: center floating bottom sheets instead of stretching 1200px full width */
@@ -504,6 +507,8 @@ textarea::placeholder {
 .lg-scrim {
   background-color: var(--lg-scrim);
   overflow: hidden;
+  isolation: isolate;
+  contain: layout paint;
 }
 
 /* Liquid Glass Pill Button on Dark/Fluid Backgrounds */

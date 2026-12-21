@@ -65,7 +65,7 @@ useOpticalGlassLens(dockCapsuleRef, 'dock', 22);
 const volumeDragging = ref(false);
 const volumeHovered = ref(false);
 
-// 60fps interpolated timeline clock + optimistic post-seek lock (zero progress snap-back)
+// 60fps interpolated timeline clock + zero-layout GPU scaleX bar + background hidden pause
 const smoothTimeMs = ref(player.currentTimeMs);
 let rafId: number | null = null;
 let postSeekLockUntil = 0;
@@ -87,6 +87,7 @@ function syncClockNow() {
 
 function tickClock() {
   rafId = null;
+  if (typeof document !== 'undefined' && document.hidden) return;
   if (!scrubbing.value) {
     syncClockNow();
   }
@@ -107,11 +108,20 @@ function stopClockLoop() {
   }
 }
 
+function onDockVisibilityChange() {
+  if (typeof document !== 'undefined' && document.hidden) {
+    stopClockLoop();
+  } else if (player.isPlaying && !player.isBuffering) {
+    syncClockNow();
+    startClockLoop();
+  }
+}
+
 watch(
   () => [player.isPlaying, player.isBuffering] as const,
   ([playing, buffering]) => {
     syncClockNow();
-    if (playing && !buffering) {
+    if (playing && !buffering && (typeof document === 'undefined' || !document.hidden)) {
       startClockLoop();
     } else {
       stopClockLoop();
@@ -391,11 +401,13 @@ function onGlobalClick(e: MouseEvent) {
 
 onMounted(() => {
   document.addEventListener('mousedown', onGlobalClick);
+  document.addEventListener('visibilitychange', onDockVisibilityChange);
 });
 
 onUnmounted(() => {
   stopClockLoop();
   document.removeEventListener('mousedown', onGlobalClick);
+  document.removeEventListener('visibilitychange', onDockVisibilityChange);
 });
 </script>
 
@@ -680,8 +692,8 @@ onUnmounted(() => {
                 data-climax-segment
               />
               <div
-                class="relative z-[1] h-full rounded-full bg-[var(--accent)] transition-none"
-                :style="{ width: `${(progressRatio * 100).toFixed(3)}%` }"
+                class="relative z-[1] w-full h-full rounded-full bg-[var(--accent)] origin-left transition-none"
+                :style="{ transform: `scaleX(${progressRatio.toFixed(4)})` }"
               />
             </div>
 

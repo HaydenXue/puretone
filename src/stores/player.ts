@@ -4,6 +4,7 @@ import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode
 import {
   echoPlayer,
   type AudioStreamSpecEvent,
+  type ExclusiveAudioStatus,
   type LoudnessStatsEvent,
   type NativeCatalogTrackPayload,
   type UpcomingNativeTrack,
@@ -270,6 +271,18 @@ export const usePlayerStore = defineStore('player', () => {
 
   // Honest real-time Symphonia decoded audio stream specification (codec, sampleRate, bitDepth, bitrateKbps)
   const activeAudioSpec = ref<AudioStreamSpecEvent | null>(null);
+  // Real-time hardware exclusive / USB DAC Bit-Perfect telemetry (Windows WASAPI / macOS CoreAudio / Android 14+)
+  const exclusiveAudioStatus = ref<ExclusiveAudioStatus>({
+    requested: false,
+    active: false,
+    mode: 'shared',
+    deviceName: '',
+    sampleRate: 48000,
+    bitDepth: 16,
+    isUsbDevice: false,
+    dspBypassed: false,
+    fallbackReason: null,
+  });
 
   // High-frequency monotonic sub-millisecond interpolation anchor for 120Hz KRC karaoke
   const lastSampleTimeMs = ref(0);
@@ -1718,6 +1731,19 @@ export const usePlayerStore = defineStore('player', () => {
       });
     }
 
+    if (typeof echoPlayer.onExclusiveAudioStatus === 'function') {
+      await echoPlayer.onExclusiveAudioStatus((st) => {
+        if (st) exclusiveAudioStatus.value = st;
+      });
+    }
+    if (typeof echoPlayer.getExclusiveAudioStatus === 'function') {
+      void echoPlayer
+        .getExclusiveAudioStatus()
+        .then((st) => {
+          if (st) exclusiveAudioStatus.value = st;
+        })
+        .catch(() => {});
+    }
     if (typeof echoPlayer.onAudioSpec === 'function') {
       await echoPlayer.onAudioSpec((spec) => {
         if (!spec || spec.trackSeq < trackSeq) return;
@@ -3255,6 +3281,7 @@ export const usePlayerStore = defineStore('player', () => {
     sleepGuardActive,
     loudnessTelemetry,
     activeAudioSpec,
+    exclusiveAudioStatus,
     hydrate,
     playSong,
     playQueue,

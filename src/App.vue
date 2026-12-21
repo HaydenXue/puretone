@@ -24,6 +24,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
+import { useListenTogetherStore } from '@/stores/listenTogether';
 import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
 import AppShell from '@/layouts/AppShell.vue';
 import SplashOverlay from '@/components/SplashOverlay.vue';
@@ -49,10 +50,12 @@ const UnblockSourceSheet = defineAsyncComponent(() => import('@/components/Unblo
 const PluginDetailSheet = defineAsyncComponent(() => import('@/components/PluginDetailSheet.vue'));
 const PluginInstallModal = defineAsyncComponent(() => import('@/components/PluginInstallModal.vue'));
 const LyricPosterModal = defineAsyncComponent(() => import('@/components/LyricPosterModal.vue'));
+const ListeningReceiptModal = defineAsyncComponent(() => import('@/components/ListeningReceiptModal.vue'));
 const VerificationModal = defineAsyncComponent(() => import('@/components/VerificationModal.vue'));
 const UpdateModal = defineAsyncComponent(() => import('@/components/UpdateModal.vue'));
 const DesktopUpdateModal = defineAsyncComponent(() => import('@/desktop/components/DesktopUpdateModal.vue'));
 const MobileConnectSheet = defineAsyncComponent(() => import('@/components/MobileConnectSheet.vue'));
+const ListenTogetherModal = defineAsyncComponent(() => import('@/components/ListenTogetherModal.vue'));
 const TvShellAsync = defineAsyncComponent(() => import('@/tv/TvShell.vue'));
 const CarShellAsync = defineAsyncComponent(() => import('@/car/CarShell.vue'));
 
@@ -69,9 +72,11 @@ const mountedOverlays = reactive({
   pluginDetail: false,
   pluginInstall: false,
   lyricPoster: false,
+  listeningReceipt: false,
   verification: false,
   update: false,
   connect: false,
+  listenTogether: false,
 });
 
 const router = useRouter();
@@ -83,6 +88,7 @@ const stats = useStatsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
+const listenTogether = useListenTogetherStore();
 const detectedFormFactor = computed({
   get: () => ui.detectedFormFactor,
   set: (v: DeviceFormFactor) => {
@@ -608,9 +614,11 @@ watch(
     pluginDetail: Boolean(plugins.detailPlugin),
     pluginInstall: Boolean(plugins.pendingReview || plugins.pendingLocalImport),
     lyricPoster: Boolean(ui.lyricPosterSong),
+    listeningReceipt: Boolean(ui.listeningReceiptOpen),
     verification: Boolean(accounts.pendingChallenge),
     update: Boolean(ui.updateReleaseInfo),
     connect: Boolean(ui.connectSheetOpen),
+    listenTogether: Boolean(ui.listenTogetherOpen || listenTogether.joined),
   }),
   (next) => {
     if (next.portraitWall) mountedOverlays.portraitWall = true;
@@ -625,11 +633,25 @@ watch(
     if (next.pluginDetail) mountedOverlays.pluginDetail = true;
     if (next.pluginInstall) mountedOverlays.pluginInstall = true;
     if (next.lyricPoster) mountedOverlays.lyricPoster = true;
+    if (next.listeningReceipt) mountedOverlays.listeningReceipt = true;
     if (next.verification) mountedOverlays.verification = true;
     if (next.update) mountedOverlays.update = true;
     if (next.connect) mountedOverlays.connect = true;
+    if (next.listenTogether) mountedOverlays.listenTogether = true;
   },
   { immediate: true },
+);
+
+watch(
+  () => plugins.hasListenTogetherCapability,
+  (enabled) => {
+    if (!enabled) {
+      ui.listenTogetherOpen = false;
+      if (listenTogether.joined) {
+        void listenTogether.leaveRoom(false);
+      }
+    }
+  },
 );
 
 watch(
@@ -973,10 +995,14 @@ onMounted(async () => {
   <PluginDetailSheet v-if="mountedOverlays.pluginDetail" />
   <PluginInstallModal v-if="mountedOverlays.pluginInstall" />
   <LyricPosterModal v-if="mountedOverlays.lyricPoster" />
+  <ListeningReceiptModal v-if="mountedOverlays.listeningReceipt" />
   <VerificationModal v-if="mountedOverlays.verification" />
   <DesktopUpdateModal v-if="mountedOverlays.update && desktopMode" />
   <UpdateModal v-else-if="mountedOverlays.update" />
   <MobileConnectSheet v-if="mountedOverlays.connect && !desktopMode" />
+  <ListenTogetherModal
+    v-if="plugins.hasListenTogetherCapability && !tvMode && !carMode && (mountedOverlays.listenTogether || ui.listenTogetherOpen || listenTogether.joined)"
+  />
   <ComplianceDisclaimerModal :is-tv-mode="tvMode" />
   <SplashOverlay :skip-initial="skipInitialSplash" @done="onSplashDone" />
 

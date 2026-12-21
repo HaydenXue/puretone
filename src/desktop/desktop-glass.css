@@ -368,6 +368,8 @@ html.dark[data-liquid-glass="crystal"] {
 
 .dt-player-dock {
   position: relative;
+  isolation: isolate;
+  contain: layout style;
   background: var(--dt-dock-bg);
   border: 0.5px solid var(--dt-glass-border);
   border-radius: 22px;
@@ -393,6 +395,8 @@ html.dark[data-liquid-glass="crystal"] {
   border-radius: inherit;
   pointer-events: none;
   z-index: 0;
+  contain: strict;
+  transform: translateZ(0);
   background: var(--lg-refract-bg, var(--dt-dock-bg));
   -webkit-backdrop-filter: var(--lg-refract-filter, url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03));
   backdrop-filter: var(--lg-refract-filter, url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03));

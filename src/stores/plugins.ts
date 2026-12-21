@@ -27,6 +27,7 @@ import {
 } from '@/services/plugins/registryClient';
 import { isDesktopUiMode } from '@/platform/runtime';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { useListenTogetherStore } from './listenTogether';
 import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
@@ -334,7 +335,8 @@ export const usePluginsStore = defineStore('plugins', () => {
         detailPluginId.value = '';
         clearPendingReturnToHub();
         ui.accountSheetOpen = false;
-        const targetStage = stageId === 'mosaic' || stageId === 'coverflow' ? stageId : 'studio';
+        const targetStage =
+          stageId === 'mosaic' || stageId === 'coverflow' || stageId === 'clock' ? stageId : 'studio';
         ui.openNowPlayingLandscape(targetStage);
         return true;
       },
@@ -367,10 +369,16 @@ export const usePluginsStore = defineStore('plugins', () => {
         if (!pluginId) return;
         openPlugin(pluginId);
       },
-      openHostWorkbench: (target: 'downloads' | 'connect') => {
+      openHostWorkbench: (target: 'downloads' | 'connect' | 'listen-together') => {
         detailPluginId.value = '';
         detailCanReturnToPanel.value = false;
         clearPendingReturnToHub();
+        if (target === 'listen-together') {
+          activePanelPluginId.value = '';
+          ui.accountSheetOpen = false;
+          ui.listenTogetherOpen = true;
+          return;
+        }
         if (target === 'connect') {
           if (isDesktopUiMode()) {
             ui.accountSheetOpen = false;
@@ -409,6 +417,12 @@ export const usePluginsStore = defineStore('plugins', () => {
         } else {
           connect.stopMobileAutoSynergy();
         }
+      },
+      getListenTogetherStatus: () => useListenTogetherStore().getStatusSummary(),
+      joinListenTogetherRoom: (roomId: string) => useListenTogetherStore().joinRoomById(roomId),
+      leaveListenTogetherRoom: async () => {
+        await useListenTogetherStore().leaveRoom(false);
+        ui.listenTogetherOpen = false;
       },
       getConnectStatus: () => {
         const connect = useConnectStore();
@@ -512,12 +526,20 @@ export const usePluginsStore = defineStore('plugins', () => {
     return !safeMode.value && pluginRuntime.hasDeviceConnect();
   });
 
+  const hasListenTogetherCapability = computed(() => {
+    void runtimeTick.value;
+    return !safeMode.value && pluginRuntime.hasListenTogether();
+  });
+
   const hasDesktopDownloadCapability = computed(() => {
     void runtimeTick.value;
     return !safeMode.value && pluginRuntime.hasMediaDownloader();
   });
 
-  function hasPluginCapability(pluginId: string, cap: 'device.connect' | 'media.download'): boolean {
+  function hasPluginCapability(
+    pluginId: string,
+    cap: 'device.connect' | 'media.download' | 'listen.together',
+  ): boolean {
     void runtimeTick.value;
     return pluginRuntime.hasPluginCapability(pluginId, cap);
   }
@@ -1742,6 +1764,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     hasPortraitCoverWall,
     hasMediaDownloader,
     hasDeviceConnectCapability,
+    hasListenTogetherCapability,
     hasDesktopDownloadCapability,
     hasPluginCapability,
     getPluginWorkbenchRoute,

@@ -5,6 +5,7 @@ import { Icon } from '@iconify/vue';
 import iconDisc from '@iconify/icons-tabler/disc';
 import iconPhoto from '@iconify/icons-tabler/photo';
 import iconCarouselHorizontal from '@iconify/icons-tabler/carousel-horizontal';
+import iconClock from '@iconify/icons-tabler/clock';
 import iconLayoutColumns from '@iconify/icons-tabler/layout-columns';
 import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconArrowsMinimize from '@iconify/icons-tabler/arrows-minimize';
@@ -36,6 +37,7 @@ import { echoSystem } from '@/native/echoSystem';
 import KrcLyricsView from './KrcLyricsView.vue';
 const CoverFlowStage = defineAsyncComponent(() => import('./CoverFlowStage.vue'));
 const FoliaCanvasMosaicStage = defineAsyncComponent(() => import('./FoliaCanvasMosaicStage.vue'));
+const FoliaClockStage = defineAsyncComponent(() => import('./FoliaClockStage.vue'));
 
 const props = defineProps<{
   active: boolean;
@@ -44,7 +46,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'mode-change', mode: 'studio' | 'mosaic' | 'coverflow'): void;
+  (e: 'mode-change', mode: 'studio' | 'mosaic' | 'coverflow' | 'clock'): void;
   (e: 'opaque-change', opaque: boolean): void;
 }>();
 
@@ -55,7 +57,7 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-type LandscapeMode = 'studio' | 'mosaic' | 'coverflow';
+type LandscapeMode = 'studio' | 'mosaic' | 'coverflow' | 'clock';
 
 const registeredStages = computed(() => plugins.effectiveLandscapeStages);
 const activePluginStudioStage = computed(() =>
@@ -66,6 +68,9 @@ const activePluginMosaicStage = computed(() =>
 );
 const activePluginCoverFlowStage = computed(() =>
   registeredStages.value.find((s) => s.id === 'coverflow' || s.engine === 'coverflow-3d') || null,
+);
+const activePluginClockStage = computed(() =>
+  registeredStages.value.find((s) => s.id === 'clock' || s.engine === 'folia-vinyl-clock') || null,
 );
 
 const availableModes = computed<Array<{ id: LandscapeMode; icon: any; label: string; opaque: boolean }>>(() => {
@@ -96,6 +101,15 @@ const availableModes = computed<Array<{ id: LandscapeMode; icon: any; label: str
           icon: iconCarouselHorizontal,
           label: stage.shortLabel || stage.label || t('np.landscapeCoverFlow'),
           opaque: Boolean(stage.opaque),
+        });
+      }
+    } else if (stage.id === 'clock' || stage.engine === 'folia-vinyl-clock') {
+      if (!list.some((item) => item.id === 'clock')) {
+        list.push({
+          id: 'clock',
+          icon: iconClock,
+          label: stage.shortLabel || stage.label || '黑胶时钟',
+          opaque: stage.opaque !== false,
         });
       }
     }
@@ -568,9 +582,9 @@ onUnmounted(() => {
 
 <template>
   <div v-if="player.currentSong" class="ls-root" data-landscape-studio @click="revealHud(true)">
-    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left, hidden in full-bleed Folia Mosaic) -->
+    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left, hidden in full-bleed Folia Mosaic & Clock Screensaver) -->
     <div
-      v-if="mode !== 'mosaic'"
+      v-if="mode !== 'mosaic' && mode !== 'clock'"
       class="ls-clock-badge tabular-nums"
       :class="{ 'is-quiet': !hudVisible && mode === 'studio' }"
       data-landscape-clock
@@ -925,6 +939,20 @@ onUnmounted(() => {
         <CoverFlowStage
           :active="active && mode === 'coverflow'"
           :stage-options="activePluginCoverFlowStage.options"
+        />
+      </div>
+
+      <!-- ==================== MODE 3: VINYL DESK CLOCK SCREENSAVER ==================== -->
+      <div
+        v-else-if="mode === 'clock' && activePluginClockStage"
+        class="w-full h-full ls-stage-layer"
+        data-landscape-clock-stage
+        @click.stop
+      >
+        <FoliaClockStage
+          :active="active && mode === 'clock'"
+          :displayed-cover-url="displayedCoverUrl"
+          :stage-options="activePluginClockStage.options"
         />
       </div>
   </div>

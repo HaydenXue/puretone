@@ -90,8 +90,8 @@ onUnmounted(() => {
 
 const bars = computed<number[]>(() => {
   const count = Math.max(4, Math.min(16, props.barCount));
-  const raw = player.audioSpectrum;
-  const playing = player.isPlaying;
+  const playing = player.isPlaying && docVisible.value && settings.liquidGlassPreset !== 'off';
+  const raw = playing ? player.audioSpectrum : null;
   const hasRealBins = Array.isArray(raw) && raw.length === 16 && raw.some((v) => v > 0.015);
 
   const out: number[] = [];

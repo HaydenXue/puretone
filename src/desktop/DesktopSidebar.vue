@@ -46,6 +46,7 @@ import { getDesktopVisibleInstalledPlugins } from './desktopPlugins';
 import { useDesktopStore } from './desktopState';
 import { useDesktopDownloadStore } from './desktopDownloadStore';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { useListenTogetherStore } from '@/stores/listenTogether';
 import {
   canDropSongsIntoPlaylist,
   filterDropSongsForCloudPlaylist,
@@ -63,6 +64,7 @@ const ui = useUiStore();
 const desktop = useDesktopStore();
 const downloads = useDesktopDownloadStore();
 const connect = useConnectStore();
+const listenTogether = useListenTogetherStore();
 const { t } = useI18n();
 
 type SidebarPlaylistTab = 'created' | 'collected';
@@ -154,19 +156,30 @@ const pinnedExtensionNav = computed(() => {
       const workbenchRoute = plugins.getPluginWorkbenchRoute(id);
       const isDownloader = plugins.hasPluginCapability(id, 'media.download');
       const isConnect = plugins.hasPluginCapability(id, 'device.connect');
+      const isListenTogether = plugins.hasPluginCapability(id, 'listen.together');
       return {
         id,
         label: item.manifest.name,
         icon: resolvePluginVisual(item.manifest).icon,
         routePath: workbenchRoute || `/desktop/plugins`,
         isDirectWorkbench: Boolean(workbenchRoute),
+        isListenTogether,
         badge: isDownloader ? downloads.activeCount : 0,
-        liveDot: isConnect && connect.hasLivePeers,
+        liveDot: (isConnect && connect.hasLivePeers) || (isListenTogether && listenTogether.joined),
       };
     });
 });
 
-function openPinnedExtension(item: { id: string; routePath: string; isDirectWorkbench: boolean }) {
+function openPinnedExtension(item: {
+  id: string;
+  routePath: string;
+  isDirectWorkbench: boolean;
+  isListenTogether?: boolean;
+}) {
+  if (item.isListenTogether) {
+    ui.listenTogetherOpen = true;
+    return;
+  }
   if (item.isDirectWorkbench) {
     void router.push(item.routePath);
     return;
@@ -174,7 +187,15 @@ function openPinnedExtension(item: { id: string; routePath: string; isDirectWork
   void router.push({ path: '/desktop/plugins', query: { select: item.id, focus: '1' } });
 }
 
-function isPinnedExtensionActive(item: { id: string; routePath: string; isDirectWorkbench: boolean }): boolean {
+function isPinnedExtensionActive(item: {
+  id: string;
+  routePath: string;
+  isDirectWorkbench: boolean;
+  isListenTogether?: boolean;
+}): boolean {
+  if (item.isListenTogether) {
+    return ui.listenTogetherOpen;
+  }
   if (item.isDirectWorkbench) {
     return route.path === item.routePath;
   }

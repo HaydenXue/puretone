@@ -11,6 +11,7 @@ import type { LyricLine } from '@/types/music';
 import {
   renderLyricPosterToCanvas,
   renderLyricPosterToDataUrl,
+  type PosterAspectRatio,
   type PosterLyricItem,
   type PosterThemeId,
 } from '@/services/share/lyricPosterRenderer';
@@ -34,6 +35,8 @@ const sharing = ref(false);
 const lines = ref<LyricLine[]>([]);
 const selectedIndices = ref<number[]>([]);
 const theme = ref<PosterThemeId>('glass');
+const aspectRatio = ref<PosterAspectRatio>('3:4');
+const showBrandWatermark = ref(true);
 const includeTranslation = ref(true);
 const showDateStamp = ref(true);
 
@@ -47,17 +50,29 @@ const dragSheet = useDraggableSheet({
   },
 });
 
-const themes = computed<Array<{ id: PosterThemeId; label: string }>>(() => [
-  { id: 'glass', label: t('poster.themeGlass') },
-  { id: 'vinyl', label: t('poster.themeVinyl') },
-  { id: 'polaroid', label: t('poster.themePolaroid') },
-  { id: 'cinema', label: t('poster.themeCinema') },
-  { id: 'melune', label: t('poster.themeMelune') },
+const themes = computed<Array<{ id: PosterThemeId; label: string; dot: string }>>(() => [
+  { id: 'glass', label: t('poster.themeGlass'), dot: '#5b8cff' },
+  { id: 'vinyl', label: t('poster.themeVinyl'), dot: '#272a36' },
+  { id: 'polaroid', label: t('poster.themePolaroid'), dot: '#e7decb' },
+  { id: 'cinema', label: t('poster.themeCinema'), dot: '#d97706' },
+  { id: 'melune', label: t('poster.themeMelune'), dot: '#1e3a8a' },
+  { id: 'cassette', label: '复古磁带', dot: '#e14957' },
+  { id: 'ticket', label: '演出票根', dot: '#7c3aed' },
+  { id: 'receipt', label: '热敏小票', dot: '#d6d1c4' },
+  { id: 'jewelcase', label: '透明CD盒', dot: '#0ea5e9' },
+  { id: 'editorial', label: '杂志画报', dot: '#b91c1c' },
 ]);
 
-const themeIndex = computed(() => {
-  const idx = themes.value.findIndex((item) => item.id === theme.value);
-  return idx >= 0 ? idx : 0;
+const aspectRatios: Array<{ id: PosterAspectRatio; label: string }> = [
+  { id: '3:4', label: '3:4 卡片' },
+  { id: '9:16', label: '9:16 壁纸' },
+  { id: '1:1', label: '1:1 方图' },
+];
+
+const previewAspectClass = computed(() => {
+  if (aspectRatio.value === '9:16') return 'aspect-[9/16] max-w-[218px]';
+  if (aspectRatio.value === '1:1') return 'aspect-square max-w-[274px]';
+  return 'aspect-[1080/1520] max-w-[266px]';
 });
 
 const selectedItems = computed<PosterLyricItem[]>(() =>
@@ -121,6 +136,8 @@ function buildRenderConfig(scale: number) {
     coverUrl: s.coverUrl,
     lines: selectedItems.value,
     theme: theme.value,
+    aspectRatio: aspectRatio.value,
+    showBrandWatermark: showBrandWatermark.value,
     fluidColors: player.palette.fluidColors,
     showTranslation: includeTranslation.value && hasAnyTranslation.value,
     showDateStamp: showDateStamp.value,
@@ -222,7 +239,15 @@ watch(
 );
 
 watch(
-  () => [theme.value, selectedItems.value, includeTranslation.value, showDateStamp.value, effectiveLocale.value],
+  () => [
+    theme.value,
+    aspectRatio.value,
+    showBrandWatermark.value,
+    selectedItems.value,
+    includeTranslation.value,
+    showDateStamp.value,
+    effectiveLocale.value,
+  ],
   () => {
     if (song.value && previewReady.value) {
       schedulePreviewRender(16);
@@ -333,7 +358,10 @@ watch(
         <div class="flex-1 min-h-0 grid grid-cols-12 gap-6 p-6 overflow-hidden">
           <!-- Left: Live Direct-Painted Poster Preview -->
           <div class="col-span-5 flex flex-col items-center justify-center">
-            <div class="relative w-full max-w-[274px] aspect-[1080/1520] rounded-[20px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center ring-1 ring-black/10">
+            <div
+              class="relative w-full rounded-[20px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center ring-1 ring-black/10 transition-all duration-200"
+              :class="previewAspectClass"
+            >
               <canvas
                 ref="previewCanvasRef"
                 class="w-full h-full block transition-opacity duration-220"
@@ -348,33 +376,43 @@ watch(
             </div>
           </div>
 
-          <!-- Right: Theme Selector + Options + Lyric Picker + Actions -->
-          <div class="col-span-7 min-h-0 flex flex-col gap-3.5">
-            <div class="pt-seg-group grid-cols-5 shrink-0">
-              <div
-                class="pt-seg-thumb"
-                :style="{
-                  width: 'calc(20% - 1.2px)',
-                  left: `calc(${themeIndex * 20}% + ${(3 - themeIndex * 1.2).toFixed(2)}px)`,
-                }"
-              />
+          <!-- Right: 10 Editorial Templates + Aspect Ratio + Options + Lyric Picker + Actions -->
+          <div class="col-span-7 min-h-0 flex flex-col gap-3">
+            <div class="flex flex-wrap gap-1.5 shrink-0" data-poster-theme-rail>
               <button
                 v-for="item in themes"
                 :key="item.id"
                 type="button"
-                class="pt-seg-btn bg-transparent cursor-pointer"
-                :class="theme === item.id ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'"
+                class="px-2.5 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                :class="
+                  theme === item.id
+                    ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                    : 'bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)]'
+                "
                 @click="echoSystem.haptic('selection'); theme = item.id"
               >
-                {{ item.label }}
+                <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30" :style="{ backgroundColor: item.dot }" />
+                <span>{{ item.label }}</span>
               </button>
             </div>
 
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                v-for="ar in aspectRatios"
+                :key="ar.id"
+                type="button"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors cursor-pointer"
+                :class="aspectRatio === ar.id ? 'bg-[var(--text-primary)] text-[var(--bg-base)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                data-poster-ratio-btn
+                @click="echoSystem.haptic('selection'); aspectRatio = ar.id"
+              >
+                {{ ar.label }}
+              </button>
+
               <button
                 v-if="hasAnyTranslation"
                 type="button"
-                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
                 :class="includeTranslation ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
                 @click="echoSystem.haptic('selection'); includeTranslation = !includeTranslation"
               >
@@ -384,7 +422,7 @@ watch(
 
               <button
                 type="button"
-                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
                 :class="showDateStamp ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
                 @click="echoSystem.haptic('selection'); showDateStamp = !showDateStamp"
               >
@@ -392,7 +430,16 @@ watch(
                 <span>{{ t('poster.optDate') }}</span>
               </button>
 
-              <span class="ml-auto text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
+              <button
+                type="button"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors cursor-pointer"
+                :class="showBrandWatermark ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                @click="echoSystem.haptic('selection'); showBrandWatermark = !showBrandWatermark"
+              >
+                弥音角标
+              </button>
+
+              <span class="ml-auto text-[11px] text-[var(--text-tertiary)] tabular-nums">
                 {{ t('poster.pickedCount', { count: selectedIndices.length }) }}
               </span>
             </div>
@@ -493,34 +540,29 @@ watch(
             @touchend.passive="dragSheet.onBodyTouchEnd"
             @touchcancel.passive="dragSheet.onBodyTouchEnd"
           >
-            <!-- 5 Curated Editorial Templates with Flicker-Free Sliding Pill -->
-            <div class="pt-seg-group grid-cols-5">
-              <div
-                class="pt-seg-thumb"
-                :style="{
-                  width: 'calc(20% - 1.2px)',
-                  left: `calc(${themeIndex * 20}% + ${(3 - themeIndex * 1.2).toFixed(2)}px)`,
-                }"
-              />
+            <!-- 10 Curated Editorial Templates Horizontal Scroll Rail -->
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1" data-poster-theme-rail>
               <button
                 v-for="item in themes"
                 :key="item.id"
                 type="button"
-                class="pt-seg-btn bg-transparent"
+                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 shrink-0 transition-colors am-tap"
                 :class="
                   theme === item.id
-                    ? 'text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)]'
+                    ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                 "
                 @click="echoSystem.haptic('selection'); theme = item.id"
               >
-                {{ item.label }}
+                <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30" :style="{ backgroundColor: item.dot }" />
+                <span>{{ item.label }}</span>
               </button>
             </div>
 
             <!-- Static Decoded Image Preview on Mobile (eliminates HyperOS/Android HWUI <canvas> drag tearing #57) -->
             <div
-              class="relative mx-auto w-full max-w-[266px] aspect-[1080/1520] rounded-[22px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center"
+              class="relative mx-auto w-full rounded-[22px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center transition-all duration-200"
+              :class="previewAspectClass"
               style="contain: layout paint; transform: translateZ(0);"
               data-mobile-poster-preview-box
             >
@@ -541,12 +583,24 @@ watch(
               </div>
             </div>
 
-            <!-- Studio Quick Toggles: Bilingual Translation & Date Stamp -->
-            <div class="flex items-center justify-center gap-2">
+            <!-- Aspect Ratio + Studio Quick Toggles -->
+            <div class="flex flex-wrap items-center justify-center gap-1.5">
+              <button
+                v-for="ar in aspectRatios"
+                :key="ar.id"
+                type="button"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors am-tap"
+                :class="aspectRatio === ar.id ? 'bg-[var(--text-primary)] text-[var(--bg-base)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                data-poster-ratio-btn
+                @click="echoSystem.haptic('selection'); aspectRatio = ar.id"
+              >
+                {{ ar.label }}
+              </button>
+
               <button
                 v-if="hasAnyTranslation"
                 type="button"
-                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors am-tap"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors am-tap"
                 :class="
                   includeTranslation
                     ? 'bg-[var(--accent)]/16 am-accent-text'
@@ -560,7 +614,7 @@ watch(
 
               <button
                 type="button"
-                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors am-tap"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors am-tap"
                 :class="
                   showDateStamp
                     ? 'bg-[var(--accent)]/16 am-accent-text'
@@ -570,6 +624,19 @@ watch(
               >
                 <Icon :icon="iconCalendar" class="w-3.5 h-3.5" />
                 <span>{{ t('poster.optDate') }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors am-tap"
+                :class="
+                  showBrandWatermark
+                    ? 'bg-[var(--accent)]/16 am-accent-text'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                "
+                @click="echoSystem.haptic('selection'); showBrandWatermark = !showBrandWatermark"
+              >
+                弥音角标
               </button>
             </div>
 

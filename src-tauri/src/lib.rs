@@ -706,7 +706,7 @@ fn echo_sys_launch_flags(
         pending_open_plugin_id: None,
         pending_plugin_bundle: bundle,
         version_name: app.package_info().version.to_string(),
-        version_code: 89,
+        version_code: 90,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,
@@ -1948,6 +1948,8 @@ pub fn run() {
             audio::echo_player_clear_cache,
             audio::echo_player_list_devices,
             audio::echo_player_set_device,
+            audio::echo_player_set_exclusive_mode,
+            audio::echo_player_get_exclusive_status,
             // Native In-App Desktop Self-Updater (Multi-Mirror + SHA-256 + NSIS/Portable)
             updater::echo_sys_get_install_mode,
             updater::echo_sys_download_desktop_update,

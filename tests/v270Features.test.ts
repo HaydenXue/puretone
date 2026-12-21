@@ -121,7 +121,7 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     expect(side3.alpha).toBeGreaterThan(0.5);
 
     const cfVue = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CoverFlowStage.vue'), 'utf8');
-    expect(cfVue).toContain('300');
+    expect(cfVue).toContain('drawPerspectiveCard');
   });
 
   it('loads real melune-local-music v2.3.0 with SAF folder picker, compact-header, collapsible drawers & no per-row 配词图', async () => {
@@ -131,7 +131,7 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
 
-    expect(manifest.version).toBe('2.5.1');
+    expect(manifest.version).toBe('2.6.0');
     expect(manifest.name).toBe('本地音乐');
 
     const scanCalls: Array<{ safTreeUris?: string[] }> = [];
@@ -247,16 +247,15 @@ describe('v2.7.0-beta.1 & beta.2 Core Enhancements', () => {
 describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
   const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
 
-  it('renders CoverFlowStage as a flat 17-slot GPU card deck with zero flicker primitives', () => {
+  it('renders CoverFlowStage as a pure GPU 120Hz single-canvas 3D engine with zero flicker primitives', () => {
     const cf = read('src/components/CoverFlowStage.vue');
     expect(cf).toContain('data-coverflow-deck');
-    expect(cf).toContain('perspective(920px)');
+    expect(cf).toContain('data-coverflow-canvas');
+    expect(cf).toContain('drawPerspectiveCard');
     expect(cf).not.toContain('preserve-3d');
     expect(cf).not.toContain('translateZ');
     expect(cf).not.toContain('shadowBlur');
-    expect(cf).not.toContain("getContext('2d')");
-    expect(cf).toContain('cf-eq-bar');
-    expect(cf).toContain('cf-eq-pulse');
+    expect(cf).not.toContain('-webkit-mask-image');
   });
 
   it('bounds Folia sprite pools (80 PortraitWall / 64 Mosaic), caps DPR <= 2, and removes shadowBlur', () => {
@@ -308,7 +307,7 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.2.0');
+    expect(manifest.version).toBe('3.3.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.0-beta.3',
@@ -333,9 +332,10 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
       'studio',
       'mosaic',
       'coverflow',
+      'clock',
     ]);
     await pluginRuntime.dispatchPluginAction('melune-folia', 'toggleStageModule', { key: 'enableCoverFlow' });
-    expect(pluginRuntime.getRegisteredLandscapeStages().map((s) => s.id)).toEqual(['studio', 'mosaic']);
+    expect(pluginRuntime.getRegisteredLandscapeStages().map((s) => s.id)).toEqual(['studio', 'mosaic', 'clock']);
     await pluginRuntime.unloadPlugin('melune-folia');
   });
 });
@@ -356,18 +356,17 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.6-beta.5');
+    expect(pkg.version).toBe('2.8.6-beta.6');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 89');
-    expect(gradle).toContain('versionName "2.8.6-beta.5"');
+    expect(gradle).toContain('versionCode 90');
+    expect(gradle).toContain('versionName "2.8.6-beta.6"');
   });
 
-  it('uses 2-layer GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
+  it('uses pure-Canvas GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {
     const cf = read('src/components/CoverFlowStage.vue');
-    expect(cf).toContain('cf-slot');
-    expect(cf).toContain('cf-tilt');
-    expect(cf).toContain('applySingleCardTransform');
-    expect(cf).toContain('backface-visibility: hidden');
+    expect(cf).toContain('data-coverflow-canvas');
+    expect(cf).toContain('drawPerspectiveCard');
+    expect(cf).not.toContain('will-change');
     expect(cf).not.toContain(':global(.dark)');
     expect(cf).not.toContain('color-mix(');
 

@@ -1,6 +1,11 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { isDesktopRuntime } from '@/platform/runtime';
-import { tauriPlayerBridge, type DesktopAudioOutputDevice } from '@/platform/tauriBridges';
+import {
+  tauriPlayerBridge,
+  type DesktopAudioOutputDevice,
+  type ExclusiveAudioModeKind,
+  type ExclusiveAudioStatus,
+} from '@/platform/tauriBridges';
 import {
   EQ_BAND_FREQUENCIES,
   EQ_BAND_LABELS,
@@ -8,7 +13,7 @@ import {
   type EqPresetId,
 } from '@/constants/audioEq';
 
-export type { DesktopAudioOutputDevice };
+export type { DesktopAudioOutputDevice, ExclusiveAudioModeKind, ExclusiveAudioStatus };
 
 export interface PlayerTrackMetadata {
   title: string;
@@ -372,6 +377,8 @@ export interface EchoPlayerPluginInterface {
   setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent>;
   getLoudnessStats(): Promise<LoudnessStatsEvent>;
   getAudioSpec(): Promise<AudioStreamSpecEvent | null>;
+  setExclusiveAudioMode(options: { enabled: boolean }): Promise<ExclusiveAudioStatus>;
+  getExclusiveAudioStatus(): Promise<ExclusiveAudioStatus>;
   getTrackAcousticProfile(options?: { trackKey?: string }): Promise<TrackAcousticProfileResult>;
   setVolumeLeveling(options: { enabled: boolean }): Promise<void>;
   updateMetadata(options: PlayerTrackMetadata): Promise<void>;
@@ -395,6 +402,10 @@ export interface EchoPlayerPluginInterface {
   addListener(
     eventName: 'audioSpec',
     listener: (ev: AudioStreamSpecEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'exclusiveAudioStatus',
+    listener: (ev: ExclusiveAudioStatus) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'playbackRecovery',
@@ -1111,6 +1122,46 @@ export const echoPlayer = {
     }
     return false;
   },
+  async setExclusiveAudioMode(enabled: boolean): Promise<ExclusiveAudioStatus> {
+    const fallback: ExclusiveAudioStatus = {
+      requested: enabled,
+      active: false,
+      mode: 'shared',
+      deviceName: '',
+      sampleRate: 48000,
+      bitDepth: 16,
+      isUsbDevice: false,
+      dspBypassed: false,
+      fallbackReason: enabled ? '当前运行环境不支持底层硬件独占输出' : null,
+    };
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setExclusiveAudioMode(enabled).catch(() => fallback);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setExclusiveAudioMode({ enabled }).catch(() => fallback);
+    }
+    return fallback;
+  },
+  async getExclusiveAudioStatus(): Promise<ExclusiveAudioStatus> {
+    const fallback: ExclusiveAudioStatus = {
+      requested: false,
+      active: false,
+      mode: 'shared',
+      deviceName: '',
+      sampleRate: 48000,
+      bitDepth: 16,
+      isUsbDevice: false,
+      dspBypassed: false,
+      fallbackReason: null,
+    };
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.getExclusiveAudioStatus().catch(() => fallback);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getExclusiveAudioStatus().catch(() => fallback);
+    }
+    return fallback;
+  },
   async getState(): Promise<PlayerStateSnapshot> {
     if (isDesktopRuntime()) return tauriPlayerBridge.getState();
     if (Capacitor.isNativePlatform()) return EchoPlayerNative.getState();
@@ -1229,6 +1280,16 @@ export const echoPlayer = {
   async onOutputDeviceChanged(cb: (ev: OutputDeviceChangedEvent) => void): Promise<() => void> {
     if (isDesktopRuntime()) {
       return tauriPlayerBridge.onOutputDeviceChanged(cb);
+    }
+    return () => {};
+  },
+  async onExclusiveAudioStatus(cb: (ev: ExclusiveAudioStatus) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onExclusiveAudioStatus(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('exclusiveAudioStatus', cb);
+      return () => void h.remove();
     }
     return () => {};
   },
