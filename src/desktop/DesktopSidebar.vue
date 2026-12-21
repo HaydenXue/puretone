@@ -42,7 +42,7 @@ import { useI18n } from '@/i18n';
 import { resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import DesktopCreatePlaylistPopover, { type AnchorBox } from './components/DesktopCreatePlaylistPopover.vue';
-import { getDesktopVisibleInstalledPlugins } from './desktopPlugins';
+import { getDesktopAvailableUpdates, getDesktopVisibleInstalledPlugins } from './desktopPlugins';
 import { useDesktopStore } from './desktopState';
 import { useDesktopDownloadStore } from './desktopDownloadStore';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
@@ -201,6 +201,10 @@ function isPinnedExtensionActive(item: {
   }
   return route.path === '/desktop/plugins' && String(route.query.select || '') === item.id;
 }
+
+const desktopPluginUpdatesCount = computed(
+  () => getDesktopAvailableUpdates(plugins.installed, plugins.getAvailableUpdate).length,
+);
 
 const footerNav = computed(() => [
   { id: 'plugins', path: '/desktop/plugins', label: t('desktop.nav.plugins'), icon: iconPuzzle },
@@ -782,18 +786,36 @@ onUnmounted(() => {
         v-for="item in footerNav"
         :key="item.id"
         type="button"
-        class="h-8 rounded-lg border-0 flex items-center justify-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer"
+        class="h-8 rounded-lg border-0 flex items-center justify-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer relative"
         :class="[
           desktop.sidebarCollapsed ? 'w-9 px-0' : 'flex-1 px-2',
           isRouteActive(item.path)
             ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
             : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]',
         ]"
-        :title="item.label"
+        :title="
+          item.id === 'plugins' && desktopPluginUpdatesCount > 0
+            ? `${item.label} · 发现 ${desktopPluginUpdatesCount} 款插件可热更新`
+            : item.label
+        "
         @click="router.push(item.path)"
       >
         <Icon :icon="item.icon" class="w-4 h-4 shrink-0" />
         <span v-if="!desktop.sidebarCollapsed" class="truncate">{{ item.label }}</span>
+        <span
+          v-if="item.id === 'plugins' && desktopPluginUpdatesCount > 0 && !desktop.sidebarCollapsed"
+          class="px-1.5 py-[1px] rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-bold tabular-nums leading-tight shrink-0"
+          :title="`发现 ${desktopPluginUpdatesCount} 款插件可热更新`"
+          data-sidebar-plugin-updates-badge
+        >
+          {{ desktopPluginUpdatesCount }}
+        </span>
+        <span
+          v-else-if="item.id === 'plugins' && desktopPluginUpdatesCount > 0 && desktop.sidebarCollapsed"
+          class="w-2 h-2 rounded-full bg-[var(--accent)] absolute top-1.5 right-1.5"
+          :title="`发现 ${desktopPluginUpdatesCount} 款插件可热更新`"
+          data-sidebar-plugin-updates-badge
+        />
         <span
           v-if="item.id === 'settings' && ui.availableUpdateVersion"
           class="w-2 h-2 rounded-full bg-[#ff3b30] shrink-0"

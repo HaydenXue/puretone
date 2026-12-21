@@ -21,6 +21,31 @@ const PROGRESSIVE_START_BYTES_LOSSLESS: u64 = 512 * 1024;
 const PROGRESSIVE_MAX_RANGE_RETRIES: usize = 3;
 /// Per-chunk read stall timeout before triggering an automatic HTTP Range resume.
 const PROGRESSIVE_CHUNK_STALL_TIMEOUT: Duration = Duration::from_secs(12);
+/// Chunk size for CDNs (e.g. DASH-enforcing media endpoints) that reject full GET with HTTP 403
+/// while serving bounded Range slices cleanly with HTTP 206.
+const CHUNKED_RANGE_STEP_BYTES: u64 = 512 * 1024;
+
+/// Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3449447`).
+pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
+    let slash = header_val.rfind('/')?;
+    let total_str = header_val[slash + 1..].trim();
+    if total_str.is_empty() || total_str == "*" {
+        return None;
+    }
+    total_str.parse::<u64>().ok().filter(|&n| n > 0)
+}
+
+fn build_range_headers(base: &HeaderMap, start: u64, end_inclusive: Option<u64>) -> HeaderMap {
+    let mut out = base.clone();
+    let range_spec = match end_inclusive {
+        Some(end) => format!("bytes={start}-{end}"),
+        None => format!("bytes={start}-"),
+    };
+    if let Ok(val) = HeaderValue::from_str(&range_spec) {
+        out.insert(reqwest::header::RANGE, val);
+    }
+    out
+}
 
 /// Computes adaptive initial pre-buffer size based on expected stream size / bitrate.
 pub fn compute_initial_prebuffer_bytes(
@@ -613,19 +638,51 @@ impl DiskAudioCache {
             }
         }
 
-        let resp = client
+        let mut resp = client
             .get(url)
             .headers(hdrs.clone())
             .send()
             .await
             .map_err(|e| format!("音频流请求失败: {e}"))?;
-        if !resp.status().is_success() {
+
+        let mut chunked_mode = false;
+        let expected_len: Option<u64>;
+
+        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+            // Some DASH-enforcing media CDNs reject full-file GET with 403 but allow 512KB Range slices
+            let probe_hdrs = build_range_headers(&hdrs, 0, Some(CHUNKED_RANGE_STEP_BYTES - 1));
+            let probe_resp = client
+                .get(url)
+                .headers(probe_hdrs)
+                .send()
+                .await
+                .map_err(|e| format!("音频流分片请求失败: {e}"))?;
+            if probe_resp.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                || probe_resp.status().is_success()
+            {
+                let total_from_range = probe_resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(parse_content_range_total);
+                expected_len =
+                    total_from_range.or_else(|| probe_resp.content_length().filter(|&n| n > 0));
+                chunked_mode = probe_resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+                resp = probe_resp;
+            } else {
+                return Err(format!("音频流返回 HTTP {}", probe_resp.status().as_u16()));
+            }
+        } else if !resp.status().is_success() {
             return Err(format!("音频流返回 HTTP {}", resp.status().as_u16()));
+        } else {
+            expected_len = resp.content_length().filter(|&n| n > 0);
         }
 
-        let expected_len = resp.content_length().filter(|&n| n > 0);
-        let initial_target_bytes =
-            compute_initial_prebuffer_bytes(expected_len, expected_duration_ms);
+        let initial_target_bytes = if chunked_mode {
+            CHUNKED_RANGE_STEP_BYTES.min(expected_len.unwrap_or(CHUNKED_RANGE_STEP_BYTES))
+        } else {
+            compute_initial_prebuffer_bytes(expected_len, expected_duration_ms)
+        };
         let tmp_name = format!("stream_{}_{}.part", Self::now_ms(), rand::random::<u32>());
         let tmp_path = self.dir.join(tmp_name);
         let mut writer =
@@ -636,8 +693,8 @@ impl DiskAudioCache {
         let mut stream = resp.bytes_stream();
         let mut stream_finished = false;
 
-        // Bitrate-aware initial pre-buffer (192KB standard MP3/AAC, 512KB lossless FLAC/Hi-Res)
-        while received < initial_target_bytes {
+        // Bitrate-aware initial pre-buffer (192KB standard MP3/AAC, 512KB lossless FLAC/Hi-Res or chunked-Range first slice)
+        while chunked_mode || received < initial_target_bytes {
             match tokio::time::timeout(PROGRESSIVE_CHUNK_STALL_TIMEOUT, stream.next()).await {
                 Ok(Some(Ok(bytes))) => {
                     if let Err(e) = writer.write_all(&bytes) {
@@ -654,7 +711,13 @@ impl DiskAudioCache {
                     return Err(format!("音频流传输中断: {e}"));
                 }
                 Ok(None) => {
-                    stream_finished = true;
+                    if chunked_mode {
+                        stream_finished = expected_len
+                            .map(|el| received >= el)
+                            .unwrap_or(received < CHUNKED_RANGE_STEP_BYTES);
+                    } else {
+                        stream_finished = true;
+                    }
                     break;
                 }
                 Err(_) => {
@@ -695,6 +758,164 @@ impl DiskAudioCache {
                 .as_deref()
                 .and_then(|k| cache_clone.copy_and_commit(k, &tmp_path, suspected_short_trial).ok().flatten());
             shared.notify_done(received, committed);
+        } else if chunked_mode {
+            // Bounded 512KB Range chunk downloader for CDNs that reject open-ended full-file GET with 403
+            let bg_client = client.clone();
+            let bg_url = url.to_string();
+            let bg_hdrs = hdrs.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut total_written = received;
+                let mut known_total = expected_len;
+                let mut failed_err: Option<String> = None;
+                let mut aborted = false;
+
+                loop {
+                    if shared_bg.cancel_flag.load(Ordering::Acquire) {
+                        aborted = true;
+                        break;
+                    }
+                    if let Some(el) = known_total {
+                        if total_written >= el {
+                            break;
+                        }
+                    }
+
+                    let end_byte = match known_total {
+                        Some(el) => total_written
+                            .saturating_add(CHUNKED_RANGE_STEP_BYTES - 1)
+                            .min(el.saturating_sub(1)),
+                        None => total_written.saturating_add(CHUNKED_RANGE_STEP_BYTES - 1),
+                    };
+
+                    let mut chunk_ok = false;
+                    let mut chunk_bytes_read: u64 = 0;
+                    for attempt in 0..=PROGRESSIVE_MAX_RANGE_RETRIES {
+                        if shared_bg.cancel_flag.load(Ordering::Acquire) {
+                            aborted = true;
+                            break;
+                        }
+                        if attempt > 0 {
+                            tokio::time::sleep(Duration::from_millis(350 * attempt as u64)).await;
+                        }
+                        let req_hdrs = build_range_headers(&bg_hdrs, total_written, Some(end_byte));
+                        match bg_client.get(&bg_url).headers(req_hdrs).send().await {
+                            Ok(r) if r.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
+                                known_total = Some(total_written);
+                                chunk_ok = true;
+                                break;
+                            }
+                            Ok(r)
+                                if r.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                                    || r.status().is_success() =>
+                            {
+                                if known_total.is_none() {
+                                    known_total = r
+                                        .headers()
+                                        .get(reqwest::header::CONTENT_RANGE)
+                                        .and_then(|v| v.to_str().ok())
+                                        .and_then(parse_content_range_total);
+                                }
+                                let mut s = r.bytes_stream();
+                                let mut slice_err: Option<String> = None;
+                                chunk_bytes_read = 0;
+                                while let Some(item) = match tokio::time::timeout(
+                                    PROGRESSIVE_CHUNK_STALL_TIMEOUT,
+                                    s.next(),
+                                )
+                                .await
+                                {
+                                    Ok(v) => v,
+                                    Err(_) => {
+                                        slice_err = Some("分片拉取超时".to_string());
+                                        None
+                                    }
+                                } {
+                                    if shared_bg.cancel_flag.load(Ordering::Acquire) {
+                                        aborted = true;
+                                        break;
+                                    }
+                                    match item {
+                                        Ok(bytes) => {
+                                            if let Err(e) = writer.write_all(&bytes) {
+                                                failed_err = Some(format!("写入后台流失败: {e}"));
+                                                aborted = false;
+                                                break;
+                                            }
+                                            let n = bytes.len() as u64;
+                                            chunk_bytes_read = chunk_bytes_read.saturating_add(n);
+                                            total_written = total_written.saturating_add(n);
+                                            shared_bg.notify_written(total_written);
+                                        }
+                                        Err(e) => {
+                                            slice_err = Some(format!("分片传输中断: {e}"));
+                                            break;
+                                        }
+                                    }
+                                }
+                                if aborted || failed_err.is_some() {
+                                    break;
+                                }
+                                if slice_err.is_none() {
+                                    chunk_ok = true;
+                                    break;
+                                }
+                                if attempt == PROGRESSIVE_MAX_RANGE_RETRIES {
+                                    failed_err = slice_err;
+                                }
+                            }
+                            Ok(r) => {
+                                if attempt == PROGRESSIVE_MAX_RANGE_RETRIES {
+                                    failed_err =
+                                        Some(format!("分片拉取返回 HTTP {}", r.status().as_u16()));
+                                }
+                            }
+                            Err(e) => {
+                                if attempt == PROGRESSIVE_MAX_RANGE_RETRIES {
+                                    failed_err = Some(format!("分片连接失败: {e}"));
+                                }
+                            }
+                        }
+                    }
+
+                    if aborted || failed_err.is_some() || !chunk_ok {
+                        break;
+                    }
+                    if chunk_bytes_read == 0 {
+                        break;
+                    }
+                    if known_total.is_none() && chunk_bytes_read < CHUNKED_RANGE_STEP_BYTES {
+                        break;
+                    }
+                }
+
+                let _ = writer.flush();
+                drop(writer);
+
+                if aborted {
+                    shared_bg.notify_error("Stream cancelled".to_string());
+                    let _ = fs::remove_file(&shared_bg.tmp_path);
+                    return;
+                }
+                if let Some(err) = failed_err {
+                    shared_bg.notify_error(err);
+                    return;
+                }
+
+                let premature_eof = known_total
+                    .map(|el| total_written + 4096 < el)
+                    .unwrap_or(false);
+                let final_trial = suspected_short_trial
+                    || premature_eof
+                    || (expected_dur_sec >= 120 && total_written > 0 && total_written < 520_000);
+
+                let committed = key_owned.as_deref().and_then(|k| {
+                    cache_clone
+                        .copy_and_commit(k, &shared_bg.tmp_path, final_trial)
+                        .ok()
+                        .flatten()
+                });
+                shared_bg.notify_done(total_written, committed);
+            });
         } else {
             // Continue downloading remaining bytes asynchronously in background with automatic
             // HTTP `Range: bytes=<offset>-` resume on weak-network stalls or TCP resets!
@@ -873,11 +1094,7 @@ impl DiskAudioCache {
             .send()
             .await
             .map_err(|e| format!("音频流请求失败: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("音频流返回 HTTP {}", resp.status().as_u16()));
-        }
 
-        let expected_len = resp.content_length().unwrap_or(0);
         let tmp_name = format!(
             "stream_{}_{}.part",
             Self::now_ms(),
@@ -888,17 +1105,88 @@ impl DiskAudioCache {
             .map_err(|e| format!("创建临时音频文件失败: {e}"))?;
 
         let mut received: u64 = 0;
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                format!("音频流传输中断: {e}")
-            })?;
-            file.write_all(&bytes).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                format!("写入缓存流失败: {e}")
-            })?;
-            received = received.saturating_add(bytes.len() as u64);
+        let expected_len: u64;
+
+        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+            let mut known_total: Option<u64> = None;
+            loop {
+                if let Some(el) = known_total {
+                    if received >= el {
+                        break;
+                    }
+                }
+                let end_byte = match known_total {
+                    Some(el) => received
+                        .saturating_add(CHUNKED_RANGE_STEP_BYTES - 1)
+                        .min(el.saturating_sub(1)),
+                    None => received.saturating_add(CHUNKED_RANGE_STEP_BYTES - 1),
+                };
+                let slice_hdrs = build_range_headers(&hdrs, received, Some(end_byte));
+                let slice_resp = client
+                    .get(url)
+                    .headers(slice_hdrs)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        let _ = fs::remove_file(&tmp_path);
+                        format!("音频流分片请求失败: {e}")
+                    })?;
+                if slice_resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                    break;
+                }
+                if slice_resp.status() != reqwest::StatusCode::PARTIAL_CONTENT
+                    && !slice_resp.status().is_success()
+                {
+                    let code = slice_resp.status().as_u16();
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(format!("音频流返回 HTTP {code}"));
+                }
+                if known_total.is_none() {
+                    known_total = slice_resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_RANGE)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(parse_content_range_total);
+                }
+                let mut slice_read: u64 = 0;
+                let mut stream = slice_resp.bytes_stream();
+                while let Some(chunk) = stream.next().await {
+                    let bytes = chunk.map_err(|e| {
+                        let _ = fs::remove_file(&tmp_path);
+                        format!("音频流传输中断: {e}")
+                    })?;
+                    file.write_all(&bytes).map_err(|e| {
+                        let _ = fs::remove_file(&tmp_path);
+                        format!("写入缓存流失败: {e}")
+                    })?;
+                    let n = bytes.len() as u64;
+                    slice_read = slice_read.saturating_add(n);
+                    received = received.saturating_add(n);
+                }
+                if slice_read == 0 || (known_total.is_none() && slice_read < CHUNKED_RANGE_STEP_BYTES) {
+                    break;
+                }
+            }
+            expected_len = known_total.unwrap_or(0);
+        } else if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            drop(file);
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("音频流返回 HTTP {code}"));
+        } else {
+            expected_len = resp.content_length().unwrap_or(0);
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let bytes = chunk.map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    format!("音频流传输中断: {e}")
+                })?;
+                file.write_all(&bytes).map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    format!("写入缓存流失败: {e}")
+                })?;
+                received = received.saturating_add(bytes.len() as u64);
+            }
         }
         let _ = file.flush();
         drop(file);
@@ -1016,6 +1304,26 @@ mod tests {
         assert_eq!(
             compute_initial_prebuffer_bytes(Some(100_000), Some(5_000)),
             100_000
+        );
+    }
+
+    #[test]
+    fn parses_content_range_total_and_builds_bounded_range_headers() {
+        assert_eq!(parse_content_range_total("bytes 0-524287/3449447"), Some(3_449_447));
+        assert_eq!(parse_content_range_total("bytes 524288-1048575/3449447"), Some(3_449_447));
+        assert_eq!(parse_content_range_total("bytes 0-524287/*"), None);
+        assert_eq!(parse_content_range_total("invalid"), None);
+
+        let base = HeaderMap::new();
+        let bounded = build_range_headers(&base, 0, Some(524_287));
+        assert_eq!(
+            bounded.get(reqwest::header::RANGE).and_then(|v| v.to_str().ok()),
+            Some("bytes=0-524287")
+        );
+        let open = build_range_headers(&base, 524_288, None);
+        assert_eq!(
+            open.get(reqwest::header::RANGE).and_then(|v| v.to_str().ok()),
+            Some("bytes=524288-")
         );
     }
 }

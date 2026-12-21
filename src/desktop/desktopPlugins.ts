@@ -106,16 +106,34 @@ export function getDesktopPluginPlatformScope(
   return 'cross-platform';
 }
 
+export function getDesktopAvailableUpdates<TUpdate>(
+  installed: readonly InstalledMelunePlugin[],
+  getAvailableUpdate: (pluginId: string) => TUpdate | null,
+): Array<{ installed: InstalledMelunePlugin; update: TUpdate }> {
+  const out: Array<{ installed: InstalledMelunePlugin; update: TUpdate }> = [];
+  for (const item of getDesktopVisibleInstalledPlugins(installed)) {
+    const update = getAvailableUpdate(item.manifest.id);
+    if (update) {
+      out.push({ installed: item, update });
+    }
+  }
+  return out;
+}
+
 export async function ensureDesktopRegistryLoaded(store: {
   registries: readonly SavedPluginRegistry[];
   ensureDefaultRegistryLoaded: () => Promise<unknown>;
   addOrRefreshRegistry: (url: string) => Promise<unknown>;
+  syncRegistriesIfStale?: (ttlMs?: number) => Promise<unknown>;
 }): Promise<void> {
   const hasDesktopList = store.registries.some(
     (r) => r.url === DEFAULT_DESKTOP_PLUGIN_REGISTRY_URL && Array.isArray(r.plugins) && r.plugins.length > 0,
   );
   if (!hasDesktopList) {
     await store.addOrRefreshRegistry(DEFAULT_DESKTOP_PLUGIN_REGISTRY_URL).catch(() => {});
+  } else if (typeof store.syncRegistriesIfStale === 'function') {
+    // Auto-refresh stale desktop registries (15 min TTL) so new plugin versions appear automatically
+    await store.syncRegistriesIfStale().catch(() => {});
   }
   // Always keep default registry fallback hydrated so cross-platform updates remain available seamlessly
   if (getDesktopVisibleRegistryPlugins(store.registries).length === 0) {

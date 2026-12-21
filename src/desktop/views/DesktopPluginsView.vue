@@ -19,6 +19,7 @@ import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconExternalLink from '@iconify/icons-tabler/external-link';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconMenu2 from '@iconify/icons-tabler/menu-2';
+import iconArrowUpCircle from '@iconify/icons-tabler/arrow-up-circle';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
@@ -28,6 +29,7 @@ import PluginPanelRenderer from '@/components/PluginPanelRenderer.vue';
 import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
 import {
   ensureDesktopRegistryLoaded,
+  getDesktopAvailableUpdates,
   getDesktopHiddenMobileCount,
   getDesktopPluginPlatformScope,
   getDesktopVisibleInstalledPlugins,
@@ -60,6 +62,8 @@ const exportingAll = ref(false);
 const visibleInstalled = computed(() => getDesktopVisibleInstalledPlugins(plugins.installed));
 const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries));
 const hiddenMobileCount = computed(() => getDesktopHiddenMobileCount(plugins.registries));
+const desktopUpdates = computed(() => getDesktopAvailableUpdates(plugins.installed, plugins.getAvailableUpdate));
+const desktopUpdatesCount = computed(() => desktopUpdates.value.length);
 
 const tabOptions = computed(() => [
   { id: 'installed', label: `${t('desktop.ext.tabInstalled')} (${visibleInstalled.value.length})` },
@@ -70,8 +74,16 @@ const selectedInstalled = computed(
   () => visibleInstalled.value.find((item) => item.manifest.id === selectedPluginId.value) || null,
 );
 
+const selectedInstalledUpdate = computed(() =>
+  selectedInstalled.value ? plugins.getAvailableUpdate(selectedInstalled.value.manifest.id) : null,
+);
+
 const selectedStoreEntry = computed<DesktopRegistryPluginEntry | null>(
   () => visibleStore.value.find((entry) => entry.manifest.id === selectedPluginId.value) || null,
+);
+
+const selectedStoreUpdate = computed(() =>
+  selectedStoreEntry.value ? plugins.getAvailableUpdate(selectedStoreEntry.value.manifest.id) : null,
 );
 
 const selectedStatus = computed(() =>
@@ -161,7 +173,32 @@ function isInstalledId(id: string): boolean {
 
 async function handleRefresh() {
   await plugins.refreshAllRegistries().catch(() => {});
-  ui.showToast(t('common.done'));
+  if (desktopUpdatesCount.value > 0) {
+    ui.showToast(`发现 ${desktopUpdatesCount.value} 款扩展插件可无损热更新`, 3200);
+  } else {
+    ui.showToast('扩展源已刷新，当前全部为最新版本');
+  }
+}
+
+async function handleUpdateAllDesktopPlugins() {
+  if (plugins.updatingAll || desktopUpdatesCount.value === 0) return;
+  const ids = desktopUpdates.value.map((entry) => entry.installed.manifest.id);
+  await plugins.updateAllAvailablePlugins(ids);
+}
+
+async function handleUpdateSingle(pluginId: string) {
+  if (plugins.installingId === pluginId) return;
+  await plugins.updateSinglePlugin(pluginId);
+}
+
+async function handleCheckSingleUpdate(pluginId: string) {
+  if (plugins.checkingSinglePluginId === pluginId) return;
+  const res = await plugins.checkSinglePluginUpdate(pluginId);
+  if (res.hasUpdate && res.update) {
+    ui.showToast(`发现新版本 v${res.update.manifest.version}，点击「更新」即可无损升级`, 3200);
+  } else {
+    ui.showToast(`当前已是最新版本 (v${res.latestVersion || '最新'})`);
+  }
 }
 
 async function submitAddRegistry() {
@@ -284,6 +321,18 @@ onMounted(() => {
               <span>{{ exportingAll ? '导出中…' : '导出全部' }}</span>
             </button>
 
+            <button
+              v-if="desktopUpdatesCount > 0"
+              type="button"
+              class="dt-spring-press h-8.5 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              :disabled="plugins.updatingAll"
+              data-desktop-ext-update-all-btn
+              @click="handleUpdateAllDesktopPlugins"
+            >
+              <Icon :icon="iconArrowUpCircle" class="w-4 h-4" :class="{ 'animate-pulse': plugins.updatingAll }" />
+              <span>{{ plugins.updatingAll ? '正在热更新…' : `一键更新全部 (${desktopUpdatesCount})` }}</span>
+            </button>
+
             <button type="button" class="dt-ghost-btn" :disabled="plugins.busy" @click="handleRefresh">
               <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.busy }" />
               <span>{{ t('desktop.ext.refresh') }}</span>
@@ -374,8 +423,21 @@ onMounted(() => {
               <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-4.5 h-4.5" />
             </span>
             <div class="flex-1 min-w-0">
-              <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                {{ item.manifest.name }}
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                  {{ item.manifest.name }}
+                </span>
+                <span
+                  v-if="plugins.getAvailableUpdate(item.manifest.id)"
+                  class="px-1.5 py-[1px] rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[9.5px] font-bold shrink-0"
+                  data-desktop-ext-item-update-badge
+                >
+                  {{
+                    plugins.getAvailableUpdate(item.manifest.id)?.isHotfixSameVersion
+                      ? '热修'
+                      : `v${plugins.getAvailableUpdate(item.manifest.id)?.manifest.version}`
+                  }}
+                </span>
               </div>
               <div class="text-[11px] text-[var(--text-secondary)] truncate">
                 v{{ item.manifest.version }} · {{ item.manifest.tagline || item.manifest.description }}
@@ -469,8 +531,19 @@ onMounted(() => {
                 {{ entry.manifest.tagline || entry.manifest.description }}
               </div>
             </div>
+            <button
+              v-if="plugins.getAvailableUpdate(entry.manifest.id)"
+              type="button"
+              class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer shrink-0 inline-flex items-center gap-1"
+              :disabled="plugins.installingId === entry.manifest.id"
+              data-desktop-store-update-btn
+              @click.stop="handleUpdateSingle(entry.manifest.id)"
+            >
+              <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5" />
+              <span>{{ plugins.installingId === entry.manifest.id ? '更新中…' : `更新 v${entry.manifest.version}` }}</span>
+            </button>
             <span
-              v-if="isInstalledId(entry.manifest.id)"
+              v-else-if="isInstalledId(entry.manifest.id)"
               class="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] shrink-0"
             >
               {{ t('desktop.ext.installedBadge') }}
@@ -516,6 +589,25 @@ onMounted(() => {
 
             <div class="flex items-center flex-wrap gap-1.5">
               <button
+                v-if="selectedInstalledUpdate"
+                type="button"
+                class="dt-spring-press h-8 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                :disabled="plugins.installingId === selectedInstalled.manifest.id"
+                data-desktop-ext-update-single-btn
+                @click="handleUpdateSingle(selectedInstalled.manifest.id)"
+              >
+                <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5" />
+                <span>
+                  {{
+                    plugins.installingId === selectedInstalled.manifest.id
+                      ? '正在热更新…'
+                      : selectedInstalledUpdate.isHotfixSameVersion
+                        ? '应用热修复'
+                        : `更新至 v${selectedInstalledUpdate.manifest.version}`
+                  }}
+                </span>
+              </button>
+              <button
                 v-if="selectedWorkbenchRoute"
                 type="button"
                 class="dt-spring-press h-8 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
@@ -552,6 +644,20 @@ onMounted(() => {
               >
                 <Icon :icon="iconInfoCircle" class="w-4 h-4" />
                 <span>{{ t('desktop.ext.detailsView') }}</span>
+              </button>
+              <button
+                type="button"
+                class="dt-ghost-btn"
+                :disabled="plugins.checkingSinglePluginId === selectedInstalled.manifest.id"
+                data-desktop-ext-check-single-btn
+                @click="handleCheckSingleUpdate(selectedInstalled.manifest.id)"
+              >
+                <Icon
+                  :icon="iconRefresh"
+                  class="w-4 h-4"
+                  :class="{ 'animate-spin': plugins.checkingSinglePluginId === selectedInstalled.manifest.id }"
+                />
+                <span>{{ plugins.checkingSinglePluginId === selectedInstalled.manifest.id ? '检查中…' : '检查更新' }}</span>
               </button>
               <button
                 type="button"
@@ -637,7 +743,24 @@ onMounted(() => {
             </div>
 
             <button
-              v-if="!isInstalledId(selectedStoreEntry.manifest.id)"
+              v-if="selectedStoreUpdate"
+              type="button"
+              class="dt-spring-press h-9 px-4.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              :disabled="plugins.installingId === selectedStoreEntry.manifest.id"
+              data-desktop-store-detail-update-btn
+              @click="handleUpdateSingle(selectedStoreEntry.manifest.id)"
+            >
+              <Icon :icon="iconArrowUpCircle" class="w-4 h-4" />
+              <span>
+                {{
+                  plugins.installingId === selectedStoreEntry.manifest.id
+                    ? '正在热更新…'
+                    : `更新至 v${selectedStoreUpdate.manifest.version}`
+                }}
+              </span>
+            </button>
+            <button
+              v-else-if="!isInstalledId(selectedStoreEntry.manifest.id)"
               type="button"
               class="dt-spring-press h-9 px-4.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               @click="

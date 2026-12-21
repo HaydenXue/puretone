@@ -49,6 +49,7 @@ import {
   type MeluneAudioEffectState,
   type MeluneKaraokeMode,
   type MelunePanelBadge,
+  type MelunePermission,
   type MelunePlayerFooterIcon,
   type MelunePluginManifest,
   type MelunePluginPresentation,
@@ -1146,8 +1147,15 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
     checkingSinglePluginId.value = pluginId;
     try {
-      const targetUrl = local.registryUrl || DEFAULT_PLUGIN_REGISTRY_URL;
-      await addOrRefreshRegistry(targetUrl);
+      const targetUrls = new Set<string>();
+      if (local.registryUrl) targetUrls.add(local.registryUrl);
+      if (isDesktopUiMode()) {
+        targetUrls.add('https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/melune-desktop-registry.json');
+      }
+      targetUrls.add(DEFAULT_PLUGIN_REGISTRY_URL);
+      for (const u of targetUrls) {
+        await addOrRefreshRegistry(u).catch(() => {});
+      }
       const update = getAvailableUpdate(pluginId);
       return {
         hasUpdate: Boolean(update),
@@ -1522,13 +1530,39 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
   }
 
-  async function updateAllAvailablePlugins(): Promise<{ updated: number; failed: number }> {
+  /**
+   * Lossless 1-click hot-update for a single installed plugin:
+   * - If the new version requests ZERO newly added permissions, updates immediately in place (preserving ext.data.*).
+   * - If the new version adds permissions the user hasn't granted yet, opens the permission review modal cleanly.
+   */
+  async function updateSinglePlugin(pluginId: string): Promise<'updated' | 'review' | 'none' | 'failed'> {
+    const local = getInstalledPlugin(pluginId);
+    const up = getAvailableUpdate(pluginId);
+    if (!local || !up) return 'none';
+    const grantedSet = new Set<MelunePermission>(local.grantedPermissions || local.manifest.permissions || []);
+    const hasNewPermission = (up.manifest.permissions || []).some((p) => !grantedSet.has(p));
+    if (hasNewPermission) {
+      requestInstallReview(up.manifest, up.registryUrl, up.registryName);
+      return 'review';
+    }
+    const ok = await installVerifiedManifest(up.manifest, up.registryUrl, {
+      isUpdate: true,
+    });
+    return ok ? 'updated' : 'failed';
+  }
+
+  async function updateAllAvailablePlugins(
+    filterIds?: readonly string[],
+  ): Promise<{ updated: number; failed: number }> {
     if (updatingAll.value) return { updated: 0, failed: 0 };
     updatingAll.value = true;
     let updated = 0;
     let failed = 0;
     try {
-      const snapshot = [...installed.value];
+      const allowed = filterIds && filterIds.length ? new Set(filterIds) : null;
+      const snapshot = allowed
+        ? installed.value.filter((item) => allowed.has(item.manifest.id))
+        : [...installed.value];
       for (const item of snapshot) {
         const up = getAvailableUpdate(item.manifest.id);
         if (!up) continue;
@@ -1905,6 +1939,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     restoreDefaultRegistry,
     refreshAllRegistries,
     checkSinglePluginUpdate,
+    updateSinglePlugin,
     updateAllAvailablePlugins,
     isAppVersionCompatible,
     setSafeMode,

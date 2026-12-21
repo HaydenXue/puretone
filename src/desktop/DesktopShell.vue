@@ -43,6 +43,7 @@ import { useDesktopStore } from './desktopState';
 import { useDesktopShortcuts } from './useDesktopShortcuts';
 import { useDesktopOverlayScrollbars } from './useDesktopOverlayScrollbars';
 import { importDroppedAudioFiles } from './localAudioHelper';
+import { ensureDesktopRegistryLoaded } from './desktopPlugins';
 import { isSupportedPluginBundleFileName } from '@/services/plugins/registryClient';
 import { ensureDesktopLiquidGlassSvgFilter } from '@/utils/liquidGlassLens';
 import './desktop-glass.css';
@@ -71,6 +72,7 @@ let menubarLyricTimer: ReturnType<typeof setInterval> | null = null;
 let lastMenubarLyricKey = '';
 let lyricsSyncTimer: ReturnType<typeof setInterval> | null = null;
 let connectSnapTimer: ReturnType<typeof setInterval> | null = null;
+let pluginAutoCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let lyricsCmdChannel: BroadcastChannel | null = null;
 let lyricsSyncChannel: BroadcastChannel | null = null;
 let traySyncChannel: BroadcastChannel | null = null;
@@ -904,9 +906,22 @@ onMounted(async () => {
       .catch(() => null);
     pushTrayMenuSnapshot();
   }
+
+  // Silent desktop plugin registry freshness check (3s after mount, 15-min TTL) so sidebar update badge lights up automatically
+  if (pluginAutoCheckTimer !== null) {
+    clearTimeout(pluginAutoCheckTimer);
+  }
+  pluginAutoCheckTimer = setTimeout(() => {
+    pluginAutoCheckTimer = null;
+    void ensureDesktopRegistryLoaded(plugins).catch(() => {});
+  }, 3000);
 });
 
 onUnmounted(() => {
+  if (pluginAutoCheckTimer !== null) {
+    clearTimeout(pluginAutoCheckTimer);
+    pluginAutoCheckTimer = null;
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onWindowResize);
   }

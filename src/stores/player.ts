@@ -456,6 +456,7 @@ export const usePlayerStore = defineStore('player', () => {
   let lastHandledEndedSeq = -1;
   let autoSkipStreak = 0;
   const MAX_AUTO_SKIP_STREAK = 5;
+  let currentTrackWasAutoAdvanced = false;
   let reconcileInFlight = false;
   let nativeCatalogSyncTimer: ReturnType<typeof setTimeout> | null = null;
   let nativeCatalogOffset = 0;
@@ -1679,12 +1680,23 @@ export const usePlayerStore = defineStore('player', () => {
         }
 
         while (currentSong.value?.id === song.id) {
+          const isExternalPluginOrigin = Boolean(String(song.sourcePluginId || '').trim());
+          const errRaw = `${ev.errorCode || ''} ${ev.message || ''}`;
+          const isNonRecoverableExternalAuthErr =
+            isExternalPluginOrigin &&
+            /403|forbidden|login_required|风控|unauthorized|人机/i.test(errRaw);
+          const maxStreak = isExternalPluginOrigin ? 2 : MAX_AUTO_SKIP_STREAK;
           const canAutoSkip =
-            queue.value.length > 1 && autoSkipStreak < Math.min(MAX_AUTO_SKIP_STREAK, queue.value.length - 1);
+            currentTrackWasAutoAdvanced &&
+            !isNonRecoverableExternalAuthErr &&
+            queue.value.length > 1 &&
+            autoSkipStreak < Math.min(maxStreak, queue.value.length - 1);
           const decision = decidePlaybackRecovery({
             reason: ev.reason,
             positionMs: targetPosMs,
-            attemptsSoFar: recoveryAttemptsForCurrentTrack,
+            attemptsSoFar: isNonRecoverableExternalAuthErr
+              ? MAX_STREAM_RECOVERY_ATTEMPTS
+              : recoveryAttemptsForCurrentTrack,
             enableUnblock: pluginRuntime.hasAudioResolvers(),
             alreadyUnblocked: activeTrackIsUnblocked,
             songTitle: song.title,
@@ -1828,6 +1840,7 @@ export const usePlayerStore = defineStore('player', () => {
       lastStatSampleAt = 0;
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
+      currentTrackWasAutoAdvanced = true;
       needsRecoveryResumeOnPlay = false;
       activeTrackCacheKey = '';
       activeTrackIsUnblocked = false;
@@ -2119,6 +2132,7 @@ export const usePlayerStore = defineStore('player', () => {
       songEffectSlow.value = false;
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
+      currentTrackWasAutoAdvanced = Boolean(resumeOptions?.autoAdvance);
       lastLiveLyricSent = '';
       lastDesktopLyricKey = '';
       currentTimeMs.value = resumePosMs;
@@ -2315,10 +2329,17 @@ export const usePlayerStore = defineStore('player', () => {
     } catch (err: any) {
       if (seq !== trackSeq) return false;
       if (!isRecovery) {
+        const msg = String(err?.message || err || '');
+        const isExternalPluginOrigin = Boolean(String(song.sourcePluginId || '').trim());
+        const isNonRecoverableExternalAuthErr =
+          isExternalPluginOrigin &&
+          /403|forbidden|login_required|风控|unauthorized|人机/i.test(msg);
+        const maxStreak = isExternalPluginOrigin ? 1 : MAX_AUTO_SKIP_STREAK;
         const canAutoSkip =
           Boolean(resumeOptions?.autoAdvance) &&
+          !isNonRecoverableExternalAuthErr &&
           queue.value.length > 1 &&
-          autoSkipStreak < Math.min(MAX_AUTO_SKIP_STREAK, queue.value.length - 1);
+          autoSkipStreak < Math.min(maxStreak, queue.value.length - 1);
         if (canAutoSkip) {
           autoSkipStreak += 1;
           ui.showToast(`「${song.title}」暂无可用音源，已自动切下一首`);
@@ -2330,10 +2351,17 @@ export const usePlayerStore = defineStore('player', () => {
         isBuffering.value = false;
         clearBufferingSlowTimer();
         needsRecoveryResumeOnPlay = true;
-        const msg = String(err?.message || '');
         const isTimeout = /超时|timeout|abort/i.test(msg);
         playbackStalledReason.value = !useNetworkStore().isOnline ? 'offline' : isTimeout ? 'timeout' : 'error';
-        if (pluginRuntime.hasAudioResolvers() && !isTimeout && useNetworkStore().isOnline) {
+        if (isExternalPluginOrigin) {
+          // External plugin track failed on manual click or auth/403 error: stop cleanly without auto-skip loop
+          ui.showToast(
+            /403|forbidden/i.test(msg)
+              ? `「${song.title}」音频直链被拒 (HTTP 403)，请切换代理节点或检查插件设置`
+              : msg || `「${song.title}」加载失败，请检查代理或插件设置`,
+            3800,
+          );
+        } else if (pluginRuntime.hasAudioResolvers() && !isTimeout && useNetworkStore().isOnline) {
           if (song.isGray && accountsStore.isLoggedIn && !isSongFavorite(song)) {
             ui.showToast('无版权曲目，点击 ❤️ 收藏后可尝试酷狗官方解锁，或使用换源', 3200);
           } else {

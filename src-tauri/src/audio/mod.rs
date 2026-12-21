@@ -1434,16 +1434,9 @@ impl AudioEngineState {
             Err(err) => {
                 self.is_buffering.store(false, Ordering::Relaxed);
                 self.emit_state(false, false, false, seq);
-                let _ = self.app.emit(
-                    "echo-player://playback-recovery",
-                    PlaybackRecoveryEvent {
-                        reason: "stream_error".to_string(),
-                        position_ms: start_pos,
-                        error_code: "STREAM_FETCH_ERROR".to_string(),
-                        message: err.clone(),
-                        track_seq: seq,
-                    },
-                );
+                // Return Err(err) cleanly without double-firing `echo-player://playback-recovery`:
+                // `loadAndPlayCurrent`'s catch block already owns initial-load errors and prevents
+                // racing recovery loops / runaway auto-skipping on 403 or bot-gated streams.
                 Err(err)
             }
         }

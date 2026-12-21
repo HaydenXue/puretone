@@ -316,8 +316,8 @@ describe('MELUNE v2.8.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl
     }
   });
 
-  it('8. Aligns all 4-platform v2.8.6 (versionCode 93) metadata, changelogs & issue templates', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.1');
+  it('8. Aligns all 4-platform v2.8.6 (versionCode 94) metadata, changelogs & issue templates', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.2');
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
     const cargoToml = readRel('src-tauri/Cargo.toml');
@@ -327,14 +327,14 @@ describe('MELUNE v2.8.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl
     const bugTpl = readRel('.github/ISSUE_TEMPLATE/bug_report.yml');
     const featTpl = readRel('.github/ISSUE_TEMPLATE/feature_request.yml');
 
-    expect(pkg.version).toBe('2.8.7-beta.1');
-    expect(tauriConf.version).toBe('2.8.7-beta.1');
-    expect(cargoToml).toContain('version = "2.8.7-beta.1"');
-    expect(libRs).toContain('version_code: 93');
-    expect(gradle).toContain('versionCode 93');
-    expect(gradle).toContain('versionName "2.8.7-beta.1"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 93;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.1;');
+    expect(pkg.version).toBe('2.8.7-beta.2');
+    expect(tauriConf.version).toBe('2.8.7-beta.2');
+    expect(cargoToml).toContain('version = "2.8.7-beta.2"');
+    expect(libRs).toContain('version_code: 94');
+    expect(gradle).toContain('versionCode 94');
+    expect(gradle).toContain('versionName "2.8.7-beta.2"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 94;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.2;');
     expect(bugTpl).toContain('1136216873');
     expect(bugTpl).toContain('1140527028');
     expect(featTpl).toContain('1136216873');
