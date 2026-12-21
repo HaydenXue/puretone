@@ -19,21 +19,21 @@
       "iconURL": "https://cdn.jsdelivr.net/gh/HaydenXue/puretone@main/docs/icons/melune-icon-1024.png",
       "tintColor": "#3456be",
       "category": "entertainment",
-      "version": "2.8.6-beta.6",
-      "buildVersion": "90",
-      "versionDate": "2026-12-21T07:59:05Z",
-      "versionDescription": "v2.8.6-beta.6（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
-      "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.6-beta.6/MELUNE-v2.8.6-beta.6-iOS-Unsigned.ipa",
-      "size": 4807704,
+      "version": "2.8.6-beta.7",
+      "buildVersion": "91",
+      "versionDate": "2026-12-21T09:40:10Z",
+      "versionDescription": "v2.8.6-beta.7（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
+      "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.6-beta.7/MELUNE-v2.8.6-beta.7-iOS-Unsigned.ipa",
+      "size": 4823939,
       "minOSVersion": "15.0",
       "versions": [
         {
-          "version": "2.8.6-beta.6",
-          "buildVersion": "90",
-          "date": "2026-12-21T07:59:05Z",
-          "localizedDescription": "v2.8.6-beta.6（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
-          "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.6-beta.6/MELUNE-v2.8.6-beta.6-iOS-Unsigned.ipa",
-          "size": 4807704,
+          "version": "2.8.6-beta.7",
+          "buildVersion": "91",
+          "date": "2026-12-21T09:40:10Z",
+          "localizedDescription": "v2.8.6-beta.7（iPhone & iPadOS 15.0+ 通用正式版）：新增已关注歌手、登录风控自救、插件 iOS 平台过滤、iPad 妙控键盘快捷键、Aa 歌词外观定制、网易云 YRC 逐字歌词同源对齐、收藏歌单修复与播放进度记忆。",
+          "downloadURL": "https://github.com/HaydenXue/puretone/releases/download/ios-v2.8.6-beta.7/MELUNE-v2.8.6-beta.7-iOS-Unsigned.ipa",
+          "size": 4823939,
           "minOSVersion": "15.0"
         }
       ]
