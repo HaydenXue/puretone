@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/promo/v283-09-hero-wide.webp" width="100%" alt="弥音 · MELUNE v2.8.3 五块屏，同一个播放器（手机 · 平板 · 电脑 · 车机 · 电视）" />
+    <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="弥音 · MELUNE v2.8.6 七块屏，同一个播放器（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机/TV）" />
   </a>
 </p>
 
@@ -11,15 +11,16 @@
 </p>
 
 <p align="center">
-  <strong>七块屏，同一个播放器。</strong>专为 <strong>Windows / macOS PC</strong>、<strong>iOS / iPadOS</strong> 与 <strong>Android 手机 / 平板 / 车机 / TV</strong>（单一通用 APK 自动适配）打造的液态玻璃开源音乐客户端，纯端侧无广告、独立原生音频引擎与极简插件沙箱。<em>音乐终会停止，余音却可以绵延。</em>
+  <strong>七块屏，同一个播放器。</strong>专为 <strong>Windows / macOS PC</strong>、<strong>iOS / iPadOS</strong> 与 <strong>Android 手机 / 平板 / 车机 / TV</strong>（单一通用 APK 自动适配）打造的液态玻璃开源音乐客户端，纯端侧无广告、独立原生音频引擎与纯净插件沙箱。<em>音乐终会停止，余音却可以绵延。</em>
 </p>
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>官方网站</strong></a> ·
   📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><strong>下载 Android（全形态 APK）</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>下载 Windows PC（~5 MB）</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>下载 Windows PC</strong></a> ·
   🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><strong>下载 macOS</strong></a> ·
   📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><strong>下载 iOS / iPadOS</strong></a> ·
+  📖 <a href="docs/IOS_INSTALL_GUIDE.md"><strong>iOS 自签与 macOS 保姆级教程</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">官方插件源</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">社区讨论</a> ·
   🐛 <a href="https://github.com/HaydenXue/puretone/issues">反馈建议</a>
@@ -29,77 +30,124 @@
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars" /></a>
   <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><img src="https://img.shields.io/badge/Android-v2.8.6-3456be?logo=android" alt="Android v2.8.6 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><img src="https://img.shields.io/badge/Windows-v2.8.6-3456be?logo=windows" alt="Windows Desktop v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
-  <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI" /></a>
   <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><img src="https://img.shields.io/badge/macOS-v2.8.6-0f172a?logo=apple" alt="macOS v2.8.6 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6-0f172a?logo=apple" alt="iOS & iPadOS v2.8.6 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?branch=main&label=Desktop%20CI" alt="Desktop CI" /></a>
   <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3" /></a>
 </p>
 
 > [!TIP]
-> ### 🎉 `v2.8.6` 七块屏全平台正式版现已发布（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机/TV）
+> ### 🎉 `v2.8.6` 七块屏全平台正式版现已发布（2.85万+ 下载 · 350+ Stars · GPL-3.0 开源免费）
 >
-> - 📱 **Android 手机 / 平板 / 车机 / TV（32 + 64 位通用 APK）**：[下载 `v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6)（Android 14+ USB DAC 位精确直通、vivo 原子岛 / HyperOS 超级岛与全厂商锁屏歌词分级适配、VPN 网络自愈、冷启动状态栏修复、纯画布 120Hz 3D 封面与 6 款高定歌词海报）
-> - 💻 **Windows PC（NSIS / Portable）**：[下载 `desktop-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6)（WASAPI 硬件独占直通、托盘左键最小化呼出、缩放滚动条贴边、`.melune` 离线插件包双击/拖入直装、底栏原生一起听胶囊与代理感知竞速更新）
-> - 🍎 **macOS（Apple Silicon + Intel）**：[下载 `macos-v2.8.6` DMG](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6)（CoreAudio Hog Mode 独占输出、`.melune` 插件包关联、状态栏歌词与 120Hz 3D 封面画廊；首次打开如遇提示可执行 `xattr -cr /Applications/MELUNE.app`）
-> - 📲 **iOS & iPadOS（iPhone & iPad 15.0+ 通用 IPA）**：[下载 `ios-v2.8.6` IPA](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6) · [📖 小白零门槛安装指南](docs/IOS_INSTALL_GUIDE.md) · **SideStore / AltStore / Feather / ESign 官方源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
+> - 📱 **Android 手机 / 平板 / 车机 / TV（32 + 64 位通用 APK）**：[下载 `v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6)（Android 14+ USB DAC 位精确直通、vivo 原子岛 / ColorOS 流体云 / HyperOS 4 超级岛分级实时歌词、VPN 网络自愈、冷启动状态栏锁定、纯画布 120Hz 3D 封面与 6 款高定歌词海报）
+> - 💻 **Windows PC（NSIS 安装包 / 绿色便携版）**：[下载 `desktop-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6)（WASAPI 硬件独占直通、托盘左键最小化呼出、缩放滚动条贴边、`.melune` 离线插件包双击/拖入直装、底栏原生一起听胶囊与代理感知竞速更新）
+> - 🍎 **macOS（Apple Silicon M 系列 + Intel 双架构 DMG）**：[下载 `macos-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6)（CoreAudio Hog Mode 独占输出、顶部状态栏实时歌词、`.melune` 文件关联；首次打开如遇提示请在终端执行 `xattr -cr /Applications/MELUNE.app`）
+> - 📲 **iOS & iPadOS（iPhone & iPad 15.0+ 通用 IPA）**：[下载 `ios-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6) · [**📖 小白保姆级自签全攻略**](docs/IOS_INSTALL_GUIDE.md) · [**🌐 Safari 一键安装中心**](docs/ios-install.html) · **官方软件源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
 >
-> <sub>💬 **官方 QQ 交流群**：`1136216873`（问题反馈 / 插件交流） · **官方信息通知群**：`1140527028`（仅发版与重要公告）</sub>
+> <sub>💬 **官方 QQ 交流群**：`1136216873`（问题反馈 / 插件交流 / 自签互助） · **官方信息通知群**：`1140527028`（仅发版与重要公告）</sub>
+
+---
+
+## 📲 苹果设备（iOS / iPadOS / macOS）快速选型与自签直达
+
+未越狱 iPhone / iPad 只需 3 分钟即可免费自签畅听，**零风险、覆盖升级不丢歌单与登录态**；详细图文步骤、Windows 驱动避坑与 8 大报错排查请直接查看 [**📖 保姆级 iOS / iPadOS 自签与 macOS 安装全攻略**](docs/IOS_INSTALL_GUIDE.md)：
+
+| 你的设备 / 场景 | 推荐安装方式 | 特点与续签体验 | 快捷入口 |
+| --- | --- | --- | --- |
+| **绝大多数 iPhone / iPad（iOS 15–26）** | **SideStore + StosVPN** | 仅首次连电脑 3 分钟；以后**纯手机 Wi-Fi 无线续签**，配系统「快捷指令」每 5 天全自动续签无感永久用 | [完整 SideStore 步骤](docs/IOS_INSTALL_GUIDE.md#三方案一最推荐sidestore--stosvpn-手机端无线自动续签) |
+| **常用 Windows / Mac 电脑直装** | **Sideloadly** | 拖入 `.ipa` 点 Start 直装，开启 **Wi-Fi Auto Refresh** 后同局域网自动续签免插线 | [完整 Sideloadly 步骤](docs/IOS_INSTALL_GUIDE.md#四方案二sideloadly-电脑直装不用装任何第三方商店) |
+| **突破免费号 3 应用限制** | **LiveContainer + SideStore** | 在容器内无限运行多个侧载 IPA，彻底摆脱免费 Apple ID 3 应用与 10 App ID 上限 | [LiveContainer 方案](docs/IOS_INSTALL_GUIDE.md#五方案三突破-3-应用上限--livecontainer--sidestore) |
+| **iOS 14.0 – 17.0 已装巨魔** | **TrollStore 巨魔商店** | 零电脑、永久有效、永不过期 | [Safari 一键安装页](docs/ios-install.html) |
+| **已有个人 `.p12` 证书 / 轻松签** | **Feather / ESign / KSign** | 粘贴官方源 `altstore-source.json` 一键签名与在线检测新版更新 | [自签源地址](docs/IOS_INSTALL_GUIDE.md#二官方软件源与安装包直链) |
+| **macOS（M1–M4 / Intel）** | **DMG 拖入应用程序** | 若提示「已损坏，无法打开」，在终端执行 `xattr -cr /Applications/MELUNE.app` 即可正常启动 | [macOS 详细排障](docs/IOS_INSTALL_GUIDE.md#八-macos-安装与已损坏无法打开解决教程) |
 
 ---
 
 ## ⚡ 为什么选择弥音 · MELUNE？
 
-| 维度 | 弥音 · MELUNE（Tauri v2 + Rust / Media3） | 常见 Electron / 套壳音乐客户端 |
+| 维度 | 弥音 · MELUNE（Rust / Swift / Media3） | 常见 Electron / 套壳音乐客户端 |
 | --- | --- | --- |
-| **五端合一形态** | **Windows PC (~5 MB)** + **单一通用 Android APK** 自动识别**手机 / 平板 / 车机座舱 / Android TV**，不收车机/电视超会 | 多端割裂、车机电视常强弹会员或开屏广告 |
-| **原生音频引擎** | 纯 Rust **双卡座无缝混音** · 原生 **DSD64–256** · 10 段 32-bit EQ · FFT 空间卷积 · **真实解码规格上报 & 诚实音质上限** | 浏览器 `<audio>` 软混，音质档位虚标 |
-| **本地曲库 & 云盘** | 原生 **FLAC / MP3 / DSD 内嵌封面与歌词扫描** + **双端私人云盘上传**与在线登录设备管理 | 缺本机无损标签解析或云盘同步 |
-| **弱网 & 蓝牙体验** | **4.0 秒环形缓冲 + 2.2 秒滞回防抖 + HTTP Range 续传**；蓝牙热插拔自动切换 A2DP（规避免提 HFP） | 弱网高频卡顿、连蓝牙常需重启 App |
+| **七端全平台覆盖** | **Windows / macOS PC** + **iOS / iPadOS** + **单一通用 Android APK** 自动识别**手机 / 平板 / 车机驾驶舱 / Android TV**，不收车机/电视超会 | 多端割裂、车机电视常强弹会员或开屏广告 |
+| **硬件独占音频引擎** | **Windows WASAPI 独占** · **macOS CoreAudio Hog** · **Android 14+ USB DAC 位精确直通** · 原生 **DSD64–256** · 10 段 32-bit EQ · FFT 空间卷积 · **真实信号链与诚实音质上限** | 浏览器 `<audio>` 软混重采样，音质档位虚标 |
+| **全厂商灵动岛歌词** | 零 Root 智能分级适配 **vivo 原子岛/原子随身听**、**ColorOS 流体云**、**HyperOS 4 超级岛**、**Flyme**、**iOS 画中画 PiP** 与 **macOS 状态栏歌词**，进度条零跳动 | 仅支持少数白名单机型，或强行覆写导致进度条闪烁 |
+| **一起听与创意分享** | 官方可选 **「弥音一起听 · 众乐房」**（不装零入口）；内置 **6 款高定歌词海报工坊**、**复古热敏听歌小票**、**120Hz 纯画布 3D 封面流**与**黑胶时钟屏保** | 社交入口强行堆砌无法关闭，或无分享创作能力 |
 | **零后端跨端协同** | **「弥音接力 2.0」**：手机 ↔ 平板 ↔ PC ↔ TV 局域网免密互控、续播提醒、**局域网无损直传 & 家庭 NAS 串流** | 依赖第三方云服或无多端接力 |
-| **液态玻璃 & 隐私** | **光学折射液态玻璃** · 系统级零闪烁折叠与抽屉 · **`melune-ext/v1` 纯净沙箱插件 & 离线包导出** · 硬件加密 · GPL-3.0 永久免费 0 广告 | 闭源黑盒、闪烁卡顿或广告弹窗堆砌 |
+| **液态玻璃 & 纯净开源** | **光学折射液态玻璃** · 系统级零闪烁交互 · **`melune-ext/v1` 纯净沙箱（8 款官方扩展）& `.melune` 离线包** · 硬件加密 · **GPL-3.0 永久免费 0 广告** | 闭源黑盒、闪烁卡顿或广告弹窗堆砌 |
 
-> 💡 **喜欢弥音？** 点击右上角 ⭐ **Star** 支持迭代，欢迎加入 [Discussions](https://github.com/HaydenXue/puretone/discussions) 一起决定下个版本特性！
+> 💡 **喜欢弥音？** 点击右上角 ⭐ **Star** 支持迭代，欢迎加入官方 QQ 交流群 `1136216873` 或 [GitHub Discussions](https://github.com/HaydenXue/puretone/discussions) 一起决定下个版本特性！
 
 ---
 
-## 🎨 v2.8.3 五块屏旗舰画报
+## 🎨 v2.8.6 七块屏旗舰画报
 
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-01-cover.webp" alt="弥音 v2.8.3 五块屏，同一个播放器" />
+      <img src="docs/screenshots/promo/v286-01-seven-screens.webp" alt="弥音 v2.8.6 七块屏，同一个播放器" />
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-05-pc.webp" alt="Windows PC 液态玻璃三栏与侧栏热评" />
+      <img src="docs/screenshots/promo/v286-02-apple-native.webp" alt="苹果全生态原生加入：macOS 与 iOS / iPadOS" />
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-03-phone.webp" alt="Android 手机光学液态玻璃与弥音接力" />
+      <img src="docs/screenshots/promo/v286-03-exclusive-audio.webp" alt="三端硬件独占直通：WASAPI / CoreAudio Hog / USB DAC" />
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-04-tablet.webp" alt="Android 平板原生双栏与大字歌词" />
+      <img src="docs/screenshots/promo/v286-04-live-island.webp" alt="全厂商灵动岛与锁屏实时歌词" />
     </td>
   </tr>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-06-car.webp" alt="车机日夜双色驾驶舱与大按键盲操" />
+      <img src="docs/screenshots/promo/v286-05-listen-together.webp" alt="弥音一起听 · 众乐房液态玻璃舞台" />
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-07-tv.webp" alt="客厅 Android TV 电影感主页、KTV 与防烧屏画报" />
+      <img src="docs/screenshots/promo/v286-06-folia-vinyl.webp" alt="封面视界 3.3 纯画布 120Hz 3D 封面流与黑胶时钟" />
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v28-light-05-connect.webp" alt="弥音接力跨端互联" />
+      <img src="docs/screenshots/promo/v286-07-poster-receipt.webp" alt="6 款高定歌词海报工坊与复古热敏听歌小票" />
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/promo/v283-08-opensource.webp" alt="开源免费、零广告、持续迭代" />
+      <img src="docs/screenshots/promo/v286-08-sandbox-opensource.webp" alt="弥音接力 2.0、纯净沙箱与 GPL-3.0 永久开源" />
     </td>
   </tr>
 </table>
 
 <details>
-  <summary>📸 点击展开五端实机界面原图（Windows PC · 车机驾驶舱 · Android TV · 手机 · 平板）</summary>
+  <summary>📸 点击展开 v2.8.6 全端纯净实机界面原图（PC 桌面 · 歌词海报 & 小票 · 手机 · 平板 · 车机 · Android TV）</summary>
   <br />
+
+  **Windows / macOS PC 桌面端（v2.8.6 液态玻璃三栏 & 创意工坊）**
+  <table>
+    <tr>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-light.webp" alt="PC 浅色空气玻璃三栏主页" /><br /><sub>浅色空气玻璃三栏主页 · 侧栏实时歌词</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-dark.webp" alt="PC OLED 深色三栏主页" /><br /><sub>OLED 深色三栏主页 · Hi-Res 标识</sub></td>
+    </tr>
+    <tr>
+      <td align="center" width="50%"><img src="docs/screenshots/v286-lyric-poster.webp" alt="6 款高定歌词海报工坊" /><br /><sub>6 款高定歌词海报工坊 · 可视化微缩选卡</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-vinyl.webp" alt="PC 沉浸黑胶唱片舞台" /><br /><sub>全屏沉浸黑胶唱片舞台</sub></td>
+    </tr>
+    <tr>
+      <td align="center" width="50%"><img src="docs/screenshots/v286-exclusive-audio.webp" alt="纯 Rust 音频引擎与硬件独占设置" /><br /><sub>纯 Rust 音频引擎与硬件独占直通配置</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-connect.webp" alt="PC 纯净扩展中心与 .melune 离线包" /><br /><sub>纯净扩展中心 · 侧栏固定与 .melune 离线导出</sub></td>
+    </tr>
+  </table>
+
+  **Android & iOS 手机端（v2.8.6 液态玻璃 · 听歌小票 · 接力 · 封面视界）**
+  <table>
+    <tr>
+      <td align="center" width="25%"><img src="docs/screenshots/home-light.webp" alt="浅色液态玻璃主页" /><br /><sub>浅色液态玻璃主页</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/home-dark.webp" alt="深色 OLED 主页" /><br /><sub>深色 OLED 主页</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/np-moonsea.webp" alt="封面流体播放页" /><br /><sub>封面流体播放页</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/v286-receipt.webp" alt="复古热敏听歌小票" /><br /><sub>复古热敏听歌小票</sub></td>
+    </tr>
+    <tr>
+      <td align="center" width="25%"><img src="docs/screenshots/audio-workbench.webp" alt="4 标签音频工作台" /><br /><sub>4 标签声学与诚实音质台</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/mobile-connect.webp" alt="弥音接力遥控抽屉" /><br /><sub>弥音接力 2.0 遥控抽屉</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/folia-honeycomb.webp" alt="封面视界蜂窝歌手墙" /><br /><sub>封面视界 · 蜂窝歌手墙</sub></td>
+      <td align="center" width="25%"><img src="docs/screenshots/plugins-hub.webp" alt="纯净沙箱扩展商店" /><br /><sub>纯净沙箱扩展商店</sub></td>
+    </tr>
+  </table>
 
   **Android 车机驾驶舱 & 客厅 Android TV**
   <table>
@@ -113,47 +161,15 @@
     </tr>
     <tr>
       <td align="center" width="50%"><img src="docs/screenshots/tv-poster.webp" alt="Android TV OLED 防烧屏画报屏保" /><br /><sub>TV 空闲 OLED 防烧屏画报屏保</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-connect.webp" alt="PC 弥音接力工作台" /><br /><sub>弥音接力 2.0 协同工作台</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/landscape-coverflow.webp" alt="纯画布 120Hz 3D 封面流" /><br /><sub>纯 GPU 120Hz 3D 封面流</sub></td>
     </tr>
   </table>
 
-  **Windows PC 桌面端**
-  <table>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-dark.webp" alt="PC 深色三栏主页" /><br /><sub>OLED 深色三栏主页</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-light.webp" alt="PC 浅色空气玻璃主页" /><br /><sub>浅色空气玻璃主页</sub></td>
-    </tr>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-vinyl.webp" alt="PC 全屏黑胶舞台" /><br /><sub>沉浸黑胶唱片舞台</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-connect.webp" alt="PC 弥音接力工作台" /><br /><sub>弥音接力 2.0 协同工作台</sub></td>
-    </tr>
-  </table>
-
-  **Android 手机端**
-  <table>
-    <tr>
-      <td align="center" width="25%"><img src="docs/screenshots/home-light.webp" alt="光学液态玻璃主页" /><br /><sub>光学折射液态玻璃主页</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/home-dark.webp" alt="深色 OLED 主页" /><br /><sub>深色 OLED 主页</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/np-moonsea.webp" alt="封面流体播放页" /><br /><sub>封面流体播放页</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/audio-workbench.webp" alt="4 标签音频工作台" /><br /><sub>4 标签音频与诚实音质台</sub></td>
-    </tr>
-    <tr>
-      <td align="center" width="25%"><img src="docs/screenshots/mobile-connect.webp" alt="手机接力抽屉" /><br /><sub>弥音接力遥控抽屉</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/stats-7d.webp" alt="Replay 听歌档案" /><br /><sub>Replay 档案洞察</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/landscape-vinyl.webp" alt="横屏黑胶舞台" /><br /><sub>横屏沉浸黑胶舞台</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/plugins-hub.webp" alt="纯净沙箱扩展中心" /><br /><sub>纯净沙箱扩展与离线包导入导出</sub></td>
-    </tr>
-  </table>
-
-  **Android 平板与横屏沉浸舞台**
+  **iPad / Android 平板双栏与横屏沉浸舞台**
   <table>
     <tr>
       <td align="center" width="50%"><img src="docs/screenshots/tablet-nowplaying.webp" alt="平板双栏播放舞台" /><br /><sub>平板横屏双栏播放舞台</sub></td>
       <td align="center" width="50%"><img src="docs/screenshots/tablet-home.webp" alt="平板边栏主页" /><br /><sub>平板液态玻璃边栏主页</sub></td>
-    </tr>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/landscape-vinyl.webp" alt="横屏沉浸台" /><br /><sub>横屏沉浸台与双语歌词</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/landscape-coverflow.webp" alt="横屏 3D 封面墙" /><br /><sub>横屏 3D 封面墙</sub></td>
     </tr>
   </table>
 </details>
@@ -162,23 +178,35 @@
 
 ## ✨ 核心特性一览
 
-### 💻 Windows PC 桌面端（`v2.8.3` · Tauri v2 + Rust）
-- **纯 Rust 双卡座防炸音引擎**：`Symphonia` + 原生 **DSD64–256** + `cpal` 声卡直出；内置 10 段 EQ、FFT 卷积空间音效（支持本地 `.irs/.wav` 导入/删除）、BS.1770 响度均衡（`-11 ~ -18 LUFS`）、4.0s 弱网缓冲滞回防抖、蓝牙 A2DP 热插拔自动切路由，以及**按实播上限自动置灰不可用高音质档位**。
-- **纯净隔离与代理感知更新**：独立 WebView 配置目录零 IPC 暴露；更新器自动识别 Windows / macOS 系统代理并并行测速择优线路，支持音量记忆与悬浮窗坐标持久化。
-- **液态玻璃三栏 & 私人云盘工作台**：零白边滚轮侧栏、真透明系统托盘控制台、底部独立悬浮弹窗（矮窗口自适应限高）、原生 Apple 风格私人音乐云盘上传（单曲/整文件夹/手动匹配封面歌词）、在线登录设备管理、2,000+ 曲目虚拟滚动与沉浸黑胶唱片舞台。
-- **全端对称「弥音接力 2.0」**：双向 TCP 免广播发现、15 分钟内暂停续播胶囊、远端待播队列点播、局域网无损直传（FLAC/DSD 传完即播）与家庭无损 NAS 串流。
+### 💻 Windows & macOS 桌面端（`v2.8.6` · Tauri v2 + Rust）
+- **纯 Rust 双卡座引擎 + 硬件独占直通**：`Symphonia` + 原生 **DSD64–256** + `cpal` 声卡直出；支持 **Windows WASAPI 事件驱动独占模式** 与 **macOS CoreAudio Hog Mode**（44.1–384 kHz 自动匹配采样率并旁路软件 DSP），内置 10 段 32-bit EQ、FFT 卷积空间音效（支持本地 `.irs/.wav`）、BS.1770 响度均衡与 4.0s 弱网环形缓冲。
+- **macOS 原生细节 & Windows 托盘精修**：macOS 提供 Apple Silicon + Intel 双架构 DMG、状态栏实时歌词与原生红黄绿交通灯融合顶栏；Windows 修复最小化到任务栏后左键单击托盘呼出、非 100% 界面缩放下悬浮滚动条精准贴边，并支持 `.melune` 离线插件包双击或拖入窗口直装。
+- **代理感知竞速更新器 & 全量配置持久化**：自动识别 Windows / macOS 系统代理并行择优下载更新包；音量、侧边栏固定扩展、悬浮窗坐标与非敏感插件配置均可持久保存与导出备份。
+- **液态玻璃三栏 & 私人云盘 & 弥音接力 2.0**：支持单曲/整文件夹云盘上传、登录设备管理、2,000+ 曲目虚拟滚动、沉浸黑胶舞台、底栏原生一起听呼吸胶囊，以及手机 ↔ 平板 ↔ PC ↔ TV 局域网无损直传与家庭 NAS 串流。
 
-### 📱 Android 四端通用 APK（`v2.8.3` · Capacitor 7 + Media3）
-- **一包通吃手机 · 平板 · 车机 · Android TV**：自动识别标准及国产车机（比亚迪 DiLink / 8155 / 8295 / 亿咖通 / 德赛西威 / 深蓝 / 阿维塔 / 领克 / UIS7862 / TS10 等）与 Android TV / 极米 / 坚果 / 当贝等投影盒子；支持 12 秒防误触切换预览与宽屏自动隐藏悬浮出口。
-- **车机驾驶舱 & TV 客厅大屏**：共享手机端 0ms SQLite 歌单快照 + 全量渐进分页（上限 5,000+ 首 + 120 首分批 60fps 渲染 + 100% 全曲入队）；车机提供日夜防眩光座舱、驾驶场景电台、方向盘多媒体键监听与内嵌扩展视图；TV 提供 10-Foot 遥控器焦点导航（适配 960px 逻辑宽屏）、KTV 逐字大屏歌词、快捷抽屉与 OLED 防烧屏画报屏保。
-- **旗舰私人音乐云盘 & 账号安全**：支持单曲/整文件夹/本机曲库一键同步至酷狗私人云盘与手动匹配正版歌词封面；新增「登录设备管理」，折叠归组多端会话并支持一键踢下线。
-- **诚实音质 & 4 标签专业声学工作台**：Android Media3 实时上报真实硬件解码 `audioSpec` 并按实播上限自动置灰不可用高档位；支持 7 大云端音效（伴奏/人声 0ms 秒切）、54 品牌耳机空间卷积（1,200+ 预设 + 本地 `.irs/.wav`）、32-bit 10 段 EQ 与无缝/淡入淡出/智能节奏过渡。
-- **光学折射液态玻璃 & 系统级零闪烁**：真实光学折射底部胶囊、默认零白屏冷启动、纯高度测量折叠引擎 `SmoothCollapse` 根治设置页与弹窗闪烁；支持 120Hz KRC 逐字双语/罗马音歌词、原生 Kotlin 桌面悬浮歌词、Android 16 实时活动/厂商灵动岛标准协议与抗 Doze 睡眠定时。
+### 📲 iOS & iPadOS 通用端（`v2.8.6` · 纯 Swift 原生内核）
+- **双 Deck `AVAudioEngine` 无损引擎**：原生流畅播放、AirPlay 2 隔空投屏、锁屏与控制中心媒体控制、后台稳定续播与画中画悬浮歌词（PiP）。
+- **iPhone & iPad 一包通用**：单一 `.ipa` 自动适配 iPhone 单手液态玻璃与 iPad 横屏/分屏原生双栏，支持外接妙控键盘快捷键（`Space` / `⌘F` / `⌘←→` / `Esc`）。
+- **零门槛自签生态**：提供官方 AltStore / SideStore / Feather / ESign 软件源（`altstore-source.json`）、Safari 一键安装中心及完整保姆级自动化续签指南。
 
-### 🧩 纯净沙箱扩展生态（`melune-ext/v1` · 7 款官方合规扩展）
-主程序与官方商店均严格遵守开源合规原则，不托管、不分发任何第三方平台版权抓取、自动化权益或下载插件；官方源 [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins) 仅收录纯工具、视觉与中性协议扩展（强制 SHA-256 校验、零明文 Token 暴露）：
-- **7 款官方纯净扩展**：**弥音接力 2.0**（局域网跨端互联与本机曲库互享） · **封面视界 3.2**（流光黑胶画廊 / 3D 倒影 CoverFlow / 蜂窝墙） · **本地音乐 2.5**（SAF/MediaStore 无损扫描与 ID3v2/FLAC 内嵌封面歌词读取） · **听歌识曲 2.0** · **歌词净化** · **歌单导入 2.0** · **自定音源空壳适配器**（零内置源，需用户确认免责后自主导入）。
-- **离线导出与跨设备备份**：全端内置**单插件导出（`.melune-ext.json`）**与**全量插件备份导出（`.melune-pack.json`）**及本地离线一键导入，均附带强制 SHA-256 防篡改校验。
+### 📱 Android 四端通用 APK（`v2.8.6` · Capacitor 7 + Media3）
+- **一包通吃手机 · 平板 · 车机 · Android TV**：单一 32 + 64 位通用 APK 自动识别比亚迪 DiLink / 8155 / 8295 / 亿咖通 / 德赛西威 / 深蓝 / 阿维塔 / 领克等车机与主流 Android TV / 投影盒子；车机提供日夜防眩光座舱与方向盘媒体键，TV 提供 10-Foot 遥控器焦点导航、KTV 大屏歌词与 OLED 防烧屏屏保。
+- **Android 14+ USB DAC 位精确直通**：插入 USB 解码耳放/小尾巴自动调用官方 `MIXER_BEHAVIOR_BIT_PERFECT` 位精确混音并旁路软件 DSP，设置页实时呈现源格式 → 硬件采样率/位深信号链。
+- **零 Root 全厂商灵动岛与锁屏实时歌词**：vivo OriginOS 原子岛/原子随身听满血适配进度条·红心·三大列表·整段 LRC；ColorOS 流体云与 Flyme 走原生滚动协议；HyperOS 4 / MagicOS / One UI 在播放时实时同步至超级岛展开卡与锁屏媒体卡（进度条零跳动、暂停自动恢复歌手名，并兼容 SuperLyric 模块）。
+- **真机级稳定性打磨**：显式放行 `TRANSPORT_VPN` 根治开关代理后无网络横幅卡死；锁定冷启动与闪屏退场状态栏图标色；修复外语歌曲缺失中文翻译、120Hz 歌词页浮层撕裂与「我喜欢」封面实时同步。
+
+### 🧩 纯净沙箱扩展生态（`melune-ext/v1` · 8 款官方合规扩展）
+主程序与官方商店严格遵守开源合规原则，不托管、不分发任何第三方平台版权抓取、自动化权益或下载插件；官方源 [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins) 仅收录纯工具、视觉与中性协议扩展（强制 SHA-256 校验、零明文 Token 暴露）：
+- **8 款官方纯净扩展**：
+  1. **弥音接力 2.0**：局域网跨端免密互控、无损直传与家庭 NAS 串流
+  2. **弥音一起听 · 众乐房 1.0**：封面流光液态玻璃房间、顶部/底栏同步胶囊、实时弹幕与酷狗概念版/EchoMusic 房号互通（可选安装，未装零入口）
+  3. **封面视界 3.3**：纯 GPU 120Hz 单画布 3D 封面流、蜂窝歌手墙与 StandBy 黑胶时钟屏保
+  4. **本地音乐 2.6**：SAF / MediaStore 无损扫描、内嵌封面歌词解析与 6 项高频排序
+  5. **听歌识曲 2.0**：毫秒级环境与哼唱声纹识曲悬浮球
+  6. **歌词净化 1.2**：智能过滤作词作曲冗余信息与广告行
+  7. **歌单导入 2.0**：跨平台纯文本 / 链接快速迁移歌单
+  8. **自定音源 1.0.3（纯空壳协议适配层）**：零内置第三方脚本，完整兼容标准 LX v2 `_types` 多音质协议，需用户确认免责声明后自主导入
+- **专属 `.melune` 离线插件包**：全端支持单插件与合集备份导出为自包含 `.melune` 文件（向下兼容旧版 `.json`），Windows / macOS / Android 均支持双击或拖入确认安装与 SHA-256 完整性校验。
 - **开发者与演进文档**：👉 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ---
@@ -187,20 +215,19 @@
   <summary>🛠️ 技术栈、本地开发与源码构建指南（开发者点击展开）</summary>
   <br />
 
-  - **核心栈**：Tauri v2 + Rust（`Symphonia` / `cpal` / `lofty` / `souvlaki` / `rusqlite` / `keyring`）｜Capacitor 7.6 + Kotlin + Jetpack Media3 1.5 + OkHttp 4.12｜Vue 3.5 + TypeScript 5.8 + Pinia 3 + Tailwind CSS v4 + Vite 6｜Vitest 3（**471 项单测 · 78 套件**）+ Rust `cargo test` + Kotlin JUnit 4。
-  - **前置环境**：Node.js 22+ & pnpm 9+；桌面端需 Rust stable + WebView2；Android 端需 JDK 21 + Android SDK 35。
+  - **核心栈**：Tauri v2 + Rust（`Symphonia` / `cpal` / `lofty` / `souvlaki` / `rusqlite` / `keyring`）｜Pure Swift（`AVAudioEngine` / `AVPictureInPictureController`）｜Capacitor 7.6 + Kotlin + Jetpack Media3 1.5 + OkHttp 4.12｜Vue 3.5 + TypeScript 5.8 + Pinia 3 + Tailwind CSS v4 + Vite 6｜Vitest 3（**560 项单测 · 91 套件**）+ Rust `cargo test` + Kotlin JUnit 4。
+  - **前置环境**：Node.js 22+ & pnpm 9+；桌面端需 Rust stable + WebView2 / Xcode CLT；Android 端需 JDK 21 + Android SDK 35。
 
   ```bash
-  # 1. 克隆仓库（务必拉取 server 子模块）与安装依赖
+  # 1. 克隆仓库与安装依赖
   git clone https://github.com/HaydenXue/puretone.git && cd puretone
-  git submodule update --init --recursive
   pnpm install
 
   # 2. 前端开发（?desktop=1 / ?mode=car / ?mode=tv 预览各形态）与全量单测
   pnpm dev
   pnpm typecheck && pnpm test
 
-  # 3. Windows PC 桌面端开发、Rust 单测与一键打包（NSIS + 绿色便携版）
+  # 3. Windows / macOS PC 桌面端开发、Rust 单测与打包
   cargo test --manifest-path src-tauri/Cargo.toml
   pnpm desktop:dev
   pnpm desktop:package
@@ -210,8 +237,8 @@
   cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug
   ```
 
-  - **双端隔离 CI/CD**：推送 `v*` 触发 [android-build.yml](.github/workflows/android-build.yml) 发布永久签名 APK 并更新 `updates` 分支 `latest.json / beta.json`；推送 `desktop-v*` 触发 [desktop-build.yml](.github/workflows/desktop-build.yml) 发布 Windows Setup + Portable ZIP 并仅更新 `desktop-latest.json / desktop-beta.json`（配置 `make_latest: false` 互不串推）。
-  - **永久签名与无损升级**：固定包名 `com.xhd2005.puretone` 与 50 年发布证书（SHA-256 `89c6ca074542578f6faf341ad1a8f57cbac72f1c89e954fbd3f15756d203a723`），任意历史版本均可直接无损覆盖升级。
+  - **四端隔离 CI/CD**：推送 `v*` 触发 [android-build.yml](.github/workflows/android-build.yml) 发布永久签名 APK 并更新 `updates` 分支 `latest.json / beta.json`；推送 `desktop-v*`、`macos-v*`、`ios-v*` 分别独立构建并仅刷新对应平台清单（`desktop-latest.json`、`macos-latest.json`、`ios-latest.json` & `altstore-source.json`），四端互不串推。
+  - **永久签名与无损升级**：Android 固定包名 `com.xhd2005.puretone` 与 50 年发布证书（SHA-256 `89c6ca074542578f6faf341ad1a8f57cbac72f1c89e954fbd3f15756d203a723`），任意历史版本均可直接无损覆盖升级。
   - **完整架构导览与 PR 贡献流程**：请查看 [**CONTRIBUTING.md**](CONTRIBUTING.md)。
 </details>
 
@@ -229,11 +256,14 @@
 
 - **官方网站**：[melune.eu.cc](https://melune.eu.cc/) · **作者**：Hayden Xue（[@HaydenXue](https://github.com/HaydenXue)）
 - **官方 QQ 群**：
-  - **官方交流群**：`1136216873`（日常交流、功能建议、真机适配反馈）
+  - **官方交流群**：`1136216873`（日常交流、功能建议、iOS 自签互助、真机适配反馈）
   - **信息通知群**：`1140527028`（版本更新播报与公告，专注推送免打扰）
   - <sub>⚠️ 弥音永久免费开源，任何以群名义收费或倒卖安装包/插件源的行为均为欺诈。</sub>
-- **Android 正式版**：[GitHub Releases (Latest)](https://github.com/HaydenXue/puretone/releases/latest) · [更新日志](CHANGELOG.md)
-- **Windows PC 正式版**：[desktop-v2.8.3](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3) · [桌面端更新日志](CHANGELOG-DESKTOP.md)
+- **全平台正式版下载（`v2.8.6`）**：
+  - 📱 Android（手机/平板/车机/TV）：[v2.8.6](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6) · [更新日志](CHANGELOG.md)
+  - 💻 Windows PC：[desktop-v2.8.6](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6) · [桌面端更新日志](CHANGELOG-DESKTOP.md)
+  - 🍎 macOS（Apple Silicon + Intel）：[macos-v2.8.6](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6)
+  - 📲 iOS & iPadOS：[ios-v2.8.6](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6) · [保姆级自签教程](docs/IOS_INSTALL_GUIDE.md)
 - **参与贡献 & 交流**：[GitHub Discussions](https://github.com/HaydenXue/puretone/discussions) · [GitHub Issues](https://github.com/HaydenXue/puretone/issues) · [贡献指南](CONTRIBUTING.md)
 
 ## 📄 合规与免责声明
@@ -249,7 +279,7 @@
 3. **纯端侧直连与零资源托管声明**：本软件为完全运行于本地设备的纯客户端工具，开发者不架设、不运营任何音乐中转或资源服务器，亦不存储、上传、分发或提供任何受著作权保护的音频、歌词或封面文件，所有网络请求均由您的设备直接发起。
 4. **知识产权归属与支持正版原则**：软件内检索、展示与播放的曲目音频、歌词文本、专辑封面、评论及平台权益，全部知识产权均归属于原音乐平台、唱片公司及合法著作权人所有。请尊重创作者并支持正版音乐服务，评估产物请于 24 小时内从个人设备中清除。
 5. **扩展生态（`melune-ext/v1`）独立性与用户自主免责**：弥音主程序核心保持纯净合规，不内置第三方音源抓取、下载或自动化脚本；所有扩展均运行于受限的 `melune-ext/v1` 沙盒中，且仅在您手动安装与主动启用后按需运行。无论使用官方示例源或任意第三方社区插件，引发的账号风险、版权争议与合规责任均由用户与对应插件作者自行承担，与弥音作者无涉。
-6. **隐私保护与本地数据边界**：本软件不收集、不上报任何个人信息与行为日志，账号会话通过 Android Keystore / Windows 凭据管理器（Credential Manager）+ AES-256-GCM 硬件级加密隔离于本机沙盒中；JSON 备份严格排除所有登录 Cookie 与 Token。
+6. **隐私保护与本地数据边界**：本软件不收集、不上报任何个人信息与行为日志，账号会话通过 Android Keystore / Windows 凭据管理器（Credential Manager）/ macOS Keychain + AES-256-GCM 硬件级加密隔离于本机沙盒中；JSON 备份严格排除所有登录 Cookie 与 Token。
 7. **GPL-3.0 开源许可与“按原样提供”责任限制**：本软件按 GNU GPL-3.0 许可证“按原样（AS-IS）”提供，不附带任何明示或默示担保；在适用法律允许的最大范围内，作者及贡献者不对使用本软件或任何扩展产生的直接、间接、附带或衍生损害承担责任。
 8. **版权权利人通知与 24 小时快速下架通道**：若任何版权方认为本项目侵犯其合法权益，请携带权属证明通过 [GitHub Issues](https://github.com/HaydenXue/puretone/issues) 联系，我们将在核实后 **24 小时内** 立即删除或下架相关内容。
 </details>
@@ -263,5 +293,3 @@
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date" />
   </picture>
 </a>
-
-基于 [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html) 开源发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

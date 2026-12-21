@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/promo/v283-09-hero-wide.webp" width="100%" alt="MELUNE v2.8.3 Five Screens, One Player (Phone · Tablet · PC · Car · TV)" />
+    <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="MELUNE v2.8.6 Seven Screens, One Player (Windows · macOS · iOS / iPadOS · Android Phone / Tablet / Car / TV)" />
   </a>
 </p>
 
@@ -11,15 +11,16 @@
 </p>
 
 <p align="center">
-  <strong>Seven screens, one player.</strong> A minimalist, Liquid Glass open-source music client for <strong>Windows / macOS</strong>, <strong>iOS / iPadOS</strong> &amp; <strong>Android phones / tablets / car head units / Android TV</strong> (pure on-device, ad-free, independent native audio engines &amp; compliant plugin sandbox). <em>Music fades in time, yet echoes linger on.</em>
+  <strong>Seven screens, one player.</strong> A minimalist, Liquid Glass open-source music client for <strong>Windows / macOS</strong>, <strong>iOS / iPadOS</strong>, and <strong>Android phones / tablets / car head units / Android TV</strong> (single universal APK). Pure on-device, ad-free, bit-perfect native audio engines &amp; compliant plugin sandbox. <em>Music fades in time, yet echoes linger on.</em>
 </p>
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>Website</strong></a> ·
-  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><strong>Download Android (Universal APK)</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>Download Windows PC (~5 MB)</strong></a> ·
-  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><strong>Download macOS</strong></a> ·
-  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><strong>Download iOS / iPadOS</strong></a> ·
+  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><strong>Android (Universal APK)</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>Windows PC</strong></a> ·
+  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><strong>macOS</strong></a> ·
+  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><strong>iOS / iPadOS</strong></a> ·
+  📖 <a href="docs/IOS_INSTALL_GUIDE.md"><strong>iOS Sideload &amp; macOS Guide</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">Plugins Registry</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">Discussions</a> ·
   🐛 <a href="https://github.com/HaydenXue/puretone/issues">Issues</a>
@@ -32,204 +33,87 @@
   <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><img src="https://img.shields.io/badge/macOS-v2.8.6-0f172a?logo=apple" alt="macOS v2.8.6 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6-0f172a?logo=apple" alt="iOS & iPadOS v2.8.6 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
-  <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI" /></a>
+  <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?branch=main&label=Desktop%20CI" alt="Desktop CI" /></a>
   <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3" /></a>
 </p>
+
+> [!TIP]
+> ### 🎉 `v2.8.6` Formal 7-Screen Release (28.5K+ Downloads · 350+ Stars · GPL-3.0 Free Forever)
+>
+> - 📱 **Android Universal APK (Phone · Tablet · Car Cockpit · Android TV)**: [Download `v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6) — Android 14+ USB DAC bit-perfect output, zero-root tiered OEM Live Island lyrics (OriginOS / ColorOS / HyperOS 4 / Flyme), VPN-resilient networking, 120Hz single-canvas 3D CoverFlow & 6 curated lyric posters.
+> - 💻 **Windows PC (NSIS / Portable)**: [Download `desktop-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6) — Native Rust WASAPI Exclusive mode, taskbar tray restore, scale-accurate floating scrollbars, `.melune` double-click/drag install, bottom-bar Listen Together pill & proxy-aware racing updater.
+> - 🍎 **macOS (Apple Silicon + Intel DMG)**: [Download `macos-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6) — CoreAudio Hog Mode, menu-bar live lyrics & `.melune` file association (run `xattr -cr /Applications/MELUNE.app` on first launch if Gatekeeper prompts).
+> - 📲 **iOS & iPadOS 15.0+ Universal IPA**: [Download `ios-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6) · [📖 Complete Sideloading Guide](docs/IOS_INSTALL_GUIDE.md) · [🌐 One-Tap Install Center](docs/ios-install.html) · **AltStore / SideStore Source**: `https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
 
 ---
 
 ## ⚡ Why MELUNE?
 
-| Aspect | MELUNE (Tauri v2 + Rust / Media3) | Typical Electron / Wrapper Clients |
+| Aspect | MELUNE (Rust / Swift / Media3) | Typical Electron / Wrapper Clients |
 | --- | --- | --- |
-| **5-Screen Coverage** | **Windows PC (~5 MB)** + **Single Universal Android APK** auto-adapting to **Phone / Tablet / Car Cockpit / Android TV** | Fragmented apps, paywalled car/TV modes, splash ads |
-| **Native Audio Engine** | Pure Rust **Dual-Deck Gapless Mixer** · Native **DSD64–256** · 10-Band 32-bit EQ · FFT Convolver · **Real Decoded Spec & Honest Quality Ceiling** | HTML `<audio>` mixing, misleading quality labels |
-| **Local Library & Cloud** | Native **FLAC / MP3 / DSD embedded artwork & lyrics** + **Dual-Platform Private Cloud Upload** & Login Device Manager | Missing native tag parsing or cloud sync |
-| **Weak-Network & BT** | **4.0s Ring Buffer + 2.2s Re-buffer Hysteresis + HTTP Range Resume**; Auto BT A2DP routing (avoids HFP mono) | Frequent stutter; requires restart on BT switch |
-| **Zero-Backend Continuity** | **MELUNE Connect 2.0**: Phone ↔ Tablet ↔ PC ↔ TV bidirectional TCP handoff, Continue-Playing, **Wireless FLAC/DSD & LAN NAS** | Requires cloud backend or unsupported |
-| **Liquid Glass & Privacy** | **Optical Liquid Glass** · Zero-Flicker `SmoothCollapse` & Drawers · **Compliant `melune-ext/v1` Sandbox + Offline Bundle Export** · GPL-3.0 Free Forever | Closed-source, flicker-prone, or ad clutter |
-
-> 💡 **Enjoying MELUNE?** Star ⭐ the repo and join [Discussions](https://github.com/HaydenXue/puretone/discussions) to help shape what comes next!
+| **7-Screen Coverage** | **Windows / macOS** + **iOS / iPadOS** + **Single Universal Android APK** auto-adapting to **Phone / Tablet / Car Cockpit / Android TV** | Fragmented apps, paywalled car/TV modes, splash ads |
+| **Bit-Perfect Audio** | **Windows WASAPI Exclusive** · **macOS CoreAudio Hog Mode** · **Android 14+ USB DAC Bit-Perfect** · Native **DSD64–256** · 10-Band 32-bit EQ · FFT Convolver · Live Signal Path | Browser `<audio>` resampling, misleading quality labels |
+| **OEM Live Island Lyrics** | Zero-root tiered adaptation for **vivo Atomic Island**, **ColorOS Fluid Cloud**, **HyperOS 4 Super Island**, **Flyme**, **iOS PiP**, and **macOS menu-bar lyrics** with zero seek-bar jitter | Only works on whitelisted apps or causes seek-bar flicker |
+| **Listen Together & Creation** | Optional **Listen Together** Liquid Glass rooms (zero UI clutter if uninstalled), **6 curated Lyric Poster templates**, **retro thermal Listening Receipt**, **120Hz Canvas 3D CoverFlow** & **StandBy Vinyl Clock** | Bloated unremovable social tabs, no sharing craft |
+| **Zero-Backend Continuity** | **MELUNE Connect 2.0**: Phone ↔ Tablet ↔ PC ↔ TV LAN handoff, Continue-Playing, **Wireless FLAC/DSD & Home NAS streaming** | Requires cloud backend or unsupported |
+| **Liquid Glass & Open Source** | **Optical Liquid Glass** · Zero-flicker UI · **8 Official Compliant `melune-ext/v1` Plugins & `.melune` offline bundles** · Hardware encryption · **GPL-3.0 Free Forever, 0 Ads** | Closed-source, flicker-prone, or ad clutter |
 
 ---
 
-## 🎨 v2.8.3 Five-Screen Showcase
+## 🎨 v2.8.6 Flagship Gallery
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-01-cover.webp" alt="MELUNE Five-Screen Suite" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v28-light-05-connect.webp" alt="MELUNE Connect Cross-Device Continuity" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-05-pc.webp" alt="Windows PC Liquid Glass 3-Column & Comments" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-03-phone.webp" alt="Android Phone Optical Liquid Glass & Connect" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-01-seven-screens.webp" alt="Seven Screens, One Player" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-02-apple-native.webp" alt="Native macOS & iOS / iPadOS" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-03-exclusive-audio.webp" alt="3-Platform Hardware Exclusive Audio" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-04-live-island.webp" alt="OEM Live Island & Lock-Screen Lyrics" /></td>
   </tr>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-04-tablet.webp" alt="Android Tablet Native Dual-Pane Stage" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-06-car.webp" alt="Android Car Day/Night Cockpit" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-07-tv.webp" alt="Android TV Cinema Home, KTV & Screensaver" /></td>
-    <td align="center" width="25%"><img src="docs/screenshots/promo/v283-08-opensource.webp" alt="Open Source, Free Forever, Zero Ads" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-05-listen-together.webp" alt="Listen Together Liquid Glass Room" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-06-folia-vinyl.webp" alt="Folia 3.3 120Hz 3D CoverFlow & Vinyl Clock" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-07-poster-receipt.webp" alt="6 Curated Lyric Posters & Thermal Receipt" /></td>
+    <td align="center" width="25%"><img src="docs/screenshots/promo/v286-08-sandbox-opensource.webp" alt="MELUNE Connect 2.0, Sandbox & GPL-3.0" /></td>
   </tr>
 </table>
 
 <details>
-  <summary>📸 Expand Raw 5-Screen Screenshots (Windows PC · Android Car · Android TV · Phone · Tablet)</summary>
+  <summary>📸 Expand Clean v2.8.6 Real UI Screenshots (Desktop · Posters &amp; Receipt · Mobile · Tablet · Car · TV)</summary>
   <br />
 
-  **Android Car Cockpit & Living-Room Android TV**
   <table>
     <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/car-dark.webp" alt="Car Night Cockpit" /><br /><sub>Car Anti-Glare Night Cockpit · Driving Scenes</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/car-light.webp" alt="Car Day Cockpit" /><br /><sub>Car Daylight Cockpit · Steering Media Keys</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-light.webp" alt="Desktop Light" /><br /><sub>Desktop Light Liquid Glass</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/desktop-dark.webp" alt="Desktop Dark" /><br /><sub>Desktop OLED Dark</sub></td>
     </tr>
     <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/tv-home.webp" alt="Android TV Home" /><br /><sub>Android TV 10-Foot Cinema Home · D-Pad Focus</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/tv-ktv.webp" alt="Android TV KTV Lyrics" /><br /><sub>Living-Room KTV Word-Sweep Lyrics</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/v286-lyric-poster.webp" alt="Lyric Poster Workshop" /><br /><sub>6 Curated Lyric Poster Workshop</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/v286-exclusive-audio.webp" alt="Rust Audio Engine" /><br /><sub>Pure Rust Audio Engine &amp; Exclusive Mode</sub></td>
     </tr>
     <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/tv-poster.webp" alt="Android TV OLED Screensaver" /><br /><sub>TV Idle OLED Burn-In Protection Poster</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-multisource.webp" alt="Multi-Source Aggregated Search" /><br /><sub>Multi-Source Plugin Search (KuGou / NetEase / QQ / Qishui)</sub></td>
-    </tr>
-  </table>
-
-  **Windows PC Desktop**
-  <table>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-dark.webp" alt="PC OLED Dark Home" /><br /><sub>OLED Dark 3-Column Home</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-light.webp" alt="PC Light Air Glass Home" /><br /><sub>Light Air Glass Home</sub></td>
-    </tr>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-vinyl.webp" alt="PC Vinyl Stage" /><br /><sub>Immersive Vinyl Turntable Stage</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/desktop-connect.webp" alt="PC Connect 2.0" /><br /><sub>MELUNE Connect 2.0 Workbench</sub></td>
-    </tr>
-  </table>
-
-  **Android Phone**
-  <table>
-    <tr>
-      <td align="center" width="25%"><img src="docs/screenshots/home-light.webp" alt="Optical Liquid Glass Home" /><br /><sub>Optical Liquid Glass Home</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/home-dark.webp" alt="Dark Home" /><br /><sub>OLED Dark Home</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/np-moonsea.webp" alt="Now Playing" /><br /><sub>Fluid Now Playing</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/mobile-multisource.webp" alt="Collapsible Multi-Source Priority" /><br /><sub>Collapsible Source Priority</sub></td>
-    </tr>
-    <tr>
-      <td align="center" width="25%"><img src="docs/screenshots/mobile-connect.webp" alt="Mobile Connect" /><br /><sub>Connect Remote Drawer</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/audio-workbench.webp" alt="Audio Workbench" /><br /><sub>4-Tab Honest Audio Workbench</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/stats-7d.webp" alt="Replay Insights" /><br /><sub>Replay Insights</sub></td>
-      <td align="center" width="25%"><img src="docs/screenshots/plugins-hub.webp" alt="Plugins Store" /><br /><sub>13 Sandboxed Plugins</sub></td>
-    </tr>
-  </table>
-
-  **Android Tablet & Landscape Stage**
-  <table>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/tablet-nowplaying.webp" alt="Tablet Split Stage" /><br /><sub>Tablet Dual-Pane Stage</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/tablet-home.webp" alt="Tablet Home" /><br /><sub>Tablet Liquid Glass Sidebar</sub></td>
-    </tr>
-    <tr>
-      <td align="center" width="50%"><img src="docs/screenshots/landscape-vinyl.webp" alt="Landscape Studio" /><br /><sub>Landscape Bilingual Lyrics</sub></td>
-      <td align="center" width="50%"><img src="docs/screenshots/landscape-coverflow.webp" alt="3D Cover Flow" /><br /><sub>GPU 3D Cover Flow</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/car-dark.webp" alt="Car Cockpit Dark" /><br /><sub>Car Cockpit Night Mode</sub></td>
+      <td align="center" width="50%"><img src="docs/screenshots/tv-home.webp" alt="Android TV Home" /><br /><sub>Android TV 10-Foot Cinema Home</sub></td>
     </tr>
   </table>
 </details>
 
 ---
 
-## ✨ Highlights
+## ✨ Key Highlights (`v2.8.6`)
 
-### 💻 Windows PC Desktop (`v2.8.3` · Tauri v2 + Rust)
-- **Pure Rust Anti-Crackling Dual-Deck Engine**: `Symphonia` + native **DSD64–256** + `cpal` direct output, 10-band EQ, FFT spatial convolution (local `.irs/.wav`), ITU-R BS.1770 loudness (`-11 ~ -18 LUFS`), 4.0s weak-network hysteresis buffering, auto Bluetooth A2DP hot-plug routing, and **honest per-track quality ceilings**.
-- **System-Proxy-Aware Speed-Raced Updater & Persistence**: Automatically detects Windows/macOS system proxies for fast updates, and persists volume, mini-window, and floating lyrics coordinates across restarts.
-- **Liquid Glass Workbench & Private Cloud Disk**: Zero-gutter wheel sidebar, true transparent Liquid Glass tray console, detached bottom popovers with short-window scroll safety, native Apple-styled Cloud Disk upload (files / folders / manual tag & lyric match), Login Devices Manager, 2,000+ track virtual scrolling, and spinning Vinyl stage.
-- **MELUNE Connect 2.0**: Bidirectional TCP zero-broadcast discovery, 15-minute paused Continue-Playing floating capsule, remote queue playback, wireless lossless FLAC/DSD transfer, and LAN NAS streaming.
-
-### 📱 Universal Android APK (`v2.8.3` · Phone · Tablet · Car · TV · Media3)
-- **Single APK Across 4 Android Form Factors**: Auto-detects Phones, Tablets (`sw ≥ 600dp`), Android Automotive & Chinese car head units (BYD DiLink / 8155 / 8295 / ECARX / DesaySV / UIS7862 / TS10 / Deepal / Avatr / Lynk & Co), and Android TV / XGIMI / JMGO / Dangbei boxes with 12-second anti-trap preview & smart wide-screen escape-pill hiding.
-- **Car Cockpit & Living-Room Android TV**: Shared 0ms SQLite playlist snapshots + full progressive pagination (5,000+ tracks, 120-row progressive DOM slicing with D-pad lookahead expansion, 100% full-queue Play All / Shuffle); Car adds day/night anti-glare cockpit, steering-wheel media key capture, inline extensions & unclipped native switches; TV adds 960px compact topbar, KTV word-sweep stage, quick drawer & OLED poster screensaver.
-- **Flagship Private Cloud Disk & Login Device Management**: Single-track, batch folder, local library sync, and manual artwork/lyric-matched Cloud Disk uploads, plus grouped online-session device management with one-tap kick.
-- **Honest Quality & 4-Tab Acoustic Workbench**: Android Media3 real decoded `audioSpec` reporting with per-track honest ceiling dimming, 7 cloud FX (0ms vocal/instrumental stem swap), 54-brand spatial convolver (1,200+ presets + local `.irs/.wav`), 32-bit 10-band EQ, and unified transitions.
-- **Optical Liquid Glass & Systemic Zero-Flicker**: True refractive floating dock, instant zero-flash cold launch, pure height-measured `SmoothCollapse` across 12 settings/device foldables, pre-warmed `UpdateModal`, 120Hz KRC bilingual/Romaji lyrics, native Kotlin floating overlay lyrics, and Android 16 Live Updates / OEM Dynamic Island sync.
-
-### 🧩 Clean Sandboxed Plugin Ecosystem (`melune-ext/v1` · 7 Compliant Official Plugins)
-Both the core app and [**`HaydenXue/melune-plugins`**](https://github.com/HaydenXue/melune-plugins) stay strictly compliant — hosting zero copyright scrapers, downloaders, or automated VIP scripts. Every plugin runs in an isolated sandbox with mandatory SHA-256 verification:
-- **7 Official Clean Plugins**: **MELUNE Connect 2.0** (LAN cross-device continuity & lossless library sharing) · **Cover Vision 3.2** (Aurora Vinyl Gallery / 3D CoverFlow / Honeycomb) · **Local Music 2.5** (SAF/MediaStore lossless scanner & native ID3v2/FLAC cover/lyric tags) · **Audio Match 2.0** · **Lyric Cleaner** · **Playlist Import 2.0** · **Custom Source Shell Adapter** (empty protocol shell with zero built-in sources).
-- **Offline Bundle Export & Import**: Export any installed plugin (`.melune-ext.json`) or full backup archive (`.melune-pack.json`) with SHA-256 verification for offline restore across devices.
-- **Specs & Guides**: 👉 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **Windows & macOS Desktop (`Tauri v2 + Rust`)**: Pure Rust dual-deck Symphonia + DSD64–256 + `cpal` engine with WASAPI Exclusive & CoreAudio Hog Mode, macOS menu-bar lyrics, `.melune` offline bundle double-click/drag install, proxy-aware racing updater, private cloud upload, and MELUNE Connect 2.0 LAN NAS streaming.
+- **iOS & iPadOS (`Pure Swift`)**: Single universal IPA for iPhone & iPad 15.0+, dual-deck `AVAudioEngine`, AirPlay 2, Picture-in-Picture floating lyrics, iPad split-pane layout with Magic Keyboard shortcuts, and official AltStore / SideStore source with automated wireless refresh guide ([`docs/IOS_INSTALL_GUIDE.md`](docs/IOS_INSTALL_GUIDE.md)).
+- **Android Universal APK (`Capacitor 7 + Media3`)**: Auto-adapts across Phone, Tablet, Car Head Units, and Android TV; Android 14+ USB DAC bit-perfect direct mode; zero-root tiered OEM Live Island lyrics (OriginOS / ColorOS / HyperOS 4 / Flyme); VPN-aware networking (`TRANSPORT_VPN`); 120Hz KRC word-by-word lyrics & dual-language translation.
+- **8 Official Compliant Plugins ([`HaydenXue/melune-plugins`](https://github.com/HaydenXue/melune-plugins))**: **MELUNE Connect 2.0**, **Listen Together 1.0**, **Folia 3.3** (120Hz Canvas 3D CoverFlow + StandBy Vinyl Clock), **Local Music 2.6** (6-way sort + embedded tags), **Audio Match 2.0**, **Lyric Cleaner 1.2**, **Playlist Import 2.0**, and **Custom Source Shell Adapter 1.0.3** (zero built-in sources, standard LX v2 `_types` support). All verified with mandatory SHA-256 and backed by **560 automated tests across 91 suites**.
+- **Developer Docs**: [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ---
 
-<details>
-  <summary>🛠️ Tech Stack, Local Development & Build Guide (Expand)</summary>
-  <br />
+## 💬 Community, Compliance & License
 
-  - **Stack**: Tauri v2 + Rust (`Symphonia`, `cpal`, `lofty`, `souvlaki`, `rusqlite`, `keyring`) | Capacitor 7.6 + Kotlin + Jetpack Media3 1.5 + OkHttp 4.12 | Vue 3.5 + TypeScript 5.8 + Pinia 3 + Tailwind CSS v4 + Vite 6 | Vitest 3 (**471 tests · 78 suites**) + Rust `cargo test` + Kotlin JUnit 4.
-  - **Prerequisites**: Node.js 22+ & pnpm 9+; Rust stable + WebView2 (Windows PC); JDK 21 + Android SDK 35 (Android).
-
-  ```bash
-  git clone https://github.com/HaydenXue/puretone.git && cd puretone
-  git submodule update --init --recursive
-  pnpm install
-
-  pnpm dev              # Preview with ?desktop=1 / ?mode=car / ?mode=tv
-  pnpm typecheck && pnpm test
-
-  # Windows PC Desktop
-  cargo test --manifest-path src-tauri/Cargo.toml
-  pnpm desktop:dev
-  pnpm desktop:package
-
-  # Android
-  pnpm build && npx cap sync android
-  cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug
-  ```
-
-  - **Isolated Dual CI/CD**: Pushing `v*` triggers [android-build.yml](.github/workflows/android-build.yml) (permanently signed APK + `latest.json / beta.json`); pushing `desktop-v*` triggers [desktop-build.yml](.github/workflows/desktop-build.yml) (Windows Setup + Portable ZIP + `desktop-latest.json / desktop-beta.json` with `make_latest: false`).
-  - **Permanent Signing**: Fixed `com.xhd2005.puretone` package ID & 50-year release certificate (SHA-256 `89c6ca074542578f6faf341ad1a8f57cbac72f1c89e954fbd3f15756d203a723`) for lossless in-place upgrades.
-  - **Architecture & PR Guide**: See [**CONTRIBUTING.md**](CONTRIBUTING.md).
-</details>
-
-<details>
-  <summary>🙏 Acknowledgments & Inspiration (Expand)</summary>
-  <br />
-
-  - **Inspiration**: [EchoMusic](https://github.com/hoowhoami/EchoMusic) · [md3Music](https://github.com/zzyoxml/md3Music) · [SPlayer](https://github.com/imsyy/SPlayer) · [MoeKoeMusic](https://github.com/MoeKoeMusic/MoeKoeMusic)
-  - **Open-Source Foundations**: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) · [Tauri v2](https://v2.tauri.app/) & [Rust](https://www.rust-lang.org/) (Symphonia / cpal / lofty / souvlaki) · [Jetpack Media3](https://github.com/androidx/media) · [Capacitor](https://capacitorjs.com/) · [OkHttp](https://square.github.io/okhttp/) · [Vue 3](https://github.com/vuejs/core) · [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) · [Vite](https://github.com/vitejs/vite) & [Vitest](https://github.com/vitest-dev/vitest) · [Tabler Icons](https://github.com/tabler/tabler-icons) · [LRCLIB](https://github.com/tranxuanthang/lrclib) · and community testers across Android & Windows (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
-</details>
-
----
-
-## 💬 Downloads, Community & Links
-
-- **Official Website**: [melune.eu.cc](https://melune.eu.cc/) · **Author**: Hayden Xue ([@HaydenXue](https://github.com/HaydenXue))
-- **Android Stable**: [GitHub Releases (Latest)](https://github.com/HaydenXue/puretone/releases/latest) · [Changelog](CHANGELOG.md)
-- **Windows PC Stable**: [desktop-v2.8.3](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3) · [Desktop Changelog](CHANGELOG-DESKTOP.md)
-- **Community & Contributing**: [Discussions](https://github.com/HaydenXue/puretone/discussions) · [Issues](https://github.com/HaydenXue/puretone/issues) · [CONTRIBUTING.md](CONTRIBUTING.md)
-
-## 📄 Disclaimer & Compliance
-
-> **Non-Affiliation Notice**: MELUNE is an independent open-source third-party client under GNU GPL-3.0 with **no affiliation with official KuGou Music**. Pure on-device, zero relay servers, permanently free and ad-free. **Strict Prohibition on Resale & Paid Distribution** — this project accepts no commercial partnerships, ads, or donations.
-
-<details>
-  <summary>View Full 8-Clause Legal Disclaimer (Matches In-App <code>ComplianceDisclaimerModal</code>)</summary>
-  <br />
-
-1. **Educational & Strictly Non-Commercial Purpose**: Open-sourced free of charge by Hayden Xue (@HaydenXue) under GNU GPL-3.0 solely for studying cross-platform audio architecture, Jetpack Media3, and Liquid Glass UI engineering. Permanently free and ad-free with zero monetization.
-2. **Strict Prohibition on Resale & Paid Distribution**: Selling, reselling, repackaging, gating behind paid memberships, or commercially exploiting MELUNE APKs, source code, modded builds, plugin registries, or tutorials is strictly prohibited. Official builds are released free on GitHub only; any paid channel is unauthorized fraud.
-3. **Pure On-Device Client & Zero Content Hosting**: Runs exclusively on your device. The author operates no relay or media servers and never stores, uploads, distributes, or provides copyrighted audio, lyrics, or artwork; all requests originate directly from your device.
-4. **Intellectual Property & Support Official Platforms**: All audio streams, lyrics, artwork, comments, and platform entitlements belong to their respective music platforms, record labels, and copyright holders. Please support official services and delete evaluation files within 24 hours.
-5. **Extension Ecosystem (`melune-ext/v1`) Independence & Liability**: Core remains pure with zero built-in unblocker, downloader, or scraper scripts. Extensions execute strictly inside the `melune-ext/v1` sandbox solely after manual installation and opt-in; users and respective plugin authors bear sole responsibility for any account, copyright, or compliance risks arising from official sample or community plugins.
-6. **Privacy & Local Data Boundary**: Zero telemetry, analytics, or credential collection. Sessions are encrypted via Android Keystore / Windows Credential Manager + AES-256-GCM inside your local device sandbox, and JSON backups exclude all cookies and tokens.
-7. **GNU GPL-3.0 & "AS-IS" Limitation of Liability**: Provided "AS-IS" without warranties of any kind. To the maximum extent permitted by law, the author and contributors are not liable for any direct, indirect, incidental, or consequential damages arising from the app or any extensions.
-8. **Copyright Takedown & 24-Hour Response Channel**: If any rights holder believes this project infringes legitimate rights, please submit proof of ownership via [GitHub Issues](https://github.com/HaydenXue/puretone/issues) and we will remove the material within **24 hours**.
-</details>
-
-## 📈 Star History & ⚖️ License
-
-<a href="https://star-history.com/#HaydenXue/puretone&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date" />
-  </picture>
-</a>
-
-Released under [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html). See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Website**: [melune.eu.cc](https://melune.eu.cc/) · **Author**: Hayden Xue ([@HaydenXue](https://github.com/HaydenXue))
+- **Official QQ Groups**: Chat `1136216873` · Announcements `1140527028`
+- **Compliance & Disclaimer**:
+  - **Strict Prohibition on Resale, Paid Distribution, and Commercial Exploitation**: MELUNE is strictly open-source under **GNU GPL-3.0**, free forever, with zero ads, zero paywalls, zero hosted media servers, and zero commercial distribution or reselling.
+  - **Pure On-Device & Copyright Respect**: All audio, lyrics, artwork, and metadata rights belong exclusively to their respective copyright holders. All extensions run inside the isolated `melune-ext/v1` sandbox only when explicitly installed by the user. Rights holders may contact via [GitHub Issues](https://github.com/HaydenXue/puretone/issues) for 24-hour takedown. See [README.md](README.md) for the complete 8-clause notice.
