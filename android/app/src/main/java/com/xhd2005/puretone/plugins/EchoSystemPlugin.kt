@@ -23,6 +23,10 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -237,6 +241,10 @@ class EchoSystemPlugin : Plugin() {
     private var lanDiscoverySocket: DatagramSocket? = null
     private var lanMulticastLock: WifiManager.MulticastLock? = null
     @Volatile private var lanHostServer: MeluneLanHostServer? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastEmittedNetworkOnline: Boolean? = null
+    private var pendingNetworkNotifyRunnable: Runnable? = null
 
     @Synchronized
     private fun getOrCreateLanHost(): MeluneLanHostServer {
@@ -278,6 +286,7 @@ class EchoSystemPlugin : Plugin() {
         instance = this
         dbHelper = PureToneKvDbHelper(context.applicationContext)
         cleanupLegacyNotificationChannels()
+        registerNetworkCallbackSafe()
 
         activity?.runOnUiThread {
             val root = activity.window?.decorView ?: return@runOnUiThread
@@ -308,6 +317,7 @@ class EchoSystemPlugin : Plugin() {
     override fun handleOnDestroy() {
         if (instance === this) instance = null
         orientationTransitionSeq.incrementAndGet()
+        unregisterNetworkCallbackSafe()
         pendingOrientationResolver?.invoke()
         pendingOrientationResolver = null
         curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
@@ -432,11 +442,15 @@ class EchoSystemPlugin : Plugin() {
     @PluginMethod
     fun setStatusBarStyle(call: PluginCall) {
         val darkIcons = call.getBoolean("darkIcons", false) ?: false
+        lastRequestedDarkIcons = darkIcons
         activity?.runOnUiThread {
             val window = activity.window ?: return@runOnUiThread
-            val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.isAppearanceLightStatusBars = darkIcons
-            controller.isAppearanceLightNavigationBars = darkIcons
+            applyEffectiveStatusBarStyle(
+                activity = activity,
+                fallbackDarkIcons = darkIcons,
+                webView = bridge?.webView,
+                syncSurface = false,
+            )
             // Sync Android Window & WebView hardware backing surface with current Light/Dark/NowPlaying mode
             // so transient Chromium Skia tile reallocations in Light Mode never flash dark navy (#0B1336).
             val surfaceColor = if (darkIcons) Color.WHITE else Color.parseColor("#0D0D10")
@@ -449,7 +463,121 @@ class EchoSystemPlugin : Plugin() {
     @PluginMethod
     fun notifyFirstFrameReady(call: PluginCall) {
         isFirstFrameReady = true
+        activity?.runOnUiThread {
+            val isNight =
+                (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val isTv = DeviceFormFactorDetector.detect(activity).formFactor == "tv"
+            applyEffectiveStatusBarStyle(
+                activity = activity,
+                fallbackDarkIcons = !isNight && !isTv,
+                webView = bridge?.webView,
+                syncSurface = false,
+            )
+        }
         call.resolve(JSObject().put("ok", true))
+    }
+
+    private fun isDeviceNetworkOnline(ctx: Context): Boolean {
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val active = cm.activeNetwork
+                if (active != null) {
+                    val caps = cm.getNetworkCapabilities(active)
+                    if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        return true
+                    }
+                }
+                @Suppress("DEPRECATION")
+                val allNets = cm.allNetworks
+                allNets.any { net ->
+                    val caps = cm.getNetworkCapabilities(net)
+                    caps != null &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        (
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        )
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun scheduleNetworkStatusEmit(delayMs: Long) {
+        val appCtx = context?.applicationContext ?: return
+        pendingNetworkNotifyRunnable?.let { uiHandler.removeCallbacks(it) }
+        val r = Runnable {
+            val online = isDeviceNetworkOnline(appCtx)
+            if (lastEmittedNetworkOnline != online) {
+                lastEmittedNetworkOnline = online
+                notifyListeners("networkStatusChange", JSObject().put("online", online))
+            }
+        }
+        pendingNetworkNotifyRunnable = r
+        uiHandler.postDelayed(r, delayMs)
+    }
+
+    private fun registerNetworkCallbackSafe() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return
+        val appCtx = context?.applicationContext ?: return
+        try {
+            val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            connectivityManager = cm
+            lastEmittedNetworkOnline = isDeviceNetworkOnline(appCtx)
+            // Explicitly remove NET_CAPABILITY_NOT_VPN so TUN VPN toggles (Clash/Shadowrocket/WireGuard)
+            // never leave WebView stuck on a stale Chromium offline state (Issue #66).
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scheduleNetworkStatusEmit(120L)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        scheduleNetworkStatusEmit(120L)
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    scheduleNetworkStatusEmit(650L)
+                }
+            }
+            cm.registerNetworkCallback(request, cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkCallbackSafe() {
+        pendingNetworkNotifyRunnable?.let { uiHandler.removeCallbacks(it) }
+        pendingNetworkNotifyRunnable = null
+        val cb = networkCallback
+        val cm = connectivityManager
+        networkCallback = null
+        connectivityManager = null
+        if (cb != null && cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                cm.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    @PluginMethod
+    fun getNetworkStatus(call: PluginCall) {
+        val online = isDeviceNetworkOnline(context.applicationContext)
+        lastEmittedNetworkOnline = online
+        call.resolve(JSObject().put("online", online))
     }
 
     private fun dismissOrientationCurtainLocked(expectedTransitionId: Int = 0) {
@@ -4359,6 +4487,30 @@ class EchoSystemPlugin : Plugin() {
 
         @Volatile
         var isFirstFrameReady: Boolean = false
+
+        @Volatile
+        var lastRequestedDarkIcons: Boolean? = null
+
+        fun applyEffectiveStatusBarStyle(
+            activity: Activity,
+            fallbackDarkIcons: Boolean,
+            webView: android.webkit.WebView? = null,
+            syncSurface: Boolean = false,
+        ) {
+            val darkIcons = lastRequestedDarkIcons ?: fallbackDarkIcons
+            val window = activity.window ?: return
+            try {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = darkIcons
+                controller.isAppearanceLightNavigationBars = darkIcons
+            } catch (_: Exception) {
+            }
+            if (syncSurface) {
+                val surfaceColor = if (darkIcons) Color.WHITE else Color.parseColor("#0D0D10")
+                window.setBackgroundDrawable(ColorDrawable(surfaceColor))
+                webView?.setBackgroundColor(surfaceColor)
+            }
+        }
 
         fun isEffectiveKeepScreenOn(): Boolean = isLandscapeStageActive || userKeepScreenOnActive
 

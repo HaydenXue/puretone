@@ -706,7 +706,7 @@ fn echo_sys_launch_flags(
         pending_open_plugin_id: None,
         pending_plugin_bundle: bundle,
         version_name: app.package_info().version.to_string(),
-        version_code: 91,
+        version_code: 92,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,
@@ -1659,13 +1659,13 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     let _ = position;
                     hide_tray_menu_internal(&app);
                     if let Some(win) = app.get_webview_window("main") {
-                        if win.is_visible().unwrap_or(false) {
-                            let _ = win.set_focus();
-                        } else {
-                            let _ = win.show();
+                        if win.is_minimized().unwrap_or(false) {
                             let _ = win.unminimize();
-                            let _ = win.set_focus();
                         }
+                        if !win.is_visible().unwrap_or(false) {
+                            let _ = win.show();
+                        }
+                        let _ = win.set_focus();
                     }
                 }
             }

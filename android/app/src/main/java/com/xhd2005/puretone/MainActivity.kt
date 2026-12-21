@@ -71,6 +71,7 @@ class MainActivity : BridgeActivity() {
                     splashViewProvider.remove()
                 } catch (_: Exception) {
                 }
+                applySystemBarsAppearance()
             }
         } catch (_: Exception) {
             // Defensive fallback for exotic Android 6/7/8 OEM TV/Car ROMs
@@ -106,6 +107,7 @@ class MainActivity : BridgeActivity() {
         )
         window.setBackgroundDrawable(ColorDrawable(initialBackdrop))
         bridge?.webView?.setBackgroundColor(initialBackdrop)
+        applySystemBarsAppearance()
         bridge?.webView?.let { wv ->
             try {
                 wv.settings.domStorageEnabled = true
@@ -140,6 +142,7 @@ class MainActivity : BridgeActivity() {
         }
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
+        applySystemBarsAppearance()
 
         handleLaunchIntent(intent, isColdStart = true)
 
@@ -159,6 +162,7 @@ class MainActivity : BridgeActivity() {
         EchoPlaybackService.setAppInForeground(true)
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
+        applySystemBarsAppearance()
         if (DeviceFormFactorDetector.detect(this).formFactor == "tv") {
             try {
                 bridge?.webView?.let { wv ->
@@ -175,6 +179,27 @@ class MainActivity : BridgeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyAdaptiveOrientationPolicy(newConfig.smallestScreenWidthDp)
+        applySystemBarsAppearance()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applySystemBarsAppearance()
+        }
+    }
+
+    private fun applySystemBarsAppearance() {
+        val detectedFormFactor = DeviceFormFactorDetector.detect(this).formFactor
+        val isNightMode =
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val defaultDarkIcons = !isNightMode && detectedFormFactor != "tv"
+        EchoSystemPlugin.applyEffectiveStatusBarStyle(
+            activity = this,
+            fallbackDarkIcons = defaultDarkIcons,
+            webView = bridge?.webView,
+            syncSurface = false,
+        )
     }
 
     private fun applyAdaptiveOrientationPolicy(smallestScreenWidthDp: Int) {

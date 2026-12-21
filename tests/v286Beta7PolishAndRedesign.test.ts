@@ -88,7 +88,7 @@ function createMockElement(initialRect: { left: number; right: number; top: numb
   };
 }
 
-describe('MELUNE v2.8.6-beta.7 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Curated Posters & Liquid Glass Listen Together', () => {
+describe('MELUNE v2.8.6 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Curated Posters & Liquid Glass Listen Together', () => {
   it('1. Issue #63: divides fixed overlay scrollbar coordinates by active root CSS zoom so 3-column layout never drifts', () => {
     const origRaf = globalThis.requestAnimationFrame;
     globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
@@ -201,7 +201,7 @@ describe('MELUNE v2.8.6-beta.7 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Cu
     expect(stats).toContain('累计 {{ stats.totalPlays }}');
   });
 
-  it('6. Compiles all touched v2.8.6-beta.7 Vue SFCs cleanly & verifies version bump to 2.8.6-beta.7 (versionCode 91)', () => {
+  it('6. Compiles all touched v2.8.6 Vue SFCs cleanly & verifies version bump to 2.8.6 (versionCode 92)', () => {
     for (const sfc of [
       'src/components/ListeningStatsChart.vue',
       'src/components/ListeningReceiptModal.vue',
@@ -213,9 +213,9 @@ describe('MELUNE v2.8.6-beta.7 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Cu
       assertCleanSfc(sfc);
     }
 
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.7');
-    expect(readRel('CHANGELOG.md')).toContain('## v2.8.6-beta.7');
-    expect(readRel('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.8.6-beta.7');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6');
+    expect(readRel('CHANGELOG.md')).toContain('## v2.8.6');
+    expect(readRel('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.8.6');
   });
 
   it('7. Fixes Listen Together member visibility, online_count parsing, nested user_info & silent background heartbeat', () => {

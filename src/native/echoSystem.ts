@@ -305,6 +305,7 @@ export interface EchoSystemPluginInterface {
   openAppNotificationSettings(): Promise<{ opened: boolean }>;
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   getDeviceRomInfo(): Promise<DeviceRomInfo>;
+  getNetworkStatus(): Promise<{ online: boolean }>;
   openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
   openIslandNotificationSettings(): Promise<{ opened: boolean; target?: string }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
@@ -420,6 +421,10 @@ export interface EchoSystemPluginInterface {
   addListener(
     eventName: 'audioMatchCaptureTick',
     listener: (ev: AudioMatchCaptureTickEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'networkStatusChange',
+    listener: (ev: { online: boolean }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -702,17 +707,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.6-beta.7',
-        versionCode: 91,
+        versionName: '2.8.6',
+        versionCode: 92,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.7', versionCode: 91 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6', versionCode: 92 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6-beta.7', versionCode: 91 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.6', versionCode: 92 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1411,6 +1416,24 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('audioDownloadProgress', (ev) => {
         if (ev?.taskId) cb(ev as AudioDownloadProgressEvent);
+      });
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async getNetworkStatus(): Promise<{ online: boolean }> {
+    const fallbackOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getNetworkStatus().catch(() => ({ online: fallbackOnline }));
+    }
+    return { online: fallbackOnline };
+  },
+
+  async onNetworkStatusChange(cb: (ev: { online: boolean }) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('networkStatusChange', (ev) => {
+        if (typeof ev?.online === 'boolean') cb({ online: ev.online });
       });
       return () => void h.remove();
     }

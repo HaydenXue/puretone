@@ -16,8 +16,10 @@
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>Website</strong></a> ·
-  📱 <a href="https://github.com/HaydenXue/puretone/releases/latest"><strong>Download Android (Universal APK)</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3"><strong>Download Windows PC (~5 MB)</strong></a> ·
+  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><strong>Download Android (Universal APK)</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>Download Windows PC (~5 MB)</strong></a> ·
+  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><strong>Download macOS</strong></a> ·
+  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><strong>Download iOS / iPadOS</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">Plugins Registry</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">Discussions</a> ·
   🐛 <a href="https://github.com/HaydenXue/puretone/issues">Issues</a>
@@ -25,11 +27,13 @@
 
 <p align="center">
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/latest"><img src="https://img.shields.io/github/v/release/HaydenXue/puretone?label=Android&color=3456be" alt="Android Latest Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.3"><img src="https://img.shields.io/badge/Desktop-v2.8.3-3456be?logo=windows" alt="Desktop v2.8.3 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><img src="https://img.shields.io/badge/Android-v2.8.6-3456be?logo=android" alt="Android v2.8.6 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><img src="https://img.shields.io/badge/Windows-v2.8.6-3456be?logo=windows" alt="Windows Desktop v2.8.6 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><img src="https://img.shields.io/badge/macOS-v2.8.6-0f172a?logo=apple" alt="macOS v2.8.6 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6-0f172a?logo=apple" alt="iOS & iPadOS v2.8.6 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?label=Desktop%20CI" alt="Desktop CI" /></a>
-  <img src="https://img.shields.io/badge/Screens-Phone%20%7C%20Tablet%20%7C%20PC%20%7C%20Car%20%7C%20TV-brightgreen" alt="5 Form Factors" />
+  <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-orange" alt="License GPLv3" /></a>
 </p>
 

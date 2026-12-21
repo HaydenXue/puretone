@@ -27,6 +27,8 @@ import kotlin.math.abs
 class ColorOsLyricsPublisher(
     session: MediaSession,
     private val enabled: Boolean = true,
+    private val deviceRom: DeviceRom = DeviceRom.AOSP,
+    initialSubtitleSyncEnabled: Boolean = true,
 ) {
     private val platformSession: android.media.session.MediaSession? =
         if (enabled) runCatching { PlatformLyricsSessionAccess.get(session) }.getOrNull() else null
@@ -36,6 +38,8 @@ class ColorOsLyricsPublisher(
     private var trackArtist: String = ""
     private var trackSongId: String = ""
     private var trackLiveLyric: String = ""
+    private var subtitleSyncEnabled: Boolean = initialSubtitleSyncEnabled
+    private var isPlayingNow: Boolean = false
     private var trackDurationMs: Long = 0L
     private var trackCoverUrl: String? = null
     private var trackIsFavorite: Boolean = false
@@ -94,9 +98,28 @@ class ColorOsLyricsPublisher(
         publishMetadata(force = true)
     }
 
-    fun updateLiveLyric(liveLyric: String) {
+    fun updateLiveLyric(liveLyric: String, isPlaying: Boolean = isPlayingNow) {
         if (released || platformSession == null) return
-        trackLiveLyric = liveLyric.trim()
+        val nextLyric = liveLyric.trim()
+        val changed = nextLyric != trackLiveLyric || isPlaying != isPlayingNow
+        trackLiveLyric = nextLyric
+        isPlayingNow = isPlaying
+        if (changed && shouldMirrorLiveLyricToSubtitle(deviceRom)) {
+            publishMetadata(force = false)
+        }
+    }
+
+    fun setSubtitleLiveLyricState(enabled: Boolean, isPlaying: Boolean) {
+        if (released || platformSession == null) return
+        val changed = subtitleSyncEnabled != enabled || isPlayingNow != isPlaying
+        subtitleSyncEnabled = enabled
+        isPlayingNow = isPlaying
+        if (!enabled) {
+            trackLiveLyric = ""
+        }
+        if (changed && shouldMirrorLiveLyricToSubtitle(deviceRom)) {
+            publishMetadata(force = false)
+        }
     }
 
     fun updateFavoriteState(favorite: Boolean) {
@@ -245,7 +268,20 @@ class ColorOsLyricsPublisher(
             val desiredJson = if (titleMatches) lyricJson else null
             val desiredLrc = if (titleMatches) plainLrc else null
             val needUcarStatusFix = desiredLrc != null && !original.containsKey(UCAR_LYRICS_STATUS_KEY)
-            val sig = "$metaTitle|$trackSongId|$trackIsFavorite|${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}|$VIVO_SUPPORT_EVENT_ALL"
+            val existingArtist = original.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
+            val existingDisplaySubtitle = original.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim().orEmpty()
+            val desiredArtistSubtitle = resolvePlatformArtistSubtitle(
+                rom = deviceRom,
+                subtitleSyncEnabled = subtitleSyncEnabled,
+                isPlaying = isPlayingNow,
+                liveLyric = trackLiveLyric,
+                fallbackArtist = trackArtist,
+            )
+            val needSubtitleFix = titleMatches &&
+                shouldMirrorLiveLyricToSubtitle(deviceRom) &&
+                (desiredArtistSubtitle != existingArtist || desiredArtistSubtitle != existingDisplaySubtitle) &&
+                (desiredArtistSubtitle.isNotEmpty() || existingArtist.isNotEmpty())
+            val sig = "$metaTitle|$trackSongId|$trackIsFavorite|$desiredArtistSubtitle|${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}|$VIVO_SUPPORT_EVENT_ALL"
             if (!force &&
                 currentJson == desiredJson &&
                 currentLrc == desiredLrc &&
@@ -253,7 +289,8 @@ class ColorOsLyricsPublisher(
                 !needVivoSupportFix &&
                 !needRatingFix &&
                 !needArtUriFix &&
-                !needUcarStatusFix
+                !needUcarStatusFix &&
+                !needSubtitleFix
             ) {
                 return
             }
@@ -272,6 +309,10 @@ class ColorOsLyricsPublisher(
                 if (needArtUriFix && !trackCoverUrl.isNullOrEmpty()) {
                     putString(MediaMetadata.METADATA_KEY_ART_URI, trackCoverUrl)
                     putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, trackCoverUrl)
+                }
+                if (needSubtitleFix) {
+                    putString(MediaMetadata.METADATA_KEY_ARTIST, desiredArtistSubtitle)
+                    putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, desiredArtistSubtitle)
                 }
                 if (desiredJson != null) {
                     putString(LYRIC_INFO_KEY, desiredJson)
@@ -362,6 +403,37 @@ class ColorOsLyricsPublisher(
         const val VIVO_LRC_HEARTBEAT_INTERVAL_MS = 25_000L
 
         private const val MAX_METADATA_BYTES = 512 * 1024
+
+        /**
+         * Zero-Root smart tiered ROM policy (Issue #65):
+         * - ColorOS (Fluid Cloud) and OriginOS (Atomic Island / Walkman) natively parse full-track LRC
+         *   via `lyricInfo` / `vivomusicmix.extra.lrc_change`, so keep `METADATA_KEY_ARTIST` strictly as artist.
+         * - HyperOS, MagicOS, One UI, HarmonyOS, Flyme & AOSP do not natively scroll third-party full LRC
+         *   without root/whitelist; mirroring the active line onto platform MediaSession `ARTIST` / `DISPLAY_SUBTITLE`
+         *   (without touching ExoPlayer MediaItem) enables live lyrics on Super Island expanded cards & lockscreen
+         *   media cards with zero progress-bar jump, while preserving real artist on UCAR/lyricInfo & on pause.
+         */
+        fun shouldMirrorLiveLyricToSubtitle(rom: DeviceRom): Boolean {
+            return when (rom) {
+                DeviceRom.COLOR_OS, DeviceRom.ORIGIN_OS -> false
+                else -> true
+            }
+        }
+
+        fun resolvePlatformArtistSubtitle(
+            rom: DeviceRom,
+            subtitleSyncEnabled: Boolean,
+            isPlaying: Boolean,
+            liveLyric: String?,
+            fallbackArtist: String?,
+        ): String {
+            val cleanArtist = fallbackArtist?.trim().orEmpty()
+            if (!shouldMirrorLiveLyricToSubtitle(rom) || !subtitleSyncEnabled || !isPlaying) {
+                return cleanArtist
+            }
+            val cleanLyric = liveLyric?.trim().orEmpty()
+            return if (cleanLyric.isNotEmpty()) cleanLyric else cleanArtist
+        }
 
         /**
          * Normalizes cover artwork URL for system widget / island `artUri` consumers:

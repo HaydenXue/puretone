@@ -16,7 +16,7 @@ function readRel(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
-describe('MELUNE v2.8.6-beta.7 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Slim About & Official QQ Groups', () => {
+describe('MELUNE v2.8.6 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Slim About & Official QQ Groups', () => {
   it('1. Renders 3D CoverFlow on a single pure-GPU 120Hz canvas to eliminate DOM center-crossing flicker', () => {
     const cf = readRel('src/components/CoverFlowStage.vue');
     expect(cf).toContain('data-coverflow-canvas');
@@ -197,8 +197,8 @@ describe('MELUNE v2.8.6-beta.7 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Sli
     expect(svc).toContain('.setSubtitle(artistLabel)');
   });
 
-  it('7. Aligns all 4-platform version metadata & changelogs to 2.8.6-beta.7 (versionCode 91)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.7');
+  it('7. Aligns all 4-platform version metadata & changelogs to 2.8.6 (versionCode 92)', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6');
 
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
@@ -209,15 +209,15 @@ describe('MELUNE v2.8.6-beta.7 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Sli
     const clMobile = readRel('CHANGELOG.md');
     const clDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.6-beta.7');
-    expect(tauriConf.version).toBe('2.8.6-beta.7');
-    expect(cargoToml).toContain('version = "2.8.6-beta.7"');
-    expect(libRs).toContain('version_code: 91');
-    expect(gradle).toContain('versionCode 91');
-    expect(gradle).toContain('versionName "2.8.6-beta.7"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 91;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.7;');
-    expect(clMobile).toContain('## v2.8.6-beta.7');
-    expect(clDesktop).toContain('## desktop-v2.8.6-beta.7');
+    expect(pkg.version).toBe('2.8.6');
+    expect(tauriConf.version).toBe('2.8.6');
+    expect(cargoToml).toContain('version = "2.8.6"');
+    expect(libRs).toContain('version_code: 92');
+    expect(gradle).toContain('versionCode 92');
+    expect(gradle).toContain('versionName "2.8.6"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 92;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6;');
+    expect(clMobile).toContain('## v2.8.6');
+    expect(clDesktop).toContain('## desktop-v2.8.6');
   });
 });

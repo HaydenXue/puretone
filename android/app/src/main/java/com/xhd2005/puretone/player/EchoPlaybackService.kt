@@ -2106,7 +2106,13 @@ class EchoPlaybackService : MediaLibraryService() {
             .build()
         mediaSession = session
         addSession(session)
-        colorOsLyricsPublisher = ColorOsLyricsPublisher(session)
+        val detectedRom = DeviceRomDetector.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        colorOsLyricsPublisher = ColorOsLyricsPublisher(
+            session = session,
+            enabled = true,
+            deviceRom = detectedRom,
+            initialSubtitleSyncEnabled = lockScreenLyricsEnabled,
+        )
         externalLyricsBridge = ExternalLyricsBridge(applicationContext)
         refreshCustomNotificationButtons()
 
@@ -2310,6 +2316,10 @@ class EchoPlaybackService : MediaLibraryService() {
                 val effPlaying = effectiveIsPlaying()
                 bridgeListener?.onStateChange(effPlaying, buffering, false, currentTrackSeq)
                 externalLyricsBridge?.onPlaybackStateChanged(effPlaying)
+                colorOsLyricsPublisher?.setSubtitleLiveLyricState(
+                    enabled = lockScreenLyricsEnabled,
+                    isPlaying = effPlaying,
+                )
                 if (bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()) {
                     currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
                 }
@@ -5466,12 +5476,18 @@ class EchoPlaybackService : MediaLibraryService() {
     fun setNativeLiveLyricSyncEnabled(enabled: Boolean) = mainHandler.post {
         lockScreenLyricsEnabled = enabled
         val btActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
+        val effPlaying = effectiveIsPlaying()
         if (!enabled && !btActive && currentLiveLyric.isNotEmpty()) {
             currentLiveLyric = ""
+            colorOsLyricsPublisher?.updateLiveLyric("", isPlaying = effPlaying)
+            colorOsLyricsPublisher?.setSubtitleLiveLyricState(enabled = false, isPlaying = effPlaying)
             forceRefreshNotification()
-        } else if (enabled && isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            syncDesktopLyricFromTimeline(pos, forceNotify = true)
+        } else {
+            colorOsLyricsPublisher?.setSubtitleLiveLyricState(enabled = enabled, isPlaying = effPlaying)
+            if (enabled && isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                syncDesktopLyricFromTimeline(pos, forceNotify = true)
+            }
         }
     }
 
@@ -5593,7 +5609,7 @@ class EchoPlaybackService : MediaLibraryService() {
             if (forceNotify || (now - lastTrackChangedAt >= 900L && now - lastLiveLyricUpdatedAt >= 700L)) {
                 lastLiveLyricUpdatedAt = now
                 currentLiveLyric = c
-                colorOsLyricsPublisher?.updateLiveLyric(c)
+                colorOsLyricsPublisher?.updateLiveLyric(c, isPlaying = effectiveIsPlaying())
                 if (btLyricsActive) {
                     currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
                 } else {

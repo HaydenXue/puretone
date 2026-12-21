@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isDesktopRuntime, isNativeAppRuntime } from '@/platform/runtime';
 import { tauriHttpBridge } from '@/platform/tauriBridges';
-import { notifySlowRequestDelta } from '@/stores/network';
+import { notifyNetworkAlive, notifySlowRequestDelta } from '@/stores/network';
 
 export interface NativeHttpRequestOptions {
   requestId?: string;
@@ -69,7 +69,7 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
     const watchdogMs = callTimeoutMs + 3000;
     let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      return await Promise.race<NativeHttpResponse>([
+      const response = await Promise.race<NativeHttpResponse>([
         tauriHttpBridge.request({ ...options, requestId: reqId, callTimeoutMs }),
         new Promise<NativeHttpResponse>((_, reject) => {
           watchdogTimer = setTimeout(() => {
@@ -78,6 +78,8 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
           }, watchdogMs);
         }),
       ]);
+      if (response && response.status > 0) notifyNetworkAlive();
+      return response;
     } finally {
       if (watchdogTimer !== null) clearTimeout(watchdogTimer);
       releaseSlow();
@@ -89,7 +91,7 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
     const watchdogMs = callTimeoutMs + 3000;
     let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      return await Promise.race<NativeHttpResponse>([
+      const response = await Promise.race<NativeHttpResponse>([
         EchoHttpNative.request({ ...options, requestId: reqId, callTimeoutMs }),
         new Promise<NativeHttpResponse>((_, reject) => {
           watchdogTimer = setTimeout(() => {
@@ -98,6 +100,8 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
           }, watchdogMs);
         }),
       ]);
+      if (response && response.status > 0) notifyNetworkAlive();
+      return response;
     } finally {
       if (watchdogTimer !== null) clearTimeout(watchdogTimer);
       releaseSlow();
@@ -126,6 +130,7 @@ export async function nativeHttpRequest(options: NativeHttpRequestOptions): Prom
       redirect: options.followRedirects === false ? 'manual' : 'follow',
       signal: controller.signal,
     });
+    if (res.status > 0) notifyNetworkAlive();
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => {
       headers[k.toLowerCase()] = v;
