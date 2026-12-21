@@ -1,14 +1,14 @@
 {
-  "version": "2.8.5",
-  "tag": "v2.8.5",
+  "version": "2.8.6",
+  "tag": "v2.8.6",
   "channel": "stable",
   "prerelease": false,
-  "title": "弥音 · MELUNE v2.8.5",
-  "publishedAt": "2026-12-17",
-  "releaseNotes": "### 六端大一统旗舰正式版 · macOS / iOS & iPadOS 正式渠道首发 · Android 灵动岛实时歌词 · 已关注歌手 · 密码登录风控自救与全端稳定性收口\n\n> **弥音 · MELUNE `v2.8.5`（`versionCode 84`）全平台正式版现已全量发布！** 同步覆盖 **Android（手机 / 平板 / 车机 / Android TV 单一通用包）**、**Windows PC**、**macOS（Apple Silicon arm64 + Intel x64）** 与 **iOS / iPadOS 15.0+（通用 `.ipa` + AltStore/SideStore 官方软件源）**，首次全面点亮四端稳定版更新通道（`latest.json` / `desktop-latest.json` / `macos-latest.json` / `ios-latest.json`）。\n\n#### 一、全新旗舰体验与社区高呼声新能力\n- **「已关注歌手」全端上线（Discussion #17）**：移动端「资料库」新增「关注的歌手」独立入口与圆形歌手墙，桌面端「资料库」新增「歌单 / 关注的歌手」无感分栏，支持关键字筛选、直达歌手主页与快捷取消关注。\n- **Android 灵动岛 / 超级岛 / 流体云 / 状态栏实时歌词（Issue #31）**：复用设置中「灵动岛 / 状态栏 / 锁屏实时歌词」开关（不新增冗余设置项），开启后同步驱动 Android 16+ 超级岛 / 流体云 / 原子岛胶囊实时逐句歌词（`shortCriticalText`）与 Flyme / HyperOS 状态栏歌词协议。\n- **「Aa 歌词外观」液态玻璃浮层（Issue #31）**：手机端歌词视图顶栏与桌面端沉浸大屏右上角一键调节字号、字体、高亮配色、行间距与对齐方式，实时生效并持久化。\n- **退出重启记住上次播放曲目与进度（Discussion #17）**：以当前播放索引为中心保存 300 首队列窗口与播放进度，冷启动无感恢复。\n- **每日推荐「不感兴趣」5 秒撤销（Issue #27）** & **随机播放「下一首播放」严格优先（Issue #28）**：收纳至次级菜单零误触，延迟上报官方负反馈且 5 秒内可瞬间撤销。\n- **车载蓝牙歌词（AVRCP）** 与 **收藏歌单完整拉取**：收藏他人歌单零空白，车机本地音乐内嵌封面正常显示（Issue #32）。\n\n#### 二、登录风控自救 & 插件生态分层瘦身\n- **账号密码登录风控自救**：密码/短信登录命中酷狗风控时不再弹出死胡同全局验证框，改为在登录面板内联提示并支持一键带入手机号切短信验证码、酷狗扫码或微信登录；修复超长 `bj_tx_event_*` 事件号撑出验证弹窗边界的问题。\n- **插件静默透传与弹窗防连环打扰**：后台插件调用酷狗接口不再劫持全局前景弹窗；全局风控弹窗支持并发单飞去重、点取消 60 秒静音冷却与触发来源标注（配套 `melune-team-vip` / `melune-daily-checkin` `v1.2.1` 按账号 12 小时风控熔断）。\n- **官方插件商店精选分层瘦身 & iOS 平台过滤**：精选推荐聚焦 6 个高稳定核心插件（弥音接力、本地音乐、歌曲下载、音源解灰、每日签到、封面视界），其余按需自装并自动为 iOS 过滤仅限 Android 插件；纯空壳「自定音源 (`melune-lx-source-adapter`)」开放导入。\n\n#### 三、老车机 / 老电视白屏根治 & 苹果全生态正式版落地\n- **彻底解决 Android 6–9 老电视 / 投影仪 / 车机启动闪退与白屏（Issue #30 / Discussion #26）**：Chrome 61+ legacy 兼容构建、CSS 自动降级引擎、非破坏性启动看门狗与全链路 D-Pad 遥控器高对比焦点环。\n- **macOS 原生正式版**：原生 Tahoe 液态玻璃与居中交通灯、顶部菜单栏实时歌词、Rust 原生 ARM64/Intel 架构识别（含 Rosetta 2 自动纠偏与架构切换器）及 `.dmg` 挂载更新器。\n- **iOS & iPadOS 通用正式版**：纯 Swift 双 Deck `AVAudioEngine` 无损内核、PiP 画中画悬浮歌词、AirPlay 2、iPad 双栏与妙控键盘快捷键，以及弹窗一键复制 SideStore / AltStore 官方源地址。",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.5",
-  "apkFileName": "MELUNE-v2.8.5-release.apk",
-  "apkSizeBytes": 10915001,
-  "apkSha256": "21e579e0d16613ac3319781bc1fed090f84d2cd7168c11936d47c362d0c9d1e7",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.5/MELUNE-v2.8.5-release.apk"
+  "title": "弥音 · MELUNE v2.8.6",
+  "publishedAt": "2026-12-21",
+  "releaseNotes": "### 旗舰音质直通 · 全厂商灵动岛与锁屏歌词 · 「弥音一起听」 · 6 款高定歌词海报 · 七块屏正式版\n\n#### 旗舰音频与硬件直通\n- **三端原生独占 / USB DAC 位精确直通**：Windows WASAPI 独占模式、macOS CoreAudio Hog Mode 与 Android 14+ USB DAC 位精确直通（`MIXER_BEHAVIOR_BIT_PERFECT`）全面就绪，开启后自动旁路软件 DSP 并实时展示真实采样率与位深信号链。\n- **自定义音源脚本高音质满血适配（同步发布「自定音源 v1.0.3」）**：完整补齐标准 LX v2 `_types` 多音质哈希映射、多歌手名规范化与加密流（`ekey`/`.mflac`）自动跳过回落，彻底解决导入第三方 LX 脚本后高音质降级为 128k 的问题。\n\n#### 全厂商灵动岛、原子随身听与锁屏实时歌词\n- **零 Root 智能分级实时歌词（Issue #65）**：ColorOS 流体云、OriginOS 原子岛与 Flyme 继续走原生整段 LRC 滚动协议；HyperOS 4 / MagicOS / One UI 等系统在播放时自动通过平台 `MediaSession` 副标题向超级岛展开卡与锁屏媒体卡推送实时歌词（绝不替换媒体项、进度条零跳动，暂停即刻还原歌手名），同时完整兼容 SuperLyric / HyperLyric 扩展模块。\n- **vivo 原子岛 / 原子随身听满血适配**：完整支持实时进度条、整段 LRC 歌词、红心双向同步、480px 封面以及「当前播放 / 我喜欢 / 本地音乐」三大列表（彻底修复列表副标题显示 `null`）。\n\n#### 一起听、封面视界与创意分享\n- **官方可选插件「弥音一起听 · 众乐房」**：全新封面流光液态玻璃舞台与顶部「灵动岛」轻盈同步胶囊，支持广场发现、房号互通直连（兼容酷狗概念版/EchoMusic 房间）、房主控场、点歌审核与实时弹幕，未安装时主程序零入口保持极简。\n- **纯 GPU 120Hz 单画布 3D 封面流 & 黑胶时钟屏保**：重写 3D CoverFlow 为纯 `<canvas>` 透视渲染零闪屏，同步优化手机端封面矩阵密度、捏合缩放与床头黑胶时钟屏保（支持 60 秒 OLED 防烧屏微移）。\n- **6 款高定歌词海报工坊 & 听歌小票**：精选打磨 **流光玻璃 / 黑胶唱片 / 拍立得 / 电影剧照 / 透明 CD 盒 / 演出票根** 六套零重复模板（支持 `3:4` / `9:16` / `1:1`），搭配可视化微缩卡片选择器与个人中心热敏「听歌小票」。\n- **专属 `.melune` 离线插件包**：插件导出与合集备份统一采用 `.melune` 格式，支持多端文件关联一键打开与安全确认直装，保留兼容旧版 `.json` 备份。\n\n#### 系统稳定性与社区高频修复\n- **修复开关 VPN 后「当前无网络连接」横幅卡死（Issue #66）**：新增 Android 原生 `ConnectivityManager` 监听（显式放行 `TRANSPORT_VPN`），并对 WebView 误报离线加入防抖二次核验及任意 HTTP 响应自动自愈。\n- **修复 HyperOS 4 冷启动状态栏图标颜色异常（Issue #67）**：为浅/深色启动主题补齐 `windowLightStatusBar`，并在闪屏退场、首帧落地、恢复前台与窗口获焦时持续锁定正确状态栏色调。\n- **全量视觉与体验精修**：修复外语歌曲缺失中文翻译、HyperOS 4 歌词页弹出浮层撕裂、选中按钮变黑块、手机端「听歌洞察」顶部挤压重叠、「我喜欢」封面未随最新红心更新、以及本地音乐 6 项排序与内嵌封面统计；关于页内置官方交流群（`1136216873`）与通知群（`1140527028`）。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6",
+  "apkFileName": "MELUNE-v2.8.6-release.apk",
+  "apkSizeBytes": 11112513,
+  "apkSha256": "21ab7823b2cc742773da51440d7afdde1251f9a0bdea601cef95970c9d34acab",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6/MELUNE-v2.8.6-release.apk"
 }
