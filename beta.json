@@ -1,14 +1,14 @@
 {
-  "version": "2.8.6",
-  "tag": "v2.8.6",
-  "channel": "stable",
-  "prerelease": false,
-  "title": "弥音 · MELUNE v2.8.6",
+  "version": "2.8.7-beta.1",
+  "tag": "v2.8.7-beta.1",
+  "channel": "beta",
+  "prerelease": true,
+  "title": "弥音 · MELUNE v2.8.7-beta.1 (Beta)",
   "publishedAt": "2026-12-21",
-  "releaseNotes": "### 旗舰音质直通 · 全厂商灵动岛与锁屏歌词 · 「弥音一起听」 · 6 款高定歌词海报 · 七块屏正式版\n\n#### 旗舰音频与硬件直通\n- **三端原生独占 / USB DAC 位精确直通**：Windows WASAPI 独占模式、macOS CoreAudio Hog Mode 与 Android 14+ USB DAC 位精确直通（`MIXER_BEHAVIOR_BIT_PERFECT`）全面就绪，开启后自动旁路软件 DSP 并实时展示真实采样率与位深信号链。\n- **自定义音源脚本高音质满血适配（同步发布「自定音源 v1.0.3」）**：完整补齐标准 LX v2 `_types` 多音质哈希映射、多歌手名规范化与加密流（`ekey`/`.mflac`）自动跳过回落，彻底解决导入第三方 LX 脚本后高音质降级为 128k 的问题。\n\n#### 全厂商灵动岛、原子随身听与锁屏实时歌词\n- **零 Root 智能分级实时歌词（Issue #65）**：ColorOS 流体云、OriginOS 原子岛与 Flyme 继续走原生整段 LRC 滚动协议；HyperOS 4 / MagicOS / One UI 等系统在播放时自动通过平台 `MediaSession` 副标题向超级岛展开卡与锁屏媒体卡推送实时歌词（绝不替换媒体项、进度条零跳动，暂停即刻还原歌手名），同时完整兼容 SuperLyric / HyperLyric 扩展模块。\n- **vivo 原子岛 / 原子随身听满血适配**：完整支持实时进度条、整段 LRC 歌词、红心双向同步、480px 封面以及「当前播放 / 我喜欢 / 本地音乐」三大列表（彻底修复列表副标题显示 `null`）。\n\n#### 一起听、封面视界与创意分享\n- **官方可选插件「弥音一起听 · 众乐房」**：全新封面流光液态玻璃舞台与顶部「灵动岛」轻盈同步胶囊，支持广场发现、房号互通直连（兼容酷狗概念版/EchoMusic 房间）、房主控场、点歌审核与实时弹幕，未安装时主程序零入口保持极简。\n- **纯 GPU 120Hz 单画布 3D 封面流 & 黑胶时钟屏保**：重写 3D CoverFlow 为纯 `<canvas>` 透视渲染零闪屏，同步优化手机端封面矩阵密度、捏合缩放与床头黑胶时钟屏保（支持 60 秒 OLED 防烧屏微移）。\n- **6 款高定歌词海报工坊 & 听歌小票**：精选打磨 **流光玻璃 / 黑胶唱片 / 拍立得 / 电影剧照 / 透明 CD 盒 / 演出票根** 六套零重复模板（支持 `3:4` / `9:16` / `1:1`），搭配可视化微缩卡片选择器与个人中心热敏「听歌小票」。\n- **专属 `.melune` 离线插件包**：插件导出与合集备份统一采用 `.melune` 格式，支持多端文件关联一键打开与安全确认直装，保留兼容旧版 `.json` 备份。\n\n#### 系统稳定性与社区高频修复\n- **修复开关 VPN 后「当前无网络连接」横幅卡死（Issue #66）**：新增 Android 原生 `ConnectivityManager` 监听（显式放行 `TRANSPORT_VPN`），并对 WebView 误报离线加入防抖二次核验及任意 HTTP 响应自动自愈。\n- **修复 HyperOS 4 冷启动状态栏图标颜色异常（Issue #67）**：为浅/深色启动主题补齐 `windowLightStatusBar`，并在闪屏退场、首帧落地、恢复前台与窗口获焦时持续锁定正确状态栏色调。\n- **全量视觉与体验精修**：修复外语歌曲缺失中文翻译、HyperOS 4 歌词页弹出浮层撕裂、选中按钮变黑块、手机端「听歌洞察」顶部挤压重叠、「我喜欢」封面未随最新红心更新、以及本地音乐 6 项排序与内嵌封面统计；关于页内置官方交流群（`1136216873`）与通知群（`1140527028`）。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6",
-  "apkFileName": "MELUNE-v2.8.6-release.apk",
-  "apkSizeBytes": 11112513,
-  "apkSha256": "21ab7823b2cc742773da51440d7afdde1251f9a0bdea601cef95970c9d34acab",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6/MELUNE-v2.8.6-release.apk"
+  "releaseNotes": "### 桌面端智能系统代理 · 全源收藏与本地歌单 · 接力双向同步扩展插件 · 社区高频修复（Issues #70–#74）\n\n#### 跨端互联与全源曲库新体验\n- **桌面端智能跟随系统代理（Windows / macOS）**：桌面端所有外网请求、封面代理与音频流动态识别系统代理（如 Clash / V2Ray HTTP 代理），无需开启 TUN 即可顺畅直连海外扩展源与插件商店；局域网私有地址（`192.168.x` / `10.x` / `172.16–31.x` / `localhost` / `.local`）始终强制直连不绕代理，接力与 NAS 曲库零干扰。\n- **跨源红心收藏 & 弥音全源本地歌单**：任意第三方扩展音源歌曲均支持无缝点击红心收藏（自动剥离会过期的临时直链，重播自动重新解析）并展示来源徽标；资料库新增「弥音本地全源歌单」（未登录酷狗账号也能创建），自由混编酷狗、本地音频、私有曲库与各类扩展曲源。\n- **弥音接力双向同步扩展插件 & 全源档案（配套 `melune-connect v2.1.0`）**：支持通过同 Wi-Fi 局域网直连（`POST /api/v1/sync/plugins`）或跨网 WebDAV 一键双向同步手机 ↔ 平板 ↔ 电脑的已安装插件（含本地导入的 `.melune` 包）、外源收藏与本地全源歌单，自动按版本合并、SHA-256 校验并过滤平台专属扩展；默认仅同步插件本体保护隐私，并新增可选开关支持信任设备间同步插件配置。\n- **音源分级歌词策略**：未适配精准时间轴歌词的视频/外部音频源直接展示简洁提示，不再乱配错位歌词；其他外部目录源实行歌名 + 歌手 + 时长严格置信度门槛，宁缺毋滥。\n\n#### 社区高频问题修复（Issues #70–#74）\n- **修复刚收藏立刻取消红心无法从云端移除（Issue #70）**：修正酷狗「我喜欢」按旧到新分页导致新收藏歌曲位于尾页、原有首页刷新拿不到 `fileId` 跳过云端删除的问题；新增写入返回值直采 + 首尾页探测 + 全量扫描重试兜底，红心计数与歌单状态实时对齐。\n- **修复车机端「外观跟随系统」无效（Issue #71）**：新增 Android 原生 `Configuration.uiMode` 与 `UiModeManager` 深浅色桥接并实时派发系统主题变更，彻底绕过吉利 Flyme Auto 等车机 WebView 忽略 CSS `prefers-color-scheme` 的问题。\n- **灵动岛 / 锁屏通知大字优先显示实时歌词（Issue #72）**：面向 HyperOS 超级岛 / MagicOS / One UI 等平台新增「大字优先显示歌词」选项（默认开启），播放时将实时歌词置于主标题大字、副标题展示「歌名 · 歌手」，暂停即刻恢复原歌名，设置内可随时切换回副标题显示模式。\n- **修复 Android TV 自动更新弹窗遥控器无法点选（Issue #73）**：将 `UpdateModal` 纳入空间导航 `[data-tv-scope=\"global-modal\"]` 焦点域，弹窗弹出即自动落焦至主操作按钮，方向键可完整切换所有按钮、返回键顺畅关闭。\n- **修复 PC 音频输出设备列表被卡片裁切 & 关于页窄屏链接重叠（Issue #74）**：桌面端声卡选择菜单升级为全局 `<Teleport to=\"body\">` 视口自适应浮层（支持上下翻转与滚动，绝不再被裁切）；修复关于页作者卡片右侧长链接在缩放/窄窗下挤压遮挡左侧标题的问题。\n- **热搜榜副标题去重与真实歌手补全**：过滤酷狗热搜与歌名重复的冗余理由字段，并发缓存反查展示真实歌手名。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.1",
+  "apkFileName": "MELUNE-v2.8.7-beta.1-release.apk",
+  "apkSizeBytes": 11144423,
+  "apkSha256": "2bd38637c32e704880a0641ff596dd077aed6fe934f628864272f8c0e52fd4aa",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.1/MELUNE-v2.8.7-beta.1-release.apk"
 }
