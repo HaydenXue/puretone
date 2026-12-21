@@ -197,8 +197,8 @@ describe('MELUNE v2.8.6 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Slim About
     expect(svc).toContain('.setSubtitle(artistLabel)');
   });
 
-  it('7. Aligns all 4-platform version metadata & changelogs to 2.8.6 (versionCode 94)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.2');
+  it('7. Aligns all 4-platform version metadata & changelogs to 2.8.6 (versionCode 95)', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.3');
 
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
@@ -209,14 +209,14 @@ describe('MELUNE v2.8.6 — 3D CoverFlow Zero-Flicker, 6 Issue Fixes, Slim About
     const clMobile = readRel('CHANGELOG.md');
     const clDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.2');
-    expect(tauriConf.version).toBe('2.8.7-beta.2');
-    expect(cargoToml).toContain('version = "2.8.7-beta.2"');
-    expect(libRs).toContain('version_code: 94');
-    expect(gradle).toContain('versionCode 94');
-    expect(gradle).toContain('versionName "2.8.7-beta.2"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 94;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.2;');
+    expect(pkg.version).toBe('2.8.7-beta.3');
+    expect(tauriConf.version).toBe('2.8.7-beta.3');
+    expect(cargoToml).toContain('version = "2.8.7-beta.3"');
+    expect(libRs).toContain('version_code: 95');
+    expect(gradle).toContain('versionCode 95');
+    expect(gradle).toContain('versionName "2.8.7-beta.3"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 95;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.3;');
     expect(clMobile).toContain('## v2.8.6');
     expect(clDesktop).toContain('## desktop-v2.8.6');
   });

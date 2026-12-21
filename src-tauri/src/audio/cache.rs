@@ -22,8 +22,18 @@ const PROGRESSIVE_MAX_RANGE_RETRIES: usize = 3;
 /// Per-chunk read stall timeout before triggering an automatic HTTP Range resume.
 const PROGRESSIVE_CHUNK_STALL_TIMEOUT: Duration = Duration::from_secs(12);
 /// Chunk size for CDNs (e.g. DASH-enforcing media endpoints) that reject full GET with HTTP 403
-/// while serving bounded Range slices cleanly with HTTP 206.
+/// or throttle unbounded GET while serving bounded 512KB Range slices cleanly at full speed.
 const CHUNKED_RANGE_STEP_BYTES: u64 = 512 * 1024;
+
+/// Returns true for hosts (e.g. `*.googlevideo.com`) known to throttle unbounded GET or return 403
+/// unless fetched in bounded 512KB Range slices.
+pub fn requires_chunked_range_streaming(raw_url: &str) -> bool {
+    url::Url::parse(raw_url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .map(|h| h == "googlevideo.com" || h.ends_with(".googlevideo.com"))
+        .unwrap_or(false)
+}
 
 /// Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3449447`).
 pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
@@ -638,9 +648,15 @@ impl DiskAudioCache {
             }
         }
 
+        let proactive_chunked = requires_chunked_range_streaming(url);
+        let initial_hdrs = if proactive_chunked {
+            build_range_headers(&hdrs, 0, Some(CHUNKED_RANGE_STEP_BYTES - 1))
+        } else {
+            hdrs.clone()
+        };
         let mut resp = client
             .get(url)
-            .headers(hdrs.clone())
+            .headers(initial_hdrs)
             .send()
             .await
             .map_err(|e| format!("音频流请求失败: {e}"))?;
@@ -648,7 +664,17 @@ impl DiskAudioCache {
         let mut chunked_mode = false;
         let expected_len: Option<u64>;
 
-        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+        if proactive_chunked
+            && (resp.status() == reqwest::StatusCode::PARTIAL_CONTENT || resp.status().is_success())
+        {
+            let total_from_range = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_range_total);
+            expected_len = total_from_range.or_else(|| resp.content_length().filter(|&n| n > 0));
+            chunked_mode = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        } else if !proactive_chunked && resp.status() == reqwest::StatusCode::FORBIDDEN {
             // Some DASH-enforcing media CDNs reject full-file GET with 403 but allow 512KB Range slices
             let probe_hdrs = build_range_headers(&hdrs, 0, Some(CHUNKED_RANGE_STEP_BYTES - 1));
             let probe_resp = client
@@ -1088,12 +1114,19 @@ impl DiskAudioCache {
             }
         }
 
-        let resp = client
-            .get(url)
-            .headers(hdrs.clone())
-            .send()
-            .await
-            .map_err(|e| format!("音频流请求失败: {e}"))?;
+        let proactive_chunked = requires_chunked_range_streaming(url);
+        let resp_opt = if proactive_chunked {
+            None
+        } else {
+            Some(
+                client
+                    .get(url)
+                    .headers(hdrs.clone())
+                    .send()
+                    .await
+                    .map_err(|e| format!("音频流请求失败: {e}"))?,
+            )
+        };
 
         let tmp_name = format!(
             "stream_{}_{}.part",
@@ -1107,7 +1140,13 @@ impl DiskAudioCache {
         let mut received: u64 = 0;
         let expected_len: u64;
 
-        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+        let use_chunked_fetch = proactive_chunked
+            || resp_opt
+                .as_ref()
+                .map(|r| r.status() == reqwest::StatusCode::FORBIDDEN)
+                .unwrap_or(false);
+
+        if use_chunked_fetch {
             let mut known_total: Option<u64> = None;
             loop {
                 if let Some(el) = known_total {
@@ -1168,12 +1207,13 @@ impl DiskAudioCache {
                 }
             }
             expected_len = known_total.unwrap_or(0);
-        } else if !resp.status().is_success() {
-            let code = resp.status().as_u16();
-            drop(file);
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("音频流返回 HTTP {code}"));
-        } else {
+        } else if let Some(resp) = resp_opt {
+            if !resp.status().is_success() {
+                let code = resp.status().as_u16();
+                drop(file);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("音频流返回 HTTP {code}"));
+            }
             expected_len = resp.content_length().unwrap_or(0);
             let mut stream = resp.bytes_stream();
             while let Some(chunk) = stream.next().await {
@@ -1187,6 +1227,8 @@ impl DiskAudioCache {
                 })?;
                 received = received.saturating_add(bytes.len() as u64);
             }
+        } else {
+            expected_len = 0;
         }
         let _ = file.flush();
         drop(file);
@@ -1313,6 +1355,12 @@ mod tests {
         assert_eq!(parse_content_range_total("bytes 524288-1048575/3449447"), Some(3_449_447));
         assert_eq!(parse_content_range_total("bytes 0-524287/*"), None);
         assert_eq!(parse_content_range_total("invalid"), None);
+
+        assert!(requires_chunked_range_streaming(
+            "https://rr1---sn-ogul7n7s.googlevideo.com/videoplayback?itag=140"
+        ));
+        assert!(requires_chunked_range_streaming("https://googlevideo.com/test"));
+        assert!(!requires_chunked_range_streaming("https://fs.ios.kugou.com/abc.flac"));
 
         let base = HeaderMap::new();
         let bounded = build_range_headers(&base, 0, Some(524_287));

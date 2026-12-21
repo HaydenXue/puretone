@@ -373,6 +373,211 @@ private class PerItemHeaderDataSource(
 }
 
 /**
+ * Transparently slices unbounded HTTP requests into bounded 512KB Range chunks
+ * (`Range: bytes=start-end`) for DASH-throttled CDNs such as `googlevideo.com`
+ * (or any upstream that rejects unbounded full-file GET with HTTP 403).
+ * Exposes the exact full stream byte length parsed from `Content-Range` so Media3's
+ * `CacheDataSource` and seeking work seamlessly with zero 403 / 30s throttle stalls.
+ */
+@OptIn(UnstableApi::class)
+internal class ChunkedRangeDataSource(
+    private val delegate: DataSource,
+    private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+) : DataSource {
+    companion object {
+        const val DEFAULT_CHUNK_SIZE_BYTES: Long = 512L * 1024L
+
+        fun requiresProactiveChunking(rawUrl: String?): Boolean {
+            val clean = rawUrl?.trim().orEmpty()
+            if (clean.isEmpty()) return false
+            val host = try {
+                java.net.URI(clean).host?.trim()?.lowercase().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+        }
+
+        fun requiresProactiveChunking(uri: Uri?): Boolean =
+            requiresProactiveChunking(uri?.toString())
+
+        fun computeNextChunkLength(
+            nextOffset: Long,
+            remainingRequested: Long,
+            knownTotalBytes: Long,
+            chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+        ): Long {
+            if (remainingRequested == 0L) return 0L
+            if (knownTotalBytes != C.LENGTH_UNSET.toLong() && nextOffset >= knownTotalBytes) {
+                return 0L
+            }
+            var sliceLen = chunkSizeBytes
+            if (remainingRequested != C.LENGTH_UNSET.toLong() && remainingRequested < sliceLen) {
+                sliceLen = remainingRequested
+            }
+            if (knownTotalBytes != C.LENGTH_UNSET.toLong()) {
+                val left = (knownTotalBytes - nextOffset).coerceAtLeast(0L)
+                if (left <= 0L) return 0L
+                if (left < sliceLen) sliceLen = left
+            }
+            return sliceLen
+        }
+
+        fun parseContentRangeTotal(headers: Map<String, List<String>>): Long {
+            for ((k, values) in headers) {
+                if (!k.equals("Content-Range", ignoreCase = true)) continue
+                for (raw in values) {
+                    val slash = raw.lastIndexOf('/')
+                    if (slash <= 0 || slash >= raw.length - 1) continue
+                    val totalStr = raw.substring(slash + 1).trim()
+                    if (totalStr == "*" || totalStr.isEmpty()) continue
+                    val parsed = totalStr.toLongOrNull()
+                    if (parsed != null && parsed > 0L) return parsed
+                }
+            }
+            return C.LENGTH_UNSET.toLong()
+        }
+    }
+
+    private var chunkedActive = false
+    private var baseSpec: DataSpec? = null
+    private var nextOffset = 0L
+    private var remainingRequested = C.LENGTH_UNSET.toLong()
+    private var knownTotalBytes = C.LENGTH_UNSET.toLong()
+    private var chunkOpen = false
+    private var lastResponseHeaders: Map<String, List<String>> = emptyMap()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        delegate.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        closeQuietly()
+        val needsProactive = requiresProactiveChunking(dataSpec.uri) &&
+            (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
+        if (!needsProactive) {
+            try {
+                chunkedActive = false
+                val len = delegate.open(dataSpec)
+                chunkOpen = true
+                lastResponseHeaders = delegate.responseHeaders
+                return len
+            } catch (ex: HttpDataSource.InvalidResponseCodeException) {
+                val canFallback = ex.responseCode == 403 &&
+                    (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
+                if (!canFallback) throw ex
+                closeQuietly()
+            }
+        }
+
+        chunkedActive = true
+        baseSpec = dataSpec
+        nextOffset = dataSpec.position
+        remainingRequested = dataSpec.length
+        knownTotalBytes = C.LENGTH_UNSET.toLong()
+        val opened = openNextChunk()
+        if (!opened) return 0L
+        return when {
+            remainingRequested != C.LENGTH_UNSET.toLong() -> remainingRequested
+            knownTotalBytes != C.LENGTH_UNSET.toLong() -> (knownTotalBytes - dataSpec.position).coerceAtLeast(0L)
+            else -> C.LENGTH_UNSET.toLong()
+        }
+    }
+
+    private fun openNextChunk(): Boolean {
+        closeCurrentChunk()
+        val spec = baseSpec ?: return false
+        val sliceLen = computeNextChunkLength(
+            nextOffset = nextOffset,
+            remainingRequested = remainingRequested,
+            knownTotalBytes = knownTotalBytes,
+            chunkSizeBytes = chunkSizeBytes,
+        )
+        if (sliceLen <= 0L) return false
+        val chunkSpec = spec.buildUpon()
+            .setPosition(nextOffset)
+            .setLength(sliceLen)
+            .build()
+        return try {
+            val openedLen = delegate.open(chunkSpec)
+            chunkOpen = true
+            lastResponseHeaders = delegate.responseHeaders
+            val totalFromRange = parseContentRangeTotal(lastResponseHeaders)
+            if (totalFromRange > 0L) {
+                knownTotalBytes = totalFromRange
+            } else if (knownTotalBytes == C.LENGTH_UNSET.toLong() && openedLen in 0 until sliceLen) {
+                knownTotalBytes = nextOffset + openedLen
+            }
+            openedLen != 0L
+        } catch (ex: HttpDataSource.InvalidResponseCodeException) {
+            if (ex.responseCode == 416) {
+                knownTotalBytes = nextOffset
+                false
+            } else {
+                throw ex
+            }
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (!chunkedActive) {
+            return delegate.read(buffer, offset, length)
+        }
+        while (true) {
+            if (!chunkOpen && !openNextChunk()) {
+                return C.RESULT_END_OF_INPUT
+            }
+            val n = delegate.read(buffer, offset, length)
+            if (n > 0) {
+                nextOffset += n.toLong()
+                if (remainingRequested != C.LENGTH_UNSET.toLong()) {
+                    remainingRequested = (remainingRequested - n.toLong()).coerceAtLeast(0L)
+                }
+                return n
+            }
+            // Current bounded chunk reached EOF — close and advance to next 512KB slice
+            closeCurrentChunk()
+            if (remainingRequested == 0L) return C.RESULT_END_OF_INPUT
+            if (knownTotalBytes != C.LENGTH_UNSET.toLong() && nextOffset >= knownTotalBytes) {
+                return C.RESULT_END_OF_INPUT
+            }
+        }
+    }
+
+    override fun getUri(): Uri? = delegate.uri ?: baseSpec?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        if (chunkOpen) delegate.responseHeaders else lastResponseHeaders
+
+    private fun closeCurrentChunk() {
+        if (chunkOpen) {
+            try {
+                delegate.close()
+            } finally {
+                chunkOpen = false
+            }
+        }
+    }
+
+    private fun closeQuietly() {
+        try {
+            closeCurrentChunk()
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun close() {
+        try {
+            closeCurrentChunk()
+        } finally {
+            chunkedActive = false
+            baseSpec = null
+        }
+    }
+}
+
+/**
  * Routes local device URIs (`content://`, `file://`) directly through Media3's `DefaultDataSource`
  * (bypassing `OkHttpDataSource` and `SimpleCache` so local files play at 0ms offline without
  * duplicating bytes on disk), while remote `http(s)://` streams keep the full cache + per-item
@@ -2048,7 +2253,9 @@ class EchoPlaybackService : MediaLibraryService() {
 
         val rawUpstreamFactory = OkHttpDataSource.Factory(okHttpClient)
         val perItemUpstreamFactory = DataSource.Factory {
-            PerItemHeaderDataSource(rawUpstreamFactory.createDataSource(), ::lookupItemHeaders)
+            ChunkedRangeDataSource(
+                PerItemHeaderDataSource(rawUpstreamFactory.createDataSource(), ::lookupItemHeaders),
+            )
         }
 
         val cacheDataSourceFactory = CacheDataSource.Factory()

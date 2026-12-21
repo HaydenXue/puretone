@@ -157,14 +157,23 @@ describe('v2.8.7-beta.2: Desktop Plugin Lossless OTA Hot-Update & Auto-Check', (
 });
 
 describe('v2.8.7-beta.2: Rust Chunked Range 403 Fallback & Runaway Auto-Skip Guard', () => {
-  it('implements 512KB chunked Range fallback on HTTP 403 in Rust audio cache', () => {
+  it('implements proactive 512KB chunked Range streaming in both Rust cache and Android Media3 DataSource', () => {
     const cacheSrc = read('src-tauri/src/audio/cache.rs');
     expect(cacheSrc).toContain('CHUNKED_RANGE_STEP_BYTES');
+    expect(cacheSrc).toContain('pub fn requires_chunked_range_streaming');
     expect(cacheSrc).toContain('pub fn parse_content_range_total');
     expect(cacheSrc).toContain('fn build_range_headers');
     expect(cacheSrc).toContain('reqwest::StatusCode::FORBIDDEN');
     expect(cacheSrc).toContain('reqwest::StatusCode::PARTIAL_CONTENT');
     expect(cacheSrc).toContain('reqwest::StatusCode::RANGE_NOT_SATISFIABLE');
+
+    const androidPlaybackSrc = read(
+      'android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt',
+    );
+    expect(androidPlaybackSrc).toContain('internal class ChunkedRangeDataSource');
+    expect(androidPlaybackSrc).toContain('fun requiresProactiveChunking');
+    expect(androidPlaybackSrc).toContain('fun parseContentRangeTotal');
+    expect(androidPlaybackSrc).toContain('ChunkedRangeDataSource(');
   });
 
   it('eliminates Rust audio::load double-fire recovery emission and guards player auto-skip loop', () => {
