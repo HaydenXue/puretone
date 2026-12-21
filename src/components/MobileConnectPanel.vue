@@ -31,6 +31,7 @@ import iconServer from '@iconify/icons-tabler/server';
 import iconPlugOff from '@iconify/icons-tabler/plug-off';
 import iconAlertTriangle from '@iconify/icons-tabler/alert-triangle';
 import iconPlaylist from '@iconify/icons-tabler/playlist';
+import iconPuzzle from '@iconify/icons-tabler/puzzle';
 import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import {
   formatDevicePlatformLabel,
@@ -38,7 +39,7 @@ import {
   useConnectStore,
   type SelectableConnectPeer,
 } from '@/services/sync/meluneConnectService';
-import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
+import { executeFullWebDavSync, executeLanPluginsSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
 import type { ConnectNasTrackMeta } from '@/platform/tauriBridges';
 import { useAccountsStore } from '@/stores/accounts';
@@ -77,6 +78,7 @@ const activeTab = ref<PanelTab>('relay');
 const scanning = ref(false);
 const qrScanning = ref(false);
 const lanStatsSyncing = ref(false);
+const lanPluginsSyncing = ref(false);
 const manualOpen = ref(false);
 const manualIp = ref('');
 const manualPort = ref(43828);
@@ -653,6 +655,19 @@ async function handleSyncLanStats() {
   }
 }
 
+async function handleSyncLanPlugins() {
+  if (lanPluginsSyncing.value) return;
+  lanPluginsSyncing.value = true;
+  try {
+    const res = await executeLanPluginsSync({
+      includeConfigs: Boolean(connect.webdavConfig.syncPluginConfigs),
+    });
+    ui.showToast(res.message, 3600);
+  } finally {
+    lanPluginsSyncing.value = false;
+  }
+}
+
 function selectWebDavPreset(id: WebDavPresetId) {
   const meta = WEBDAV_PRESETS.find((p) => p.id === id);
   void connect.updateWebDavConfig({
@@ -1044,7 +1059,28 @@ async function handleSyncWebDavNow() {
                     {{ lanStatsSyncing ? '正在同步双端听歌档案…' : '同步双端听歌档案' }}
                   </div>
                   <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                    手机与电脑按曲目无重复累加合并
+                    手机与电脑按曲目无重复累加合并（含本地收藏与歌单）
+                  </div>
+                </div>
+              </div>
+              <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              class="w-full px-4 py-3.5 border-0 bg-transparent flex items-center justify-between gap-3 text-left am-hairline-b am-row-press"
+              :disabled="lanPluginsSyncing"
+              data-mobile-sync-lan-plugins-btn
+              @click="handleSyncLanPlugins"
+            >
+              <div class="flex items-center gap-3 min-w-0">
+                <Icon :icon="iconPuzzle" class="w-4.5 h-4.5 am-accent-text shrink-0" :class="{ 'animate-pulse': lanPluginsSyncing }" />
+                <div class="min-w-0">
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    {{ lanPluginsSyncing ? '正在双向同步扩展插件…' : '双向同步扩展插件' }}
+                  </div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                    手机 ↔ 电脑互传商店与本地 .melune 插件（默认不含敏感配置）
                   </div>
                 </div>
               </div>
@@ -1711,6 +1747,27 @@ async function handleSyncWebDavNow() {
                   class="ios-switch"
                   :checked="connect.webdavConfig.autoSyncOnLaunch"
                   @change="connect.updateWebDavConfig({ autoSyncOnLaunch: !connect.webdavConfig.autoSyncOnLaunch })"
+                />
+              </label>
+              <label class="flex items-center justify-between gap-2 pt-1.5" data-mobile-sync-plugins-toggle>
+                <span class="text-[12.5px] font-medium text-[var(--text-secondary)]">双向同步扩展插件（含本地 .melune）</span>
+                <input
+                  type="checkbox"
+                  class="ios-switch"
+                  :checked="connect.webdavConfig.syncPlugins !== false"
+                  @change="connect.updateWebDavConfig({ syncPlugins: connect.webdavConfig.syncPlugins === false })"
+                />
+              </label>
+              <label class="flex items-center justify-between gap-2 pt-1.5" data-mobile-sync-plugin-configs-toggle>
+                <div class="min-w-0 pr-2">
+                  <div class="text-[12.5px] font-medium text-[var(--text-secondary)]">附带同步插件配置（含私有曲库 / Cookie）</div>
+                  <div class="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">默认关闭以保护隐私；局域网与 WebDAV 同步共用</div>
+                </div>
+                <input
+                  type="checkbox"
+                  class="ios-switch shrink-0"
+                  :checked="Boolean(connect.webdavConfig.syncPluginConfigs)"
+                  @change="connect.updateWebDavConfig({ syncPluginConfigs: !connect.webdavConfig.syncPluginConfigs })"
                 />
               </label>
             </div>

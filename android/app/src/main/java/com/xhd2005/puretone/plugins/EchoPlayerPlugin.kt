@@ -467,7 +467,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
     @PluginMethod
     fun setNativeLiveLyricSyncEnabled(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
-        EchoPlaybackService.activeService?.setNativeLiveLyricSyncEnabled(enabled)
+        val preferTitle = call.getBoolean("preferTitle", true) ?: true
+        EchoPlaybackService.activeService?.setNativeLiveLyricSyncEnabled(enabled, preferTitle)
         call.resolve()
     }
 

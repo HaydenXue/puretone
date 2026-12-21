@@ -115,6 +115,7 @@ class MeluneLanHostServer(
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var accountSecret: String = ""
     @Volatile private var playbackSnapshot: JSONObject = defaultSnapshotJson()
+    @Volatile private var pluginsJson: String = ""
 
     private val deviceId: String
     @Volatile private var deviceName: String
@@ -252,6 +253,10 @@ class MeluneLanHostServer(
     fun updateSnapshot(snapshot: JSONObject) {
         playbackSnapshot = snapshot
         snapshotUpdatedAtMs.set(System.currentTimeMillis())
+    }
+
+    fun updatePluginsJson(json: String) {
+        pluginsJson = json
     }
 
     fun syncLocalLibrary(tracksArray: JSONArray): JSONObject {
@@ -510,7 +515,7 @@ class MeluneLanHostServer(
                 return
             }
 
-            val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 8 * 1024 * 1024)
+            val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 16 * 1024 * 1024)
             val bodyBytes = ByteArray(contentLen)
             var readSoFar = 0
             while (readSoFar < contentLen) {
@@ -708,6 +713,25 @@ class MeluneLanHostServer(
                         JSONObject()
                             .put("ok", true)
                             .put("statsJson", playbackSnapshot.optString("statsJson", "")),
+                    )
+                }
+
+                method == "POST" && path == "/api/v1/sync/plugins" -> {
+                    val parsed = runCatching { JSONObject(bodyStr) }.getOrDefault(JSONObject())
+                    emitEvent(
+                        "plugins-merge",
+                        JSONObject().apply {
+                            put("payload", parsed)
+                            put("fromDeviceId", peer.deviceId)
+                            put("fromDeviceName", peer.deviceName)
+                        },
+                    )
+                    sendJson(
+                        out,
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("pluginsJson", pluginsJson),
                     )
                 }
 

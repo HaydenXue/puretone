@@ -16,11 +16,18 @@ import {
 import { initKugouEngine } from '@/services/kugou/kugouEngine';
 import { hydratePlaylistCoverCache } from '@/services/playback/playlistCoverResolver';
 import { checkForAppUpdate, FALLBACK_APP_VERSION, type ReleaseUpdateInfo } from '@/services/update/updateService';
-import { buildLocalSyncEnvelope, mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
+import {
+  buildLocalSyncEnvelope,
+  mergeIncomingLanPluginsPayload,
+  mergeIncomingLanStatsPayload,
+  pushHostPluginsSyncCache,
+} from '@/services/sync/meluneSyncRunner';
+import { formatPluginSyncSummaryMessage } from '@/services/sync/pluginSyncService';
 import { useSettingsStore } from '@/stores/settings';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePluginsStore } from '@/stores/plugins';
 import { usePlayerStore } from '@/stores/player';
+import { usePlaylistsStore } from '@/stores/playlists';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
@@ -84,6 +91,7 @@ const settings = useSettingsStore();
 const accounts = useAccountsStore();
 const plugins = usePluginsStore();
 const player = usePlayerStore();
+const playlists = usePlaylistsStore();
 const stats = useStatsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
@@ -371,6 +379,11 @@ async function activateMobileHostRuntime() {
         ui.showToast(`已与「${fromName}」完成听歌档案双向累加同步`);
       });
     },
+    onPluginsMerge(payload, fromName) {
+      void mergeIncomingLanPluginsPayload(payload).then((summary) => {
+        ui.showToast(formatPluginSyncSummaryMessage(summary, fromName, plugins.installed.length), 3600);
+      });
+    },
     onTrackReceived(ev) {
       ui.showToast(`已无线接收来自「${ev.fromDeviceName}」的《${ev.fileName}》`, 3200);
       if (ev.autoPlay && ev.path) {
@@ -403,6 +416,7 @@ async function activateMobileHostRuntime() {
     },
   });
   await refreshCachedMobileStatsEnvelope();
+  void pushHostPluginsSyncCache().catch(() => {});
   emitMobileHostSnapshotNow();
   if (mobileHostSnapTimer) clearInterval(mobileHostSnapTimer);
   // Event-driven updates handle track/play changes immediately; 2.5s heartbeat only fires when a live peer is connected.
@@ -420,6 +434,33 @@ function stopMobileHostRuntime() {
     void connect.deactivateAndroidConnectHost();
   }
 }
+
+watch(
+  () => [
+    stats.totalSeconds,
+    stats.totalPlays,
+    player.recentPlays.length,
+    player.localFavorites.length,
+    playlists.localCustomPlaylists.length,
+  ] as const,
+  () => {
+    if (canRunMobileConnectHost.value && onlineServicesStarted) {
+      void refreshCachedMobileStatsEnvelope();
+    }
+  },
+);
+
+watch(
+  () => [
+    plugins.installed.map((p) => `${p.manifest.id}@${p.manifest.version}:${p.updatedAt}:${p.enabled}`).join('|'),
+    connect.webdavConfig.syncPluginConfigs,
+  ] as const,
+  () => {
+    if (canRunMobileConnectHost.value && onlineServicesStarted) {
+      void pushHostPluginsSyncCache().catch(() => {});
+    }
+  },
+);
 
 async function handleContinueFromRemoteOnMobile() {
   if (pullingContinueMobile.value) return;

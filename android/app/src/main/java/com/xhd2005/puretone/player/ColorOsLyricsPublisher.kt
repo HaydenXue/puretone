@@ -29,6 +29,7 @@ class ColorOsLyricsPublisher(
     private val enabled: Boolean = true,
     private val deviceRom: DeviceRom = DeviceRom.AOSP,
     initialSubtitleSyncEnabled: Boolean = true,
+    initialPreferTitleForLiveLyric: Boolean = true,
 ) {
     private val platformSession: android.media.session.MediaSession? =
         if (enabled) runCatching { PlatformLyricsSessionAccess.get(session) }.getOrNull() else null
@@ -38,7 +39,9 @@ class ColorOsLyricsPublisher(
     private var trackArtist: String = ""
     private var trackSongId: String = ""
     private var trackLiveLyric: String = ""
+    private var lastPublishedTitle: String = ""
     private var subtitleSyncEnabled: Boolean = initialSubtitleSyncEnabled
+    private var preferTitleForLiveLyric: Boolean = initialPreferTitleForLiveLyric
     private var isPlayingNow: Boolean = false
     private var trackDurationMs: Long = 0L
     private var trackCoverUrl: String? = null
@@ -83,6 +86,7 @@ class ColorOsLyricsPublisher(
         trackArtist = artist.trim()
         trackSongId = songId.trim()
         trackLiveLyric = ""
+        lastPublishedTitle = ""
         trackDurationMs = durationMs.coerceAtLeast(0L)
         trackCoverUrl = normalizeArtworkUriForMediaSession(coverUrl)
         trackIsFavorite = isFavorite
@@ -109,11 +113,18 @@ class ColorOsLyricsPublisher(
         }
     }
 
-    fun setSubtitleLiveLyricState(enabled: Boolean, isPlaying: Boolean) {
+    fun setSubtitleLiveLyricState(
+        enabled: Boolean,
+        isPlaying: Boolean,
+        preferTitle: Boolean = preferTitleForLiveLyric,
+    ) {
         if (released || platformSession == null) return
-        val changed = subtitleSyncEnabled != enabled || isPlayingNow != isPlaying
+        val changed = subtitleSyncEnabled != enabled ||
+            isPlayingNow != isPlaying ||
+            preferTitleForLiveLyric != preferTitle
         subtitleSyncEnabled = enabled
         isPlayingNow = isPlaying
+        preferTitleForLiveLyric = preferTitle
         if (!enabled) {
             trackLiveLyric = ""
         }
@@ -192,6 +203,7 @@ class ColorOsLyricsPublisher(
         trackArtist = ""
         trackSongId = ""
         trackLiveLyric = ""
+        lastPublishedTitle = ""
         trackDurationMs = 0L
         trackCoverUrl = null
         lyricJson = null
@@ -246,7 +258,7 @@ class ColorOsLyricsPublisher(
         runCatching {
             val original = ctrl.metadata ?: return
             val metaTitle = original.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
-            val titleMatches = shouldAttachLyricsToMetadata(metaTitle, trackTitle, trackLiveLyric)
+            val titleMatches = shouldAttachLyricsToMetadata(metaTitle, trackTitle, trackLiveLyric, lastPublishedTitle)
             val existingDuration = original.getLong(MediaMetadata.METADATA_KEY_DURATION)
             val needDurationFix = titleMatches && trackDurationMs > 0L && (
                 existingDuration <= 0L || abs(existingDuration - trackDurationMs) > 1_500L
@@ -268,20 +280,27 @@ class ColorOsLyricsPublisher(
             val desiredJson = if (titleMatches) lyricJson else null
             val desiredLrc = if (titleMatches) plainLrc else null
             val needUcarStatusFix = desiredLrc != null && !original.containsKey(UCAR_LYRICS_STATUS_KEY)
+            val existingDisplayTitle = original.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.trim().orEmpty()
             val existingArtist = original.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
             val existingDisplaySubtitle = original.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim().orEmpty()
-            val desiredArtistSubtitle = resolvePlatformArtistSubtitle(
+            val (desiredTitle, desiredArtistSubtitle) = resolvePlatformTitleAndSubtitle(
                 rom = deviceRom,
                 subtitleSyncEnabled = subtitleSyncEnabled,
+                preferTitleForLiveLyric = preferTitleForLiveLyric,
                 isPlaying = isPlayingNow,
                 liveLyric = trackLiveLyric,
+                trackTitle = trackTitle,
                 fallbackArtist = trackArtist,
             )
+            val needTitleFix = titleMatches &&
+                shouldMirrorLiveLyricToSubtitle(deviceRom) &&
+                desiredTitle.isNotEmpty() &&
+                (desiredTitle != metaTitle || (existingDisplayTitle.isNotEmpty() && desiredTitle != existingDisplayTitle))
             val needSubtitleFix = titleMatches &&
                 shouldMirrorLiveLyricToSubtitle(deviceRom) &&
                 (desiredArtistSubtitle != existingArtist || desiredArtistSubtitle != existingDisplaySubtitle) &&
                 (desiredArtistSubtitle.isNotEmpty() || existingArtist.isNotEmpty())
-            val sig = "$metaTitle|$trackSongId|$trackIsFavorite|$desiredArtistSubtitle|${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}|$VIVO_SUPPORT_EVENT_ALL"
+            val sig = "$desiredTitle|$trackSongId|$trackIsFavorite|$desiredArtistSubtitle|${desiredJson.orEmpty()}|${desiredLrc.orEmpty()}|${if (needDurationFix) trackDurationMs else existingDuration}|$VIVO_SUPPORT_EVENT_ALL"
             if (!force &&
                 currentJson == desiredJson &&
                 currentLrc == desiredLrc &&
@@ -290,6 +309,7 @@ class ColorOsLyricsPublisher(
                 !needRatingFix &&
                 !needArtUriFix &&
                 !needUcarStatusFix &&
+                !needTitleFix &&
                 !needSubtitleFix
             ) {
                 return
@@ -309,6 +329,10 @@ class ColorOsLyricsPublisher(
                 if (needArtUriFix && !trackCoverUrl.isNullOrEmpty()) {
                     putString(MediaMetadata.METADATA_KEY_ART_URI, trackCoverUrl)
                     putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, trackCoverUrl)
+                }
+                if (needTitleFix) {
+                    putString(MediaMetadata.METADATA_KEY_TITLE, desiredTitle)
+                    putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, desiredTitle)
                 }
                 if (needSubtitleFix) {
                     putString(MediaMetadata.METADATA_KEY_ARTIST, desiredArtistSubtitle)
@@ -335,6 +359,9 @@ class ColorOsLyricsPublisher(
             }
             if ((desiredJson != null || desiredLrc != null) && !fits) return
             session.setMetadata(candidate)
+            if (needTitleFix) {
+                lastPublishedTitle = desiredTitle
+            }
             lastPublishedSignature = sig
             if (desiredLrc != null) {
                 publishVivoLrcExtras(force = false)
@@ -436,6 +463,44 @@ class ColorOsLyricsPublisher(
         }
 
         /**
+         * Resolves (title, subtitle/artist) for OEM MediaSession live lyrics (Issue #65 + #72):
+         * - When `preferTitleForLiveLyric` is true (default), places the active lyric line in the prominent
+         *   top Title slot and `"Song · Artist"` in the secondary Subtitle slot so lyrics are large & readable
+         *   on HyperOS Super Island / lockscreen media cards.
+         * - When false, keeps song title on top and puts live lyric on the subtitle line.
+         * - On pause / ColorOS / OriginOS / disabled / empty lyric, always restores real `(trackTitle, fallbackArtist)`.
+         */
+        fun resolvePlatformTitleAndSubtitle(
+            rom: DeviceRom,
+            subtitleSyncEnabled: Boolean,
+            preferTitleForLiveLyric: Boolean,
+            isPlaying: Boolean,
+            liveLyric: String?,
+            trackTitle: String?,
+            fallbackArtist: String?,
+        ): Pair<String, String> {
+            val cleanTitle = trackTitle?.trim().orEmpty()
+            val cleanArtist = fallbackArtist?.trim().orEmpty()
+            if (!shouldMirrorLiveLyricToSubtitle(rom) || !subtitleSyncEnabled || !isPlaying) {
+                return Pair(cleanTitle, cleanArtist)
+            }
+            val cleanLyric = liveLyric?.trim().orEmpty()
+            if (cleanLyric.isEmpty()) {
+                return Pair(cleanTitle, cleanArtist)
+            }
+            return if (preferTitleForLiveLyric) {
+                val sub = when {
+                    cleanTitle.isNotEmpty() && cleanArtist.isNotEmpty() -> "$cleanTitle · $cleanArtist"
+                    cleanTitle.isNotEmpty() -> cleanTitle
+                    else -> cleanArtist
+                }
+                Pair(cleanLyric, sub)
+            } else {
+                Pair(cleanTitle, cleanLyric)
+            }
+        }
+
+        /**
          * Normalizes cover artwork URL for system widget / island `artUri` consumers:
          * requires http(s), upgrades http -> https, and replaces `{size}` with `480` to avoid large-image timeouts.
          */
@@ -491,12 +556,15 @@ class ColorOsLyricsPublisher(
             metaTitle: String?,
             expectedTitle: String,
             activeLiveLyric: String = "",
+            lastPublishedTitle: String = "",
         ): Boolean {
             val cleanExpected = expectedTitle.trim()
             if (cleanExpected.isEmpty()) return false
             val cleanMeta = metaTitle?.trim().orEmpty()
             if (cleanMeta.isEmpty()) return true
             if (cleanMeta.equals(cleanExpected, ignoreCase = true)) return true
+            val cleanLast = lastPublishedTitle.trim()
+            if (cleanLast.isNotEmpty() && cleanMeta.equals(cleanLast, ignoreCase = true)) return true
             val cleanLyric = activeLiveLyric.trim()
             return cleanLyric.isNotEmpty() && cleanMeta.equals(cleanLyric, ignoreCase = true)
         }

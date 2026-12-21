@@ -191,65 +191,65 @@ async function copyDiagnostics() {
           <div class="flex flex-col gap-2">
             <button
               type="button"
-              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-2.5 text-left cursor-pointer"
+              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-3 text-left cursor-pointer overflow-hidden"
               data-about-link-website
               @click="openUrl('https://melune.eu.cc')"
             >
-              <span class="flex items-center gap-2.5 min-w-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
+              <span class="flex items-center gap-2 shrink-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Icon :icon="iconWorld" class="w-4 h-4 am-accent-text shrink-0" />
                 <span class="whitespace-nowrap">{{ t('about.websiteLabel') }}</span>
               </span>
-              <span class="flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-tertiary)] shrink-0">
-                <span>melune.eu.cc</span>
-                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+              <span class="flex items-center justify-end gap-1.5 min-w-0 flex-1 text-[11px] font-mono text-[var(--text-tertiary)]">
+                <span class="truncate">melune.eu.cc</span>
+                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5 shrink-0" />
               </span>
             </button>
 
             <button
               type="button"
-              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-2.5 text-left cursor-pointer"
+              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-3 text-left cursor-pointer overflow-hidden"
               data-about-link-github
               @click="openUrl(`https://github.com/${APP_AUTHOR}`)"
             >
-              <span class="flex items-center gap-2.5 min-w-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
+              <span class="flex items-center gap-2 shrink-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Icon :icon="iconBrandGithub" class="w-4 h-4 text-[var(--text-primary)] shrink-0" />
                 <span class="whitespace-nowrap">GitHub</span>
               </span>
-              <span class="flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-tertiary)] shrink-0">
-                <span>@{{ APP_AUTHOR }}</span>
-                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+              <span class="flex items-center justify-end gap-1.5 min-w-0 flex-1 text-[11px] font-mono text-[var(--text-tertiary)]">
+                <span class="truncate">@{{ APP_AUTHOR }}</span>
+                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5 shrink-0" />
               </span>
             </button>
 
             <button
               type="button"
-              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-2.5 text-left cursor-pointer"
+              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-3 text-left cursor-pointer overflow-hidden"
               data-about-link-plugins
               @click="openUrl('https://github.com/HaydenXue/melune-plugins')"
             >
-              <span class="flex items-center gap-2.5 min-w-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
+              <span class="flex items-center gap-2 shrink-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Icon :icon="iconSparkles" class="w-4 h-4 am-accent-text shrink-0" />
                 <span class="whitespace-nowrap">{{ t('about.pluginRepoLabel') }}</span>
               </span>
-              <span class="flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-tertiary)] shrink-0">
-                <span>melune-plugins</span>
-                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+              <span class="flex items-center justify-end gap-1.5 min-w-0 flex-1 text-[11px] font-mono text-[var(--text-tertiary)]">
+                <span class="truncate">melune-plugins</span>
+                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5 shrink-0" />
               </span>
             </button>
 
             <button
               type="button"
-              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-2.5 text-left cursor-pointer"
+              class="dt-liquid-card dt-liquid-card-interactive dt-spring-press h-9.5 px-3.5 rounded-xl flex items-center justify-between gap-3 text-left cursor-pointer overflow-hidden"
               data-about-link-repo
               @click="openUrl(APP_REPO_URL)"
             >
-              <span class="flex items-center gap-2.5 min-w-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
+              <span class="flex items-center gap-2 shrink-0 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Icon :icon="iconBrandGithub" class="w-4 h-4 am-accent-text shrink-0" />
                 <span class="whitespace-nowrap">{{ t('about.repoTitle') }}</span>
               </span>
-              <span class="flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-tertiary)] shrink-0">
-                <span>HaydenXue/puretone · ★ Star</span>
-                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+              <span class="flex items-center justify-end gap-1.5 min-w-0 flex-1 text-[11px] font-mono text-[var(--text-tertiary)]">
+                <span class="truncate">HaydenXue/puretone · ★ Star</span>
+                <Icon :icon="iconExternalLink" class="w-3.5 h-3.5 shrink-0" />
               </span>
             </button>
           </div>

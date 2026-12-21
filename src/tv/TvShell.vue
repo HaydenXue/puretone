@@ -483,9 +483,9 @@ function onTopNavTabConfirm(sectionId: TvSectionId) {
 const { focusFirstInScope } = useSpatialNav({
   rootRef,
   isOverlayOpen: () => ktvOpen.value || activeModal.value !== '',
-  isBlockedByGlobalModal: () => ui.complianceModalOpen || Boolean(ui.updateReleaseInfo),
+  isBlockedByGlobalModal: () => ui.complianceModalOpen,
   onFocusChange: (el) => {
-    if (!el || activeModal.value || ktvOpen.value) return;
+    if (!el || activeModal.value || ktvOpen.value || ui.updateReleaseInfo) return;
     const navId = el.getAttribute('data-tv-nav') as TvSectionId | null;
     if (navId && (navId === 'home' || navId === 'fm' || navId === 'library' || navId === 'cloud' || navId === 'search')) {
       scheduleNavFocusSwitch(navId);
@@ -505,6 +505,15 @@ const { focusFirstInScope } = useSpatialNav({
     else if (key === 'MediaTrackPrevious') void player.previous(true);
   },
 });
+
+watch(
+  () => Boolean(ui.updateReleaseInfo),
+  (open) => {
+    setTimeout(() => {
+      focusFirstInScope(open ? '[data-tv-autofocus]' : '[data-tv-hero-play]');
+    }, 110);
+  },
+);
 
 function handleTvBackPress(): boolean {
   if (activeModal.value) {

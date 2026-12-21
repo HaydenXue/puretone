@@ -116,6 +116,7 @@ export interface PersistedSettings {
   showCoverLyricsPreview: boolean;
   coverLyricsFontSize?: LyricFontSize;
   showLockScreenLyrics: boolean;
+  liveLyricPreferTitle?: boolean;
   bluetoothCarLyrics?: boolean;
   defaultPlaylistSort?: PlaylistSortMode;
   keepScreenOnMode: KeepScreenOnMode;
@@ -205,6 +206,7 @@ const DEFAULTS: PersistedSettings = {
   showCoverLyricsPreview: true,
   coverLyricsFontSize: 'large',
   showLockScreenLyrics: true,
+  liveLyricPreferTitle: true,
   bluetoothCarLyrics: false,
   defaultPlaylistSort: 'default',
   keepScreenOnMode: 'off',
@@ -520,6 +522,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
   const coverLyricsFontSize = ref<LyricFontSize>(DEFAULTS.coverLyricsFontSize ?? 'large');
   const showLockScreenLyrics = ref<boolean>(DEFAULTS.showLockScreenLyrics);
+  const liveLyricPreferTitle = ref<boolean>(DEFAULTS.liveLyricPreferTitle ?? true);
   const bluetoothCarLyrics = ref<boolean>(DEFAULTS.bluetoothCarLyrics ?? false);
   const defaultPlaylistSort = ref<PlaylistSortMode>(DEFAULTS.defaultPlaylistSort ?? 'default');
   const keepScreenOnMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode);
@@ -617,6 +620,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const systemPrefersDark = ref<boolean>(
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches,
   );
+  // Native Android UiMode override (Issue #71: Car OEM WebViews like Geely Flyme Auto ignore CSS prefers-color-scheme)
+  const nativeSystemDarkOverride = ref<boolean | null>(null);
 
   if (typeof window !== 'undefined' && window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -625,10 +630,19 @@ export const useSettingsStore = defineStore('settings', () => {
     });
   }
 
+  void echoSystem.getSystemAppearance?.().then((res) => {
+    if (res && typeof res.isDark === 'boolean') {
+      nativeSystemDarkOverride.value = res.isDark;
+    }
+  });
+  void echoSystem.onSystemAppearanceChange?.((dark) => {
+    nativeSystemDarkOverride.value = Boolean(dark);
+  });
+
   const isDark = computed(() => {
     if (appearance.value === 'dark') return true;
     if (appearance.value === 'light') return false;
-    return systemPrefersDark.value;
+    return nativeSystemDarkOverride.value !== null ? nativeSystemDarkOverride.value : systemPrefersDark.value;
   });
 
   function applyThemeClass(forceDarkStatusBar = false) {
@@ -769,8 +783,8 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(exclusiveAudioMode, (enabled) => {
     void echoPlayer.setExclusiveAudioMode?.(Boolean(enabled));
   });
-  watch(showLockScreenLyrics, (enabled) => {
-    void echoPlayer.setNativeLiveLyricSyncEnabled?.(enabled);
+  watch([showLockScreenLyrics, liveLyricPreferTitle], ([enabled, preferTitle]) => {
+    void echoPlayer.setNativeLiveLyricSyncEnabled?.(enabled, preferTitle);
     if (!enabled && !bluetoothCarLyrics.value) void echoPlayer.setLiveLyric('');
   });
   watch(bluetoothCarLyrics, (enabled) => {
@@ -892,6 +906,7 @@ export const useSettingsStore = defineStore('settings', () => {
         ? sanitizeLyricFontSize(saved.coverLyricsFontSize)
         : (DEFAULTS.coverLyricsFontSize ?? 'large');
     showLockScreenLyrics.value = saved.showLockScreenLyrics ?? DEFAULTS.showLockScreenLyrics;
+    liveLyricPreferTitle.value = typeof saved.liveLyricPreferTitle === 'boolean' ? saved.liveLyricPreferTitle : true;
     bluetoothCarLyrics.value = typeof saved.bluetoothCarLyrics === 'boolean' ? saved.bluetoothCarLyrics : false;
     defaultPlaylistSort.value = sanitizeDefaultPlaylistSort(saved.defaultPlaylistSort);
     keepScreenOnMode.value = sanitizeKeepScreenOnMode(saved.keepScreenOnMode);
@@ -1022,7 +1037,7 @@ export const useSettingsStore = defineStore('settings', () => {
       void echoPlayer.setExclusiveAudioMode?.(true);
     }
     void echoPlayer.setIgnoreBriefAudioFocusLoss?.(ignoreBriefAudioFocusLoss.value);
-    void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
+    void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value, liveLyricPreferTitle.value);
     void echoPlayer.setBluetoothCarLyrics?.(bluetoothCarLyrics.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
@@ -1091,6 +1106,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showCoverLyricsPreview,
       coverLyricsFontSize,
       showLockScreenLyrics,
+      liveLyricPreferTitle,
       bluetoothCarLyrics,
       defaultPlaylistSort,
       keepScreenOnMode,
@@ -1222,6 +1238,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showCoverLyricsPreview: showCoverLyricsPreview.value,
       coverLyricsFontSize: coverLyricsFontSize.value,
       showLockScreenLyrics: showLockScreenLyrics.value,
+      liveLyricPreferTitle: liveLyricPreferTitle.value,
       bluetoothCarLyrics: bluetoothCarLyrics.value,
       defaultPlaylistSort: sanitizeDefaultPlaylistSort(defaultPlaylistSort.value),
       keepScreenOnMode: sanitizeKeepScreenOnMode(keepScreenOnMode.value),
@@ -1335,6 +1352,7 @@ export const useSettingsStore = defineStore('settings', () => {
       coverLyricsFontSize.value = sanitizeLyricFontSize(saved.coverLyricsFontSize);
     }
     if (typeof saved.showLockScreenLyrics === 'boolean') showLockScreenLyrics.value = saved.showLockScreenLyrics;
+    if (typeof saved.liveLyricPreferTitle === 'boolean') liveLyricPreferTitle.value = saved.liveLyricPreferTitle;
     if (typeof saved.bluetoothCarLyrics === 'boolean') bluetoothCarLyrics.value = saved.bluetoothCarLyrics;
     if (saved.defaultPlaylistSort !== undefined) {
       defaultPlaylistSort.value = sanitizeDefaultPlaylistSort(saved.defaultPlaylistSort);
@@ -1485,7 +1503,7 @@ export const useSettingsStore = defineStore('settings', () => {
       void echoPlayer.setExclusiveAudioMode?.(true);
     }
     void echoPlayer.setIgnoreBriefAudioFocusLoss?.(ignoreBriefAudioFocusLoss.value);
-    void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value);
+    void echoPlayer.setNativeLiveLyricSyncEnabled?.(showLockScreenLyrics.value, liveLyricPreferTitle.value);
     void echoPlayer.setBluetoothCarLyrics?.(bluetoothCarLyrics.value);
     void echoPlayer.setAudioCacheMaxMb(audioCacheMaxMb.value);
     void echoSystem.setDesktopLyricsConfig?.({
@@ -1663,6 +1681,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showCoverLyricsPreview,
     coverLyricsFontSize,
     showLockScreenLyrics,
+    liveLyricPreferTitle,
     bluetoothCarLyrics,
     defaultPlaylistSort,
     keepScreenOnMode,

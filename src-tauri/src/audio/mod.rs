@@ -1369,7 +1369,7 @@ impl AudioEngineState {
             return Ok(());
         }
 
-        let client = http.client_for_downloads();
+        let client = http.client_for_url(raw_url, true);
         let prepared = self
             .cache
             .prepare_progressive_stream(
@@ -1743,7 +1743,7 @@ impl AudioEngineState {
         }
 
         let impulse = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            let client = http.client_for_downloads();
+            let client = http.client_for_url(&trimmed, true);
             let resp = client
                 .get(&trimmed)
                 .timeout(Duration::from_secs(20))

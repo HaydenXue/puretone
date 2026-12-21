@@ -28,7 +28,16 @@ import {
 import { isDesktopUiMode } from '@/platform/runtime';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useListenTogetherStore } from './listenTogether';
-import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
+import { executeFullWebDavSync, executeLanPluginsSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
+import {
+  getCurrentPluginPlatform,
+  importPluginRawStorage,
+  isPluginCompatibleWithPlatform,
+  shouldIncomingBundleReplaceLocal,
+  validateSyncedPluginBundle,
+  type PluginSyncApplySummary,
+  type SyncedPluginBundle,
+} from '@/services/sync/pluginSyncService';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   DEFAULT_PLUGIN_REGISTRY_ID,
@@ -439,6 +448,7 @@ export const usePluginsStore = defineStore('plugins', () => {
         };
       },
       syncLanStatsNow: () => executeLanStatsSync(),
+      syncLanPluginsNow: (includeConfigs = false) => executeLanPluginsSync({ includeConfigs: Boolean(includeConfigs) }),
       syncWebDavFullNow: () => executeFullWebDavSync(),
       scanQrCode: () => echoSystem.scanQrCode(),
       getPlayerShortcutVisible: (pluginId: string) => isPlayerShortcutVisible(pluginId),
@@ -1342,6 +1352,106 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
   }
 
+  /**
+   * Applies incoming plugin bundles from MELUNE Connect (LAN peer or WebDAV cloud) with full
+   * manifest validation, SHA-256 verification, platform compatibility checks, and opt-in config restore.
+   */
+  async function applySyncedPluginBundles(
+    rawBundles: readonly SyncedPluginBundle[],
+    options: { includeConfigs?: boolean } = {},
+  ): Promise<PluginSyncApplySummary> {
+    const summary: PluginSyncApplySummary = {
+      installed: [],
+      updated: [],
+      skippedIncompatible: [],
+      skippedInvalid: [],
+      skippedOlder: 0,
+      configsRestored: 0,
+    };
+    if (!Array.isArray(rawBundles) || rawBundles.length === 0) return summary;
+
+    const currentPlatform = getCurrentPluginPlatform();
+    const restoreConfigs = Boolean(options.includeConfigs);
+    let mutated = false;
+
+    for (const raw of rawBundles) {
+      const bundle = validateSyncedPluginBundle(raw);
+      if (!bundle) {
+        const rawId = String((raw as any)?.manifest?.id || 'unknown');
+        summary.skippedInvalid.push(rawId);
+        continue;
+      }
+      if (!isAppVersionCompatible(bundle.manifest) || !isPluginCompatibleWithPlatform(bundle.manifest, currentPlatform)) {
+        summary.skippedIncompatible.push(bundle.manifest.name || bundle.manifest.id);
+        continue;
+      }
+
+      const existingIdx = installed.value.findIndex((p) => p.manifest.id === bundle.manifest.id);
+      const existing = existingIdx >= 0 ? installed.value[existingIdx] : undefined;
+      const decision = shouldIncomingBundleReplaceLocal(existing, bundle);
+
+      let restoredKeys = 0;
+      if (restoreConfigs && bundle.configs && Object.keys(bundle.configs).length > 0) {
+        restoredKeys = await importPluginRawStorage(bundle.manifest.id, bundle.configs);
+        summary.configsRestored += restoredKeys;
+      }
+
+      if (decision === 'skip') {
+        summary.skippedOlder += 1;
+        // If user opted into config sync and configs were updated for an existing active plugin, hot-reload it
+        if (restoredKeys > 0 && existing && existing.enabled && !safeMode.value) {
+          bindHostBridge();
+          await pluginRuntime.loadPlugin(existing);
+        }
+        continue;
+      }
+
+      const now = Date.now();
+      const record: InstalledMelunePlugin = {
+        manifest: { ...bundle.manifest, sha256: bundle.sha256 },
+        code: bundle.code,
+        sourceUrl: bundle.sourceUrl || existing?.sourceUrl || `sync://${bundle.manifest.id}.melune`,
+        registryUrl: bundle.registryUrl || existing?.registryUrl,
+        enabled: existing ? existing.enabled : bundle.enabled !== false,
+        installedAt: existing ? existing.installedAt : now,
+        updatedAt: Math.max(bundle.updatedAt || now, now),
+        grantedPermissions: [...bundle.manifest.permissions],
+      };
+
+      if (existingIdx >= 0) {
+        installed.value.splice(existingIdx, 1, record);
+        summary.updated.push(record.manifest.name || record.manifest.id);
+      } else {
+        installed.value.unshift(record);
+        summary.installed.push(record.manifest.name || record.manifest.id);
+      }
+      mutated = true;
+
+      if (
+        isDefaultLibraryPlugin(record) &&
+        !libraryPinnedIds.value.includes(record.manifest.id) &&
+        !libraryDismissedIds.value.includes(record.manifest.id)
+      ) {
+        libraryPinnedIds.value.push(record.manifest.id);
+        await persistMeta();
+      }
+
+      if (!safeMode.value && record.enabled) {
+        bindHostBridge();
+        await pluginRuntime.loadPlugin(record);
+      }
+    }
+
+    if (mutated) {
+      await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
+      runtimeTick.value += 1;
+    } else if (summary.configsRestored > 0) {
+      runtimeTick.value += 1;
+    }
+
+    return summary;
+  }
+
   async function exportPluginBundle(pluginId: string): Promise<boolean> {
     const ui = useUiStore();
     const record = installed.value.find((p) => p.manifest.id === pluginId);
@@ -1770,6 +1880,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     getPluginWorkbenchRoute,
     enqueueMediaDownload,
     installLocalPluginBundle,
+    applySyncedPluginBundles,
     requestLocalPluginImportReview,
     cancelLocalImportReview,
     confirmLocalPluginImport,

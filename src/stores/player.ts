@@ -66,7 +66,62 @@ export function isLocalTrackSong(song?: Partial<Song> | null): boolean {
   if (rawHash.startsWith('local_') || rawHash.startsWith('local:') || rawId.startsWith('local_') || rawId.startsWith('local:')) {
     return true;
   }
-  return !rawHash && Boolean(song.resolvedUrl);
+  return false;
+}
+
+export function isExternalPluginSong(song?: Partial<Song> | null): boolean {
+  if (!song) return false;
+  if (isLocalTrackSong(song)) return false;
+  const rawHash = String(song.hash || '').trim();
+  if (rawHash) return false;
+  if (String(song.sourcePluginId || '').trim()) return true;
+  const rawId = String(song.id || '').trim().toLowerCase();
+  return rawId.startsWith('msrv:') || rawId.startsWith('ext:') || rawId.startsWith('external:') || Boolean(song.resolvedUrl);
+}
+
+export function usesLocalFavoriteVault(song?: Partial<Song> | null): boolean {
+  if (!song) return false;
+  if (isLocalTrackSong(song) || isExternalPluginSong(song)) return true;
+  return !String(song.hash || '').trim() && Boolean(String(song.id || '').trim());
+}
+
+export function getExternalSourceLabel(song?: Partial<Song> | null): string {
+  if (!song) return '';
+  if (isLocalTrackSong(song)) return '本地';
+  const pid = String(song.sourcePluginId || '').trim().toLowerCase();
+  const rawId = String(song.id || '').trim().toLowerCase();
+  if (pid === 'melune-media-server' || rawId.startsWith('msrv:')) return '私有曲库';
+  const rawTag = String(song.sourceTag || '').trim();
+  if (rawTag) {
+    const head = rawTag.split(/[·|｜/]/)[0]?.trim() || rawTag;
+    return head.slice(0, 12);
+  }
+  return pid ? '扩展源' : '';
+}
+
+/**
+ * Strips volatile expiring HTTP stream URLs / auth headers from external plugin tracks
+ * before saving to favorites or local custom playlists so future replays always resolve fresh streams.
+ */
+export function sanitizeSongForVaultStorage(song: Song): Song {
+  const isLocal = isLocalTrackSong(song);
+  if (isLocal) {
+    return {
+      ...song,
+      addedAt: song.addedAt || Date.now(),
+    };
+  }
+  const sourceLabel = getExternalSourceLabel(song);
+  const cleaned: Song = {
+    ...song,
+    sourceTag: song.sourceTag || sourceLabel || undefined,
+    addedAt: song.addedAt || Date.now(),
+  };
+  if (cleaned.resolvedUrl && /^https?:\/\//i.test(cleaned.resolvedUrl)) {
+    delete cleaned.resolvedUrl;
+    delete cleaned.resolvedHeaders;
+  }
+  return cleaned;
 }
 
 export function getLocalFavoriteKey(song?: Partial<Song> | null): string {
@@ -701,7 +756,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function isSongFavorite(song?: Partial<Song> | null): boolean {
     if (!song) return false;
-    if (isLocalTrackSong(song)) {
+    if (usesLocalFavoriteVault(song)) {
       const lk = getLocalFavoriteKey(song);
       return Boolean(lk && localFavoriteKeys.value.has(lk));
     }
@@ -2790,24 +2845,143 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  async function refreshFavoriteFileId(targetHashLower: string) {
-    if (!favoriteListId.value) return;
-    try {
-      const page = await kugouApi.getPlaylistTracksPaged({
-        listId: favoriteListId.value,
-        globalCollectionId: favoriteGlobalId.value,
-        page: 1,
-        pagesize: 30,
-      });
-      for (const s of page.songs) {
-        if (s.hash && s.hash.toLowerCase() === targetHashLower && s.fileId) {
-          favoriteFileIds.value.set(targetHashLower, s.fileId);
-          break;
-        }
-      }
-    } catch {
-      // non-fatal
+  const pendingFavoriteFileIdLookups = new Map<string, Promise<{ fileId?: number; scannedAll: boolean }>>();
+
+  function extractAddedTrackFileId(body: any): number {
+    if (!body || typeof body !== 'object') return 0;
+    const candidates = [
+      body?.data?.[0]?.fileid,
+      body?.data?.[0]?.file_id,
+      body?.data?.fileid,
+      body?.data?.file_id,
+      body?.data?.info?.[0]?.fileid,
+      body?.info?.[0]?.fileid,
+    ];
+    for (const c of candidates) {
+      const n = Number(c || 0);
+      if (Number.isFinite(n) && n > 0) return n;
     }
+    return 0;
+  }
+
+  async function refreshFavoriteFileId(
+    targetHashLower: string,
+    options?: { allowFullScan?: boolean },
+  ): Promise<{ fileId?: number; scannedAll: boolean }> {
+    if (!favoriteListId.value) return { scannedAll: false };
+    const allowFullScan = Boolean(options?.allowFullScan);
+    const run = async (): Promise<{ fileId?: number; scannedAll: boolean }> => {
+      const recordMatches = (songs: Song[]): number | undefined => {
+        let hit: number | undefined;
+        for (const s of songs) {
+          const h = s.hash?.toLowerCase();
+          if (h && s.fileId && s.fileId > 0) {
+            favoriteFileIds.value.set(h, s.fileId);
+            if (h === targetHashLower) hit = s.fileId;
+          }
+        }
+        return hit;
+      };
+      try {
+        // KuGou appends newly favorited songs to the END of "我喜欢" (oldest-first ordering!),
+        // so probe page 1 AND the last page immediately instead of only checking the oldest 30 tracks (Issue #70).
+        const page1 = await kugouApi.getPlaylistTracksPaged({
+          listId: favoriteListId.value,
+          globalCollectionId: favoriteGlobalId.value,
+          page: 1,
+          pagesize: 50,
+        });
+        const hit1 = recordMatches(page1.songs);
+        if (hit1) return { fileId: hit1, scannedAll: page1.total <= 50 };
+
+        const total = Math.max(page1.total || 0, page1.songs.length);
+        if (total > 50) {
+          const lastPageNum = Math.ceil(total / 50);
+          const lastPage = await kugouApi.getPlaylistTracksPaged({
+            listId: favoriteListId.value,
+            globalCollectionId: favoriteGlobalId.value,
+            page: lastPageNum,
+            pagesize: 50,
+          });
+          const hitLast = recordMatches(lastPage.songs);
+          if (hitLast) return { fileId: hitLast, scannedAll: false };
+          if (lastPageNum > 2) {
+            const prevPage = await kugouApi.getPlaylistTracksPaged({
+              listId: favoriteListId.value,
+              globalCollectionId: favoriteGlobalId.value,
+              page: lastPageNum - 1,
+              pagesize: 50,
+            });
+            const hitPrev = recordMatches(prevPage.songs);
+            if (hitPrev) return { fileId: hitPrev, scannedAll: false };
+          }
+        }
+
+        if (allowFullScan) {
+          // Wait briefly for KuGou CDN replication if user just clicked favorite -> unfavorite rapidly
+          await new Promise((r) => setTimeout(r, 450));
+          const all = await kugouApi.fetchAllPlaylistTracks({
+            listId: favoriteListId.value,
+            globalCollectionId: favoriteGlobalId.value,
+            isOwner: true,
+          });
+          const hitAll = recordMatches(all.songs);
+          return { fileId: hitAll, scannedAll: true };
+        }
+        return { scannedAll: total <= 50 };
+      } catch {
+        return { scannedAll: false };
+      }
+    };
+
+    const existing = pendingFavoriteFileIdLookups.get(targetHashLower);
+    if (existing && !allowFullScan) {
+      return existing;
+    }
+    const p = run().finally(() => {
+      if (pendingFavoriteFileIdLookups.get(targetHashLower) === p) {
+        pendingFavoriteFileIdLookups.delete(targetHashLower);
+      }
+    });
+    pendingFavoriteFileIdLookups.set(targetHashLower, p);
+    return p;
+  }
+
+  function exportSyncableExternalFavorites(): Song[] {
+    return localFavorites.value
+      .filter((s) => Boolean(s) && !isLocalTrackSong(s))
+      .map((s) => sanitizeSongForVaultStorage(s));
+  }
+
+  function mergeIncomingExternalFavorites(remoteSongs: Song[]): number {
+    if (!Array.isArray(remoteSongs) || !remoteSongs.length) return 0;
+    const existingByKey = new Map<string, Song>();
+    for (const s of localFavorites.value) {
+      const lk = getLocalFavoriteKey(s);
+      if (lk) existingByKey.set(lk, s);
+    }
+    let added = 0;
+    for (const raw of remoteSongs) {
+      if (!raw || isLocalTrackSong(raw)) continue;
+      const clean = sanitizeSongForVaultStorage(raw);
+      const lk = getLocalFavoriteKey(clean);
+      if (!lk) continue;
+      const prev = existingByKey.get(lk);
+      if (!prev) {
+        existingByKey.set(lk, clean);
+        added += 1;
+      } else if ((clean.addedAt || 0) > (prev.addedAt || 0)) {
+        existingByKey.set(lk, { ...prev, ...clean });
+      }
+    }
+    if (added > 0) {
+      localFavorites.value = Array.from(existingByKey.values()).sort(
+        (a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0),
+      );
+      void echoSystem.kvSetJson(LOCAL_FAVORITES_KEY, localFavorites.value);
+      syncCarBrowseCollections();
+    }
+    return added;
   }
 
   function syncFavoriteSnapshotVersion(favKey: string) {
@@ -2855,23 +3029,26 @@ export const usePlayerStore = defineStore('player', () => {
     const ui = useUiStore();
     const accounts = useAccountsStore();
 
-    // 1. Local scanned device tracks: persist cleanly in dedicated local favorites (no KuGou cloud login needed!)
-    if (isLocalTrackSong(song)) {
+    // 1. Local device files & cross-source external plugin tracks (YouTube / Bilibili / NAS / NetEase / QQ):
+    //    Persist cleanly in unified fused favorites without requiring KuGou cloud hashes or storing expiring stream URLs!
+    if (usesLocalFavoriteVault(song)) {
       const lk = getLocalFavoriteKey(song);
       if (!lk) return;
+      const sourceLabel = getExternalSourceLabel(song);
       const existingIdx = localFavorites.value.findIndex((s) => getLocalFavoriteKey(s) === lk);
       if (existingIdx >= 0) {
         echoSystem.haptic('selection');
         localFavorites.value = localFavorites.value.filter((_, idx) => idx !== existingIdx);
         void echoSystem.kvSetJson(LOCAL_FAVORITES_KEY, localFavorites.value);
         syncCarBrowseCollections();
-        ui.showToast('已从“我喜欢”移除本地歌曲');
+        ui.showToast(isLocalTrackSong(song) ? '已从“我喜欢”移除本地歌曲' : `已从“我喜欢”移除${sourceLabel ? ` (${sourceLabel})` : ''}`);
       } else {
         echoSystem.haptic('success');
-        localFavorites.value = [{ ...song, addedAt: Date.now() }, ...localFavorites.value];
+        const sanitized = sanitizeSongForVaultStorage(song);
+        localFavorites.value = [sanitized, ...localFavorites.value];
         void echoSystem.kvSetJson(LOCAL_FAVORITES_KEY, localFavorites.value);
         syncCarBrowseCollections();
-        ui.showToast('已加入本地“我喜欢”');
+        ui.showToast(isLocalTrackSong(song) ? '已加入“我喜欢”（本地）' : `已加入“我喜欢”${sourceLabel ? `（${sourceLabel}）` : ''}`);
       }
       return;
     }
@@ -2904,10 +3081,21 @@ export const usePlayerStore = defineStore('player', () => {
 
     if (favoriteHashes.value.has(key)) {
       echoSystem.haptic('selection');
+      // Wait for any in-flight fileId lookup triggered by an immediate prior favorite tap (Issue #70)
+      const pendingLookup = pendingFavoriteFileIdLookups.get(key);
+      if (pendingLookup) {
+        await pendingLookup.catch(() => {});
+      }
       let fileId = song.fileId || favoriteFileIds.value.get(key);
+      let cloudConfirmedAbsent = false;
       if (!fileId) {
-        await refreshFavoriteFileId(key);
-        fileId = favoriteFileIds.value.get(key);
+        const lookup = await refreshFavoriteFileId(key, { allowFullScan: true });
+        fileId = lookup.fileId || favoriteFileIds.value.get(key);
+        cloudConfirmedAbsent = !fileId && lookup.scannedAll;
+      }
+      if (!fileId && !cloudConfirmedAbsent) {
+        ui.showToast('未能获取云端歌曲编号，请稍后重试取消收藏', 2600);
+        return;
       }
       try {
         if (fileId) {
@@ -2922,20 +3110,24 @@ export const usePlayerStore = defineStore('player', () => {
         favoriteFileIds.value.delete(key);
         favoriteHashes.value = new Set(favoriteHashes.value);
         const nextSnap = await removeSongsFromPlaylistSnapshot(favSnapKey, [{ ...song, fileId }]);
-        if (nextSnap?.songs?.length) {
-          const nextCover =
-            resolveFavoriteQuickPlaySongs(nextSnap.songs).find((s) => Boolean(String(s.coverUrl || '').trim()))?.coverUrl ||
-            '';
-          if (nextCover) {
-            void import('./playlists')
-              .then(({ usePlaylistsStore }) => {
-                usePlaylistsStore().updateFavoriteCover(nextCover);
-              })
-              .catch(() => {});
-          }
-        }
+        void import('./playlists')
+          .then(({ usePlaylistsStore }) => {
+            const ps = usePlaylistsStore();
+            const fav = ps.favoritePlaylist;
+            if (fav) {
+              fav.trackCount = Math.max(0, (fav.trackCount || 0) - 1);
+            }
+            if (nextSnap?.songs?.length) {
+              const nextCover =
+                resolveFavoriteQuickPlaySongs(nextSnap.songs).find((s) => Boolean(String(s.coverUrl || '').trim()))?.coverUrl ||
+                '';
+              if (nextCover) ps.updateFavoriteCover(nextCover);
+            }
+            ps.playlistMutationSeq += 1;
+          })
+          .catch(() => {});
         syncFavoriteSnapshotVersion(favSnapKey);
-        ui.showToast(fileId ? '已从“我喜欢”移除' : '已取消红心标记');
+        ui.showToast('已从“我喜欢”移除');
       } catch {
         ui.showToast('取消收藏失败，请检查网络');
       }
@@ -2955,18 +3147,27 @@ export const usePlayerStore = defineStore('player', () => {
         ui.showToast(String(b.error || b.errmsg || '收藏失败，请检查登录状态'));
         return;
       }
+      const returnedFileId = extractAddedTrackFileId(b);
+      if (returnedFileId > 0) {
+        favoriteFileIds.value.set(key, returnedFileId);
+      }
+      const stampedSong = returnedFileId > 0 ? { ...song, fileId: returnedFileId, addedAt: Date.now() } : { ...song, addedAt: Date.now() };
       favoriteHashes.value.add(key);
       favoriteHashes.value = new Set(favoriteHashes.value);
-      await prependSongsToPlaylistSnapshot(favSnapKey, [song]);
-      if (song.coverUrl) {
-        void import('./playlists')
-          .then(({ usePlaylistsStore }) => {
-            usePlaylistsStore().updateFavoriteCover(song.coverUrl);
-          })
-          .catch(() => {});
-      }
+      await prependSongsToPlaylistSnapshot(favSnapKey, [stampedSong]);
+      void import('./playlists')
+        .then(({ usePlaylistsStore }) => {
+          const ps = usePlaylistsStore();
+          const fav = ps.favoritePlaylist;
+          if (fav) fav.trackCount = (fav.trackCount || 0) + 1;
+          if (song.coverUrl) ps.updateFavoriteCover(song.coverUrl);
+          ps.playlistMutationSeq += 1;
+        })
+        .catch(() => {});
       clearCachedResolvedStream(song);
-      void refreshFavoriteFileId(key);
+      if (!returnedFileId) {
+        void refreshFavoriteFileId(key);
+      }
       syncFavoriteSnapshotVersion(favSnapKey);
 
       // Respectful KuGou Concept Favorite-to-Unlock: if this gray/trial/stalled track is active, immediately re-resolve!
@@ -3305,6 +3506,8 @@ export const usePlayerStore = defineStore('player', () => {
     syncFavoritesFromPlaylist,
     ensureFavoriteListReady,
     toggleFavorite,
+    exportSyncableExternalFavorites,
+    mergeIncomingExternalFavorites,
     setSleepTimer,
     clearSleepTimer,
     clearRecentPlays,

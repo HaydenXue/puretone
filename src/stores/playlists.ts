@@ -18,12 +18,51 @@ import {
   writePlaylistSnapshot,
 } from '@/services/playback/playlistSnapshotCache';
 import { useAccountsStore } from './accounts';
-import { usePlayerStore } from './player';
+import { getLocalFavoriteKey, sanitizeSongForVaultStorage, usePlayerStore } from './player';
 
 const PLAYLISTS_LIST_PREFIX = 'playlists.list.v1:';
 const FAVORITE_COVER_PREFIX = 'playlists.favCover.v1:';
+const LOCAL_CUSTOM_PLAYLISTS_KEY = 'playlists.localCustom.v1';
 const PENDING_GUARD_TTL_MS = 25_000;
 const CLOUD_RECONCILE_DELAY_MS = 1800;
+
+export interface LocalCustomPlaylistRecord {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: number;
+  updatedAt: number;
+  tracks: Song[];
+}
+
+export function isLocalCustomPlaylistId(id?: string | null): boolean {
+  return String(id || '').trim().startsWith('localpl_');
+}
+
+function getLocalPlaylistTrackKey(song: Partial<Song> | null | undefined): string {
+  if (!song) return '';
+  const h = String(song.hash || '').trim().toLowerCase();
+  if (h) return `hash:${h}`;
+  return getLocalFavoriteKey(song);
+}
+
+function toLocalCustomSummary(rec: LocalCustomPlaylistRecord): PlaylistSummary {
+  const firstCover = (rec.tracks || []).find((s) => Boolean(String(s?.coverUrl || '').trim()))?.coverUrl || '';
+  return {
+    id: rec.id,
+    listId: rec.id,
+    globalCollectionId: rec.id,
+    name: rec.name,
+    coverUrl: firstCover,
+    trackCount: Array.isArray(rec.tracks) ? rec.tracks.length : 0,
+    creator: '弥音本地歌单',
+    description: rec.description || '',
+    isFavorite: false,
+    isOwner: true,
+    isPrivate: true,
+    isLocalCustom: true,
+  };
+}
 
 /** Picks the newest liked track's cover URL (respecting KuGou's oldest-first ordering). */
 export function pickLatestFavoriteCover(tracks: readonly Song[]): string {
@@ -218,6 +257,8 @@ export async function mirrorPlaylistSnapshotOnIdUpgrade(
 
 export const usePlaylistsStore = defineStore('playlists', () => {
   const playlists = ref<PlaylistSummary[]>([]);
+  const localCustomPlaylists = ref<LocalCustomPlaylistRecord[]>([]);
+  let localCustomHydrated = false;
   const loading = ref(false);
   const loadedUserId = ref('');
   const lastSyncError = ref('');
@@ -234,20 +275,116 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   const accounts = useAccountsStore();
   const player = usePlayerStore();
 
-  const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
-  const createdPlaylists = computed(() =>
-    playlists.value.filter((p) => !p.isFavorite && p.isOwner !== false),
+  const localCustomSummaries = computed<PlaylistSummary[]>(() =>
+    localCustomPlaylists.value.map(toLocalCustomSummary),
   );
+
+  const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
+  const createdPlaylists = computed(() => [
+    ...localCustomSummaries.value,
+    ...playlists.value.filter((p) => !p.isFavorite && p.isOwner !== false),
+  ]);
   const collectedPlaylists = computed(() =>
     playlists.value.filter((p) => !p.isFavorite && p.isOwner === false),
   );
-  /** All playlists the user can add songs into ("我喜欢" first, then all self-created playlists). */
+  /** All playlists the user can add songs into ("我喜欢" first, then local custom + self-created cloud playlists). */
   const editablePlaylists = computed<PlaylistSummary[]>(() => {
     const out: PlaylistSummary[] = [];
     if (favoritePlaylist.value) out.push(favoritePlaylist.value);
     out.push(...createdPlaylists.value);
     return out;
   });
+
+  async function hydrateLocalCustomPlaylists(force = false): Promise<LocalCustomPlaylistRecord[]> {
+    if (localCustomHydrated && !force) return localCustomPlaylists.value;
+    try {
+      const saved = await echoSystem.kvGetJson<LocalCustomPlaylistRecord[]>(LOCAL_CUSTOM_PLAYLISTS_KEY, []);
+      if (Array.isArray(saved)) {
+        localCustomPlaylists.value = saved
+          .filter((r) => Boolean(r && isLocalCustomPlaylistId(r.id) && r.name))
+          .map((r) => ({
+            id: String(r.id),
+            name: String(r.name).trim(),
+            description: String(r.description || ''),
+            createdAt: Number(r.createdAt || Date.now()),
+            updatedAt: Number(r.updatedAt || r.createdAt || Date.now()),
+            tracks: Array.isArray(r.tracks) ? r.tracks : [],
+          }));
+      }
+    } catch {
+      // non-fatal
+    }
+    localCustomHydrated = true;
+    return localCustomPlaylists.value;
+  }
+
+  function persistLocalCustomPlaylistsNow() {
+    void echoSystem.kvSetJson(LOCAL_CUSTOM_PLAYLISTS_KEY, localCustomPlaylists.value);
+  }
+
+  function getLocalPlaylistTracks(id: string): Song[] {
+    const rec = localCustomPlaylists.value.find((r) => r.id === id);
+    return rec ? [...rec.tracks] : [];
+  }
+
+  function exportLocalPlaylistsForSync(): LocalCustomPlaylistRecord[] {
+    return localCustomPlaylists.value.map((r) => ({
+      ...r,
+      tracks: (r.tracks || []).map((s) => sanitizeSongForVaultStorage(s)),
+    }));
+  }
+
+  function mergeIncomingLocalPlaylists(remoteList: LocalCustomPlaylistRecord[]): number {
+    if (!Array.isArray(remoteList) || !remoteList.length) return 0;
+    const byId = new Map<string, LocalCustomPlaylistRecord>();
+    for (const local of localCustomPlaylists.value) {
+      byId.set(local.id, { ...local, tracks: [...(local.tracks || [])] });
+    }
+    let changed = 0;
+    for (const remote of remoteList) {
+      if (!remote || !isLocalCustomPlaylistId(remote.id) || !String(remote.name || '').trim()) continue;
+      const existing = byId.get(remote.id);
+      if (!existing) {
+        byId.set(remote.id, {
+          id: remote.id,
+          name: String(remote.name).trim(),
+          description: String(remote.description || ''),
+          createdAt: Number(remote.createdAt || Date.now()),
+          updatedAt: Number(remote.updatedAt || Date.now()),
+          tracks: Array.isArray(remote.tracks) ? remote.tracks.map(sanitizeSongForVaultStorage) : [],
+        });
+        changed += 1;
+        continue;
+      }
+      const seen = new Set(existing.tracks.map((t) => getLocalPlaylistTrackKey(t)).filter(Boolean));
+      let trackAdded = false;
+      for (const rt of Array.isArray(remote.tracks) ? remote.tracks : []) {
+        const clean = sanitizeSongForVaultStorage(rt);
+        const key = getLocalPlaylistTrackKey(clean);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        existing.tracks.push(clean);
+        trackAdded = true;
+      }
+      if ((remote.updatedAt || 0) > (existing.updatedAt || 0)) {
+        existing.name = String(remote.name).trim() || existing.name;
+        existing.description = remote.description ?? existing.description;
+        existing.updatedAt = Number(remote.updatedAt) || existing.updatedAt;
+        changed += 1;
+      } else if (trackAdded) {
+        existing.updatedAt = Math.max(existing.updatedAt, Number(remote.updatedAt) || Date.now());
+        changed += 1;
+      }
+    }
+    if (changed > 0) {
+      localCustomPlaylists.value = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+      persistLocalCustomPlaylistsNow();
+      playlistMutationSeq.value += 1;
+    }
+    return changed;
+  }
+
+  void hydrateLocalCustomPlaylists();
 
   function clearReconcileTimers() {
     for (const timer of reconcileTimers.values()) {
@@ -345,6 +482,9 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   function findById(globalOrListId: string): PlaylistSummary | null {
     const clean = String(globalOrListId || '').trim();
     if (!clean) return null;
+    if (isLocalCustomPlaylistId(clean)) {
+      return localCustomSummaries.value.find((p) => p.id === clean) || null;
+    }
     return (
       playlists.value.find(
         (p) => p.globalCollectionId === clean || p.listId === clean || p.id === clean,
@@ -420,9 +560,33 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     }
   }
 
-  async function createPlaylist(options: { name: string; isPrivate?: boolean }): Promise<PlaylistSummary | null> {
+  async function createPlaylist(options: {
+    name: string;
+    isPrivate?: boolean;
+    localOnly?: boolean;
+    description?: string;
+  }): Promise<PlaylistSummary | null> {
     const cleanName = options.name.trim();
     if (!cleanName) return null;
+
+    if (options.localOnly || !accounts.isLoggedIn) {
+      await hydrateLocalCustomPlaylists();
+      const now = Date.now();
+      const rand = Math.random().toString(36).slice(2, 8);
+      const rec: LocalCustomPlaylistRecord = {
+        id: `localpl_${now}_${rand}`,
+        name: cleanName,
+        description: String(options.description || '').trim(),
+        createdAt: now,
+        updatedAt: now,
+        tracks: [],
+      };
+      localCustomPlaylists.value = [rec, ...localCustomPlaylists.value];
+      persistLocalCustomPlaylistsNow();
+      playlistMutationSeq.value += 1;
+      return toLocalCustomSummary(rec);
+    }
+
     const res = await kugouApi.createPlaylist(cleanName, Boolean(options.isPrivate));
     if (!res.ok) {
       throw new Error(res.message || '创建歌单失败');
@@ -479,6 +643,20 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   }): Promise<boolean> {
     const cleanName = options.name.trim();
     if (!options.listId || !cleanName) return false;
+    if (isLocalCustomPlaylistId(options.listId)) {
+      await hydrateLocalCustomPlaylists();
+      const idx = localCustomPlaylists.value.findIndex((r) => r.id === options.listId);
+      if (idx < 0) return false;
+      localCustomPlaylists.value[idx] = {
+        ...localCustomPlaylists.value[idx],
+        name: cleanName,
+        description: options.intro !== undefined ? options.intro : localCustomPlaylists.value[idx].description,
+        updatedAt: Date.now(),
+      };
+      persistLocalCustomPlaylistsNow();
+      playlistMutationSeq.value += 1;
+      return true;
+    }
     const target = playlists.value.find((p) => p.listId === options.listId || p.id === options.listId);
     const res = await kugouApi.updatePlaylist({
       listId: options.listId,
@@ -505,9 +683,17 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     return true;
   }
 
-  async function deletePlaylist(pl: Pick<PlaylistSummary, 'id' | 'listId' | 'globalCollectionId'>): Promise<boolean> {
+  async function deletePlaylist(pl: Pick<PlaylistSummary, 'id' | 'listId' | 'globalCollectionId' | 'isLocalCustom'>): Promise<boolean> {
     const targetListId = pl.listId || pl.id;
     if (!targetListId) return false;
+    if (pl.isLocalCustom || isLocalCustomPlaylistId(targetListId) || isLocalCustomPlaylistId(pl.id)) {
+      await hydrateLocalCustomPlaylists();
+      const targetId = isLocalCustomPlaylistId(pl.id) ? pl.id : targetListId;
+      localCustomPlaylists.value = localCustomPlaylists.value.filter((r) => r.id !== targetId);
+      persistLocalCustomPlaylistsNow();
+      playlistMutationSeq.value += 1;
+      return true;
+    }
     const res = await kugouApi.deletePlaylist(targetListId);
     if (!res.ok) {
       throw new Error(res.message || '删除歌单失败');
@@ -594,13 +780,40 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     const targetListId = playlist.listId || playlist.id;
     if (!targetListId || !songs.length) return 0;
 
+    if (playlist.isLocalCustom || isLocalCustomPlaylistId(targetListId) || isLocalCustomPlaylistId(playlist.id)) {
+      await hydrateLocalCustomPlaylists();
+      const targetId = isLocalCustomPlaylistId(playlist.id) ? playlist.id : targetListId;
+      const idx = localCustomPlaylists.value.findIndex((r) => r.id === targetId);
+      if (idx < 0) return 0;
+      const rec = localCustomPlaylists.value[idx];
+      const existingKeys = new Set(rec.tracks.map((t) => getLocalPlaylistTrackKey(t)).filter(Boolean));
+      const toPrepend: Song[] = [];
+      for (const s of songs) {
+        if (!s) continue;
+        const clean = sanitizeSongForVaultStorage(s);
+        const key = getLocalPlaylistTrackKey(clean);
+        if (key && existingKeys.has(key)) continue;
+        if (key) existingKeys.add(key);
+        toPrepend.push(clean);
+      }
+      if (!toPrepend.length) return 0;
+      localCustomPlaylists.value[idx] = {
+        ...rec,
+        tracks: [...toPrepend, ...rec.tracks],
+        updatedAt: Date.now(),
+      };
+      persistLocalCustomPlaylistsNow();
+      playlistMutationSeq.value += 1;
+      return toPrepend.length;
+    }
+
     const validSongs: Song[] = [];
     let skippedLocal = 0;
     for (const s of songs) {
       if (s?.hash) {
         validSongs.push(s);
       } else if (s) {
-        // Smart cloud catalog matching for local/NAS tracks lacking a KuGou cloud hash
+        // Smart cloud catalog matching for local/NAS/external tracks lacking a KuGou cloud hash
         const matched = await matchLocalSongToKugouCloud(s);
         if (matched?.hash) {
           validSongs.push(matched);
@@ -612,7 +825,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
 
     if (!validSongs.length) {
       if (skippedLocal > 0) {
-        throw new Error('本地曲目未匹配到在线正版曲库，可先将其上传至「私人音乐云盘」后再加入云歌单');
+        throw new Error('该外部/本地曲目未命中酷狗云库，请将其加入「弥音本地歌单」（支持全源混装并可 WebDAV 同步）');
       }
       return 0;
     }
@@ -694,11 +907,33 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   }
 
   async function removeSongsFromPlaylist(
-    playlist: Pick<PlaylistSummary, 'id' | 'listId' | 'isFavorite'> & { globalCollectionId?: string },
+    playlist: Pick<PlaylistSummary, 'id' | 'listId' | 'isFavorite' | 'isLocalCustom'> & { globalCollectionId?: string },
     songs: Song[],
   ): Promise<number> {
     const targetListId = playlist.listId || playlist.id;
     if (!targetListId || !songs.length) return 0;
+
+    if (playlist.isLocalCustom || isLocalCustomPlaylistId(targetListId) || isLocalCustomPlaylistId(playlist.id)) {
+      await hydrateLocalCustomPlaylists();
+      const targetId = isLocalCustomPlaylistId(playlist.id) ? playlist.id : targetListId;
+      const idx = localCustomPlaylists.value.findIndex((r) => r.id === targetId);
+      if (idx < 0) return 0;
+      const rec = localCustomPlaylists.value[idx];
+      const dropKeys = new Set(songs.map((s) => getLocalPlaylistTrackKey(s)).filter(Boolean));
+      const before = rec.tracks.length;
+      const nextTracks = rec.tracks.filter((t) => !dropKeys.has(getLocalPlaylistTrackKey(t)));
+      const removed = before - nextTracks.length;
+      if (removed > 0) {
+        localCustomPlaylists.value[idx] = {
+          ...rec,
+          tracks: nextTracks,
+          updatedAt: Date.now(),
+        };
+        persistLocalCustomPlaylistsNow();
+        playlistMutationSeq.value += 1;
+      }
+      return removed;
+    }
 
     const found = playlists.value.find(
       (p) =>
@@ -833,6 +1068,8 @@ export const usePlaylistsStore = defineStore('playlists', () => {
 
   return {
     playlists,
+    localCustomPlaylists,
+    localCustomSummaries,
     loading,
     lastSyncError,
     playlistMutationSeq,
@@ -841,6 +1078,10 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     createdPlaylists,
     collectedPlaylists,
     editablePlaylists,
+    hydrateLocalCustomPlaylists,
+    getLocalPlaylistTracks,
+    exportLocalPlaylistsForSync,
+    mergeIncomingLocalPlaylists,
     reset,
     findById,
     isCollected,

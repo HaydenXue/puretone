@@ -228,6 +228,8 @@ async function handleSkip() {
     <div
       v-if="info"
       class="fixed inset-0 z-[95] flex flex-col justify-end lg-scrim"
+      data-tv-scope="global-modal"
+      data-update-modal
       @click="close"
     >
       <div class="lg-sheet-slide" @click.stop>
@@ -270,6 +272,8 @@ async function handleSkip() {
             v-if="!downloading"
             type="button"
             class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap shrink-0"
+            data-tv-focusable
+            data-tv-modal-close
             @click="close"
           >
             <Icon :icon="iconX" class="w-4 h-4" />
@@ -310,6 +314,7 @@ async function handleSkip() {
                   type="button"
                   class="h-6 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text border-0 am-tap"
                   data-mobile-update-switch-node
+                  data-tv-focusable
                   @click="handleSwitchNode"
                 >
                   换线路
@@ -336,6 +341,9 @@ async function handleSkip() {
             type="button"
             class="w-full h-12 rounded-[15px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center am-tap"
             :disabled="downloading"
+            data-tv-focusable
+            data-tv-autofocus
+            data-update-primary-btn
             @click="handleDownloadInstall()"
           >
             <Icon :icon="iconDownload" class="w-4.5 h-4.5 mr-2" />
@@ -365,6 +373,7 @@ async function handleSkip() {
               v-else
               type="button"
               class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center am-tap"
+              data-tv-focusable
               @click="handleOpenBrowser"
             >
               <Icon :icon="iconExternalLink" class="w-4 h-4 shrink-0 mr-1.5" />
@@ -376,6 +385,7 @@ async function handleSkip() {
               class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[#ff3b30] text-[13px] font-semibold border-0 am-tap"
               :disabled="cancelling"
               data-update-cancel-btn
+              data-tv-focusable
               @click="handleCancelDownload"
             >
               {{ t('update.cancelDownload') }}
@@ -384,6 +394,7 @@ async function handleSkip() {
               v-else
               type="button"
               class="h-10 rounded-[12px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[13px] font-semibold border-0 am-tap"
+              data-tv-focusable
               @click="close"
             >
               {{ t('update.later') }}
@@ -394,6 +405,7 @@ async function handleSkip() {
             v-if="!downloading"
             type="button"
             class="w-full py-1.5 text-[12px] font-medium text-[var(--text-tertiary)] bg-transparent border-0 text-center am-tap"
+            data-tv-focusable
             @click="handleSkip"
           >
             {{ t('update.ignoreVersion', { ver: info.latestVersion }) }}
@@ -404,3 +416,14 @@ async function handleSkip() {
     </div>
   </Transition>
 </template>
+
+<style scoped>
+[data-tv-scope="global-modal"] [data-tv-focusable].is-tv-focused,
+[data-tv-scope="global-modal"] [data-tv-focusable]:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(250, 36, 60, 0.55);
+  transform: scale(1.02);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+</style>

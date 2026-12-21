@@ -787,13 +787,13 @@ onUnmounted(() => {
         class="text-[20px] font-bold tracking-tight"
         :class="props.theme === 'light' ? 'text-[var(--text-primary)]/80' : 'text-white/78'"
       >
-        {{ t('lyrics.none') }}
+        {{ player.lyrics.source === 'unsupported' ? '暂未适配歌词' : t('lyrics.none') }}
       </p>
       <p
-        class="text-[13.5px] mt-2"
+        class="text-[13.5px] mt-2 max-w-[280px] text-center leading-relaxed"
         :class="props.theme === 'light' ? 'text-[var(--text-secondary)]' : 'text-white/46'"
       >
-        {{ t('lyrics.noneSub') }}
+        {{ player.lyrics.unsupportedReason || t('lyrics.noneSub') }}
       </p>
     </div>
 

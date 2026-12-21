@@ -461,7 +461,7 @@ export async function fetchNeteaseLyricsById(ncmId: string): Promise<ParsedLyric
   return null;
 }
 
-async function fetchNeteaseFallbackLyrics(song: Song): Promise<ParsedLyrics | null> {
+async function fetchNeteaseFallbackLyrics(song: Song, strictConfidence = false): Promise<ParsedLyrics | null> {
   try {
     const rawId = String(song.id || '').trim();
     if (rawId.startsWith('ncm_') && /^\d+$/.test(rawId.slice(4))) {
@@ -496,6 +496,21 @@ async function fetchNeteaseFallbackLyrics(song: Song): Promise<ParsedLyrics | nu
     }
     const id = bestSong?.id;
     if (!id) return null;
+    if (
+      strictConfidence &&
+      !isConfidentLyricCandidate(
+        song,
+        bestSong?.name,
+        Number(bestSong?.duration || bestSong?.dt || 0),
+        Array.isArray(bestSong?.artists)
+          ? bestSong.artists.map((a: any) => a?.name || '').filter(Boolean).join('/')
+          : Array.isArray(bestSong?.ar)
+            ? bestSong.ar.map((a: any) => a?.name || '').filter(Boolean).join('/')
+            : '',
+      )
+    ) {
+      return null;
+    }
     return await fetchNeteaseLyricsById(String(id));
   } catch {
     return null;
@@ -550,7 +565,7 @@ async function downloadAndParseKugouCandidate(cand: any): Promise<ParsedLyrics |
   return parsed.lines.length > 0 ? parsed : null;
 }
 
-async function fetchKugouLyrics(song: Song): Promise<ParsedLyrics | null> {
+async function fetchKugouLyrics(song: Song, strictConfidence = false): Promise<ParsedLyrics | null> {
   try {
     const keyword = `${song.artist} - ${song.title}`.trim();
     const durationMs = Math.max(0, Math.round((song.duration || 0) * 1000));
@@ -565,6 +580,13 @@ async function fetchKugouLyrics(song: Song): Promise<ParsedLyrics | null> {
       candidates = Array.isArray(searchRes?.body?.candidates) ? searchRes.body.candidates : [];
     }
     if (!candidates.length) return null;
+
+    if (strictConfidence) {
+      candidates = candidates.filter((c) =>
+        isConfidentLyricCandidate(song, c?.song || c?.songname || '', Number(c?.duration || 0), c?.singer || ''),
+      );
+      if (!candidates.length) return null;
+    }
 
     const primary = await downloadAndParseKugouCandidate(candidates[0]);
     if (!primary) return null;
@@ -619,7 +641,7 @@ async function fetchKugouLyrics(song: Song): Promise<ParsedLyrics | null> {
   return null;
 }
 
-async function fetchLrclibFallbackLyrics(song: Song): Promise<ParsedLyrics | null> {
+async function fetchLrclibFallbackLyrics(song: Song, strictConfidence = false): Promise<ParsedLyrics | null> {
   try {
     const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(song.title)}&artist_name=${encodeURIComponent(song.artist)}`;
     const res = await nativeHttpRequest({
@@ -630,6 +652,17 @@ async function fetchLrclibFallbackLyrics(song: Song): Promise<ParsedLyrics | nul
     });
     if (res.status !== 200) return null;
     const data = JSON.parse(res.body);
+    if (
+      strictConfidence &&
+      !isConfidentLyricCandidate(
+        song,
+        data?.trackName || data?.name || '',
+        Number(data?.duration || 0) * 1000,
+        data?.artistName || '',
+      )
+    ) {
+      return null;
+    }
     const synced = String(data?.syncedLyrics || '').trim();
     if (!synced) return null;
     const parsed = parseLrcText(synced, undefined, 'lrclib');
@@ -649,6 +682,7 @@ export interface FetchLyricsOptions {
   resolvedSourcePlatform?: string;
   resolvedExternalId?: string;
   sourceTag?: string;
+  lyricsMode?: 'auto' | 'strict' | 'unsupported';
 }
 
 function isLocalAudioUriOrPath(raw?: string): boolean {
@@ -720,7 +754,78 @@ async function fetchLocalOfflineLyrics(song: Song): Promise<ParsedLyrics | null>
   }
 }
 
+function normalizeLyricMatchStr(raw?: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[（(\[【][^）)\]】]{0,48}[）)\]】]/g, ' ')
+    .replace(/[^0-9a-z\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g, '')
+    .trim();
+}
+
+export function isVideoOrUnadaptedLyricSource(song: Song, options?: FetchLyricsOptions): boolean {
+  if (song.lyricsMode === 'unsupported' || options?.lyricsMode === 'unsupported') return true;
+  if (song.hash || isLocalAudioSong(song)) return false;
+  const rawId = String(song.id || '').trim();
+  // Generic video/UGC identifier or explicitly marked video-audio stream
+  if (/^BV1[0-9A-Za-z]{9,}$/i.test(rawId) || /_BV1[0-9A-Za-z]{9,}/i.test(rawId)) return true;
+  const tag = String(options?.sourceTag || song.sourceTag || '').toLowerCase();
+  if (/(视频音频|video[\s-]*audio|ugc[\s-]*audio)/i.test(tag)) return true;
+  return false;
+}
+
+export function isStrictExternalCatalogTrack(song: Song, options?: FetchLyricsOptions): boolean {
+  if (song.lyricsMode === 'strict' || options?.lyricsMode === 'strict') return true;
+  if (song.hash) return false;
+  if (isLocalAudioSong(song)) return false;
+  if (isVideoOrUnadaptedLyricSource(song, options)) return false;
+  const pid = String(song.sourcePluginId || '').trim();
+  const id = String(song.id || '').trim().toLowerCase();
+  return Boolean(pid || id.startsWith('msrv:') || id.startsWith('ext:') || id.startsWith('external:') || song.resolvedUrl);
+}
+
+export function isConfidentLyricCandidate(
+  song: Pick<Song, 'title' | 'artist' | 'duration'>,
+  candTitle?: string,
+  candDurationMs?: number,
+  candArtist?: string,
+): boolean {
+  const targetTitle = normalizeLyricMatchStr(song.title);
+  const candidateTitle = normalizeLyricMatchStr(candTitle);
+  if (targetTitle && candidateTitle) {
+    const titleMatched =
+      candidateTitle === targetTitle ||
+      (targetTitle.length >= 2 && (candidateTitle.includes(targetTitle) || targetTitle.includes(candidateTitle)));
+    if (!titleMatched) return false;
+  }
+  const targetArtist = normalizeLyricMatchStr(song.artist);
+  const candidateArtist = normalizeLyricMatchStr(candArtist);
+  if (targetArtist && candidateArtist && targetArtist !== '未知歌手') {
+    const artistMatched =
+      candidateArtist === targetArtist ||
+      candidateArtist.includes(targetArtist) ||
+      targetArtist.includes(candidateArtist);
+    if (!artistMatched) return false;
+  }
+  const songDurMs = Math.max(0, Math.round((song.duration || 0) * 1000));
+  const cDur = Math.max(0, Math.round(Number(candDurationMs || 0)));
+  if (songDurMs > 15_000 && cDur > 15_000) {
+    if (Math.abs(songDurMs - cDur) > 12_000) return false;
+  }
+  return true;
+}
+
 export async function fetchLyricsForSong(song: Song, options?: FetchLyricsOptions): Promise<ParsedLyrics> {
+  if (isVideoOrUnadaptedLyricSource(song, options)) {
+    return {
+      lines: [],
+      hasWordTiming: false,
+      hasTranslation: false,
+      source: 'unsupported',
+      unsupportedReason: '当前外部 / 视频音源暂未适配精准歌词',
+    };
+  }
+
+  const strictExternal = isStrictExternalCatalogTrack(song, options);
   const rawId = String(song.id || '').trim();
   const explicitNcmId =
     options?.resolvedSourcePlatform === 'netease' && options?.resolvedExternalId && /^\d+$/.test(options.resolvedExternalId)
@@ -732,12 +837,11 @@ export async function fetchLyricsForSong(song: Song, options?: FetchLyricsOption
   const preferNetease = Boolean(
     explicitNcmId ||
       options?.resolvedSourcePlatform === 'netease' ||
-      song.sourcePluginId === 'melune-netease-cloud' ||
       /网易云|netease|ncm/i.test(String(options?.sourceTag || song.sourceTag || '')),
   );
 
   const localTrack = isLocalAudioSong(song);
-  const scopePrefix = localTrack ? 'local' : preferNetease ? `ncm:${explicitNcmId || 'search'}` : 'default';
+  const scopePrefix = localTrack ? 'local' : preferNetease ? `ncm:${explicitNcmId || 'search'}` : strictExternal ? 'strict' : 'default';
   const cacheKey = `${scopePrefix}:${song.hash || song.id || `${song.artist}:${song.title}`}`;
   const cached = lyricsCache.get(cacheKey);
   if (cached) {
@@ -757,26 +861,26 @@ export async function fetchLyricsForSong(song: Song, options?: FetchLyricsOption
     // Same-source strict priority: playing NetEase audio MUST load NetEase YRC/LRC first so intro/silence offsets match 1:1!
     const neLyrics = explicitNcmId
       ? await fetchNeteaseLyricsById(explicitNcmId)
-      : await fetchNeteaseFallbackLyrics(song);
+      : await fetchNeteaseFallbackLyrics(song, strictExternal);
     if (neLyrics) {
       lyricsCache.set(cacheKey, neLyrics);
       return pluginRuntime.applyLyricFilters(neLyrics, song);
     }
-    const kgFallback = await fetchKugouLyrics(song);
+    const kgFallback = await fetchKugouLyrics(song, strictExternal);
     if (kgFallback) {
       lyricsCache.set(cacheKey, kgFallback);
       return pluginRuntime.applyLyricFilters(kgFallback, song);
     }
   } else {
     // 1. KuGou KRC (word-by-word + embedded translation)
-    const kgLyrics = await fetchKugouLyrics(song);
+    const kgLyrics = await fetchKugouLyrics(song, strictExternal);
     if (kgLyrics) {
       lyricsCache.set(cacheKey, kgLyrics);
       return pluginRuntime.applyLyricFilters(kgLyrics, song);
     }
 
     // 2. NetEase YRC/LRC fallback
-    const neLyrics = await fetchNeteaseFallbackLyrics(song);
+    const neLyrics = await fetchNeteaseFallbackLyrics(song, strictExternal);
     if (neLyrics) {
       lyricsCache.set(cacheKey, neLyrics);
       return pluginRuntime.applyLyricFilters(neLyrics, song);
@@ -784,10 +888,20 @@ export async function fetchLyricsForSong(song: Song, options?: FetchLyricsOption
   }
 
   // 3. LRCLIB international fallback
-  const lrcLib = await fetchLrclibFallbackLyrics(song);
+  const lrcLib = await fetchLrclibFallbackLyrics(song, strictExternal);
   if (lrcLib) {
     lyricsCache.set(cacheKey, lrcLib);
     return pluginRuntime.applyLyricFilters(lrcLib, song);
+  }
+
+  if (strictExternal) {
+    return {
+      lines: [],
+      hasWordTiming: false,
+      hasTranslation: false,
+      source: 'unsupported',
+      unsupportedReason: '该外部音源暂未匹配到精准时间轴歌词',
+    };
   }
 
   return { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };

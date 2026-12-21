@@ -61,6 +61,7 @@ const queryCover = computed(() => String(route.query.cover || ''));
 const queryListId = computed(() => String(route.query.listId || ''));
 const expectedCount = computed(() => Math.max(0, Number(route.query.count || 0)));
 const isLocalFavoritesOnly = computed(() => id.value === 'local-favorites');
+const isLocalCustomPlaylist = computed(() => id.value.startsWith('localpl_') || Boolean(storePlaylist.value?.isLocalCustom));
 const isFavorite = computed(() => route.query.favorite === '1' || isLocalFavoritesOnly.value);
 const queryIntro = computed(() => String(route.query.intro || ''));
 const createUserId = computed(() => String(route.query.createUserId || ''));
@@ -193,6 +194,9 @@ function songKey(s: Song): string {
 }
 
 const combinedSongs = computed<Song[]>(() => {
+  if (isLocalCustomPlaylist.value) {
+    return playlistsStore.getLocalPlaylistTracks(id.value);
+  }
   if (!isFavorite.value || !player.localFavorites.length) {
     return songs.value;
   }
@@ -233,6 +237,7 @@ const currentSongMatchKey = computed(() => {
 
 const fallbackCovers = computed(() => extractDistinctCoversFromSongs(songs.value, 4));
 const displayTotal = computed(() => {
+  if (isLocalCustomPlaylist.value) return combinedSongs.value.length;
   if (isLocalFavoritesOnly.value) return player.localFavorites.length;
   const localExtra = isFavorite.value ? player.localFavorites.length : 0;
   const storeCount = storePlaylist.value?.trackCount;
@@ -508,7 +513,7 @@ function locateCurrentSong() {
 }
 
 async function syncFromCloud(manual = false) {
-  if (isLocalFavoritesOnly.value) {
+  if (isLocalFavoritesOnly.value || isLocalCustomPlaylist.value) {
     loading.value = false;
     syncing.value = false;
     return;
@@ -575,6 +580,13 @@ function handleManualSync() {
 
 onMounted(async () => {
   await hydrateSortModeForPlaylist();
+  if (isLocalCustomPlaylist.value) {
+    await playlistsStore.hydrateLocalCustomPlaylists();
+    songs.value = playlistsStore.getLocalPlaylistTracks(id.value);
+    totalCount.value = songs.value.length;
+    loading.value = false;
+    return;
+  }
   if (accounts.isLoggedIn && !playlistsStore.playlists.length) {
     await playlistsStore.fetchPlaylists(false);
   }

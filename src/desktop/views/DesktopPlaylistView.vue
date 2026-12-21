@@ -64,19 +64,18 @@ const expectedCount = computed(() => Number(route.query.count || 0));
 
 const storePlaylist = computed(() => {
   return (
-    playlistsStore.playlists.find(
-      (p) =>
-        p.globalCollectionId === id.value ||
-        p.id === id.value ||
-        (queryListId.value && p.listId === queryListId.value),
-    ) || null
+    playlistsStore.findById(id.value) ||
+    playlistsStore.findById(queryListId.value) ||
+    null
   );
 });
 
 const name = computed(() => storePlaylist.value?.name || queryName.value);
 const listId = computed(() => storePlaylist.value?.listId || queryListId.value);
-const isFavorite = computed(() => Boolean(storePlaylist.value?.isFavorite || queryIsFavorite.value));
-const isOwner = computed(() => (storePlaylist.value ? storePlaylist.value.isOwner !== false : queryOwner.value));
+const isLocalFavoritesOnly = computed(() => id.value === 'local-favorites');
+const isLocalCustomPlaylist = computed(() => id.value.startsWith('localpl_') || Boolean(storePlaylist.value?.isLocalCustom));
+const isFavorite = computed(() => Boolean(storePlaylist.value?.isFavorite || queryIsFavorite.value || isLocalFavoritesOnly.value));
+const isOwner = computed(() => (isLocalCustomPlaylist.value ? true : storePlaylist.value ? storePlaylist.value.isOwner !== false : queryOwner.value));
 const description = computed(() => storePlaylist.value?.description || queryIntro.value);
 const cacheKey = computed(() =>
   getPlaylistCacheKey({
@@ -182,6 +181,12 @@ const availableSortModes = computed<PlaylistSortMode[]>(() =>
 );
 
 const combinedFavoriteSongs = computed<Song[]>(() => {
+  if (isLocalCustomPlaylist.value) {
+    return playlistsStore.getLocalPlaylistTracks(id.value);
+  }
+  if (isLocalFavoritesOnly.value) {
+    return player.localFavorites;
+  }
   if (!isFavorite.value || !player.localFavorites.length) return songs.value;
   const seen = new Set<string>();
   const merged: Song[] = [];
@@ -307,6 +312,11 @@ async function enrichMissingAlbumsInBackground(targetSongs: Song[], key: string,
 }
 
 async function syncFromCloud(manual = false) {
+  if (isLocalFavoritesOnly.value || isLocalCustomPlaylist.value) {
+    loading.value = false;
+    syncing.value = false;
+    return;
+  }
   if (syncing.value) return;
   const key = cacheKey.value;
   const hadLocal = songs.value.length > 0;
@@ -370,6 +380,19 @@ async function bootstrapPlaylist() {
   loading.value = true;
   syncing.value = false;
 
+  if (isLocalCustomPlaylist.value) {
+    await playlistsStore.hydrateLocalCustomPlaylists();
+    songs.value = playlistsStore.getLocalPlaylistTracks(id.value);
+    totalCount.value = songs.value.length;
+    loading.value = false;
+    return;
+  }
+  if (isLocalFavoritesOnly.value) {
+    songs.value = player.localFavorites;
+    totalCount.value = player.localFavorites.length;
+    loading.value = false;
+    return;
+  }
   if (accounts.isLoggedIn && !playlistsStore.playlists.length) {
     await playlistsStore.fetchPlaylists(false);
   }

@@ -117,7 +117,62 @@ const { t } = useI18n();
 const activeCategory = ref<CategoryId>('appearance');
 const searchQuery = ref('');
 const deviceMenuOpen = ref(false);
+const deviceTriggerBtnRef = ref<HTMLElement | null>(null);
+const deviceMenuStyle = ref<{ top?: string; bottom?: string; left: string; width: string; maxHeight: string }>({
+  top: '0px',
+  left: '0px',
+  width: '320px',
+  maxHeight: '260px',
+});
 const showSidebarCustomizer = ref(false);
+
+function updateDeviceMenuPosition() {
+  const trigger = deviceTriggerBtnRef.value;
+  if (!trigger || typeof window === 'undefined') return;
+  const rect = trigger.getBoundingClientRect();
+  const vw = window.innerWidth || 1200;
+  const vh = window.innerHeight || 800;
+  const menuWidth = Math.min(Math.max(300, Math.round(rect.width + 40)), Math.max(240, vw - 24));
+  const left = Math.max(12, Math.min(rect.right - menuWidth, vw - menuWidth - 12));
+  const spaceBelow = vh - rect.bottom - 16;
+  const spaceAbove = rect.top - 16;
+  if (spaceBelow < 210 && spaceAbove > spaceBelow) {
+    deviceMenuStyle.value = {
+      bottom: `${Math.max(12, Math.round(vh - rect.top + 8))}px`,
+      left: `${Math.round(left)}px`,
+      width: `${menuWidth}px`,
+      maxHeight: `${Math.max(150, Math.min(300, Math.round(spaceAbove - 8)))}px`,
+    };
+  } else {
+    deviceMenuStyle.value = {
+      top: `${Math.round(rect.bottom + 8)}px`,
+      left: `${Math.round(left)}px`,
+      width: `${menuWidth}px`,
+      maxHeight: `${Math.max(150, Math.min(300, Math.round(spaceBelow - 8)))}px`,
+    };
+  }
+}
+
+function toggleDeviceMenu() {
+  if (deviceMenuOpen.value) {
+    deviceMenuOpen.value = false;
+    return;
+  }
+  updateDeviceMenuPosition();
+  deviceMenuOpen.value = true;
+}
+
+function handleDeviceMenuKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && deviceMenuOpen.value) {
+    deviceMenuOpen.value = false;
+  }
+}
+
+function handleDeviceMenuViewportChange() {
+  if (deviceMenuOpen.value) {
+    updateDeviceMenuPosition();
+  }
+}
 const importInputRef = ref<HTMLInputElement | null>(null);
 
 const appVersion = ref(FALLBACK_APP_VERSION);
@@ -164,6 +219,19 @@ onMounted(async () => {
   void refreshCacheStats();
   void desktop.refreshOutputDevices();
   appVersion.value = await getCurrentAppVersion().catch(() => FALLBACK_APP_VERSION);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleDeviceMenuKeydown);
+    window.addEventListener('resize', handleDeviceMenuViewportChange);
+    window.addEventListener('scroll', handleDeviceMenuViewportChange, true);
+  }
+});
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleDeviceMenuKeydown);
+    window.removeEventListener('resize', handleDeviceMenuViewportChange);
+    window.removeEventListener('scroll', handleDeviceMenuViewportChange, true);
+  }
 });
 
 async function refreshCacheStats() {
@@ -1317,9 +1385,11 @@ function bandHeightPct(db: number): number {
 
                   <div class="flex items-center gap-2 relative">
                     <button
+                      ref="deviceTriggerBtnRef"
                       type="button"
-                      class="dt-ghost-btn !h-9 !px-3.5 !rounded-full !text-[12.5px] max-w-[280px]"
-                      @click="deviceMenuOpen = !deviceMenuOpen"
+                      class="dt-ghost-btn !h-9 !px-3.5 !rounded-full !text-[12.5px] max-w-[280px] whitespace-nowrap"
+                      data-desktop-output-device-trigger
+                      @click="toggleDeviceMenu"
                     >
                       <span class="truncate">{{ selectedOutputDeviceLabel }}</span>
                       <Icon :icon="iconChevronDown" class="w-3.5 h-3.5 shrink-0 opacity-75" />
@@ -1334,29 +1404,44 @@ function bandHeightPct(db: number): number {
                       <Icon :icon="iconRefresh" class="w-4 h-4" />
                     </button>
 
-                    <div
-                      v-if="deviceMenuOpen"
-                      class="dt-popover absolute right-0 top-11 z-40 w-[300px] p-1.5 rounded-[14px] shadow-xl space-y-0.5"
-                    >
-                      <button
-                        v-for="dev in desktop.outputDevices"
-                        :key="dev.id"
-                        type="button"
-                        class="w-full px-3 py-2 rounded-[10px] border-0 text-left text-[12.5px] flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                        :class="
-                          dev.isSelected
-                            ? 'bg-[var(--accent)]/14 am-accent-text font-semibold'
-                            : 'bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
-                        "
-                        @click="
-                          deviceMenuOpen = false;
-                          desktop.selectOutputDevice(dev.id);
-                        "
+                    <Teleport to="body">
+                      <div
+                        v-if="deviceMenuOpen"
+                        class="fixed inset-0 z-[119]"
+                        @click="deviceMenuOpen = false"
+                      />
+                      <div
+                        v-if="deviceMenuOpen"
+                        class="dt-popover fixed z-[120] p-1.5 rounded-[14px] shadow-2xl space-y-0.5 overflow-y-auto dt-scroll"
+                        data-desktop-output-device-menu
+                        :style="deviceMenuStyle"
                       >
-                        <span class="truncate">{{ dev.name }}</span>
-                        <Icon v-if="dev.isSelected" :icon="iconCheck" class="w-4 h-4 shrink-0" />
-                      </button>
-                    </div>
+                        <div
+                          v-if="!desktop.outputDevices.length"
+                          class="px-3 py-2.5 text-[12px] text-[var(--text-secondary)] text-center"
+                        >
+                          跟随系统默认输出（支持热插拔自动切换）
+                        </div>
+                        <button
+                          v-for="dev in desktop.outputDevices"
+                          :key="dev.id"
+                          type="button"
+                          class="w-full px-3 py-2 rounded-[10px] border-0 text-left text-[12.5px] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                          :class="
+                            dev.isSelected
+                              ? 'bg-[var(--accent)]/14 am-accent-text font-semibold'
+                              : 'bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)]'
+                          "
+                          @click="
+                            deviceMenuOpen = false;
+                            desktop.selectOutputDevice(dev.id);
+                          "
+                        >
+                          <span class="truncate">{{ dev.name }}</span>
+                          <Icon v-if="dev.isSelected" :icon="iconCheck" class="w-4 h-4 shrink-0" />
+                        </button>
+                      </div>
+                    </Teleport>
                   </div>
                 </div>
 

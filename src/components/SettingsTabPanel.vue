@@ -711,6 +711,21 @@ async function handleCopyDiagnostics() {
           <input v-model="settings.showLockScreenLyrics" type="checkbox" class="ios-switch shrink-0" />
         </label>
 
+        <!-- Swap Title / Live Lyric Position (Issue #72) -->
+        <label
+          v-if="!isIos && settings.showLockScreenLyrics"
+          class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer"
+          data-live-lyric-prefer-title-setting
+        >
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">灵动岛 / 锁屏大字优先显示歌词</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+              开启后主行大字滚动歌词、副行显示「歌名 · 歌手」；关闭则恢复歌名在上、歌词在下
+            </div>
+          </div>
+          <input v-model="settings.liveLyricPreferTitle" type="checkbox" class="ios-switch shrink-0" />
+        </label>
+
         <!-- Car Bluetooth AVRCP Lyrics -->
         <label v-if="!isIos" class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-bluetooth-car-lyrics-setting>
           <div class="min-w-0">

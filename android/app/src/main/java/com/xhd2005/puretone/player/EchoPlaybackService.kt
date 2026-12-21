@@ -682,6 +682,8 @@ class EchoPlaybackService : MediaLibraryService() {
     @Volatile
     private var lockScreenLyricsEnabled: Boolean = true
     @Volatile
+    private var lockScreenLyricsPreferTitle: Boolean = true
+    @Volatile
     private var bluetoothCarLyricsEnabled: Boolean = false
     private var desktopLyricCurrent: String = ""
     private var desktopLyricNext: String = ""
@@ -2112,6 +2114,7 @@ class EchoPlaybackService : MediaLibraryService() {
             enabled = true,
             deviceRom = detectedRom,
             initialSubtitleSyncEnabled = lockScreenLyricsEnabled,
+            initialPreferTitleForLiveLyric = lockScreenLyricsPreferTitle,
         )
         externalLyricsBridge = ExternalLyricsBridge(applicationContext)
         refreshCustomNotificationButtons()
@@ -2319,6 +2322,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 colorOsLyricsPublisher?.setSubtitleLiveLyricState(
                     enabled = lockScreenLyricsEnabled,
                     isPlaying = effPlaying,
+                    preferTitle = lockScreenLyricsPreferTitle,
                 )
                 if (bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()) {
                     currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
@@ -5473,17 +5477,29 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
-    fun setNativeLiveLyricSyncEnabled(enabled: Boolean) = mainHandler.post {
+    fun setNativeLiveLyricSyncEnabled(
+        enabled: Boolean,
+        preferTitle: Boolean = lockScreenLyricsPreferTitle,
+    ) = mainHandler.post {
         lockScreenLyricsEnabled = enabled
+        lockScreenLyricsPreferTitle = preferTitle
         val btActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
         val effPlaying = effectiveIsPlaying()
         if (!enabled && !btActive && currentLiveLyric.isNotEmpty()) {
             currentLiveLyric = ""
             colorOsLyricsPublisher?.updateLiveLyric("", isPlaying = effPlaying)
-            colorOsLyricsPublisher?.setSubtitleLiveLyricState(enabled = false, isPlaying = effPlaying)
+            colorOsLyricsPublisher?.setSubtitleLiveLyricState(
+                enabled = false,
+                isPlaying = effPlaying,
+                preferTitle = preferTitle,
+            )
             forceRefreshNotification()
         } else {
-            colorOsLyricsPublisher?.setSubtitleLiveLyricState(enabled = enabled, isPlaying = effPlaying)
+            colorOsLyricsPublisher?.setSubtitleLiveLyricState(
+                enabled = enabled,
+                isPlaying = effPlaying,
+                preferTitle = preferTitle,
+            )
             if (enabled && isPlayerReady() && desktopLyricTimeline.isNotEmpty()) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 syncDesktopLyricFromTimeline(pos, forceNotify = true)

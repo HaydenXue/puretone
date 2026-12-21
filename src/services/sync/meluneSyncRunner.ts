@@ -2,9 +2,18 @@ import type { Song } from '@/types/music';
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopRuntime } from '@/platform/runtime';
 import { usePlayerStore } from '@/stores/player';
+import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore, type PeerListeningShard, type SongPlayStat, type StatBucket } from '@/stores/stats';
 import { useConnectStore } from './meluneConnectService';
+import {
+  buildLocalPluginSyncPayload,
+  formatPluginSyncSummaryMessage,
+  type PluginSyncApplySummary,
+  type PluginSyncPayload,
+  type SyncedPluginBundle,
+} from './pluginSyncService';
 import {
   type DeviceStatsShard,
   type MeluneSyncEnvelope,
@@ -83,10 +92,14 @@ function fromDeviceStatsShard(shard: DeviceStatsShard): PeerListeningShard {
  *   plus any already-known remote peer shards (ZERO double-counting on repeated syncs!).
  * - Includes recent plays (up to 100), per-song lyric offsets, and compatible preferences.
  */
-export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
+export async function buildLocalSyncEnvelope(options: {
+  includePlugins?: boolean;
+  includePluginConfigs?: boolean;
+} = {}): Promise<MeluneSyncEnvelope> {
   const connect = useConnectStore();
   const stats = useStatsStore();
   const player = usePlayerStore();
+  const playlists = usePlaylistsStore();
   const settings = useSettingsStore();
 
   const devId = await connect.ensureLocalDeviceId();
@@ -118,12 +131,31 @@ export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
     ? [...((settings as any).desktopHiddenSidebarItems as string[])]
     : undefined;
 
+  const externalFavorites = player.exportSyncableExternalFavorites();
+  const localPlaylists = playlists.exportLocalPlaylistsForSync();
+  let pluginsList: SyncedPluginBundle[] | undefined;
+  if (options.includePlugins) {
+    const pluginsStore = usePluginsStore();
+    const payload = await buildLocalPluginSyncPayload({
+      deviceId: devId,
+      deviceName: connect.hostInfo.deviceName || (isDesktopRuntime() ? '弥音电脑端' : '弥音手机端'),
+      installed: pluginsStore.installed,
+      includeConfigs: Boolean(options.includePluginConfigs),
+    });
+    if (payload.plugins.length > 0) {
+      pluginsList = payload.plugins;
+    }
+  }
+
   return {
     schemaVersion: 1,
     updatedAt: now,
     deviceShards,
     recentPlays,
     lyricOffsets,
+    externalFavorites: externalFavorites.length ? externalFavorites : undefined,
+    localPlaylists: localPlaylists.length ? localPlaylists : undefined,
+    plugins: pluginsList,
     preferences: {
       updatedAt: now,
       eqPreset: settings.eqPreset,
@@ -143,12 +175,16 @@ export async function buildLocalSyncEnvelope(): Promise<MeluneSyncEnvelope> {
 /**
  * Applies a merged bidirectional CRDT sync envelope cleanly back into local Replay stats
  * (stored per-device in `peerShards` so Phone + PC ALWAYS add up accurately with 0 double-counting!),
- * recent plays, lyric offsets, and compatible audio/appearance preferences.
+ * recent plays, lyric offsets, cross-source favorites, local playlists, optional plugins, and preferences.
  */
-export async function applyMergedSyncEnvelope(merged: MeluneSyncEnvelope): Promise<void> {
+export async function applyMergedSyncEnvelope(
+  merged: MeluneSyncEnvelope,
+  options: { includePlugins?: boolean; includePluginConfigs?: boolean } = {},
+): Promise<{ pluginSummary?: PluginSyncApplySummary }> {
   const connect = useConnectStore();
   const stats = useStatsStore();
   const player = usePlayerStore();
+  const playlists = usePlaylistsStore();
   const settings = useSettingsStore();
 
   const selfId = await connect.ensureLocalDeviceId();
@@ -201,7 +237,24 @@ export async function applyMergedSyncEnvelope(merged: MeluneSyncEnvelope): Promi
     }
   }
 
-  // 4. Sync compatible preferences when remote side is newer
+  // 4. Merge cross-source external favorites & local custom playlists
+  if (Array.isArray(merged.externalFavorites) && merged.externalFavorites.length > 0) {
+    player.mergeIncomingExternalFavorites(merged.externalFavorites);
+  }
+  if (Array.isArray(merged.localPlaylists) && merged.localPlaylists.length > 0) {
+    playlists.mergeIncomingLocalPlaylists(merged.localPlaylists);
+  }
+
+  // 5. Merge extension plugins when enabled
+  let pluginSummary: PluginSyncApplySummary | undefined;
+  if (options.includePlugins && Array.isArray(merged.plugins) && merged.plugins.length > 0) {
+    const pluginsStore = usePluginsStore();
+    pluginSummary = await pluginsStore.applySyncedPluginBundles(merged.plugins, {
+      includeConfigs: Boolean(options.includePluginConfigs),
+    });
+  }
+
+  // 6. Sync compatible preferences when remote side is newer
   const prefs = merged.preferences;
   if (prefs) {
     if (prefs.quality === '128' || prefs.quality === '320' || prefs.quality === 'flac' || prefs.quality === 'high') {
@@ -214,16 +267,113 @@ export async function applyMergedSyncEnvelope(merged: MeluneSyncEnvelope): Promi
       (settings as any).setDesktopHiddenSidebarItems(prefs.desktopHiddenSidebarItems);
     }
   }
+  return { pluginSummary };
 }
 
 export async function executeFullWebDavSync(): Promise<{ ok: boolean; message: string }> {
   const connect = useConnectStore();
-  const envelope = await buildLocalSyncEnvelope();
+  const includePlugins = connect.webdavConfig.syncPlugins !== false;
+  const includePluginConfigs = includePlugins && Boolean(connect.webdavConfig.syncPluginConfigs);
+  const envelope = await buildLocalSyncEnvelope({ includePlugins, includePluginConfigs });
   const res = await connect.runWebDavSync(envelope);
   if (res.ok && res.merged) {
-    await applyMergedSyncEnvelope(res.merged);
+    const applied = await applyMergedSyncEnvelope(res.merged, { includePlugins, includePluginConfigs });
+    if (applied.pluginSummary) {
+      const added = applied.pluginSummary.installed.length;
+      const updated = applied.pluginSummary.updated.length;
+      if (added > 0 || updated > 0) {
+        const parts: string[] = [];
+        if (added > 0) parts.push(`新增 ${added} 款插件`);
+        if (updated > 0) parts.push(`更新 ${updated} 款插件`);
+        return { ok: true, message: `${res.message} · ${parts.join('、')}` };
+      }
+    }
   }
   return { ok: res.ok, message: res.message };
+}
+
+/**
+ * Serializes local installed plugins (including locally imported `.melune` bundles) for LAN host cache.
+ * Strictly omits sandbox storage unless `includeConfigs` is explicitly enabled.
+ */
+export async function buildLocalLanPluginsPayload(includeConfigs = false): Promise<PluginSyncPayload> {
+  const connect = useConnectStore();
+  const pluginsStore = usePluginsStore();
+  const devId = await connect.ensureLocalDeviceId();
+  return buildLocalPluginSyncPayload({
+    deviceId: devId,
+    deviceName: connect.hostInfo.deviceName || (isDesktopRuntime() ? '弥音电脑端' : '弥音手机端'),
+    installed: pluginsStore.installed,
+    includeConfigs: Boolean(includeConfigs),
+  });
+}
+
+export async function pushHostPluginsSyncCache(): Promise<void> {
+  const connect = useConnectStore();
+  const includeConfigs = Boolean(connect.webdavConfig.syncPluginConfigs);
+  const payload = await buildLocalLanPluginsPayload(includeConfigs);
+  await connect.pushHostPluginsJson(JSON.stringify(payload));
+}
+
+/**
+ * True bidirectional LAN plugin sync (Phone <-> PC <-> Tablet):
+ * Sends local installed plugins to active peer -> peer installs missing/newer plugins & returns its own
+ * installed plugins in the same HTTP 200 response -> caller installs peer's missing/newer plugins!
+ */
+export async function executeLanPluginsSync(options: {
+  includeConfigs?: boolean;
+} = {}): Promise<{ ok: boolean; message: string; summary?: PluginSyncApplySummary }> {
+  const connect = useConnectStore();
+  const pluginsStore = usePluginsStore();
+  const includeConfigs =
+    typeof options.includeConfigs === 'boolean'
+      ? options.includeConfigs
+      : Boolean(connect.webdavConfig.syncPluginConfigs);
+
+  const localPayload = await buildLocalLanPluginsPayload(includeConfigs);
+  const res = await connect.syncPluginsOverLan(localPayload as unknown as Record<string, any>);
+  if (!res.ok) {
+    return { ok: false, message: res.message };
+  }
+
+  let summary: PluginSyncApplySummary = {
+    installed: [],
+    updated: [],
+    skippedIncompatible: [],
+    skippedInvalid: [],
+    skippedOlder: 0,
+    configsRestored: 0,
+  };
+
+  if (res.remotePluginsJson) {
+    try {
+      const parsed = JSON.parse(res.remotePluginsJson) as Partial<PluginSyncPayload>;
+      if (Array.isArray(parsed?.plugins) && parsed.plugins.length > 0) {
+        summary = await pluginsStore.applySyncedPluginBundles(parsed.plugins, { includeConfigs });
+      }
+    } catch {
+      // non-fatal if host cache was empty
+    }
+  }
+
+  void pushHostPluginsSyncCache().catch(() => {});
+  return {
+    ok: true,
+    summary,
+    message: formatPluginSyncSummaryMessage(summary, res.peerName, pluginsStore.installed.length),
+  };
+}
+
+export async function mergeIncomingLanPluginsPayload(
+  payload: Record<string, any>,
+): Promise<PluginSyncApplySummary> {
+  const connect = useConnectStore();
+  const pluginsStore = usePluginsStore();
+  const rawBundles = Array.isArray(payload?.plugins) ? (payload.plugins as SyncedPluginBundle[]) : [];
+  const allowConfigs = Boolean(connect.webdavConfig.syncPluginConfigs) && Boolean(payload?.includeConfigs);
+  const summary = await pluginsStore.applySyncedPluginBundles(rawBundles, { includeConfigs: allowConfigs });
+  void pushHostPluginsSyncCache().catch(() => {});
+  return summary;
 }
 
 /**

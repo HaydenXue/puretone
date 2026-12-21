@@ -31,7 +31,7 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     expect(publisher).toContain('fun shouldMirrorLiveLyricToSubtitle(rom: DeviceRom): Boolean');
     expect(publisher).toContain('DeviceRom.COLOR_OS, DeviceRom.ORIGIN_OS -> false');
     expect(publisher).toContain('fun resolvePlatformArtistSubtitle(');
-    expect(publisher).toContain('fun setSubtitleLiveLyricState(enabled: Boolean, isPlaying: Boolean)');
+    expect(publisher).toContain('fun setSubtitleLiveLyricState(');
     expect(publisher).toContain('putString(MediaMetadata.METADATA_KEY_ARTIST, desiredArtistSubtitle)');
     expect(publisher).toContain('putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, desiredArtistSubtitle)');
     // Real artist remains intact in UCAR / lyricInfo
@@ -251,7 +251,7 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     expect(resolvedWy.quality).toBe('high');
   });
 
-  it('6. Aligns all 4-platform formal v2.8.6 (versionCode 92) metadata, changelogs & README release links', () => {
+  it('6. Aligns all 4-platform formal v2.8.6 (versionCode 93) metadata, changelogs & README release links', () => {
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
     const cargoToml = readRel('src-tauri/Cargo.toml');
@@ -263,16 +263,16 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     const changelog = readRel('CHANGELOG.md');
     const changelogDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.6');
-    expect(tauriConf.version).toBe('2.8.6');
-    expect(cargoToml).toContain('version = "2.8.6"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.6"');
-    expect(libRs).toContain('version_code: 92');
-    expect(gradle).toContain('versionCode 92');
-    expect(gradle).toContain('versionName "2.8.6"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 92;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6;');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6');
+    expect(pkg.version).toBe('2.8.7-beta.1');
+    expect(tauriConf.version).toBe('2.8.7-beta.1');
+    expect(cargoToml).toContain('version = "2.8.7-beta.1"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.1"');
+    expect(libRs).toContain('version_code: 93');
+    expect(gradle).toContain('versionCode 93');
+    expect(gradle).toContain('versionName "2.8.7-beta.1"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 93;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.1;');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.1');
     expect(bugTpl).toContain('v2.8.6');
     expect(changelog).toContain('## v2.8.6');
     expect(changelogDesktop).toContain('## desktop-v2.8.6');

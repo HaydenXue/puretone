@@ -118,7 +118,21 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
   let lastHandledKey = '';
   let lastHandledAt = 0;
 
+  function getActiveGlobalModalScope(): HTMLElement | null {
+    if (typeof document === 'undefined') return null;
+    const modals = Array.from(document.querySelectorAll<HTMLElement>('[data-tv-scope="global-modal"]'));
+    for (let i = modals.length - 1; i >= 0; i -= 1) {
+      const m = modals[i];
+      if (!m || !m.isConnected) continue;
+      const rect = m.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return m;
+    }
+    return null;
+  }
+
   function getActiveScope(): HTMLElement | null {
+    const globalModal = getActiveGlobalModalScope();
+    if (globalModal) return globalModal;
     const root = options.rootRef.value;
     if (!root) return null;
     if (options.isOverlayOpen?.()) {
@@ -265,7 +279,8 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
   }
 
   function handleKeyName(rawKey: string, originalEvent?: KeyboardEvent): boolean {
-    if (options.isBlockedByGlobalModal?.()) {
+    const globalModal = getActiveGlobalModalScope();
+    if (!globalModal && options.isBlockedByGlobalModal?.()) {
       return false;
     }
 
@@ -317,6 +332,13 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
     if (rawKey === 'Escape' || rawKey === 'Backspace') {
       if (typing && rawKey === 'Backspace') return false;
       originalEvent?.preventDefault();
+      if (globalModal) {
+        const closeBtn = globalModal.querySelector<HTMLElement>('[data-tv-modal-close]');
+        if (closeBtn && !closeBtn.hasAttribute('disabled')) {
+          closeBtn.click();
+          return true;
+        }
+      }
       options.onBack?.();
       return true;
     }

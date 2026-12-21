@@ -122,6 +122,7 @@ export interface PluginHostBridge {
   joinListenTogetherRoom?: (roomId: string) => Promise<boolean>;
   leaveListenTogetherRoom?: () => Promise<void>;
   syncLanStatsNow?: () => Promise<{ ok: boolean; message: string }>;
+  syncLanPluginsNow?: (includeConfigs?: boolean) => Promise<{ ok: boolean; message: string }>;
   syncWebDavFullNow?: () => Promise<{ ok: boolean; message: string }>;
   scanQrCode?: () => Promise<{ cancelled: boolean; content: string; error?: string }>;
   getPlayerShortcutVisible?: (pluginId: string) => boolean;
@@ -773,6 +774,12 @@ class MelunePluginRuntime {
           return this.host.syncLanStatsNow
             ? this.host.syncLanStatsNow()
             : { ok: false, message: '当前环境不支持局域网同步' };
+        },
+        syncLanPluginsNow: async (includeConfigs = false) => {
+          this.assertPermission(id, granted, 'device.connect');
+          return this.host.syncLanPluginsNow
+            ? this.host.syncLanPluginsNow(Boolean(includeConfigs))
+            : { ok: false, message: '当前环境不支持局域网插件同步' };
         },
         syncWebDavFullNow: async () => {
           this.assertPermission(id, granted, 'device.connect');

@@ -369,6 +369,7 @@ pub struct ConnectState {
     account_secret: Mutex<String>,
     snapshot: Mutex<ConnectPlaybackSnapshot>,
     snapshot_updated_at_ms: AtomicU64,
+    plugins_json: Mutex<String>,
     /// Issued Bearer tokens -> client device info
     authorized_tokens: DashMap<String, ConnectPeerInfo>,
     /// Pending nonces -> unix_ms
@@ -494,6 +495,7 @@ impl ConnectState {
             account_secret: Mutex::new(String::new()),
             snapshot: Mutex::new(ConnectPlaybackSnapshot::default()),
             snapshot_updated_at_ms: AtomicU64::new(0),
+            plugins_json: Mutex::new(String::new()),
             authorized_tokens,
             nonces: DashMap::new(),
             discovered_peers: DashMap::new(),
@@ -1701,6 +1703,32 @@ async fn handle_http_connection(
         .await;
     }
 
+    if method == "POST" && path == "/api/v1/sync/plugins" {
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let _ = state.app.emit(
+            "echo-connect://plugins-merge",
+            ConnectHandoffEvent {
+                payload: parsed,
+                from_device_id: client_peer.device_id,
+                from_device_name: client_peer.device_name,
+            },
+        );
+        let host_plugins = state
+            .plugins_json
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        return send_json(
+            &mut stream,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "pluginsJson": host_plugins,
+            }),
+        )
+        .await;
+    }
+
     if method == "POST" && path == "/api/v1/transfer/track" {
         let raw_name = headers
             .get("x-file-name")
@@ -1962,6 +1990,16 @@ pub fn echo_connect_update_snapshot(
     snapshot: ConnectPlaybackSnapshot,
 ) {
     connect.update_snapshot(snapshot);
+}
+
+#[tauri::command]
+pub fn echo_connect_update_plugins_json(
+    connect: State<'_, Arc<ConnectState>>,
+    plugins_json: String,
+) {
+    if let Ok(mut g) = connect.plugins_json.lock() {
+        *g = plugins_json;
+    }
 }
 
 #[tauri::command]

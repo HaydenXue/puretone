@@ -522,6 +522,9 @@ export const tauriConnectBridge = {
   updateSnapshot(snapshot: ConnectPlaybackSnapshotPayload): Promise<void> {
     return tauriInvoke<void>('echo_connect_update_snapshot', { snapshot });
   },
+  updatePluginsJson(pluginsJson: string): Promise<void> {
+    return tauriInvoke<void>('echo_connect_update_plugins_json', { pluginsJson });
+  },
   syncLocalLibrary(tracks: ConnectNasTrackInput[]): Promise<ConnectServerInfo> {
     return tauriInvoke<ConnectServerInfo>('echo_connect_sync_local_library', { tracks });
   },
@@ -574,6 +577,9 @@ export const tauriConnectBridge = {
   },
   onStatsMerge(cb: (ev: ConnectHandoffEvent) => void): Promise<() => void> {
     return tauriListen<ConnectHandoffEvent>('echo-connect://stats-merge', cb);
+  },
+  onPluginsMerge(cb: (ev: ConnectHandoffEvent) => void): Promise<() => void> {
+    return tauriListen<ConnectHandoffEvent>('echo-connect://plugins-merge', cb);
   },
   onTrackReceived(cb: (ev: ConnectTrackReceivedEvent) => void): Promise<() => void> {
     return tauriListen<ConnectTrackReceivedEvent>('echo-connect://track-received', cb);

@@ -19,9 +19,10 @@ import iconCloud from '@iconify/icons-tabler/cloud';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconVolume from '@iconify/icons-tabler/volume';
 import iconChartBar from '@iconify/icons-tabler/chart-bar';
+import iconPuzzle from '@iconify/icons-tabler/puzzle';
 import iconWifi from '@iconify/icons-tabler/wifi';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
-import { executeFullWebDavSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
+import { executeFullWebDavSync, executeLanPluginsSync, executeLanStatsSync } from '@/services/sync/meluneSyncRunner';
 import { WEBDAV_PRESETS, type WebDavPresetId } from '@/services/sync/webdavSyncService';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
@@ -41,6 +42,7 @@ const pairing = ref(false);
 const scanning = ref(false);
 const qrScanning = ref(false);
 const lanStatsSyncing = ref(false);
+const lanPluginsSyncing = ref(false);
 const davTesting = ref(false);
 let discoveryTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -52,8 +54,8 @@ const activePresetMeta = computed(
 
 const syncMatrixItems = [
   { title: '队列与毫秒进度接力', desc: '局域网一键流转至电脑或拉回手机续播' },
-  { title: '听歌档案与时长统计', desc: 'CRDT 双向无损合并双端 Replay 数据' },
-  { title: '最近播放与歌词偏移', desc: '保留最近 100 首记录及逐曲歌词微调' },
+  { title: '听歌档案、本地收藏与全源歌单', desc: 'CRDT 双向无损合并双端 Replay、外源收藏与本地歌单' },
+  { title: '扩展插件跨端双向同步', desc: '手机 ↔ 电脑一键互传官方与本地导入 .melune 插件' },
   { title: '音质 EQ 与外观偏好', desc: '跨设备保持一致的听感与玻璃材质设置' },
 ];
 
@@ -180,6 +182,19 @@ async function handleSyncLanStats() {
     ui.showToast(res.message);
   } finally {
     lanStatsSyncing.value = false;
+  }
+}
+
+async function handleSyncLanPlugins() {
+  if (lanPluginsSyncing.value) return;
+  lanPluginsSyncing.value = true;
+  try {
+    const res = await executeLanPluginsSync({
+      includeConfigs: Boolean(connect.webdavConfig.syncPluginConfigs),
+    });
+    ui.showToast(res.message, 3600);
+  } finally {
+    lanPluginsSyncing.value = false;
   }
 }
 
@@ -375,28 +390,39 @@ async function syncWebDavNow() {
           </div>
         </div>
 
-        <!-- Secondary Utility Row: 1-Tap LAN Replay Sync & Scan Another PC -->
-        <div class="grid grid-cols-2 gap-2">
+        <!-- Secondary Utility Row: 1-Tap LAN Replay Sync, Plugin Sync & Scan Another PC -->
+        <div class="grid grid-cols-3 gap-2">
           <button
             type="button"
-            class="h-9 rounded-[11px] text-[12px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+            class="h-9 rounded-[11px] text-[12px] font-semibold flex items-center justify-center gap-1 am-tap"
             style="background: var(--ml-hero-tile-bg); color: var(--ml-hero-title); border: 1px solid var(--ml-hero-tile-border);"
             :disabled="lanStatsSyncing"
             @click="handleSyncLanStats"
           >
             <Icon :icon="iconChartBar" class="w-3.5 h-3.5 shrink-0" />
-            <span class="truncate">{{ lanStatsSyncing ? '同步中…' : '同步听歌档案' }}</span>
+            <span class="truncate">{{ lanStatsSyncing ? '同步中…' : '同步档案' }}</span>
           </button>
           <button
             type="button"
-            class="h-9 rounded-[11px] text-[12px] font-semibold flex items-center justify-center gap-1.5 am-tap"
+            class="h-9 rounded-[11px] text-[12px] font-semibold flex items-center justify-center gap-1 am-tap"
+            style="background: var(--ml-hero-tile-bg); color: var(--ml-hero-title); border: 1px solid var(--ml-hero-tile-border);"
+            :disabled="lanPluginsSyncing"
+            data-connect-view-sync-plugins-btn
+            @click="handleSyncLanPlugins"
+          >
+            <Icon :icon="iconPuzzle" class="w-3.5 h-3.5 shrink-0" />
+            <span class="truncate">{{ lanPluginsSyncing ? '同步中…' : '同步插件' }}</span>
+          </button>
+          <button
+            type="button"
+            class="h-9 rounded-[11px] text-[12px] font-semibold flex items-center justify-center gap-1 am-tap"
             style="background: var(--ml-hero-tile-bg); color: var(--ml-hero-title); border: 1px solid var(--ml-hero-tile-border);"
             :disabled="qrScanning"
             data-mobile-connect-scan-qr-btn
             @click="handleScanQrConnect"
           >
             <Icon :icon="iconQrcode" class="w-3.5 h-3.5 shrink-0" />
-            <span class="truncate">扫码切换电脑</span>
+            <span class="truncate">扫码切机</span>
           </button>
         </div>
       </section>
@@ -585,6 +611,27 @@ async function syncWebDavNow() {
             placeholder="应用密码"
             class="min-w-0 w-full h-10 px-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--hairline)] text-[12.5px] text-[var(--text-primary)] outline-none"
           />
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <label class="flex items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+            <span>双向同步扩展插件（含本地 .melune）</span>
+            <input
+              :checked="connect.webdavConfig.syncPlugins !== false"
+              type="checkbox"
+              class="ios-switch shrink-0"
+              @change="connect.updateWebDavConfig({ syncPlugins: connect.webdavConfig.syncPlugins === false })"
+            />
+          </label>
+          <label class="flex items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+            <span>附带同步插件配置（含私有曲库 / Cookie）</span>
+            <input
+              :checked="Boolean(connect.webdavConfig.syncPluginConfigs)"
+              type="checkbox"
+              class="ios-switch shrink-0"
+              @change="connect.updateWebDavConfig({ syncPluginConfigs: !connect.webdavConfig.syncPluginConfigs })"
+            />
+          </label>
         </div>
 
         <div

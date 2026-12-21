@@ -34,6 +34,8 @@ export interface Song {
   sourceTag?: string;
   /** Originating music-source plugin ID (enables origin-first direct stream resolution) */
   sourcePluginId?: string;
+  /** Optional lyric policy declared by an extension ('unsupported' skips fuzzy lyric lookup) */
+  lyricsMode?: 'auto' | 'strict' | 'unsupported';
   /** Explicit URL override when unblocked */
   resolvedUrl?: string;
   resolvedQuality?: AudioQuality;
@@ -61,6 +63,8 @@ export interface PlaylistSummary {
   /** True when created/owned by the active account (editable, accepts track additions/removals). */
   isOwner?: boolean;
   isPrivate?: boolean;
+  /** True for device/WebDAV-synced MELUNE local custom playlists that can mix tracks from any source. */
+  isLocalCustom?: boolean;
   totalVer?: number;
   createUserId?: string;
   createListId?: string;
@@ -99,7 +103,8 @@ export interface ParsedLyrics {
   hasWordTiming: boolean;
   hasTranslation: boolean;
   hasRomanization?: boolean;
-  source: 'kugou-krc' | 'kugou-lrc' | 'netease' | 'lrclib' | 'local-embedded' | 'none';
+  source: 'kugou-krc' | 'kugou-lrc' | 'netease' | 'lrclib' | 'local-embedded' | 'unsupported' | 'none';
+  unsupportedReason?: string;
 }
 
 export interface VipTierStatus {

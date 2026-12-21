@@ -1,6 +1,8 @@
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem } from '@/native/echoSystem';
 import type { Song } from '@/types/music';
+import type { LocalCustomPlaylistRecord } from '@/stores/playlists';
+import { mergeSyncedPluginBundles, type SyncedPluginBundle } from './pluginSyncService';
 
 const WEBDAV_CONFIG_KEY = 'sync.webdav.config.v1';
 const WEBDAV_FILE_NAME = 'melune-sync-v1.json';
@@ -14,6 +16,8 @@ export interface WebDavConfig {
   username: string;
   password: string;
   autoSyncOnLaunch: boolean;
+  syncPlugins?: boolean;
+  syncPluginConfigs?: boolean;
   lastSyncAt: number;
   lastSyncSummary: string;
 }
@@ -25,6 +29,8 @@ export const DEFAULT_WEBDAV_CONFIG: WebDavConfig = {
   username: '',
   password: '',
   autoSyncOnLaunch: true,
+  syncPlugins: true,
+  syncPluginConfigs: false,
   lastSyncAt: 0,
   lastSyncSummary: '',
 };
@@ -88,6 +94,9 @@ export interface MeluneSyncEnvelope {
   deviceShards: Record<string, DeviceStatsShard>;
   recentPlays?: SyncedRecentPlayItem[];
   lyricOffsets?: Record<string, SyncedLyricOffsetItem>;
+  externalFavorites?: Song[];
+  localPlaylists?: LocalCustomPlaylistRecord[];
+  plugins?: SyncedPluginBundle[];
   preferences?: {
     updatedAt: number;
     eqPreset?: string;
@@ -101,6 +110,84 @@ export interface MeluneSyncEnvelope {
     accentMode?: string;
     desktopHiddenSidebarItems?: string[];
   };
+}
+
+function getSyncSongDedupKey(song?: Partial<Song> | null): string {
+  if (!song) return '';
+  const path = String(song.localFilePath || '').trim().toLowerCase();
+  if (path) return `path:${path}`;
+  const hash = String(song.hash || '').trim().toLowerCase();
+  if (hash) return `hash:${hash}`;
+  const id = String(song.id || '').trim().toLowerCase();
+  if (id) return `id:${id}`;
+  return `meta:${String(song.artist || '').trim().toLowerCase()}::${String(song.title || '').trim().toLowerCase()}`;
+}
+
+function stripVolatileHttpUrl(song: Song): Song {
+  if (song.resolvedUrl && /^https?:\/\//i.test(song.resolvedUrl)) {
+    const { resolvedUrl: _u, resolvedHeaders: _h, ...rest } = song;
+    return rest;
+  }
+  return song;
+}
+
+function mergeExternalFavoritesLists(localList?: readonly Song[], remoteList?: readonly Song[]): Song[] {
+  const byKey = new Map<string, Song>();
+  for (const list of [remoteList || [], localList || []]) {
+    for (const raw of list) {
+      if (!raw || !raw.title) continue;
+      const cleaned = stripVolatileHttpUrl(raw);
+      const k = getSyncSongDedupKey(cleaned);
+      if (!k) continue;
+      const prev = byKey.get(k);
+      if (!prev || (Number(cleaned.addedAt) || 0) >= (Number(prev.addedAt) || 0)) {
+        byKey.set(k, cleaned);
+      }
+    }
+  }
+  return Array.from(byKey.values())
+    .sort((a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0))
+    .slice(0, 1000);
+}
+
+function mergeLocalPlaylistRecords(
+  localList?: readonly LocalCustomPlaylistRecord[],
+  remoteList?: readonly LocalCustomPlaylistRecord[],
+): LocalCustomPlaylistRecord[] {
+  const byId = new Map<string, LocalCustomPlaylistRecord>();
+  const mergeTrackList = (a: readonly Song[], b: readonly Song[]): Song[] => {
+    const map = new Map<string, Song>();
+    for (const s of [...a, ...b]) {
+      if (!s || !s.title) continue;
+      const clean = stripVolatileHttpUrl(s);
+      const k = getSyncSongDedupKey(clean);
+      if (k && !map.has(k)) map.set(k, clean);
+    }
+    return Array.from(map.values()).slice(0, 1000);
+  };
+  for (const list of [remoteList || [], localList || []]) {
+    for (const item of list) {
+      if (!item?.id || !item?.name) continue;
+      const prev = byId.get(item.id);
+      if (!prev) {
+        byId.set(item.id, {
+          ...item,
+          tracks: mergeTrackList(item.tracks || [], []),
+        });
+      } else {
+        const incomingNewer = (Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0);
+        const primary = incomingNewer ? item : prev;
+        const secondary = incomingNewer ? prev : item;
+        byId.set(item.id, {
+          ...primary,
+          createdAt: Math.min(Number(prev.createdAt) || Date.now(), Number(item.createdAt) || Date.now()),
+          updatedAt: Math.max(Number(prev.updatedAt) || 0, Number(item.updatedAt) || 0),
+          tracks: mergeTrackList(primary.tracks || [], secondary.tracks || []),
+        });
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
 }
 
 function normalizeBaseUrl(raw: string): string {
@@ -143,14 +230,25 @@ export async function saveWebDavConfig(cfg: WebDavConfig): Promise<void> {
 export function mergeSyncEnvelopes(
   local: MeluneSyncEnvelope,
   remote: MeluneSyncEnvelope | null,
+  options: { includePluginConfigs?: boolean } = {},
 ): MeluneSyncEnvelope {
   if (!remote || remote.schemaVersion !== 1) {
+    const localPlugins = local.plugins
+      ? mergeSyncedPluginBundles(local.plugins, [], { includeConfigs: options.includePluginConfigs })
+      : undefined;
     return {
       schemaVersion: 1,
       updatedAt: Math.max(Date.now(), local.updatedAt || 0),
       deviceShards: { ...(local.deviceShards || {}) },
       recentPlays: Array.isArray(local.recentPlays) ? local.recentPlays.slice(0, 100) : undefined,
       lyricOffsets: local.lyricOffsets ? { ...local.lyricOffsets } : undefined,
+      externalFavorites: Array.isArray(local.externalFavorites)
+        ? mergeExternalFavoritesLists(local.externalFavorites, [])
+        : undefined,
+      localPlaylists: Array.isArray(local.localPlaylists)
+        ? mergeLocalPlaylistRecords(local.localPlaylists, [])
+        : undefined,
+      plugins: localPlugins && localPlugins.length ? localPlugins : undefined,
       preferences: local.preferences,
     };
   }
@@ -241,12 +339,21 @@ export function mergeSyncEnvelopes(
     }
   }
 
+  const mergedExternalFavorites = mergeExternalFavoritesLists(local.externalFavorites, remote.externalFavorites);
+  const mergedLocalPlaylists = mergeLocalPlaylistRecords(local.localPlaylists, remote.localPlaylists);
+  const mergedPlugins = mergeSyncedPluginBundles(local.plugins, remote.plugins, {
+    includeConfigs: options.includePluginConfigs,
+  });
+
   return {
     schemaVersion: 1,
     updatedAt: Math.max(Date.now(), local.updatedAt || 0, remote.updatedAt || 0),
     deviceShards: mergedShards,
     recentPlays: mergedRecent.length ? mergedRecent : undefined,
     lyricOffsets: Object.keys(mergedOffsets).length ? mergedOffsets : undefined,
+    externalFavorites: mergedExternalFavorites.length ? mergedExternalFavorites : undefined,
+    localPlaylists: mergedLocalPlaylists.length ? mergedLocalPlaylists : undefined,
+    plugins: mergedPlugins.length ? mergedPlugins : undefined,
     preferences: mergedPrefs,
   };
 }
@@ -364,7 +471,9 @@ export async function syncWebDavBidirectional(
     }
 
     // 3. Deterministic CRDT merge
-    const merged = mergeSyncEnvelopes(localEnvelope, remote);
+    const merged = mergeSyncEnvelopes(localEnvelope, remote, {
+      includePluginConfigs: Boolean(cfg.syncPluginConfigs),
+    });
 
     // 4. Push merged snapshot back to WebDAV
     const putRes = await nativeHttpRequest({

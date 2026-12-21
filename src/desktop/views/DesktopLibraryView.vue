@@ -150,6 +150,16 @@ function openPlaylist(pl: PlaylistSummary) {
 }
 
 async function quickPlayPlaylist(pl: PlaylistSummary) {
+  if (pl.isLocalCustom || pl.id.startsWith('localpl_')) {
+    await playlistsStore.hydrateLocalCustomPlaylists();
+    const localTracks = playlistsStore.getLocalPlaylistTracks(pl.id);
+    if (localTracks.length) {
+      void player.playQueue(localTracks, 0);
+      return;
+    }
+    openPlaylist(pl);
+    return;
+  }
   const cacheKey = getPlaylistCacheKey(pl);
   const snap = await readPlaylistSnapshot(cacheKey).catch(() => null);
   if (snap?.songs.length) {
@@ -354,22 +364,32 @@ watch(
       </div>
     </header>
 
-    <!-- Logged-Out Empty State -->
+    <!-- Logged-Out Empty State (still allows creating & browsing local custom playlists!) -->
     <DesktopEmptyState
-      v-if="!accounts.isLoggedIn"
+      v-if="!accounts.isLoggedIn && !filteredCreated.length"
       class="mt-10"
       :icon="iconUser"
       :title="t('desktop.library.loginTitle')"
       :description="t('library.loginPrompt')"
     >
       <template #actions>
-        <button
-          type="button"
-          class="dt-spring-press h-9 px-6 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-semibold cursor-pointer shadow-xs"
-          @click="ui.loginModalOpen = true"
-        >
-          {{ t('home.loginNow') }}
-        </button>
+        <div class="flex items-center justify-center gap-2.5">
+          <button
+            type="button"
+            class="dt-spring-press h-9 px-6 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-semibold cursor-pointer shadow-xs"
+            @click="ui.loginModalOpen = true"
+          >
+            {{ t('home.loginNow') }}
+          </button>
+          <button
+            type="button"
+            class="dt-spring-press h-9 px-5 rounded-full border border-[var(--hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[13px] font-semibold cursor-pointer"
+            @mousedown.stop
+            @click="openCreateModal($event)"
+          >
+            + 新建本地全源歌单
+          </button>
+        </div>
       </template>
     </DesktopEmptyState>
 
@@ -491,7 +511,7 @@ watch(
               :subtitle="t('common.totalSongs', { count: pl.trackCount })"
               :playlist-key="getPlaylistCacheKey(pl)"
               :cover-url="pl.coverUrl"
-              :badge="pl.isPrivate ? t('playlist.privateBadge') : ''"
+              :badge="pl.isLocalCustom ? '本地全源' : pl.isPrivate ? t('playlist.privateBadge') : ''"
               @open="openPlaylist(pl)"
               @play="quickPlayPlaylist(pl)"
             />

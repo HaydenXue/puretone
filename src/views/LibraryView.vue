@@ -156,6 +156,7 @@ const editingPlaylist = ref<PlaylistSummary | null>(null);
 const editorName = ref('');
 const editorIntro = ref('');
 const editorPrivate = ref(false);
+const editorLocalOnly = ref(false);
 const editorSubmitting = ref(false);
 
 // Per-playlist manage sheet state
@@ -187,6 +188,7 @@ function openCreateModal() {
   editorName.value = '';
   editorIntro.value = '';
   editorPrivate.value = false;
+  editorLocalOnly.value = !accounts.isLoggedIn;
   editorOpen.value = true;
 }
 
@@ -215,12 +217,14 @@ async function submitEditor() {
   editorSubmitting.value = true;
   try {
     if (editorMode.value === 'create') {
+      const asLocal = editorLocalOnly.value || !accounts.isLoggedIn;
       await playlistsStore.createPlaylist({
         name: cleanName,
         isPrivate: editorPrivate.value,
+        localOnly: asLocal,
       });
       echoSystem.haptic('success');
-      ui.showToast(t('playlist.createdToast', { name: cleanName }));
+      ui.showToast(asLocal ? `已创建本地全源歌单「${cleanName}」` : t('playlist.createdToast', { name: cleanName }));
       editorOpen.value = false;
     } else if (editingPlaylist.value) {
       const target = editingPlaylist.value;
@@ -449,15 +453,24 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
         </div>
       </section>
 
-      <div v-if="!accounts.isLoggedIn" class="px-5 py-12 text-center">
+      <div v-if="!accounts.isLoggedIn && !createdPlaylists.length" class="px-5 py-8 text-center">
         <p class="text-[15px] text-[var(--text-secondary)]">{{ t('library.loginPrompt') }}</p>
-        <button
-          type="button"
-          class="mt-4 px-6 h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 am-tap"
-          @click="ui.loginModalOpen = true"
-        >
-          {{ t('home.loginNow') }}
-        </button>
+        <div class="mt-4 flex items-center justify-center gap-2.5">
+          <button
+            type="button"
+            class="px-5 h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 am-tap"
+            @click="ui.loginModalOpen = true"
+          >
+            {{ t('home.loginNow') }}
+          </button>
+          <button
+            type="button"
+            class="px-5 h-10 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[14.5px] font-semibold border-0 am-tap"
+            @click="openCreateModal"
+          >
+            + 新建本地歌单
+          </button>
+        </div>
       </div>
 
       <template v-else>
@@ -498,7 +511,13 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
                   :alt="pl.name"
                 />
                 <span
-                  v-if="pl.isPrivate"
+                  v-if="pl.isLocalCustom"
+                  class="absolute top-2 left-2 px-1.5 py-0.5 rounded-full bg-black/62 border border-white/15 text-white text-[10px] font-semibold inline-flex items-center gap-0.5"
+                >
+                  <span>本地全源</span>
+                </span>
+                <span
+                  v-else-if="pl.isPrivate"
                   class="absolute top-2 left-2 px-1.5 py-0.5 rounded-full bg-black/62 border border-white/15 text-white text-[10px] font-semibold inline-flex items-center gap-0.5"
                 >
                   <Icon :icon="iconLock" class="w-3 h-3" />
@@ -615,6 +634,17 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
 
               <label
                 v-if="editorMode === 'create'"
+                class="flex items-center justify-between gap-3 rounded-[20px] bg-[var(--bg-card)] px-4 py-3 cursor-pointer select-none shadow-xs"
+              >
+                <div class="min-w-0">
+                  <div class="text-[14.5px] font-semibold text-[var(--text-primary)]">弥音本地全源歌单</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">支持混装 B站 / YouTube / NAS / 本地曲目，可跨端同步</div>
+                </div>
+                <input v-model="editorLocalOnly" type="checkbox" class="ios-switch shrink-0" :disabled="!accounts.isLoggedIn" />
+              </label>
+
+              <label
+                v-if="editorMode === 'create' && accounts.isLoggedIn && !editorLocalOnly"
                 class="flex items-center justify-between gap-3 rounded-[20px] bg-[var(--bg-card)] px-4 py-3 cursor-pointer select-none shadow-xs"
               >
                 <div class="min-w-0">

@@ -8,12 +8,19 @@ import iconDevices from '@iconify/icons-tabler/devices';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
+import { usePlaylistsStore } from '@/stores/playlists';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
-import { buildLocalSyncEnvelope, mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
+import {
+  buildLocalSyncEnvelope,
+  mergeIncomingLanPluginsPayload,
+  mergeIncomingLanStatsPayload,
+  pushHostPluginsSyncCache,
+} from '@/services/sync/meluneSyncRunner';
+import { formatPluginSyncSummaryMessage } from '@/services/sync/pluginSyncService';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
 import { isDesktopRuntime, isMacDesktopRuntime, prewarmTauriBindings } from '@/platform/runtime';
@@ -44,6 +51,7 @@ const route = useRoute();
 const router = useRouter();
 const accounts = useAccountsStore();
 const player = usePlayerStore();
+const playlists = usePlaylistsStore();
 const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const stats = useStatsStore();
@@ -464,6 +472,11 @@ async function activatePcConnectRuntime() {
         ui.showToast(`已与「${fromName}」完成听歌档案双向累加同步`);
       });
     },
+    onPluginsMerge(payload, fromName) {
+      void mergeIncomingLanPluginsPayload(payload).then((summary) => {
+        ui.showToast(formatPluginSyncSummaryMessage(summary, fromName, plugins.installed.length), 3600);
+      });
+    },
     onTrackReceived(ev) {
       ui.showToast(`收到局域网曲目：${ev.fileName}`, 3200);
       if (ev.autoPlay && ev.path) {
@@ -501,6 +514,7 @@ async function activatePcConnectRuntime() {
     connectSnapTimer = null;
   }
   await refreshCachedPcStatsEnvelope();
+  void pushHostPluginsSyncCache().catch(() => {});
   emitPcConnectSnapshotNow();
   void connect.syncPcLocalLibraryToNas();
   connectSnapTimer = setInterval(() => {
@@ -521,10 +535,28 @@ async function refreshCachedPcStatsEnvelope() {
 }
 
 watch(
-  () => [stats.totalSeconds, stats.totalPlays, player.recentPlays.length] as const,
+  () => [
+    stats.totalSeconds,
+    stats.totalPlays,
+    player.recentPlays.length,
+    player.localFavorites.length,
+    playlists.localCustomPlaylists.length,
+  ] as const,
   () => {
     if (isDesktopRuntime() && plugins.hasDeviceConnectCapability) {
       void refreshCachedPcStatsEnvelope();
+    }
+  },
+);
+
+watch(
+  () => [
+    plugins.installed.map((p) => `${p.manifest.id}@${p.manifest.version}:${p.updatedAt}:${p.enabled}`).join('|'),
+    connect.webdavConfig.syncPluginConfigs,
+  ] as const,
+  () => {
+    if (isDesktopRuntime() && plugins.hasDeviceConnectCapability) {
+      void pushHostPluginsSyncCache().catch(() => {});
     }
   },
 );

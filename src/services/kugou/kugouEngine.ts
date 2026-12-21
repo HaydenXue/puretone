@@ -1618,6 +1618,25 @@ export function formatCompactCount(count: number, locale: 'zh-CN' | 'zh-TW' | 'e
   return String(n);
 }
 
+function normalizeHotCompareText(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s·•\-_'"《》「」()（）[\]【】!！?？,，.。]/g, '')
+    .trim();
+}
+
+export function sanitizeHotSearchSubtitle(keyword: string, rawSubtitle?: string): string | undefined {
+  const cleanSub = String(rawSubtitle || '').trim();
+  if (!cleanSub) return undefined;
+  const normKw = normalizeHotCompareText(keyword);
+  const normSub = normalizeHotCompareText(cleanSub);
+  if (!normSub || normSub === normKw) return undefined;
+  return cleanSub;
+}
+
+const hotArtistCache = new Map<string, { artist: string; expiresAt: number }>();
+const HOT_ARTIST_CACHE_TTL_MS = 30 * 60_000;
+
 export function parseHotSearchTabs(body: Record<string, any> | null | undefined, fallbackTitle = '热搜榜'): HotSearchTab[] {
   const data = body?.data ?? body ?? {};
   const rawList = data.list ?? data.info ?? [];
@@ -1635,7 +1654,10 @@ export function parseHotSearchTabs(body: Record<string, any> | null | undefined,
         const kw = String(k?.keyword ?? k?.title ?? '').trim();
         if (!kw || seen.has(kw)) continue;
         seen.add(kw);
-        const reason = String(k?.reason ?? k?.desc ?? k?.subtitle ?? '').trim() || undefined;
+        const rawArtistOrReason = String(
+          k?.singername ?? k?.singer_name ?? k?.author_name ?? k?.artist ?? k?.reason ?? k?.desc ?? k?.subtitle ?? '',
+        ).trim();
+        const reason = sanitizeHotSearchSubtitle(kw, rawArtistOrReason);
         const rawIcon = Number(k?.icon ?? 0);
         const tag =
           String(k?.tag ?? '').trim() ||
@@ -1650,9 +1672,10 @@ export function parseHotSearchTabs(body: Record<string, any> | null | undefined,
         });
       }
     } else if (typeof group.keyword === 'string' && group.keyword.trim()) {
+      const kw = group.keyword.trim();
       flatItems.push({
-        keyword: group.keyword.trim(),
-        reason: String(group.reason ?? '').trim() || undefined,
+        keyword: kw,
+        reason: sanitizeHotSearchSubtitle(kw, String(group.singername ?? group.author_name ?? group.reason ?? '')),
         rank: flatItems.length + 1,
       });
     }
@@ -2132,6 +2155,50 @@ export const kugouApi = {
   async getHotSearchTabs(): Promise<HotSearchTab[]> {
     const res = await callKugouRoute('/search/hot');
     return parseHotSearchTabs(res?.body);
+  },
+
+  /**
+   * Resolves real primary artist names for hot search items whose KuGou `reason` was empty or duplicated the title.
+   * Uses a 30-min in-memory cache + bounded concurrency (4) and strictly omits subtitles equal to the keyword itself.
+   */
+  async enrichHotSearchArtists(items: HotSearchItem[], maxItems = 15): Promise<Map<string, string>> {
+    const resolved = new Map<string, string>();
+    const now = Date.now();
+    const pending: HotSearchItem[] = [];
+
+    for (const item of items.slice(0, maxItems)) {
+      if (!item?.keyword || item.reason) continue;
+      const key = item.keyword.trim();
+      const cached = hotArtistCache.get(key);
+      if (cached && cached.expiresAt > now) {
+        if (cached.artist) resolved.set(key, cached.artist);
+        continue;
+      }
+      pending.push(item);
+    }
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < pending.length) {
+        const current = pending[cursor++];
+        const kw = current.keyword.trim();
+        try {
+          const res = await this.searchSongs(kw, 1, 1);
+          const first = res.songs[0];
+          const artist = sanitizeHotSearchSubtitle(kw, first?.artist) || '';
+          hotArtistCache.set(kw, { artist, expiresAt: Date.now() + HOT_ARTIST_CACHE_TTL_MS });
+          if (artist) resolved.set(kw, artist);
+        } catch {
+          // non-fatal
+        }
+      }
+    };
+
+    const concurrency = Math.min(4, pending.length);
+    if (concurrency > 0) {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    }
+    return resolved;
   },
 
   async getHotSearch(): Promise<string[]> {

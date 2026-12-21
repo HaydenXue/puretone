@@ -306,6 +306,7 @@ export interface EchoSystemPluginInterface {
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   getDeviceRomInfo(): Promise<DeviceRomInfo>;
   getNetworkStatus(): Promise<{ online: boolean }>;
+  getSystemAppearance(): Promise<{ isDark: boolean }>;
   openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
   openIslandNotificationSettings(): Promise<{ opened: boolean; target?: string }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
@@ -390,6 +391,7 @@ export interface EchoSystemPluginInterface {
   rotateLanHostPin(): Promise<Record<string, any>>;
   disconnectLanHostClient(options: { deviceId: string }): Promise<Record<string, any>>;
   updateLanHostSnapshot(options: { snapshot: Record<string, any> }): Promise<{ ok: boolean }>;
+  updateLanHostPluginsJson(options: { pluginsJson: string }): Promise<{ ok: boolean }>;
   syncLanHostLocalLibrary(options: { tracks: Array<Record<string, any>> }): Promise<Record<string, any>>;
   scanQrCode(): Promise<{ scanned: boolean; text: string; content?: string; cancelled: boolean; error?: string }>;
   addListener(
@@ -425,6 +427,10 @@ export interface EchoSystemPluginInterface {
   addListener(
     eventName: 'networkStatusChange',
     listener: (ev: { online: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'systemAppearanceChange',
+    listener: (ev: { isDark: boolean }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -1583,6 +1589,12 @@ export const echoSystem = {
     }
   },
 
+  async updateLanHostPluginsJson(pluginsJson: string): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.updateLanHostPluginsJson({ pluginsJson }).catch(() => {});
+    }
+  },
+
   async syncLanHostLocalLibrary(tracks: Array<Record<string, any>>): Promise<Record<string, any> | null> {
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.syncLanHostLocalLibrary({ tracks }).catch(() => null);
@@ -1606,6 +1618,30 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       const handle = await EchoSystemNative.addListener('tvKey', (ev) => {
         if (ev?.key) cb(String(ev.key));
+      });
+      return () => {
+        void handle.remove();
+      };
+    }
+    return () => {};
+  },
+
+  async getSystemAppearance(): Promise<{ isDark: boolean } | null> {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      try {
+        const res = await EchoSystemNative.getSystemAppearance();
+        if (typeof res?.isDark === 'boolean') return { isDark: res.isDark };
+      } catch {
+        // non-fatal on older native runtimes
+      }
+    }
+    return null;
+  },
+
+  async onSystemAppearanceChange(cb: (isDark: boolean) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      const handle = await EchoSystemNative.addListener('systemAppearanceChange', (ev: any) => {
+        if (typeof ev?.isDark === 'boolean') cb(ev.isDark);
       });
       return () => {
         void handle.remove();

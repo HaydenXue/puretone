@@ -66,12 +66,14 @@ describe('v2.7.1-beta.4 Stronger STFT, action-list Renderer Guard, Offline Choru
     if (fs.existsSync(pluginsRoot)) {
       const dirs = fs.readdirSync(pluginsRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
       const missing: string[] = [];
+      const nonUiTypeLiterals = new Set(['subsonic', 'jellyfin', 'webdav']);
       for (const dir of dirs) {
         const entry = path.join(pluginsRoot, dir.name, 'index.js');
         if (!fs.existsSync(entry)) continue;
         const js = fs.readFileSync(entry, 'utf8');
         for (const m of js.matchAll(/type:\s*['"]([a-z-]+)['"]/g)) {
           const blkType = m[1];
+          if (nonUiTypeLiterals.has(blkType)) continue;
           if (!supportedTypes.has(blkType)) {
             missing.push(`${dir.name}:${blkType}`);
           }

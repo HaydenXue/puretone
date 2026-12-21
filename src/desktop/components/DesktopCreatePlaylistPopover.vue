@@ -45,10 +45,11 @@ const popoverRef = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
 const name = ref('');
 const isPrivate = ref(false);
+const localOnly = ref(false);
 const submitting = ref(false);
 
 const POPOVER_W = 316;
-const POPOVER_H = 224;
+const POPOVER_H = 270;
 
 const popoverStyle = computed(() => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -81,6 +82,7 @@ watch(
     if (isOpen) {
       name.value = '';
       isPrivate.value = false;
+      localOnly.value = !accounts.isLoggedIn;
       void nextTick(() => {
         inputRef.value?.focus();
       });
@@ -96,18 +98,15 @@ function handleClose() {
 async function handleSubmit() {
   const cleanName = name.value.trim();
   if (!cleanName || submitting.value) return;
-  if (!accounts.isLoggedIn) {
-    emit('close');
-    ui.loginModalOpen = true;
-    return;
-  }
+  const createAsLocal = localOnly.value || !accounts.isLoggedIn;
   submitting.value = true;
   try {
     const created = await playlistsStore.createPlaylist({
       name: cleanName,
       isPrivate: isPrivate.value,
+      localOnly: createAsLocal,
     });
-    ui.showToast(t('playlist.createdToast', { name: cleanName }));
+    ui.showToast(createAsLocal ? `已创建本地全源歌单「${cleanName}」` : t('playlist.createdToast', { name: cleanName }));
     if (created) emit('created', created);
     emit('close');
   } catch (err: any) {
@@ -188,6 +187,21 @@ onUnmounted(() => {
           />
 
           <label class="flex items-center justify-between gap-2.5 rounded-[12px] bg-[var(--bg-subtle)]/55 px-3 py-2 cursor-pointer">
+            <div class="min-w-0">
+              <div class="text-[12px] font-semibold text-[var(--text-primary)] leading-tight">
+                弥音本地全源歌单
+              </div>
+              <div class="text-[10.5px] text-[var(--text-secondary)] leading-tight mt-0.5">
+                免登录可混装 B站 / YouTube / NAS / 本地歌曲，支持 WebDAV 同步
+              </div>
+            </div>
+            <input v-model="localOnly" type="checkbox" class="ios-switch shrink-0" :disabled="!accounts.isLoggedIn" />
+          </label>
+
+          <label
+            v-if="accounts.isLoggedIn && !localOnly"
+            class="flex items-center justify-between gap-2.5 rounded-[12px] bg-[var(--bg-subtle)]/55 px-3 py-2 cursor-pointer"
+          >
             <div class="flex items-center gap-2 min-w-0">
               <Icon :icon="iconLock" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
               <div class="min-w-0">

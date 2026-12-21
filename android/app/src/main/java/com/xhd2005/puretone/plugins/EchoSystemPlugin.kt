@@ -580,6 +580,21 @@ class EchoSystemPlugin : Plugin() {
         call.resolve(JSObject().put("online", online))
     }
 
+    @PluginMethod
+    fun getSystemAppearance(call: PluginCall) {
+        val cfg = activity?.resources?.configuration ?: context.resources.configuration
+        val masked = cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val isDark = when (masked) {
+            android.content.res.Configuration.UI_MODE_NIGHT_YES -> true
+            android.content.res.Configuration.UI_MODE_NIGHT_NO -> false
+            else -> {
+                val mgr = context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+                mgr?.nightMode == android.app.UiModeManager.MODE_NIGHT_YES
+            }
+        }
+        call.resolve(JSObject().put("isDark", isDark))
+    }
+
     private fun dismissOrientationCurtainLocked(expectedTransitionId: Int = 0) {
         val currentSeq = orientationTransitionSeq.get()
         if (expectedTransitionId != 0 && expectedTransitionId != currentSeq) {
@@ -4101,6 +4116,13 @@ class EchoSystemPlugin : Plugin() {
         }
 
         @PluginMethod
+        fun updateLanHostPluginsJson(call: PluginCall) {
+            val json = call.getString("pluginsJson") ?: ""
+            getOrCreateLanHost().updatePluginsJson(json)
+            call.resolve(JSObject().put("ok", true))
+        }
+
+        @PluginMethod
         fun syncLanHostLocalLibrary(call: PluginCall) {
             val tracks = call.getArray("tracks") ?: JSArray()
             lanHttpExecutor.execute {
@@ -4550,6 +4572,13 @@ class EchoSystemPlugin : Plugin() {
                 plugin.notifyListeners("tvKey", JSObject().put("key", key))
             }
             return true
+        }
+
+        fun dispatchSystemAppearanceChange(isDark: Boolean) {
+            val plugin = instance ?: return
+            plugin.uiHandler.post {
+                plugin.notifyListeners("systemAppearanceChange", JSObject().put("isDark", isDark))
+            }
         }
 
         fun dispatchOpenPluginIntent(pluginId: String) {

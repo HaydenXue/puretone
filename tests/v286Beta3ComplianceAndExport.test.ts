@@ -183,8 +183,8 @@ describe('MELUNE v2.8.6 — Compliance Delisting, Offline Plugin Export/Pack & D
       const mobileIds = (mobileReg.plugins || []).map((p: any) => p.id);
       const desktopIds = (desktopReg.plugins || []).map((p: any) => p.id);
 
-      expect(mobileIds).toHaveLength(8);
-      expect(desktopIds).toHaveLength(4);
+      expect(mobileIds).toHaveLength(9);
+      expect(desktopIds).toHaveLength(5);
       for (const banned of delistedIds) {
         expect(mobileIds).not.toContain(banned);
         expect(desktopIds).not.toContain(banned);

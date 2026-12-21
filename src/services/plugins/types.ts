@@ -765,6 +765,7 @@ export interface MelunePluginContext {
     openWorkbench: () => void;
     getStatus: () => MeluneConnectStatusSnapshot;
     syncLanStatsNow: () => Promise<{ ok: boolean; message: string }>;
+    syncLanPluginsNow?: (includeConfigs?: boolean) => Promise<{ ok: boolean; message: string }>;
     syncWebDavFullNow: () => Promise<{ ok: boolean; message: string }>;
     scanQrCode: () => Promise<{ cancelled: boolean; content: string; error?: string }>;
   };

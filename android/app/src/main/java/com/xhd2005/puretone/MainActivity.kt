@@ -163,6 +163,7 @@ class MainActivity : BridgeActivity() {
         requestHighRefreshRate()
         applyAdaptiveOrientationPolicy(resources.configuration.smallestScreenWidthDp)
         applySystemBarsAppearance()
+        EchoSystemPlugin.dispatchSystemAppearanceChange(isSystemNightModeNow(resources.configuration))
         if (DeviceFormFactorDetector.detect(this).formFactor == "tv") {
             try {
                 bridge?.webView?.let { wv ->
@@ -180,6 +181,15 @@ class MainActivity : BridgeActivity() {
         super.onConfigurationChanged(newConfig)
         applyAdaptiveOrientationPolicy(newConfig.smallestScreenWidthDp)
         applySystemBarsAppearance()
+        EchoSystemPlugin.dispatchSystemAppearanceChange(isSystemNightModeNow(newConfig))
+    }
+
+    private fun isSystemNightModeNow(config: Configuration): Boolean {
+        val masked = config.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (masked == Configuration.UI_MODE_NIGHT_YES) return true
+        if (masked == Configuration.UI_MODE_NIGHT_NO) return false
+        val uiModeMgr = getSystemService(UI_MODE_SERVICE) as? android.app.UiModeManager
+        return uiModeMgr?.nightMode == android.app.UiModeManager.MODE_NIGHT_YES
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

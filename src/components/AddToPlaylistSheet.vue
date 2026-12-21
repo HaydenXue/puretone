@@ -26,12 +26,14 @@ const scrollRef = ref<HTMLElement | null>(null);
 const creatingOpen = ref(false);
 const newName = ref('');
 const newPrivate = ref(false);
+const newLocalOnly = ref(false);
 const submittingId = ref<string | null>(null);
 const creatingAndAdding = ref(false);
 
 const songs = computed(() => ui.addToPlaylistSongs || []);
 const isOpen = computed(() => songs.value.length > 0);
 const primarySong = computed(() => songs.value[0] || null);
+const hasExternalOrLocalSong = computed(() => songs.value.some((s) => !s?.hash));
 
 const dragSheet = useDraggableSheet({
   scrollElRef: scrollRef,
@@ -46,7 +48,9 @@ watch(
       creatingOpen.value = false;
       newName.value = '';
       newPrivate.value = false;
+      newLocalOnly.value = !accounts.isLoggedIn || hasExternalOrLocalSong.value;
       submittingId.value = null;
+      void playlistsStore.hydrateLocalCustomPlaylists();
       if (accounts.isLoggedIn) {
         void playlistsStore.fetchPlaylists(false);
       }
@@ -89,6 +93,7 @@ async function handleCreateAndAdd() {
     const created = await playlistsStore.createPlaylist({
       name: cleanName,
       isPrivate: newPrivate.value,
+      localOnly: newLocalOnly.value || !accounts.isLoggedIn,
     });
     if (created) {
       await playlistsStore.addSongsToPlaylist(created, songs.value);
@@ -173,19 +178,21 @@ async function handleCreateAndAdd() {
             @touchend.passive="dragSheet.onBodyTouchEnd"
             @touchcancel.passive="dragSheet.onBodyTouchEnd"
           >
-            <!-- Not Logged In State -->
-            <div v-if="!accounts.isLoggedIn" class="rounded-[20px] bg-[var(--bg-card)] p-6 text-center space-y-3">
-              <p class="text-[14px] text-[var(--text-secondary)] m-0">{{ t('playlist.needLogin') }}</p>
+            <!-- Optional Login Banner when logged out (local custom playlists still work!) -->
+            <div v-if="!accounts.isLoggedIn" class="rounded-[18px] bg-[var(--bg-card)] px-4 py-3 flex items-center justify-between gap-3">
+              <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-snug">
+                未登录酷狗，当前可直接加入或新建「弥音本地歌单」（支持全源混装）
+              </p>
               <button
                 type="button"
-                class="px-6 h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 am-tap"
+                class="px-3.5 h-8 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 am-tap shrink-0"
                 @click="ui.addToPlaylistSongs = null; ui.loginModalOpen = true"
               >
                 {{ t('home.loginNow') }}
               </button>
             </div>
 
-            <template v-else>
+            <template v-if="true">
               <!-- Inline Quick Create & Add Card -->
               <div class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden shadow-xs">
                 <button
@@ -198,7 +205,9 @@ async function handleCreateAndAdd() {
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="text-[15px] font-semibold am-accent-text">{{ t('playlist.createAndAdd') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('playlist.createTitle') }}</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      {{ newLocalOnly || !accounts.isLoggedIn ? '弥音本地歌单 · 支持混装任意音源 / NAS / 本地歌曲' : t('playlist.createTitle') }}
+                    </div>
                   </div>
                 </button>
 
@@ -214,11 +223,22 @@ async function handleCreateAndAdd() {
                     :placeholder="t('playlist.namePlaceholder')"
                     class="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-subtle)] text-[14px] text-[var(--text-primary)] border-0 outline-none"
                   />
+                  <label
+                    v-if="accounts.isLoggedIn"
+                    class="flex items-center justify-between gap-2.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer select-none"
+                  >
+                    <span>创建为弥音本地歌单（支持 B站 / YouTube / NAS 混装）</span>
+                    <input v-model="newLocalOnly" type="checkbox" class="ios-switch shrink-0" />
+                  </label>
                   <div class="flex items-center justify-between gap-2 pt-0.5">
-                    <label class="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--text-primary)] cursor-pointer select-none">
+                    <label
+                      v-if="accounts.isLoggedIn && !newLocalOnly"
+                      class="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--text-primary)] cursor-pointer select-none"
+                    >
                       <input v-model="newPrivate" type="checkbox" class="ios-switch shrink-0" />
                       <span>{{ t('playlist.privateToggle') }}</span>
                     </label>
+                    <span v-else class="text-[11.5px] text-[var(--text-secondary)]">本地歌单支持弥音接力 WebDAV 跨端同步</span>
                     <button
                       type="submit"
                       class="px-4 h-9 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 inline-flex items-center gap-1 am-tap disabled:opacity-45"
@@ -271,7 +291,13 @@ async function handleCreateAndAdd() {
                       <span class="text-[15px] font-semibold text-[var(--text-primary)] truncate">
                         {{ pl.isFavorite ? t('library.favorites') : pl.name }}
                       </span>
-                      <Icon v-if="pl.isPrivate" :icon="iconLock" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+                      <span
+                        v-if="pl.isLocalCustom"
+                        class="px-1.5 py-0.5 rounded-full bg-[var(--accent)]/12 am-accent-text text-[10px] font-bold shrink-0"
+                      >
+                        本地全源
+                      </span>
+                      <Icon v-else-if="pl.isPrivate" :icon="iconLock" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
                     </div>
                     <div class="text-[12px] text-[var(--text-secondary)] tabular-nums mt-0.5">
                       {{ t('common.songsCount', { count: pl.trackCount }) }}

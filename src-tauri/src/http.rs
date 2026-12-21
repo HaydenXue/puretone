@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -37,17 +38,41 @@ pub struct NativeHttpResponse {
     pub body_encoding: String,
 }
 
+struct CachedSystemProxy {
+    checked_at: Option<Instant>,
+    proxy_url: Option<String>,
+    client_follow: Option<Client>,
+    client_no_redirect: Option<Client>,
+}
+
+impl Default for CachedSystemProxy {
+    fn default() -> Self {
+        Self {
+            checked_at: None,
+            proxy_url: None,
+            client_follow: None,
+            client_no_redirect: None,
+        }
+    }
+}
+
 pub struct HttpState {
     client_follow: Client,
     client_no_redirect: Client,
     client_lan_direct: Client,
+    proxy_cache: Mutex<CachedSystemProxy>,
     in_flight: DashMap<String, CancellationToken>,
     image_cache: DashMap<String, String>,
 }
 
-fn is_private_lan_host(host: &str) -> bool {
+const SYSTEM_PROXY_CACHE_TTL: Duration = Duration::from_secs(3);
+
+pub(crate) fn is_private_lan_host(host: &str) -> bool {
     let clean = host.trim().trim_start_matches('[').trim_end_matches(']');
-    if clean.eq_ignore_ascii_case("localhost") {
+    if clean.eq_ignore_ascii_case("localhost")
+        || clean.to_ascii_lowercase().ends_with(".local")
+        || clean.to_ascii_lowercase().ends_with(".lan")
+    {
         return true;
     }
     if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
@@ -61,9 +86,17 @@ fn is_private_lan_host(host: &str) -> bool {
     false
 }
 
+fn url_is_private_lan(raw_url: &str) -> bool {
+    url::Url::parse(raw_url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(is_private_lan_host))
+        .unwrap_or(false)
+}
+
 impl HttpState {
     pub fn new() -> Result<Self, String> {
         let client_follow = Client::builder()
+            .no_proxy()
             .connect_timeout(Duration::from_secs(12))
             .pool_idle_timeout(Duration::from_secs(30))
             .pool_max_idle_per_host(6)
@@ -71,6 +104,7 @@ impl HttpState {
             .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
         let client_no_redirect = Client::builder()
+            .no_proxy()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(12))
             .pool_idle_timeout(Duration::from_secs(30))
@@ -91,9 +125,75 @@ impl HttpState {
             client_follow,
             client_no_redirect,
             client_lan_direct,
+            proxy_cache: Mutex::new(CachedSystemProxy::default()),
             in_flight: DashMap::new(),
             image_cache: DashMap::new(),
         })
+    }
+
+    fn resolve_system_proxy_client(&self, follow: bool) -> Option<Client> {
+        let mut guard = self.proxy_cache.lock().ok()?;
+        let fresh = guard
+            .checked_at
+            .map(|t| t.elapsed() < SYSTEM_PROXY_CACHE_TTL)
+            .unwrap_or(false);
+        if !fresh {
+            let detected = crate::updater::detect_system_http_proxy();
+            if detected != guard.proxy_url {
+                guard.proxy_url = detected.clone();
+                if let Some(ref p_url) = detected {
+                    guard.client_follow = reqwest::Proxy::all(p_url).ok().and_then(|p| {
+                        Client::builder()
+                            .proxy(p)
+                            .connect_timeout(Duration::from_secs(12))
+                            .pool_idle_timeout(Duration::from_secs(30))
+                            .pool_max_idle_per_host(6)
+                            .build()
+                            .ok()
+                    });
+                    guard.client_no_redirect = reqwest::Proxy::all(p_url).ok().and_then(|p| {
+                        Client::builder()
+                            .proxy(p)
+                            .redirect(Policy::none())
+                            .connect_timeout(Duration::from_secs(12))
+                            .pool_idle_timeout(Duration::from_secs(30))
+                            .pool_max_idle_per_host(4)
+                            .build()
+                            .ok()
+                    });
+                } else {
+                    guard.client_follow = None;
+                    guard.client_no_redirect = None;
+                }
+            }
+            guard.checked_at = Some(Instant::now());
+        }
+        if follow {
+            guard.client_follow.clone()
+        } else {
+            guard.client_no_redirect.clone()
+        }
+    }
+
+    /// Selects a connection-pooled HTTP client for `raw_url`:
+    /// - Private LAN / localhost / `.local` / `.lan` ALWAYS bypasses proxies so local NAS & MELUNE Connect work cleanly.
+    /// - Public internet URLs dynamically follow Windows/macOS system HTTP proxy (Clash / v2rayN / Surge) within 3s without needing TUN mode.
+    pub fn client_for_url(&self, raw_url: &str, follow: bool) -> Client {
+        if url_is_private_lan(raw_url) {
+            return if follow {
+                self.client_follow.clone()
+            } else {
+                self.client_no_redirect.clone()
+            };
+        }
+        if let Some(proxy_client) = self.resolve_system_proxy_client(follow) {
+            return proxy_client;
+        }
+        if follow {
+            self.client_follow.clone()
+        } else {
+            self.client_no_redirect.clone()
+        }
     }
 
     pub async fn execute_lan_direct(
@@ -172,7 +272,7 @@ impl HttpState {
         }
 
         let resp = self
-            .client_follow
+            .client_for_url(clean, true)
             .get(clean)
             .header(
                 "User-Agent",
@@ -212,7 +312,8 @@ impl HttpState {
     }
 
     pub fn client_for_downloads(&self) -> Client {
-        self.client_follow.clone()
+        self.resolve_system_proxy_client(true)
+            .unwrap_or_else(|| self.client_follow.clone())
     }
 
     pub fn cancel(&self, request_id: &str) {
@@ -226,32 +327,7 @@ impl HttpState {
             .map_err(|e| format!("Invalid HTTP method: {e}"))?;
 
         let follow = options.follow_redirects.unwrap_or(true);
-        let url_lower = options.url.trim().to_lowercase();
-        let is_github_host = url_lower.starts_with("https://github.com/")
-            || url_lower.starts_with("https://api.github.com/")
-            || url_lower.starts_with("https://raw.githubusercontent.com/")
-            || url_lower.starts_with("https://objects.githubusercontent.com/")
-            || url_lower.starts_with("https://release-assets.githubusercontent.com/");
-        let dynamic_proxy_client = if follow && is_github_host {
-            crate::updater::detect_system_http_proxy().and_then(|proxy_url| {
-                reqwest::Proxy::all(&proxy_url).ok().and_then(|p| {
-                    Client::builder()
-                        .proxy(p)
-                        .connect_timeout(Duration::from_secs(8))
-                        .build()
-                        .ok()
-                })
-            })
-        } else {
-            None
-        };
-        let client = if let Some(ref pc) = dynamic_proxy_client {
-            pc
-        } else if follow {
-            &self.client_follow
-        } else {
-            &self.client_no_redirect
-        };
+        let client = self.client_for_url(&options.url, follow);
 
         let call_timeout_ms = options
             .call_timeout_ms
@@ -391,6 +467,10 @@ mod tests {
         assert!(is_private_lan_host("172.16.8.9"));
         assert!(is_private_lan_host("127.0.0.1"));
         assert!(is_private_lan_host("localhost"));
+        assert!(is_private_lan_host("nas.local"));
+        assert!(is_private_lan_host("navi.lan"));
+        assert!(url_is_private_lan("http://192.168.1.10:4533/rest/ping.view"));
+        assert!(!url_is_private_lan("https://music.youtube.com/youtubei/v1/search"));
         assert!(!is_private_lan_host("8.8.8.8"));
         assert!(!is_private_lan_host("github.com"));
     }

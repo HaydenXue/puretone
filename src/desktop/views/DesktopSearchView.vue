@@ -60,10 +60,35 @@ const searching = ref(false);
 let searchSeq = 0;
 
 const activeHotTab = computed(() => hotTabs.value[activeHotTabIdx.value] || hotTabs.value[0] || null);
+let hotEnrichSeq = 0;
+
+async function enrichActiveHotTabArtists() {
+  const tab = activeHotTab.value;
+  if (!tab?.items?.length) return;
+  const seq = ++hotEnrichSeq;
+  const artistMap = await kugouApi.enrichHotSearchArtists(tab.items, 16).catch(() => new Map<string, string>());
+  if (seq !== hotEnrichSeq || !artistMap.size) return;
+  hotTabs.value = hotTabs.value.map((t) => {
+    if (t.title !== tab.title) return t;
+    return {
+      ...t,
+      items: t.items.map((item) => {
+        if (item.reason) return item;
+        const artist = artistMap.get(item.keyword.trim());
+        return artist ? { ...item, reason: artist } : item;
+      }),
+    };
+  });
+}
 
 async function loadHotTabs() {
   hotTabs.value = await kugouApi.getHotSearchTabs().catch(() => []);
+  void enrichActiveHotTabArtists();
 }
+
+watch(activeHotTabIdx, () => {
+  void enrichActiveHotTabArtists();
+});
 
 async function loadHistory() {
   history.value = await echoSystem.kvGetJson<string[]>(HISTORY_KEY, []);

@@ -844,6 +844,16 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     }
   }
 
+  async function pushHostPluginsJson(pluginsJson: string) {
+    if (isDesktopRuntime()) {
+      await tauriConnectBridge.updatePluginsJson(pluginsJson).catch(() => {});
+      return;
+    }
+    if (Capacitor.isNativePlatform() && androidHostActive) {
+      await echoSystem.updateLanHostPluginsJson(pluginsJson);
+    }
+  }
+
   async function syncAndroidLocalLibraryToHost(explicitTracks?: LocalAudioTrackInfo[]) {
     if (!Capacitor.isNativePlatform() || !androidHostActive) return;
     try {
@@ -890,6 +900,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     onHandoffPulled: (toName: string) => void;
     onQueueInsertNext?: (song: Song, fromName: string) => void;
     onStatsMerge?: (payload: Record<string, any>, fromName: string) => void;
+    onPluginsMerge?: (payload: Record<string, any>, fromName: string) => void;
     onTrackReceived?: (ev: ConnectTrackReceivedEvent & { autoPlay?: boolean }) => void;
     onPeerConnected?: (peer: ConnectPeerInfo) => void;
     onPeerDisconnected?: (ev: { deviceId: string; deviceName: string; reason?: string }) => void;
@@ -932,6 +943,8 @@ export const useConnectStore = defineStore('meluneConnect', () => {
         }
       } else if (ev.type === 'stats-merge') {
         handlers.onStatsMerge?.((d.payload || {}) as Record<string, any>, String(d.fromDeviceName || '远端设备'));
+      } else if (ev.type === 'plugins-merge') {
+        handlers.onPluginsMerge?.((d.payload || {}) as Record<string, any>, String(d.fromDeviceName || '远端设备'));
       } else if (ev.type === 'track-received') {
         const rec = {
           fileName: String(d.fileName || ''),
@@ -1063,6 +1076,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     onHandoffPulled: (toName: string) => void;
     onQueueInsertNext?: (song: Song, fromName: string) => void;
     onStatsMerge?: (payload: Record<string, any>, fromName: string) => void;
+    onPluginsMerge?: (payload: Record<string, any>, fromName: string) => void;
     onTrackReceived?: (ev: ConnectTrackReceivedEvent) => void;
     onPeerConnected?: (peer: ConnectPeerInfo) => void;
     onPeerDisconnected?: (ev: { deviceId: string; deviceName: string; reason?: string }) => void;
@@ -1142,6 +1156,10 @@ export const useConnectStore = defineStore('meluneConnect', () => {
       await tauriConnectBridge.onStatsMerge((ev) => {
         if (!pcServiceActive) return;
         handlers.onStatsMerge?.(ev.payload, ev.fromDeviceName);
+      });
+      await tauriConnectBridge.onPluginsMerge((ev) => {
+        if (!pcServiceActive) return;
+        handlers.onPluginsMerge?.(ev.payload, ev.fromDeviceName);
       });
       await tauriConnectBridge.onTrackReceived((ev) => {
         if (!pcServiceActive) return;
@@ -2108,6 +2126,72 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     return { ok: false, message: '局域网档案同步失败' };
   }
 
+  async function syncPluginsOverLan(
+    payload: Record<string, any>,
+  ): Promise<{ ok: boolean; message: string; remotePluginsJson?: string; peerName?: string }> {
+    let host = activeRemoteHost.value;
+    if (!host) return { ok: false, message: '尚未连接任何对端设备，请先在弥音接力配对连接' };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await connectLanFetch({
+          method: 'POST',
+          url: `http://${host.hostIp}:${host.port}/api/v1/sync/plugins`,
+          headers: {
+            Authorization: `Bearer ${host.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          callTimeoutMs: 12000,
+        });
+        if (res.status === 200) {
+          let remotePluginsJson = '';
+          try {
+            const parsed = JSON.parse(res.body || '{}');
+            if (typeof parsed.pluginsJson === 'string') {
+              remotePluginsJson = parsed.pluginsJson;
+            }
+          } catch {
+            // ignore
+          }
+          consecutivePollFailures = 0;
+          lastVerifiedAt.value = Date.now();
+          transitionConnectionState('connected', '');
+          return {
+            ok: true,
+            message: `已与「${host.deviceName}」完成插件交换`,
+            remotePluginsJson,
+            peerName: host.deviceName,
+          };
+        }
+        if (res.status === 404) {
+          return {
+            ok: false,
+            message: `「${host.deviceName}」当前版本暂不支持局域网插件同步，请更新对端至 v2.8.7+`,
+          };
+        }
+        if (res.status === 401 && attempt === 0) {
+          const recovered = await verifyOrReconnectActiveHost(savedUserIdGetter?.());
+          if (recovered && activeRemoteHost.value) {
+            host = activeRemoteHost.value;
+            continue;
+          }
+        }
+        if (res.status === 401) {
+          transitionConnectionState('auth_expired', '配对令牌已失效，请重新扫码配对', 'auth_expired');
+          return { ok: false, message: '配对令牌已失效，请重新扫码配对' };
+        }
+        if (res.status === 503) {
+          transitionConnectionState('pc_disabled', '对方设备已停用「弥音接力」插件', 'pc_disabled');
+          return { ok: false, message: '对方设备已停用「弥音接力」插件' };
+        }
+        return { ok: false, message: `插件同步失败 (HTTP ${res.status})` };
+      } catch (err: any) {
+        return { ok: false, message: err?.message || `无法连接到「${host.deviceName}」，请确认双方在同一 Wi-Fi` };
+      }
+    }
+    return { ok: false, message: '局域网插件同步失败' };
+  }
+
   async function pairByQrContent(
     rawQr: string,
     clientDeviceName = '弥音手机端',
@@ -2320,6 +2404,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     rotatePin,
     disconnectPcClient,
     pushPcPlaybackSnapshot,
+    pushHostPluginsJson,
     syncPcLocalLibraryToNas,
     syncAndroidLocalLibraryToHost,
     fetchRemoteNasLibrary,
@@ -2343,6 +2428,7 @@ export const useConnectStore = defineStore('meluneConnect', () => {
     pairWithHostByPin,
     pairByQrContent,
     syncStatsOverLan,
+    syncPluginsOverLan,
     scanLanHostsOnce,
     pollActiveRemoteStatus,
     startRemoteStatusPolling,
