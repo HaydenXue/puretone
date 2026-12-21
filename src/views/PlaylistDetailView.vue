@@ -1272,7 +1272,7 @@ onUnmounted(() => {
 }
 
 .pl-toolbar-icon-btn.is-active {
-  background: var(--accent-soft);
+  background: var(--accent-dim);
   color: var(--accent);
 }
 

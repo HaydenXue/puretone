@@ -37,6 +37,7 @@ import DesktopConnectPopover from './components/DesktopConnectPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
 import DesktopSmartImage from './components/DesktopSmartImage.vue';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { useListenTogetherStore } from '@/stores/listenTogether';
 import { useOpticalGlassLens } from '@/composables/useOpticalGlassLens';
 
 const router = useRouter();
@@ -46,6 +47,7 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const desktop = useDesktopStore();
 const connect = useConnectStore();
+const listen = useListenTogetherStore();
 const { t } = useI18n();
 
 const scrubbing = ref(false);
@@ -790,6 +792,34 @@ onUnmounted(() => {
           <Icon :icon="iconMessageCircle" class="w-[17px] h-[17px]" />
         </button>
 
+        <!-- Native Integrated Listen Together Dock Capsule (Zero Floating Overlay on Desktop!) -->
+        <button
+          v-if="listen.joined"
+          type="button"
+          class="dt-dock-lt-pill h-7.5 pl-1 pr-2.5 mr-1 rounded-full inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+          :title="`正在一起听 · ${listen.activeRoom?.name || '众乐房'}（${listen.activeRoom?.memberCount || 1}人）`"
+          data-dock-listen-together-pill
+          @click="ui.listenTogetherOpen = true"
+        >
+          <span class="w-5 h-5 rounded-full overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center ring-1 ring-white/20" :class="{ 'dt-lt-spin': player.isPlaying }">
+            <img
+              v-if="listen.currentRoomSong?.coverUrl || listen.activeRoom?.coverUrl || player.currentSong?.coverUrl"
+              :src="listen.currentRoomSong?.coverUrl || listen.activeRoom?.coverUrl || player.currentSong?.coverUrl"
+              alt=""
+              class="w-full h-full object-cover"
+            />
+            <Icon v-else :icon="iconMusic" class="w-3 h-3 am-accent-text" />
+          </span>
+          <span class="dt-lt-eq" :class="{ 'is-playing': player.isPlaying }" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span class="text-[11px] font-bold text-[var(--text-primary)] tabular-nums leading-none">
+            {{ listen.activeRoom?.memberCount || 1 }}
+          </span>
+        </button>
+
         <!-- Plugin-Gated MELUNE Connect Device Handoff Button -->
         <button
           v-if="plugins.hasDeviceConnectCapability"
@@ -995,5 +1025,56 @@ onUnmounted(() => {
   .dt-dock-vol-wrap {
     display: none;
   }
+}
+
+.dt-dock-lt-pill {
+  background: var(--accent-dim);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.dt-dock-lt-pill:hover {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+
+.dt-lt-spin {
+  animation: dtLtSpin 12s linear infinite;
+}
+
+.dt-lt-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 10px;
+}
+
+.dt-lt-eq i {
+  display: block;
+  width: 2px;
+  height: 4px;
+  border-radius: 99px;
+  background: #34c759;
+  transition: height 180ms ease;
+}
+
+.dt-lt-eq.is-playing i:nth-child(1) {
+  animation: dtLtEq 0.9s ease-in-out infinite;
+}
+.dt-lt-eq.is-playing i:nth-child(2) {
+  animation: dtLtEq 0.72s ease-in-out 0.16s infinite;
+}
+.dt-lt-eq.is-playing i:nth-child(3) {
+  animation: dtLtEq 0.84s ease-in-out 0.32s infinite;
+}
+
+@keyframes dtLtSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes dtLtEq {
+  0%, 100% { height: 3px; }
+  50% { height: 10px; }
 }
 </style>

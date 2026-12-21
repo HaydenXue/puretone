@@ -4,8 +4,8 @@ export const OVERLAY_SCROLLBAR_HIDE_MS = 850;
 export const OVERLAY_SCROLLBAR_ATTR = 'data-dt-scrolling';
 
 function isVerticallyScrollable(el: HTMLElement | null): boolean {
-  if (!el || el.classList.contains('dt-no-scrollbar')) return false;
-  if (el.scrollHeight <= el.clientHeight + 4 || el.clientHeight < 36) return false;
+  if (!el || el.classList?.contains('dt-no-scrollbar')) return false;
+  if (!(el.scrollHeight > el.clientHeight + 4) || !(el.clientHeight >= 36)) return false;
   if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return true;
   const ov = window.getComputedStyle(el).overflowY;
   return ov === 'auto' || ov === 'scroll' || ov === 'overlay';
@@ -45,11 +45,59 @@ export function createOverlayScrollbarController(
   let dragTrackSpan = 1;
   let dragMaxScroll = 1;
   let rafSync = 0;
+  let hostResizeObserver: ResizeObserver | null = null;
+  let observedHost: HTMLElement | null = null;
+
+  const getRootCssZoom = (): number => {
+    const root = targetDoc?.documentElement;
+    if (!root) return 1;
+    const inlineZoom = (root.style as unknown as { zoom?: string }).zoom;
+    let parsed = 1;
+    if (inlineZoom) {
+      parsed = inlineZoom.endsWith('%') ? parseFloat(inlineZoom) / 100 : parseFloat(inlineZoom);
+    } else if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const computed = (window.getComputedStyle(root) as unknown as { zoom?: string }).zoom;
+      if (computed && computed !== 'normal') {
+        parsed = computed.endsWith('%') ? parseFloat(computed) / 100 : parseFloat(computed);
+      }
+    }
+    return Number.isFinite(parsed) && parsed > 0.25 && parsed < 4 ? parsed : 1;
+  };
+
+  /**
+   * Issue #63: Under Chromium 128+ / WebView2 standardized CSS `zoom` (from Desktop UI scale),
+   * `getBoundingClientRect()` returns visual viewport coordinates ALREADY multiplied by `zoom`,
+   * while `position: fixed` `left/top/height` on `document.body` children gets multiplied by `zoom`
+   * a SECOND time! Measure `railEl`'s own rendered-to-CSS ratio to convert accurately across every
+   * Chromium / WebView2 / WebKit / jsdom engine.
+   */
+  const getFixedCoordScale = (): number => {
+    const rootZoom = getRootCssZoom();
+    if (Math.abs(rootZoom - 1) < 0.001) return 1;
+    if (railEl) {
+      const cssW = railEl.offsetWidth || 10;
+      const visualW = railEl.getBoundingClientRect().width;
+      if (visualW > 0 && cssW > 0) {
+        const ratio = visualW / cssW;
+        if (Number.isFinite(ratio) && ratio > 0.25 && ratio < 4) {
+          return ratio;
+        }
+      }
+    }
+    return rootZoom;
+  };
 
   const clearPillHideTimer = () => {
     if (hidePillTimer !== null) {
       clearTimeout(hidePillTimer);
       hidePillTimer = null;
+    }
+  };
+
+  const unobserveHost = () => {
+    if (hostResizeObserver && observedHost) {
+      hostResizeObserver.unobserve(observedHost);
+      observedHost = null;
     }
   };
 
@@ -60,6 +108,7 @@ export function createOverlayScrollbarController(
     }
     if (!isDragging) {
       currentHost = null;
+      unobserveHost();
     }
   };
 
@@ -76,7 +125,7 @@ export function createOverlayScrollbarController(
 
   const syncFloatingPill = (el: HTMLElement) => {
     if (!railEl || !thumbEl || !targetDoc) return;
-    if (!el.isConnected || el.scrollHeight <= el.clientHeight + 4 || el.clientHeight < 36) {
+    if (!el.isConnected || !isVerticallyScrollable(el)) {
       hideFloatingPill();
       return;
     }
@@ -85,22 +134,39 @@ export function createOverlayScrollbarController(
       hideFloatingPill();
       return;
     }
+    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+      if (rect.right <= 0 || rect.left >= window.innerWidth || rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        hideFloatingPill();
+        return;
+      }
+    }
+
+    const scale = getFixedCoordScale();
+    const cssRight = rect.right / scale;
+    const cssTop = rect.top / scale;
+    const cssHeight = rect.height / scale;
+
     const pad = 6;
-    const trackTop = rect.top + pad;
-    const trackHeight = Math.max(24, rect.height - pad * 2);
+    const trackTop = cssTop + pad;
+    const trackHeight = Math.max(24, cssHeight - pad * 2);
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
     const ratio = el.clientHeight / el.scrollHeight;
     const thumbHeight = Math.max(28, Math.min(trackHeight, Math.round(trackHeight * ratio)));
     const scrollFrac = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
     const thumbTop = Math.round(scrollFrac * (trackHeight - thumbHeight));
 
-    railEl.style.left = `${Math.round(rect.right - 11)}px`;
+    railEl.style.left = `${Math.round(cssRight - 11)}px`;
     railEl.style.top = `${Math.round(trackTop)}px`;
     railEl.style.height = `${Math.round(trackHeight)}px`;
     thumbEl.style.height = `${thumbHeight}px`;
     thumbEl.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
     railEl.classList.add('is-visible');
     currentHost = el;
+    if (hostResizeObserver && observedHost !== el) {
+      unobserveHost();
+      observedHost = el;
+      hostResizeObserver.observe(el);
+    }
   };
 
   const scheduleSync = (el: HTMLElement) => {
@@ -129,7 +195,7 @@ export function createOverlayScrollbarController(
     }, hideDelayMs);
     timers.set(el, tid);
 
-    if (el.scrollHeight > el.clientHeight + 4 && !el.classList.contains('dt-no-scrollbar')) {
+    if (isVerticallyScrollable(el)) {
       scheduleSync(el);
       schedulePillHide();
     }
@@ -149,10 +215,19 @@ export function createOverlayScrollbarController(
     const host = findScrollableAncestor(e.target);
     if (!host) return;
     const rect = host.getBoundingClientRect();
-    // Gently reveal overlay pill when pointer hovers within 16px of container's right edge
-    if (rect.right - e.clientX >= 0 && rect.right - e.clientX <= 16) {
+    const hitZone = 16 * getFixedCoordScale();
+    // Gently reveal overlay pill when pointer hovers within 16 CSS px of container's right edge
+    if (rect.right - e.clientX >= 0 && rect.right - e.clientX <= hitZone) {
       scheduleSync(host);
       schedulePillHide();
+    }
+  };
+
+  const onWindowResize = () => {
+    if (currentHost && railEl?.classList.contains('is-visible')) {
+      scheduleSync(currentHost);
+    } else {
+      hideFloatingPill();
     }
   };
 
@@ -229,12 +304,28 @@ export function createOverlayScrollbarController(
       railEl.appendChild(thumbEl);
       targetDoc.body.appendChild(railEl);
       targetDoc.addEventListener('pointermove', onPointerMoveDoc, { passive: true });
+      if (typeof window !== 'undefined') {
+        window.addEventListener('resize', onWindowResize, { passive: true });
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        hostResizeObserver = new ResizeObserver(() => {
+          if (currentHost && railEl?.classList.contains('is-visible')) {
+            scheduleSync(currentHost);
+          }
+        });
+      }
     }
   };
 
   const unmount = () => {
     targetDoc?.removeEventListener('scroll', onScroll, true);
     targetDoc?.removeEventListener('pointermove', onPointerMoveDoc);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', onWindowResize);
+    }
+    unobserveHost();
+    hostResizeObserver?.disconnect();
+    hostResizeObserver = null;
     if (rafSync && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(rafSync);
       rafSync = 0;

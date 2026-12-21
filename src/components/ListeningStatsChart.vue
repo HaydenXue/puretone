@@ -98,37 +98,38 @@ function playTopStatSong(key: string) {
     class="rounded-[24px] bg-[var(--bg-card)] border border-[var(--hairline)] p-4 shadow-xs space-y-4"
     data-listening-stats-card
   >
-    <!-- Apple Music Replay Header + Mode Toggle -->
-    <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2 min-w-0">
-        <span class="w-7 h-7 rounded-[9px] bg-[#3456be]/12 am-accent-text inline-flex items-center justify-center shrink-0">
-          <Icon :icon="iconChartBar" class="w-4 h-4" />
-        </span>
-        <div class="min-w-0">
-          <div class="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate">
-            {{ t('stats.title') }}
-          </div>
-          <div class="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-            REPLAY INSIGHTS
+    <!-- Apple Music Replay Header (Clean 2-row anti-crush rhythm on mobile!) -->
+    <div class="space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-8 h-8 rounded-[10px] bg-[var(--accent-dim)] am-accent-text inline-flex items-center justify-center shrink-0">
+            <Icon :icon="iconChartBar" class="w-4 h-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="text-[15.5px] font-bold text-[var(--text-primary)] leading-tight whitespace-nowrap">
+              {{ t('stats.title') }}
+            </div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)] whitespace-nowrap">
+              REPLAY INSIGHTS
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          class="px-2.5 h-8 rounded-xl bg-[var(--accent)]/12 am-accent-text text-[12px] font-semibold border-0 inline-flex items-center gap-1 cursor-pointer am-tap"
+          class="px-3 h-8 rounded-full bg-[var(--accent-dim)] am-accent-text text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap am-tap"
           data-open-listening-receipt-btn
           @click="echoSystem.haptic('light'); ui.listeningReceiptOpen = true"
         >
           <Icon :icon="iconReceipt" class="w-3.5 h-3.5 shrink-0" />
           <span>听歌小票</span>
         </button>
+      </div>
 
-        <div class="flex p-0.5 rounded-xl bg-[var(--bg-subtle)] shrink-0">
+      <div class="grid grid-cols-2 p-1 rounded-[12px] bg-[var(--bg-subtle)]">
         <button
           type="button"
-          class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
+          class="h-7.5 rounded-[9px] text-[12px] font-semibold border-0 transition-colors cursor-pointer"
           :class="
             mode === '7d'
               ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
@@ -140,7 +141,7 @@ function playTopStatSong(key: string) {
         </button>
         <button
           type="button"
-          class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
+          class="h-7.5 rounded-[9px] text-[12px] font-semibold border-0 transition-colors cursor-pointer"
           :class="
             mode === '24h'
               ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
@@ -150,7 +151,6 @@ function playTopStatSong(key: string) {
         >
           {{ t('stats.mode24h') }}
         </button>
-        </div>
       </div>
     </div>
 
@@ -175,7 +175,7 @@ function playTopStatSong(key: string) {
         </div>
         <div class="mt-1 inline-flex items-center justify-center gap-1 max-w-full text-[10.5px] text-[var(--text-secondary)]">
           <Icon :icon="iconClock" class="w-3 h-3 text-[#0284c7] shrink-0" />
-          <span class="truncate">{{ t('stats.totalPlaysSub', { count: stats.totalPlays }) }}</span>
+          <span class="truncate">累计 {{ stats.totalPlays }} {{ t('stats.songUnit') }}</span>
         </div>
       </div>
 
@@ -240,11 +240,16 @@ function playTopStatSong(key: string) {
 
         <div
           v-if="weekSeries.avgMinutes > 0"
-          class="absolute inset-x-0 z-10 pointer-events-none flex justify-end items-center"
+          class="absolute left-0 right-11 z-10 pointer-events-none"
           :style="{ bottom: `${avgLineBottomPct}%` }"
         >
-          <div class="flex-1 border-t border-dashed border-[#34c759]/80" />
-          <span class="text-[10px] font-semibold text-[#2fb350] pl-1 shrink-0 whitespace-nowrap">{{ t('stats.avgLine') }}</span>
+          <div class="w-full border-t border-dashed border-[#34c759]/80" />
+          <span
+            class="absolute left-0 px-1.5 py-[1px] rounded-full bg-[var(--bg-card)]/92 border border-[#34c759]/35 text-[9.5px] font-bold text-[#2fb350] leading-tight whitespace-nowrap shadow-2xs"
+            :class="avgLineBottomPct > 82 ? 'top-[3px]' : '-top-[17px]'"
+          >
+            {{ t('stats.avgLine') }} {{ weekSeries.avgMinutes }}{{ t('stats.minShort') }}
+          </span>
         </div>
 
         <div class="relative z-20 h-full grid grid-cols-7 gap-2 items-end pt-1">

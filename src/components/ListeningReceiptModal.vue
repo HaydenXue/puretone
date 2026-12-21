@@ -266,7 +266,7 @@ async function handleShare() {
                 class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 cursor-pointer transition-colors"
                 :class="
                   tone === tOpt.id
-                    ? 'bg-[var(--text-primary)] text-[var(--bg-base)]'
+                    ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-xs'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                 "
                 @click="echoSystem.haptic('selection'); tone = tOpt.id"

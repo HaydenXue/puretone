@@ -52,7 +52,7 @@ function assertCleanSfc(relPath: string) {
   }
 }
 
-describe('MELUNE v2.8.6-beta.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl Clock, 10 Posters, Receipt & Listen Together', () => {
+describe('MELUNE v2.8.6-beta.7 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl Clock, 10 Posters, Receipt & Listen Together', () => {
   it('1. Fixes vivo Atomic Walkman null subtitles & removes permanent non-collapsible island guide card', () => {
     const svc = readRel('android/app/src/main/java/com/xhd2005/puretone/player/EchoPlaybackService.kt');
     expect(svc).toContain('.setSubtitle(artistLabel)');
@@ -187,7 +187,7 @@ describe('MELUNE v2.8.6-beta.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow
     expect(resolvePosterDimensions('1:1')).toEqual({ width: 1080, height: 1080 });
 
     const renderer = readRel('src/services/share/lyricPosterRenderer.ts');
-    for (const theme of ['cassette', 'ticket', 'receipt', 'jewelcase', 'editorial']) {
+    for (const theme of ['glass', 'vinyl', 'polaroid', 'cinema', 'jewelcase', 'ticket']) {
       expect(renderer).toContain(`'${theme}'`);
     }
 
@@ -253,7 +253,7 @@ describe('MELUNE v2.8.6-beta.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow
 
       let openedWorkbench = '';
       pluginRuntime.setHostBridge({
-        getAppVersion: () => '2.8.6-beta.6',
+        getAppVersion: () => '2.8.6-beta.7',
         getActiveAccount: () => null,
         listAccounts: () => [],
         getAuthForUser: () => null,
@@ -293,7 +293,7 @@ describe('MELUNE v2.8.6-beta.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow
     }
   });
 
-  it('7. Compiles all new & updated v2.8.6-beta.6 Vue SFCs cleanly with zero CSS/v-html violations', () => {
+  it('7. Compiles all new & updated v2.8.6-beta.7 Vue SFCs cleanly with zero CSS/v-html violations', () => {
     const sfcs = [
       'src/components/CoverFlowStage.vue',
       'src/components/FoliaCanvasMosaicStage.vue',
@@ -316,8 +316,8 @@ describe('MELUNE v2.8.6-beta.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow
     }
   });
 
-  it('8. Aligns all 4-platform v2.8.6-beta.6 (versionCode 90) metadata, changelogs & issue templates', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.6');
+  it('8. Aligns all 4-platform v2.8.6-beta.7 (versionCode 91) metadata, changelogs & issue templates', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.6-beta.7');
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
     const cargoToml = readRel('src-tauri/Cargo.toml');
@@ -327,14 +327,14 @@ describe('MELUNE v2.8.6-beta.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow
     const bugTpl = readRel('.github/ISSUE_TEMPLATE/bug_report.yml');
     const featTpl = readRel('.github/ISSUE_TEMPLATE/feature_request.yml');
 
-    expect(pkg.version).toBe('2.8.6-beta.6');
-    expect(tauriConf.version).toBe('2.8.6-beta.6');
-    expect(cargoToml).toContain('version = "2.8.6-beta.6"');
-    expect(libRs).toContain('version_code: 90');
-    expect(gradle).toContain('versionCode 90');
-    expect(gradle).toContain('versionName "2.8.6-beta.6"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 90;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.6;');
+    expect(pkg.version).toBe('2.8.6-beta.7');
+    expect(tauriConf.version).toBe('2.8.6-beta.7');
+    expect(cargoToml).toContain('version = "2.8.6-beta.7"');
+    expect(libRs).toContain('version_code: 91');
+    expect(gradle).toContain('versionCode 91');
+    expect(gradle).toContain('versionName "2.8.6-beta.7"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 91;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.6-beta.7;');
     expect(bugTpl).toContain('1136216873');
     expect(bugTpl).toContain('1140527028');
     expect(featTpl).toContain('1136216873');

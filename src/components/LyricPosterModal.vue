@@ -7,6 +7,7 @@ import iconShare from '@iconify/icons-tabler/share';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconLanguage from '@iconify/icons-tabler/language';
 import iconCalendar from '@iconify/icons-tabler/calendar';
+import iconSparkles from '@iconify/icons-tabler/sparkles';
 import type { LyricLine } from '@/types/music';
 import {
   renderLyricPosterToCanvas,
@@ -50,17 +51,13 @@ const dragSheet = useDraggableSheet({
   },
 });
 
-const themes = computed<Array<{ id: PosterThemeId; label: string; dot: string }>>(() => [
-  { id: 'glass', label: t('poster.themeGlass'), dot: '#5b8cff' },
-  { id: 'vinyl', label: t('poster.themeVinyl'), dot: '#272a36' },
-  { id: 'polaroid', label: t('poster.themePolaroid'), dot: '#e7decb' },
-  { id: 'cinema', label: t('poster.themeCinema'), dot: '#d97706' },
-  { id: 'melune', label: t('poster.themeMelune'), dot: '#1e3a8a' },
-  { id: 'cassette', label: '复古磁带', dot: '#e14957' },
-  { id: 'ticket', label: '演出票根', dot: '#7c3aed' },
-  { id: 'receipt', label: '热敏小票', dot: '#d6d1c4' },
-  { id: 'jewelcase', label: '透明CD盒', dot: '#0ea5e9' },
-  { id: 'editorial', label: '杂志画报', dot: '#b91c1c' },
+const themes = computed<Array<{ id: PosterThemeId; label: string; sub: string }>>(() => [
+  { id: 'glass', label: t('poster.themeGlass'), sub: '液态磨砂' },
+  { id: 'vinyl', label: t('poster.themeVinyl'), sub: '经典黑胶' },
+  { id: 'polaroid', label: t('poster.themePolaroid'), sub: '复古相纸' },
+  { id: 'cinema', label: t('poster.themeCinema'), sub: '宽幅剧照' },
+  { id: 'jewelcase', label: '透明CD盒', sub: '亚克力壳' },
+  { id: 'ticket', label: '演出票根', sub: 'Live 撕边' },
 ]);
 
 const aspectRatios: Array<{ id: PosterAspectRatio; label: string }> = [
@@ -69,10 +66,10 @@ const aspectRatios: Array<{ id: PosterAspectRatio; label: string }> = [
   { id: '1:1', label: '1:1 方图' },
 ];
 
-const previewAspectClass = computed(() => {
-  if (aspectRatio.value === '9:16') return 'aspect-[9/16] max-w-[218px]';
-  if (aspectRatio.value === '1:1') return 'aspect-square max-w-[274px]';
-  return 'aspect-[1080/1520] max-w-[266px]';
+const desktopPreviewAspectClass = computed(() => {
+  if (aspectRatio.value === '9:16') return 'aspect-[9/16] max-w-[230px]';
+  if (aspectRatio.value === '1:1') return 'aspect-square max-w-[292px]';
+  return 'aspect-[1080/1520] max-w-[276px]';
 });
 
 const selectedItems = computed<PosterLyricItem[]>(() =>
@@ -158,8 +155,6 @@ function schedulePreviewRender(delayMs = 16) {
       const seq = ++previewSeq;
       try {
         if (!isDesktopViewport.value) {
-          // Issue #57: Render mobile poster preview to a static decoded <img> data URL instead of
-          // dragging a live 2D <canvas> inside a margin-bottom animated sheet (zero HyperOS/HWUI tearing!).
           const dataUrl = await renderLyricPosterToDataUrl(buildRenderConfig(0.45));
           if (seq === previewSeq) {
             mobilePreviewUrl.value = dataUrl;
@@ -211,7 +206,6 @@ watch(
       lines.value = player.lyrics.lines.filter((l) => l.text.trim().length > 0);
       pickDefaultLines(lines.value);
       await nextTick();
-      // Let the 440ms bottom sheet spring entrance clear its opening frames at full 120fps!
       schedulePreviewRender(180);
       return;
     }
@@ -304,6 +298,7 @@ async function handleSharePoster() {
     sharing.value = false;
   }
 }
+
 const isDesktopViewport = ref(false);
 function syncDesktopViewport() {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -325,245 +320,227 @@ watch(
 
 <template>
   <Teleport to="body">
-  <Transition name="lg-modal" appear>
-    <div
-      v-if="song"
-      class="fixed inset-0 z-[145] flex lg-scrim"
-      :class="isDesktopViewport ? 'items-center justify-center p-6' : 'flex-col justify-end'"
-      data-lyric-poster-modal
-      @click="ui.lyricPosterSong = null"
-    >
-      <!-- Desktop Centered Two-Column Apple Studio Card -->
+    <Transition name="lg-modal" appear>
       <div
-        v-if="isDesktopViewport"
-        class="dt-popover w-full max-w-[780px] max-h-[86vh] rounded-[26px] flex flex-col overflow-hidden select-none shadow-2xl"
-        data-lyric-poster-desktop-card
-        @click.stop
+        v-if="song"
+        class="fixed inset-0 z-[145] flex lg-scrim"
+        :class="isDesktopViewport ? 'items-center justify-center p-6' : 'flex-col justify-end'"
+        data-lyric-poster-modal
+        @click="ui.lyricPosterSong = null"
       >
-        <div class="flex items-center justify-between px-6 py-4 border-b border-[var(--hairline)] shrink-0">
-          <div class="min-w-0 pr-3">
-            <h2 class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] truncate m-0">{{ t('poster.title') }}</h2>
-            <p class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 mb-0">{{ t('poster.sub') }}</p>
+        <!-- ==================== DESKTOP STUDIO CARD ==================== -->
+        <div
+          v-if="isDesktopViewport"
+          class="dt-popover w-full max-w-[820px] max-h-[88vh] rounded-[26px] flex flex-col overflow-hidden select-none shadow-2xl"
+          data-lyric-poster-desktop-card
+          @click.stop
+        >
+          <div class="flex items-center justify-between px-6 py-4 border-b border-[var(--hairline)] shrink-0">
+            <div class="min-w-0 pr-3">
+              <h2 class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] truncate m-0">{{ t('poster.title') }}</h2>
+              <p class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 mb-0">{{ t('poster.sub') }}</p>
+            </div>
+            <button
+              type="button"
+              class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] border-0 flex items-center justify-center text-[var(--text-primary)] cursor-pointer transition-colors shrink-0"
+              :aria-label="t('common.close')"
+              @click="ui.lyricPosterSong = null"
+            >
+              <Icon :icon="iconX" class="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] border-0 flex items-center justify-center text-[var(--text-primary)] cursor-pointer transition-colors shrink-0"
-            :aria-label="t('common.close')"
-            @click="ui.lyricPosterSong = null"
-          >
-            <Icon :icon="iconX" class="w-4 h-4" />
-          </button>
+
+          <div class="flex-1 min-h-0 grid grid-cols-12 gap-6 p-6 overflow-hidden">
+            <!-- Left: Live Direct-Painted Poster Preview -->
+            <div class="col-span-5 flex flex-col items-center justify-center rounded-[22px] bg-[var(--bg-subtle)]/50 p-4">
+              <div
+                class="relative w-full rounded-[18px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center ring-1 ring-black/10 transition-all duration-200"
+                :class="desktopPreviewAspectClass"
+              >
+                <canvas
+                  ref="previewCanvasRef"
+                  class="w-full h-full block transition-opacity duration-200"
+                  :class="previewReady ? 'opacity-100' : 'opacity-0'"
+                />
+                <div
+                  v-if="!previewReady"
+                  class="absolute inset-0 flex items-center justify-center text-[12px] text-white/60 pointer-events-none"
+                >
+                  {{ t('common.loading') }}
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: 6 Visual Style Cards + Crisp 2-Row Controls + Lyric Picker -->
+            <div class="col-span-7 min-h-0 flex flex-col gap-3">
+              <div class="grid grid-cols-3 gap-2 shrink-0" data-poster-theme-rail>
+                <button
+                  v-for="item in themes"
+                  :key="item.id"
+                  type="button"
+                  class="poster-style-card"
+                  :class="{ 'is-active': theme === item.id }"
+                  data-poster-theme-card
+                  @click="echoSystem.haptic('selection'); theme = item.id"
+                >
+                  <span class="poster-mini-thumb" :class="`is-${item.id}`" aria-hidden="true">
+                    <span class="poster-mini-core" />
+                  </span>
+                  <span class="min-w-0 text-left">
+                    <span class="block text-[12px] font-bold text-[var(--text-primary)] truncate leading-tight">{{ item.label }}</span>
+                    <span class="block text-[10px] text-[var(--text-tertiary)] truncate mt-0.5">{{ item.sub }}</span>
+                  </span>
+                </button>
+              </div>
+
+              <!-- Row 1: Segmented Aspect Ratio Switcher (Zero Black Pills!) -->
+              <div class="grid grid-cols-3 p-1 rounded-[12px] bg-[var(--bg-subtle)] shrink-0">
+                <button
+                  v-for="ar in aspectRatios"
+                  :key="ar.id"
+                  type="button"
+                  class="h-7.5 rounded-[9px] text-[12px] font-semibold border-0 transition-colors cursor-pointer"
+                  :class="
+                    aspectRatio === ar.id
+                      ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
+                      : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  "
+                  data-poster-ratio-btn
+                  @click="echoSystem.haptic('selection'); aspectRatio = ar.id"
+                >
+                  {{ ar.label }}
+                </button>
+              </div>
+
+              <!-- Row 2: Compact Studio Toggles + Picked Count -->
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  v-if="hasAnyTranslation"
+                  type="button"
+                  class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  :class="includeTranslation ? 'bg-[var(--accent-dim)] am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                  @click="echoSystem.haptic('selection'); includeTranslation = !includeTranslation"
+                >
+                  <Icon :icon="iconLanguage" class="w-3.5 h-3.5" />
+                  <span>{{ t('poster.optTranslation') }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  :class="showDateStamp ? 'bg-[var(--accent-dim)] am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                  @click="echoSystem.haptic('selection'); showDateStamp = !showDateStamp"
+                >
+                  <Icon :icon="iconCalendar" class="w-3.5 h-3.5" />
+                  <span>{{ t('poster.optDate') }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  :class="showBrandWatermark ? 'bg-[var(--accent-dim)] am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                  @click="echoSystem.haptic('selection'); showBrandWatermark = !showBrandWatermark"
+                >
+                  <Icon :icon="iconSparkles" class="w-3.5 h-3.5" />
+                  <span>弥音角标</span>
+                </button>
+
+                <span class="ml-auto text-[11px] text-[var(--text-tertiary)] tabular-nums whitespace-nowrap">
+                  {{ t('poster.pickedCount', { count: selectedIndices.length }) }}
+                </span>
+              </div>
+
+              <div class="flex-1 min-h-0 flex flex-col">
+                <div v-if="loading" class="py-10 text-center text-[13px] text-[var(--text-secondary)]">
+                  {{ t('poster.loading') }}
+                </div>
+                <div v-else-if="!lines.length" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
+                  {{ t('poster.noLyrics') }}
+                </div>
+                <div v-else class="flex-1 dt-scroll space-y-1.5 pr-2">
+                  <button
+                    v-for="(line, idx) in lines"
+                    :key="`${line.startMs}-${idx}`"
+                    type="button"
+                    class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    :class="
+                      selectedIndices.includes(idx)
+                        ? 'bg-[var(--accent-dim)] text-[var(--text-primary)] font-semibold'
+                        : 'bg-[var(--bg-subtle)]/55 hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)]'
+                    "
+                    @click="toggleLine(idx)"
+                  >
+                    <span class="truncate">{{ line.text }}</span>
+                    <Icon
+                      v-if="selectedIndices.includes(idx)"
+                      :icon="iconCheck"
+                      class="w-4 h-4 am-accent-text shrink-0"
+                    />
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-[var(--hairline)] shrink-0">
+                <button
+                  type="button"
+                  class="dt-spring-press h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                  :disabled="saving"
+                  @click="handleSavePoster"
+                >
+                  <Icon :icon="iconDownload" class="w-4 h-4 shrink-0" />
+                  <span class="truncate">{{ saving ? t('poster.saving') : t('poster.save') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="dt-spring-press h-10 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                  :disabled="sharing"
+                  @click="handleSharePoster"
+                >
+                  <Icon :icon="iconShare" class="w-4 h-4 shrink-0" />
+                  <span class="truncate">{{ sharing ? t('poster.sharing') : t('poster.share') }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="flex-1 min-h-0 grid grid-cols-12 gap-6 p-6 overflow-hidden">
-          <!-- Left: Live Direct-Painted Poster Preview -->
-          <div class="col-span-5 flex flex-col items-center justify-center">
+        <!-- ==================== MOBILE DRAGGABLE STUDIO SHEET (ZERO PREVIEW CLIPPING!) ==================== -->
+        <div v-else class="lg-sheet-slide" @click.stop>
+          <div
+            :ref="dragSheet.setSheetEl"
+            class="lg-sheet-panel w-full h-[90vh] max-h-[90vh] rounded-t-[28px] flex flex-col overflow-hidden"
+            :style="dragSheet.sheetStyle.value"
+          >
+            <!-- Draggable Header -->
             <div
-              class="relative w-full rounded-[20px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center ring-1 ring-black/10 transition-all duration-200"
-              :class="previewAspectClass"
+              class="shrink-0 touch-none select-none"
+              @touchstart="dragSheet.onHandleTouchStart"
+              @touchmove="dragSheet.onHandleTouchMove"
+              @touchend="dragSheet.onHandleTouchEnd"
+              @touchcancel="dragSheet.onHandleTouchEnd"
             >
-              <canvas
-                ref="previewCanvasRef"
-                class="w-full h-full block transition-opacity duration-220"
-                :class="previewReady ? 'opacity-100' : 'opacity-0'"
-              />
-              <div
-                v-if="!previewReady"
-                class="absolute inset-0 flex items-center justify-center text-[12px] text-white/60 pointer-events-none"
-              >
-                {{ t('common.loading') }}
+              <div class="pt-2.5 pb-1 flex justify-center">
+                <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55" />
               </div>
-            </div>
-          </div>
-
-          <!-- Right: 10 Editorial Templates + Aspect Ratio + Options + Lyric Picker + Actions -->
-          <div class="col-span-7 min-h-0 flex flex-col gap-3">
-            <div class="flex flex-wrap gap-1.5 shrink-0" data-poster-theme-rail>
-              <button
-                v-for="item in themes"
-                :key="item.id"
-                type="button"
-                class="px-2.5 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                :class="
-                  theme === item.id
-                    ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
-                    : 'bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)]'
-                "
-                @click="echoSystem.haptic('selection'); theme = item.id"
-              >
-                <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30" :style="{ backgroundColor: item.dot }" />
-                <span>{{ item.label }}</span>
-              </button>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                v-for="ar in aspectRatios"
-                :key="ar.id"
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors cursor-pointer"
-                :class="aspectRatio === ar.id ? 'bg-[var(--text-primary)] text-[var(--bg-base)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-                data-poster-ratio-btn
-                @click="echoSystem.haptic('selection'); aspectRatio = ar.id"
-              >
-                {{ ar.label }}
-              </button>
-
-              <button
-                v-if="hasAnyTranslation"
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
-                :class="includeTranslation ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-                @click="echoSystem.haptic('selection'); includeTranslation = !includeTranslation"
-              >
-                <Icon :icon="iconLanguage" class="w-3.5 h-3.5" />
-                <span>{{ t('poster.optTranslation') }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
-                :class="showDateStamp ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-                @click="echoSystem.haptic('selection'); showDateStamp = !showDateStamp"
-              >
-                <Icon :icon="iconCalendar" class="w-3.5 h-3.5" />
-                <span>{{ t('poster.optDate') }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors cursor-pointer"
-                :class="showBrandWatermark ? 'bg-[var(--accent)]/16 am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-                @click="echoSystem.haptic('selection'); showBrandWatermark = !showBrandWatermark"
-              >
-                弥音角标
-              </button>
-
-              <span class="ml-auto text-[11px] text-[var(--text-tertiary)] tabular-nums">
-                {{ t('poster.pickedCount', { count: selectedIndices.length }) }}
-              </span>
-            </div>
-
-            <div class="flex-1 min-h-0 flex flex-col">
-              <div v-if="loading" class="py-10 text-center text-[13px] text-[var(--text-secondary)]">
-                {{ t('poster.loading') }}
-              </div>
-              <div v-else-if="!lines.length" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
-                {{ t('poster.noLyrics') }}
-              </div>
-              <div v-else class="flex-1 dt-scroll space-y-1.5 pr-2">
+              <div class="flex items-center justify-between px-5 pt-0.5 pb-2.5 am-hairline-b">
+                <div class="min-w-0 pr-2">
+                  <h2 class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] truncate m-0">{{ t('poster.title') }}</h2>
+                  <p class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5 mb-0">{{ t('poster.sub') }}</p>
+                </div>
                 <button
-                  v-for="(line, idx) in lines"
-                  :key="`${line.startMs}-${idx}`"
                   type="button"
-                  class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                  :class="
-                    selectedIndices.includes(idx)
-                      ? 'bg-[var(--accent)]/14 text-[var(--text-primary)] font-semibold'
-                      : 'bg-[var(--bg-subtle)]/55 hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)]'
-                  "
-                  @click="toggleLine(idx)"
+                  class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap shrink-0"
+                  @click="ui.lyricPosterSong = null"
                 >
-                  <span class="truncate">{{ line.text }}</span>
-                  <Icon
-                    v-if="selectedIndices.includes(idx)"
-                    :icon="iconCheck"
-                    class="w-4 h-4 am-accent-text shrink-0"
-                  />
+                  <Icon :icon="iconX" class="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-[var(--hairline)] shrink-0">
-              <button
-                type="button"
-                class="dt-spring-press h-10 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 cursor-pointer"
-                :disabled="saving"
-                @click="handleSavePoster"
-              >
-                <Icon :icon="iconDownload" class="w-4 h-4 shrink-0" />
-                <span class="truncate">{{ saving ? t('poster.saving') : t('poster.save') }}</span>
-              </button>
-              <button
-                type="button"
-                class="dt-spring-press h-10 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] text-[13.5px] font-semibold border-0 flex items-center justify-center gap-1.5 cursor-pointer"
-                :disabled="sharing"
-                @click="handleSharePoster"
-              >
-                <Icon :icon="iconShare" class="w-4 h-4 shrink-0" />
-                <span class="truncate">{{ sharing ? t('poster.sharing') : t('poster.share') }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Mobile Draggable Bottom Sheet -->
-      <div v-else class="lg-sheet-slide" @click.stop>
-        <div
-          :ref="dragSheet.setSheetEl"
-          class="lg-sheet-panel w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden"
-          :style="dragSheet.sheetStyle.value"
-        >
-          <!-- Draggable Header -->
-          <div
-            class="shrink-0 touch-none select-none"
-            @touchstart="dragSheet.onHandleTouchStart"
-            @touchmove="dragSheet.onHandleTouchMove"
-            @touchend="dragSheet.onHandleTouchEnd"
-            @touchcancel="dragSheet.onHandleTouchEnd"
-          >
-            <div class="pt-2.5 pb-1 flex justify-center">
-              <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55" />
-            </div>
-            <div class="flex items-center justify-between px-5 pt-1 pb-3 am-hairline-b">
-              <div class="min-w-0 pr-2">
-                <h2 class="text-[18px] font-bold tracking-tight text-[var(--text-primary)] truncate">{{ t('poster.title') }}</h2>
-                <p class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('poster.sub') }}</p>
-              </div>
-              <button
-                type="button"
-                class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap shrink-0"
-                @click="ui.lyricPosterSong = null"
-              >
-                <Icon :icon="iconX" class="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <!-- Content -->
-          <div
-            ref="scrollRef"
-            class="flex-1 am-scroll px-5 pt-3.5 pb-4 space-y-3.5"
-            @touchstart.passive="dragSheet.onBodyTouchStart"
-            @touchmove="dragSheet.onBodyTouchMove"
-            @touchend.passive="dragSheet.onBodyTouchEnd"
-            @touchcancel.passive="dragSheet.onBodyTouchEnd"
-          >
-            <!-- 10 Curated Editorial Templates Horizontal Scroll Rail -->
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1" data-poster-theme-rail>
-              <button
-                v-for="item in themes"
-                :key="item.id"
-                type="button"
-                class="px-3 h-8 rounded-full text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 shrink-0 transition-colors am-tap"
-                :class="
-                  theme === item.id
-                    ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                "
-                @click="echoSystem.haptic('selection'); theme = item.id"
-              >
-                <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30" :style="{ backgroundColor: item.dot }" />
-                <span>{{ item.label }}</span>
-              </button>
-            </div>
-
-            <!-- Static Decoded Image Preview on Mobile (eliminates HyperOS/Android HWUI <canvas> drag tearing #57) -->
+            <!-- Fixed Non-Scrolling Poster Preview Stage (all 4 corners ALWAYS intact!) -->
             <div
-              class="relative mx-auto w-full rounded-[22px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center transition-all duration-200"
-              :class="previewAspectClass"
-              style="contain: layout paint; transform: translateZ(0);"
+              class="shrink-0 px-5 py-3 bg-[var(--bg-subtle)]/45 am-hairline-b flex items-center justify-center"
+              style="height: clamp(220px, 34vh, 320px); contain: layout paint; transform: translateZ(0);"
               data-mobile-poster-preview-box
             >
               <img
@@ -571,135 +548,296 @@ watch(
                 :src="mobilePreviewUrl"
                 :alt="song.title"
                 draggable="false"
-                class="w-full h-full block object-cover transition-opacity duration-200"
+                class="max-h-full max-w-full w-auto h-full block object-contain rounded-[16px] shadow-xl transition-opacity duration-200"
                 :class="previewReady ? 'opacity-100' : 'opacity-0'"
                 data-mobile-poster-preview-img
               />
               <div
-                v-if="!previewReady"
-                class="absolute top-0 right-0 bottom-0 left-0 flex items-center justify-center text-[12px] text-white/60 pointer-events-none"
+                v-else
+                class="w-[170px] h-full rounded-[16px] bg-[#12172a] flex items-center justify-center text-[12px] text-white/60"
               >
                 {{ t('common.loading') }}
               </div>
             </div>
 
-            <!-- Aspect Ratio + Studio Quick Toggles -->
-            <div class="flex flex-wrap items-center justify-center gap-1.5">
-              <button
-                v-for="ar in aspectRatios"
-                :key="ar.id"
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors am-tap"
-                :class="aspectRatio === ar.id ? 'bg-[var(--text-primary)] text-[var(--bg-base)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
-                data-poster-ratio-btn
-                @click="echoSystem.haptic('selection'); aspectRatio = ar.id"
-              >
-                {{ ar.label }}
-              </button>
-
-              <button
-                v-if="hasAnyTranslation"
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors am-tap"
-                :class="
-                  includeTranslation
-                    ? 'bg-[var(--accent)]/16 am-accent-text'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                "
-                @click="echoSystem.haptic('selection'); includeTranslation = !includeTranslation"
-              >
-                <Icon :icon="iconLanguage" class="w-3.5 h-3.5" />
-                <span>{{ t('poster.optTranslation') }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 transition-colors am-tap"
-                :class="
-                  showDateStamp
-                    ? 'bg-[var(--accent)]/16 am-accent-text'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                "
-                @click="echoSystem.haptic('selection'); showDateStamp = !showDateStamp"
-              >
-                <Icon :icon="iconCalendar" class="w-3.5 h-3.5" />
-                <span>{{ t('poster.optDate') }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 transition-colors am-tap"
-                :class="
-                  showBrandWatermark
-                    ? 'bg-[var(--accent)]/16 am-accent-text'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                "
-                @click="echoSystem.haptic('selection'); showBrandWatermark = !showBrandWatermark"
-              >
-                弥音角标
-              </button>
-            </div>
-
-            <!-- Lyric Line Picker -->
-            <div class="space-y-2">
-              <div class="flex items-center justify-between text-[12px] text-[var(--text-secondary)] px-0.5">
-                <span>{{ t('poster.pickedCount', { count: selectedIndices.length }) }}</span>
-              </div>
-
-              <div v-if="loading" class="py-6 text-center text-[13px] text-[var(--text-secondary)]">
-                {{ t('poster.loading') }}
-              </div>
-              <div v-else-if="!lines.length" class="py-4 text-center text-[12px] text-[var(--text-secondary)]">
-                {{ t('poster.noLyrics') }}
-              </div>
-              <div v-else class="space-y-1.5 max-h-[175px] am-scroll pr-1">
+            <!-- Scrollable Controls & Lyric Picker -->
+            <div
+              ref="scrollRef"
+              class="flex-1 min-h-0 am-scroll px-4 pt-3 pb-3 space-y-3"
+              @touchstart.passive="dragSheet.onBodyTouchStart"
+              @touchmove="dragSheet.onBodyTouchMove"
+              @touchend.passive="dragSheet.onBodyTouchEnd"
+              @touchcancel.passive="dragSheet.onBodyTouchEnd"
+            >
+              <!-- 6 Curated Visual Thumbnail Cards -->
+              <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1" data-poster-theme-rail>
                 <button
-                  v-for="(line, idx) in lines"
-                  :key="`${line.startMs}-${idx}`"
+                  v-for="item in themes"
+                  :key="item.id"
                   type="button"
-                  class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors"
-                  :class="
-                    selectedIndices.includes(idx)
-                      ? 'bg-[var(--accent)]/14 text-[var(--text-primary)] font-semibold'
-                      : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
-                  "
-                  @click="toggleLine(idx)"
+                  class="poster-style-tile am-tap"
+                  :class="{ 'is-active': theme === item.id }"
+                  data-poster-theme-card
+                  @click="echoSystem.haptic('selection'); theme = item.id"
                 >
-                  <span class="truncate">{{ line.text }}</span>
-                  <Icon
-                    v-if="selectedIndices.includes(idx)"
-                    :icon="iconCheck"
-                    class="w-4 h-4 am-accent-text shrink-0"
-                  />
+                  <span class="poster-mini-thumb" :class="`is-${item.id}`" aria-hidden="true">
+                    <span class="poster-mini-core" />
+                  </span>
+                  <span class="text-[11px] font-semibold truncate max-w-full leading-tight" :class="theme === item.id ? 'am-accent-text font-bold' : 'text-[var(--text-secondary)]'">
+                    {{ item.label }}
+                  </span>
                 </button>
               </div>
-            </div>
-          </div>
 
-          <!-- Footer Actions -->
-          <div class="shrink-0 px-5 pt-2.5 pb-[calc(var(--safe-bottom)+16px)] am-hairline-t grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
-              :disabled="saving"
-              @click="handleSavePoster"
-            >
-              <Icon :icon="iconDownload" class="w-4.5 h-4.5 shrink-0" />
-              <span class="truncate">{{ saving ? t('poster.saving') : t('poster.save') }}</span>
-            </button>
-            <button
-              type="button"
-              class="h-11 rounded-[14px] bg-[var(--bg-card)] text-[var(--text-primary)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-xs"
-              :disabled="sharing"
-              @click="handleSharePoster"
-            >
-              <Icon :icon="iconShare" class="w-4.5 h-4.5 am-accent-text shrink-0" />
-              <span class="truncate">{{ sharing ? t('poster.sharing') : t('poster.share') }}</span>
-            </button>
+              <!-- Row 1: Full-Width 3-Segment Ratio Switcher (Zero Black Pills!) -->
+              <div class="grid grid-cols-3 p-1 rounded-[12px] bg-[var(--bg-subtle)]">
+                <button
+                  v-for="ar in aspectRatios"
+                  :key="ar.id"
+                  type="button"
+                  class="h-7.5 rounded-[9px] text-[12px] font-semibold border-0 transition-colors am-tap"
+                  :class="
+                    aspectRatio === ar.id
+                      ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
+                      : 'bg-transparent text-[var(--text-secondary)]'
+                  "
+                  data-poster-ratio-btn
+                  @click="echoSystem.haptic('selection'); aspectRatio = ar.id"
+                >
+                  {{ ar.label }}
+                </button>
+              </div>
+
+              <!-- Row 2: Crisp Single-Row Studio Toggles + Picked Count -->
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  <button
+                    v-if="hasAnyTranslation"
+                    type="button"
+                    class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 transition-colors am-tap"
+                    :class="includeTranslation ? 'bg-[var(--accent-dim)] am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                    @click="echoSystem.haptic('selection'); includeTranslation = !includeTranslation"
+                  >
+                    <Icon :icon="iconLanguage" class="w-3.5 h-3.5" />
+                    <span>{{ t('poster.optTranslation') }}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 transition-colors am-tap"
+                    :class="showDateStamp ? 'bg-[var(--accent-dim)] am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                    @click="echoSystem.haptic('selection'); showDateStamp = !showDateStamp"
+                  >
+                    <Icon :icon="iconCalendar" class="w-3.5 h-3.5" />
+                    <span>{{ t('poster.optDate') }}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 transition-colors am-tap"
+                    :class="showBrandWatermark ? 'bg-[var(--accent-dim)] am-accent-text' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'"
+                    @click="echoSystem.haptic('selection'); showBrandWatermark = !showBrandWatermark"
+                  >
+                    <Icon :icon="iconSparkles" class="w-3.5 h-3.5" />
+                    <span>弥音角标</span>
+                  </button>
+                </div>
+
+                <span class="text-[11px] text-[var(--text-tertiary)] tabular-nums shrink-0 whitespace-nowrap">
+                  {{ t('poster.pickedCount', { count: selectedIndices.length }) }}
+                </span>
+              </div>
+
+              <!-- Lyric Line Picker -->
+              <div class="space-y-1.5">
+                <div v-if="loading" class="py-6 text-center text-[13px] text-[var(--text-secondary)]">
+                  {{ t('poster.loading') }}
+                </div>
+                <div v-else-if="!lines.length" class="py-4 text-center text-[12px] text-[var(--text-secondary)]">
+                  {{ t('poster.noLyrics') }}
+                </div>
+                <template v-else>
+                  <button
+                    v-for="(line, idx) in lines"
+                    :key="`${line.startMs}-${idx}`"
+                    type="button"
+                    class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors"
+                    :class="
+                      selectedIndices.includes(idx)
+                        ? 'bg-[var(--accent-dim)] text-[var(--text-primary)] font-semibold'
+                        : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                    "
+                    @click="toggleLine(idx)"
+                  >
+                    <span class="truncate">{{ line.text }}</span>
+                    <Icon
+                      v-if="selectedIndices.includes(idx)"
+                      :icon="iconCheck"
+                      class="w-4 h-4 am-accent-text shrink-0"
+                    />
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <!-- Footer Actions -->
+            <div class="shrink-0 px-5 pt-2.5 pb-[calc(var(--safe-bottom)+14px)] am-hairline-t grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
+                :disabled="saving"
+                @click="handleSavePoster"
+              >
+                <Icon :icon="iconDownload" class="w-4.5 h-4.5 shrink-0" />
+                <span class="truncate">{{ saving ? t('poster.saving') : t('poster.save') }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-11 rounded-[14px] bg-[var(--bg-card)] text-[var(--text-primary)] text-[14px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-xs"
+                :disabled="sharing"
+                @click="handleSharePoster"
+              >
+                <Icon :icon="iconShare" class="w-4.5 h-4.5 am-accent-text shrink-0" />
+                <span class="truncate">{{ sharing ? t('poster.sharing') : t('poster.share') }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  </Transition>
+    </Transition>
   </Teleport>
 </template>
+
+<style scoped>
+/* Desktop horizontal compact style card */
+.poster-style-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 13px;
+  border: 1.5px solid var(--hairline);
+  background: var(--bg-subtle);
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 160ms ease;
+}
+
+.poster-style-card:hover {
+  background: var(--dt-hover-row);
+}
+
+.poster-style-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+/* Mobile vertical miniature style tile */
+.poster-style-tile {
+  width: 68px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px;
+  border-radius: 14px;
+  border: 1.5px solid transparent;
+  background: var(--bg-subtle);
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.poster-style-tile.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+/* Miniature pure-CSS visual theme thumbnails */
+.poster-mini-thumb {
+  position: relative;
+  width: 32px;
+  height: 40px;
+  border-radius: 7px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.poster-mini-thumb.is-glass {
+  background: linear-gradient(145deg, #4b74e0 0%, #1d2d6c 55%, #0c122e 100%);
+}
+.poster-mini-thumb.is-glass .poster-mini-core {
+  width: 22px;
+  height: 28px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+}
+
+.poster-mini-thumb.is-vinyl {
+  background: linear-gradient(160deg, #1d1f29 0%, #090a0f 100%);
+}
+.poster-mini-thumb.is-vinyl .poster-mini-core {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #5b8cff 0%, #5b8cff 32%, #13151c 34%, #2d303d 68%, #0f1015 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.poster-mini-thumb.is-polaroid {
+  background: #ede8dc;
+  box-shadow: inset 0 0 0 1px rgba(24, 22, 18, 0.12);
+}
+.poster-mini-thumb.is-polaroid .poster-mini-core {
+  width: 22px;
+  height: 26px;
+  border-radius: 3px;
+  background: #ffffff;
+  border-top: 15px solid #4c6496;
+  border-left: 3px solid #ffffff;
+  border-right: 3px solid #ffffff;
+  border-bottom: 7px solid #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.14);
+}
+
+.poster-mini-thumb.is-cinema {
+  background: #080a12;
+}
+.poster-mini-thumb.is-cinema .poster-mini-core {
+  width: 24px;
+  height: 15px;
+  border-radius: 2px;
+  background: linear-gradient(135deg, #d97706 0%, #4b2d1b 100%);
+  box-shadow: 0 6px 0 -1px rgba(255, 255, 255, 0.72), 0 10px 0 -2px rgba(230, 211, 156, 0.72);
+  transform: translateY(-4px);
+}
+
+.poster-mini-thumb.is-jewelcase {
+  background: linear-gradient(150deg, #1b2848 0%, #0a0c14 100%);
+}
+.poster-mini-thumb.is-jewelcase .poster-mini-core {
+  width: 24px;
+  height: 21px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.36) 0%, #38bdf8 48%, #1e3a8a 100%);
+  border-left: 4px solid rgba(255, 255, 255, 0.32);
+  border-top: 1px solid rgba(255, 255, 255, 0.5);
+  border-right: 1px solid rgba(255, 255, 255, 0.4);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+.poster-mini-thumb.is-ticket {
+  background: linear-gradient(155deg, #2d3c74 0%, #141724 100%);
+}
+.poster-mini-thumb.is-ticket .poster-mini-core {
+  width: 22px;
+  height: 28px;
+  border-radius: 4px;
+  border: 1px dashed rgba(255, 255, 255, 0.55);
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.45) 0%, rgba(139, 92, 246, 0.45) 48%, rgba(255, 255, 255, 0.08) 52%);
+}
+</style>

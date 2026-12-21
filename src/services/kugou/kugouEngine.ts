@@ -4426,12 +4426,68 @@ export const kugouApi = {
     domain: 'music' | 'room' | 'chat' | 'discovery' | 'study',
     operation: string,
     payload: Record<string, unknown> = {},
+    options: { skipVerification?: boolean } = {},
   ): Promise<KugouApiResponse> {
-    return callKugouRoute(`/listen/together/${domain}`, {
-      operation,
-      ...payload,
-      body: payload,
-    });
+    const seq = Math.floor(Math.random() * 900) + 100;
+    const timestamp = `${Date.now()}${seq}`;
+    return callKugouRoute(
+      `/listen/together/${domain}`,
+      {
+        operation,
+        timestamp,
+        ...payload,
+        body: payload,
+      },
+      { skipVerification: options.skipVerification ?? true },
+    );
+  },
+
+  async resolveSongMetaByHash(
+    hash: string,
+    mixSongId?: string | number,
+  ): Promise<{ title?: string; artist?: string; album?: string; coverUrl?: string; duration?: number; albumId?: string } | null> {
+    const cleanHash = String(hash || '').trim();
+    if (!cleanHash) return null;
+    try {
+      const res = await callKugouRoute(
+        '/privilege/lite',
+        {
+          hash: cleanHash,
+          album_id: '',
+          qualities: '128,320,flac',
+        },
+        { skipVerification: true },
+      );
+      const item = Array.isArray(res?.body?.data) ? res.body.data[0] : null;
+      const qv = Array.isArray(res?.body?.quality_vip) ? res.body.quality_vip[0] : null;
+      if (!item && !qv) return null;
+
+      const rawFull = String(item?.name ?? qv?.name ?? item?.filename ?? '').trim();
+      let title = String(item?.songname ?? item?.song_name ?? qv?.songname ?? '').trim();
+      let artist = String(item?.singername ?? item?.author_name ?? qv?.singername ?? '').trim();
+      if ((!title || !artist) && rawFull) {
+        const cleanName = rawFull.replace(/\.(mp3|flac|wav|ape|m4a|ogg|aac|wma|opus)$/i, '').trim();
+        const parts = cleanName.split(/\s+-\s+/);
+        if (parts.length >= 2) {
+          if (!artist) artist = parts[0].trim();
+          if (!title) title = parts.slice(1).join(' - ').trim();
+        } else if (!title) {
+          title = cleanName;
+        }
+      }
+      const album = String(item?.albumname ?? qv?.albumname ?? '').trim() || undefined;
+      const rawAid = String(item?.album_id ?? item?.recommend_album_id ?? qv?.album_id ?? '').trim();
+      const albumId = rawAid && rawAid !== '0' ? rawAid : undefined;
+      const durMs = Number(item?.info?.duration ?? 0);
+      const duration = durMs > 1000 ? Math.round(durMs / 1000) : durMs > 0 ? Math.round(durMs) : undefined;
+      const coverUrl = fixCoverUrl(item?.info?.image ?? item?.trans_param?.union_cover ?? '', 480) || undefined;
+      if (!title && !coverUrl && mixSongId) {
+        return null;
+      }
+      return { title: title || undefined, artist: artist || undefined, album, coverUrl, duration, albumId };
+    } catch {
+      return null;
+    }
   },
 };
 
