@@ -1,14 +1,14 @@
 {
-  "version": "2.8.7-beta.1",
-  "tag": "v2.8.7-beta.1",
+  "version": "2.8.7-beta.2",
+  "tag": "v2.8.7-beta.2",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.7-beta.1 (Beta)",
+  "title": "弥音 · MELUNE v2.8.7-beta.2 (Beta)",
   "publishedAt": "2026-12-21",
-  "releaseNotes": "### 桌面端智能系统代理 · 全源收藏与本地歌单 · 接力双向同步扩展插件 · 社区高频修复（Issues #70–#74）\n\n#### 跨端互联与全源曲库新体验\n- **桌面端智能跟随系统代理（Windows / macOS）**：桌面端所有外网请求、封面代理与音频流动态识别系统代理（如 Clash / V2Ray HTTP 代理），无需开启 TUN 即可顺畅直连海外扩展源与插件商店；局域网私有地址（`192.168.x` / `10.x` / `172.16–31.x` / `localhost` / `.local`）始终强制直连不绕代理，接力与 NAS 曲库零干扰。\n- **跨源红心收藏 & 弥音全源本地歌单**：任意第三方扩展音源歌曲均支持无缝点击红心收藏（自动剥离会过期的临时直链，重播自动重新解析）并展示来源徽标；资料库新增「弥音本地全源歌单」（未登录酷狗账号也能创建），自由混编酷狗、本地音频、私有曲库与各类扩展曲源。\n- **弥音接力双向同步扩展插件 & 全源档案（配套 `melune-connect v2.1.0`）**：支持通过同 Wi-Fi 局域网直连（`POST /api/v1/sync/plugins`）或跨网 WebDAV 一键双向同步手机 ↔ 平板 ↔ 电脑的已安装插件（含本地导入的 `.melune` 包）、外源收藏与本地全源歌单，自动按版本合并、SHA-256 校验并过滤平台专属扩展；默认仅同步插件本体保护隐私，并新增可选开关支持信任设备间同步插件配置。\n- **音源分级歌词策略**：未适配精准时间轴歌词的视频/外部音频源直接展示简洁提示，不再乱配错位歌词；其他外部目录源实行歌名 + 歌手 + 时长严格置信度门槛，宁缺毋滥。\n\n#### 社区高频问题修复（Issues #70–#74）\n- **修复刚收藏立刻取消红心无法从云端移除（Issue #70）**：修正酷狗「我喜欢」按旧到新分页导致新收藏歌曲位于尾页、原有首页刷新拿不到 `fileId` 跳过云端删除的问题；新增写入返回值直采 + 首尾页探测 + 全量扫描重试兜底，红心计数与歌单状态实时对齐。\n- **修复车机端「外观跟随系统」无效（Issue #71）**：新增 Android 原生 `Configuration.uiMode` 与 `UiModeManager` 深浅色桥接并实时派发系统主题变更，彻底绕过吉利 Flyme Auto 等车机 WebView 忽略 CSS `prefers-color-scheme` 的问题。\n- **灵动岛 / 锁屏通知大字优先显示实时歌词（Issue #72）**：面向 HyperOS 超级岛 / MagicOS / One UI 等平台新增「大字优先显示歌词」选项（默认开启），播放时将实时歌词置于主标题大字、副标题展示「歌名 · 歌手」，暂停即刻恢复原歌名，设置内可随时切换回副标题显示模式。\n- **修复 Android TV 自动更新弹窗遥控器无法点选（Issue #73）**：将 `UpdateModal` 纳入空间导航 `[data-tv-scope=\"global-modal\"]` 焦点域，弹窗弹出即自动落焦至主操作按钮，方向键可完整切换所有按钮、返回键顺畅关闭。\n- **修复 PC 音频输出设备列表被卡片裁切 & 关于页窄屏链接重叠（Issue #74）**：桌面端声卡选择菜单升级为全局 `<Teleport to=\"body\">` 视口自适应浮层（支持上下翻转与滚动，绝不再被裁切）；修复关于页作者卡片右侧长链接在缩放/窄窗下挤压遮挡左侧标题的问题。\n- **热搜榜副标题去重与真实歌手补全**：过滤酷狗热搜与歌名重复的冗余理由字段，并发缓存反查展示真实歌手名。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.1",
-  "apkFileName": "MELUNE-v2.8.7-beta.1-release.apk",
-  "apkSizeBytes": 11144423,
-  "apkSha256": "2bd38637c32e704880a0641ff596dd077aed6fe934f628864272f8c0e52fd4aa",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.1/MELUNE-v2.8.7-beta.1-release.apk"
+  "releaseNotes": "### PC 桌面端插件无损热更新与自动检测 · 桌面音频分片流 403 兜底 · 止损防疯狂连切\n\n#### PC 桌面端扩展插件无损热更新（告别「删了重装」）\n- **开机静默自动检查更新 & 侧边栏数字红点**：桌面端启动 3 秒后静默检查已订阅的桌面插件仓库（15 分钟冷却，零打扰），发现新版本或安全热修复时，左侧栏底部「扩展插件」按钮实时亮起数字角标（仅统计桌面可用插件，绝不把手机专属插件算进角标）。\n- **一键无损热更新，保留全部配置与登录态**：扩展中心顶栏新增「一键更新全部 (N)」，左侧列表展示版本升级徽标，右侧详情新增「更新至 vX.Y.Z」与「检查更新」按钮；商店页对可升级插件自动切换为「更新 vX.Y.Z」不再死板显示「已安装」。权限未扩大时点一下原地热替换，**完整保留全部插件本地数据与账号状态**；若新版新增敏感权限则弹出安全审查确认框。\n\n#### 桌面音频流分片兜底与防连切保护\n- **桌面端 Rust 音频引擎支持 512KB 分片 Range 兜底**：当部分强制 DASH 分片拉取的音频 CDN 对整文件 `GET` 返回 `HTTP 403` 时，渐进流与预加载引擎自动探测并无缝切换至 512KB 分片 `Range` 流式拉取（支持断点重试与磁盘缓存），彻底消除该类直链 403 起播失败。\n- **修复外部扩展音源失败时「疯狂自动切歌」**：消除桌面端音频拉流失败同时触发 `playback-recovery` 与异常捕获的双重竞争；手点单曲起播失败或外部扩展音源触发 `403`/风控拦截时立刻原地止损并给出清晰原因提示，不再一路盲切歌单。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.2",
+  "apkFileName": "MELUNE-v2.8.7-beta.2-release.apk",
+  "apkSizeBytes": 11149236,
+  "apkSha256": "9c4d8096fcf228c9cca4cf3a36ad0a3e59a672e9eaf951cb149d113c5531d505",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.2/MELUNE-v2.8.7-beta.2-release.apk"
 }
