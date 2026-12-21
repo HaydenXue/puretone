@@ -1,14 +1,14 @@
 {
-  "version": "2.8.7-beta.2",
-  "tag": "v2.8.7-beta.2",
+  "version": "2.8.7-beta.3",
+  "tag": "v2.8.7-beta.3",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.7-beta.2 (Beta)",
+  "title": "弥音 · MELUNE v2.8.7-beta.3 (Beta)",
   "publishedAt": "2026-12-21",
-  "releaseNotes": "### PC 桌面端插件无损热更新与自动检测 · 桌面音频分片流 403 兜底 · 止损防疯狂连切\n\n#### PC 桌面端扩展插件无损热更新（告别「删了重装」）\n- **开机静默自动检查更新 & 侧边栏数字红点**：桌面端启动 3 秒后静默检查已订阅的桌面插件仓库（15 分钟冷却，零打扰），发现新版本或安全热修复时，左侧栏底部「扩展插件」按钮实时亮起数字角标（仅统计桌面可用插件，绝不把手机专属插件算进角标）。\n- **一键无损热更新，保留全部配置与登录态**：扩展中心顶栏新增「一键更新全部 (N)」，左侧列表展示版本升级徽标，右侧详情新增「更新至 vX.Y.Z」与「检查更新」按钮；商店页对可升级插件自动切换为「更新 vX.Y.Z」不再死板显示「已安装」。权限未扩大时点一下原地热替换，**完整保留全部插件本地数据与账号状态**；若新版新增敏感权限则弹出安全审查确认框。\n\n#### 桌面音频流分片兜底与防连切保护\n- **桌面端 Rust 音频引擎支持 512KB 分片 Range 兜底**：当部分强制 DASH 分片拉取的音频 CDN 对整文件 `GET` 返回 `HTTP 403` 时，渐进流与预加载引擎自动探测并无缝切换至 512KB 分片 `Range` 流式拉取（支持断点重试与磁盘缓存），彻底消除该类直链 403 起播失败。\n- **修复外部扩展音源失败时「疯狂自动切歌」**：消除桌面端音频拉流失败同时触发 `playback-recovery` 与异常捕获的双重竞争；手点单曲起播失败或外部扩展音源触发 `403`/风控拦截时立刻原地止损并给出清晰原因提示，不再一路盲切歌单。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.2",
-  "apkFileName": "MELUNE-v2.8.7-beta.2-release.apk",
-  "apkSizeBytes": 11149236,
-  "apkSha256": "9c4d8096fcf228c9cca4cf3a36ad0a3e59a672e9eaf951cb149d113c5531d505",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.2/MELUNE-v2.8.7-beta.2-release.apk"
+  "releaseNotes": "### 安卓与桌面端双引擎主动 512KB 分片流拉取（彻底解决海外 DASH 音频流卡死/403 播不出）\n\n- **Android Media3 原生 `ChunkedRangeDataSource`**：在 `EchoPlaybackService` 上游网络层透明接入 512KB 分片 `Range` 流式拉取，针对限速或拒绝整文件 `GET` 的海外 DASH CDN 自动按 `512KB` 分片高速拉流并准确回传总字节长度（完整兼容本地 `SimpleCache` 磁盘缓存与进度条秒级拖动），同时保留任意源遇 `403` 自动降级分片兜底。\n- **桌面端 Rust 音频引擎主动分片提速**：对强制分片的海外 DASH 音频主机直接从首字节启用 512KB 分片流式拉取与预加载，消除整文件直连被限速卡死超过 30 秒无法起播的问题（实测整首 3.4MB 音轨 2.7 秒拉完、首包 0.45 秒即起播）。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.3",
+  "apkFileName": "MELUNE-v2.8.7-beta.3-release.apk",
+  "apkSizeBytes": 11152239,
+  "apkSha256": "ce0329e5cea125b4ce474c26410e913f7b8ffe169a901e5285f04ab91f82c67d",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.3/MELUNE-v2.8.7-beta.3-release.apk"
 }
