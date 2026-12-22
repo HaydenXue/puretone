@@ -52,6 +52,15 @@ const tabs = computed<Array<{ id: DesktopInspectorTab; label: string }>>(() => [
   { id: 'similar', label: t('desktop.inspector.tabSimilar') },
 ]);
 
+function openInspectorSongContextMenu(e: MouseEvent) {
+  if (!player.currentSong) return;
+  desktop.openContextMenu({
+    x: e.clientX,
+    y: e.clientY,
+    song: player.currentSong,
+  });
+}
+
 const currentTrackQualityBadge = computed(() => {
   const s = player.currentSong;
   if (!s) return '';
@@ -739,7 +748,12 @@ onUnmounted(() => {
       </div>
 
       <!-- Tab 1: Live Synced Lyrics (Clean bottom space since Dock stays inside Center Stage!) -->
-      <div v-if="desktop.inspectorTab === 'lyrics'" class="flex-1 min-h-0 flex flex-col relative">
+      <div
+        v-if="desktop.inspectorTab === 'lyrics'"
+        class="flex-1 min-h-0 flex flex-col relative"
+        data-desktop-inspector-lyrics
+        @contextmenu.prevent.stop="openInspectorSongContextMenu"
+      >
         <div
           v-if="player.currentSong"
           class="px-3 py-2 flex items-center justify-between gap-2 border-b border-[var(--hairline)] shrink-0"

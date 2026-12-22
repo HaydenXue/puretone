@@ -104,7 +104,8 @@
 
 ## ✨ 核心亮點與生態（`v2.8.6`）
 
-- **8 款官方純淨合規外掛（[`HaydenXue/melune-plugins`](https://github.com/HaydenXue/melune-plugins)）**：**彌音接力 2.0**、**彌音一起聽 1.0**、**封面視界 3.3**（120Hz 純畫布 3D 封面流 + StandBy 黑膠時鐘）、**本機音樂 2.6**（6 項排序與內嵌標籤）、**聽歌識曲 2.0**、**歌詞淨化 1.2**、**歌單匯入 2.0**、**自定音源 1.0.3**（純空殼協議適配層，零內建源，完整相容標準 LX v2 `_types`），全端支援專屬 `.melune` 離線包雙擊/拖入安裝與強制 SHA-256 校驗。
-- **開發者文檔**：[`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **9 款官方純淨合規外掛（[`HaydenXue/melune-plugins`](https://github.com/HaydenXue/melune-plugins)）**：**彌音接力 2.1**（局域網接力與外掛雙向互傳）、**彌音一起聽 1.0**、**私有媒體庫 1.0**（Navidrome / Subsonic / Jellyfin）、**封面視界 3.3**、**本機音樂 2.6**、**聽歌識曲 2.0**、**歌詞淨化 1.2**、**歌單匯入 2.1**、**自定音源 1.0.3**（純空殼協議適配層，零內建源），全端支援專屬 `.melune` 離線包雙擊/拖入安裝與強制 SHA-256 校驗。
+- **第三方外掛獨立免責聲明**：彌音僅提供開放協議與沙盒執行環境，任何第三方外掛、外部擴充源及離線 `.melune` 套件均與彌音及作者無關，使用者需自行承擔使用第三方擴充之風險。
+- **開發者與 5 分鐘外掛起手**：[`melune-plugins`](https://github.com/HaydenXue/melune-plugins) · [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - **工程品質與社群**：全倉通過 **560 項自動化測試（91 套件）**，嚴格遵守 **GNU GPL-3.0** 永久免費零廣告；完整 iOS / iPadOS 自簽教學（SideStore + StosVPN + 捷徑自動續簽 / Sideloadly / LiveContainer / 巨魔商店）與 macOS 排障請參閱 [**docs/IOS_INSTALL_GUIDE.md**](docs/IOS_INSTALL_GUIDE.md)。
 - **官方管道與合規聲明**：網站 [melune.eu.cc](https://melune.eu.cc/) · QQ 交流群 `1136216873` · 資訊通知群 `1140527028` · 本專案純端側直連、零伺服器託管，**嚴禁倒賣、收費分發或用於商業引流**，所有音訊/歌詞/封面智慧財產權歸原權利人所有，完整 8 條免責聲明詳見 [README.md](README.md)。

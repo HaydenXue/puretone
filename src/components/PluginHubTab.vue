@@ -253,6 +253,11 @@ function badgeClass(tone?: MelunePanelBadge['tone']): string {
   return 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]';
 }
 
+function openPluginDevGuide() {
+  echoSystem.haptic('light');
+  void echoSystem.openExternalUrl('https://github.com/HaydenXue/melune-plugins#readme');
+}
+
 function fallbackSubtitle(id: string, enabled: boolean): string {
   if (plugins.safeMode) return t('plugins.pausedSafeMode');
   if (!enabled) return t('plugins.disabledState');
@@ -427,6 +432,27 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </button>
       </div>
 
+      <!-- Plugin Developer Guide Quick Entry -->
+      <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+            <Icon :icon="iconCode" class="w-4.5 h-4.5" />
+          </div>
+          <div class="min-w-0">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">开发插件</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">查看 melune-ext/v1 文档与 5 分钟起手模板</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+          data-mobile-plugin-dev-link
+          @click="openPluginDevGuide"
+        >
+          查看文档
+        </button>
+      </div>
+
       <!-- Developer-Only Source Manager & Safe Mode -->
       <template v-if="plugins.developerMode">
         <div class="pt-3 am-hairline-t space-y-3">
@@ -454,6 +480,10 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               {{ adding ? '…' : t('plugins.addSource') }}
             </button>
           </div>
+
+          <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0" data-third-party-plugin-disclaimer>
+            免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均与弥音及作者无关，请仅添加来自可信开发者的源。
+          </p>
 
           <div
             v-if="plugins.registries.length"

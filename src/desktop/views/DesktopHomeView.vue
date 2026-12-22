@@ -32,6 +32,7 @@ import { usePlaylistsStore } from '@/stores/playlists';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
+import { resolveSeasonalMoment } from '@/utils/seasonalMoments';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import { useDesktopStore } from '../desktopState';
 import DesktopCoverCard from '../components/DesktopCoverCard.vue';
@@ -61,22 +62,26 @@ const discoveryFailed = ref(false);
 const refreshing = ref(false);
 
 const EN_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const seasonalMoment = computed(() => resolveSeasonalMoment(new Date(), effectiveLocale.value));
+
 const todayLabel = computed(() => {
   const now = new Date();
-  if (effectiveLocale.value === 'en') {
-    return `${EN_MONTHS[now.getMonth()]} ${now.getDate()}`;
-  }
-  return `${now.getMonth() + 1}月${now.getDate()}日`;
+  const base =
+    effectiveLocale.value === 'en'
+      ? `${EN_MONTHS[now.getMonth()]} ${now.getDate()}`
+      : `${now.getMonth() + 1}月${now.getDate()}日`;
+  return seasonalMoment.value ? `${base} · ${seasonalMoment.value.badge}` : base;
 });
 
 const greetingText = computed(() => {
   const h = new Date().getHours();
   const base =
-    h >= 5 && h < 12
+    seasonalMoment.value?.greeting ||
+    (h >= 5 && h < 12
       ? t('home.greetingMorning')
       : h >= 12 && h < 18
         ? t('home.greetingAfternoon')
-        : t('home.greetingEvening');
+        : t('home.greetingEvening'));
   const nick = accounts.activeAccount?.nickname?.trim();
   return nick ? `${base}，${nick}` : base;
 });

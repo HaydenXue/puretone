@@ -453,6 +453,7 @@ export const usePlayerStore = defineStore('player', () => {
   let needsRecoveryResumeOnPlay = false;
   let pendingSeekTargetMs = -1;
   let pendingSeekGuardUntil = 0;
+  let playPauseClockGuardUntil = 0;
   let lastHandledEndedSeq = -1;
   let autoSkipStreak = 0;
   const MAX_AUTO_SKIP_STREAK = 5;
@@ -1506,6 +1507,10 @@ export const usePlayerStore = defineStore('player', () => {
       }
       const wallNow = ev.sampledAt || Date.now();
       const perfNow = monotonicNow();
+      // Ignore stale in-flight native ticks emitted right before an optimistic Play/Pause toggle
+      if (perfNow < playPauseClockGuardUntil && ev.isPlaying !== isPlaying.value) {
+        return;
+      }
       // Ignore stale pre-seek ticks still in flight across the native bridge while ExoPlayer seeks/buffers
       if (pendingSeekTargetMs >= 0 && wallNow < pendingSeekGuardUntil) {
         if (Math.abs(ev.currentTimeMs - pendingSeekTargetMs) > 1500) {
@@ -1551,6 +1556,21 @@ export const usePlayerStore = defineStore('player', () => {
       if (ev.trackSeq > trackSeq) {
         void reconcileNativeStateFromService(true);
         return;
+      }
+      const wasPlaying = isPlaying.value;
+      if (ev.isPlaying !== wasPlaying) {
+        const perfNow = monotonicNow();
+        if (!ev.isPlaying) {
+          // Freeze timeline at current interpolated position so pausing NEVER snaps backward!
+          const frozenMs = Math.max(currentTimeMs.value, Math.round(getInterpolatedTimeMs()));
+          currentTimeMs.value = frozenMs;
+          lastSampleTimeMs.value = frozenMs;
+          lastSampleAt.value = perfNow;
+        } else {
+          // Re-anchor interpolation clock BEFORE flipping isPlaying=true so resuming NEVER jumps +450ms!
+          lastSampleTimeMs.value = currentTimeMs.value;
+          lastSampleAt.value = perfNow;
+        }
       }
       isPlaying.value = ev.isPlaying;
       isBuffering.value = ev.isBuffering;
@@ -2260,13 +2280,17 @@ export const usePlayerStore = defineStore('player', () => {
       const nativeQueueIndex = toNativeCatalogIndex(currentIndex.value);
 
       await echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
+      const transitionAllowsCrossfade =
+        settingsStore.transitionMode === 'fade' ||
+        settingsStore.transitionMode === 'rhythm' ||
+        settingsStore.transitionMode === 'natural';
       const useCrossfade =
         Boolean(resumeOptions?.manualCrossfade) &&
         autoPlay &&
         isPlaying.value &&
         !isRecovery &&
         resumePosMs === 0 &&
-        settingsStore.transitionMode !== 'off' &&
+        transitionAllowsCrossfade &&
         typeof echoPlayer.crossfadeToTrack === 'function';
       if (useCrossfade) {
         await echoPlayer.crossfadeToTrack({
@@ -2576,11 +2600,21 @@ export const usePlayerStore = defineStore('player', () => {
         });
         return;
       }
-      await echoPlayer.play();
+      const perfNow = monotonicNow();
+      lastSampleTimeMs.value = currentTimeMs.value;
+      lastSampleAt.value = perfNow;
+      playPauseClockGuardUntil = perfNow + 260;
       isPlaying.value = true;
+      await echoPlayer.play();
     } else {
-      await echoPlayer.pause();
+      const perfNow = monotonicNow();
+      const frozenMs = Math.max(currentTimeMs.value, Math.round(getInterpolatedTimeMs()));
+      currentTimeMs.value = frozenMs;
+      lastSampleTimeMs.value = frozenMs;
+      lastSampleAt.value = perfNow;
+      playPauseClockGuardUntil = perfNow + 260;
       isPlaying.value = false;
+      await echoPlayer.pause();
       void flushPersistQueueNow();
     }
   }

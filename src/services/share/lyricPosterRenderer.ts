@@ -1,4 +1,5 @@
 import type { EffectiveLocale } from '@/i18n';
+import { resolveSeasonalMoment } from '@/utils/seasonalMoments';
 
 export type PosterThemeId =
   | 'glass'
@@ -86,10 +87,14 @@ const blurredBackdropCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
 let darkGrainTile: HTMLCanvasElement | null = null;
 let lightGrainTile: HTMLCanvasElement | null = null;
 
-export function formatPosterDateStamp(date: Date = new Date()): string {
+export function formatPosterDateStamp(date: Date = new Date(), locale: EffectiveLocale = 'zh-CN'): string {
   const m = EN_MONTHS[date.getMonth()] || 'JAN';
   const d = String(date.getDate()).padStart(2, '0');
   const y = date.getFullYear();
+  const moment = resolveSeasonalMoment(date, locale);
+  if (moment) {
+    return `${m} ${d} · ${moment.posterStamp} · ${y}`;
+  }
   return `${m} ${d} · ${y}`;
 }
 
@@ -381,7 +386,7 @@ export async function renderLyricPosterToCanvas(
   const quoteItems: PosterLyricItem[] = options.lines.length
     ? options.lines
     : [{ text: options.title }];
-  const dateStamp = formatPosterDateStamp(options.date);
+  const dateStamp = formatPosterDateStamp(options.date, options.locale);
   const isLight = activeTheme === 'polaroid';
   const fluid = options.fluidColors;
 

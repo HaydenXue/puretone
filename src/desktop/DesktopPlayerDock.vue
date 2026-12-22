@@ -294,6 +294,15 @@ function onScrubUp(e: PointerEvent) {
   }
 }
 
+function onDockContextMenu(e: MouseEvent) {
+  if (!song.value) return;
+  desktop.openContextMenu({
+    x: e.clientX,
+    y: e.clientY,
+    song: song.value,
+  });
+}
+
 function onScrubCancel() {
   scrubbing.value = false;
   hoverRatio.value = null;
@@ -491,6 +500,7 @@ onUnmounted(() => {
       ref="dockCapsuleRef"
       class="dt-player-dock dt-dock-shell relative w-full h-[70px] rounded-[18px] select-none"
       data-desktop-floating-dock-capsule
+      @contextmenu.prevent.stop="onDockContextMenu"
     >
       <!-- Left: Artwork (click -> Immersive Stage) with Cover Breathing Aura + Track Info + Heart + Honest Quality Badge -->
       <div class="min-w-0 flex items-center gap-3">
@@ -544,12 +554,13 @@ onUnmounted(() => {
 
           <!-- Row 2: Live Spectrum + Artist + Compact Quality Tag (hover/click reveals full kHz/bit spec) -->
           <div class="mt-0.5 flex items-center gap-1.5 min-w-0">
-            <DesktopSpectrumVisualizer
-              v-if="settings.desktopSpectrumEnabled && player.isPlaying && song"
-              variant="dock"
-              :bar-count="6"
-              class="shrink-0"
-            />
+            <div
+              v-if="settings.desktopSpectrumEnabled && song"
+              class="shrink-0 transition-opacity duration-200"
+              :class="player.isPlaying ? 'opacity-100' : 'opacity-25'"
+            >
+              <DesktopSpectrumVisualizer variant="dock" :bar-count="6" />
+            </div>
             <button
               v-if="song"
               type="button"
@@ -686,7 +697,7 @@ onUnmounted(() => {
             @pointercancel="onScrubCancel"
             @pointerleave="hoverRatio = null"
           >
-            <div class="relative w-full h-[4px] group-hover:h-[5.5px] rounded-full bg-[var(--bg-subtle)] overflow-hidden transition-all">
+            <div class="relative w-full h-[4px] group-hover:h-[5.5px] rounded-full bg-[var(--bg-subtle)] overflow-hidden transition-[height] duration-150">
               <div
                 v-if="climaxSpan"
                 class="dt-climax-band absolute top-0 bottom-0 rounded-full pointer-events-none"

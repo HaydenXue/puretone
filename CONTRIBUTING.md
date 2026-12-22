@@ -5,6 +5,18 @@ Thank you for your interest in **MELUNE**! Bug fixes, audio engine improvements,
 
 ---
 
+## 5 分钟零负担参与共建 / Low-Friction Ways to Contribute
+
+你**完全不需要一次性配齐 Android / iOS / Windows / macOS / Rust 五端编译环境**，可以从最轻量、最有趣的地方直接切入：
+
+1. **写一款弥音插件（零主程序编译，5 分钟上手）**：前往 [`HaydenXue/melune-plugins/templates/starter-plugin`](https://github.com/HaydenXue/melune-plugins/tree/main/templates/starter-plugin)，写一个纯 JavaScript（ES2019）单文件插件，运行 `node pack-local.mjs` 即可打包成 `.melune` 直接拖进电脑或手机实测，欢迎提交 PR 收录到官方纯净扩展商店！
+2. **仅用浏览器调试前端 UI（只需 Node.js）**：运行 `pnpm dev` 后访问 `/?desktop=1`（桌面端）、`/?mode=tv`（TV 端）、`/?mode=car`（车机端）或默认移动视图，直接修样式、动画、文案与翻译。
+3. **认领 `good first issue` / `help wanted`**：我们会持续把清晰独立的小需求、边界修复与单测补充贴上标签，先在 Issue 下留言即可认领，避免重复劳动。
+
+> **第三方插件独立免责声明**：弥音仅提供开放的 `melune-ext/v1` 协议与沙盒运行环境；向官方仓库提交的插件须严格合规（不抓取版权内容、不包含自动化权益或破解逻辑）。任何社区第三方插件、自定义源与离线包均由各自开发者独立维护，**与弥音及作者无关**。
+
+---
+
 ## 核心设计原则 / Core Design Principles
 
 在提交 PR 或发起功能提案前，请了解 MELUNE 坚守的五条底线：

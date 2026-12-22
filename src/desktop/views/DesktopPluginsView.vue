@@ -21,6 +21,7 @@ import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconMenu2 from '@iconify/icons-tabler/menu-2';
 import iconArrowUpCircle from '@iconify/icons-tabler/arrow-up-circle';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { echoSystem } from '@/native/echoSystem';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
@@ -246,6 +247,10 @@ async function handleUninstall(id: string) {
   ui.showToast(t('common.done'));
 }
 
+function openPluginDevGuide() {
+  void echoSystem.openExternalUrl('https://github.com/HaydenXue/melune-plugins#readme');
+}
+
 onMounted(() => {
   void ensureDesktopRegistryLoaded(plugins);
 });
@@ -341,6 +346,17 @@ onMounted(() => {
             <button
               type="button"
               class="dt-ghost-btn"
+              title="查看 5 分钟插件开发指南与起手模板"
+              data-desktop-plugin-dev-link
+              @click="openPluginDevGuide"
+            >
+              <Icon :icon="iconExternalLink" class="w-4 h-4" />
+              <span>开发插件</span>
+            </button>
+
+            <button
+              type="button"
+              class="dt-ghost-btn"
               :class="plugins.safeMode ? '!text-amber-500' : ''"
               @click="plugins.setSafeMode(!plugins.safeMode)"
             >
@@ -351,28 +367,29 @@ onMounted(() => {
         </header>
 
         <!-- Inline Add Custom Registry Bar -->
-        <form
-          v-if="addRepoOpen"
-          class="py-3 border-b border-[var(--dt-hairline)] flex items-center gap-2"
-          @submit.prevent="submitAddRegistry"
-        >
-          <input
-            v-model="repoUrlInput"
-            type="text"
-            :placeholder="t('desktop.ext.addSourcePlaceholder')"
-            class="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
-          />
-          <button
-            type="submit"
-            :disabled="addingRepo || !repoUrlInput.trim()"
-            class="h-8.5 px-4 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer disabled:opacity-45"
-          >
-            {{ t('desktop.ext.addConfirm') }}
-          </button>
-          <button type="button" class="dt-ghost-btn !px-2" @click="addRepoOpen = false">
-            <Icon :icon="iconX" class="w-4 h-4" />
-          </button>
-        </form>
+        <div v-if="addRepoOpen" class="py-3 border-b border-[var(--dt-hairline)] space-y-2">
+          <form class="flex items-center gap-2" @submit.prevent="submitAddRegistry">
+            <input
+              v-model="repoUrlInput"
+              type="text"
+              :placeholder="t('desktop.ext.addSourcePlaceholder')"
+              class="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
+            />
+            <button
+              type="submit"
+              :disabled="addingRepo || !repoUrlInput.trim()"
+              class="h-8.5 px-4 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer disabled:opacity-45"
+            >
+              {{ t('desktop.ext.addConfirm') }}
+            </button>
+            <button type="button" class="dt-ghost-btn !px-2" @click="addRepoOpen = false">
+              <Icon :icon="iconX" class="w-4 h-4" />
+            </button>
+          </form>
+          <p class="text-[11px] text-[var(--text-tertiary)] m-0 leading-relaxed" data-third-party-plugin-disclaimer>
+            免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件源及其中扩展均与弥音及作者无关，请仅添加来自可信开发者的源地址。
+          </p>
+        </div>
       </div>
     </div>
 

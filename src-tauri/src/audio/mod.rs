@@ -991,13 +991,15 @@ impl AudioEngineState {
             .map(|g| *g)
             .unwrap_or(TransitionMode::Fade);
 
-        let effective_xfade_ms = match crossfade_ms_override {
-            Some(ms) if ms > 0 => ms.clamp(120, 12_000),
-            _ => match mode {
-                TransitionMode::Off => 0,
-                TransitionMode::Fade => 320,
-                TransitionMode::Gapless => 40,
-                TransitionMode::Crossfade => self
+        let effective_xfade_ms = match mode {
+            TransitionMode::Off | TransitionMode::Gapless => 0,
+            TransitionMode::Fade => match crossfade_ms_override {
+                Some(ms) if ms > 0 => ms.clamp(120, 12_000),
+                _ => 320,
+            },
+            TransitionMode::Crossfade => match crossfade_ms_override {
+                Some(ms) if ms > 0 => ms.clamp(120, 12_000),
+                _ => self
                     .transition_fade_ms
                     .load(Ordering::Relaxed)
                     .clamp(500, 12_000),
@@ -1041,7 +1043,7 @@ impl AudioEngineState {
                     older.control.stop_flag.store(true, Ordering::Relaxed);
                 }
                 let mut incoming = slot;
-                incoming.envelope = if mode == TransitionMode::Off {
+                incoming.envelope = if mode == TransitionMode::Off || mode == TransitionMode::Gapless {
                     DeckEnvelope::unity()
                 } else {
                     DeckEnvelope::fade_in(160, out_rate)
@@ -1527,6 +1529,23 @@ impl AudioEngineState {
                 }
                 ctrl.playing.store(true, Ordering::Relaxed);
                 let pos = ctrl.current_position_ms();
+                let dur = ctrl.duration_ms.load(Ordering::Relaxed);
+                let sampled_at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let _ = self.app.emit(
+                    "echo-player://time-update",
+                    PlayerTimeEvent {
+                        current_time_ms: pos,
+                        duration_ms: dur,
+                        is_playing: true,
+                        track_seq: seq,
+                        sampled_at,
+                        energy: 0.0,
+                        spectrum: self.mixer.snapshot_spectrum(true),
+                    },
+                );
                 self.emit_state(true, false, false, seq);
                 self.send_smtc(SmtcMsg::Playback {
                     is_playing: true,
@@ -1542,6 +1561,23 @@ impl AudioEngineState {
             if let Some(ctrl) = guard.as_ref() {
                 ctrl.playing.store(false, Ordering::Relaxed);
                 let pos = ctrl.current_position_ms();
+                let dur = ctrl.duration_ms.load(Ordering::Relaxed);
+                let sampled_at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let _ = self.app.emit(
+                    "echo-player://time-update",
+                    PlayerTimeEvent {
+                        current_time_ms: pos,
+                        duration_ms: dur,
+                        is_playing: false,
+                        track_seq: seq,
+                        sampled_at,
+                        energy: 0.0,
+                        spectrum: vec![0; crate::audio::decoder::SPECTRUM_BAND_COUNT],
+                    },
+                );
                 self.emit_state(false, false, false, seq);
                 self.send_smtc(SmtcMsg::Playback {
                     is_playing: false,

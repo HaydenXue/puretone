@@ -518,6 +518,15 @@ function onScrubCancel() {
   scrubbing.value = false;
   hoverRatio.value = null;
 }
+
+function openStageSongContextMenu(e: MouseEvent) {
+  if (!player.currentSong) return;
+  desktop.openContextMenu({
+    x: e.clientX,
+    y: e.clientY,
+    song: player.currentSong,
+  });
+}
 </script>
 
 <template>
@@ -527,6 +536,7 @@ function onScrubCancel() {
       class="dt-immersive-stage fixed inset-0 z-[105] overflow-hidden bg-[#0a0c12] text-white select-none flex flex-col will-change-transform"
       :style="stagePaletteVars"
       data-desktop-immersive-stage
+      @contextmenu.prevent.stop="openStageSongContextMenu"
       @mousemove="wakeHud"
       @mousedown="
         wakeHud();

@@ -11,9 +11,6 @@ import iconSettings from '@iconify/icons-tabler/settings';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconMicrophone from '@iconify/icons-tabler/microphone-2';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
-import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
-import iconPlayerSkipBackFilled from '@iconify/icons-tabler/player-skip-back-filled';
-import iconPlayerSkipForwardFilled from '@iconify/icons-tabler/player-skip-forward-filled';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconQrcode from '@iconify/icons-tabler/qrcode';
 import iconArrowLeft from '@iconify/icons-tabler/arrow-left';
@@ -21,7 +18,7 @@ import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconUser from '@iconify/icons-tabler/user';
 import iconX from '@iconify/icons-tabler/x';
 import type { EqPresetId } from '@/constants/audioEq';
-import type { CloudSongItem, PlaylistSummary, SleepTimerMode, Song } from '@/types/music';
+import type { CloudSongItem, PlayMode, PlaylistSummary, SleepTimerMode, Song } from '@/types/music';
 import { kugouApi, type PersonalFmMode, type RankChartSummary } from '@/services/kugou/kugouEngine';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
@@ -37,6 +34,7 @@ import { echoSystem } from '@/native/echoSystem';
 import type { UiFormFactorOverride } from '@/platform/runtime';
 import PureToneMark from '@/components/PureToneMark.vue';
 import MeluneBrandAboutCard from '@/components/MeluneBrandAboutCard.vue';
+import { resolveSeasonalMoment } from '@/utils/seasonalMoments';
 import { useSpatialNav } from './useSpatialNav';
 import TvNowPlayingStage from './TvNowPlayingStage.vue';
 import './tv-stage.css';
@@ -153,6 +151,7 @@ async function checkTvUpdateNow() {
 }
 
 const rootRef = ref<HTMLElement | null>(null);
+const ktvStageRef = ref<InstanceType<typeof TvNowPlayingStage> | null>(null);
 const activeSection = ref<TvSectionId>('home');
 const activeSettingsTab = ref<TvSettingsTabId>('audio');
 const activeModal = ref<TvModalId>('');
@@ -236,10 +235,23 @@ const cloudStatusText = computed(() => {
   return total > 0 ? `共 ${total} 首` : '';
 });
 
+function playAndEnterStage(list: Song[], index = 0, mode?: PlayMode) {
+  if (!list.length) {
+    ui.showToast('正在加载曲目，请稍候…', 1500);
+    return;
+  }
+  const safeIdx = Math.max(0, Math.min(list.length - 1, index));
+  void player.playQueue(list, safeIdx, mode);
+  openKtvStage();
+}
+
 function shufflePlayTvTracks(list: Song[]) {
-  if (!list.length) return;
+  if (!list.length) {
+    ui.showToast('正在加载曲目，请稍候…', 1500);
+    return;
+  }
   const idx = Math.floor(Math.random() * list.length);
-  void player.playQueue(list, idx, 'shuffle');
+  playAndEnterStage(list, idx, 'shuffle');
 }
 
 function onTvCanvasScroll(ev: Event) {
@@ -253,8 +265,7 @@ function onTvCanvasScroll(ev: Event) {
 }
 const searchQuery = ref('');
 const searchResults = ref<Song[]>([]);
-const dockNowMs = ref(0);
-let dockTickTimer: ReturnType<typeof setInterval> | null = null;
+let clockTickTimer: ReturnType<typeof setInterval> | null = null;
 
 // QR Login modal state
 const loginQrDataUrl = ref('');
@@ -341,6 +352,8 @@ const featuredHeroCover = computed(
     '',
 );
 
+const tvSeasonalMoment = computed(() => resolveSeasonalMoment(new Date(), 'zh-CN'));
+
 const featuredHeroTitle = computed(() => {
   if (dailySongs.value.length > 0) return '今日每日精选';
   if (player.currentSong) return player.currentSong.title;
@@ -370,36 +383,7 @@ const featuredHeroSubtitle = computed(() => {
   return '方向键随心挑选热榜与歌单 · 支持手机扫码无线点歌';
 });
 
-const dockDurationMs = computed(() => Math.max(1, player.durationMs || (player.currentSong?.duration || 0) * 1000));
-const dockProgressPct = computed(() => {
-  if (!player.currentSong) return 0;
-  return Math.max(0, Math.min(100, (dockNowMs.value / dockDurationMs.value) * 100));
-});
-const dockClimaxStyle = computed(() => {
-  const c = player.climaxRange;
-  if (!c || !player.currentSong || dockDurationMs.value <= 0) return null;
-  const left = Math.max(0, Math.min(96, (c.startMs / dockDurationMs.value) * 100));
-  const width = Math.max(3, Math.min(100 - left, ((c.endMs - c.startMs) / dockDurationMs.value) * 100));
-  return { left: `${left}%`, width: `${width}%` };
-});
-
 const homeTrackPreview = computed(() => (dailySongs.value.length ? dailySongs.value : player.queue).slice(0, 8));
-
-const currentLyricSnippet = computed(() => {
-  const lines = player.lyrics.lines;
-  if (!lines.length) {
-    return player.currentSong
-      ? `${player.currentSong.artist} · ${player.sourceTag || 'FLAC 无损'}`
-      : '方向键自由选歌 · 手机扫码远程点歌';
-  }
-  const pos = player.getInterpolatedTimeMs();
-  let ans = lines[0];
-  for (const line of lines) {
-    if (line.startMs <= pos + 80) ans = line;
-    else break;
-  }
-  return ans?.text || '';
-});
 
 let lastDpadKeyAt = 0;
 
@@ -496,6 +480,12 @@ const { focusFirstInScope } = useSpatialNav({
       scheduleSettingsTabFocusSwitch(settingsTabId);
     }
   },
+  onKeyIntercept: (rawKey, originalEvent) => {
+    if (ktvOpen.value && !activeModal.value && !ui.updateReleaseInfo) {
+      return Boolean(ktvStageRef.value?.handleRemoteKey?.(rawKey, originalEvent));
+    }
+    return false;
+  },
   onBack: () => {
     handleTvBackPress();
   },
@@ -523,8 +513,11 @@ function handleTvBackPress(): boolean {
     return true;
   }
   if (ktvOpen.value) {
+    if (ktvStageRef.value?.handleBack?.()) {
+      return true;
+    }
     ktvOpen.value = false;
-    void nextTick(() => focusFirstInScope('[data-tv-hero-play]'));
+    void nextTick(() => focusFirstInScope('[data-tv-topbar-nowplaying], [data-tv-hero-play]'));
     return true;
   }
   if (activeChart.value) {
@@ -648,11 +641,12 @@ async function loadHomeData() {
 
 async function playHeroAction() {
   if (dailySongs.value.length) {
-    void player.playQueue(dailySongs.value, 0);
+    playAndEnterStage(dailySongs.value, 0);
     return;
   }
   if (player.queue.length) {
     void player.togglePlay(true);
+    openKtvStage();
     return;
   }
   if (rankCharts.value[0]) {
@@ -661,20 +655,12 @@ async function playHeroAction() {
       total: 0,
     }));
     if (res.songs.length) {
-      void player.playQueue(res.songs, 0);
+      playAndEnterStage(res.songs, 0);
       ui.showToast(`正在播放 ${rankCharts.value[0].name}`);
       return;
     }
   }
   startFm('normal');
-}
-
-function handleDockPlayToggle() {
-  if (!player.queue.length) {
-    void playHeroAction();
-    return;
-  }
-  void player.togglePlay();
 }
 
 async function openRankChart(chart: RankChartSummary) {
@@ -686,7 +672,13 @@ async function openRankChart(chart: RankChartSummary) {
   activeChartTotal.value = 0;
   activeChartLoading.value = true;
   chartSlice.reset();
+  let focusedAfterLoad = false;
   void nextTick(() => focusFirstInScope('[data-tv-chart-play-all]'));
+  setTimeout(() => {
+    if (!sig.aborted && activeChart.value?.rankId === chart.rankId) {
+      focusFirstInScope('[data-tv-chart-play-all]');
+    }
+  }, 90);
   try {
     const res = await kugouApi
       .fetchTopRankSongs(chart.rankId, {
@@ -696,7 +688,16 @@ async function openRankChart(chart: RankChartSummary) {
           if (sig.aborted) return;
           activeChartSongs.value = batch;
           activeChartTotal.value = Math.max(total, batch.length);
-          if (batch.length > 0) activeChartLoading.value = false;
+          if (batch.length > 0) {
+            activeChartLoading.value = false;
+            if (!focusedAfterLoad) {
+              focusedAfterLoad = true;
+              const activeEl = document.activeElement as HTMLElement | null;
+              if (!activeEl?.closest?.('[data-tv-chart-drill], [data-tv-chart-tracks]')) {
+                void nextTick(() => focusFirstInScope('[data-tv-chart-play-all]'));
+              }
+            }
+          }
         },
       })
       .catch(() => ({ songs: [] as Song[], total: 0 }));
@@ -736,7 +737,16 @@ async function openUserPlaylist(pl: PlaylistSummary, force = false) {
   activePlaylistLoadedCount.value = activePlaylistSongs.value.length;
   activePlaylistLoading.value = activePlaylistSongs.value.length === 0;
   activePlaylistSyncing.value = true;
-  void nextTick(() => focusFirstInScope('[data-tv-playlist-play-all], [data-tv-playlist-back]'));
+  let focusedAfterLoad = false;
+  void nextTick(() => focusFirstInScope('[data-tv-playlist-play-all]'));
+  setTimeout(() => {
+    if (!sig.aborted && activePlaylist.value) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (!activeEl?.closest?.('[data-tv-playlist-drill], [data-tv-playlist-tracks]')) {
+        focusFirstInScope('[data-tv-playlist-play-all]');
+      }
+    }
+  }, 90);
   try {
     await loadFullPlaylistWithSnapshot(pl, {
       forceRefresh: force,
@@ -750,6 +760,13 @@ async function openUserPlaylist(pl: PlaylistSummary, force = false) {
         activePlaylistSyncing.value = update.syncing;
         if (update.songs.length > 0 || update.done) {
           activePlaylistLoading.value = false;
+          if (!focusedAfterLoad) {
+            focusedAfterLoad = true;
+            const activeEl = document.activeElement as HTMLElement | null;
+            if (!activeEl?.closest?.('[data-tv-playlist-drill], [data-tv-playlist-tracks]')) {
+              void nextTick(() => focusFirstInScope('[data-tv-playlist-play-all]'));
+            }
+          }
         }
       },
       onFavoritesSynced(listId, songs, globalCollectionId) {
@@ -887,16 +904,18 @@ function switchSection(id: TvSectionId, opts?: { keepTopNavFocus?: boolean }) {
 
 function startFm(mode: PersonalFmMode) {
   void player.playPersonalFm({ mode });
+  openKtvStage();
   ui.showToast('已开启客厅私人漫游 FM');
 }
 
 function openKtvStage() {
   ktvOpen.value = true;
-  void nextTick(() => focusFirstInScope('[data-tv-autofocus]'));
 }
 
 watch(ktvOpen, (open) => {
-  if (open) void nextTick(() => focusFirstInScope('[data-tv-autofocus]'));
+  if (!open) {
+    void nextTick(() => focusFirstInScope('[data-tv-topbar-nowplaying], [data-tv-hero-play]'));
+  }
 });
 
 watch(
@@ -921,13 +940,9 @@ onMounted(() => {
     .catch(() => {});
   void refreshTvBatteryStatus();
   void loadHomeData();
-  dockNowMs.value = player.getInterpolatedTimeMs();
-  let tickStep = 0;
-  dockTickTimer = setInterval(() => {
-    dockNowMs.value = player.getInterpolatedTimeMs();
-    tickStep += 1;
-    if (tickStep % 20 === 0) updateTvClock();
-  }, 450);
+  clockTickTimer = setInterval(() => {
+    updateTvClock();
+  }, 15000);
 });
 
 onUnmounted(() => {
@@ -941,9 +956,9 @@ onUnmounted(() => {
   playlistAbortSignal.aborted = true;
   cloudAbortSignal.aborted = true;
   stopLoginPoll();
-  if (dockTickTimer) {
-    clearInterval(dockTickTimer);
-    dockTickTimer = null;
+  if (clockTickTimer) {
+    clearInterval(clockTickTimer);
+    clockTickTimer = null;
   }
 });
 </script>
@@ -985,6 +1000,28 @@ onUnmounted(() => {
       </nav>
 
       <div class="tv-top-actions">
+        <button
+          v-if="player.currentSong"
+          type="button"
+          class="tv-nowplaying-pill tv-focusable"
+          :class="{ 'is-playing': player.isPlaying }"
+          data-tv-focusable
+          data-tv-topbar-nowplaying
+          @click="openKtvStage"
+        >
+          <img
+            v-if="player.currentSong.coverUrl"
+            :src="player.currentSong.coverUrl"
+            alt=""
+            class="w-6 h-6 rounded-full object-cover shrink-0"
+          />
+          <Icon v-else :icon="iconMusic" class="w-4 h-4 shrink-0" />
+          <span v-if="player.isPlaying" class="tv-eq-wave shrink-0" aria-hidden="true">
+            <span /><span /><span />
+          </span>
+          <span class="tv-nowplaying-pill-title">{{ player.currentSong.title }}</span>
+        </button>
+
         <span class="text-[11px] font-mono text-white/45 px-1.5 hidden xl:inline" data-tv-version-pill>{{ tvVersionLabel }}</span>
         <span v-if="tvClockText" class="tv-clock-pill tabular-nums" data-tv-clock>{{ tvClockText }}</span>
 
@@ -1057,10 +1094,10 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="tv-btn-white tv-focusable"
+                :class="{ 'opacity-65': !activeChartSongs.length }"
                 data-tv-focusable
                 data-tv-chart-play-all
-                :disabled="!activeChartSongs.length"
-                @click="activeChartSongs.length && player.playQueue(activeChartSongs, 0)"
+                @click="playAndEnterStage(activeChartSongs, 0)"
               >
                 <Icon :icon="iconPlayerPlayFilled" class="w-4.5 h-4.5" />
                 <span>播放全部</span>
@@ -1068,8 +1105,8 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="tv-btn-glass tv-focusable"
+                :class="{ 'opacity-65': !activeChartSongs.length }"
                 data-tv-focusable
-                :disabled="!activeChartSongs.length"
                 @click="shufflePlayTvTracks(activeChartSongs)"
               >
                 <Icon :icon="iconArrowsShuffle" class="w-4.5 h-4.5" />
@@ -1103,7 +1140,7 @@ onUnmounted(() => {
                 :class="{ 'is-playing': player.currentSong?.id === s.id }"
                 data-tv-focusable
                 @focus="chartSlice.ensureIndexVisible(idx)"
-                @click="player.playQueue(activeChartSongs, idx)"
+                @click="playAndEnterStage(activeChartSongs, idx)"
               >
                 <span class="w-7 text-center text-[13.5px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
@@ -1141,7 +1178,9 @@ onUnmounted(() => {
 
             <div class="tv-hero-content">
               <div class="tv-hero-copy">
-                <div class="tv-hero-eyebrow">MELUNE TV · FEATURED FOR LIVING ROOM</div>
+                <div class="tv-hero-eyebrow">
+                  MELUNE TV · {{ tvSeasonalMoment ? `${tvSeasonalMoment.greeting} · ${tvSeasonalMoment.badge}` : 'FEATURED FOR LIVING ROOM' }}
+                </div>
                 <h1 class="tv-hero-headline">{{ featuredHeroTitle }}</h1>
                 <p class="tv-hero-sub">{{ featuredHeroSubtitle }}</p>
 
@@ -1248,7 +1287,7 @@ onUnmounted(() => {
                 type="button"
                 class="tv-poster-btn tv-focusable"
                 data-tv-focusable
-                @click="player.playQueue(newSongs, idx)"
+                @click="playAndEnterStage(newSongs, idx)"
               >
                 <div class="tv-poster-art-wrap">
                   <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="tv-poster-img" />
@@ -1273,7 +1312,7 @@ onUnmounted(() => {
                 class="tv-track-item tv-focusable"
                 :class="{ 'is-playing': player.currentSong?.id === s.id }"
                 data-tv-focusable
-                @click="player.playQueue(player.recentPlays, idx)"
+                @click="playAndEnterStage(player.recentPlays, idx)"
               >
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
                 <span v-else class="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
@@ -1298,7 +1337,7 @@ onUnmounted(() => {
                 class="tv-track-item tv-focusable"
                 :class="{ 'is-playing': player.currentSong?.id === s.id }"
                 data-tv-focusable
-                @click="player.playQueue(dailySongs.length ? dailySongs : player.queue, idx)"
+                @click="playAndEnterStage(dailySongs.length ? dailySongs : player.queue, idx)"
               >
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
                 <span v-else class="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
@@ -1380,10 +1419,10 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="tv-btn-white tv-focusable"
+                :class="{ 'opacity-65': !activePlaylistSongs.length }"
                 data-tv-focusable
                 data-tv-playlist-play-all
-                :disabled="!activePlaylistSongs.length"
-                @click="activePlaylistSongs.length && player.playQueue(activePlaylistSongs, 0)"
+                @click="playAndEnterStage(activePlaylistSongs, 0)"
               >
                 <Icon :icon="iconPlayerPlayFilled" class="w-4.5 h-4.5" />
                 <span>播放全部</span>
@@ -1391,9 +1430,9 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="tv-btn-glass tv-focusable"
+                :class="{ 'opacity-65': !activePlaylistSongs.length }"
                 data-tv-focusable
                 data-tv-playlist-shuffle
-                :disabled="!activePlaylistSongs.length"
                 @click="shufflePlayTvTracks(activePlaylistSongs)"
               >
                 <Icon :icon="iconArrowsShuffle" class="w-4.5 h-4.5" />
@@ -1438,7 +1477,7 @@ onUnmounted(() => {
                 :class="{ 'is-playing': player.currentSong?.id === s.id }"
                 data-tv-focusable
                 @focus="playlistSlice.ensureIndexVisible(idx)"
-                @click="player.playQueue(activePlaylistSongs, idx)"
+                @click="playAndEnterStage(activePlaylistSongs, idx)"
               >
                 <span class="w-7 text-center text-[13.5px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
@@ -1518,7 +1557,7 @@ onUnmounted(() => {
               class="tv-btn-white tv-focusable"
               data-tv-focusable
               data-tv-cloud-play-all
-              @click="player.playQueue(cloudSongs, 0)"
+              @click="playAndEnterStage(cloudSongs, 0)"
             >
               <Icon :icon="iconPlayerPlayFilled" class="w-4.5 h-4.5" />
               <span>播放全部</span>
@@ -1567,7 +1606,7 @@ onUnmounted(() => {
               :class="{ 'is-playing': player.currentSong?.id === s.id }"
               data-tv-focusable
               @focus="cloudSlice.ensureIndexVisible(idx)"
-              @click="player.playQueue(cloudSongs, idx)"
+              @click="playAndEnterStage(cloudSongs, idx)"
             >
               <span class="w-7 text-center text-[13.5px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
               <span class="w-11 h-11 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
@@ -1647,7 +1686,7 @@ onUnmounted(() => {
             type="button"
             class="tv-track-item tv-focusable"
             data-tv-focusable
-            @click="player.playQueue(searchResults, idx)"
+            @click="playAndEnterStage(searchResults, idx)"
           >
             <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
             <span v-else class="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
@@ -1963,85 +2002,12 @@ onUnmounted(() => {
       </Transition>
     </main>
 
-    <!-- Slim Floating Apple TV Bottom Now-Playing Pill with Live Progress Line -->
-    <footer class="tv-dock" data-tv-zone="dock">
-      <div class="tv-dock-progress" aria-hidden="true">
-        <div v-if="dockClimaxStyle" class="tv-dock-climax" :style="dockClimaxStyle" />
-        <div class="tv-dock-progress-fill" :style="{ width: `${dockProgressPct}%` }" />
-      </div>
-
-      <button
-        type="button"
-        class="tv-dock-track-btn tv-focusable"
-        data-tv-focusable
-        @click="openKtvStage"
-      >
-        <img
-          v-if="player.currentSong?.coverUrl"
-          :src="player.currentSong.coverUrl"
-          alt=""
-          class="w-10 h-10 rounded-full object-cover shrink-0"
-        />
-        <span v-else class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
-          <Icon :icon="iconMusic" class="w-5 h-5 text-white/50" />
-        </span>
-        <span class="min-w-0 flex-1">
-          <span class="block text-[14.5px] font-bold text-white truncate">
-            {{ player.currentSong?.title || '弥音 MELUNE TV' }}
-          </span>
-          <span class="block text-[12px] text-white/62 truncate">
-            {{ currentLyricSnippet }}
-          </span>
-        </span>
-      </button>
-
-      <div class="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          class="tv-dock-btn tv-focusable"
-          data-tv-focusable
-          aria-label="上一首"
-          @click="player.previous(true)"
-        >
-          <Icon :icon="iconPlayerSkipBackFilled" class="w-4.5 h-4.5" />
-        </button>
-        <button
-          type="button"
-          class="tv-dock-btn is-primary tv-focusable"
-          data-tv-focusable
-          aria-label="播放暂停"
-          @click="handleDockPlayToggle"
-        >
-          <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-5 h-5" />
-        </button>
-        <button
-          type="button"
-          class="tv-dock-btn tv-focusable"
-          data-tv-focusable
-          aria-label="下一首"
-          @click="player.next()"
-        >
-          <Icon :icon="iconPlayerSkipForwardFilled" class="w-4.5 h-4.5" />
-        </button>
-        <button
-          type="button"
-          class="tv-dock-btn tv-focusable"
-          data-tv-focusable
-          data-tv-dock-ktv
-          @click="openKtvStage"
-        >
-          <Icon :icon="iconMicrophone" class="w-4 h-4" />
-          <span>KTV 歌词</span>
-        </button>
-      </div>
-    </footer>
-
     <!-- Subtle 10-Foot Remote Key Legend -->
     <div
       class="relative z-5 px-6 pt-1.5 flex items-center justify-between text-[11.5px] text-white/46 select-none shrink-0"
       data-tv-key-legend
     >
-      <span>遥控器：方向键移动焦点 · 顶栏停留自动切页 · 确认播放 · 返回上级</span>
+      <span>遥控器：方向键选歌 · 确定直进大屏 · 顶栏「正在播放」一键回全屏 · 返回上级</span>
       <span class="font-mono">{{ tvVersionLabel }}</span>
     </div>
 
@@ -2102,10 +2068,12 @@ onUnmounted(() => {
     </Transition>
 
     <TvNowPlayingStage
+      ref="ktvStageRef"
       :open="ktvOpen"
       :screensaver-idle-mins="tvScreensaverMins"
       @close="ktvOpen = false"
       @open-remote="openRemoteModal"
+      @focus-controls="(sel) => focusFirstInScope(sel || '[data-tv-stage-play-btn]')"
     />
   </div>
 </template>

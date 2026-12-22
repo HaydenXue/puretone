@@ -128,7 +128,11 @@ pub struct OpenedResult {
 }
 
 const MINI_GEOMETRY_KV_KEY: &str = "desktop.windowGeometry.mini.v1";
+const MINI_MODE_ON_EXIT_KV_KEY: &str = "desktop.mini_mode_on_exit";
 const LYRICS_GEOMETRY_KV_KEY: &str = "desktop.windowGeometry.lyrics.v1";
+const MINI_DEFAULT_HEIGHT: f64 = 136.0;
+const MINI_MIN_HEIGHT: f64 = 124.0;
+const MINI_MAX_HEIGHT: f64 = 460.0;
 
 #[derive(Debug, Clone)]
 struct SavedWindowGeometry {
@@ -249,6 +253,27 @@ fn collect_logical_monitor_rects(app: &AppHandle) -> Vec<(f64, f64, f64, f64)> {
         .unwrap_or_default()
 }
 
+pub fn parse_persisted_mini_mode(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("true" | "1" | "yes")
+    )
+}
+
+fn load_persisted_mini_mode(app: &AppHandle) -> bool {
+    let Some(storage) = app.try_state::<Arc<StorageState>>() else {
+        return false;
+    };
+    let raw = storage.kv_get(MINI_MODE_ON_EXIT_KV_KEY).ok().flatten();
+    parse_persisted_mini_mode(raw.as_deref())
+}
+
+fn save_persisted_mini_mode(app: &AppHandle, enabled: bool) {
+    if let Some(storage) = app.try_state::<Arc<StorageState>>() {
+        let _ = storage.kv_set(MINI_MODE_ON_EXIT_KV_KEY, if enabled { "true" } else { "false" });
+    }
+}
+
 fn load_persisted_mini_geometry(app: &AppHandle) -> Option<PersistedMiniGeometry> {
     let storage = app.try_state::<Arc<StorageState>>()?;
     let raw = storage.kv_get(MINI_GEOMETRY_KV_KEY).ok().flatten()?;
@@ -283,8 +308,8 @@ fn save_persisted_mini_geometry(app: &AppHandle, win: &tauri::WebviewWindow, for
     }
     let height = win
         .inner_size()
-        .map(|s| (s.height as f64 / scale).clamp(112.0, 440.0))
-        .unwrap_or(122.0);
+        .map(|s| (s.height as f64 / scale).clamp(MINI_MIN_HEIGHT, MINI_MAX_HEIGHT))
+        .unwrap_or(MINI_DEFAULT_HEIGHT);
     ds.mini_geo_last_saved_ms.store(now, Ordering::Release);
     if let Some(storage) = app.try_state::<Arc<StorageState>>() {
         let payload = PersistedMiniGeometry { x, y, height };
@@ -342,6 +367,9 @@ fn save_persisted_lyrics_geometry(app: &AppHandle, win: &tauri::WebviewWindow, f
 }
 
 pub(crate) fn exit_app_cleanly(app: &AppHandle) {
+    if let Some(ds) = app.try_state::<DesktopAppState>() {
+        save_persisted_mini_mode(app, ds.mini_mode.load(Ordering::Relaxed));
+    }
     if let Some(main_win) = app.get_webview_window("main") {
         save_persisted_mini_geometry(app, &main_win, true);
     }
@@ -593,11 +621,11 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
         let persisted_mini = load_persisted_mini_geometry(app);
         let mini_h = persisted_mini
             .as_ref()
-            .map(|g| g.height.clamp(112.0, 440.0))
-            .unwrap_or(122.0);
+            .map(|g| g.height.clamp(MINI_MIN_HEIGHT, MINI_MAX_HEIGHT))
+            .unwrap_or(MINI_DEFAULT_HEIGHT);
 
         let _ = win.set_fullscreen(false);
-        let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(308.0, 108.0))));
+        let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(320.0, MINI_MIN_HEIGHT))));
         let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, mini_h)));
         if let Some(mini_geo) = persisted_mini {
             let monitors = collect_logical_monitor_rects(app);
@@ -609,6 +637,7 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
         }
         let _ = win.set_always_on_top(true);
         ds.mini_mode.store(true, Ordering::Relaxed);
+        save_persisted_mini_mode(app, true);
     } else {
         // Persist user's dragged Mini window position before restoring main window geometry!
         save_persisted_mini_geometry(app, &win, true);
@@ -626,6 +655,7 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
             let _ = win.center();
         }
         ds.mini_mode.store(false, Ordering::Relaxed);
+        save_persisted_mini_mode(app, false);
     }
 
     let st = read_window_state(app);
@@ -706,7 +736,7 @@ fn echo_sys_launch_flags(
         pending_open_plugin_id: None,
         pending_plugin_bundle: bundle,
         version_name: app.package_info().version.to_string(),
-        version_code: 95,
+        version_code: 96,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,
@@ -1065,7 +1095,7 @@ async fn echo_sys_set_mini_size(app: AppHandle, height: f64) -> Result<(), Strin
         }
     }
     if let Some(win) = app.get_webview_window("main") {
-        let clamped_h = height.clamp(112.0, 440.0);
+        let clamped_h = height.clamp(MINI_MIN_HEIGHT, MINI_MAX_HEIGHT);
         let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, clamped_h)));
         save_persisted_mini_geometry(&app, &win, true);
     }
@@ -1821,6 +1851,11 @@ pub fn run() {
 
             let _ = setup_tray(&handle);
 
+            // Restore mini window mode on startup if user exited while in mini mode (Issue #76)
+            if load_persisted_mini_mode(&handle) {
+                let _ = set_mini_mode_internal(&handle, true);
+            }
+
             // Pre-warm hidden Liquid Glass tray console window shortly after startup so
             // even the very first right-click on the tray icon opens instantaneously (<15ms).
             let prewarm_handle = handle.clone();
@@ -2037,8 +2072,20 @@ pub fn run() {
 mod tray_tests {
     use super::{
         clamp_window_rect_to_monitors, compute_tray_menu_position, format_menubar_lyric_title,
+        parse_persisted_mini_mode,
         try_read_melune_bundle_path,
     };
+
+    #[test]
+    fn parses_persisted_mini_mode_flag_safely() {
+        assert!(parse_persisted_mini_mode(Some("true")));
+        assert!(parse_persisted_mini_mode(Some("1")));
+        assert!(parse_persisted_mini_mode(Some(" TRUE ")));
+        assert!(!parse_persisted_mini_mode(Some("false")));
+        assert!(!parse_persisted_mini_mode(Some("0")));
+        assert!(!parse_persisted_mini_mode(Some("")));
+        assert!(!parse_persisted_mini_mode(None));
+    }
 
     #[test]
     fn clamped_window_rect_preserves_valid_position_and_rejects_unplugged_monitor() {

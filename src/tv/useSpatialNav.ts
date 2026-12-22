@@ -94,6 +94,7 @@ export interface UseSpatialNavOptions {
   isOverlayOpen?: () => boolean;
   isBlockedByGlobalModal?: () => boolean;
   onFocusChange?: (el: HTMLElement | null) => void;
+  onKeyIntercept?: (rawKey: string, originalEvent?: KeyboardEvent) => boolean;
   onBack?: () => void;
   onMediaKey?: (key: 'MediaPlayPause' | 'MediaTrackNext' | 'MediaTrackPrevious') => void;
 }
@@ -301,6 +302,10 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
     ) {
       originalEvent?.preventDefault();
       options.onMediaKey?.(rawKey);
+      return true;
+    }
+
+    if (!globalModal && options.onKeyIntercept?.(rawKey, originalEvent)) {
       return true;
     }
 

@@ -17,6 +17,8 @@ import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerSkipBackFilled from '@iconify/icons-tabler/player-skip-back-filled';
 import iconPlayerSkipForwardFilled from '@iconify/icons-tabler/player-skip-forward-filled';
+import iconRewindBackward10 from '@iconify/icons-tabler/rewind-backward-10';
+import iconRewindForward10 from '@iconify/icons-tabler/rewind-forward-10';
 import iconSwitchHorizontal from '@iconify/icons-tabler/switch-horizontal';
 import iconTypography from '@iconify/icons-tabler/typography';
 import iconX from '@iconify/icons-tabler/x';
@@ -37,7 +39,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'open-remote'): void;
+  (e: 'focus-controls', selector?: string): void;
 }>();
+
+const LONG_PRESS_MS = 380;
+const SEEK_REPEAT_MS = 360;
+const CONTROLS_AUTO_HIDE_MS = 8000;
 
 const player = usePlayerStore();
 const plugins = usePluginsStore();
@@ -48,6 +55,8 @@ const lyricsPaneRef = ref<HTMLElement | null>(null);
 const rightPaneMode = ref<'lyrics' | 'queue'>('lyrics');
 const quickDrawerOpen = ref(false);
 const posterMode = ref(false);
+const controlsVisible = ref(false);
+const stageHud = ref<{ icon: 'play' | 'pause' | 'prev' | 'next' | 'rew' | 'fwd'; text: string } | null>(null);
 const posterClock = ref('');
 const posterDate = ref('');
 const posterDriftIdx = ref(0);
@@ -57,6 +66,270 @@ const nowMs = ref(0);
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let driftTimer: ReturnType<typeof setInterval> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let controlsHideTimer: ReturnType<typeof setTimeout> | null = null;
+let hudTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Direct-remote short-press vs long-press Left/Right state (works for both DOM keydown+keyup & native onTvKey)
+let holdDir: 'ArrowLeft' | 'ArrowRight' | null = null;
+let holdStartTimer: ReturnType<typeof setTimeout> | null = null;
+let holdRepeatTimer: ReturnType<typeof setInterval> | null = null;
+let holdSeekTriggered = false;
+let nativeTapTimer: ReturnType<typeof setTimeout> | null = null;
+let nativeHoldFirstAt = 0;
+let nativeLastSeekAt = 0;
+
+function showStageHud(icon: 'play' | 'pause' | 'prev' | 'next' | 'rew' | 'fwd', text: string) {
+  stageHud.value = { icon, text };
+  if (hudTimer) clearTimeout(hudTimer);
+  hudTimer = setTimeout(() => {
+    stageHud.value = null;
+    hudTimer = null;
+  }, 1200);
+}
+
+function clearControlsHideTimer() {
+  if (controlsHideTimer) {
+    clearTimeout(controlsHideTimer);
+    controlsHideTimer = null;
+  }
+}
+
+function armControlsAutoHide() {
+  clearControlsHideTimer();
+  if (!props.open || !controlsVisible.value || quickDrawerOpen.value || rightPaneMode.value === 'queue') return;
+  controlsHideTimer = setTimeout(() => {
+    if (props.open && !quickDrawerOpen.value && rightPaneMode.value !== 'queue') {
+      controlsVisible.value = false;
+    }
+  }, CONTROLS_AUTO_HIDE_MS);
+}
+
+function showStageControls(focusSelector = '[data-tv-stage-play-btn]') {
+  controlsVisible.value = true;
+  armControlsAutoHide();
+  void nextTick(() => {
+    emit('focus-controls', focusSelector);
+  });
+}
+
+function hideStageControls() {
+  clearControlsHideTimer();
+  controlsVisible.value = false;
+}
+
+function clearHoldState() {
+  if (holdStartTimer) {
+    clearTimeout(holdStartTimer);
+    holdStartTimer = null;
+  }
+  if (holdRepeatTimer) {
+    clearInterval(holdRepeatTimer);
+    holdRepeatTimer = null;
+  }
+  if (nativeTapTimer) {
+    clearTimeout(nativeTapTimer);
+    nativeTapTimer = null;
+  }
+  holdDir = null;
+  holdSeekTriggered = false;
+  nativeHoldFirstAt = 0;
+  nativeLastSeekAt = 0;
+}
+
+function isImmersiveDirectRemoteActive(): boolean {
+  return (
+    props.open &&
+    !posterMode.value &&
+    !quickDrawerOpen.value &&
+    rightPaneMode.value === 'lyrics' &&
+    !controlsVisible.value
+  );
+}
+
+function isConfirmKey(rawKey: string, keyCode?: number): boolean {
+  return (
+    rawKey === 'Enter' ||
+    rawKey === ' ' ||
+    rawKey === 'Select' ||
+    rawKey === 'Accept' ||
+    rawKey === 'Execute' ||
+    keyCode === 13 ||
+    keyCode === 23 ||
+    keyCode === 66 ||
+    keyCode === 160
+  );
+}
+
+function triggerDirectPrev() {
+  void player.previous(true);
+  showStageHud('prev', '上一首');
+}
+
+function triggerDirectNext() {
+  void player.next();
+  showStageHud('next', '下一首');
+}
+
+function triggerDirectPlayPause() {
+  const willPlay = !player.isPlaying;
+  void player.togglePlay();
+  showStageHud(willPlay ? 'play' : 'pause', willPlay ? '继续播放' : '已暂停');
+}
+
+function onStageWindowKeyup(ev: KeyboardEvent) {
+  if (!props.open) return;
+  if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+  if (holdDir !== ev.key) return;
+  const dir = holdDir;
+  const didSeek = holdSeekTriggered;
+  clearHoldState();
+  if (!didSeek && isImmersiveDirectRemoteActive()) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (dir === 'ArrowRight') triggerDirectNext();
+    else triggerDirectPrev();
+  }
+}
+
+function handleRemoteKey(rawKey: string, originalEvent?: KeyboardEvent): boolean {
+  if (!props.open) return false;
+  armIdleScreensaverTimer();
+
+  if (posterMode.value) {
+    originalEvent?.preventDefault();
+    exitPosterMode();
+    return true;
+  }
+
+  if (rawKey === 'Escape' || rawKey === 'Backspace' || rawKey === 'GoBack') {
+    if (handleBack()) {
+      originalEvent?.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  // When controls bar / drawer / queue is visible, let useSpatialNav navigate buttons & keep auto-hide fresh
+  if (!isImmersiveDirectRemoteActive()) {
+    if (controlsVisible.value) {
+      armControlsAutoHide();
+    }
+    return false;
+  }
+
+  // Native TV Direct-Remote Mode (controls hidden, pure fullscreen lyrics):
+  // - OK / Enter: Play/Pause immediately with center HUD
+  // - Short Left / Right: Prev / Next track
+  // - Long-press Left / Right (>=380ms): Seek -/+10s continuously with HUD
+  // - Up / Down: Wake & focus bottom control & favorite dock
+  if (isConfirmKey(rawKey, originalEvent?.keyCode)) {
+    originalEvent?.preventDefault();
+    triggerDirectPlayPause();
+    return true;
+  }
+
+  if (rawKey === 'ArrowUp' || rawKey === 'ArrowDown') {
+    originalEvent?.preventDefault();
+    showStageControls('[data-tv-stage-play-btn]');
+    return true;
+  }
+
+  if (rawKey === 'ArrowLeft' || rawKey === 'ArrowRight') {
+    originalEvent?.preventDefault();
+    const dir = rawKey;
+    const stepMs = dir === 'ArrowRight' ? 10000 : -10000;
+
+    if (originalEvent) {
+      // Browser / WebView keydown+keyup path
+      if (originalEvent.repeat && holdDir === dir) {
+        return true;
+      }
+      clearHoldState();
+      holdDir = dir;
+      holdSeekTriggered = false;
+      holdStartTimer = setTimeout(() => {
+        if (holdDir !== dir || !isImmersiveDirectRemoteActive()) return;
+        holdSeekTriggered = true;
+        seekByDelta(stepMs, true);
+        holdRepeatTimer = setInterval(() => {
+          if (holdDir !== dir || !isImmersiveDirectRemoteActive()) {
+            clearHoldState();
+            return;
+          }
+          seekByDelta(stepMs, true);
+        }, SEEK_REPEAT_MS);
+      }, LONG_PRESS_MS);
+      return true;
+    }
+
+    // Android hardware onTvKey path (ACTION_DOWN repeats without keyup)
+    const now = Date.now();
+    if (holdDir === dir && nativeHoldFirstAt > 0) {
+      if (nativeTapTimer) clearTimeout(nativeTapTimer);
+      if (now - nativeHoldFirstAt >= LONG_PRESS_MS - 40) {
+        holdSeekTriggered = true;
+        if (now - nativeLastSeekAt >= SEEK_REPEAT_MS - 40) {
+          nativeLastSeekAt = now;
+          seekByDelta(stepMs, true);
+        }
+      }
+      nativeTapTimer = setTimeout(() => {
+        const didSeek = holdSeekTriggered;
+        clearHoldState();
+        if (!didSeek && isImmersiveDirectRemoteActive()) {
+          if (dir === 'ArrowRight') triggerDirectNext();
+          else triggerDirectPrev();
+        }
+      }, 250);
+      return true;
+    }
+
+    clearHoldState();
+    holdDir = dir;
+    holdSeekTriggered = false;
+    nativeHoldFirstAt = now;
+    nativeTapTimer = setTimeout(() => {
+      const didSeek = holdSeekTriggered;
+      clearHoldState();
+      if (!didSeek && isImmersiveDirectRemoteActive()) {
+        if (dir === 'ArrowRight') triggerDirectNext();
+        else triggerDirectPrev();
+      }
+    }, 250);
+    return true;
+  }
+
+  return false;
+}
+
+function handleBack(): boolean {
+  clearHoldState();
+  if (posterMode.value) {
+    exitPosterMode();
+    return true;
+  }
+  if (quickDrawerOpen.value) {
+    quickDrawerOpen.value = false;
+    armControlsAutoHide();
+    armIdleScreensaverTimer();
+    return true;
+  }
+  if (rightPaneMode.value === 'queue') {
+    rightPaneMode.value = 'lyrics';
+    armControlsAutoHide();
+    return true;
+  }
+  if (controlsVisible.value) {
+    hideStageControls();
+    return true;
+  }
+  return false;
+}
+
+defineExpose({
+  handleRemoteKey,
+  handleBack,
+});
 
 const tvQuickQualities: Array<{ id: AudioQuality; label: string }> = [
   { id: 'high', label: 'Hi-Res 母带' },
@@ -289,12 +562,17 @@ function jumpToClimax() {
   ui.showToast('已跳转至副歌高潮段');
 }
 
-function seekByDelta(deltaMs: number) {
+function seekByDelta(deltaMs: number, useHud = false) {
   if (!song.value || durationMs.value <= 1) return;
   const target = Math.max(0, Math.min(durationMs.value, nowMs.value + deltaMs));
   nowMs.value = target;
   void player.seek(target);
-  ui.showToast(deltaMs > 0 ? '快进 10 秒' : '快退 10 秒', 1200);
+  const label = deltaMs > 0 ? `快进 10s · ${formatTime(target)}` : `快退 10s · ${formatTime(target)}`;
+  if (useHud) {
+    showStageHud(deltaMs > 0 ? 'fwd' : 'rew', label);
+  } else {
+    ui.showToast(label, 1200);
+  }
 }
 
 function onScrubberKeydown(ev: KeyboardEvent) {
@@ -352,17 +630,30 @@ watch(
       rightPaneMode.value = 'lyrics';
       quickDrawerOpen.value = false;
       posterMode.value = false;
+      controlsVisible.value = false;
+      stageHud.value = null;
       altCandidates.value = [];
+      clearHoldState();
+      clearControlsHideTimer();
       updatePosterClock();
       startTicker();
       armIdleScreensaverTimer();
       window.addEventListener('keydown', onStageWindowKeydown, true);
+      window.addEventListener('keyup', onStageWindowKeyup, true);
     } else {
       stopTicker();
       clearIdleScreensaverTimer();
+      clearControlsHideTimer();
+      clearHoldState();
+      if (hudTimer) {
+        clearTimeout(hudTimer);
+        hudTimer = null;
+      }
       exitPosterMode();
       quickDrawerOpen.value = false;
+      controlsVisible.value = false;
       window.removeEventListener('keydown', onStageWindowKeydown, true);
+      window.removeEventListener('keyup', onStageWindowKeyup, true);
     }
   },
   { immediate: true },
@@ -390,8 +681,12 @@ watch(activeLineIndex, async (idx) => {
 onUnmounted(() => {
   stopTicker();
   clearIdleScreensaverTimer();
+  clearControlsHideTimer();
+  clearHoldState();
+  if (hudTimer) clearTimeout(hudTimer);
   if (driftTimer) clearInterval(driftTimer);
   window.removeEventListener('keydown', onStageWindowKeydown, true);
+  window.removeEventListener('keyup', onStageWindowKeyup, true);
 });
 </script>
 
@@ -405,8 +700,12 @@ onUnmounted(() => {
       />
       <div class="tv-ambient-vignette" aria-hidden="true" />
 
-      <!-- Unified Slim Top Cinema Bar (Zero double-header clutter, guaranteed inside 540dp!) -->
-      <header class="tv-ktv-topbar">
+      <!-- Unified Slim Top Cinema Bar (Auto-tucks in pure immersive mode, wakes on Up/Down or hover!) -->
+      <header
+        class="tv-ktv-topbar"
+        :class="{ 'is-controls-hidden': !controlsVisible && !quickDrawerOpen && rightPaneMode === 'lyrics' }"
+        data-tv-stage-topbar
+      >
         <div class="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -571,18 +870,22 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Unified Single-Row Frosted Glass Control Dock (Zero vertical overflow!) -->
-          <div class="tv-ktv-control-dock" data-tv-ktv-controls>
+          <!-- Unified Single-Row Frosted Glass Control & Favorite Dock (Wakes via Up/Down, auto-hides after 8s) -->
+          <div
+            class="tv-ktv-control-dock"
+            :class="{ 'is-controls-hidden': !controlsVisible && !quickDrawerOpen && rightPaneMode === 'lyrics' }"
+            data-tv-ktv-controls
+          >
             <button
               type="button"
               class="tv-ktv-icon-btn tv-focusable"
-              :class="{ 'is-active-emerald': isAccompany }"
               data-tv-focusable
-              data-tv-ktv-accompany
-              :title="isAccompany ? '切回原唱' : 'KTV 伴奏'"
-              @click="toggleKtvAccompany"
+              data-tv-ktv-rew10
+              aria-label="快退 10 秒"
+              title="快退 10 秒"
+              @click="seekByDelta(-10000, true); armControlsAutoHide()"
             >
-              <Icon :icon="iconMicrophone" class="w-4.5 h-4.5" />
+              <Icon :icon="iconRewindBackward10" class="w-4.5 h-4.5" />
             </button>
 
             <button
@@ -590,7 +893,7 @@ onUnmounted(() => {
               class="tv-ktv-icon-btn tv-focusable"
               data-tv-focusable
               aria-label="上一首"
-              @click="player.previous(true)"
+              @click="triggerDirectPrev(); armControlsAutoHide()"
             >
               <Icon :icon="iconPlayerSkipBackFilled" class="w-5 h-5" />
             </button>
@@ -599,8 +902,9 @@ onUnmounted(() => {
               type="button"
               class="tv-ktv-play-btn tv-focusable"
               data-tv-focusable
+              data-tv-stage-play-btn
               aria-label="播放暂停"
-              @click="player.togglePlay()"
+              @click="triggerDirectPlayPause(); armControlsAutoHide()"
             >
               <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-7 h-7" />
             </button>
@@ -610,9 +914,21 @@ onUnmounted(() => {
               class="tv-ktv-icon-btn tv-focusable"
               data-tv-focusable
               aria-label="下一首"
-              @click="player.next()"
+              @click="triggerDirectNext(); armControlsAutoHide()"
             >
               <Icon :icon="iconPlayerSkipForwardFilled" class="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              class="tv-ktv-icon-btn tv-focusable"
+              data-tv-focusable
+              data-tv-ktv-fwd10
+              aria-label="快进 10 秒"
+              title="快进 10 秒"
+              @click="seekByDelta(10000, true); armControlsAutoHide()"
+            >
+              <Icon :icon="iconRewindForward10" class="w-4.5 h-4.5" />
             </button>
 
             <button
@@ -620,8 +936,9 @@ onUnmounted(() => {
               type="button"
               class="tv-ktv-icon-btn tv-focusable"
               data-tv-focusable
+              data-tv-ktv-favorite
               aria-label="喜欢"
-              @click="player.toggleFavorite(song)"
+              @click="player.toggleFavorite(song); armControlsAutoHide()"
             >
               <Icon
                 :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
@@ -633,13 +950,34 @@ onUnmounted(() => {
             <button
               type="button"
               class="tv-ktv-icon-btn tv-focusable"
+              :class="{ 'is-active-emerald': isAccompany }"
+              data-tv-focusable
+              data-tv-ktv-accompany
+              :title="isAccompany ? '切回原唱' : 'KTV 伴奏'"
+              @click="toggleKtvAccompany(); armControlsAutoHide()"
+            >
+              <Icon :icon="iconMicrophone" class="w-4.5 h-4.5" />
+            </button>
+
+            <button
+              type="button"
+              class="tv-ktv-icon-btn tv-focusable"
               :class="{ 'is-active-soft': settings.showTranslation }"
               data-tv-focusable
               aria-label="切换译文"
-              @click="settings.showTranslation = !settings.showTranslation"
+              @click="settings.showTranslation = !settings.showTranslation; armControlsAutoHide()"
             >
               <Icon :icon="iconLanguage" class="w-4.5 h-4.5" />
             </button>
+          </div>
+
+          <div
+            v-if="!controlsVisible && !quickDrawerOpen && rightPaneMode === 'lyrics'"
+            class="tv-ktv-remote-hint"
+            data-tv-stage-remote-hint
+            @click="showStageControls('[data-tv-stage-play-btn]')"
+          >
+            确定 播放/暂停 · 左右 切歌 · 长按左右 快进/退 · 上下键 控制与收藏
           </div>
         </div>
 
@@ -732,6 +1070,29 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+
+      <!-- Center Direct-Remote Action Feedback HUD (OK Pause / Left-Right Skip / Long-Press Seek) -->
+      <Transition name="tv-modal-pop">
+        <div v-if="stageHud" class="tv-stage-hud" data-tv-stage-hud>
+          <Icon
+            :icon="
+              stageHud.icon === 'play'
+                ? iconPlayerPlayFilled
+                : stageHud.icon === 'pause'
+                  ? iconPlayerPauseFilled
+                  : stageHud.icon === 'prev'
+                    ? iconPlayerSkipBackFilled
+                    : stageHud.icon === 'next'
+                      ? iconPlayerSkipForwardFilled
+                      : stageHud.icon === 'rew'
+                        ? iconRewindBackward10
+                        : iconRewindForward10
+            "
+            class="w-6 h-6 shrink-0"
+          />
+          <span>{{ stageHud.text }}</span>
+        </div>
+      </Transition>
 
       <!-- KTV Stage In-Place Remote Quick Drawer (Quality / EQ / Cross-Source Switcher) -->
       <Transition name="tv-modal-pop">

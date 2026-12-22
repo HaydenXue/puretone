@@ -1259,8 +1259,8 @@ function bandHeightPct(db: number): number {
                     :options="[
                       { id: 'off', label: t('desktop.settings.transOff') },
                       { id: 'gapless', label: t('desktop.settings.transGapless') },
-                      { id: 'fade', label: '淡入淡出' },
-                      { id: 'rhythm', label: '智能衔接' },
+                      { id: 'fade', label: '柔和混音' },
+                      { id: 'rhythm', label: '智能节奏' },
                     ]"
                     @update:model-value="
                       (val) => {

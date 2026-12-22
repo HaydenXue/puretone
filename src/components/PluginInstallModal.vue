@@ -126,6 +126,13 @@ watch(
           </div>
         </div>
 
+        <p
+          class="text-[11px] leading-relaxed text-[var(--text-tertiary)] bg-[var(--bg-subtle)]/65 rounded-xl px-3 py-2 m-0"
+          data-third-party-plugin-disclaimer
+        >
+          免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均与弥音及作者无关，请仅安装来自可信开发者的扩展。
+        </p>
+
         <div class="grid grid-cols-2 gap-2.5 pt-1">
           <button
             type="button"
@@ -332,6 +339,13 @@ watch(
             </div>
           </div>
         </template>
+
+        <p
+          class="text-[11px] leading-relaxed text-[var(--text-tertiary)] bg-[var(--bg-subtle)]/65 rounded-xl px-3 py-2 m-0 shrink-0"
+          data-third-party-plugin-disclaimer
+        >
+          免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及离线包均由对应开发者独立提供，与弥音及作者无关，请仅安装可信来源。
+        </p>
 
         <!-- Action Buttons -->
         <div class="grid grid-cols-2 gap-2.5 pt-1 shrink-0">

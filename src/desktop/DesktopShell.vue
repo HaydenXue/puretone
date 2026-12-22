@@ -198,6 +198,26 @@ function onWindowResize() {
   syncResponsiveWindowTier('resize');
 }
 
+function onGlobalDesktopContextMenu(e: MouseEvent) {
+  if (e.defaultPrevented) return;
+  const target = e.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.isContentEditable ||
+      Boolean(target.closest('input, textarea, [contenteditable="true"]')))
+  ) {
+    return;
+  }
+  const selectedText = typeof window !== 'undefined' ? window.getSelection?.()?.toString().trim() : '';
+  if (selectedText) {
+    return;
+  }
+  e.preventDefault();
+  desktop.closeContextMenu();
+}
+
 watch(
   () => desktop.inspectorOpen,
   () => {
@@ -801,6 +821,7 @@ onMounted(async () => {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onWindowResize);
+    window.addEventListener('contextmenu', onGlobalDesktopContextMenu);
     syncResponsiveWindowTier('mount');
   }
   settings.applyDesktopVisualPrefs();
@@ -924,6 +945,7 @@ onUnmounted(() => {
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onWindowResize);
+    window.removeEventListener('contextmenu', onGlobalDesktopContextMenu);
   }
   if (connectSnapTimer !== null) {
     clearInterval(connectSnapTimer);
