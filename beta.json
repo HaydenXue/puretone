@@ -1,14 +1,14 @@
 {
-  "version": "2.8.7-beta.3",
-  "tag": "v2.8.7-beta.3",
+  "version": "2.8.7-beta.4",
+  "tag": "v2.8.7-beta.4",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.7-beta.3 (Beta)",
-  "publishedAt": "2026-12-21",
-  "releaseNotes": "### 安卓与桌面端双引擎主动 512KB 分片流拉取（彻底解决海外 DASH 音频流卡死/403 播不出）\n\n- **Android Media3 原生 `ChunkedRangeDataSource`**：在 `EchoPlaybackService` 上游网络层透明接入 512KB 分片 `Range` 流式拉取，针对限速或拒绝整文件 `GET` 的海外 DASH CDN 自动按 `512KB` 分片高速拉流并准确回传总字节长度（完整兼容本地 `SimpleCache` 磁盘缓存与进度条秒级拖动），同时保留任意源遇 `403` 自动降级分片兜底。\n- **桌面端 Rust 音频引擎主动分片提速**：对强制分片的海外 DASH 音频主机直接从首字节启用 512KB 分片流式拉取与预加载，消除整文件直连被限速卡死超过 30 秒无法起播的问题（实测整首 3.4MB 音轨 2.7 秒拉完、首包 0.45 秒即起播）。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.3",
-  "apkFileName": "MELUNE-v2.8.7-beta.3-release.apk",
-  "apkSizeBytes": 11152239,
-  "apkSha256": "ce0329e5cea125b4ce474c26410e913f7b8ffe169a901e5285f04ab91f82c67d",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.3/MELUNE-v2.8.7-beta.3-release.apk"
+  "title": "弥音 · MELUNE v2.8.7-beta.4 (Beta)",
+  "publishedAt": "2026-12-22",
+  "releaseNotes": "### 播放/暂停进度条防闪 · PC 真无缝秒切与右键净化（#75） · PC 小窗强化（#76） · TV 遥控器交互重构（#77） · 全年节气微彩蛋\n\n- **彻底消除点击播放/暂停时进度条偶尔闪烁**：修复插值时钟在暂停/恢复瞬间的时间基准跳变与桥接旧帧回弹；Rust 引擎 `play()/pause()` 同步推送当刻精确位置；桌面底栏频谱改为无布局重排显隐，进度条去掉隐式全属性过渡。\n- **PC 端真无缝衔接秒切、双端过渡选项对齐 & 全局右键净化（Issue #75）**：\n  - 修正 `gapless` 与 `off` 模式下切歌被 `crossfadeToTrack` 劫持以及 Rust 端硬加 `160ms` 淡入的问题，真正实现 0ms 秒切与采样级零间隙衔接；\n  - 将 PC 端过渡选项统一为与手机端一致的四档文案（`关闭` / `无缝衔接` / `柔和混音` / `智能节奏`）并实时同步原生引擎；\n  - 全局拦截 WebView2 原始浏览器右键菜单（保留输入框粘贴与划词复制），在底栏、沉浸歌词页、右侧歌词检查器右键直接呼出弥音液态玻璃歌曲菜单。\n- **PC 小窗模式全面强化（Issue #76）**：\n  - 支持记忆小窗退出状态，下次启动直接以保存的小窗坐标恢复（并保留完整大窗几何缓存随时还原）；\n  - 小窗底部进度条左右新增实时当前进度与总时长显示；控制栏新增循环模式切换（列表循环 / 单曲循环 / 随机播放）与内置音效/EQ/响度快捷抽屉。\n- **Android TV 原生遥控器体验重构（Issue #77）**：\n  - 修复歌单/榜单详情因按钮加载期禁用导致焦点落空的问题，进入即稳稳落焦在「播放全部」；\n  - 点选任意歌曲或「播放全部」立即切入全屏大屏播放页；\n  - 移除底部冗长控制栏，在顶栏右上角新增轻量可聚焦「正在播放」胶囊，向上一按随时回到全屏大屏；\n  - 全屏大屏默认纯遥控器直驱：OK 键播放/暂停、短按左右切歌、长按左右快进/快退 10 秒（带中央 HUD 反馈）、上下键呼出底部控制与收藏条。\n- **全年 12 节点节气/节日克制微彩蛋（冬至安康）**：基于纯端侧天文算法与农历历法，在冬至、元旦、除夕、春节、元宵、立春、清明、端午、七夕、中秋、平安夜/圣诞与跨年夜静默更新全端主页问候、每日推荐日期角标与歌词海报限定日期戳，平时零打扰零冗余。\n- **第三方插件独立免责声明与开源共建入口**：在插件安装/本地 `.melune` 导入/添加第三方源界面补齐清晰独立免责提示，并在扩展中心提供插件开发文档入口。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.4",
+  "apkFileName": "MELUNE-v2.8.7-beta.4-release.apk",
+  "apkSizeBytes": 11167093,
+  "apkSha256": "ee7500f1f34c44e2dec7fa517a5f29e9f62e36894689e1a38947ee43bb0152e5",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.4/MELUNE-v2.8.7-beta.4-release.apk"
 }
