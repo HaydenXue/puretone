@@ -110,7 +110,7 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     }
 
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    expect(manifest.version).toBe('1.0.3');
+    expect(manifest.version).toBe('1.0.4');
 
     const adapterCode = fs.readFileSync(adapterPath, 'utf8');
     // Execute the plugin factory in a realistic sandbox with a mock LX v2 script modeled on Issue #69
@@ -251,7 +251,7 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     expect(resolvedWy.quality).toBe('high');
   });
 
-  it('6. Aligns all 4-platform formal v2.8.6 (versionCode 96) metadata, changelogs & README release links', () => {
+  it('6. Aligns all 4-platform formal v2.8.6 (versionCode 97) metadata, changelogs & README release links', () => {
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
     const cargoToml = readRel('src-tauri/Cargo.toml');
@@ -263,16 +263,16 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     const changelog = readRel('CHANGELOG.md');
     const changelogDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.4');
-    expect(tauriConf.version).toBe('2.8.7-beta.4');
-    expect(cargoToml).toContain('version = "2.8.7-beta.4"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.4"');
-    expect(libRs).toContain('version_code: 96');
-    expect(gradle).toContain('versionCode 96');
-    expect(gradle).toContain('versionName "2.8.7-beta.4"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 96;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.4;');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.4');
+    expect(pkg.version).toBe('2.8.7-beta.5');
+    expect(tauriConf.version).toBe('2.8.7-beta.5');
+    expect(cargoToml).toContain('version = "2.8.7-beta.5"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.5"');
+    expect(libRs).toContain('version_code: 97');
+    expect(gradle).toContain('versionCode 97');
+    expect(gradle).toContain('versionName "2.8.7-beta.5"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 97;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.5;');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.5');
     expect(bugTpl).toContain('v2.8.6');
     expect(changelog).toContain('## v2.8.6');
     expect(changelogDesktop).toContain('## desktop-v2.8.6');

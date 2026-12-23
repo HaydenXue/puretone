@@ -144,7 +144,7 @@ describe('MELUNE v2.8.7-beta.4 — Progress Flicker Fix, True PC Gapless (#75), 
     expect(formatPosterDateStamp(normalDay, 'zh-CN')).toBe('NOV 27 · 2026');
   });
 
-  it('7. Compiles all modified Vue SFCs cleanly & aligns v2.8.7-beta.4 (versionCode 96) across all platforms', () => {
+  it('7. Compiles all modified Vue SFCs cleanly & aligns v2.8.7-beta.4 (versionCode 97) across all platforms', () => {
     const sfcs = [
       'src/desktop/DesktopShell.vue',
       'src/desktop/DesktopPlayerDock.vue',
@@ -183,13 +183,13 @@ describe('MELUNE v2.8.7-beta.4 — Progress Flicker Fix, True PC Gapless (#75), 
     const cargo = readRel('src-tauri/Cargo.toml');
     const pbx = readRel('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.8.7-beta.4');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.4');
-    expect(tauri.version).toBe('2.8.7-beta.4');
-    expect(cargo).toContain('version = "2.8.7-beta.4"');
-    expect(gradle).toContain('versionCode 96');
-    expect(gradle).toContain('versionName "2.8.7-beta.4"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 96;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.4;');
+    expect(pkg.version).toBe('2.8.7-beta.5');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.5');
+    expect(tauri.version).toBe('2.8.7-beta.5');
+    expect(cargo).toContain('version = "2.8.7-beta.5"');
+    expect(gradle).toContain('versionCode 97');
+    expect(gradle).toContain('versionName "2.8.7-beta.5"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 97;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.5;');
   });
 });

@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import type { PlaylistActionContext, Song } from '@/types/music';
-import { kugouApi } from '@/services/kugou/kugouEngine';
+import { buildDailySongCanonicalKey, deduplicateDailySongs, kugouApi } from '@/services/kugou/kugouEngine';
 import {
   readDailyRecommendSnapshot,
   writeDailyRecommendSnapshot,
@@ -11,6 +11,7 @@ import {
 import { useAccountsStore } from '@/stores/accounts';
 import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
+import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDailyDislike } from '@/composables/useDailyDislike';
 import DesktopPlaylistHero from '../DesktopPlaylistHero.vue';
@@ -21,13 +22,33 @@ defineOptions({ name: 'DesktopDailyView' });
 const accounts = useAccountsStore();
 const network = useNetworkStore();
 const player = usePlayerStore();
+const ui = useUiStore();
 const { t, effectiveLocale } = useI18n();
 const dailyDislike = useDailyDislike();
 
 const scrollRef = ref<HTMLElement | null>(null);
 const songs = ref<Song[]>([]);
 const loading = ref(true);
+const refreshingBatch = ref(false);
 const loadError = ref(false);
+const batchIndex = ref(0);
+const seenBatchKeys = new Set<string>();
+
+function rememberBatchSongs(list: readonly Song[]) {
+  for (const s of list) {
+    const h = String(s.hash || s.id || '').trim().toLowerCase();
+    if (h) seenBatchKeys.add(h);
+    const c = buildDailySongCanonicalKey(s);
+    if (c) seenBatchKeys.add(c);
+  }
+}
+
+function getRecentHashes(): string[] {
+  return player.recentPlays
+    .slice(0, 48)
+    .map((s) => String(s.hash || s.id || '').trim().toLowerCase())
+    .filter(Boolean);
+}
 
 const now = new Date();
 const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -48,19 +69,43 @@ const heroCovers = computed(() =>
 async function loadDaily(forceRefresh = false) {
   await dailyDislike.ensureDislikedLoaded();
   const uid = accounts.activeAccount?.userid || '';
+  const recentHashes = getRecentHashes();
   loadError.value = false;
   if (!forceRefresh && uid && !songs.value.length) {
     const cached = await readDailyRecommendSnapshot(uid);
     if (cached?.length) {
-      songs.value = dailyDislike.filterDailySongs(cached);
+      const dedupCached = deduplicateDailySongs(dailyDislike.filterDailySongs(cached), { recentHashes });
+      songs.value = dedupCached;
+      rememberBatchSongs(dedupCached);
       loading.value = false;
     }
   }
-  if (!songs.value.length || forceRefresh) loading.value = true;
+  if (!songs.value.length) loading.value = true;
   try {
-    const fresh = await kugouApi.getEverydayRecommend();
+    if (forceRefresh && songs.value.length > 0) {
+      refreshingBatch.value = true;
+      rememberBatchSongs(songs.value);
+      const freshBatch = await kugouApi.getFreshDailyBatch({
+        seedSongs: [...player.recentPlays.slice(0, 12), ...songs.value.slice(0, 12)],
+        recentHashes,
+        excludeKeys: seenBatchKeys,
+        batchIndex: batchIndex.value,
+        limit: 30,
+      });
+      batchIndex.value += 1;
+      const filteredBatch = dailyDislike.filterDailySongs(freshBatch);
+      if (filteredBatch.length > 0) {
+        songs.value = filteredBatch;
+        rememberBatchSongs(filteredBatch);
+        ui.showToast(`已为你换一批 ${filteredBatch.length} 首新精选`);
+        return;
+      }
+    }
+    const fresh = await kugouApi.getEverydayRecommend({ recentHashes });
     if (fresh.length > 0) {
-      songs.value = dailyDislike.filterDailySongs(fresh);
+      const filtered = dailyDislike.filterDailySongs(fresh);
+      songs.value = filtered;
+      rememberBatchSongs(filtered);
       if (uid) void writeDailyRecommendSnapshot(uid, fresh);
     } else if (!songs.value.length) {
       loadError.value = true;
@@ -69,6 +114,7 @@ async function loadDaily(forceRefresh = false) {
     if (!songs.value.length) loadError.value = true;
   } finally {
     loading.value = false;
+    refreshingBatch.value = false;
   }
 }
 
@@ -125,7 +171,7 @@ watch(
       :fallback-covers="heroCovers"
       :badge-text="dateBadge"
       :track-count="songs.length"
-      :syncing="loading"
+      :syncing="loading || refreshingBatch"
       :show-sync="true"
       @play-all="songs.length && player.playQueue(songs, 0)"
       @shuffle-all="shufflePlay"

@@ -46,7 +46,7 @@ import {
   resolveFavoriteQuickPlaySongs,
   stampPlaylistSnapshotVersion,
 } from '@/services/playback/playlistSnapshotCache';
-import { useSettingsStore } from './settings';
+import { resolveNetworkAwareQuality, useSettingsStore } from './settings';
 import { useStatsStore } from './stats';
 import { useUiStore } from './ui';
 import { useNetworkStore } from './network';
@@ -435,6 +435,7 @@ export const usePlayerStore = defineStore('player', () => {
   let activeTrackIsUnblocked = false;
   let activeSongEffectUrl = '';
   let lastOriginalSourceTag = '';
+  let lastNonVipTrialNoticeAt = 0;
   const upcomingTrackMeta = new Map<
     number,
     {
@@ -475,7 +476,16 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   const settingsStore = useSettingsStore();
+  const networkStore = useNetworkStore();
   const statsStore = useStatsStore();
+
+  function getEffectivePreferredQuality(): AudioQuality {
+    return resolveNetworkAwareQuality(
+      settingsStore.quality,
+      settingsStore.cellularQuality,
+      networkStore.isCellular,
+    );
+  }
   const accountsStore = useAccountsStore();
 
   const currentSong = computed<Song | null>(() => {
@@ -653,7 +663,7 @@ export const usePlayerStore = defineStore('player', () => {
         token: sess.token || activeAcc?.token || '',
         vipToken: sess.vipToken || activeAcc?.vipToken || '',
         vipType: activeAcc?.vipType || 0,
-        quality: settingsStore.quality,
+        quality: getEffectivePreferredQuality(),
         fmMode: effectiveFmMode,
         fmPoolId: effectiveFmPoolId,
         fmStationId: effectiveFmStationId,
@@ -968,9 +978,12 @@ export const usePlayerStore = defineStore('player', () => {
     void echoPlayer.setPlayModeState(mode);
     syncNativeContextAndCatalog();
   });
-  watch([fmMode, fmPoolId, fmStation, () => settingsStore.quality], () => {
-    syncNativeContextAndCatalog();
-  });
+  watch(
+    [fmMode, fmPoolId, fmStation, () => settingsStore.quality, () => settingsStore.cellularQuality, () => networkStore.isCellular],
+    () => {
+      syncNativeContextAndCatalog();
+    },
+  );
 
   const QUALITY_RANK_MAP: Record<AudioQuality, number> = {
     '128': 1,
@@ -1394,7 +1407,7 @@ export const usePlayerStore = defineStore('player', () => {
         let upVariantId = '';
         let upAudioTrackIndex = -1;
         let upSourceTag = '';
-        let upQuality: AudioQuality = settingsStore.quality;
+        let upQuality: AudioQuality = getEffectivePreferredQuality();
         let upAvail: AudioQuality[] | undefined;
         let upCapReason: string | undefined;
         let upEffectId: SongEffectId = 'off';
@@ -1417,7 +1430,7 @@ export const usePlayerStore = defineStore('player', () => {
         }
 
         if (!upUrl) {
-          const resolved = await resolvePlayableStream(nextSong, settingsStore.quality, {
+          const resolved = await resolvePlayableStream(nextSong, getEffectivePreferredQuality(), {
             enableUnblock: pluginRuntime.hasAudioResolvers(),
             bypassCache: Boolean(options?.bypassCache),
             sourcePriority: settingsStore.audioSourcePriority,
@@ -1775,6 +1788,7 @@ export const usePlayerStore = defineStore('player', () => {
       else if (ev.command === 'previous') void previous(true);
       else if (ev.command === 'play') void togglePlay(true);
       else if (ev.command === 'pause') void togglePlay(false);
+      else if (ev.command === 'toggle') void togglePlay();
       else if (ev.command === 'seek' && typeof ev.positionMs === 'number') void seek(ev.positionMs);
       else if (ev.command === 'toggleFavorite' && currentSong.value) void toggleFavorite(currentSong.value);
       else if (ev.command === 'cyclePlayMode') cyclePlayMode();
@@ -2186,7 +2200,7 @@ export const usePlayerStore = defineStore('player', () => {
       let playUrl = customStream?.url || '';
       let tag = customStream?.sourceTag || '';
       let headers = customStream?.headers;
-      let resolvedQuality = resumeOptions?.overrideQuality || settingsStore.quality;
+      let resolvedQuality = resumeOptions?.overrideQuality || getEffectivePreferredQuality();
       let resolvedUnblocked = Boolean(customStream && /解灰|酷狗异版/i.test(customStream.sourceTag || ''));
       let cacheKey: string | undefined;
       let resolvedVariantId = '';
@@ -2235,6 +2249,14 @@ export const usePlayerStore = defineStore('player', () => {
         activeStreamQuality.value = resolved.quality;
         qualityCapReason.value = resolved.qualityCapReason ?? '';
         lastOriginalSourceTag = resolved.sourceTag;
+
+        if (resolved.sourceTag === '试听片段' && resolved.qualityCapReason && !resumeOptions?.isRecovery) {
+          const nowTs = Date.now();
+          if (nowTs - lastNonVipTrialNoticeAt > 5 * 60_000) {
+            lastNonVipTrialNoticeAt = nowTs;
+            ui.showToast(resolved.qualityCapReason, 4200);
+          }
+        }
 
         // Re-align lyrics strictly to NetEase master whenever audio resolves from NetEase (eliminates cross-source desync!)
         const isNeteaseStream =
@@ -2843,7 +2865,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function applyUnblockCandidate(song: Song, candidate: UnblockCandidate, pin: boolean) {
     const ui = useUiStore();
-    const resolved = await pluginRuntime.resolveAudioCandidate(candidate, settingsStore.quality, song.duration);
+    const resolved = await pluginRuntime.resolveAudioCandidate(candidate, getEffectivePreferredQuality(), song.duration);
     if (!resolved?.url) {
       ui.showToast('该候选音源解析失败，请换一个试试');
       return false;

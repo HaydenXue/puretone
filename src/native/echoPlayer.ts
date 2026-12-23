@@ -72,6 +72,7 @@ export interface MediaCommandEvent {
   command:
     | 'play'
     | 'pause'
+    | 'toggle'
     | 'next'
     | 'previous'
     | 'seek'

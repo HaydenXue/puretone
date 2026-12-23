@@ -305,7 +305,7 @@ export interface EchoSystemPluginInterface {
   openAppNotificationSettings(): Promise<{ opened: boolean }>;
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   getDeviceRomInfo(): Promise<DeviceRomInfo>;
-  getNetworkStatus(): Promise<{ online: boolean }>;
+  getNetworkStatus(): Promise<{ online: boolean; transport?: 'wifi' | 'cellular' | 'ethernet' | 'unknown'; isMetered?: boolean }>;
   getSystemAppearance(): Promise<{ isDark: boolean }>;
   openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
   openIslandNotificationSettings(): Promise<{ opened: boolean; target?: string }>;
@@ -383,6 +383,13 @@ export interface EchoSystemPluginInterface {
     body?: string;
     timeoutMs?: number;
   }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
+  startLanQuickTransfer(): Promise<{
+    running: boolean;
+    ip: string;
+    port: number;
+    token: string;
+    transferUrl: string;
+  }>;
   startLanHost(): Promise<Record<string, any>>;
   stopLanHost(): Promise<Record<string, any>>;
   getLanHostInfo(): Promise<Record<string, any>>;
@@ -426,7 +433,11 @@ export interface EchoSystemPluginInterface {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'networkStatusChange',
-    listener: (ev: { online: boolean }) => void,
+    listener: (ev: {
+      online: boolean;
+      transport?: 'wifi' | 'cellular' | 'ethernet' | 'unknown';
+      isMetered?: boolean;
+    }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'systemAppearanceChange',
@@ -713,17 +724,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.7-beta.4',
-        versionCode: 96,
+        versionName: '2.8.7-beta.5',
+        versionCode: 97,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.4', versionCode: 96 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.5', versionCode: 97 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.4', versionCode: 96 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.5', versionCode: 97 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1428,18 +1439,47 @@ export const echoSystem = {
     return () => {};
   },
 
-  async getNetworkStatus(): Promise<{ online: boolean }> {
+  async getNetworkStatus(): Promise<{
+    online: boolean;
+    transport?: 'wifi' | 'cellular' | 'ethernet' | 'unknown';
+    isMetered?: boolean;
+  }> {
     const fallbackOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
     if (Capacitor.isNativePlatform()) {
-      return EchoSystemNative.getNetworkStatus().catch(() => ({ online: fallbackOnline }));
+      return EchoSystemNative.getNetworkStatus().catch(() => ({ online: fallbackOnline, transport: 'unknown' }));
     }
-    return { online: fallbackOnline };
+    if (isDesktopRuntime()) {
+      return { online: fallbackOnline, transport: 'wifi', isMetered: false };
+    }
+    const conn = typeof navigator !== 'undefined' ? (navigator as any).connection : null;
+    const rawType = String(conn?.type || '').toLowerCase();
+    const transport =
+      rawType === 'cellular'
+        ? 'cellular'
+        : rawType === 'wifi'
+          ? 'wifi'
+          : rawType === 'ethernet'
+            ? 'ethernet'
+            : 'unknown';
+    return { online: fallbackOnline, transport, isMetered: transport === 'cellular' };
   },
 
-  async onNetworkStatusChange(cb: (ev: { online: boolean }) => void): Promise<() => void> {
+  async onNetworkStatusChange(
+    cb: (ev: {
+      online: boolean;
+      transport?: 'wifi' | 'cellular' | 'ethernet' | 'unknown';
+      isMetered?: boolean;
+    }) => void,
+  ): Promise<() => void> {
     if (Capacitor.isNativePlatform()) {
       const h = await EchoSystemNative.addListener('networkStatusChange', (ev) => {
-        if (typeof ev?.online === 'boolean') cb({ online: ev.online });
+        if (typeof ev?.online === 'boolean') {
+          cb({
+            online: ev.online,
+            transport: ev?.transport,
+            isMetered: typeof ev?.isMetered === 'boolean' ? ev.isMetered : undefined,
+          });
+        }
       });
       return () => void h.remove();
     }
@@ -1532,6 +1572,19 @@ export const echoSystem = {
       };
     }
     return { status: 0, body: '', headers: {} };
+  },
+
+  async startLanQuickTransfer(): Promise<{
+    running: boolean;
+    ip: string;
+    port: number;
+    token: string;
+    transferUrl: string;
+  } | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.startLanQuickTransfer().catch(() => null);
+    }
+    return null;
   },
 
   async startLanHost(): Promise<Record<string, any> | null> {

@@ -183,7 +183,7 @@ async function loadHomeData() {
 
   try {
     const [daily, pls] = await Promise.all([
-      kugouApi.getEverydayRecommend().catch(() => []),
+      kugouApi.getEverydayRecommend({ recentHashes: player.recentPlays.slice(0, 48).map((s) => s.hash) }).catch(() => []),
       playlistsStore.fetchPlaylists(true).catch(() => playlistsStore.playlists),
     ]);
     if (daily.length > 0) {

@@ -469,6 +469,8 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
   }),
   '/youth/union/vip': () => import('@kugou/module/youth_union_vip.js'),
   '/everyday/recommend': () => import('@kugou/module/everyday_recommend.js'),
+  '/everyday/style/recommend': () => import('@kugou/module/everyday_style_recommend.js'),
+  '/ai/recommend': () => import('@kugou/module/ai_recommend.js'),
   '/personal/fm': () => import('@kugou/module/personal_fm.js'),
   '/search': () => import('@kugou/module/search.js'),
   '/search/hot': () => import('@kugou/module/search_hot.js'),
@@ -1817,6 +1819,109 @@ export function parseFollowedArtistsPayload(body: Record<string, any> | null | u
 
 // ---- High-level Typed KuGou API ----
 
+const DAILY_VARIANT_SUFFIX_RE =
+  /[\s(（【\[]*(?:live|现场|演唱会|伴奏|纯音乐|消音|ktv|instrumental|remix|dj版?|串烧|翻唱|cover|加速版?|降调版?|片段|试听|demo|acoustic|unplugged)[\s)）】\]]*/gi;
+
+export function buildDailySongCanonicalKey(song: Pick<Song, 'title' | 'artist'>): string {
+  const baseTitle = String(song?.title || '')
+    .replace(DAILY_VARIANT_SUFFIX_RE, ' ')
+    .replace(/[\s\-_·.,，。!?！？'"“”‘’/\\()（）【】\[\]]+/g, '')
+    .trim()
+    .toLowerCase();
+  const primaryArtist = String(song?.artist || '')
+    .split(/[/／、,，&+]/)
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)[0] || '';
+  if (!baseTitle) return '';
+  return `${baseTitle}::${primaryArtist}`;
+}
+
+function scoreDailyVariantQuality(song: Song): number {
+  const title = String(song?.title || '');
+  let score = 100;
+  if (/伴奏|纯音乐|消音|instrumental|ktv/i.test(title)) score -= 60;
+  else if (/翻唱|cover|dj版?|串烧|加速|降调/i.test(title)) score -= 45;
+  else if (/live|现场|演唱会|remix/i.test(title)) score -= 22;
+  if (song.hashHigh) score += 6;
+  else if (song.hashFlac) score += 4;
+  else if (song.hash320) score += 2;
+  if (song.coverUrl) score += 2;
+  return score;
+}
+
+/**
+ * Deduplicates Daily Recommend tracks by exact hash/id AND canonical title+artist
+ * (preferring studio originals over Live/accompany/DJ variants), removes optional
+ * `excludeKeys` (for true fresh batch rotation), and gently demotes recently played songs.
+ */
+export function deduplicateDailySongs(
+  songs: readonly Song[],
+  options?: { recentHashes?: Iterable<string>; excludeKeys?: Iterable<string> },
+): Song[] {
+  if (!Array.isArray(songs) || !songs.length) return [];
+  const recentSet = new Set<string>();
+  if (options?.recentHashes) {
+    for (const h of options.recentHashes) {
+      const clean = String(h || '').trim().toLowerCase();
+      if (clean) recentSet.add(clean);
+    }
+  }
+  const excludeSet = new Set<string>();
+  if (options?.excludeKeys) {
+    for (const k of options.excludeKeys) {
+      const clean = String(k || '').trim().toLowerCase();
+      if (clean) excludeSet.add(clean);
+    }
+  }
+
+  const seenExact = new Set<string>();
+  const canonicalIndex = new Map<string, number>();
+  const picked: Song[] = [];
+
+  for (const song of songs) {
+    if (!song || (!song.hash && !song.id)) continue;
+    const hashKey = String(song.hash || '').trim().toLowerCase();
+    const idKey = String(song.id || '').trim().toLowerCase();
+    const exactKey = hashKey || idKey;
+    if (!exactKey || seenExact.has(exactKey)) continue;
+    seenExact.add(exactKey);
+
+    const canonKey = buildDailySongCanonicalKey(song);
+    if (
+      excludeSet.has(exactKey) ||
+      (hashKey && excludeSet.has(hashKey)) ||
+      (canonKey && excludeSet.has(canonKey))
+    ) {
+      continue;
+    }
+
+    if (canonKey && canonicalIndex.has(canonKey)) {
+      const existingIdx = canonicalIndex.get(canonKey)!;
+      if (scoreDailyVariantQuality(song) > scoreDailyVariantQuality(picked[existingIdx])) {
+        picked[existingIdx] = song;
+      }
+      continue;
+    }
+
+    if (canonKey) canonicalIndex.set(canonKey, picked.length);
+    picked.push(song);
+  }
+
+  if (!recentSet.size) return picked;
+
+  const freshFirst: Song[] = [];
+  const demotedRecent: Song[] = [];
+  for (const song of picked) {
+    const h = String(song.hash || song.id || '').trim().toLowerCase();
+    if (h && recentSet.has(h)) {
+      demotedRecent.push(song);
+    } else {
+      freshFirst.push(song);
+    }
+  }
+  return [...freshFirst, ...demotedRecent];
+}
+
 export const kugouApi = {
   async sendSmsCode(mobile: string) {
     return callKugouRoute('/captcha/sent', { mobile }, { skipAuth: true, skipVerification: true });
@@ -1903,10 +2008,98 @@ export const kugouApi = {
     );
   },
 
-  async getEverydayRecommend(): Promise<Song[]> {
-    const res = await callKugouRoute('/everyday/recommend');
+  async getEverydayRecommend(options?: { recentHashes?: Iterable<string> }): Promise<Song[]> {
+    const res = await callKugouRoute('/everyday/recommend', { platform: 'android' });
     const list = res?.body?.data?.song_list ?? res?.body?.data?.list ?? [];
-    return Array.isArray(list) ? list.map(normalizeSong) : [];
+    const normalized = Array.isArray(list) ? list.map(normalizeSong) : [];
+    return deduplicateDailySongs(normalized, { recentHashes: options?.recentHashes });
+  },
+
+  async getFreshDailyBatch(options?: {
+    seedSongs?: Song[];
+    recentHashes?: Iterable<string>;
+    excludeKeys?: Iterable<string>;
+    batchIndex?: number;
+    limit?: number;
+  }): Promise<Song[]> {
+    const batchIdx = Math.max(0, Number(options?.batchIndex || 0));
+    const limit = Math.max(12, Math.min(50, Number(options?.limit || 30)));
+    const seeds = Array.isArray(options?.seedSongs) ? options!.seedSongs : [];
+    const seedIds = Array.from(
+      new Set(
+        seeds
+          .map((s) => Number(s?.mixSongId || 0))
+          .filter((n) => Number.isFinite(n) && n > 0),
+      ),
+    );
+    const rotatedSeeds = seedIds.length
+      ? Array.from({ length: Math.min(6, seedIds.length) }, (_, i) => seedIds[(batchIdx * 3 + i) % seedIds.length])
+      : [];
+
+    const styleTagPool = ['', '1', '2', '3', '4', '5'];
+    const fmModePool: Array<'small' | 'peak' | 'normal'> = ['small', 'peak', 'normal'];
+    const fmPoolIds: PersonalFmPoolId[] = [0, 1, 2];
+
+    const collected: Song[] = [];
+    const tasks: Array<Promise<Song[]>> = [];
+
+    if (rotatedSeeds.length > 0) {
+      tasks.push(
+        callKugouRoute('/ai/recommend', {
+          album_audio_id: rotatedSeeds.join(','),
+          platform: 'android',
+        })
+          .then((res) => {
+            const raw =
+              res?.body?.data?.song_list ??
+              res?.body?.data?.list ??
+              res?.body?.data?.info ??
+              [];
+            return Array.isArray(raw) ? raw.map(normalizeSong) : [];
+          })
+          .catch(() => []),
+      );
+    }
+
+    const tagId = styleTagPool[batchIdx % styleTagPool.length];
+    tasks.push(
+      callKugouRoute('/everyday/style/recommend', {
+        platform: 'android',
+        tagids: tagId,
+      })
+        .then((res) => {
+          const raw = res?.body?.data?.song_list ?? res?.body?.data?.list ?? [];
+          return Array.isArray(raw) ? raw.map(normalizeSong) : [];
+        })
+        .catch(() => []),
+    );
+
+    tasks.push(
+      this.getPersonalFm({
+        mode: fmModePool[batchIdx % fmModePool.length],
+        songPoolId: fmPoolIds[batchIdx % fmPoolIds.length],
+      }).catch(() => []),
+    );
+
+    const settled = await Promise.all(tasks);
+    for (const chunk of settled) {
+      if (Array.isArray(chunk) && chunk.length) {
+        collected.push(...chunk);
+      }
+    }
+
+    const deduped = deduplicateDailySongs(collected, {
+      recentHashes: options?.recentHashes,
+      excludeKeys: options?.excludeKeys,
+    });
+    if (deduped.length >= 8) {
+      return deduped.slice(0, limit);
+    }
+    // If excludeKeys filtered almost everything, relax excludeKeys while keeping dedup & recent demotion
+    const relaxed = deduplicateDailySongs(collected, {
+      recentHashes: options?.recentHashes,
+    });
+    return relaxed.slice(0, limit);
   },
 
   /**

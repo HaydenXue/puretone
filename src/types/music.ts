@@ -194,6 +194,7 @@ export interface UnblockCandidate {
 export interface PinnedSource {
   trackKey: string;
   channel: 'kugou-alt' | 'external';
+  channelLabel?: string;
   provider?: 'kuwo-direct' | 'gdstudio-joox' | 'bilibili-dash' | 'gdstudio' | 'custom';
   sourcePlatform?: string;
   externalId?: string;
@@ -205,6 +206,7 @@ export interface PinnedSource {
   url?: string;
   headers?: Record<string, string>;
   urlCachedAt: number;
+  candidate?: UnblockCandidate;
 }
 
 export interface CoverPalette {

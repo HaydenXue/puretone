@@ -73,6 +73,16 @@ function openGithub() {
   void echoSystem.openExternalUrl(APP_REPO_URL);
 }
 
+function openContributors() {
+  echoSystem.haptic('light');
+  void echoSystem.openExternalUrl(`${APP_REPO_URL}/graphs/contributors`);
+}
+
+function openGoodFirstIssues() {
+  echoSystem.haptic('light');
+  void echoSystem.openExternalUrl(`${APP_REPO_URL}/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`);
+}
+
 async function copyQqGroup(label: string, groupId: string) {
   echoSystem.haptic('light');
   await echoSystem.copyToClipboard(groupId);
@@ -134,7 +144,38 @@ async function copyQqGroup(label: string, groupId: string) {
           <span class="ml-author-handle">@HaydenXue</span>
           <span class="ml-author-role">独立作者 · 开源维护</span>
         </div>
-        <div class="ml-author-repo">github.com/HaydenXue/puretone · 永久免费开源，严禁倒卖</div>
+        <div class="ml-author-repo">GPL-3.0 永久免费 · 零广告 · 不接受任何商业合作或捐赠</div>
+      </div>
+    </div>
+
+    <div
+      v-if="props.variant !== 'car'"
+      class="ml-brand-contrib-bar"
+      data-melune-contributors-wall
+    >
+      <div class="min-w-0 flex-1">
+        <div class="ml-contrib-title">开源共建与致谢 · Contributors</div>
+        <div class="ml-contrib-sub">欢迎提交 PR 或发布第三方插件源，合并后将在发版日志与致谢名单中永久署名</div>
+      </div>
+      <div class="ml-contrib-actions">
+        <button
+          type="button"
+          class="ml-contrib-chip"
+          :class="props.variant === 'tv' ? 'tv-focusable' : ''"
+          :data-tv-focusable="props.variant === 'tv' ? '' : undefined"
+          @click="openGoodFirstIssues"
+        >
+          新手任务
+        </button>
+        <button
+          type="button"
+          class="ml-contrib-chip"
+          :class="props.variant === 'tv' ? 'tv-focusable' : ''"
+          :data-tv-focusable="props.variant === 'tv' ? '' : undefined"
+          @click="openContributors"
+        >
+          贡献者榜
+        </button>
       </div>
     </div>
 
@@ -336,6 +377,49 @@ async function copyQqGroup(label: string, groupId: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ml-brand-contrib-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.ml-contrib-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.ml-contrib-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(246, 247, 251, 0.68);
+}
+
+.ml-contrib-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ml-contrib-chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .ml-brand-actions {

@@ -116,6 +116,8 @@ class MeluneLanHostServer(
     @Volatile private var accountSecret: String = ""
     @Volatile private var playbackSnapshot: JSONObject = defaultSnapshotJson()
     @Volatile private var pluginsJson: String = ""
+    @Volatile private var quickTransferToken: String = ""
+    @Volatile private var quickTransferExpiresAtMs: Long = 0L
 
     private val deviceId: String
     @Volatile private var deviceName: String
@@ -156,6 +158,74 @@ class MeluneLanHostServer(
             fresh
         }
         loadPersistedTokens()
+    }
+
+    fun enableQuickTransfer(): JSONObject {
+        if (running.compareAndSet(false, true)) {
+            val bound = bindServerSocketSync()
+            if (bound != null) {
+                serverSocket = bound
+                listenPort.set(bound.localPort)
+                acceptExecutor.execute { runAcceptLoop(bound) }
+            } else {
+                running.set(false)
+            }
+        }
+        val tok = randomHex(4).uppercase()
+        quickTransferToken = tok
+        quickTransferExpiresAtMs = System.currentTimeMillis() + 30L * 60_000L
+        val ip = detectLocalLanIpv4()
+        val port = listenPort.get()
+        val url = if (ip.isNotEmpty() && port > 0) "http://$ip:$port/transfer?t=$tok" else ""
+        return JSONObject().apply {
+            put("running", running.get() && port > 0)
+            put("ip", ip)
+            put("port", port)
+            put("token", tok)
+            put("transferUrl", url)
+        }
+    }
+
+    private fun isQuickTransferTokenValid(candidate: String): Boolean {
+        val active = quickTransferToken
+        if (active.isEmpty() || candidate.isEmpty()) return false
+        if (System.currentTimeMillis() > quickTransferExpiresAtMs) return false
+        return active.equals(candidate.trim(), ignoreCase = true)
+    }
+
+    private fun buildQuickTransferHtml(token: String): String {
+        val safeTok = token.replace(Regex("[^A-Za-z0-9]"), "")
+        return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>弥音 · 局域网扫码导入</title><style>
+*{box-sizing:border-box}body{margin:0;padding:18px 14px 36px;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;background:#0d1018;color:#f5f7fc}
+.card{max-width:480px;margin:0 auto;background:#161b28;border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,.4)}
+h1{margin:0 0 6px;font-size:20px}.sub{margin:0 0 14px;font-size:12.5px;color:#9aa4bd;line-height:1.5}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#0e121c;padding:4px;border-radius:14px;margin-bottom:14px}
+.tab{height:36px;border:0;border-radius:10px;background:transparent;color:#9aa4bd;font-size:12.5px;font-weight:700;cursor:pointer}
+.tab.active{background:#3456be;color:#fff}
+label{display:block;font-size:12.5px;font-weight:700;margin-bottom:6px;color:#dbe2f4}
+input[type=text],textarea{width:100%;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:#0e121c;color:#fff;padding:11px 12px;font-size:14px;outline:none}
+textarea{min-height:110px;resize:vertical}
+.filebox{display:block;border:1.5px dashed rgba(124,152,255,.45);border-radius:14px;padding:22px 14px;text-align:center;color:#c7d3f5;font-size:13px;cursor:pointer;background:rgba(52,86,190,.08)}
+.btn{width:100%;height:44px;margin-top:12px;border:0;border-radius:13px;background:#3456be;color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.5}
+.msg{margin-top:12px;padding:10px 12px;border-radius:12px;font-size:13px;display:none}
+.msg.ok{display:block;background:rgba(16,185,129,.16);color:#6ee7b7}
+.msg.err{display:block;background:rgba(239,68,68,.16);color:#fca5a5}
+</style></head><body><div class="card"><h1>弥音 · 手机扫码快传</h1><p class="sub">免车机手打长链接：同一 Wi-Fi / 热点下，直接把插件源、自定义音源脚本链接或本地 .melune / .js 文件发到车机或电视端导入。</p>
+<div class="tabs"><button class="tab active" onclick="sw('registry',this)">插件源</button><button class="tab" onclick="sw('script',this)">音源脚本</button><button class="tab" onclick="sw('file',this)">本地文件</button></div>
+<div id="p-registry"><label>插件源地址（支持 owner/repo、HTTPS 或 melune://）</label><input id="regIn" type="text" placeholder="例如：owner/my-melune-plugins 或 https://..."/><button class="btn" onclick="sendText('registry','regIn')">发送到弥音订阅</button></div>
+<div id="p-script" style="display:none"><label>自定义音源脚本链接（或直接粘贴源码）</label><textarea id="scrIn" placeholder="https://example.com/source.js 或直接粘贴完整脚本源码"></textarea><button class="btn" onclick="sendScript()">发送到「自定音源」</button></div>
+<div id="p-file" style="display:none"><label class="filebox"><input id="fileIn" type="file" accept=".melune,.json,.js,.txt,.lx,*/*" style="display:none" onchange="onFile(this)"/><span id="fileTxt">点击选择手机里的 .melune / .js / .json 文件（上限 2MB）</span></label><button class="btn" id="fileBtn" onclick="sendFile()" disabled>上传并发送到弥音</button></div>
+<div id="msg" class="msg"></div></div><script>
+var TOK='$safeTok',fileData='',fileName='';
+function sw(id,btn){['registry','script','file'].forEach(function(k){document.getElementById('p-'+k).style.display=k===id?'block':'none'});var bs=document.querySelectorAll('.tab');for(var i=0;i<bs.length;i++)bs[i].className='tab';btn.className='tab active';showMsg('','')}
+function showMsg(t,cls){var el=document.getElementById('msg');el.textContent=t;el.className='msg'+(cls?' '+cls:'')}
+function push(kind,content,name){if(!content||!content.trim()){showMsg('请先填写内容或选择文件','err');return}showMsg('正在发送…','ok');fetch('/api/v1/transfer/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:TOK,kind:kind,content:content,fileName:name||''})}).then(function(r){return r.json()}).then(function(d){if(d&&d.ok){showMsg('发送成功！请在车机/接收端确认导入。','ok')}else{showMsg((d&&d.error)||'发送失败','err')}}).catch(function(){showMsg('连接失败，请确认手机与接收端在同一 Wi-Fi / 热点下','err')})}
+function sendText(kind,id){push(kind,document.getElementById(id).value,'')}
+function sendScript(){var v=(document.getElementById('scrIn').value||'').trim();push(/^https?:\/\//i.test(v)?'script-url':'script-code',v,'')}
+function onFile(inp){var f=inp.files&&inp.files[0];if(!f)return;if(f.size>2*1024*1024){showMsg('文件超过 2MB 上限','err');return}fileName=f.name;document.getElementById('fileTxt').textContent='已选择：'+f.name+' ('+Math.max(1,Math.round(f.size/1024))+' KB)';var rd=new FileReader();rd.onload=function(){fileData=String(rd.result||'');document.getElementById('fileBtn').disabled=!fileData};rd.readAsText(f,'utf-8')}
+function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.endsWith('.melune')||lower.endsWith('.json')||fileData.indexOf('melune-ext-bundle/')>=0||fileData.indexOf('melune-ext-pack/')>=0;push(isBundle?'melune-bundle':'script-code',fileData,fileName)}
+</script></body></html>"""
     }
 
     fun start(): JSONObject {
@@ -480,6 +550,53 @@ class MeluneLanHostServer(
 
             if (method == "OPTIONS") {
                 sendRaw(out, 204, "text/plain", ByteArray(0))
+                return
+            }
+
+            // Lightweight Phone-to-Car / TV LAN Quick Transfer Web Page (Discussion #79)
+            if (method == "GET" && path == "/transfer") {
+                val tok = query["t"].orEmpty().trim()
+                if (!isQuickTransferTokenValid(tok)) {
+                    val errHtml = "<!doctype html><meta charset='utf-8'><body style='background:#0d1018;color:#fff;font-family:sans-serif;padding:28px;text-align:center'><h3>传输二维码已过期</h3><p style='opacity:.7'>请在车机或手机端重新点开「扫码传源/传文件」获取最新二维码。</p></body>"
+                    sendRaw(out, 403, "text/html; charset=utf-8", errHtml.toByteArray(StandardCharsets.UTF_8))
+                    return
+                }
+                sendRaw(out, 200, "text/html; charset=utf-8", buildQuickTransferHtml(tok).toByteArray(StandardCharsets.UTF_8))
+                return
+            }
+
+            if (method == "POST" && path == "/api/v1/transfer/push") {
+                val pushLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 3 * 1024 * 1024)
+                val pushBuf = ByteArray(pushLen)
+                var pushRead = 0
+                while (pushRead < pushLen) {
+                    val n = input.read(pushBuf, pushRead, pushLen - pushRead)
+                    if (n <= 0) break
+                    pushRead += n
+                }
+                val parsed = runCatching { JSONObject(String(pushBuf, 0, pushRead, StandardCharsets.UTF_8)) }.getOrNull()
+                val tok = parsed?.optString("token").orEmpty().trim()
+                if (!isQuickTransferTokenValid(tok)) {
+                    sendJson(out, 403, JSONObject().put("ok", false).put("error", "传输凭证已失效，请重新扫码"))
+                    return
+                }
+                val kind = parsed?.optString("kind").orEmpty().trim()
+                val content = parsed?.optString("content").orEmpty()
+                val fileName = parsed?.optString("fileName").orEmpty().trim()
+                if (kind !in setOf("registry", "melune-bundle", "script-url", "script-code") || content.trim().isEmpty()) {
+                    sendJson(out, 400, JSONObject().put("ok", false).put("error", "无效的传输内容"))
+                    return
+                }
+                emitEvent(
+                    "lan-quick-transfer",
+                    JSONObject().apply {
+                        put("kind", kind)
+                        put("content", content)
+                        put("fileName", fileName)
+                        put("fromIp", peerIp)
+                    },
+                )
+                sendJson(out, 200, JSONObject().put("ok", true))
                 return
             }
 

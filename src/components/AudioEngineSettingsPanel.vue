@@ -5,7 +5,8 @@ import iconAdjustments from '@iconify/icons-tabler/adjustments-horizontal';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconUsb from '@iconify/icons-tabler/usb';
 import type { TransitionModeId, OutputGainDb } from '@/native/echoPlayer';
-import { useSettingsStore } from '@/stores/settings';
+import { resolveNetworkAwareQuality, useSettingsStore, type CellularQualityMode } from '@/stores/settings';
+import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
 import { useI18n } from '@/i18n';
 import { isDesktopRuntime, isMacDesktopRuntime } from '@/platform/runtime';
@@ -24,8 +25,42 @@ withDefaults(
 export type LevelingPresetId = 'off' | 'balanced' | 'night';
 
 const settings = useSettingsStore();
+const network = useNetworkStore();
 const player = usePlayerStore();
 const { t } = useI18n();
+const showCellularQualityControl = computed(() => !isDesktopRuntime());
+
+const cellularQualityOptions = computed<ReadonlyArray<SegmentedOption<CellularQualityMode>>>(() => [
+  { id: 'same', label: '跟随默认' },
+  { id: '128', label: '标准' },
+  { id: '320', label: '高品' },
+  { id: 'flac', label: '无损' },
+  { id: 'high', label: '母带' },
+]);
+
+const cellularQualityModel = computed<CellularQualityMode>({
+  get: () => settings.cellularQuality ?? 'same',
+  set: (val) => {
+    settings.cellularQuality = val;
+  },
+});
+
+const activeNetworkQualityHint = computed(() => {
+  const effective = resolveNetworkAwareQuality(settings.quality, settings.cellularQuality, network.isCellular);
+  const labelMap: Record<string, string> = {
+    '128': '标准 128K',
+    '320': '高品 320K',
+    flac: '无损 FLAC',
+    high: 'Hi-Res 母带',
+  };
+  const activeText = labelMap[effective] || effective.toUpperCase();
+  if (network.isCellular) {
+    return `当前处于移动数据网络 · 切歌将自动采用 ${activeText}`;
+  }
+  return settings.cellularQuality === 'same'
+    ? `当前默认跟随全局音质（${activeText}），移动网络下不自动降级`
+    : `Wi-Fi 使用 ${labelMap[settings.quality] || settings.quality} · 切换流量后自动改用 ${labelMap[settings.cellularQuality] || settings.cellularQuality}`;
+});
 
 const exclusiveTitle = computed(() => {
   if (isMacDesktopRuntime()) return 'CoreAudio 独占模式 (Hog Mode)';
@@ -205,6 +240,35 @@ const activeOutputGainHint = computed(() => {
           {{ player.exclusiveAudioStatus.fallbackReason }}
         </p>
       </div>
+    </div>
+
+    <!-- 0b. Mobile / Cellular Separate Default Audio Quality (#78) -->
+    <div
+      v-if="showCellularQualityControl"
+      :class="compact ? 'px-4 py-2.5' : 'px-4 py-3'"
+      class="space-y-2"
+      data-cellular-quality-control
+    >
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
+          <Icon :icon="iconAdjustments" class="w-4 h-4 am-accent-text shrink-0" />
+          <span class="truncate">移动网络默认音质</span>
+        </div>
+        <span
+          class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0"
+          :class="
+            network.isCellular
+              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+          "
+        >
+          {{ network.isCellular ? '移动数据中' : 'Wi-Fi 优先' }}
+        </span>
+      </div>
+      <SegmentedControl v-model="cellularQualityModel" :options="cellularQualityOptions" />
+      <p class="text-[11px] text-[var(--text-secondary)] leading-snug m-0">
+        {{ activeNetworkQualityHint }}
+      </p>
     </div>
 
     <!-- 1. Track Transition Mode (4 Clean Segmented Pills) -->

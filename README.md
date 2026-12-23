@@ -206,10 +206,10 @@
   6. **听歌识曲 2.0**：毫秒级环境与哼唱声纹识曲悬浮球
   7. **歌词净化 1.2**：智能过滤作词作曲冗余信息与广告行
   8. **歌单导入 2.1**：跨平台纯文本 / 链接快速迁移歌单
-  9. **自定音源 1.0.3（纯空壳协议适配层）**：零内置第三方脚本，完整兼容标准 LX v2 `_types` 多音质协议，需用户确认免责声明后自主导入
-- **专属 `.melune` 离线插件包**：全端支持单插件与合集备份导出为自包含 `.melune` 文件（向下兼容旧版 `.json`），Windows / macOS / Android 均支持双击或拖入确认安装与 SHA-256 完整性校验。
+  9. **自定音源 1.0.4（纯空壳协议适配层）**：零内置第三方脚本，完整兼容标准 LX v2 `_types` 多音质协议，支持单曲锁源与链接导入脚本一键热更新，需用户确认免责声明后自主导入
+- **多源扩展商店与 `.melune` 离线包**：全端默认开放「扩展源管理」，支持添加任意社区 `melune-registry/v1` 第三方插件源（支持 `owner/repo` 简写、HTTPS 链接、手机扫码添源与按源筛选），官方与第三方来源清晰角标隔离；同时支持 `.melune` 离线包单包/合集导入导出。
 - **第三方插件独立免责声明**：弥音主程序仅提供开放的 `melune-ext/v1` 协议与沙箱运行环境。任何社区开发者编写的第三方插件、外部扩展源或离线 `.melune` 包均由其各自作者独立开发和维护，**与弥音 · MELUNE 及作者无任何关联、背书或从属关系**；使用第三方扩展所产生的一切风险与责任均由使用者及对应插件作者自行承担。
-- **5 分钟参与共建 / 开发插件**：无需一次性配齐五端环境——你可以直接从 `melune-plugins/templates/starter-plugin/` 起手 5 分钟写出自己的第一款 `.melune` 扩展，或认领带 `good first issue` 标签的 UI/翻译/单测任务 👉 [`melune-plugins`](https://github.com/HaydenXue/melune-plugins) · [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **15 分钟参与共建 / 3 分钟自建插件源**：无需一次性配齐五端环境——你可以只改 1 个 Vue 文件认领 [`good first issue`](https://github.com/HaydenXue/puretone/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)（承诺 24 小时内 Review 合并并在发版日志置顶 `@致谢`），或用 [`templates/third-party-registry`](https://github.com/HaydenXue/melune-plugins/tree/main/templates/third-party-registry) 3 分钟发布自己的社区插件源 👉 [`melune-plugins`](https://github.com/HaydenXue/melune-plugins) · [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ---
 
@@ -285,6 +285,14 @@
 7. **GPL-3.0 开源许可与“按原样提供”责任限制**：本软件按 GNU GPL-3.0 许可证“按原样（AS-IS）”提供，不附带任何明示或默示担保；在适用法律允许的最大范围内，作者及贡献者不对使用本软件或任何扩展产生的直接、间接、附带或衍生损害承担责任。
 8. **版权权利人通知与 24 小时快速下架通道**：若任何版权方认为本项目侵犯其合法权益，请携带权属证明通过 [GitHub Issues](https://github.com/HaydenXue/puretone/issues) 联系，我们将在核实后 **24 小时内** 立即删除或下架相关内容。
 </details>
+
+## 🙏 开源贡献者 / Contributors
+
+感谢每一位提交 PR、开发插件与参与真机反馈的社区伙伴！认领任意 [`good first issue`](https://github.com/HaydenXue/puretone/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) 即可在 15 分钟内加入共建：
+
+<a href="https://github.com/HaydenXue/puretone/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=HaydenXue/puretone" alt="Contributors" />
+</a>
 
 ## 📈 Star History & ⚖️ License
 

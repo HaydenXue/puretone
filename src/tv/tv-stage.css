@@ -405,6 +405,18 @@
   white-space: nowrap;
 }
 
+.tv-btn-white:focus,
+.tv-btn-white.is-tv-focused {
+  background: var(--accent, #fa2d48);
+  color: #ffffff;
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 3.5px #ffffff,
+    0 0 32px rgba(var(--accent-rgb, 250, 45, 72), 0.72),
+    0 20px 42px rgba(0, 0, 0, 0.58);
+}
+
 .tv-btn-glass {
   height: 50px;
   padding: 0 22px;
@@ -517,12 +529,20 @@
   text-overflow: ellipsis;
 }
 
-/* Borderless 2-Column Track Rows */
+/* Borderless 2-Column Track Rows (Home shelves) */
 .tv-track-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 28px;
   row-gap: 4px;
+}
+
+/* Clean Single-Column Detail Track List (Playlist & Chart drill views — #77) */
+.tv-track-list-single {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 1120px;
 }
 
 .tv-track-item {

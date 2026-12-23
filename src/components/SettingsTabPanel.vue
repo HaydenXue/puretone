@@ -1111,6 +1111,9 @@ async function handleCopyDiagnostics() {
               <p class="m-0 mt-0.5 text-[11.5px] text-[var(--text-secondary)] leading-snug">
                 {{ t('app.slogan') }} · 作者 @{{ APP_AUTHOR }}
               </p>
+              <p class="m-0 mt-0.5 text-[10.5px] text-[var(--text-tertiary)] leading-snug">
+                GPL-3.0 永久免费 · 零广告 · 不接受任何商业合作或捐赠
+              </p>
             </div>
           </div>
 
@@ -1170,6 +1173,32 @@ async function handleCopyDiagnostics() {
               </div>
               <Icon :icon="iconCopy" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
             </button>
+          </div>
+
+          <div
+            class="px-3 py-2.5 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-between gap-2.5"
+            data-melune-contributors-wall
+          >
+            <div class="min-w-0 flex-1">
+              <div class="text-[12px] font-bold text-[var(--text-primary)] truncate">开源共建与致谢 · Contributors</div>
+              <div class="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">欢迎 PR 或发布第三方插件源，合并即永久署名</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                class="h-7 px-2.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[11px] font-semibold border-0 am-tap"
+                @click="openExternalLink(`${APP_REPO_URL}/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`)"
+              >
+                新手任务
+              </button>
+              <button
+                type="button"
+                class="h-7 px-2.5 rounded-full bg-[var(--bg-card)] text-[var(--text-primary)] text-[11px] font-semibold border-0 am-tap"
+                @click="openExternalLink(`${APP_REPO_URL}/graphs/contributors`)"
+              >
+                贡献者榜
+              </button>
+            </div>
           </div>
         </div>
 

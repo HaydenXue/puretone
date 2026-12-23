@@ -71,6 +71,18 @@ export type DesktopLyricsStyle = 'glass' | 'clean';
 export type LandscapeStageMode = 'studio' | 'mosaic' | 'coverflow' | 'clock';
 export type AudioCacheLimitMb = 500 | 1024 | 2048 | 4096 | 0;
 export type CarUiScaleMode = 'auto' | 0.85 | 1 | 1.15 | 1.3 | 1.5 | 1.75 | 2;
+export type CellularQualityMode = AudioQuality | 'same';
+
+export function resolveNetworkAwareQuality(
+  wifiQuality: AudioQuality,
+  cellularQuality: CellularQualityMode,
+  isCellular: boolean,
+): AudioQuality {
+  if (isCellular && cellularQuality && cellularQuality !== 'same') {
+    return cellularQuality;
+  }
+  return wifiQuality;
+}
 
 export type SpatialEffectSource = 'artist' | 'headphone' | 'market' | 'local' | '';
 export type { SongEffectId };
@@ -91,6 +103,7 @@ export interface PersistedSettings {
   autoLandscapeNowPlaying?: boolean;
   lyricRenderMode: LyricRenderMode;
   quality: AudioQuality;
+  cellularQuality?: CellularQualityMode;
   songEffectId: SongEffectId;
   eqPreset: EqPresetId;
   eqBands: number[];
@@ -181,6 +194,7 @@ const DEFAULTS: PersistedSettings = {
   autoLandscapeNowPlaying: false,
   lyricRenderMode: 'karaoke',
   quality: 'flac',
+  cellularQuality: 'same',
   songEffectId: 'off',
   eqPreset: 'flat',
   eqBands: Array.from({ length: EQ_BAND_FREQUENCIES.length }, () => 0),
@@ -323,6 +337,11 @@ const DESKTOP_FONT_STACKS: Record<DesktopFontPreset, string> = {
 function sanitizeQuality(raw: unknown): AudioQuality {
   if (raw === '128' || raw === '320' || raw === 'flac' || raw === 'high') return raw;
   return DEFAULTS.quality;
+}
+
+function sanitizeCellularQuality(raw: unknown): CellularQualityMode {
+  if (raw === 'same' || raw === '128' || raw === '320' || raw === 'flac' || raw === 'high') return raw;
+  return 'same';
 }
 
 function sanitizeFadeMs(raw: unknown): TrackTransitionFadeMs {
@@ -497,6 +516,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const autoLandscapeNowPlaying = ref<boolean>(DEFAULTS.autoLandscapeNowPlaying ?? false);
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
   const quality = ref<AudioQuality>(DEFAULTS.quality);
+  const cellularQuality = ref<CellularQualityMode>(DEFAULTS.cellularQuality ?? 'same');
   const songEffectId = ref<SongEffectId>(DEFAULTS.songEffectId);
   const eqPreset = ref<EqPresetId>(DEFAULTS.eqPreset);
   const eqBands = ref<number[]>([...DEFAULTS.eqBands]);
@@ -866,6 +886,7 @@ export const useSettingsStore = defineStore('settings', () => {
       typeof saved.autoLandscapeNowPlaying === 'boolean' ? saved.autoLandscapeNowPlaying : false;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
+    cellularQuality.value = sanitizeCellularQuality(saved.cellularQuality);
     // Always cold-start in original vocal mix ('off') so a previous track's accompaniment session
     // never traps subsequent launches in track 0 accompaniment.
     songEffectId.value = 'off';
@@ -1081,6 +1102,7 @@ export const useSettingsStore = defineStore('settings', () => {
       autoLandscapeNowPlaying,
       lyricRenderMode,
       quality,
+      cellularQuality,
       songEffectId,
       eqPreset,
       eqBands,
@@ -1213,6 +1235,7 @@ export const useSettingsStore = defineStore('settings', () => {
       autoLandscapeNowPlaying: autoLandscapeNowPlaying.value,
       lyricRenderMode: lyricRenderMode.value,
       quality: quality.value,
+      cellularQuality: cellularQuality.value,
       songEffectId: sanitizeSongEffectId(songEffectId.value),
       eqPreset: eqPreset.value,
       eqBands: [...eqBands.value],
@@ -1313,6 +1336,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
+    if (saved.cellularQuality !== undefined) cellularQuality.value = sanitizeCellularQuality(saved.cellularQuality);
     if (saved.songEffectId !== undefined) songEffectId.value = sanitizeSongEffectId(saved.songEffectId);
     if (saved.eqPreset) eqPreset.value = sanitizeEqPreset(saved.eqPreset);
     if (saved.eqBands !== undefined || saved.eqPreset) {
@@ -1648,6 +1672,7 @@ export const useSettingsStore = defineStore('settings', () => {
     autoLandscapeNowPlaying,
     lyricRenderMode,
     quality,
+    cellularQuality,
     songEffectId,
     eqPreset,
     eqBands,

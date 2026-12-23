@@ -155,6 +155,8 @@ const ktvStageRef = ref<InstanceType<typeof TvNowPlayingStage> | null>(null);
 const activeSection = ref<TvSectionId>('home');
 const activeSettingsTab = ref<TvSettingsTabId>('audio');
 const activeModal = ref<TvModalId>('');
+const exitConfirmOpen = ref(false);
+const isInDetailDrill = computed(() => Boolean(activeChart.value || activePlaylist.value));
 const ktvOpen = ref(false);
 
 // Home / Browse Data
@@ -506,6 +508,11 @@ watch(
 );
 
 function handleTvBackPress(): boolean {
+  if (exitConfirmOpen.value) {
+    exitConfirmOpen.value = false;
+    void nextTick(() => focusFirstInScope('[data-tv-hero-play], [data-tv-nav="home"]'));
+    return true;
+  }
   if (activeModal.value) {
     activeModal.value = '';
     stopLoginPoll();
@@ -533,7 +540,19 @@ function handleTvBackPress(): boolean {
     void nextTick(() => focusFirstInScope('[data-tv-nav="home"]'));
     return true;
   }
-  return false;
+  exitConfirmOpen.value = true;
+  void nextTick(() => focusFirstInScope('[data-tv-exit-confirm-btn]'));
+  return true;
+}
+
+function confirmExitTvApp() {
+  exitConfirmOpen.value = false;
+  void echoSystem.exitApp();
+}
+
+function cancelExitTvApp() {
+  exitConfirmOpen.value = false;
+  void nextTick(() => focusFirstInScope('[data-tv-hero-play], [data-tv-nav="home"]'));
 }
 
 let unregisterTvHardwareBack: (() => void) | null = null;
@@ -973,8 +992,8 @@ onUnmounted(() => {
     />
     <div class="tv-ambient-vignette" aria-hidden="true" />
 
-    <!-- Apple Music tvOS 26 Floating Top Navigation Bar -->
-    <header class="tv-topbar" data-tv-zone="topbar">
+    <!-- Apple Music tvOS 26 Floating Top Navigation Bar (auto-hidden inside Chart/Playlist detail views — #77) -->
+    <header v-if="!isInDetailDrill" class="tv-topbar" data-tv-zone="topbar">
       <div class="tv-brand" data-tv-brand>
         <PureToneMark :size="32" class="tv-brand-logo shrink-0" />
         <div class="flex flex-col leading-none">
@@ -1131,7 +1150,7 @@ onUnmounted(() => {
             暂无可展示榜单歌曲，请稍后重试
           </div>
           <template v-else>
-            <div class="tv-track-grid" data-tv-chart-tracks>
+            <div class="tv-track-list-single" data-tv-chart-tracks>
               <button
                 v-for="(s, idx) in visibleChartSongs"
                 :key="`${s.hash || s.id}_${idx}`"
@@ -1142,14 +1161,14 @@ onUnmounted(() => {
                 @focus="chartSlice.ensureIndexVisible(idx)"
                 @click="playAndEnterStage(activeChartSongs, idx)"
               >
-                <span class="w-7 text-center text-[13.5px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
+                <span class="w-8 text-center text-[14px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
                 <span v-else class="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
                   <Icon :icon="iconMusic" class="w-5 h-5 text-white/45" />
                 </span>
                 <span class="flex-1 min-w-0">
-                  <span class="block text-[15px] font-bold text-white truncate">{{ s.title }}</span>
-                  <span class="block text-[12.5px] text-white/60 truncate mt-0.5">{{ s.artist }}</span>
+                  <span class="block text-[15.5px] font-bold text-white truncate">{{ s.title }}</span>
+                  <span class="block text-[13px] text-white/62 truncate mt-0.5">{{ s.artist }}<template v-if="s.album"> · {{ s.album }}</template></span>
                 </span>
               </button>
             </div>
@@ -1468,7 +1487,7 @@ onUnmounted(() => {
             该歌单暂时没有歌曲
           </div>
           <template v-else>
-            <div class="tv-track-grid" data-tv-playlist-tracks>
+            <div class="tv-track-list-single" data-tv-playlist-tracks>
               <button
                 v-for="(s, idx) in visiblePlaylistSongs"
                 :key="`${s.fileId || s.hash || s.id}_${idx}`"
@@ -1479,14 +1498,14 @@ onUnmounted(() => {
                 @focus="playlistSlice.ensureIndexVisible(idx)"
                 @click="playAndEnterStage(activePlaylistSongs, idx)"
               >
-                <span class="w-7 text-center text-[13.5px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
+                <span class="w-8 text-center text-[14px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
                 <span v-else class="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
                   <Icon :icon="iconMusic" class="w-5 h-5 text-white/45" />
                 </span>
                 <span class="flex-1 min-w-0">
-                  <span class="block text-[15px] font-bold text-white truncate">{{ s.title }}</span>
-                  <span class="block text-[12.5px] text-white/60 truncate mt-0.5">{{ s.artist }}</span>
+                  <span class="block text-[15.5px] font-bold text-white truncate">{{ s.title }}</span>
+                  <span class="block text-[13px] text-white/62 truncate mt-0.5">{{ s.artist }}<template v-if="s.album"> · {{ s.album }}</template></span>
                 </span>
               </button>
             </div>
@@ -2065,6 +2084,40 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    </Transition>
+
+    <!-- TV Home Exit Confirmation Dialog (#77) -->
+    <Transition name="tv-modal-pop" appear>
+      <div v-if="exitConfirmOpen" class="tv-modal-scrim" data-tv-scope="overlay" data-tv-exit-confirm-modal>
+        <div class="tv-modal-card !max-w-[520px] !flex-col !items-start !gap-5">
+          <div class="space-y-2">
+            <div class="text-[24px] font-extrabold text-white">退出弥音 TV？</div>
+            <p class="text-[14.5px] text-white/70 m-0 leading-relaxed">
+              确认后将关闭弥音 TV 并停止当前客厅播放；按返回键或选择「继续听歌」可留在当前页面。
+            </p>
+          </div>
+          <div class="flex items-center gap-3 w-full">
+            <button
+              type="button"
+              class="tv-btn-white tv-focusable flex-1 justify-center"
+              data-tv-focusable
+              data-tv-exit-confirm-btn
+              @click="confirmExitTvApp"
+            >
+              <span>退出弥音</span>
+            </button>
+            <button
+              type="button"
+              class="tv-btn-glass tv-focusable flex-1 justify-center"
+              data-tv-focusable
+              data-tv-exit-cancel-btn
+              @click="cancelExitTvApp"
+            >
+              <span>继续听歌</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </Transition>
 
     <TvNowPlayingStage

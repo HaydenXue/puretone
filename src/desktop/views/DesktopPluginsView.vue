@@ -20,9 +20,10 @@ import iconExternalLink from '@iconify/icons-tabler/external-link';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconMenu2 from '@iconify/icons-tabler/menu-2';
 import iconArrowUpCircle from '@iconify/icons-tabler/arrow-up-circle';
+import iconShare from '@iconify/icons-tabler/share-2';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { echoSystem } from '@/native/echoSystem';
-import { usePluginsStore } from '@/stores/plugins';
+import { isDefaultRegistryEntry, usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
@@ -50,6 +51,7 @@ type InspectorMode = 'panel' | 'info';
 
 const activeTab = ref<HubTab>('installed');
 const selectedPluginId = ref<string>('');
+const selectedSourceUrl = ref<string>('all');
 const listCollapsed = ref(false);
 const inspectorMode = ref<InspectorMode>('panel');
 const addRepoOpen = ref(false);
@@ -61,7 +63,8 @@ const exportingSingle = ref(false);
 const exportingAll = ref(false);
 
 const visibleInstalled = computed(() => getDesktopVisibleInstalledPlugins(plugins.installed));
-const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries));
+const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries, selectedSourceUrl.value));
+const thirdPartyRegistries = computed(() => plugins.registries.filter((r) => !isDefaultRegistryEntry(r)));
 const hiddenMobileCount = computed(() => getDesktopHiddenMobileCount(plugins.registries));
 const desktopUpdates = computed(() => getDesktopAvailableUpdates(plugins.installed, plugins.getAvailableUpdate));
 const desktopUpdatesCount = computed(() => desktopUpdates.value.length);
@@ -207,15 +210,41 @@ async function submitAddRegistry() {
   if (!url || addingRepo.value) return;
   addingRepo.value = true;
   try {
-    await plugins.addOrRefreshRegistry(url);
+    const saved = await plugins.addOrRefreshRegistry(url);
     repoUrlInput.value = '';
-    addRepoOpen.value = false;
     activeTab.value = 'store';
-    ui.showToast(t('common.done'));
+    selectedSourceUrl.value = saved.url;
+    ui.showToast(`已订阅扩展源「${saved.name}」（${saved.plugins.length} 款）`, 3200);
   } catch (err: any) {
     ui.showToast(err?.message || t('playlist.actionFailed'));
   } finally {
     addingRepo.value = false;
+  }
+}
+
+async function handleRefreshRegistry(url: string) {
+  try {
+    const saved = await plugins.addOrRefreshRegistry(url);
+    ui.showToast(`已同步「${saved.name}」`);
+  } catch (err: any) {
+    ui.showToast(err?.message || '同步失败', 3000);
+  }
+}
+
+async function handleRemoveRegistry(url: string) {
+  if (selectedSourceUrl.value === url) {
+    selectedSourceUrl.value = 'all';
+  }
+  await plugins.removeRegistry(url);
+  ui.showToast('已移除扩展源');
+}
+
+async function handleRestoreDefaultRegistry() {
+  try {
+    await ensureDesktopRegistryLoaded(plugins);
+    ui.showToast('已恢复官方扩展源');
+  } catch (err: any) {
+    ui.showToast(err?.message || '恢复官方源失败');
   }
 }
 
@@ -291,9 +320,14 @@ onMounted(() => {
               @update:model-value="(val) => (activeTab = val as HubTab)"
             />
 
-            <button type="button" class="dt-ghost-btn" @click="addRepoOpen = !addRepoOpen">
+            <button
+              type="button"
+              class="dt-ghost-btn"
+              data-desktop-manage-sources-btn
+              @click="addRepoOpen = !addRepoOpen"
+            >
               <Icon :icon="iconPlus" class="w-4 h-4" />
-              <span>{{ t('desktop.ext.addSource') }}</span>
+              <span>扩展源 ({{ plugins.registries.length }})</span>
             </button>
 
             <input
@@ -366,29 +400,109 @@ onMounted(() => {
           </div>
         </header>
 
-        <!-- Inline Add Custom Registry Bar -->
-        <div v-if="addRepoOpen" class="py-3 border-b border-[var(--dt-hairline)] space-y-2">
+        <!-- Multi-Source Custom Registry Manager Drawer -->
+        <div
+          v-if="addRepoOpen"
+          class="py-3.5 border-b border-[var(--dt-hairline)] space-y-3"
+          data-desktop-multi-source-panel
+        >
           <form class="flex items-center gap-2" @submit.prevent="submitAddRegistry">
             <input
               v-model="repoUrlInput"
               type="text"
               :placeholder="t('desktop.ext.addSourcePlaceholder')"
               class="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
+              data-desktop-add-source-input
             />
             <button
               type="submit"
               :disabled="addingRepo || !repoUrlInput.trim()"
               class="h-8.5 px-4 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer disabled:opacity-45"
+              data-desktop-add-source-confirm
             >
-              {{ t('desktop.ext.addConfirm') }}
+              {{ addingRepo ? '同步中…' : t('desktop.ext.addConfirm') }}
             </button>
             <button type="button" class="dt-ghost-btn !px-2" @click="addRepoOpen = false">
               <Icon :icon="iconX" class="w-4 h-4" />
             </button>
           </form>
-          <p class="text-[11px] text-[var(--text-tertiary)] m-0 leading-relaxed" data-third-party-plugin-disclaimer>
-            免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件源及其中扩展均与弥音及作者无关，请仅添加来自可信开发者的源地址。
-          </p>
+
+          <div
+            v-if="plugins.registries.length"
+            class="grid grid-cols-1 md:grid-cols-2 gap-2"
+            data-desktop-registry-list
+          >
+            <div
+              v-for="reg in plugins.registries"
+              :key="reg.url"
+              class="px-3 py-2 rounded-xl bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] flex items-center justify-between gap-2.5"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</span>
+                  <span
+                    class="px-1.5 py-[1px] rounded text-[9.5px] font-bold shrink-0"
+                    :class="
+                      isDefaultRegistryEntry(reg)
+                        ? 'bg-[var(--accent)]/14 am-accent-text'
+                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    "
+                  >
+                    {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
+                  </span>
+                </div>
+                <div class="text-[11px] text-[var(--text-tertiary)] truncate">
+                  {{ reg.plugins.length }} 款扩展 · {{ reg.id }}
+                </div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                  title="刷新该扩展源"
+                  :disabled="plugins.syncingRegistryUrl === reg.url"
+                  @click="handleRefreshRegistry(reg.url)"
+                >
+                  <Icon
+                    :icon="iconRefresh"
+                    class="w-3.5 h-3.5"
+                    :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
+                  />
+                </button>
+                <button
+                  type="button"
+                  class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                  title="复制一键订阅链接 (melune://)"
+                  @click="plugins.copyShareLink(reg.url)"
+                >
+                  <Icon :icon="iconShare" class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  v-if="!isDefaultRegistryEntry(reg)"
+                  type="button"
+                  class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-red-500/12 text-red-500 flex items-center justify-center cursor-pointer"
+                  title="移除此第三方源"
+                  @click="handleRemoveRegistry(reg.url)"
+                >
+                  <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-[11px] text-[var(--text-tertiary)] m-0 leading-relaxed" data-third-party-plugin-disclaimer>
+              免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件源及其中扩展均由各自作者独立维护，与弥音及作者无关。支持输入 owner/repo 或 HTTPS 源地址。
+            </p>
+            <button
+              v-if="!plugins.hasDefaultRegistry"
+              type="button"
+              class="dt-ghost-btn !h-7 !text-[11px]"
+              @click="handleRestoreDefaultRegistry"
+            >
+              恢复官方扩展源
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -490,6 +604,51 @@ onMounted(() => {
 
         <!-- Filtered Desktop-Compatible Store -->
         <template v-else>
+          <div
+            v-if="thirdPartyRegistries.length > 0"
+            class="flex items-center gap-1.5 flex-wrap pb-2 mb-1 border-b border-[var(--dt-hairline)]"
+            data-desktop-store-source-filter
+          >
+            <button
+              type="button"
+              class="h-6.5 px-2.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer transition-colors"
+              :class="
+                selectedSourceUrl === 'all'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              "
+              @click="selectedSourceUrl = 'all'"
+            >
+              全部源
+            </button>
+            <button
+              type="button"
+              class="h-6.5 px-2.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer transition-colors"
+              :class="
+                selectedSourceUrl === 'official'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              "
+              @click="selectedSourceUrl = 'official'"
+            >
+              官方精选
+            </button>
+            <button
+              v-for="reg in thirdPartyRegistries"
+              :key="`dt-src-${reg.url}`"
+              type="button"
+              class="h-6.5 px-2.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer transition-colors max-w-[140px] truncate"
+              :class="
+                selectedSourceUrl === reg.url
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              "
+              @click="selectedSourceUrl = reg.url"
+            >
+              {{ reg.name }}
+            </button>
+          </div>
+
           <div v-if="plugins.defaultLoading && !visibleStore.length" class="space-y-2">
             <div v-for="i in 4" :key="i" class="h-14 rounded-xl dt-skeleton-shimmer" />
           </div>
@@ -531,16 +690,20 @@ onMounted(() => {
                 <span
                   class="px-1.5 py-[1px] rounded text-[9.5px] font-semibold shrink-0"
                   :class="
-                    getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
-                      ? 'bg-[var(--accent)]/14 am-accent-text'
-                      : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-tertiary)]'
+                    entry.isOfficial
+                      ? getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
+                        ? 'bg-[var(--accent)]/14 am-accent-text'
+                        : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-tertiary)]'
+                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
                   "
                   data-desktop-ext-scope-badge
                 >
                   {{
-                    getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
-                      ? t('desktop.ext.scopeDesktopOnly')
-                      : t('desktop.ext.scopeCrossPlatform')
+                    !entry.isOfficial
+                      ? '第三方源'
+                      : getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
+                        ? t('desktop.ext.scopeDesktopOnly')
+                        : t('desktop.ext.scopeCrossPlatform')
                   }}
                 </span>
               </div>

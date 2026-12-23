@@ -1,6 +1,7 @@
 package com.xhd2005.puretone
 
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -13,11 +14,17 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebChromeClient
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.plugins.DeviceFormFactorDetector
@@ -30,6 +37,9 @@ import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 
 class MainActivity : BridgeActivity() {
+
+    private var pendingSafeFileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private lateinit var safeFileChooserLauncher: ActivityResultLauncher<Intent>
 
     companion object {
         @Volatile
@@ -85,7 +95,52 @@ class MainActivity : BridgeActivity() {
         registerPlugin(EchoPlayerPlugin::class.java)
         registerPlugin(EchoSystemPlugin::class.java)
         registerPlugin(EchoWebAuthPlugin::class.java)
+
+        safeFileChooserLauncher = registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            val cb = pendingSafeFileChooserCallback
+            pendingSafeFileChooserCallback = null
+            if (cb == null) return@registerForActivityResult
+            try {
+                if (result.resultCode == RESULT_OK && result.data != null) {
+                    val data = result.data!!
+                    val uris = ArrayList<Uri>()
+                    data.clipData?.let { clip ->
+                        for (i in 0 until clip.itemCount) {
+                            clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                        }
+                    }
+                    if (uris.isEmpty()) {
+                        data.data?.let { uris.add(it) }
+                    }
+                    cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+                } else {
+                    cb.onReceiveValue(null)
+                }
+            } catch (_: Throwable) {
+                runCatching { cb.onReceiveValue(null) }
+            }
+        }
+
         super.onCreate(savedInstanceState)
+
+        // Safe crash-proof WebChromeClient wrapper for stripped Car/TV ROMs (e.g. BYD DiLink lacking DocumentsUI — Discussion #79)
+        bridge?.let { capBridge ->
+            try {
+                capBridge.webView?.webChromeClient = object : BridgeWebChromeClient(capBridge) {
+                    override fun onShowFileChooser(
+                        webView: WebView?,
+                        filePathCallback: ValueCallback<Array<Uri>>,
+                        fileChooserParams: FileChooserParams,
+                    ): Boolean {
+                        return launchSafeFileChooser(filePathCallback, fileChooserParams)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Keep default BridgeWebChromeClient if unavailable
+            }
+        }
 
         // Always bind hardware volume keys to STREAM_MUSIC so connecting Bluetooth mid-playback
         // never gets stuck adjusting ringtone or voice-call volume instead of media volume.
@@ -291,6 +346,70 @@ class MainActivity : BridgeActivity() {
         }
     }
 
+    private fun launchSafeFileChooser(
+        filePathCallback: ValueCallback<Array<Uri>>,
+        fileChooserParams: WebChromeClient.FileChooserParams?,
+    ): Boolean {
+        try {
+            pendingSafeFileChooserCallback?.onReceiveValue(null)
+        } catch (_: Throwable) {
+        }
+        pendingSafeFileChooserCallback = filePathCallback
+        val allowMultiple = fileChooserParams?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val candidates = ArrayList<Intent>()
+
+        try {
+            val baseIntent = fileChooserParams?.createIntent()
+            if (baseIntent != null) {
+                baseIntent.type = "*/*"
+                if (allowMultiple) baseIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                candidates.add(baseIntent)
+            }
+        } catch (_: Throwable) {
+        }
+        candidates.add(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+        )
+        candidates.add(
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+        )
+
+        for (intent in candidates) {
+            try {
+                if (intent.resolveActivity(packageManager) != null) {
+                    safeFileChooserLauncher.launch(intent)
+                    return true
+                }
+            } catch (_: ActivityNotFoundException) {
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Stripped car head-unit ROM has no system file chooser: fail gracefully without crashing!
+        pendingSafeFileChooserCallback = null
+        runCatching { filePathCallback.onReceiveValue(null) }
+        runOnUiThread {
+            runCatching {
+                Toast.makeText(
+                    this,
+                    "当前系统未内置文件选择器，请使用「手机扫码传源/传文件」导入",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        return true
+    }
+
     private fun mapTvRemoteKeyCode(keyCode: Int): String? {
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
@@ -334,10 +453,12 @@ class MainActivity : BridgeActivity() {
                 return true
             }
         }
-        // Global Android Car / Head-Unit / Headset hardware media key interception (Issue #44)
+        // Global Android Car / Head-Unit / Headset hardware media key interception (Issue #44 & Discussion #79)
         when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,
             KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE,
@@ -349,6 +470,17 @@ class MainActivity : BridgeActivity() {
                         svc.handleHardwareMediaKey(event.keyCode)
                     }
                     return true
+                }
+                // Even before EchoPlaybackService starts, forward steering-wheel media keys to JS
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val jsCmd = when (event.keyCode) {
+                        KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> "MediaTrackNext"
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> "MediaTrackPrevious"
+                        else -> "MediaPlayPause"
+                    }
+                    if (EchoSystemPlugin.dispatchTvKeyEvent(jsCmd)) {
+                        return true
+                    }
                 }
             }
         }

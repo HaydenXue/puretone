@@ -244,6 +244,7 @@ class EchoSystemPlugin : Plugin() {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var lastEmittedNetworkOnline: Boolean? = null
+    @Volatile private var lastEmittedNetworkTransport: String? = null
     private var pendingNetworkNotifyRunnable: Runnable? = null
 
     @Synchronized
@@ -477,47 +478,96 @@ class EchoSystemPlugin : Plugin() {
         call.resolve(JSObject().put("ok", true))
     }
 
-    private fun isDeviceNetworkOnline(ctx: Context): Boolean {
+    private data class DeviceNetworkSnapshot(
+        val online: Boolean,
+        val transport: String, // "wifi" | "cellular" | "ethernet" | "unknown"
+        val isMetered: Boolean,
+    )
+
+    private fun readDeviceNetworkSnapshot(ctx: Context): DeviceNetworkSnapshot {
         return try {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return DeviceNetworkSnapshot(true, "unknown", false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                var hasWifi = false
+                var hasEthernet = false
+                var hasCellular = false
+                var hasInternet = false
+                var metered = cm.isActiveNetworkMetered
+
                 val active = cm.activeNetwork
                 if (active != null) {
                     val caps = cm.getNetworkCapabilities(active)
                     if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                        return true
+                        hasInternet = true
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) hasWifi = true
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) hasEthernet = true
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) hasCellular = true
+                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) metered = false
                     }
                 }
                 @Suppress("DEPRECATION")
                 val allNets = cm.allNetworks
-                allNets.any { net ->
-                    val caps = cm.getNetworkCapabilities(net)
-                    caps != null &&
-                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        (
-                            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-                                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                        )
+                for (net in allNets) {
+                    val caps = cm.getNetworkCapabilities(net) ?: continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        hasInternet = true
+                        hasWifi = true
+                    }
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                        hasInternet = true
+                        hasEthernet = true
+                    }
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        hasInternet = true
+                        hasCellular = true
+                    }
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        hasInternet = true
+                    }
                 }
+                val transport = when {
+                    hasEthernet -> "ethernet"
+                    hasWifi -> "wifi"
+                    hasCellular -> "cellular"
+                    else -> "unknown"
+                }
+                if (transport == "wifi" || transport == "ethernet") metered = false
+                if (transport == "cellular") metered = true
+                DeviceNetworkSnapshot(hasInternet, transport, metered)
             } else {
                 @Suppress("DEPRECATION")
-                cm.activeNetworkInfo?.isConnected == true
+                val info = cm.activeNetworkInfo
+                val online = info?.isConnected == true
+                @Suppress("DEPRECATION")
+                val transport = when (info?.type) {
+                    ConnectivityManager.TYPE_WIFI -> "wifi"
+                    ConnectivityManager.TYPE_ETHERNET -> "ethernet"
+                    ConnectivityManager.TYPE_MOBILE -> "cellular"
+                    else -> "unknown"
+                }
+                DeviceNetworkSnapshot(online, transport, transport == "cellular")
             }
         } catch (_: Exception) {
-            true
+            DeviceNetworkSnapshot(true, "unknown", false)
         }
     }
+
+    private fun isDeviceNetworkOnline(ctx: Context): Boolean = readDeviceNetworkSnapshot(ctx).online
 
     private fun scheduleNetworkStatusEmit(delayMs: Long) {
         val appCtx = context?.applicationContext ?: return
         pendingNetworkNotifyRunnable?.let { uiHandler.removeCallbacks(it) }
         val r = Runnable {
-            val online = isDeviceNetworkOnline(appCtx)
-            if (lastEmittedNetworkOnline != online) {
-                lastEmittedNetworkOnline = online
-                notifyListeners("networkStatusChange", JSObject().put("online", online))
+            val snap = readDeviceNetworkSnapshot(appCtx)
+            if (lastEmittedNetworkOnline != snap.online || lastEmittedNetworkTransport != snap.transport) {
+                lastEmittedNetworkOnline = snap.online
+                lastEmittedNetworkTransport = snap.transport
+                notifyListeners("networkStatusChange", JSObject()
+                    .put("online", snap.online)
+                    .put("transport", snap.transport)
+                    .put("isMetered", snap.isMetered))
             }
         }
         pendingNetworkNotifyRunnable = r
@@ -575,9 +625,15 @@ class EchoSystemPlugin : Plugin() {
 
     @PluginMethod
     fun getNetworkStatus(call: PluginCall) {
-        val online = isDeviceNetworkOnline(context.applicationContext)
-        lastEmittedNetworkOnline = online
-        call.resolve(JSObject().put("online", online))
+        val snap = readDeviceNetworkSnapshot(context.applicationContext)
+        lastEmittedNetworkOnline = snap.online
+        lastEmittedNetworkTransport = snap.transport
+        call.resolve(
+            JSObject()
+                .put("online", snap.online)
+                .put("transport", snap.transport)
+                .put("isMetered", snap.isMetered),
+        )
     }
 
     @PluginMethod
@@ -1218,8 +1274,12 @@ class EchoSystemPlugin : Plugin() {
                         Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
                 )
             }
+            if (intent.resolveActivity(context.packageManager) == null) {
+                call.resolve(JSObject().put("cancelled", true))
+                return
+            }
             startActivityForResult(call, intent, "handlePickLocalAudioFolder")
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             call.resolve(JSObject().put("cancelled", true))
         }
     }
@@ -1270,7 +1330,7 @@ class EchoSystemPlugin : Plugin() {
     @PluginMethod
     fun pickLocalAudioFiles(call: PluginCall) {
         try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            val docIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "audio/*"
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
@@ -1295,8 +1355,22 @@ class EchoSystemPlugin : Plugin() {
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
                 )
             }
-            startActivityForResult(call, intent, "handlePickLocalAudioFiles")
-        } catch (_: Exception) {
+            val chosenIntent = if (docIntent.resolveActivity(context.packageManager) != null) {
+                docIntent
+            } else {
+                Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }.takeIf { it.resolveActivity(context.packageManager) != null }
+            }
+            if (chosenIntent == null) {
+                call.resolve(JSObject().put("cancelled", true).put("paths", JSArray()))
+                return
+            }
+            startActivityForResult(call, chosenIntent, "handlePickLocalAudioFiles")
+        } catch (_: Throwable) {
             call.resolve(JSObject().put("cancelled", true).put("paths", JSArray()))
         }
     }
@@ -4043,6 +4117,18 @@ class EchoSystemPlugin : Plugin() {
                 )
             }
             call.resolve(JSObject().put("peers", arr))
+        }
+
+        @PluginMethod
+        fun startLanQuickTransfer(call: PluginCall) {
+            lanHttpExecutor.execute {
+                try {
+                    val info = getOrCreateLanHost().enableQuickTransfer()
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "startLanQuickTransfer failed")
+                }
+            }
         }
 
         @PluginMethod

@@ -619,6 +619,51 @@ export async function resolvePlayableStream(
   if (enablePluginFallback && !forcePluginFallback) {
     const pinned = await pluginRuntime.getPinnedAudio(song);
     if (pinned) {
+      const pinnedCandidate = pinned.candidate || {
+        id: pinned.externalId || pinned.hash || pinned.trackKey,
+        channel: pinned.channel,
+        channelLabel: pinned.channelLabel || pinned.sourcePlatform || '锁定音源',
+        provider: pinned.provider,
+        sourcePlatform: pinned.sourcePlatform,
+        externalId: pinned.externalId,
+        hash: pinned.hash,
+        fallbackHashes: pinned.fallbackHashes,
+        title: pinned.title || song.title,
+        artist: pinned.artist || song.artist,
+        album: song.album || '',
+        duration: song.duration || 0,
+        quality: pinned.quality || preferredQuality,
+        score: 1,
+        url: pinned.url,
+        headers: pinned.headers,
+      };
+      const resolvedPinned = await pluginRuntime.resolveAudioCandidate(
+        pinnedCandidate,
+        preferredQuality,
+        song.duration || 0,
+      );
+      const pinnedUrl =
+        resolvedPinned?.url ||
+        (pinned.url && /^https?:\/\//i.test(pinned.url) && Date.now() - Number(pinned.urlCachedAt || 0) < 12 * 60_000
+          ? pinned.url
+          : '');
+      if (pinnedUrl) {
+        const pinnedQuality = resolvedPinned?.quality || pinned.quality || preferredQuality;
+        const pinnedTag =
+          resolvedPinned?.sourceTag || pinned.channelLabel || pinned.sourcePlatform || '锁定音源';
+        const res: ResolvedStream = {
+          url: pinnedUrl,
+          quality: pinnedQuality,
+          sourceTag: pinnedTag,
+          headers: resolvedPinned?.headers || pinned.headers,
+          isUnblocked: true,
+          cacheKey: buildAudioCacheKey(song, pinnedQuality, pinnedTag, true),
+          availableQualities: qualitiesUpTo(pinnedQuality),
+          qualityCapReason: `当前为锁定音源「${pinnedTag}」 · 最高支持 ${formatQualityShortName(pinnedQuality)}`,
+        };
+        setCachedResolvedStream(song, preferredQuality, res);
+        return res;
+      }
       const resolvedExt = await pluginRuntime.resolveFallbackAudio(song, preferredQuality);
       if (resolvedExt) {
         const res: ResolvedStream = {
@@ -955,7 +1000,9 @@ export async function resolvePlayableStream(
       sourceTag: '试听片段',
       cacheKey: undefined,
       availableQualities: ['128'],
-      qualityCapReason: '当前仅可试听 30 秒片段，可开启解灰或切换其他音源',
+      qualityCapReason: hasPluginResolver
+        ? '当前酷狗账号暂无 VIP，已回退 30 秒试听；可点「换源」挑选原唱，或在酷狗概念版官方领取会员'
+        : '当前酷狗账号暂无 VIP，仅支持 30 秒试听；可在酷狗概念版官方领取会员，或在「扩展插件」导入自定义音源',
     };
   }
 

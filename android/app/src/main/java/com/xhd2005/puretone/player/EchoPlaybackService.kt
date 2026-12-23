@@ -1816,6 +1816,58 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private val sessionCallback = object : MediaLibrarySession.Callback {
+        @Volatile
+        private var lastMediaButtonKeyCode: Int = 0
+        @Volatile
+        private var lastMediaButtonHandledAtMs: Long = 0L
+
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+            }
+            if (keyEvent != null) {
+                val code = keyEvent.keyCode
+                val isTrackOrPlayKey =
+                    code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT ||
+                        code == android.view.KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD ||
+                        code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
+                        code == android.view.KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD ||
+                        code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                        code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY ||
+                        code == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE ||
+                        code == android.view.KeyEvent.KEYCODE_HEADSETHOOK
+                if (isTrackOrPlayKey) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (keyEvent.action == android.view.KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                        lastMediaButtonKeyCode = code
+                        lastMediaButtonHandledAtMs = now
+                        handleHardwareMediaKey(code)
+                        return true
+                    }
+                    // Some automotive CAN-bus bridges (e.g. BYD DiLink steering wheel — Discussion #79)
+                    // dispatch ACTION_UP without a preceding ACTION_DOWN. Handle cleanly with 350ms dedup!
+                    if (keyEvent.action == android.view.KeyEvent.ACTION_UP) {
+                        val recentlyHandledDown =
+                            lastMediaButtonKeyCode == code && (now - lastMediaButtonHandledAtMs) < 350L
+                        if (!recentlyHandledDown) {
+                            lastMediaButtonKeyCode = code
+                            lastMediaButtonHandledAtMs = now
+                            handleHardwareMediaKey(code)
+                        }
+                        return true
+                    }
+                }
+            }
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -2356,7 +2408,15 @@ class EchoPlaybackService : MediaLibraryService() {
             ContextCompat.registerReceiver(
                 this,
                 carMediaCommandReceiver,
-                IntentFilter("com.android.music.musicservicecommand"),
+                IntentFilter().apply {
+                    addAction("com.android.music.musicservicecommand")
+                    addAction("com.android.music.musicservicecommand.next")
+                    addAction("com.android.music.musicservicecommand.previous")
+                    addAction("com.android.music.musicservicecommand.togglepause")
+                    addAction("com.android.music.musicservicecommand.play")
+                    addAction("com.android.music.musicservicecommand.pause")
+                    addAction("com.android.music.musicservicecommand.stop")
+                },
                 ContextCompat.RECEIVER_EXPORTED,
             )
         } catch (_: Exception) {
@@ -4781,8 +4841,18 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private val carMediaCommandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != "com.android.music.musicservicecommand") return
-            val cmd = intent.getStringExtra("command")?.trim()?.lowercase().orEmpty()
+            val action = intent?.action ?: return
+            val cmd = when (action) {
+                "com.android.music.musicservicecommand" ->
+                    intent.getStringExtra("command")?.trim()?.lowercase().orEmpty()
+                "com.android.music.musicservicecommand.next" -> "next"
+                "com.android.music.musicservicecommand.previous" -> "previous"
+                "com.android.music.musicservicecommand.togglepause" -> "togglepause"
+                "com.android.music.musicservicecommand.play" -> "play"
+                "com.android.music.musicservicecommand.pause" -> "pause"
+                "com.android.music.musicservicecommand.stop" -> "stop"
+                else -> ""
+            }
             when (cmd) {
                 "next" -> mainHandler.post { handleSkipNextNative() }
                 "previous", "prev" -> mainHandler.post { handleSkipPreviousNative() }
@@ -4797,8 +4867,12 @@ class EchoPlaybackService : MediaLibraryService() {
 
     fun handleHardwareMediaKey(keyCode: Int) = mainHandler.post {
         when (keyCode) {
-            android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> handleSkipNextNative()
-            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> handleSkipPreviousNative()
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+            android.view.KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,
+            -> handleSkipNextNative()
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            android.view.KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,
+            -> handleSkipPreviousNative()
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> play()
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> pause()
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,

@@ -16,7 +16,9 @@ import iconCode from '@iconify/icons-tabler/code';
 import iconFileImport from '@iconify/icons-tabler/file-import';
 import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
-import { usePluginsStore } from '@/stores/plugins';
+import iconQrcode from '@iconify/icons-tabler/qrcode';
+import iconPlus from '@iconify/icons-tabler/plus';
+import { isDefaultRegistryEntry, usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -49,13 +51,46 @@ const activeSubTab = computed<HubSubTab>({
   },
 });
 const selectedCategory = ref<'all' | MelunePluginCategory>('all');
+const selectedRegistryUrl = ref<string>('all');
 const showMenuPanel = ref(false);
 const sourceInput = ref('');
 const adding = ref(false);
+const scanningQr = ref(false);
 const checkingAll = ref(false);
 const localBundleInputRef = ref<HTMLInputElement | null>(null);
 const exportingAll = ref(false);
 const importingBundle = ref(false);
+
+async function handleScanSourceQr() {
+  if (scanningQr.value) return;
+  echoSystem.haptic('light');
+  scanningQr.value = true;
+  try {
+    const res = await echoSystem.scanQrCode();
+    if (res.cancelled || !res.content) return;
+    const raw = String(res.content).trim();
+    if (parseMeluneExtensionDeepLink(raw)) {
+      const ok = await plugins.handleDeepLinkUri(raw);
+      if (ok) showMenuPanel.value = false;
+      return;
+    }
+    const saved = await plugins.addOrRefreshRegistry(raw);
+    echoSystem.haptic('success');
+    ui.showToast(`扫码导入扩展源「${saved.name}」（${saved.plugins.length} 款）`, 3200);
+    activeSubTab.value = 'store';
+    selectedRegistryUrl.value = saved.url;
+    showMenuPanel.value = false;
+  } catch (err: any) {
+    ui.showToast(err?.message || '二维码不是有效的弥音扩展源链接', 3200);
+  } finally {
+    scanningQr.value = false;
+  }
+}
+
+function openLanQuickTransfer() {
+  echoSystem.haptic('light');
+  ui.lanTransferModalOpen = true;
+}
 
 function triggerLocalBundlePick() {
   echoSystem.haptic('light');
@@ -84,21 +119,42 @@ interface StoreItem {
   manifest: MelunePluginManifest;
   registryUrl: string;
   registryName: string;
+  isOfficial: boolean;
 }
 
 const isIosPlatform = computed(() => isIosUiMode());
+const thirdPartyRegistries = computed(() => plugins.registries.filter((r) => !isDefaultRegistryEntry(r)));
 
 const allStoreItems = computed<StoreItem[]>(() => {
   const seen = new Map<string, StoreItem>();
+  const filterUrl = selectedRegistryUrl.value;
   for (const reg of plugins.registries) {
+    const official = isDefaultRegistryEntry(reg);
+    if (filterUrl === 'official') {
+      if (!official) continue;
+    } else if (filterUrl !== 'all' && reg.url !== filterUrl) {
+      continue;
+    }
     for (const plg of reg.plugins) {
       if (isIosPlatform.value && Array.isArray(plg.platforms) && plg.platforms.length > 0 && !plg.platforms.includes('ios')) {
         continue;
       }
-      if (!seen.has(plg.id)) {
-        seen.set(plg.id, { manifest: plg, registryUrl: reg.url, registryName: reg.name });
+      if ((filterUrl !== 'all' && filterUrl !== 'official') || !seen.has(plg.id)) {
+        seen.set(`${reg.url}::${plg.id}`, {
+          manifest: plg,
+          registryUrl: reg.url,
+          registryName: reg.name,
+          isOfficial: official,
+        });
       }
     }
+  }
+  if (filterUrl === 'all' || filterUrl === 'official') {
+    const dedup = new Map<string, StoreItem>();
+    for (const item of seen.values()) {
+      if (!dedup.has(item.manifest.id)) dedup.set(item.manifest.id, item);
+    }
+    return Array.from(dedup.values());
   }
   return Array.from(seen.values());
 });
@@ -410,6 +466,27 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </button>
       </div>
 
+      <!-- LAN Phone QR Transfer (Car / TV / Mobile zero-typing import for long URLs & .melune/.js files) -->
+      <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+            <Icon :icon="iconQrcode" class="w-4.5 h-4.5" />
+          </div>
+          <div class="min-w-0">
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">手机扫码传源 / 传文件</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">车机免手打长链接：同 Wi-Fi 手机扫码直传插件源、脚本 URL 或 .melune 包</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+          data-open-lan-transfer-btn
+          @click="openLanQuickTransfer"
+        >
+          弹出二维码
+        </button>
+      </div>
+
       <!-- 1-Tap Export All Installed Plugins Backup (.melune-pack.json) -->
       <div v-if="plugins.installed.length > 0" class="pt-3 am-hairline-t flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 min-w-0">
@@ -453,107 +530,134 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </button>
       </div>
 
-      <!-- Developer-Only Source Manager & Safe Mode -->
-      <template v-if="plugins.developerMode">
-        <div class="pt-3 am-hairline-t space-y-3">
-          <div class="flex items-center justify-between">
-            <span class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('plugins.manageSources') }}</span>
+      <!-- Multi-Source Custom Plugin Registries (Directly Accessible to All Users!) -->
+      <div class="pt-3 am-hairline-t space-y-3" data-multi-source-manager>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('plugins.manageSources') }}</span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="h-7 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[11px] font-semibold border-0 inline-flex items-center gap-1 am-tap"
+              :disabled="scanningQr"
+              data-scan-source-qr-btn
+              @click="handleScanSourceQr"
+            >
+              <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
+              <span>{{ scanningQr ? '识别中…' : '扫码添源' }}</span>
+            </button>
             <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]">
               melune-ext/v1
             </span>
           </div>
-
-          <div class="flex items-center gap-2">
-            <input
-              v-model="sourceInput"
-              type="text"
-              :placeholder="t('plugins.sourcePlaceholder')"
-              class="flex-1 min-w-0 h-9.5 rounded-full bg-[var(--bg-subtle)] px-3.5 text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
-              @keydown.enter="handleImportSource"
-            />
-            <button
-              type="button"
-              class="h-9.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
-              :disabled="adding || !sourceInput.trim()"
-              @click="handleImportSource"
-            >
-              {{ adding ? '…' : t('plugins.addSource') }}
-            </button>
-          </div>
-
-          <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0" data-third-party-plugin-disclaimer>
-            免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均与弥音及作者无关，请仅添加来自可信开发者的源。
-          </p>
-
-          <div
-            v-if="plugins.registries.length"
-            class="rounded-2xl bg-[var(--bg-subtle)]/50 divide-y divide-[var(--hairline)] overflow-hidden"
-          >
-            <div
-              v-for="reg in plugins.registries"
-              :key="reg.url"
-              class="px-3.5 py-2.5 flex items-center justify-between gap-2"
-            >
-              <div class="min-w-0 flex-1">
-                <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</div>
-                <div class="text-[11px] text-[var(--text-tertiary)] truncate">
-                  {{ reg.plugins.length }} 款 · {{ reg.id }}
-                </div>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap"
-                  :disabled="plugins.syncingRegistryUrl === reg.url"
-                  @click="handleRefreshRegistry(reg.url)"
-                >
-                  <Icon
-                    :icon="iconRefresh"
-                    class="w-3.5 h-3.5"
-                    :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
-                  />
-                </button>
-                <button
-                  type="button"
-                  class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
-                  @click="plugins.copyShareLink(reg.url)"
-                >
-                  <Icon :icon="iconShare" class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[#ff3b30] am-tap"
-                  @click="echoSystem.haptic('light'); plugins.removeRegistry(reg.url)"
-                >
-                  <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <button
-            v-if="!plugins.hasDefaultRegistry"
-            type="button"
-            class="w-full h-9.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
-            @click="handleRestoreDefault"
-          >
-            <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text" />
-            <span>{{ t('plugins.restoreDefaultSource') }} ({{ DEFAULT_PLUGIN_REGISTRY_REPO }})</span>
-          </button>
-
-          <label class="pt-3 am-hairline-t flex items-center justify-between gap-3 cursor-pointer">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('plugins.safeMode') }}</div>
-              <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('plugins.safeModeSub') }}</div>
-            </div>
-            <input
-              :checked="plugins.safeMode"
-              type="checkbox"
-              class="ios-switch shrink-0"
-              @change="echoSystem.haptic('selection'); plugins.setSafeMode(!plugins.safeMode)"
-            />
-          </label>
         </div>
+
+        <div class="flex items-center gap-2">
+          <input
+            v-model="sourceInput"
+            type="text"
+            :placeholder="t('plugins.sourcePlaceholder')"
+            class="flex-1 min-w-0 h-9.5 rounded-full bg-[var(--bg-subtle)] px-3.5 text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
+            data-mobile-add-source-input
+            @keydown.enter="handleImportSource"
+          />
+          <button
+            type="button"
+            class="h-9.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+            :disabled="adding || !sourceInput.trim()"
+            data-mobile-add-source-submit
+            @click="handleImportSource"
+          >
+            {{ adding ? '…' : t('plugins.addSource') }}
+          </button>
+        </div>
+
+        <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0" data-third-party-plugin-disclaimer>
+          免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均由对应开发者独立维护，与弥音及作者无关，请仅添加可信源。
+        </p>
+
+        <div
+          v-if="plugins.registries.length"
+          class="rounded-2xl bg-[var(--bg-subtle)]/50 divide-y divide-[var(--hairline)] overflow-hidden"
+        >
+          <div
+            v-for="reg in plugins.registries"
+            :key="reg.url"
+            class="px-3.5 py-2.5 flex items-center justify-between gap-2"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</span>
+                <span
+                  class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
+                  :class="
+                    isDefaultRegistryEntry(reg)
+                      ? 'bg-[var(--accent)]/14 am-accent-text'
+                      : 'bg-[#ff9500]/14 text-[#b45309] dark:text-[#fbbf24]'
+                  "
+                >
+                  {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
+                </span>
+              </div>
+              <div class="text-[11px] text-[var(--text-tertiary)] truncate">
+                {{ reg.plugins.length }} 款 · {{ reg.id }}
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap"
+                :disabled="plugins.syncingRegistryUrl === reg.url"
+                @click="handleRefreshRegistry(reg.url)"
+              >
+                <Icon
+                  :icon="iconRefresh"
+                  class="w-3.5 h-3.5"
+                  :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
+                />
+              </button>
+              <button
+                type="button"
+                class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
+                @click="plugins.copyShareLink(reg.url)"
+              >
+                <Icon :icon="iconShare" class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[#ff3b30] am-tap"
+                @click="echoSystem.haptic('light'); plugins.removeRegistry(reg.url)"
+              >
+                <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button
+          v-if="!plugins.hasDefaultRegistry"
+          type="button"
+          class="w-full h-9.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
+          @click="handleRestoreDefault"
+        >
+          <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text" />
+          <span>{{ t('plugins.restoreDefaultSource') }} ({{ DEFAULT_PLUGIN_REGISTRY_REPO }})</span>
+        </button>
+      </div>
+
+      <!-- Developer-Only Safe Mode -->
+      <template v-if="plugins.developerMode">
+        <label class="pt-3 am-hairline-t flex items-center justify-between gap-3 cursor-pointer">
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('plugins.safeMode') }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('plugins.safeModeSub') }}</div>
+          </div>
+          <input
+            :checked="plugins.safeMode"
+            type="checkbox"
+            class="ios-switch shrink-0"
+            @change="echoSystem.haptic('selection'); plugins.setSafeMode(!plugins.safeMode)"
+          />
+        </label>
       </template>
     </section>
 
@@ -752,6 +856,68 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </div>
       </section>
 
+      <!-- Multi-Source Store Quick Bar & Source Filter Pills -->
+      <div class="am-hscroll flex items-center gap-2 pb-0.5" data-mobile-store-sources-bar>
+        <button
+          type="button"
+          class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+          data-store-quick-add-source-btn
+          @click="echoSystem.haptic('selection'); showMenuPanel = true"
+        >
+          <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text" />
+          <span>添加扩展源</span>
+        </button>
+        <button
+          type="button"
+          class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+          data-store-quick-lan-transfer-btn
+          @click="openLanQuickTransfer"
+        >
+          <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
+          <span>扫码传源/文件</span>
+        </button>
+        <template v-if="thirdPartyRegistries.length > 0">
+          <button
+            type="button"
+            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
+            :class="
+              selectedRegistryUrl === 'all'
+                ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                : 'bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-xs'
+            "
+            @click="echoSystem.haptic('selection'); selectedRegistryUrl = 'all'"
+          >
+            全部源
+          </button>
+          <button
+            type="button"
+            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
+            :class="
+              selectedRegistryUrl === 'official'
+                ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                : 'bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-xs'
+            "
+            @click="echoSystem.haptic('selection'); selectedRegistryUrl = 'official'"
+          >
+            官方精选
+          </button>
+          <button
+            v-for="reg in thirdPartyRegistries"
+            :key="`src-pill-${reg.url}`"
+            type="button"
+            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
+            :class="
+              selectedRegistryUrl === reg.url
+                ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                : 'bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-xs'
+            "
+            @click="echoSystem.haptic('selection'); selectedRegistryUrl = reg.url"
+          >
+            {{ reg.name }}
+          </button>
+        </template>
+      </div>
+
       <!-- Horizontal Category Pills -->
       <div class="am-hscroll flex items-center gap-2 pb-0.5">
         <button
@@ -822,6 +988,17 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="text-[15.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
                 {{ item.manifest.name }}
+              </span>
+              <span
+                class="px-1.5 py-[1px] rounded-full text-[9.5px] font-bold shrink-0"
+                :class="
+                  item.isOfficial
+                    ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                    : 'bg-[#ff9500]/14 text-[#b45309] dark:text-[#fbbf24]'
+                "
+                data-store-item-origin-badge
+              >
+                {{ item.isOfficial ? '官方' : `第三方 · ${item.registryName}` }}
               </span>
               <span
                 v-if="plugins.developerMode"

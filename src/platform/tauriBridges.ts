@@ -236,6 +236,7 @@ export interface DesktopWindowState {
   maximized: boolean;
   fullscreen: boolean;
   miniMode?: boolean;
+  miniAlwaysOnTop?: boolean;
   platform: 'windows' | 'macos' | 'linux' | string;
 }
 

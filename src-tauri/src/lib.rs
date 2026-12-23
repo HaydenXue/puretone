@@ -3,6 +3,7 @@ mod connect;
 mod http;
 mod local_media;
 mod storage;
+mod taskbar;
 mod updater;
 mod web_auth;
 
@@ -59,6 +60,7 @@ pub struct DesktopWindowState {
     pub maximized: bool,
     pub fullscreen: bool,
     pub mini_mode: bool,
+    pub mini_always_on_top: bool,
     pub platform: String,
 }
 
@@ -129,6 +131,7 @@ pub struct OpenedResult {
 
 const MINI_GEOMETRY_KV_KEY: &str = "desktop.windowGeometry.mini.v1";
 const MINI_MODE_ON_EXIT_KV_KEY: &str = "desktop.mini_mode_on_exit";
+const MINI_ALWAYS_ON_TOP_KV_KEY: &str = "desktop.mini_always_on_top";
 const LYRICS_GEOMETRY_KV_KEY: &str = "desktop.windowGeometry.lyrics.v1";
 const MINI_DEFAULT_HEIGHT: f64 = 136.0;
 const MINI_MIN_HEIGHT: f64 = 124.0;
@@ -162,6 +165,7 @@ pub struct DesktopAppState {
     pub close_to_tray: AtomicBool,
     pub tray_hint_emitted: AtomicBool,
     pub mini_mode: AtomicBool,
+    pub mini_always_on_top: AtomicBool,
     pub lyrics_locked: AtomicBool,
     pub menubar_lyrics_enabled: AtomicBool,
     pub audio_cache_dir: PathBuf,
@@ -180,6 +184,7 @@ impl DesktopAppState {
             close_to_tray: AtomicBool::new(true),
             tray_hint_emitted: AtomicBool::new(false),
             mini_mode: AtomicBool::new(false),
+            mini_always_on_top: AtomicBool::new(true),
             lyrics_locked: AtomicBool::new(false),
             menubar_lyrics_enabled: AtomicBool::new(true),
             audio_cache_dir,
@@ -258,6 +263,30 @@ pub fn parse_persisted_mini_mode(raw: Option<&str>) -> bool {
         raw.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
         Some("true" | "1" | "yes")
     )
+}
+
+pub fn parse_persisted_mini_always_on_top(raw: Option<&str>) -> bool {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("false" | "0" | "no") => false,
+        _ => true,
+    }
+}
+
+fn load_persisted_mini_always_on_top(app: &AppHandle) -> bool {
+    let Some(storage) = app.try_state::<Arc<StorageState>>() else {
+        return true;
+    };
+    let raw = storage.kv_get(MINI_ALWAYS_ON_TOP_KV_KEY).ok().flatten();
+    parse_persisted_mini_always_on_top(raw.as_deref())
+}
+
+fn save_persisted_mini_always_on_top(app: &AppHandle, enabled: bool) {
+    if let Some(ds) = app.try_state::<DesktopAppState>() {
+        ds.mini_always_on_top.store(enabled, Ordering::Relaxed);
+    }
+    if let Some(storage) = app.try_state::<Arc<StorageState>>() {
+        let _ = storage.kv_set(MINI_ALWAYS_ON_TOP_KV_KEY, if enabled { "true" } else { "false" });
+    }
 }
 
 fn load_persisted_mini_mode(app: &AppHandle) -> bool {
@@ -418,15 +447,21 @@ fn current_platform_name() -> &'static str {
 }
 
 fn read_window_state(app: &AppHandle) -> DesktopWindowState {
-    let mini_mode = app
+    let (mini_mode, mini_always_on_top) = app
         .try_state::<DesktopAppState>()
-        .map(|ds| ds.mini_mode.load(Ordering::Relaxed))
-        .unwrap_or(false);
+        .map(|ds| {
+            (
+                ds.mini_mode.load(Ordering::Relaxed),
+                ds.mini_always_on_top.load(Ordering::Relaxed),
+            )
+        })
+        .unwrap_or((false, true));
     if let Some(win) = app.get_webview_window("main") {
         DesktopWindowState {
             maximized: win.is_maximized().unwrap_or(false),
             fullscreen: win.is_fullscreen().unwrap_or(false),
             mini_mode,
+            mini_always_on_top,
             platform: current_platform_name().to_string(),
         }
     } else {
@@ -434,6 +469,7 @@ fn read_window_state(app: &AppHandle) -> DesktopWindowState {
             maximized: false,
             fullscreen: false,
             mini_mode,
+            mini_always_on_top,
             platform: current_platform_name().to_string(),
         }
     }
@@ -619,12 +655,17 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
         }
 
         let persisted_mini = load_persisted_mini_geometry(app);
+        let persisted_pinned = load_persisted_mini_always_on_top(app);
+        ds.mini_always_on_top.store(persisted_pinned, Ordering::Relaxed);
         let mini_h = persisted_mini
             .as_ref()
             .map(|g| g.height.clamp(MINI_MIN_HEIGHT, MINI_MAX_HEIGHT))
             .unwrap_or(MINI_DEFAULT_HEIGHT);
 
         let _ = win.set_fullscreen(false);
+        // Lock manual resize & maximize in Mini mode so dragging to screen edges NEVER triggers Windows Snap maximize (#75/#76)
+        let _ = win.set_maximizable(false);
+        let _ = win.set_resizable(false);
         let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(320.0, MINI_MIN_HEIGHT))));
         let _ = win.set_size(Size::Logical(LogicalSize::new(364.0, mini_h)));
         if let Some(mini_geo) = persisted_mini {
@@ -635,13 +676,15 @@ fn set_mini_mode_internal(app: &AppHandle, enabled: bool) -> DesktopWindowState 
                 let _ = win.set_position(LogicalPosition::new(clamped_x, clamped_y));
             }
         }
-        let _ = win.set_always_on_top(true);
+        let _ = win.set_always_on_top(persisted_pinned);
         ds.mini_mode.store(true, Ordering::Relaxed);
         save_persisted_mini_mode(app, true);
     } else {
         // Persist user's dragged Mini window position before restoring main window geometry!
         save_persisted_mini_geometry(app, &win, true);
         let _ = win.set_always_on_top(false);
+        let _ = win.set_resizable(true);
+        let _ = win.set_maximizable(true);
         let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(980.0, 640.0))));
         let saved = ds.saved_geometry.lock().ok().and_then(|mut g| g.take());
         if let Some(geo) = saved {
@@ -736,7 +779,7 @@ fn echo_sys_launch_flags(
         pending_open_plugin_id: None,
         pending_plugin_bundle: bundle,
         version_name: app.package_info().version.to_string(),
-        version_code: 96,
+        version_code: 97,
         os: host.os,
         arch: host.arch,
         native_arch: host.native_arch,
@@ -1104,9 +1147,11 @@ async fn echo_sys_set_mini_size(app: AppHandle, height: f64) -> Result<(), Strin
 
 #[tauri::command]
 async fn echo_sys_set_mini_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    save_persisted_mini_always_on_top(&app, enabled);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_always_on_top(enabled);
     }
+    let _ = app.emit("echo-sys://window-state", read_window_state(&app));
     Ok(enabled)
 }
 
@@ -1366,6 +1411,7 @@ fn echo_sys_sync_tray_state(
         };
         let _ = win.set_background_color(Some(bg));
     }
+    taskbar::update_taskbar_playing(&app, payload.is_playing);
     let _ = app.emit("echo-sys://tray-menu-state", payload);
 }
 
@@ -1850,6 +1896,13 @@ pub fn run() {
             }
 
             let _ = setup_tray(&handle);
+            taskbar::install_taskbar_toolbar(&handle);
+
+            // Hydrate persisted mini always-on-top preference before restoring mini mode (#76)
+            let saved_pin = load_persisted_mini_always_on_top(&handle);
+            if let Some(ds) = handle.try_state::<DesktopAppState>() {
+                ds.mini_always_on_top.store(saved_pin, Ordering::Relaxed);
+            }
 
             // Restore mini window mode on startup if user exited while in mini mode (Issue #76)
             if load_persisted_mini_mode(&handle) {
@@ -1905,6 +1958,11 @@ pub fn run() {
                         save_persisted_mini_geometry(&win_handle, &win_ref, false);
                     }
                     WindowEvent::Resized(_) => {
+                        if let Some(ds) = win_handle.try_state::<DesktopAppState>() {
+                            if ds.mini_mode.load(Ordering::Relaxed) && win_ref.is_maximized().unwrap_or(false) {
+                                let _ = win_ref.unmaximize();
+                            }
+                        }
                         save_persisted_mini_geometry(&win_handle, &win_ref, false);
                         #[cfg(target_os = "windows")]
                         {

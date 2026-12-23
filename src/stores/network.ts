@@ -48,13 +48,18 @@ export function notifyNetworkAlive(): void {
   }
 }
 
+export type NetworkTransportType = 'wifi' | 'cellular' | 'ethernet' | 'unknown';
+
 export const useNetworkStore = defineStore('network', () => {
   const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
+  const connectionType = ref<NetworkTransportType>('unknown');
+  const isMetered = ref<boolean>(false);
   const slowRequestCount = ref<number>(0);
   const lastRecoveredAt = ref<number>(0);
   const lastOfflineAt = ref<number>(0);
 
   const isWeakNetwork = computed(() => isOnline.value && slowRequestCount.value > 0);
+  const isCellular = computed(() => connectionType.value === 'cellular');
 
   let initialized = false;
   let unsubSlow: (() => void) | null = null;
@@ -102,10 +107,24 @@ export const useNetworkStore = defineStore('network', () => {
     lastRecoveredAt.value = Date.now();
   }
 
+  function applyTransport(transport?: NetworkTransportType, metered?: boolean) {
+    if (transport === 'wifi' || transport === 'cellular' || transport === 'ethernet' || transport === 'unknown') {
+      connectionType.value = transport;
+    }
+    if (typeof metered === 'boolean') {
+      isMetered.value = metered;
+    } else if (transport === 'cellular') {
+      isMetered.value = true;
+    } else if (transport === 'wifi' || transport === 'ethernet') {
+      isMetered.value = false;
+    }
+  }
+
   async function syncNativeNetworkStatus(): Promise<boolean> {
     try {
       const res = await echoSystem.getNetworkStatus();
       const online = Boolean(res?.online);
+      applyTransport(res?.transport, res?.isMetered);
       if (online) {
         if (!isOnline.value || pendingOfflineTimer !== null) {
           setOnline(true);
@@ -156,6 +175,7 @@ export const useNetworkStore = defineStore('network', () => {
     unsubAlive = registerNetworkAliveObserver(handleNetworkAlive);
     void echoSystem
       .onNetworkStatusChange((ev) => {
+        applyTransport(ev.transport, ev.isMetered);
         if (ev.online) {
           setOnline(true);
         } else {
@@ -200,11 +220,15 @@ export const useNetworkStore = defineStore('network', () => {
 
   return {
     isOnline,
+    connectionType,
+    isMetered,
+    isCellular,
     slowRequestCount,
     isWeakNetwork,
     lastRecoveredAt,
     lastOfflineAt,
     setOnline,
+    applyTransport,
     applySlowDelta,
     triggerRecoverySignal,
     syncNativeNetworkStatus,

@@ -118,7 +118,7 @@ async function copyDiagnostics() {
               {{ t('app.slogan') }}
             </p>
             <p class="m-0 mt-1.5 text-[12px] text-[var(--text-secondary)]">
-              免费开源 · 纯端侧直连零广告 · 严禁倒卖与收费分发
+              GPL-3.0 永久免费 · 零广告 · 不接受任何商业合作或捐赠 · 严禁倒卖
             </p>
           </div>
 
@@ -155,6 +155,34 @@ async function copyDiagnostics() {
                   </div>
                 </div>
                 <Icon :icon="iconCopy" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="p-3.5 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--hairline)] flex flex-wrap items-center justify-between gap-3"
+            data-melune-contributors-wall
+          >
+            <div class="min-w-0 flex-1">
+              <div class="text-[13px] font-bold text-[var(--text-primary)]">开源共建与致谢 · Contributors</div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                欢迎提交 PR 或发布第三方插件源，合并后将在发版日志与致谢名单中永久署名
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                class="dt-spring-press h-8 px-3 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold cursor-pointer"
+                @click="openUrl(`${APP_REPO_URL}/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`)"
+              >
+                新手任务
+              </button>
+              <button
+                type="button"
+                class="dt-ghost-btn !h-8 !px-3 !rounded-full !text-[11.5px]"
+                @click="openUrl(`${APP_REPO_URL}/graphs/contributors`)"
+              >
+                贡献者榜
               </button>
             </div>
           </div>

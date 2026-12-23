@@ -9,7 +9,7 @@ import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconMusic from '@iconify/icons-tabler/music';
 import type { PlaylistActionContext, Song } from '@/types/music';
-import { kugouApi } from '@/services/kugou/kugouEngine';
+import { buildDailySongCanonicalKey, deduplicateDailySongs, kugouApi } from '@/services/kugou/kugouEngine';
 import {
   readDailyRecommendSnapshot,
   writeDailyRecommendSnapshot,
@@ -17,6 +17,7 @@ import {
 import { useAccountsStore } from '@/stores/accounts';
 import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
+import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import { useDailyDislike } from '@/composables/useDailyDislike';
@@ -26,12 +27,32 @@ const router = useRouter();
 const accounts = useAccountsStore();
 const network = useNetworkStore();
 const player = usePlayerStore();
+const ui = useUiStore();
 const { t } = useI18n();
 const { compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 const dailyDislike = useDailyDislike();
 const songs = ref<Song[]>([]);
 const loading = ref(true);
+const refreshingBatch = ref(false);
 const loadError = ref(false);
+const batchIndex = ref(0);
+const seenBatchKeys = new Set<string>();
+
+function rememberBatchSongs(list: readonly Song[]) {
+  for (const s of list) {
+    const h = String(s.hash || s.id || '').trim().toLowerCase();
+    if (h) seenBatchKeys.add(h);
+    const c = buildDailySongCanonicalKey(s);
+    if (c) seenBatchKeys.add(c);
+  }
+}
+
+function getRecentHashes(): string[] {
+  return player.recentPlays
+    .slice(0, 48)
+    .map((s) => String(s.hash || s.id || '').trim().toLowerCase())
+    .filter(Boolean);
+}
 
 const now = new Date();
 const todayDay = String(now.getDate()).padStart(2, '0');
@@ -49,19 +70,24 @@ const heroCovers = computed(() =>
 async function loadDaily(forceRefresh = false) {
   await dailyDislike.ensureDislikedLoaded();
   const uid = accounts.activeAccount?.userid || '';
+  const recentHashes = getRecentHashes();
   loadError.value = false;
   if (!forceRefresh && uid && !songs.value.length) {
     const cached = await readDailyRecommendSnapshot(uid);
     if (cached?.length) {
-      songs.value = dailyDislike.filterDailySongs(cached);
+      const dedupCached = deduplicateDailySongs(dailyDislike.filterDailySongs(cached), { recentHashes });
+      songs.value = dedupCached;
+      rememberBatchSongs(dedupCached);
       loading.value = false;
     }
   }
   if (!songs.value.length) loading.value = true;
   try {
-    const fresh = await kugouApi.getEverydayRecommend();
+    const fresh = await kugouApi.getEverydayRecommend({ recentHashes });
     if (fresh.length > 0) {
-      songs.value = dailyDislike.filterDailySongs(fresh);
+      const filtered = dailyDislike.filterDailySongs(fresh);
+      songs.value = filtered;
+      rememberBatchSongs(filtered);
       if (uid) void writeDailyRecommendSnapshot(uid, fresh);
     } else if (!songs.value.length) {
       loadError.value = true;
@@ -70,6 +96,36 @@ async function loadDaily(forceRefresh = false) {
     if (!songs.value.length) loadError.value = true;
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadFreshBatch() {
+  if (refreshingBatch.value || loading.value) return;
+  refreshingBatch.value = true;
+  await dailyDislike.ensureDislikedLoaded();
+  const recentHashes = getRecentHashes();
+  rememberBatchSongs(songs.value);
+  try {
+    const nextBatch = await kugouApi.getFreshDailyBatch({
+      seedSongs: [...player.recentPlays.slice(0, 12), ...songs.value.slice(0, 12)],
+      recentHashes,
+      excludeKeys: seenBatchKeys,
+      batchIndex: batchIndex.value,
+      limit: 30,
+    });
+    batchIndex.value += 1;
+    const filtered = dailyDislike.filterDailySongs(nextBatch);
+    if (filtered.length > 0) {
+      songs.value = filtered;
+      rememberBatchSongs(filtered);
+      ui.showToast(`已为你换一批 ${filtered.length} 首新精选`);
+    } else {
+      ui.showToast('当前已无更多新曲，稍后再试');
+    }
+  } catch {
+    ui.showToast('换一批失败，请检查网络连接');
+  } finally {
+    refreshingBatch.value = false;
   }
 }
 
@@ -193,10 +249,10 @@ function shufflePlay() {
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5 max-w-md">
+            <div class="grid grid-cols-3 gap-2 max-w-md">
               <button
                 type="button"
-                class="h-11 rounded-[14px] daily-btn-primary text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
+                class="h-11 rounded-[14px] daily-btn-primary text-[14px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
                 :disabled="!songs.length"
                 @click="player.playQueue(songs, 0)"
               >
@@ -205,12 +261,22 @@ function shufflePlay() {
               </button>
               <button
                 type="button"
-                class="h-11 rounded-[14px] daily-btn-secondary text-[14.5px] font-semibold flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
+                class="h-11 rounded-[14px] daily-btn-secondary text-[14px] font-semibold flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
                 :disabled="!songs.length"
                 @click="shufflePlay"
               >
                 <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
                 <span>{{ t('common.shuffle') }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-11 rounded-[14px] daily-btn-secondary text-[14px] font-semibold flex items-center justify-center gap-1.5 am-tap disabled:opacity-45"
+                :disabled="refreshingBatch || loading"
+                data-daily-fresh-batch-btn
+                @click="loadFreshBatch"
+              >
+                <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': refreshingBatch }" />
+                <span>{{ refreshingBatch ? '换新中' : '换一批' }}</span>
               </button>
             </div>
           </div>

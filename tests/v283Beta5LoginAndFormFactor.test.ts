@@ -399,11 +399,11 @@ describe('v2.8.3-beta.6 QQ/Qishui Protocol Fixes, Collapsible Source Settings, 3
     const tauri = JSON.parse(readApp('src-tauri/tauri.conf.json'));
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
-    expect(pkg.version).toBe('2.8.7-beta.4');
-    expect(tauri.version).toBe('2.8.7-beta.4');
-    expect(gradle).toContain('versionCode 96');
-    expect(gradle).toContain('versionName "2.8.7-beta.4"');
-    expect(cargo).toContain('version = "2.8.7-beta.4"');
+    expect(pkg.version).toBe('2.8.7-beta.5');
+    expect(tauri.version).toBe('2.8.7-beta.5');
+    expect(gradle).toContain('versionCode 97');
+    expect(gradle).toContain('versionName "2.8.7-beta.5"');
+    expect(cargo).toContain('version = "2.8.7-beta.5"');
 
     if (fs.existsSync(path.join(PLUGINS_ROOT, 'plugins/melune-netease-cloud/index.js'))) {
       const reg = JSON.parse(fs.readFileSync(path.join(PLUGINS_ROOT, 'melune-registry.json'), 'utf8'));

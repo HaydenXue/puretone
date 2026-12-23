@@ -16,6 +16,8 @@ import iconPictureInPictureOff from '@iconify/icons-tabler/picture-in-picture-of
 import iconMinus from '@iconify/icons-tabler/minus';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconVolume from '@iconify/icons-tabler/volume';
+import iconVolume2 from '@iconify/icons-tabler/volume-2';
+import iconVolumeOff from '@iconify/icons-tabler/volume-off';
 import iconPlaylist from '@iconify/icons-tabler/playlist';
 import iconPin from '@iconify/icons-tabler/pin';
 import iconPinFilled from '@iconify/icons-tabler/pin-filled';
@@ -44,11 +46,43 @@ const scrubbing = ref(false);
 const scrubRatio = ref(0);
 const progressBarRef = ref<HTMLElement | null>(null);
 const volumeHudVisible = ref(false);
+const volumePopoverOpen = ref(false);
 const queueExpanded = ref(false);
 const fxExpanded = ref(false);
-const alwaysOnTop = ref(true);
+const alwaysOnTop = ref(desktop.windowState.miniAlwaysOnTop !== false);
 let volumeHudTimer: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
+
+watch(
+  () => desktop.windowState.miniAlwaysOnTop,
+  (val) => {
+    if (typeof val === 'boolean') {
+      alwaysOnTop.value = val;
+    }
+  },
+  { immediate: true },
+);
+
+const volumeIcon = computed(() => {
+  if (desktop.muted || desktop.volume <= 0.001) return iconVolumeOff;
+  if (desktop.volume < 0.5) return iconVolume2;
+  return iconVolume;
+});
+
+function onMiniMainDoubleClick(e: MouseEvent) {
+  const el = e.target as HTMLElement | null;
+  if (el && el.closest('button, input, a, [role="slider"], [data-mini-progress-bar], [data-mini-interactive]')) {
+    return;
+  }
+  void desktop.setMiniMode(false);
+}
+
+function onMiniVolumeInput(e: Event) {
+  const input = e.target as HTMLInputElement | null;
+  if (!input) return;
+  const val = Math.max(0, Math.min(1, Number(input.value) / 100));
+  desktop.setVolume(val);
+}
 
 function tick() {
   rafId = null;
@@ -294,7 +328,7 @@ function onWheelVolume(e: WheelEvent) {
     <div
       class="relative z-10 shrink-0 h-[108px] px-3.5 pt-2.5 pb-1 flex items-center gap-3"
       data-tauri-drag-region
-      @dblclick="desktop.setMiniMode(false)"
+      @dblclick="onMiniMainDoubleClick"
     >
       <!-- Cover -->
       <button
@@ -442,6 +476,55 @@ function onWheelVolume(e: WheelEvent) {
             >
               <Icon :icon="iconPlayerTrackNextFilled" class="w-4 h-4" />
             </button>
+
+            <!-- Compact Volume Control right beside Next (#76) -->
+            <div class="relative flex items-center" data-mini-interactive>
+              <button
+                type="button"
+                class="h-7 px-1.5 rounded-full border-0 inline-flex items-center gap-0.5 cursor-pointer transition-colors"
+                :class="
+                  volumePopoverOpen
+                    ? 'bg-[var(--dt-selected-row)] am-accent-text'
+                    : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
+                "
+                :title="`音量 ${Math.round(desktop.volume * 100)}%（点击展开 / 滚轮随时调节）`"
+                data-mini-volume-btn
+                @click.stop="volumePopoverOpen = !volumePopoverOpen"
+              >
+                <Icon :icon="volumeIcon" class="w-3.5 h-3.5 shrink-0" />
+                <span class="text-[10px] font-semibold tabular-nums leading-none">{{ Math.round(desktop.volume * 100) }}</span>
+              </button>
+
+              <div
+                v-if="volumePopoverOpen"
+                class="absolute bottom-8 left-1/2 -translate-x-1/2 z-40 px-2.5 py-2 rounded-xl bg-[var(--dt-window-bg)] border border-[var(--dt-hairline)] shadow-xl flex items-center gap-2"
+                data-mini-volume-popover
+                @click.stop
+              >
+                <button
+                  type="button"
+                  class="w-5 h-5 rounded border-0 bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0 p-0"
+                  :title="desktop.muted ? '取消静音' : '静音'"
+                  @click.stop="desktop.toggleMute()"
+                >
+                  <Icon :icon="volumeIcon" class="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  :value="Math.round(desktop.volume * 100)"
+                  class="w-20 h-1.5 accent-[var(--accent)] cursor-pointer"
+                  aria-label="迷你窗音量"
+                  data-mini-volume-slider
+                  @input="onMiniVolumeInput"
+                />
+                <span class="text-[10px] font-bold tabular-nums text-[var(--text-secondary)] w-7 text-right">
+                  {{ Math.round(desktop.volume * 100) }}%
+                </span>
+              </div>
+            </div>
           </div>
 
           <div class="flex items-center gap-0.5 shrink-0">

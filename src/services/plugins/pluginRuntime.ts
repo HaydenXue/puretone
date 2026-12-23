@@ -242,6 +242,31 @@ const ALLOWED_KUGOU_PLUGIN_ROUTES = new Set<string>([
 ]);
 
 const MAX_PLUGIN_LOGS = 20;
+const PINNED_AUDIO_STORAGE_KEY = 'ext.pinnedAudio.v1';
+const MAX_HOST_PINNED_AUDIO = 200;
+
+const SUSPICIOUS_ACCOMPANY_OR_COVER_RE =
+  /(?:伴奏|纯音乐|消音|卡拉\s*ok|ktv|instrumental|off\s*vocal|backing\s*track|karaoke|翻唱|cover|dj版|dj\s*remix|串烧)/i;
+
+export function buildPinnedAudioTrackKey(
+  song: Pick<Song, 'hash' | 'id' | 'title' | 'artist'>,
+): string {
+  const hash = String(song?.hash || '').trim().toLowerCase();
+  if (hash) return `hash:${hash}`;
+  const id = String(song?.id || '').trim().toLowerCase();
+  if (id) return `id:${id}`;
+  const title = String(song?.title || '').trim().toLowerCase();
+  const artist = String(song?.artist || '').trim().toLowerCase();
+  return title || artist ? `meta:${title}|${artist}` : '';
+}
+
+export function isSuspiciousAccompanyOrCoverTitle(targetTitle: string, candidateTitle: string): boolean {
+  const target = String(targetTitle || '').trim();
+  const cand = String(candidateTitle || '').trim();
+  if (!cand) return false;
+  if (SUSPICIOUS_ACCOMPANY_OR_COVER_RE.test(target)) return false;
+  return SUSPICIOUS_ACCOMPANY_OR_COVER_RE.test(cand);
+}
 
 interface LoadedPluginEntry {
   id: string;
@@ -1431,7 +1456,49 @@ class MelunePluginRuntime {
     return list;
   }
 
+  private hostPinnedLoaded = false;
+  private hostPinnedMap = new Map<string, PinnedSource>();
+
+  private async ensureHostPinnedLoaded(): Promise<void> {
+    if (this.hostPinnedLoaded) return;
+    this.hostPinnedLoaded = true;
+    try {
+      const parsed = await echoSystem.kvGetJson<Record<string, PinnedSource>>(PINNED_AUDIO_STORAGE_KEY, {});
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [key, val] of Object.entries(parsed)) {
+          if (key && val && typeof val === 'object') {
+            this.hostPinnedMap.set(key, val);
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted pin cache
+    }
+  }
+
+  private async persistHostPinned(): Promise<void> {
+    try {
+      while (this.hostPinnedMap.size > MAX_HOST_PINNED_AUDIO) {
+        const oldest = this.hostPinnedMap.keys().next().value;
+        if (!oldest) break;
+        this.hostPinnedMap.delete(oldest);
+      }
+      const obj: Record<string, PinnedSource> = {};
+      for (const [k, v] of this.hostPinnedMap.entries()) {
+        obj[k] = v;
+      }
+      await echoSystem.kvSetJson(PINNED_AUDIO_STORAGE_KEY, obj);
+    } catch {
+      // non-fatal
+    }
+  }
+
   async getPinnedAudio(song: Song): Promise<PinnedSource | null> {
+    await this.ensureHostPinnedLoaded();
+    const key = buildPinnedAudioTrackKey(song);
+    if (key && this.hostPinnedMap.has(key)) {
+      return this.hostPinnedMap.get(key) || null;
+    }
     for (const resolver of this.getActiveAudioResolvers()) {
       if (!resolver.getPinned) continue;
       try {
@@ -1450,11 +1517,34 @@ class MelunePluginRuntime {
     resolvedUrl: string,
     headers?: Record<string, string>,
   ): Promise<void> {
+    await this.ensureHostPinnedLoaded();
+    const key = buildPinnedAudioTrackKey(song);
+    if (key) {
+      const entry: PinnedSource = {
+        trackKey: key,
+        channel: candidate.channel,
+        channelLabel: candidate.channelLabel,
+        provider: candidate.provider,
+        sourcePlatform: candidate.sourcePlatform,
+        externalId: candidate.externalId,
+        hash: candidate.hash,
+        fallbackHashes: candidate.fallbackHashes,
+        title: candidate.title || song.title,
+        artist: candidate.artist || song.artist,
+        quality: candidate.quality,
+        url: resolvedUrl,
+        headers,
+        urlCachedAt: Date.now(),
+        candidate: { ...candidate, url: resolvedUrl, headers },
+      };
+      this.hostPinnedMap.delete(key);
+      this.hostPinnedMap.set(key, entry);
+      await this.persistHostPinned();
+    }
     for (const resolver of this.getActiveAudioResolvers()) {
       if (!resolver.pin) continue;
       try {
         await resolver.pin(song, candidate, resolvedUrl, headers);
-        return;
       } catch {
         // continue
       }
@@ -1462,6 +1552,11 @@ class MelunePluginRuntime {
   }
 
   async unpinAudioSource(song: Song): Promise<void> {
+    await this.ensureHostPinnedLoaded();
+    const key = buildPinnedAudioTrackKey(song);
+    if (key && this.hostPinnedMap.delete(key)) {
+      await this.persistHostPinned();
+    }
     for (const resolver of this.getActiveAudioResolvers()) {
       if (!resolver.unpin) continue;
       try {
@@ -1479,7 +1574,15 @@ class MelunePluginRuntime {
     const merged: UnblockCandidate[] = [];
     for (const s of settled) {
       if (s.status === 'fulfilled' && Array.isArray(s.value)) {
-        merged.push(...s.value);
+        for (const cand of s.value) {
+          if (!cand) continue;
+          const demoted = isSuspiciousAccompanyOrCoverTitle(song.title, cand.title);
+          merged.push(
+            demoted
+              ? { ...cand, score: Math.max(0.05, Number(cand.score || 0.5) - 0.35) }
+              : cand,
+          );
+        }
       }
     }
     return merged.sort((a, b) => b.score - a.score).slice(0, 16);

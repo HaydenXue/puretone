@@ -19,6 +19,9 @@ import iconPlayerSkipBackFilled from '@iconify/icons-tabler/player-skip-back-fil
 import iconPlayerSkipForwardFilled from '@iconify/icons-tabler/player-skip-forward-filled';
 import iconRewindBackward10 from '@iconify/icons-tabler/rewind-backward-10';
 import iconRewindForward10 from '@iconify/icons-tabler/rewind-forward-10';
+import iconRepeat from '@iconify/icons-tabler/repeat';
+import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
+import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconSwitchHorizontal from '@iconify/icons-tabler/switch-horizontal';
 import iconTypography from '@iconify/icons-tabler/typography';
 import iconX from '@iconify/icons-tabler/x';
@@ -598,6 +601,30 @@ function onScrubberClick(ev: MouseEvent) {
   void player.seek(target);
 }
 
+const playModeIcon = computed(() => {
+  if (player.playMode === 'repeat-one') return iconRepeatOnce;
+  if (player.playMode === 'shuffle') return iconArrowsShuffle;
+  return iconRepeat;
+});
+
+const playModeTitle = computed(() => {
+  if (player.playMode === 'repeat-one') return '单曲循环';
+  if (player.playMode === 'shuffle') return '随机播放';
+  return '列表循环';
+});
+
+function cycleTvPlayMode() {
+  player.cyclePlayMode();
+  const nextLabel =
+    player.playMode === 'repeat-one'
+      ? '单曲循环'
+      : player.playMode === 'shuffle'
+        ? '随机播放'
+        : '列表循环';
+  ui.showToast(`播放模式：${nextLabel}`, 1400);
+  armControlsAutoHide();
+}
+
 async function toggleKtvAccompany() {
   const target = isAccompany.value ? 'off' : 'accompany';
   const ok = await player.applySongEffect(target);
@@ -957,6 +984,19 @@ onUnmounted(() => {
               @click="toggleKtvAccompany(); armControlsAutoHide()"
             >
               <Icon :icon="iconMicrophone" class="w-4.5 h-4.5" />
+            </button>
+
+            <button
+              type="button"
+              class="tv-ktv-icon-btn tv-focusable"
+              :class="{ 'is-active-soft': player.playMode !== 'sequence' }"
+              data-tv-focusable
+              data-tv-ktv-playmode
+              :aria-label="playModeTitle"
+              :title="`播放模式：${playModeTitle}`"
+              @click="cycleTvPlayMode"
+            >
+              <Icon :icon="playModeIcon" class="w-4.5 h-4.5" />
             </button>
 
             <button

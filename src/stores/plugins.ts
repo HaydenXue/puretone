@@ -705,8 +705,14 @@ export const usePluginsStore = defineStore('plugins', () => {
   function getAvailableUpdate(pluginId: string): PluginUpdateCandidate | null {
     const local = installed.value.find((p) => p.manifest.id === pluginId);
     if (!local) return null;
+    const orderedRegs = local.registryUrl
+      ? [
+          ...registries.value.filter((r) => r.url === local.registryUrl),
+          ...registries.value.filter((r) => r.url !== local.registryUrl),
+        ]
+      : registries.value;
     let best: PluginUpdateCandidate | null = null;
-    for (const reg of registries.value) {
+    for (const reg of orderedRegs) {
       const candidate = reg.plugins.find((p) => p.id === pluginId);
       if (!candidate) continue;
       const cmp = compareSemver(candidate.version, local.manifest.version);
@@ -716,6 +722,9 @@ export const usePluginsStore = defineStore('plugins', () => {
         if (
           !best ||
           compareSemver(candidate.version, best.manifest.version) > 0 ||
+          (compareSemver(candidate.version, best.manifest.version) === 0 &&
+            local.registryUrl === reg.url &&
+            best.registryUrl !== local.registryUrl) ||
           (compareSemver(candidate.version, best.manifest.version) === 0 && !best.isHotfixSameVersion)
         ) {
           best = {
@@ -1858,6 +1867,53 @@ export const usePluginsStore = defineStore('plugins', () => {
     return pluginRuntime.getPluginBadge(pluginId);
   }
 
+  async function applyIncomingLanTransfer(payload: {
+    kind: 'registry' | 'melune-bundle' | 'script-url' | 'script-code';
+    content: string;
+    fileName?: string;
+  }): Promise<boolean> {
+    const ui = useUiStore();
+    const raw = String(payload?.content || '').trim();
+    if (!raw) {
+      ui.showToast('收到的内容为空');
+      return false;
+    }
+    if (payload.kind === 'melune-bundle') {
+      return requestLocalPluginImportReview(raw, payload.fileName || 'transfer.melune');
+    }
+    if (payload.kind === 'registry') {
+      if (parseMeluneExtensionDeepLink(raw)) {
+        return handleDeepLinkUri(raw);
+      }
+      const saved = await addOrRefreshRegistry(raw);
+      hubSubTab.value = 'store';
+      ui.showToast(`已通过手机扫码添加扩展源「${saved.name}」（${saved.plugins.length} 款）`, 3400);
+      return true;
+    }
+    if (payload.kind === 'script-url' || payload.kind === 'script-code') {
+      const lxPlugin = installed.value.find((p) => p.manifest.id === 'melune-lx-source-adapter' && p.enabled);
+      if (lxPlugin && !safeMode.value) {
+        const actionName = payload.kind === 'script-url' ? 'importUrl' : 'importCode';
+        try {
+          await pluginRuntime.dispatchPluginAction('melune-lx-source-adapter', actionName, { value: raw });
+          runtimeTick.value += 1;
+          return true;
+        } catch {
+          // fall through to clipboard helper
+        }
+      }
+      await echoSystem.copyToClipboard(raw).catch(() => {});
+      ui.showToast(
+        lxPlugin
+          ? '已收到自定义脚本并写入剪贴板，请在「自定音源」插件中粘贴导入'
+          : '已收到自定义脚本并写入剪贴板；请先在扩展商店安装「自定音源」插件后再导入',
+        4200,
+      );
+      return true;
+    }
+    return false;
+  }
+
   return {
     registries,
     installed,
@@ -1966,6 +2022,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     clearPluginStorage,
     uninstallPlugin,
     handleDeepLinkUri,
+    applyIncomingLanTransfer,
     copyShareLink,
     runLaunchHooks,
     notifyAuthLogin,

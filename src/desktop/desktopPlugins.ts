@@ -1,3 +1,4 @@
+import { isDefaultRegistryEntry } from '@/stores/plugins';
 import type {
   InstalledMelunePlugin,
   MelunePermission,
@@ -71,22 +72,31 @@ export interface DesktopRegistryPluginEntry {
   manifest: MelunePluginManifest;
   registryUrl: string;
   registryName: string;
+  isOfficial: boolean;
 }
 
 export function getDesktopVisibleRegistryPlugins(
   registries: readonly SavedPluginRegistry[],
+  sourceUrlFilter = 'all',
 ): DesktopRegistryPluginEntry[] {
   const seen = new Set<string>();
   const out: DesktopRegistryPluginEntry[] = [];
   for (const reg of registries) {
+    const official = isDefaultRegistryEntry(reg);
+    if (sourceUrlFilter === 'official') {
+      if (!official) continue;
+    } else if (sourceUrlFilter && sourceUrlFilter !== 'all' && reg.url !== sourceUrlFilter) {
+      continue;
+    }
     for (const manifest of reg.plugins || []) {
       if (!isPluginDesktopCompatible(manifest)) continue;
-      if (seen.has(manifest.id)) continue;
+      if ((sourceUrlFilter === 'all' || sourceUrlFilter === 'official') && seen.has(manifest.id)) continue;
       seen.add(manifest.id);
       out.push({
         manifest,
         registryUrl: reg.url,
         registryName: reg.name,
+        isOfficial: official,
       });
     }
   }

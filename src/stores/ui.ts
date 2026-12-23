@@ -33,6 +33,7 @@ export const useUiStore = defineStore('ui', () => {
   const lyricPosterSong = ref<Song | null>(null);
   const listeningReceiptOpen = ref(false);
   const listenTogetherOpen = ref(false);
+  const lanTransferModalOpen = ref(false);
   const commentsSheetSong = ref<Song | null>(null);
   const commentsSheetTab = ref<'details' | 'comments'>('comments');
   const artistPickerCandidates = ref<SongArtistRef[] | null>(null);
@@ -89,6 +90,7 @@ export const useUiStore = defineStore('ui', () => {
         lyricPosterSong.value ||
         listeningReceiptOpen.value ||
         listenTogetherOpen.value ||
+        lanTransferModalOpen.value ||
         commentsSheetSong.value ||
         artistPickerCandidates.value ||
         updateReleaseInfo.value ||
@@ -396,6 +398,7 @@ export const useUiStore = defineStore('ui', () => {
     lyricPosterSong,
     listeningReceiptOpen,
     listenTogetherOpen,
+    lanTransferModalOpen,
     commentsSheetSong,
     commentsSheetTab,
     artistPickerCandidates,

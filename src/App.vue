@@ -63,6 +63,7 @@ const UpdateModal = defineAsyncComponent(() => import('@/components/UpdateModal.
 const DesktopUpdateModal = defineAsyncComponent(() => import('@/desktop/components/DesktopUpdateModal.vue'));
 const MobileConnectSheet = defineAsyncComponent(() => import('@/components/MobileConnectSheet.vue'));
 const ListenTogetherModal = defineAsyncComponent(() => import('@/components/ListenTogetherModal.vue'));
+const LanQuickTransferModal = defineAsyncComponent(() => import('@/components/LanQuickTransferModal.vue'));
 const TvShellAsync = defineAsyncComponent(() => import('@/tv/TvShell.vue'));
 const CarShellAsync = defineAsyncComponent(() => import('@/car/CarShell.vue'));
 
@@ -84,6 +85,7 @@ const mountedOverlays = reactive({
   update: false,
   connect: false,
   listenTogether: false,
+  lanTransfer: false,
 });
 
 const router = useRouter();
@@ -1007,6 +1009,25 @@ onMounted(async () => {
       }
     }
   });
+
+  await echoSystem.onConnectHostEvent((ev) => {
+    if (ev?.type === 'lan-quick-transfer' && ev.data?.content) {
+      void plugins
+        .applyIncomingLanTransfer({
+          kind: ev.data.kind,
+          content: String(ev.data.content),
+          fileName: ev.data.fileName ? String(ev.data.fileName) : undefined,
+        })
+        .then((ok) => {
+          if (ok) {
+            ui.lanTransferModalOpen = false;
+          }
+        })
+        .catch((err: any) => {
+          ui.showToast(err?.message || '处理手机推送的内容失败', 3200);
+        });
+    }
+  });
 });
 </script>
 
@@ -1044,6 +1065,7 @@ onMounted(async () => {
   <ListenTogetherModal
     v-if="plugins.hasListenTogetherCapability && !tvMode && !carMode && (mountedOverlays.listenTogether || ui.listenTogetherOpen || listenTogether.joined)"
   />
+  <LanQuickTransferModal v-if="mountedOverlays.lanTransfer || ui.lanTransferModalOpen" />
   <ComplianceDisclaimerModal :is-tv-mode="tvMode" />
   <SplashOverlay :skip-initial="skipInitialSplash" @done="onSplashDone" />
 
