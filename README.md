@@ -290,6 +290,8 @@
 
 感谢每一位提交 PR、开发插件与参与真机反馈的社区伙伴！认领任意 [`good first issue`](https://github.com/HaydenXue/puretone/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) 即可在 15 分钟内加入共建：
 
+- **开发者 / 插件共建 QQ 群**：`1057534066`（仅面向提交代码 PR、参与多端调试或编写 `melune-ext/v1` 纯净插件的开发者；**入群需填写你的 GitHub ID 及熟悉的技术栈/参与方向并由管理员核验**。日常使用交流、排障反馈或求资源请移步用户交流群 `1136216873`）
+
 <a href="https://github.com/HaydenXue/puretone/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=HaydenXue/puretone" alt="Contributors" />
 </a>
