@@ -13,6 +13,17 @@ Thank you for your interest in **MELUNE**! Bug fixes, audio engine improvements,
 2. **仅用浏览器调试前端 UI（只需 Node.js）**：运行 `pnpm dev` 后访问 `/?desktop=1`（桌面端）、`/?mode=tv`（TV 端）、`/?mode=car`（车机端）或默认移动视图，直接修样式、动画、文案与翻译。
 3. **认领 `good first issue` / `help wanted`**：我们会持续把清晰独立的小需求、边界修复与单测补充贴上标签，先在 Issue 下留言即可认领，避免重复劳动。
 
+---
+
+## 🤖 欢迎 AI-Native 开源共建 / AI Coding Agents Welcome
+
+我们**非常欢迎熟练使用 AI Coding Agent（如 Antigravity、Claude Code、Codex、Cursor 等）的开发者参与共建**！你不需要把 Vue3 + Rust + Kotlin + Swift 四端语法全都倒背如流——仓库根目录已内置 [**AGENTS.md**](AGENTS.md)，你的 Agent 克隆项目后会自动读取架构导览、CSS 兼容红线与测试命令。
+
+我们对 AI 辅助 PR 的原则是 **「不卡工具、卡验证」**，发起 PR 前请确保：
+1. **范围单一干净**：一个 PR 只解决一个明确问题，不要顺手让 AI 大范围重构或格式化无关文件；
+2. **本地实跑通过**：必须自己运行 `pnpm typecheck && pnpm test && pnpm build`（涉及原生的同步跑对应单测），UI 改动在浏览器或真机实测并附浅色/深色截图；
+3. **对自己的 Diff 负责**：提交前亲手通读一遍改动，能说清改了哪几个文件、为什么这样改，**不接受未验证的盲交 AI PR**。
+
 > **第三方插件独立免责声明**：弥音仅提供开放的 `melune-ext/v1` 协议与沙盒运行环境；向官方仓库提交的插件须严格合规（不抓取版权内容、不包含自动化权益或破解逻辑）。任何社区第三方插件、自定义源与离线包均由各自开发者独立维护，**与弥音及作者无关**。
 
 ---
@@ -93,6 +104,7 @@ pnpm desktop:dev
 
 - **明确 Bug**：请前往 [Issues](https://github.com/HaydenXue/puretone/issues) 按模板填写设备型号、系统版本、应用版本号与复现步骤。
 - **新想法、路线讨论与桌面/手机晒图**：欢迎前往 [Discussions](https://github.com/HaydenXue/puretone/discussions) 与大家交流！
+- **开发者 / 插件共建 QQ 群**：`1057534066`（欢迎熟悉 AI Coding Agent 或任意一端技术栈的开发者加入，入群请填写你的 GitHub 英文 ID 供管理员核验；日常用户交流请移步 `1136216873`）。
 
 ## 开源协议 / License
 
