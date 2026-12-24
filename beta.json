@@ -1,14 +1,14 @@
 {
-  "version": "2.8.7-beta.5",
-  "tag": "v2.8.7-beta.5",
+  "version": "2.8.7-beta.6",
+  "tag": "v2.8.7-beta.6",
   "channel": "beta",
   "prerelease": true,
-  "title": "弥音 · MELUNE v2.8.7-beta.5 (Beta)",
-  "publishedAt": "2026-12-23",
-  "releaseNotes": "### 多源开放插件生态 · 换源置顶与每日精选真刷新 · PC 小窗/任务栏精修 · TV 细节 · 比亚迪车机防闪退 & 手机扫码传包 · 流量/Wi-Fi 分离音质\n\n- **多源插件生态全面开放 & 开源共建入口**：\n  - 手机/车机与 PC 桌面端插件商店将「扩展源管理」从开发者模式正式搬到主入口，支持一键扫描源二维码订阅（`melune://add-source?url=...`）、按 `全部源 / 官方精选 / 第三方源` 筛选并展示来源角标，以及同源优先检查更新；\n  - `melune-plugins` 新增「3 分钟自建第三方插件源」Fork 模板（含 GitHub Actions 自动构建发布），全端「关于弥音」新增「开源共建与致谢 · Contributors」与非商业纯粹开源声明。\n- **非原唱/伴奏降权、全局换源绑定持久化 & 自定音源 `v1.0.4`（Issue #81）**：\n  - 第三方换源候选中自动识别并降权伴奏/纯音乐/翻唱/DJ 串烧，大幅降低误播非原唱概率；\n  - 全局持久化每首歌的换源绑定（不再重启丢失），并直接按绑定候选解析播放，不再回退误播伴奏；\n  - 无 VIP 账号触发 30 秒试听时弹出清晰且克制（5 分钟限频）的解释提示；\n  - 配套升级「自定音源 `v1.0.4`」，支持远程脚本单条「检查更新」与「一键更新全部链接脚本」。\n- **每日精选去重 & 真正「换一批」**：\n  - 每日精选对同名不同版/Live/伴奏进行规范化去重（优先保留原版录音室曲目），并将近 7 天已播曲目自动后置；\n  - 手机与 PC 每日精选新增真正可刷新池的「换一批」按钮（融合 AI 推荐、风格每日推荐与私人漫游，并记住本次批次去重）。\n- **PC 小窗模式修复 + 紧凑音量 + Windows 任务栏缩略图切歌栏（Issues #75 / #76 / #83）**：\n  - 修复快速点击小窗播放/切歌按钮误触发双击退出小窗、任务栏图标/窗口快捷键意外最大化小窗、以及重开小窗「置顶」状态未持久记忆的三个问题；\n  - 小窗主控栏新增紧凑音量图标、百分比与弹出滑条；\n  - Windows 原生任务栏鼠标悬停缩略图新增「上一首 / 播放·暂停 / 下一首」控制按钮（`ITaskbarList3`）。\n- **Android TV 遥控器细节精修（Issue #77）**：\n  - 榜单与歌单详情切换为单列清单布局并隐藏顶部冗余导航栏；修复「播放全部」白色按钮聚焦时白字隐身问题；首页按返回键新增遥控器友好的退出确认弹窗；大屏播放页底部控制条新增播放模式切换。\n- **比亚迪等精简车机防闪退、方向盘按键兜底 & 局域网手机扫码传包（Discussion #79）**：\n  - 修复无系统文件管理器的车机 ROM 点击选择本地文件/导入脚本时 `ActivityNotFoundException` 直接闪退的问题；\n  - 扩展方向盘/CAN 总线媒体键监听（支持仅发 `ACTION_UP` 的方向盘按键、`KEYCODE_MEDIA_SKIP_FORWARD/BACKWARD` 与经典 `com.android.music.musicservicecommand` 广播）；\n  - 手机/车机插件中心新增「手机扫码快传」，车机打开二维码后手机同局域网扫码即可直接推送扩展源链接、脚本 URL 或 `.melune` / `.js` 文件。\n- **Wi-Fi 与移动网络独立默认音质（Issue #78）**：\n  - 手机/平板端音频设置新增「移动网络默认音质」（跟随默认 / 标准 / 高品 / 无损 / 母带），自动区分 Wi-Fi 与蜂窝数据（兼容 VPN 环境）并实时生效于起播与预加载。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.5",
-  "apkFileName": "MELUNE-v2.8.7-beta.5-release.apk",
-  "apkSizeBytes": 11212208,
-  "apkSha256": "1b4b09dc238e20865d33a435a22318506bcce92b05b9ea9837b48e23a2e01093",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.5/MELUNE-v2.8.7-beta.5-release.apk"
+  "title": "弥音 · MELUNE v2.8.7-beta.6 (Beta)",
+  "publishedAt": "2026-12-24",
+  "releaseNotes": "### 插件全源本地歌单 API · 私人漫游无限续播 & 重启断点持久 · 本地音乐专辑原序与合作歌手聚合 · 封面氛围光晕与景深歌词\n\n- **标准插件 `local.playlist` 本地全源歌单权限与本地歌单管理升级（Issues #90 / #97）**：\n  - 插件沙盒正式开放可选标准权限 `local.playlist`（`ctx.localPlaylists.list / create / addTracks / removeTrack / getTracks`），第三方扩展可直接写入并管理弥音原生全源本地歌单；\n  - 资料库「自建歌单」新增本地歌单排序切换（最近更新 / 创建时间 / 歌单名 / 曲目数），桌面端主页歌单架同步直出本地全源歌单。\n- **私人漫游 / 风格电台无限续播 & 重启保留最后播放曲目（Issues #95 / #96 / #98）**：\n  - 修复私人漫游与风格电台播完首批 10 首后回跳第一首循环的问题：新增前瞻自动补货（剩余 ≤ 3 首时静默追加去重新批次）并在原生自动切歌与手动下一首同步触发；\n  - 切歌瞬间双写 `localStorage` 与原生 KV 队列快照（附 `savedAt` 时间戳仲裁），彻底修复重启应用丢失最后播放曲目的问题。\n- **收藏歌单取消后立即重藏修复 & 手动刷新（Issue #91）**：\n  - 收藏歌单时自动清除此前取消收藏遗留的 25 秒删除保护期，立即恢复显示并同步远端；资料库「收藏的歌单」新增手动刷新按钮。\n- **本地音乐专辑原序、合作歌手自动归并 & 歌手 -> 专辑两级浏览（Issues #92 / #93 / #94）**：\n  - Android MediaStore 与桌面 Rust `lofty` 音频扫描器完整提取 `trackNumber` / `discNumber` 标签；\n  - 桌面端「本地音乐」与官方「本地音乐 `v2.7.0`」插件同步新增「专辑原序」排序、合作歌手自动归并 + 自定义歌手合并规则，以及「歌手 -> 专辑 -> 曲目」两级浏览模式。\n- **视觉与桌面 / TV 细节精修（Issues #77 / #83）**：\n  - 歌单与专辑详情页新增全幅封面主色渐变氛围光晕（兼容旧版 Android WebView）及专辑内即时检索框；\n  - Canvas 歌词引擎支持非激活行渐进景深虚化（手动滑动或悬停瞬间归零清晰）；\n  - 桌面端歌手页热门单曲支持双列紧凑网格与列表切换，桌面主页「新歌速递」升级 3 行横向多列歌单架；\n  - PC 小窗音量条改为悬停自动展开、移出 360ms / 点击外部自动收起并移除重复数字；修复桌面端「我喜欢」重复显示红色「我喜欢」角标；\n  - Android TV 播放页移除进度条焦点拦截（上键直达「跳副歌」）、播放模式按钮左置，并彻底隔离退出确认弹窗焦点。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.7-beta.6",
+  "apkFileName": "MELUNE-v2.8.7-beta.6-release.apk",
+  "apkSizeBytes": 11228508,
+  "apkSha256": "3c5620c1fbc20f0122ee1b1cb6a6ef204e24f1ce5cc70e3969454d002e8c9941",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.7-beta.6/MELUNE-v2.8.7-beta.6-release.apk"
 }
