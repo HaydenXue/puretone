@@ -31,11 +31,11 @@ const { t } = useI18n();
 const showCellularQualityControl = computed(() => !isDesktopRuntime());
 
 const cellularQualityOptions = computed<ReadonlyArray<SegmentedOption<CellularQualityMode>>>(() => [
-  { id: 'same', label: '跟随默认' },
-  { id: '128', label: '标准' },
-  { id: '320', label: '高品' },
-  { id: 'flac', label: '无损' },
-  { id: 'high', label: '母带' },
+  { id: 'same', label: t('settings.cellularQuality.followDefault') },
+  { id: '128', label: t('settings.cellularQuality.standard') },
+  { id: '320', label: t('settings.cellularQuality.high') },
+  { id: 'flac', label: t('settings.cellularQuality.lossless') },
+  { id: 'high', label: t('settings.cellularQuality.master') },
 ]);
 
 const cellularQualityModel = computed<CellularQualityMode>({
@@ -48,18 +48,21 @@ const cellularQualityModel = computed<CellularQualityMode>({
 const activeNetworkQualityHint = computed(() => {
   const effective = resolveNetworkAwareQuality(settings.quality, settings.cellularQuality, network.isCellular);
   const labelMap: Record<string, string> = {
-    '128': '标准 128K',
-    '320': '高品 320K',
-    flac: '无损 FLAC',
-    high: 'Hi-Res 母带',
+    '128': t('settings.cellularQuality.standard128'),
+    '320': t('settings.cellularQuality.high320'),
+    flac: t('settings.cellularQuality.losslessFlac'),
+    high: t('settings.cellularQuality.hiresMaster'),
   };
   const activeText = labelMap[effective] || effective.toUpperCase();
   if (network.isCellular) {
-    return `当前处于移动数据网络 · 切歌将自动采用 ${activeText}`;
+    return t('settings.cellularQuality.hintCellular', { quality: activeText });
   }
   return settings.cellularQuality === 'same'
-    ? `当前默认跟随全局音质（${activeText}），移动网络下不自动降级`
-    : `Wi-Fi 使用 ${labelMap[settings.quality] || settings.quality} · 切换流量后自动改用 ${labelMap[settings.cellularQuality] || settings.cellularQuality}`;
+    ? t('settings.cellularQuality.hintFollow', { quality: activeText })
+    : t('settings.cellularQuality.hintWifi', {
+        wifi: labelMap[settings.quality] || settings.quality,
+        cellular: labelMap[settings.cellularQuality] || settings.cellularQuality,
+      });
 });
 
 const exclusiveTitle = computed(() => {
@@ -230,7 +233,7 @@ const activeOutputGainHint = computed(() => {
         <div class="flex items-center justify-between gap-2 font-medium text-[var(--text-primary)]">
           <span class="truncate">{{ exclusiveSignalPathText }}</span>
           <span v-if="player.exclusiveAudioStatus.dspBypassed" class="text-[10px] text-emerald-500 font-semibold shrink-0">
-            DSP 已自动旁路
+            {{ t('settings.audioEngine.dspBypassed') }}
           </span>
         </div>
         <p
@@ -252,7 +255,7 @@ const activeOutputGainHint = computed(() => {
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
           <Icon :icon="iconAdjustments" class="w-4 h-4 am-accent-text shrink-0" />
-          <span class="truncate">移动网络默认音质</span>
+          <span class="truncate">{{ t('settings.cellularQuality.mobileTitle') }}</span>
         </div>
         <span
           class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0"
@@ -262,7 +265,7 @@ const activeOutputGainHint = computed(() => {
               : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
           "
         >
-          {{ network.isCellular ? '移动数据中' : 'Wi-Fi 优先' }}
+          {{ network.isCellular ? t('settings.cellularQuality.badgeCellular') : t('settings.cellularQuality.badgeWifi') }}
         </span>
       </div>
       <SegmentedControl v-model="cellularQualityModel" :options="cellularQualityOptions" />
