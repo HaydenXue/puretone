@@ -14,6 +14,8 @@ import iconLock from '@iconify/icons-tabler/lock';
 import iconEdit from '@iconify/icons-tabler/edit';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
+import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconArrowsSort from '@iconify/icons-tabler/arrows-sort';
 import type { PlaylistSummary } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
@@ -50,6 +52,36 @@ const favoriteCoverUrl = computed(
 );
 const createdPlaylists = computed(() => playlistsStore.createdPlaylists);
 const collectedPlaylists = computed(() => playlistsStore.collectedPlaylists);
+const refreshingCollected = ref(false);
+
+const LOCAL_SORT_LABELS: Record<'updated' | 'created' | 'name' | 'tracks', string> = {
+  updated: '最近更新',
+  created: '创建时间',
+  name: '歌单名',
+  tracks: '曲目数',
+};
+
+function cycleLocalPlaylistSort() {
+  echoSystem.haptic('selection');
+  const order: Array<'updated' | 'created' | 'name' | 'tracks'> = ['updated', 'created', 'name', 'tracks'];
+  const idx = order.indexOf(playlistsStore.localPlaylistSortMode);
+  playlistsStore.localPlaylistSortMode = order[(idx + 1) % order.length];
+  ui.showToast(`本地歌单排序：${LOCAL_SORT_LABELS[playlistsStore.localPlaylistSortMode]}`);
+}
+
+async function handleRefreshCollectedPlaylists() {
+  if (refreshingCollected.value) return;
+  echoSystem.haptic('light');
+  refreshingCollected.value = true;
+  try {
+    await playlistsStore.fetchPlaylists(true);
+    ui.showToast('已同步最新收藏歌单');
+  } catch {
+    ui.showToast('同步歌单失败，请稍后重试');
+  } finally {
+    refreshingCollected.value = false;
+  }
+}
 const recentHeroCover = computed(() => player.recentPlays[0]?.coverUrl || '');
 
 function pluginBadgeClass(tone?: 'muted' | 'accent' | 'success' | 'warning'): string {
@@ -480,14 +512,26 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
             <h2 class="text-[21px] font-bold tracking-tight text-[var(--text-primary)] m-0">
               {{ t('playlist.createdSection') }}
             </h2>
-            <button
-              type="button"
-              class="h-8 px-3 rounded-full bg-[var(--bg-subtle)] am-accent-text text-[12.5px] font-semibold border-0 inline-flex items-center gap-1 am-tap shrink-0"
-              @click="openCreateModal"
-            >
-              <Icon :icon="iconPlus" class="w-3.5 h-3.5" />
-              <span>{{ t('playlist.newBtn') }}</span>
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                v-if="playlistsStore.localCustomSummaries.length > 1"
+                type="button"
+                class="h-8 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[12px] font-semibold border-0 inline-flex items-center gap-1 am-tap shrink-0"
+                data-library-local-sort-btn
+                @click="cycleLocalPlaylistSort"
+              >
+                <Icon :icon="iconArrowsSort" class="w-3.5 h-3.5" />
+                <span>{{ LOCAL_SORT_LABELS[playlistsStore.localPlaylistSortMode] }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-8 px-3 rounded-full bg-[var(--bg-subtle)] am-accent-text text-[12.5px] font-semibold border-0 inline-flex items-center gap-1 am-tap shrink-0"
+                @click="openCreateModal"
+              >
+                <Icon :icon="iconPlus" class="w-3.5 h-3.5" />
+                <span>{{ t('playlist.newBtn') }}</span>
+              </button>
+            </div>
           </div>
 
           <div v-if="playlistsStore.loading && !playlistsStore.playlists.length" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
@@ -551,9 +595,21 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
 
         <!-- Collected Playlists Section (shown only when non-empty) -->
         <section v-if="collectedPlaylists.length" class="px-5 md:px-7 mt-8 max-w-[1380px] mx-auto w-full">
-          <h2 class="text-[21px] font-bold tracking-tight text-[var(--text-primary)] mb-3.5">
-            {{ t('playlist.collectedSection') }}
-          </h2>
+          <div class="flex items-center justify-between gap-2 mb-3.5">
+            <h2 class="text-[21px] font-bold tracking-tight text-[var(--text-primary)] m-0">
+              {{ t('playlist.collectedSection') }}
+            </h2>
+            <button
+              type="button"
+              class="h-8 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[12px] font-semibold border-0 inline-flex items-center gap-1 am-tap"
+              :disabled="refreshingCollected"
+              data-library-refresh-collected-btn
+              @click="handleRefreshCollectedPlaylists"
+            >
+              <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': refreshingCollected }" />
+              <span>{{ refreshingCollected ? '刷新中' : '刷新' }}</span>
+            </button>
+          </div>
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-x-4 gap-y-5">
             <div
               v-for="pl in collectedPlaylists"

@@ -27,7 +27,7 @@ function makeSong(overrides: Partial<Song> = {}): Song {
   };
 }
 
-describe('MELUNE v2.8.7-beta.5 — Multi-Source Ecosystem, Audio Integrity, Daily Dedup, PC/TV/Car & Network Quality', () => {
+describe('MELUNE v2.8.7-beta.6 — Multi-Source Ecosystem, Audio Integrity, Daily Dedup, PC/TV/Car & Network Quality', () => {
   it('1. Anti-accompany / anti-cover guard rejects accompany/DJ/cover unless target explicitly requests it (#81)', () => {
     expect(isSuspiciousAccompanyOrCoverTitle('曾经是情侣', '曾经是情侣 (伴奏)')).toBe(true);
     expect(isSuspiciousAccompanyOrCoverTitle('曾经是情侣', '曾经是情侣 - Instrumental')).toBe(true);

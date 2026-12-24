@@ -20,6 +20,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { useDesktopStore } from '../desktopState';
 import DesktopSongTable from '../DesktopSongTable.vue';
 import DesktopCoverCard from '../components/DesktopCoverCard.vue';
+import DesktopSmartImage from '../components/DesktopSmartImage.vue';
 
 defineOptions({ name: 'DesktopArtistView' });
 
@@ -43,7 +44,25 @@ const loadingMeta = ref(true);
 const activeTab = ref<'songs' | 'albums'>('songs');
 
 const songSort = ref<'hot' | 'new'>('hot');
+const songLayoutMode = ref<'grid' | 'table'>('grid');
 const songs = ref<Song[]>([]);
+
+function formatTrackDuration(sec?: number): string {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+}
+
+function openTrackContextMenu(song: Song, ev: MouseEvent) {
+  desktop.openContextMenu({
+    x: ev.clientX,
+    y: ev.clientY,
+    song,
+    songs: [song],
+    playlistContext: null,
+  });
+}
 const songsPage = ref(1);
 const songsHasMore = ref(false);
 const loadingSongs = ref(false);
@@ -373,16 +392,77 @@ watch(
             {{ t('artist.sortNew') }}
           </button>
         </div>
+
+        <div class="inline-flex p-0.5 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)]" data-artist-layout-toggle>
+          <button
+            type="button"
+            class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 cursor-pointer transition-colors"
+            :class="songLayoutMode === 'grid' ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs' : 'bg-transparent text-[var(--text-secondary)]'"
+            @click="songLayoutMode = 'grid'"
+          >
+            双列
+          </button>
+          <button
+            type="button"
+            class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 cursor-pointer transition-colors"
+            :class="songLayoutMode === 'table' ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs' : 'bg-transparent text-[var(--text-secondary)]'"
+            @click="songLayoutMode = 'table'"
+          >
+            列表
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Tab 1: Artist Songs (5-Column DesktopSongTable) -->
+    <!-- Tab 1: Artist Songs (Coda-Inspired 2-Column Compact Track Grid OR Full Table) -->
     <section v-if="activeTab === 'songs'" class="relative z-10 pt-3">
       <div v-if="(loadingSongs || loadingMeta) && !songs.length" class="px-8 space-y-2 py-4 dt-stage-pad">
         <div v-for="i in 8" :key="i" class="h-12 rounded-[12px] dt-skeleton-shimmer" />
       </div>
       <template v-else>
+        <div
+          v-if="songLayoutMode === 'grid'"
+          class="px-8 pt-1 pb-4 grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-1 dt-stage-pad"
+          data-artist-dual-column-grid
+        >
+          <div
+            v-if="!filteredSongs.length"
+            class="col-span-full py-16 text-center text-[13.5px] text-[var(--text-tertiary)]"
+          >
+            {{ t('search.noResults') }}
+          </div>
+          <div
+            v-for="(song, idx) in filteredSongs"
+            :key="song.hash || `${song.id}-${idx}`"
+            class="group h-[60px] px-2.5 rounded-[12px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120 border-b border-[var(--dt-hairline)]/45"
+            :class="player.currentSong?.id === song.id ? 'bg-[var(--dt-selected-row)]' : ''"
+            @click="player.playQueue(filteredSongs, idx)"
+            @contextmenu.prevent="openTrackContextMenu(song, $event)"
+          >
+            <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 shadow-xs">
+              <DesktopSmartImage :src="song.coverUrl" :alt="song.title" />
+              <div class="absolute inset-0 bg-black/38 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-120">
+                <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 text-white" />
+              </div>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div
+                class="text-[13.5px] font-semibold truncate"
+                :class="player.currentSong?.id === song.id ? 'am-accent-text' : 'text-[var(--text-primary)]'"
+              >
+                {{ song.title }}
+              </div>
+              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ song.artist }}<template v-if="song.album"> · {{ song.album }}</template>
+              </div>
+            </div>
+            <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
+              {{ formatTrackDuration(song.duration) }}
+            </span>
+          </div>
+        </div>
         <DesktopSongTable
+          v-else
           :songs="filteredSongs"
           :scroll-container="scrollRef"
           :empty-text="t('search.noResults')"

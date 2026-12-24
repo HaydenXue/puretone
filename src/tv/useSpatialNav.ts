@@ -137,8 +137,13 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
     const root = options.rootRef.value;
     if (!root) return null;
     if (options.isOverlayOpen?.()) {
-      const overlay = root.querySelector<HTMLElement>('[data-tv-scope="overlay"]');
-      if (overlay) return overlay;
+      const overlays = Array.from(root.querySelectorAll<HTMLElement>('[data-tv-scope="overlay"]'));
+      for (let i = overlays.length - 1; i >= 0; i -= 1) {
+        const ov = overlays[i];
+        if (!ov || !ov.isConnected) continue;
+        const rect = ov.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) return ov;
+      }
     }
     return root;
   }

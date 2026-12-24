@@ -312,6 +312,41 @@ export const usePluginsStore = defineStore('plugins', () => {
         const list = await playlistsStore.fetchPlaylists(true);
         return list.map(toPluginPlaylist);
       },
+      listLocalPlaylists: async () => {
+        await playlistsStore.hydrateLocalCustomPlaylists();
+        return playlistsStore.localCustomSummaries.map(toPluginPlaylist);
+      },
+      createLocalPlaylist: async (name: string, description = '') => {
+        const created = await playlistsStore.createPlaylist({
+          name,
+          description,
+          localOnly: true,
+        });
+        return created ? toPluginPlaylist(created) : null;
+      },
+      addTracksToLocalPlaylist: async (listId: string, tracks) => {
+        await playlistsStore.hydrateLocalCustomPlaylists();
+        const target =
+          playlistsStore.findById(listId) ||
+          ({
+            id: listId,
+            listId,
+            globalCollectionId: '',
+            name: '',
+            coverUrl: '',
+            trackCount: 0,
+            isOwner: true,
+            isLocalCustom: true,
+          });
+        return playlistsStore.addSongsToPlaylist(target, tracks);
+      },
+      removeTrackFromLocalPlaylist: async (listId: string, trackKey: string) => {
+        return playlistsStore.removeTrackFromLocalPlaylistByKey(listId, trackKey);
+      },
+      getLocalPlaylistTracks: async (listId: string) => {
+        await playlistsStore.hydrateLocalCustomPlaylists();
+        return playlistsStore.getLocalPlaylistTracks(listId);
+      },
       checkLocalAudioPermission: () => echoSystem.checkLocalAudioPermission(),
       requestLocalAudioPermission: () => echoSystem.requestLocalAudioPermission(),
       pickLocalAudioFolder: () => echoSystem.pickLocalAudioFolder(),

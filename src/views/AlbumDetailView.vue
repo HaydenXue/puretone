@@ -8,9 +8,15 @@ import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconDisc from '@iconify/icons-tabler/disc';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
+import iconSearch from '@iconify/icons-tabler/search';
+import iconX from '@iconify/icons-tabler/x';
 import type { AlbumDetail, Song } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { navigateToArtistRef } from '@/services/playback/artistNavigation';
+import {
+  buildCoverAuraGradient,
+  extractPaletteFromCoverUrl,
+} from '@/services/playback/coverPalette';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
@@ -37,12 +43,34 @@ const album = ref<AlbumDetail | null>(null);
 const loading = ref(true);
 const introExpanded = ref(false);
 const scrollTop = ref(0);
+const searchQuery = ref('');
+const coverAuraBg = ref('none');
 
 const displayTitle = computed(() => album.value?.name || fallbackName.value || 'Album');
 const displayCover = computed(() => album.value?.coverUrl || fallbackCover.value || '');
 const displayArtist = computed(() => album.value?.artist || fallbackArtist.value || '');
 const displayArtistId = computed(() => album.value?.artistId || fallbackArtistId.value || '');
 const songs = computed(() => album.value?.songs || []);
+const filteredSongs = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return songs.value;
+  return songs.value.filter(
+    (s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q),
+  );
+});
+
+watch(
+  displayCover,
+  async (url) => {
+    if (!url) {
+      coverAuraBg.value = 'none';
+      return;
+    }
+    const pal = await extractPaletteFromCoverUrl(url).catch(() => null);
+    coverAuraBg.value = pal ? buildCoverAuraGradient(pal.fluidColors[0] || pal.accentLight, 'rich') : 'none';
+  },
+  { immediate: true },
+);
 
 const compactTitleOpacity = computed(() => Number(Math.max(0, Math.min(1, (scrollTop.value - 200) / 40)).toFixed(3)));
 const headerGlassActive = computed(() => scrollTop.value > 180);
@@ -129,26 +157,57 @@ watch(albumId, () => void loadAlbum());
     </header>
 
     <div class="flex-1 am-scroll pb-48 relative" @scroll.passive="onScroll">
+      <!-- Coda-Inspired Full-Bleed Cover-Tinted Mood Backdrop -->
+      <div
+        v-if="coverAuraBg !== 'none'"
+        class="pointer-events-none absolute inset-x-0 top-0 h-[430px] z-0"
+        :style="{ background: coverAuraBg }"
+        data-album-cover-aura
+      />
+
       <!-- Apple Music Desktop Left-Cover Hero -->
       <DesktopPlaylistHero
         v-if="isDesktop"
+        class="relative z-10"
         :playlist-key="`album_${albumId}`"
         :title="displayTitle"
         :subtitle="[displayArtist, album?.publishDate, album?.language].filter(Boolean).join(' · ')"
         :description="album?.intro"
         :cover-url="displayCover"
         :badge-text="t('album.badge')"
-        :track-count="songs.length"
+        :track-count="filteredSongs.length"
         @play-all="playAll"
         @shuffle-all="shufflePlay"
       />
 
-      <!-- Apple Music Album Hero: Centered on Phone, Horizontal Split on Tablet (>= 768px) -->
+      <!-- Apple Music / Coda Album Hero: Centered on Phone, Horizontal Split on Tablet (>= 768px) -->
       <section
         v-else
-        class="px-5 md:px-7 pt-[calc(var(--safe-top)+56px)] pb-5 max-w-[1380px] mx-auto w-full space-y-3"
+        class="relative z-10 px-5 md:px-7 pt-[calc(var(--safe-top)+56px)] pb-5 max-w-[1380px] mx-auto w-full space-y-3"
         data-album-hero
       >
+        <!-- Coda-Style In-Album Search Pill -->
+        <div
+          v-if="songs.length > 4"
+          class="h-9 rounded-full bg-[var(--bg-subtle)]/85 px-3.5 flex items-center gap-2 border border-[var(--hairline)]"
+          data-album-inline-search
+        >
+          <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+          <input
+            v-model="searchQuery"
+            type="search"
+            placeholder="在专辑中搜索…"
+            class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="w-4.5 h-4.5 rounded-full bg-[var(--text-tertiary)] text-[var(--bg-canvas)] border-0 flex items-center justify-center shrink-0"
+            @click="searchQuery = ''"
+          >
+            <Icon :icon="iconX" class="w-3 h-3" />
+          </button>
+        </div>
         <div class="flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-3.5 md:gap-7">
           <div class="w-[200px] h-[200px] md:w-[196px] md:h-[196px] rounded-[18px] overflow-hidden bg-[var(--bg-subtle)] shadow-2xl flex items-center justify-center shrink-0">
             <img v-if="displayCover" :src="displayCover" :alt="displayTitle" class="w-full h-full object-cover" />
@@ -223,22 +282,22 @@ watch(albumId, () => void loadAlbum());
       </section>
 
       <!-- Tracklist -->
-      <section>
+      <section class="relative z-10">
         <div v-if="loading" class="py-12 text-center text-[13.5px] text-[var(--text-secondary)]">
           {{ t('common.loading') }}
         </div>
-        <div v-else-if="!songs.length" class="py-12 text-center text-[13.5px] text-[var(--text-secondary)]">
+        <div v-else-if="!filteredSongs.length" class="py-12 text-center text-[13.5px] text-[var(--text-secondary)]">
           {{ t('album.empty') }}
         </div>
         <DesktopSongTable
           v-else-if="isDesktop"
-          :songs="songs"
+          :songs="filteredSongs"
           :empty-text="t('album.empty')"
           @play="(song) => playSong(song)"
         />
         <div v-else>
           <SongRow
-            v-for="(song, idx) in songs"
+            v-for="(song, idx) in filteredSongs"
             :key="`${song.hash || song.id}-${idx}`"
             :song="song"
             :index="idx"

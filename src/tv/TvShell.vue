@@ -468,10 +468,10 @@ function onTopNavTabConfirm(sectionId: TvSectionId) {
 
 const { focusFirstInScope } = useSpatialNav({
   rootRef,
-  isOverlayOpen: () => ktvOpen.value || activeModal.value !== '',
+  isOverlayOpen: () => ktvOpen.value || activeModal.value !== '' || exitConfirmOpen.value,
   isBlockedByGlobalModal: () => ui.complianceModalOpen,
   onFocusChange: (el) => {
-    if (!el || activeModal.value || ktvOpen.value || ui.updateReleaseInfo) return;
+    if (!el || activeModal.value || ktvOpen.value || exitConfirmOpen.value || ui.updateReleaseInfo) return;
     const navId = el.getAttribute('data-tv-nav') as TvSectionId | null;
     if (navId && (navId === 'home' || navId === 'fm' || navId === 'library' || navId === 'cloud' || navId === 'search')) {
       scheduleNavFocusSwitch(navId);

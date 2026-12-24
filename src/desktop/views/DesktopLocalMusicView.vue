@@ -36,6 +36,12 @@ import {
   type CoverHydrationProgress,
 } from '../desktopCoverHydrator';
 import { formatFileSize, importDroppedAudioFiles, localTrackToSong } from '../localAudioHelper';
+import {
+  buildArtistAlbumBuckets,
+  compareTracksByAlbumOrder,
+  resolveGroupedArtistName,
+  type LocalArtistMergeRule,
+} from '@/utils/localMusicGrouping';
 
 const player = usePlayerStore();
 const connect = useConnectStore();
@@ -44,18 +50,97 @@ const ui = useUiStore();
 const { t } = useI18n();
 
 type LocalViewMode = 'songs' | 'favorites' | 'albums' | 'artists' | 'folders';
-type LocalSortKey = 'dateAdded' | 'title' | 'artist' | 'album' | 'duration' | 'sizeBytes';
+type LocalSortKey = 'dateAdded' | 'trackOrder' | 'title' | 'artist' | 'album' | 'duration' | 'sizeBytes';
 type LocalSortOrder = 'desc' | 'asc';
 
 const LOCAL_SORT_STORAGE_KEY = 'melune.desktop.local.sort.v1';
+const LOCAL_GROUP_PREFS_KEY = 'melune.desktop.local.groupPrefs.v1';
 const LOCAL_SORT_OPTIONS: ReadonlyArray<{ id: LocalSortKey; label: string; defaultOrder: LocalSortOrder }> = [
   { id: 'dateAdded', label: '最新添加', defaultOrder: 'desc' },
+  { id: 'trackOrder', label: '专辑原序', defaultOrder: 'asc' },
   { id: 'title', label: '歌名', defaultOrder: 'asc' },
   { id: 'artist', label: '歌手', defaultOrder: 'asc' },
   { id: 'album', label: '专辑', defaultOrder: 'asc' },
   { id: 'duration', label: '时长', defaultOrder: 'desc' },
   { id: 'sizeBytes', label: '大小', defaultOrder: 'desc' },
 ];
+
+interface SavedLocalGroupPrefs {
+  autoMergeCollab: boolean;
+  artistAlbumsFirst: boolean;
+  mergeRules: LocalArtistMergeRule[];
+}
+
+function loadSavedGroupPrefs(): SavedLocalGroupPrefs {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_GROUP_PREFS_KEY) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        autoMergeCollab: Boolean(parsed?.autoMergeCollab),
+        artistAlbumsFirst: Boolean(parsed?.artistAlbumsFirst),
+        mergeRules: Array.isArray(parsed?.mergeRules) ? parsed.mergeRules : [],
+      };
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return { autoMergeCollab: false, artistAlbumsFirst: false, mergeRules: [] };
+}
+
+const initialGroupPrefs = loadSavedGroupPrefs();
+const autoMergeCollab = ref<boolean>(initialGroupPrefs.autoMergeCollab);
+const artistAlbumsFirst = ref<boolean>(initialGroupPrefs.artistAlbumsFirst);
+const mergeRules = ref<LocalArtistMergeRule[]>(initialGroupPrefs.mergeRules);
+const mergeEditorOpen = ref(false);
+const mergeSourceInput = ref('');
+const mergeTargetInput = ref('');
+
+function persistGroupPrefs() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(
+        LOCAL_GROUP_PREFS_KEY,
+        JSON.stringify({
+          autoMergeCollab: autoMergeCollab.value,
+          artistAlbumsFirst: artistAlbumsFirst.value,
+          mergeRules: mergeRules.value,
+        }),
+      );
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function toggleAutoMergeCollab() {
+  autoMergeCollab.value = !autoMergeCollab.value;
+  persistGroupPrefs();
+}
+
+function toggleArtistAlbumsFirst() {
+  artistAlbumsFirst.value = !artistAlbumsFirst.value;
+  persistGroupPrefs();
+}
+
+function addArtistMergeRule() {
+  const src = mergeSourceInput.value.trim();
+  const dst = mergeTargetInput.value.trim();
+  if (!src || !dst) return;
+  mergeRules.value = [
+    ...mergeRules.value.filter((r) => r.source.toLowerCase() !== src.toLowerCase()),
+    { source: src, target: dst },
+  ];
+  mergeSourceInput.value = '';
+  mergeTargetInput.value = '';
+  persistGroupPrefs();
+  ui.showToast(`已将「${src}」归并到「${dst}」`);
+}
+
+function removeArtistMergeRule(source: string) {
+  mergeRules.value = mergeRules.value.filter((r) => r.source !== source);
+  persistGroupPrefs();
+}
 
 function loadSavedLocalSort(): { by: LocalSortKey; order: LocalSortOrder } {
   try {
@@ -108,7 +193,7 @@ const { scanning, hasScanned, customFolders, tracks, discoveredFolders } = store
 const matchingCovers = ref(false);
 const coverProgress = ref<CoverHydrationProgress>({ done: 0, total: 0, matched: 0 });
 const viewMode = ref<LocalViewMode>('songs');
-const drillGroup = ref<{ kind: 'album' | 'artist' | 'folder'; name: string } | null>(null);
+const drillGroup = ref<{ kind: 'album' | 'artist' | 'folder'; name: string; subAlbum?: string } | null>(null);
 const activeFormat = ref<string>('all');
 const keyword = ref('');
 const zoneDragOver = ref(false);
@@ -156,8 +241,13 @@ const filteredTracks = computed<LocalAudioTrackInfo[]>(() => {
         if (albumName !== group.name) return false;
       }
       if (group.kind === 'artist') {
-        const artistName = normalizeArtistBucket(tr.artist) || t('desktop.local.unknownArtist');
-        if (artistName !== group.name) return false;
+        const rawArtist = normalizeArtistBucket(tr.artist) || t('desktop.local.unknownArtist');
+        const resolved = resolveGroupedArtistName(rawArtist, mergeRules.value, autoMergeCollab.value);
+        if ((resolved.groupName || rawArtist) !== group.name) return false;
+        if (group.subAlbum) {
+          const albName = normalizeAlbumBucket(tr.album) || t('desktop.local.unknownAlbum');
+          if (albName !== group.subAlbum) return false;
+        }
       }
     }
     if (activeFormat.value !== 'all' && tr.format.toUpperCase() !== activeFormat.value) return false;
@@ -174,7 +264,9 @@ const filteredTracks = computed<LocalAudioTrackInfo[]>(() => {
   const key = sortBy.value;
   return [...list].sort((a, b) => {
     let cmp = 0;
-    if (key === 'dateAdded') {
+    if (key === 'trackOrder') {
+      cmp = compareTracksByAlbumOrder(a, b);
+    } else if (key === 'dateAdded') {
       cmp = Number(a.dateAdded || 0) - Number(b.dateAdded || 0);
     } else if (key === 'duration') {
       cmp = Number(a.duration || 0) - Number(b.duration || 0);
@@ -239,12 +331,14 @@ const albumGroups = computed<LocalGroupCard[]>(() => {
   return Array.from(map.values()).sort((a, b) => b.count - a.count);
 });
 
-const artistGroups = computed<LocalGroupCard[]>(() => {
-  const map = new Map<string, LocalGroupCard>();
+const artistGroups = computed<Array<LocalGroupCard & { members: string[] }>>(() => {
+  const map = new Map<string, LocalGroupCard & { membersSet: Set<string> }>();
   const q = keyword.value.trim().toLowerCase();
   for (const tr of tracks.value) {
-    const artistName = normalizeArtistBucket(tr.artist) || t('desktop.local.unknownArtist');
-    if (q && !artistName.toLowerCase().includes(q)) continue;
+    const rawArtist = normalizeArtistBucket(tr.artist) || t('desktop.local.unknownArtist');
+    const resolved = resolveGroupedArtistName(rawArtist, mergeRules.value, autoMergeCollab.value);
+    const artistName = resolved.groupName || rawArtist;
+    if (q && !artistName.toLowerCase().includes(q) && !rawArtist.toLowerCase().includes(q)) continue;
     let bucket = map.get(artistName);
     if (!bucket) {
       bucket = {
@@ -253,16 +347,40 @@ const artistGroups = computed<LocalGroupCard[]>(() => {
         count: 0,
         coverUrl: '',
         tracks: [],
+        membersSet: new Set<string>(),
       };
       map.set(artistName, bucket);
     }
     bucket.count += 1;
     bucket.tracks.push(tr);
+    for (const m of resolved.members) bucket.membersSet.add(m);
     if (!bucket.coverUrl) {
       bucket.coverUrl = tr.coverDataUrl || tr.coverUrl || '';
     }
   }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  return Array.from(map.values())
+    .map((b) => ({
+      name: b.name,
+      subtitle: b.membersSet.size > 1 ? Array.from(b.membersSet).slice(0, 4).join(' · ') : '',
+      count: b.count,
+      coverUrl: b.coverUrl,
+      tracks: b.tracks,
+      members: Array.from(b.membersSet),
+    }))
+    .sort((a, b) => b.count - a.count);
+});
+
+const drilledArtistAlbums = computed(() => {
+  if (!drillGroup.value || drillGroup.value.kind !== 'artist' || drillGroup.value.subAlbum) return [];
+  const art = artistGroups.value.find((a) => a.name === drillGroup.value?.name);
+  if (!art) return [];
+  return buildArtistAlbumBuckets(art.tracks, t('desktop.local.unknownAlbum'));
+});
+
+const drilledArtistMembers = computed(() => {
+  if (!drillGroup.value || drillGroup.value.kind !== 'artist') return [];
+  const art = artistGroups.value.find((a) => a.name === drillGroup.value?.name);
+  return art && art.members.length > 1 ? art.members : [];
 });
 
 const folderGroups = computed<LocalGroupCard[]>(() => {
@@ -510,8 +628,8 @@ onUnmounted(() => {
       </header>
 
       <!-- 4-View Switcher (Songs | Albums | Artists | Folders) + Format Chips + Search -->
-      <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div class="flex items-center flex-wrap gap-2">
+      <section class="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+        <div class="flex items-center flex-wrap gap-2 min-w-0">
           <DesktopSegmentedGlider
             :model-value="viewMode"
             :options="viewModeOptions"
@@ -537,10 +655,10 @@ onUnmounted(() => {
           </template>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
           <div
             v-if="viewMode === 'songs' || viewMode === 'favorites' || drillGroup"
-            class="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)]"
+            class="inline-flex flex-wrap items-center gap-0.5 p-0.5 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)] max-w-full"
             data-desktop-local-sort-bar
           >
             <Icon :icon="iconArrowsSort" class="w-3.5 h-3.5 text-[var(--text-tertiary)] ml-1.5 shrink-0" />
@@ -548,7 +666,7 @@ onUnmounted(() => {
               v-for="opt in LOCAL_SORT_OPTIONS"
               :key="opt.id"
               type="button"
-              class="h-7 px-2 rounded-md border-0 text-[11.5px] font-medium cursor-pointer transition-colors"
+              class="h-7 px-2 rounded-md border-0 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap"
               :class="
                 sortBy === opt.id
                   ? 'bg-[var(--dt-selected-row)] am-accent-text font-semibold'
@@ -561,7 +679,7 @@ onUnmounted(() => {
             </button>
             <button
               type="button"
-              class="w-7 h-7 rounded-md border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors"
+              class="w-7 h-7 rounded-md border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors shrink-0"
               :title="sortOrder === 'desc' ? '当前：降序（点击切升序）' : '当前：升序（点击切降序）'"
               data-local-sort-order-btn
               @click="toggleLocalSortOrder"
@@ -571,7 +689,7 @@ onUnmounted(() => {
           </div>
 
           <div
-            class="h-8.5 w-full lg:w-[216px] px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)] focus-within:border-[var(--accent)] flex items-center gap-2 shrink-0 transition-colors"
+            class="h-8.5 w-[200px] sm:w-[216px] max-w-full px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-panel-border)] focus-within:border-[var(--accent)] flex items-center gap-2 shrink-0 transition-colors"
           >
             <Icon :icon="iconSearch" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
             <input
@@ -595,18 +713,25 @@ onUnmounted(() => {
       <!-- Active Drill-Down Breadcrumb -->
       <div
         v-if="drillGroup"
-        class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)]"
+        class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)]"
       >
         <button
           type="button"
           class="border-0 bg-transparent p-0 text-[12.5px] font-semibold am-accent-text inline-flex items-center gap-1 cursor-pointer"
-          @click="drillGroup = null"
+          @click="drillGroup.subAlbum ? (drillGroup = { kind: 'artist', name: drillGroup.name }) : (drillGroup = null)"
         >
           <Icon :icon="iconChevronLeft" class="w-4 h-4" />
-          <span>{{ t('common.back') }}</span>
+          <span>{{ drillGroup.subAlbum ? drillGroup.name : t('common.back') }}</span>
         </button>
         <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-          {{ drillGroup.name }} · {{ filteredTracks.length }}
+          {{ drillGroup.subAlbum ? `${drillGroup.name} · ${drillGroup.subAlbum}` : drillGroup.name }} · {{ filteredTracks.length }}
+        </div>
+        <div
+          v-if="drilledArtistMembers.length"
+          class="w-full text-[11.5px] text-[var(--text-secondary)] truncate"
+          data-local-artist-members-bar
+        >
+          包含合唱成员：{{ drilledArtistMembers.join('、') }}
         </div>
       </div>
 
@@ -703,27 +828,136 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <!-- View 3: Artists Avatar Grid -->
-      <section
-        v-else-if="viewMode === 'artists' && !drillGroup"
-        class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4"
-        data-local-artists-grid
-      >
+      <!-- View 3: Artists Avatar Grid + Grouping/Drill Controls (#93 / #94) -->
+      <section v-else-if="viewMode === 'artists' && !drillGroup" class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)]">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="h-7.5 px-3 rounded-lg border border-[var(--dt-hairline)] text-[12px] font-semibold cursor-pointer transition-colors"
+              :class="autoMergeCollab ? 'bg-[var(--dt-selected-row)] am-accent-text' : 'bg-transparent text-[var(--text-secondary)]'"
+              data-local-merge-collab-toggle
+              @click="toggleAutoMergeCollab"
+            >
+              {{ autoMergeCollab ? '已自动归并合唱歌手' : '自动归并合唱歌手' }}
+            </button>
+            <button
+              type="button"
+              class="h-7.5 px-3 rounded-lg border border-[var(--dt-hairline)] text-[12px] font-semibold cursor-pointer transition-colors"
+              :class="artistAlbumsFirst ? 'bg-[var(--dt-selected-row)] am-accent-text' : 'bg-transparent text-[var(--text-secondary)]'"
+              data-local-artist-albums-first-toggle
+              @click="toggleArtistAlbumsFirst"
+            >
+              {{ artistAlbumsFirst ? '点歌手先看专辑：开' : '点歌手先看专辑：关' }}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="dt-ghost-btn !h-7.5 !text-[12px]"
+            data-local-custom-merge-btn
+            @click="mergeEditorOpen = !mergeEditorOpen"
+          >
+            自定义合并歌手 ({{ mergeRules.length }})
+          </button>
+        </div>
+
         <div
-          v-for="art in artistGroups"
-          :key="art.name"
-          class="dt-card-lift group p-4 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] text-center cursor-pointer"
-          @click="openGroup('artist', art.name)"
+          v-if="mergeEditorOpen"
+          class="p-3.5 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] space-y-2.5"
         >
-          <div class="relative w-24 h-24 mx-auto rounded-full overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] mb-3">
-            <img v-if="art.coverUrl" :src="art.coverUrl" alt="" loading="lazy" class="w-full h-full object-cover" />
-            <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
-              <Icon :icon="iconUser" class="w-9 h-9 opacity-45" />
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model="mergeSourceInput"
+              type="text"
+              placeholder="原合唱歌手名（如 陈奕迅 & 露云娜）"
+              class="flex-1 min-w-[180px] h-8 px-2.5 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+            />
+            <span class="text-[12px] text-[var(--text-tertiary)]">归入</span>
+            <input
+              v-model="mergeTargetInput"
+              type="text"
+              placeholder="目标主歌手名（如 陈奕迅）"
+              class="flex-1 min-w-[160px] h-8 px-2.5 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+            />
+            <button
+              type="button"
+              class="h-8 px-3.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
+              @click="addArtistMergeRule"
+            >
+              添加归并
+            </button>
+          </div>
+          <div v-if="mergeRules.length" class="flex flex-wrap gap-1.5">
+            <span
+              v-for="r in mergeRules"
+              :key="r.source"
+              class="h-6.5 pl-2.5 pr-1.5 rounded-full bg-[var(--dt-glass-pill-bg)] text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1.5"
+            >
+              <span>{{ r.source }} -> {{ r.target }}</span>
+              <button
+                type="button"
+                class="w-4 h-4 rounded-full border-0 bg-transparent text-[var(--text-tertiary)] flex items-center justify-center cursor-pointer"
+                @click="removeArtistMergeRule(r.source)"
+              >
+                <Icon :icon="iconX" class="w-3 h-3" />
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <div
+          class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4"
+          data-local-artists-grid
+        >
+          <div
+            v-for="art in artistGroups"
+            :key="art.name"
+            class="dt-card-lift group p-4 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] text-center cursor-pointer"
+            @click="openGroup('artist', art.name)"
+          >
+            <div class="relative w-24 h-24 mx-auto rounded-full overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] mb-3">
+              <img v-if="art.coverUrl" :src="art.coverUrl" alt="" loading="lazy" class="w-full h-full object-cover" />
+              <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
+                <Icon :icon="iconUser" class="w-9 h-9 opacity-45" />
+              </div>
+            </div>
+            <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ art.name }}</div>
+            <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums truncate">
+              {{ t('common.totalSongs', { count: art.count }) }}
+              <span v-if="art.subtitle" class="opacity-70"> · 含合唱</span>
             </div>
           </div>
-          <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ art.name }}</div>
-          <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
-            {{ t('common.totalSongs', { count: art.count }) }}
+        </div>
+      </section>
+
+      <!-- Artist -> Albums Intermediate Drill Grid (#94) -->
+      <section
+        v-else-if="drillGroup && drillGroup.kind === 'artist' && artistAlbumsFirst && !drillGroup.subAlbum"
+        class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4"
+        data-local-artist-albums-grid
+      >
+        <div
+          v-for="alb in drilledArtistAlbums"
+          :key="alb.album"
+          class="dt-card-lift group p-3 rounded-[12px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] cursor-pointer"
+          @click="drillGroup = { kind: 'artist', name: drillGroup.name, subAlbum: alb.album }; sortBy = 'trackOrder'; sortOrder = 'asc'"
+        >
+          <div class="relative aspect-square rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] mb-2.5">
+            <img v-if="alb.coverUrl" :src="alb.coverUrl" alt="" loading="lazy" class="w-full h-full object-cover" />
+            <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-tertiary)]">
+              <Icon :icon="iconDisc" class="w-10 h-10 opacity-45" />
+            </div>
+            <button
+              type="button"
+              class="dt-spring-press absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] shadow-md flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all cursor-pointer"
+              @click.stop="player.playQueue(alb.tracks.map(localTrackToSong), 0)"
+            >
+              <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 translate-x-[0.5px]" />
+            </button>
+          </div>
+          <div class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ alb.album }}</div>
+          <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+            {{ t('common.totalSongs', { count: alb.count }) }} · 按专辑原序
           </div>
         </div>
       </section>

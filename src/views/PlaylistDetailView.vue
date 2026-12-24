@@ -26,6 +26,10 @@ import {
   recordPlaylistCoversFromSongs,
 } from '@/services/playback/playlistCoverResolver';
 import {
+  buildCoverAuraGradient,
+  extractPaletteFromCoverUrl,
+} from '@/services/playback/coverPalette';
+import {
   readPlaylistSnapshot,
   readPlaylistSortPref,
   shouldSyncPlaylistSnapshot,
@@ -159,6 +163,20 @@ const compactTitleOpacity = computed(() => {
   const y = scrollTop.value;
   return Number(Math.max(0, Math.min(1, (y - 235) / 30)).toFixed(3));
 });
+const coverAuraBg = ref('none');
+
+watch(
+  cover,
+  async (url) => {
+    if (!url) {
+      coverAuraBg.value = 'none';
+      return;
+    }
+    const pal = await extractPaletteFromCoverUrl(url).catch(() => null);
+    coverAuraBg.value = pal ? buildCoverAuraGradient(pal.fluidColors[0] || pal.accentLight, 'rich') : 'none';
+  },
+  { immediate: true },
+);
 const headerGlassActive = computed(() => scrollTop.value > 195 || searchOpen.value || batchMode.value);
 
 // In-playlist instant search
@@ -417,6 +435,8 @@ async function toggleCollectPlaylist() {
         globalCollectionId: id.value,
         createUserId: createUserId.value || undefined,
         createListId: createListId.value || undefined,
+        coverUrl: cover.value || undefined,
+        trackCount: songs.value.length || expectedCount.value || 0,
       });
       echoSystem.haptic('success');
       ui.showToast(t('playlist.collectedToast', { name: name.value }));
@@ -709,10 +729,18 @@ onUnmounted(() => {
       </Transition>
     </header>
 
-    <div ref="scrollContainerRef" class="flex-1 am-scroll pb-52" @scroll.passive="onScroll">
-      <!-- Apple Music Hero: Centered Column on Phone, Horizontal iPadOS Split on Tablet (>= 768px) -->
+    <div ref="scrollContainerRef" class="flex-1 am-scroll pb-52 relative" @scroll.passive="onScroll">
+      <!-- Coda-Inspired Full-Bleed Cover-Tinted Mood Backdrop -->
       <div
-        class="px-6 md:px-7 pt-[calc(var(--safe-top)+56px)] pb-5 text-center md:text-left md:flex md:items-end md:gap-7 max-w-[1380px] mx-auto w-full"
+        v-if="coverAuraBg !== 'none'"
+        class="pointer-events-none absolute inset-x-0 top-0 h-[430px] z-0"
+        :style="{ background: coverAuraBg }"
+        data-playlist-cover-aura
+      />
+
+      <!-- Apple Music / Coda Hero: Centered Column on Phone, Horizontal iPadOS Split on Tablet (>= 768px) -->
+      <div
+        class="relative z-10 px-6 md:px-7 pt-[calc(var(--safe-top)+56px)] pb-5 text-center md:text-left md:flex md:items-end md:gap-7 max-w-[1380px] mx-auto w-full"
         data-playlist-hero
       >
         <div class="w-[212px] h-[212px] md:w-[196px] md:h-[196px] mx-auto md:mx-0 rounded-[18px] overflow-hidden shadow-2xl shrink-0">
@@ -771,10 +799,26 @@ onUnmounted(() => {
             </span>
           </div>
 
-          <div class="grid grid-cols-2 gap-3 mt-4.5 max-w-sm md:max-w-[320px] mx-auto md:mx-0">
+          <!-- Coda-Style Balanced Primary Playback Row (Collect + Centered Play Pill + Shuffle) -->
+          <div class="flex items-center justify-center md:justify-start gap-2.5 mt-4.5 max-w-sm md:max-w-[360px] mx-auto md:mx-0">
+            <button
+              v-if="canCollect"
+              type="button"
+              class="w-11 h-11 rounded-full border-0 flex items-center justify-center shrink-0 am-tap transition-colors shadow-xs"
+              :class="
+                collectedEntry
+                  ? 'am-accent-bg/16 am-accent-text'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+              "
+              :disabled="collectBusy"
+              :aria-label="collectedEntry ? t('playlist.collectedBtn') : t('playlist.collectBtn')"
+              @click="toggleCollectPlaylist"
+            >
+              <Icon :icon="collectedEntry ? iconBookmarkFilled : iconBookmark" class="w-5 h-5" />
+            </button>
             <button
               type="button"
-              class="h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-sm"
+              class="flex-1 h-11 rounded-full am-accent-bg text-[var(--accent-fg)] text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shadow-md"
               :disabled="!filteredSongs.length"
               @click="player.playQueue(filteredSongs, 0)"
             >
@@ -783,31 +827,13 @@ onUnmounted(() => {
             </button>
             <button
               type="button"
-              class="h-11 rounded-[14px] bg-[var(--bg-subtle)] am-accent-text text-[15px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap"
+              class="h-11 px-4 rounded-full bg-[var(--bg-subtle)] am-accent-text text-[14.5px] font-semibold border-0 flex items-center justify-center gap-1.5 am-tap shrink-0"
               :disabled="!filteredSongs.length"
               @click="shufflePlay"
             >
               <Icon :icon="iconArrowsShuffle" class="w-4 h-4" />
               <span>{{ t('common.shuffle') }}</span>
             </button>
-          </div>
-
-          <!-- Collect Action (Only for non-owner playlists; owner playlists stay razor-clean!) -->
-          <div v-if="canCollect" class="flex items-center justify-center md:justify-start mt-3">
-          <button
-            type="button"
-            class="h-8.5 px-4 rounded-full text-[12.5px] font-semibold border-0 inline-flex items-center gap-1.5 am-tap transition-colors"
-            :class="
-              collectedEntry
-                ? 'am-accent-bg/14 am-accent-text'
-                : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-            "
-            :disabled="collectBusy"
-            @click="toggleCollectPlaylist"
-          >
-            <Icon :icon="collectedEntry ? iconBookmarkFilled : iconBookmark" class="w-4 h-4" />
-            <span>{{ collectedEntry ? t('playlist.collectedBtn') : t('playlist.collectBtn') }}</span>
-          </button>
           </div>
         </div>
       </div>

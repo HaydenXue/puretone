@@ -82,6 +82,11 @@ export interface PluginHostBridge {
   addTracksToUserPlaylist?: (listId: string, tracks: Song[]) => Promise<number>;
   refreshUserPlaylists?: () => Promise<PluginPlaylistSummary[]>;
   getPlaylistTracks?: (listId: string, globalCollectionId?: string) => Promise<Song[]>;
+  listLocalPlaylists?: () => Promise<PluginPlaylistSummary[]>;
+  createLocalPlaylist?: (name: string, description?: string) => Promise<PluginPlaylistSummary | null>;
+  addTracksToLocalPlaylist?: (listId: string, tracks: Song[]) => Promise<number>;
+  removeTrackFromLocalPlaylist?: (listId: string, trackKey: string) => Promise<boolean>;
+  getLocalPlaylistTracks?: (listId: string) => Promise<Song[]>;
   resolveTrackDownload?: (
     song: Song,
     preferredQuality?: AudioQuality,
@@ -144,6 +149,11 @@ const DEFAULT_HOST_BRIDGE: PluginHostBridge = {
   createUserPlaylist: async () => null,
   addTracksToUserPlaylist: async () => 0,
   refreshUserPlaylists: async () => [],
+  listLocalPlaylists: async () => [],
+  createLocalPlaylist: async () => null,
+  addTracksToLocalPlaylist: async () => 0,
+  removeTrackFromLocalPlaylist: async () => false,
+  getLocalPlaylistTracks: async () => [],
   getPlaylistTracks: async (listId: string, globalCollectionId?: string) => {
     const res = await kugouApi.getPlaylistTracksPaged({
       globalCollectionId,
@@ -683,8 +693,56 @@ class MelunePluginRuntime {
           return fn(song, preferBilingual);
         },
       },
+      localPlaylists: {
+        list: async () => {
+          this.assertPermission(id, granted, 'local.playlist');
+          return this.host.listLocalPlaylists ? this.host.listLocalPlaylists() : [];
+        },
+        create: async (name: string, description?: string) => {
+          this.assertPermission(id, granted, 'local.playlist');
+          const cleanName = String(name || '').trim();
+          if (!cleanName) throw new Error('歌单名称不能为空');
+          return this.host.createLocalPlaylist
+            ? this.host.createLocalPlaylist(cleanName, description ? String(description).trim() : '')
+            : null;
+        },
+        addTracks: async (listId: string, tracks: Song[]) => {
+          this.assertPermission(id, granted, 'local.playlist');
+          const cleanListId = String(listId || '').trim();
+          if (!cleanListId || !Array.isArray(tracks) || !tracks.length) return 0;
+          const tagged = tracks
+            .filter((t) => Boolean(t && String(t.title || '').trim()))
+            .map((t) => ({
+              ...t,
+              id: String(t.id || `${id}:${t.title}:${t.artist || ''}`).trim(),
+              sourcePluginId: String(t.sourcePluginId || id).trim(),
+            }));
+          if (!tagged.length) return 0;
+          return this.host.addTracksToLocalPlaylist
+            ? this.host.addTracksToLocalPlaylist(cleanListId, tagged)
+            : 0;
+        },
+        removeTrack: async (listId: string, trackKey: string) => {
+          this.assertPermission(id, granted, 'local.playlist');
+          const cleanListId = String(listId || '').trim();
+          const cleanKey = String(trackKey || '').trim();
+          if (!cleanListId || !cleanKey) return false;
+          return this.host.removeTrackFromLocalPlaylist
+            ? this.host.removeTrackFromLocalPlaylist(cleanListId, cleanKey)
+            : false;
+        },
+        getTracks: async (listId: string) => {
+          this.assertPermission(id, granted, 'local.playlist');
+          const cleanListId = String(listId || '').trim();
+          if (!cleanListId) return [];
+          return this.host.getLocalPlaylistTracks
+            ? this.host.getLocalPlaylistTracks(cleanListId)
+            : [];
+        },
+      },
       crypto: {
         md5Hex: (text: string) => CryptoJS.MD5(String(text || '')).toString(),
+        sha256Hex: (text: string) => CryptoJS.SHA256(String(text || '')).toString(),
         aes128EcbHex: (plaintext: string, keyUtf8: string) => {
           const encrypted = CryptoJS.AES.encrypt(
             CryptoJS.enc.Utf8.parse(String(plaintext || '')),
@@ -735,7 +793,9 @@ class MelunePluginRuntime {
           this.host.openPortraitCoverWall?.(safeTab);
         },
         openPlaylist: (playlistId: string) => {
-          this.assertPermission(id, granted, 'kugou.playlist');
+          if (!granted.has('local.playlist')) {
+            this.assertPermission(id, granted, 'kugou.playlist');
+          }
           const cleanId = String(playlistId || '').trim();
           if (cleanId) {
             this.host.openPlaylist?.(cleanId);

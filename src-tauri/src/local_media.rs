@@ -95,6 +95,8 @@ pub struct LocalAudioTrackInfo {
     pub mime_type: String,
     pub format: String,
     pub date_added: u64,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
     pub cover_file_path: Option<String>,
     pub cover_data_url: Option<String>,
 }
@@ -434,6 +436,8 @@ fn probe_single_audio_file(path: &Path, cover_cache_dir: &Path) -> Option<LocalA
     let mut cover_file_path = None;
     let mut cover_data_url = None;
 
+    let mut track_number: Option<u32> = None;
+    let mut disc_number: Option<u32> = None;
     if crate::audio::dsd::is_dsd_extension(&ext) {
         if let Some(dsd_meta) = crate::audio::dsd::probe_dsd_metadata(path) {
             duration = dsd_meta.duration_sec;
@@ -474,6 +478,16 @@ fn probe_single_audio_file(path: &Path, cover_cache_dir: &Path) -> Option<LocalA
             if let Some(al) = tag.album() {
                 album = al.trim().to_string();
             }
+            if let Some(tn) = tag.track() {
+                if tn > 0 {
+                    track_number = Some(tn);
+                }
+            }
+            if let Some(dn) = tag.disk() {
+                if dn > 0 {
+                    disc_number = Some(dn);
+                }
+            }
         }
         let (embedded_path, embedded_data) = extract_embedded_cover_all_tags(&tagged, cover_cache_dir);
         cover_file_path = embedded_path;
@@ -508,6 +522,8 @@ fn probe_single_audio_file(path: &Path, cover_cache_dir: &Path) -> Option<LocalA
             ext.to_uppercase()
         },
         date_added,
+        track_number,
+        disc_number,
         cover_file_path,
         cover_data_url,
     })
@@ -792,6 +808,8 @@ pub async fn echo_sys_scan_local_audio(
                 let mut cover_file_path = None;
                 let mut cover_data_url = None;
 
+                let mut track_number: Option<u32> = None;
+                let mut disc_number: Option<u32> = None;
                 if crate::audio::dsd::is_dsd_extension(&ext) {
         if let Some(dsd_meta) = crate::audio::dsd::probe_dsd_metadata(path) {
             duration = dsd_meta.duration_sec;
@@ -831,6 +849,16 @@ pub async fn echo_sys_scan_local_audio(
                         }
                         if let Some(al) = tag.album() {
                             album = al.trim().to_string();
+                        }
+                        if let Some(tn) = tag.track() {
+                            if tn > 0 {
+                                track_number = Some(tn);
+                            }
+                        }
+                        if let Some(dn) = tag.disk() {
+                            if dn > 0 {
+                                disc_number = Some(dn);
+                            }
                         }
                     }
                     let (embedded_path, embedded_data) =
@@ -872,6 +900,8 @@ pub async fn echo_sys_scan_local_audio(
                     mime_type: mime_for_ext(&ext).to_string(),
                     format: ext.to_uppercase(),
                     date_added,
+                    track_number,
+                    disc_number,
                     cover_file_path,
                     cover_data_url,
                 });

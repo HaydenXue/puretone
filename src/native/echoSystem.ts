@@ -100,6 +100,8 @@ export interface LocalAudioTrackInfo {
   mimeType: string;
   format: string;
   dateAdded: number;
+  trackNumber?: number;
+  discNumber?: number;
   coverFilePath?: string;
   coverDataUrl?: string;
   coverUrl?: string;
@@ -724,17 +726,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.7-beta.5',
-        versionCode: 97,
+        versionName: '2.8.7-beta.6',
+        versionCode: 98,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.5', versionCode: 97 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.6', versionCode: 98 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.5', versionCode: 97 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.6', versionCode: 98 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

@@ -55,6 +55,7 @@ export type MelunePermission =
   | 'kugou.api'
   | 'kugou.auth'
   | 'kugou.playlist'
+  | 'local.playlist'
   | 'audio.resolver'
   | 'audio.dsp'
   | 'lyric.filter'
@@ -74,6 +75,7 @@ export const ALL_MELUNE_PERMISSIONS: readonly MelunePermission[] = [
   'kugou.api',
   'kugou.auth',
   'kugou.playlist',
+  'local.playlist',
   'audio.resolver',
   'audio.dsp',
   'lyric.filter',
@@ -734,8 +736,16 @@ export interface MelunePluginContext {
     ) => Promise<PluginResolvedDownload>;
     fetchFormattedLyrics?: (song: Song, preferBilingual?: boolean) => Promise<string>;
   };
+  readonly localPlaylists?: {
+    list: () => Promise<PluginPlaylistSummary[]>;
+    create: (name: string, description?: string) => Promise<PluginPlaylistSummary | null>;
+    addTracks: (listId: string, tracks: Song[]) => Promise<number>;
+    removeTrack: (listId: string, trackKey: string) => Promise<boolean>;
+    getTracks: (listId: string) => Promise<Song[]>;
+  };
   readonly crypto?: {
     md5Hex: (text: string) => string;
+    sha256Hex?: (text: string) => string;
     aes128EcbHex: (plaintext: string, keyUtf8: string) => string;
   };
   readonly auth?: {

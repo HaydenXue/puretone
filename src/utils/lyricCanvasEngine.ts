@@ -481,6 +481,25 @@ export interface CanvasRenderParams {
   highlightColor?: LyricHighlightColor;
   accentHex?: string;
   edgeMaskGradient?: CanvasGradient | null;
+  depthBlur?: boolean;
+}
+
+/**
+ * Coda-inspired progressive depth-of-field blur (px) by line distance from activeIndex.
+ * Snaps cleanly to 0px while user is manually scrolling or hovering a line so inspection stays razor-sharp.
+ */
+export function computeLineDepthBlurPx(
+  index: number,
+  activeIndex: number,
+  userScrolling = false,
+  isHovered = false,
+): number {
+  if (userScrolling || isHovered || activeIndex < 0) return 0;
+  const dist = Math.abs(index - activeIndex);
+  if (dist === 0) return 0;
+  if (dist === 1) return 0.55;
+  if (dist === 2) return 1.3;
+  return 2.15;
 }
 
 function formatLyricTimestamp(ms: number): string {
@@ -559,6 +578,15 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
     const rawAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false);
     const baseAlpha = isHovered ? Math.max(rawAlpha, 0.88) : isLight ? Math.max(0.28, rawAlpha) : rawAlpha;
     const useKaraoke = renderMode === 'karaoke' && isActive && line.hasWords;
+    const depthBlurPx =
+      params.depthBlur !== false
+        ? computeLineDepthBlurPx(i, activeIndex, Boolean(params.userScrolling), isHovered)
+        : 0;
+    const applyBlur = depthBlurPx > 0.05 && typeof ctx.filter === 'string';
+    if (applyBlur) {
+      ctx.save();
+      ctx.filter = `blur(${depthBlurPx.toFixed(2)}px)`;
+    }
 
     // Subtle Apple macOS hover highlight pill + seek timestamp hint
     if (isHovered) {
@@ -646,6 +674,10 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
         const row = line.transRows[r];
         ctx.fillText(row.text, row.x, screenY + secondaryOffsetY + row.y);
       }
+    }
+    if (applyBlur) {
+      ctx.filter = 'none';
+      ctx.restore();
     }
   }
 

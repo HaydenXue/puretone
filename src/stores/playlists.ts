@@ -26,13 +26,32 @@ const LOCAL_CUSTOM_PLAYLISTS_KEY = 'playlists.localCustom.v1';
 const PENDING_GUARD_TTL_MS = 25_000;
 const CLOUD_RECONCILE_DELAY_MS = 1800;
 
+export type LocalPlaylistSortMode = 'updated' | 'created' | 'name' | 'tracks';
+
 export interface LocalCustomPlaylistRecord {
   id: string;
   name: string;
   description?: string;
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
   tracks: Song[];
+}
+
+export function sortLocalCustomPlaylistRecords(
+  records: readonly LocalCustomPlaylistRecord[],
+  mode: LocalPlaylistSortMode = 'updated',
+): LocalCustomPlaylistRecord[] {
+  const list = [...records];
+  list.sort((a, b) => {
+    const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    if (pinDiff !== 0) return pinDiff;
+    if (mode === 'created') return (b.createdAt || 0) - (a.createdAt || 0);
+    if (mode === 'tracks') return (b.tracks?.length || 0) - (a.tracks?.length || 0);
+    if (mode === 'name') return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+  return list;
 }
 
 export function isLocalCustomPlaylistId(id?: string | null): boolean {
@@ -258,6 +277,7 @@ export async function mirrorPlaylistSnapshotOnIdUpgrade(
 export const usePlaylistsStore = defineStore('playlists', () => {
   const playlists = ref<PlaylistSummary[]>([]);
   const localCustomPlaylists = ref<LocalCustomPlaylistRecord[]>([]);
+  const localPlaylistSortMode = ref<LocalPlaylistSortMode>('updated');
   let localCustomHydrated = false;
   const loading = ref(false);
   const loadedUserId = ref('');
@@ -275,8 +295,11 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   const accounts = useAccountsStore();
   const player = usePlayerStore();
 
+  const sortedLocalCustomRecords = computed(() =>
+    sortLocalCustomPlaylistRecords(localCustomPlaylists.value, localPlaylistSortMode.value),
+  );
   const localCustomSummaries = computed<PlaylistSummary[]>(() =>
-    localCustomPlaylists.value.map(toLocalCustomSummary),
+    sortedLocalCustomRecords.value.map(toLocalCustomSummary),
   );
 
   const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
@@ -325,6 +348,44 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   function getLocalPlaylistTracks(id: string): Song[] {
     const rec = localCustomPlaylists.value.find((r) => r.id === id);
     return rec ? [...rec.tracks] : [];
+  }
+
+  async function removeTrackFromLocalPlaylistByKey(listId: string, trackKey: string): Promise<boolean> {
+    await hydrateLocalCustomPlaylists();
+    const idx = localCustomPlaylists.value.findIndex((r) => r.id === listId);
+    if (idx < 0) return false;
+    const rec = localCustomPlaylists.value[idx];
+    const cleanKey = String(trackKey || '').trim().toLowerCase();
+    if (!cleanKey) return false;
+    const before = rec.tracks.length;
+    const nextTracks = rec.tracks.filter((t) => {
+      const k = getLocalPlaylistTrackKey(t).toLowerCase();
+      const idMatch = String(t.id || '').trim().toLowerCase() === cleanKey;
+      const hashMatch = String(t.hash || '').trim().toLowerCase() === cleanKey;
+      return k !== cleanKey && !idMatch && !hashMatch;
+    });
+    if (nextTracks.length === before) return false;
+    localCustomPlaylists.value[idx] = {
+      ...rec,
+      tracks: nextTracks,
+      updatedAt: Date.now(),
+    };
+    persistLocalCustomPlaylistsNow();
+    playlistMutationSeq.value += 1;
+    return true;
+  }
+
+  function togglePinLocalPlaylist(listId: string) {
+    const idx = localCustomPlaylists.value.findIndex((r) => r.id === listId);
+    if (idx < 0) return;
+    const rec = localCustomPlaylists.value[idx];
+    localCustomPlaylists.value[idx] = {
+      ...rec,
+      pinned: !rec.pinned,
+      updatedAt: Date.now(),
+    };
+    persistLocalCustomPlaylistsNow();
+    playlistMutationSeq.value += 1;
   }
 
   function exportLocalPlaylistsForSync(): LocalCustomPlaylistRecord[] {
@@ -731,13 +792,44 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     globalCollectionId: string;
     createUserId?: string;
     createListId?: string;
+    coverUrl?: string;
+    trackCount?: number;
+    creator?: string;
   }): Promise<boolean> {
     const res = await kugouApi.collectPlaylist(options);
     if (!res.ok) {
       throw new Error(res.message || '收藏歌单失败');
     }
+    const now = Date.now();
+    const gid = String(options.globalCollectionId || '').trim();
+    const createListId = String(options.createListId || '').trim();
+    // Issue #91 fix: clear any 25s pending-delete guard for this playlist before re-collecting!
+    guards.deleted = guards.deleted.filter((g) => {
+      if (gid && (g.globalCollectionId === gid || g.id === gid)) return false;
+      if (createListId && (g.listId === createListId || g.id === createListId)) return false;
+      return true;
+    });
+    const optimistic: PlaylistSummary = {
+      id: gid || createListId || `col-${now}`,
+      listId: createListId || undefined,
+      globalCollectionId: gid,
+      name: String(options.name || '收藏歌单').trim(),
+      coverUrl: options.coverUrl || '',
+      trackCount: Math.max(0, Number(options.trackCount) || 0),
+      creator: options.creator || '',
+      isFavorite: false,
+      isOwner: false,
+      createUserId: options.createUserId || undefined,
+      createListId: createListId || undefined,
+    };
+    guards.created = [
+      { playlist: optimistic, expiresAt: now + PENDING_GUARD_TTL_MS },
+      ...guards.created.filter((g) => g.expiresAt > now && !matchesCreatedPlaylist(optimistic, g.playlist)),
+    ];
+    playlists.value = mergeCloudPlaylistsWithPendingGuards(playlists.value, guards, now);
     playlistMutationSeq.value += 1;
-    await fetchPlaylists(true);
+    persistPlaylistsNow();
+    scheduleCloudReconcile(`collect:${gid || createListId}`);
     return true;
   }
 
@@ -1070,6 +1162,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     playlists,
     localCustomPlaylists,
     localCustomSummaries,
+    localPlaylistSortMode,
     loading,
     lastSyncError,
     playlistMutationSeq,
@@ -1080,6 +1173,8 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     editablePlaylists,
     hydrateLocalCustomPlaylists,
     getLocalPlaylistTracks,
+    removeTrackFromLocalPlaylistByKey,
+    togglePinLocalPlaylist,
     exportLocalPlaylistsForSync,
     mergeIncomingLocalPlaylists,
     reset,

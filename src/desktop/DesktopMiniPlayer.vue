@@ -51,7 +51,32 @@ const queueExpanded = ref(false);
 const fxExpanded = ref(false);
 const alwaysOnTop = ref(desktop.windowState.miniAlwaysOnTop !== false);
 let volumeHudTimer: ReturnType<typeof setTimeout> | null = null;
+let volumePopoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
+
+function openVolumePopoverHover() {
+  if (volumePopoverCloseTimer !== null) {
+    clearTimeout(volumePopoverCloseTimer);
+    volumePopoverCloseTimer = null;
+  }
+  volumePopoverOpen.value = true;
+}
+
+function scheduleCloseVolumePopover() {
+  if (volumePopoverCloseTimer !== null) clearTimeout(volumePopoverCloseTimer);
+  volumePopoverCloseTimer = setTimeout(() => {
+    volumePopoverOpen.value = false;
+    volumePopoverCloseTimer = null;
+  }, 360);
+}
+
+function closeVolumePopoverImmediately() {
+  if (volumePopoverCloseTimer !== null) {
+    clearTimeout(volumePopoverCloseTimer);
+    volumePopoverCloseTimer = null;
+  }
+  volumePopoverOpen.value = false;
+}
 
 watch(
   () => desktop.windowState.miniAlwaysOnTop,
@@ -116,6 +141,7 @@ watch(
 onUnmounted(() => {
   if (rafId !== null) cancelAnimationFrame(rafId);
   if (volumeHudTimer !== null) clearTimeout(volumeHudTimer);
+  if (volumePopoverCloseTimer !== null) clearTimeout(volumePopoverCloseTimer);
 });
 
 const activeLyricPair = computed(() => {
@@ -302,6 +328,7 @@ function onWheelVolume(e: WheelEvent) {
     data-desktop-mini-player
     data-tauri-drag-region
     @wheel.prevent="onWheelVolume"
+    @click="closeVolumePopoverImmediately"
   >
     <!-- Soft Blurred Artwork Backdrop -->
     <img
@@ -477,38 +504,36 @@ function onWheelVolume(e: WheelEvent) {
               <Icon :icon="iconPlayerTrackNextFilled" class="w-4 h-4" />
             </button>
 
-            <!-- Compact Volume Control right beside Next (#76) -->
-            <div class="relative flex items-center" data-mini-interactive>
+            <!-- Compact Hover-Auto-Hide Volume Control right beside Next (#76 / #83) -->
+            <div
+              class="relative flex items-center"
+              data-mini-interactive
+              @mouseenter="openVolumePopoverHover"
+              @mouseleave="scheduleCloseVolumePopover"
+            >
               <button
                 type="button"
-                class="h-7 px-1.5 rounded-full border-0 inline-flex items-center gap-0.5 cursor-pointer transition-colors"
+                class="w-7 h-7 rounded-full border-0 inline-flex items-center justify-center cursor-pointer transition-colors"
                 :class="
                   volumePopoverOpen
                     ? 'bg-[var(--dt-selected-row)] am-accent-text'
                     : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
                 "
-                :title="`音量 ${Math.round(desktop.volume * 100)}%（点击展开 / 滚轮随时调节）`"
+                :title="`音量 ${Math.round(desktop.volume * 100)}%（悬停调节 / 点击静音 / 滚轮随时调）`"
                 data-mini-volume-btn
-                @click.stop="volumePopoverOpen = !volumePopoverOpen"
+                @click.stop="desktop.toggleMute()"
               >
                 <Icon :icon="volumeIcon" class="w-3.5 h-3.5 shrink-0" />
-                <span class="text-[10px] font-semibold tabular-nums leading-none">{{ Math.round(desktop.volume * 100) }}</span>
               </button>
 
               <div
                 v-if="volumePopoverOpen"
                 class="absolute bottom-8 left-1/2 -translate-x-1/2 z-40 px-2.5 py-2 rounded-xl bg-[var(--dt-window-bg)] border border-[var(--dt-hairline)] shadow-xl flex items-center gap-2"
                 data-mini-volume-popover
+                @mouseenter="openVolumePopoverHover"
+                @mouseleave="scheduleCloseVolumePopover"
                 @click.stop
               >
-                <button
-                  type="button"
-                  class="w-5 h-5 rounded border-0 bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0 p-0"
-                  :title="desktop.muted ? '取消静音' : '静音'"
-                  @click.stop="desktop.toggleMute()"
-                >
-                  <Icon :icon="volumeIcon" class="w-3.5 h-3.5" />
-                </button>
                 <input
                   type="range"
                   min="0"

@@ -121,6 +121,7 @@ export const PLUGIN_PERMISSION_META: Record<MelunePermission, { label: string; d
   'kugou.api': { label: '曲库接口调用', desc: '允许调用白名单曲库与活动查询接口' },
   'kugou.auth': { label: '账号摘要与代签', desc: '读取当前账号昵称/状态并由宿主安全代理调用（不暴露明文 Token）' },
   'kugou.playlist': { label: '云端歌单读写', desc: '允许查询歌单、新建歌单及批量写入曲目（由宿主统一代理同步）' },
+  'local.playlist': { label: '本地混合歌单读写', desc: '允许读取、新建并向弥音本地全源歌单写入外部插件曲目（无需酷狗云端 hash）' },
   'audio.resolver': { label: '音频源解析扩展', desc: '提供备用候选音源检索与单曲锁定能力' },
   'audio.dsp': { label: '实时音频处理（伴唱）', desc: '允许调节宿主播放器 DSP 分频伴唱/人声抑制参数，停用插件即刻恢复原声' },
   'lyric.filter': { label: '歌词净化过滤', desc: '在展示前对歌词文本执行过滤或排版增强' },

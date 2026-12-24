@@ -1778,6 +1778,7 @@ class EchoSystemPlugin : Plugin() {
                         @Suppress("DEPRECATION")
                         cols.add(MediaStore.Audio.Media.DATA)
                     }
+                    cols.add(MediaStore.Audio.Media.TRACK)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         cols.add(MediaStore.Audio.Media.IS_ALARM)
                         cols.add(MediaStore.Audio.Media.IS_NOTIFICATION)
@@ -1815,6 +1816,7 @@ class EchoSystemPlugin : Plugin() {
                         val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
                         val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
                         val addedIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                        val trackIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
                         val musicIdx = cursor.getColumnIndex(MediaStore.Audio.Media.IS_MUSIC)
                         val pathIdx = cursor.getColumnIndex(pathCol)
                         @Suppress("DEPRECATION")
@@ -1888,6 +1890,9 @@ class EchoSystemPlugin : Plugin() {
                             val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
                             val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx)?.trim().orEmpty() else ""
                             val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
+                            val rawTrackCol = if (trackIdx >= 0) cursor.getInt(trackIdx).coerceAtLeast(0) else 0
+                            val parsedDisc = if (rawTrackCol >= 1000) rawTrackCol / 1000 else if (rawTrackCol > 0) 1 else 0
+                            val parsedTrackNo = if (rawTrackCol >= 1000) rawTrackCol % 1000 else rawTrackCol
 
                             val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
                             val baseNoExt = displayName.substringBeforeLast('.').trim()
@@ -1939,6 +1944,12 @@ class EchoSystemPlugin : Plugin() {
                                 .put("mimeType", mimeType)
                                 .put("format", format)
                                 .put("dateAdded", dateAdded)
+                            if (parsedTrackNo > 0) {
+                                trackObj.put("trackNumber", parsedTrackNo)
+                                if (parsedDisc > 0) {
+                                    trackObj.put("discNumber", parsedDisc)
+                                }
+                            }
                             if (coverFilePath.isNotEmpty()) {
                                 trackObj.put("coverFilePath", coverFilePath)
                             }

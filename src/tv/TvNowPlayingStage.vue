@@ -854,19 +854,16 @@ onUnmounted(() => {
             <p class="tv-ktv-artist">{{ song?.artist || '弥音 MELUNE TV' }}</p>
           </div>
 
-          <!-- D-Pad Focusable 10-Foot Scrubber (Left/Right +-10s seek + Climax Jump) -->
+          <!-- 10-Foot Progress Bar (Display-only on TV so Up jumps cleanly to Skip Chorus, Issue #77) -->
           <div class="w-full max-w-[420px] space-y-1.5">
             <div
-              role="slider"
-              tabindex="0"
-              aria-label="播放进度（遥控器左右键快进快退 10 秒）"
+              role="progressbar"
+              aria-label="播放进度"
               :aria-valuenow="Math.round(progressPct)"
               aria-valuemin="0"
               aria-valuemax="100"
-              class="tv-ktv-scrubber tv-focusable"
-              data-tv-focusable
+              class="tv-ktv-scrubber"
               data-tv-ktv-scrubber
-              @keydown="onScrubberKeydown"
               @click="onScrubberClick"
             >
               <div class="relative h-2 rounded-full bg-white/20 overflow-hidden">
@@ -903,6 +900,19 @@ onUnmounted(() => {
             :class="{ 'is-controls-hidden': !controlsVisible && !quickDrawerOpen && rightPaneMode === 'lyrics' }"
             data-tv-ktv-controls
           >
+            <button
+              type="button"
+              class="tv-ktv-icon-btn tv-focusable"
+              :class="{ 'is-active-soft': player.playMode !== 'sequence' }"
+              data-tv-focusable
+              data-tv-ktv-playmode
+              :aria-label="playModeTitle"
+              :title="`播放模式：${playModeTitle}`"
+              @click="cycleTvPlayMode"
+            >
+              <Icon :icon="playModeIcon" class="w-4.5 h-4.5" />
+            </button>
+
             <button
               type="button"
               class="tv-ktv-icon-btn tv-focusable"
@@ -984,19 +994,6 @@ onUnmounted(() => {
               @click="toggleKtvAccompany(); armControlsAutoHide()"
             >
               <Icon :icon="iconMicrophone" class="w-4.5 h-4.5" />
-            </button>
-
-            <button
-              type="button"
-              class="tv-ktv-icon-btn tv-focusable"
-              :class="{ 'is-active-soft': player.playMode !== 'sequence' }"
-              data-tv-focusable
-              data-tv-ktv-playmode
-              :aria-label="playModeTitle"
-              :title="`播放模式：${playModeTitle}`"
-              @click="cycleTvPlayMode"
-            >
-              <Icon :icon="playModeIcon" class="w-4.5 h-4.5" />
             </button>
 
             <button

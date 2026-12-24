@@ -118,7 +118,7 @@ describe('MELUNE v2.7.3-beta.1 Zero-Flicker Direct-DOM Drag, Replay Profile & Lo
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(pluginDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('2.6.0');
+    expect(manifest.version).toBe('2.7.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.3-beta.1',

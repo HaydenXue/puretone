@@ -55,7 +55,10 @@ const rankCharts = ref<RankChartSummary[]>([]);
 const newSongs = ref<Song[]>([]);
 const topPlaylists = ref<PlaylistSummary[]>([]);
 const followNewSongs = ref<Song[]>([]);
-const playlists = computed(() => playlistsStore.playlists);
+const playlists = computed(() => [
+  ...playlistsStore.localCustomSummaries,
+  ...playlistsStore.playlists,
+]);
 const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
@@ -749,41 +752,47 @@ watch(
           <div v-for="i in 6" :key="i" class="h-[56px] rounded-[11px] dt-skeleton-shimmer" />
         </div>
 
-        <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-1">
-          <div
-            v-for="(song, idx) in newSongs.slice(0, 10)"
-            :key="song.hash || `${song.id}-${idx}`"
-            class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120"
-            @click="player.playQueue(newSongs, idx)"
-            @contextmenu.prevent="onNewSongContextMenu(song, $event)"
-          >
-            <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">
-              <DesktopSmartImage :src="song.coverUrl" :alt="song.title" />
-              <div class="absolute inset-0 bg-black/38 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-120">
-                <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 text-white" />
+        <div
+          v-else
+          class="overflow-x-auto pb-2 dt-scroll"
+          data-desktop-home-3row-shelf
+        >
+          <div class="grid grid-flow-col grid-rows-3 auto-cols-[minmax(286px,320px)] gap-x-4 gap-y-1.5">
+            <div
+              v-for="(song, idx) in newSongs.slice(0, 15)"
+              :key="song.hash || `${song.id}-${idx}`"
+              class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120 border-b border-[var(--dt-hairline)]/40"
+              @click="player.playQueue(newSongs, idx)"
+              @contextmenu.prevent="onNewSongContextMenu(song, $event)"
+            >
+              <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 shadow-xs">
+                <DesktopSmartImage :src="song.coverUrl" :alt="song.title" />
+                <div class="absolute inset-0 bg-black/38 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-120">
+                  <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 text-white" />
+                </div>
               </div>
-            </div>
 
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
-                  {{ song.title }}
-                </span>
-                <span
-                  v-if="qualityTag(song)"
-                  class="px-1.5 py-0.5 rounded text-[9px] font-bold leading-none bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
-                >
-                  {{ qualityTag(song) }}
-                </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                    {{ song.title }}
+                  </span>
+                  <span
+                    v-if="qualityTag(song)"
+                    class="px-1.5 py-0.5 rounded text-[9px] font-bold leading-none bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0"
+                  >
+                    {{ qualityTag(song) }}
+                  </span>
+                </div>
+                <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                  {{ song.artist }}<template v-if="song.album"> · {{ song.album }}</template>
+                </div>
               </div>
-              <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                {{ song.artist }}<template v-if="song.album"> · {{ song.album }}</template>
-              </div>
-            </div>
 
-            <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
-              {{ formatDuration(song.duration) }}
-            </span>
+              <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
+                {{ formatDuration(song.duration) }}
+              </span>
+            </div>
           </div>
         </div>
       </section>

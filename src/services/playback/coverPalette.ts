@@ -257,3 +257,18 @@ export async function extractPaletteFromCoverUrl(coverUrl: string): Promise<Cove
 
   return DEFAULT_APPLE_PALETTE;
 }
+
+/**
+ * Builds a pure Chromium-80+ safe rgba() full-bleed ambient tint gradient from a cover palette hex
+ * (Coda-inspired album/playlist detail page mood backdrop).
+ */
+export function buildCoverAuraGradient(hex: string, strength: 'subtle' | 'rich' = 'subtle'): string {
+  const clean = String(hex || '').replace(/^#/, '').trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 'none';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const topA = strength === 'rich' ? 0.28 : 0.20;
+  const midA = strength === 'rich' ? 0.11 : 0.075;
+  return `linear-gradient(180deg, rgba(${r}, ${g}, ${b}, ${topA}) 0%, rgba(${r}, ${g}, ${b}, ${midA}) 46%, rgba(${r}, ${g}, ${b}, 0) 100%)`;
+}

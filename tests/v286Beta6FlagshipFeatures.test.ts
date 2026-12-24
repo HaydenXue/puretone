@@ -316,8 +316,8 @@ describe('MELUNE v2.8.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl
     }
   });
 
-  it('8. Aligns all 4-platform v2.8.6 (versionCode 97) metadata, changelogs & issue templates', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.5');
+  it('8. Aligns all 4-platform v2.8.6 (versionCode 98) metadata, changelogs & issue templates', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.6');
     const pkg = JSON.parse(readRel('package.json'));
     const tauriConf = JSON.parse(readRel('src-tauri/tauri.conf.json'));
     const cargoToml = readRel('src-tauri/Cargo.toml');
@@ -327,14 +327,14 @@ describe('MELUNE v2.8.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl
     const bugTpl = readRel('.github/ISSUE_TEMPLATE/bug_report.yml');
     const featTpl = readRel('.github/ISSUE_TEMPLATE/feature_request.yml');
 
-    expect(pkg.version).toBe('2.8.7-beta.5');
-    expect(tauriConf.version).toBe('2.8.7-beta.5');
-    expect(cargoToml).toContain('version = "2.8.7-beta.5"');
-    expect(libRs).toContain('version_code: 97');
-    expect(gradle).toContain('versionCode 97');
-    expect(gradle).toContain('versionName "2.8.7-beta.5"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 97;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.5;');
+    expect(pkg.version).toBe('2.8.7-beta.6');
+    expect(tauriConf.version).toBe('2.8.7-beta.6');
+    expect(cargoToml).toContain('version = "2.8.7-beta.6"');
+    expect(libRs).toContain('version_code: 98');
+    expect(gradle).toContain('versionCode 98');
+    expect(gradle).toContain('versionName "2.8.7-beta.6"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 98;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.6;');
     expect(bugTpl).toContain('1136216873');
     expect(bugTpl).toContain('1140527028');
     expect(featTpl).toContain('1136216873');
@@ -387,7 +387,7 @@ describe('MELUNE v2.8.6 — Flagship Exclusive Audio, Canvas 3D CoverFlow, Vinyl
     if (fs.existsSync(localPluginDir)) {
       const localManifest = JSON.parse(fs.readFileSync(path.join(localPluginDir, 'melune-plugin.json'), 'utf8'));
       const localCode = fs.readFileSync(path.join(localPluginDir, 'index.js'), 'utf8');
-      expect(localManifest.version).toBe('2.6.0');
+      expect(localManifest.version).toBe('2.7.0');
       expect(localCode).toContain('missingCoverCount');
       expect(localCode).toContain('buildSortChipItems');
       expect(localCode).toContain('sortLocalTrackList');

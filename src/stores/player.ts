@@ -162,6 +162,45 @@ export interface PersistedQueue {
   currentIndex: number;
   playMode: PlayMode;
   currentTimeMs?: number;
+  savedAt?: number;
+}
+
+export function selectPreferredQueueSnapshot(
+  primary: PersistedQueue | null | undefined,
+  backup: PersistedQueue | null | undefined,
+): PersistedQueue {
+  const validA = primary && Array.isArray(primary.queue) && primary.queue.length > 0 ? primary : null;
+  const validB = backup && Array.isArray(backup.queue) && backup.queue.length > 0 ? backup : null;
+  if (validA && validB) {
+    return (validB.savedAt || 0) > (validA.savedAt || 0) ? validB : validA;
+  }
+  return validA || validB || { queue: [], currentIndex: -1, playMode: 'sequence' };
+}
+
+export function deduplicateFmIncomingTracks(
+  existingQueue: readonly Song[],
+  incoming: readonly Song[],
+): Song[] {
+  const seen = new Set<string>();
+  const tailWindow = existingQueue.slice(-120);
+  for (const s of tailWindow) {
+    if (s.hash) seen.add(`h:${s.hash.toLowerCase()}`);
+    if (s.id) seen.add(`id:${s.id.toLowerCase()}`);
+    if (s.title) seen.add(`t:${s.title.trim().toLowerCase()}|${(s.artist || '').trim().toLowerCase()}`);
+  }
+  const out: Song[] = [];
+  for (const s of incoming) {
+    if (!s || !s.title) continue;
+    const kh = s.hash ? `h:${s.hash.toLowerCase()}` : '';
+    const ki = s.id ? `id:${s.id.toLowerCase()}` : '';
+    const kt = `t:${s.title.trim().toLowerCase()}|${(s.artist || '').trim().toLowerCase()}`;
+    if ((kh && seen.has(kh)) || (ki && seen.has(ki)) || seen.has(kt)) continue;
+    if (kh) seen.add(kh);
+    if (ki) seen.add(ki);
+    seen.add(kt);
+    out.push(s);
+  }
+  return out;
 }
 
 export function buildPersistedQueueSnapshot(
@@ -177,6 +216,7 @@ export function buildPersistedQueueSnapshot(
   // Don't save < 2s or final 3s of a finished track so restarting at EOF cleanly starts from 0:00
   const savedTimeMs =
     rawPos >= 2000 && (safeDuration <= 0 || rawPos < safeDuration - 3000) ? rawPos : 0;
+  const savedAt = Date.now();
 
   const total = fullQueue.length;
   if (total <= maxItems) {
@@ -185,6 +225,7 @@ export function buildPersistedQueueSnapshot(
       currentIndex: currentIdx >= 0 && currentIdx < total ? currentIdx : total > 0 ? 0 : -1,
       playMode: mode,
       currentTimeMs: savedTimeMs,
+      savedAt,
     };
   }
   const safeCur = Math.max(0, Math.min(total - 1, currentIdx));
@@ -197,6 +238,7 @@ export function buildPersistedQueueSnapshot(
     currentIndex: Math.max(0, Math.min(sliced.length - 1, safeCur - start)),
     playMode: mode,
     currentTimeMs: savedTimeMs,
+    savedAt,
   };
 }
 
@@ -1092,10 +1134,47 @@ export const usePlayerStore = defineStore('player', () => {
     },
   );
 
+  let fmRefillInFlight = false;
+  let lastFmRefillAt = 0;
+
+  async function ensureFmQueueToppedUp(force = false): Promise<number> {
+    if (playMode.value !== 'fm' || fmRefillInFlight) return 0;
+    const remaining = queue.value.length - 1 - currentIndex.value;
+    if (!force && remaining > 3) return 0;
+    const now = Date.now();
+    if (!force && now - lastFmRefillAt < 2500) return 0;
+    fmRefillInFlight = true;
+    lastFmRefillAt = now;
+    try {
+      const incoming = await fetchFmBatchResilient('play', 2);
+      if (playMode.value !== 'fm' || !incoming.length) return 0;
+      const fresh = deduplicateFmIncomingTracks(queue.value, incoming);
+      const toAppend = fresh.length > 0 ? fresh : incoming;
+      if (!toAppend.length) return 0;
+      queue.value.push(...toAppend);
+      // Trim ancient already-played FM history if queue grows very long (> 240)
+      if (queue.value.length > 240 && currentIndex.value > 80) {
+        const dropCount = currentIndex.value - 40;
+        queue.value.splice(0, dropCount);
+        currentIndex.value -= dropCount;
+      }
+      syncNativeContextAndCatalog(true);
+      void flushPersistQueueNow();
+      return toAppend.length;
+    } finally {
+      fmRefillInFlight = false;
+    }
+  }
+
   let persistQueueTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPositionPersistedAt = 0;
+  const QUEUE_FAST_LS_KEY = 'melune.queue.fast.v1';
 
   async function flushPersistQueueNow() {
+    if (persistQueueTimer) {
+      clearTimeout(persistQueueTimer);
+      persistQueueTimer = null;
+    }
     const snapshot = buildPersistedQueueSnapshot(
       queue.value,
       currentIndex.value,
@@ -1104,6 +1183,13 @@ export const usePlayerStore = defineStore('player', () => {
       durationMs.value || (currentSong.value?.duration || 0) * 1000,
     );
     lastPositionPersistedAt = Date.now();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(QUEUE_FAST_LS_KEY, JSON.stringify(snapshot));
+      }
+    } catch {
+      // ignore quota/private mode errors
+    }
     await echoSystem.kvSetJson(QUEUE_KEY, snapshot);
   }
 
@@ -1923,7 +2009,7 @@ export const usePlayerStore = defineStore('player', () => {
         }
         pushRecent(song);
         statsStore.recordSongPlay(song);
-        void persistQueue();
+        void flushPersistQueueNow();
         void echoPlayer.setFavoriteState(isCurrentFavorite.value);
       }
 
@@ -1932,6 +2018,11 @@ export const usePlayerStore = defineStore('player', () => {
         void echoPlayer.pause();
         isPlaying.value = false;
         return;
+      }
+
+      // Issues #96 & #98: keep Personal FM / Roam / Style Radio endlessly refilling ahead of track end
+      if (playMode.value === 'fm') {
+        void ensureFmQueueToppedUp();
       }
 
       // Immediately top up the next 4 fresh upcoming tracks in ExoPlayer + sync catalog
@@ -1999,15 +2090,25 @@ export const usePlayerStore = defineStore('player', () => {
         artist: cleaned.artist,
       };
     };
+    let fastLsQueue: PersistedQueue | null = null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(QUEUE_FAST_LS_KEY);
+        if (raw) fastLsQueue = JSON.parse(raw) as PersistedQueue;
+      }
+    } catch {
+      fastLsQueue = null;
+    }
+    const effectiveSavedQueue = selectPreferredQueueSnapshot(savedQueue, fastLsQueue);
     recentPlays.value = Array.isArray(savedRecent) ? savedRecent.map(cleanSong) : [];
-    queue.value = Array.isArray(savedQueue.queue) ? savedQueue.queue.map(cleanSong) : [];
+    queue.value = Array.isArray(effectiveSavedQueue.queue) ? effectiveSavedQueue.queue.map(cleanSong) : [];
     currentIndex.value =
-      savedQueue.currentIndex >= 0 && savedQueue.currentIndex < queue.value.length
-        ? savedQueue.currentIndex
+      effectiveSavedQueue.currentIndex >= 0 && effectiveSavedQueue.currentIndex < queue.value.length
+        ? effectiveSavedQueue.currentIndex
         : queue.value.length > 0
           ? 0
           : -1;
-    playMode.value = savedQueue.playMode || 'sequence';
+    playMode.value = effectiveSavedQueue.playMode || 'sequence';
     if (playMode.value === 'fm' && queue.value.length > 0) {
       activeFmMode.value = fmMode.value;
       activeFmPoolId.value = fmPoolId.value;
@@ -2016,7 +2117,7 @@ export const usePlayerStore = defineStore('player', () => {
 
     if (currentSong.value) {
       durationMs.value = (currentSong.value.duration || 0) * 1000;
-      const savedPos = Math.max(0, Math.round(Number(savedQueue.currentTimeMs) || 0));
+      const savedPos = Math.max(0, Math.round(Number(effectiveSavedQueue.currentTimeMs) || 0));
       const clampedPos =
         durationMs.value > 3000 && savedPos >= durationMs.value - 2500 ? 0 : savedPos;
       currentTimeMs.value = clampedPos;
@@ -2369,6 +2470,12 @@ export const usePlayerStore = defineStore('player', () => {
         }
         autoSkipStreak = 0;
         isPlaying.value = autoPlay;
+        // Issue #95: persist active track immediately on play start so swiping away the app never loses Song A
+        void flushPersistQueueNow();
+        // Issues #96 & #98: proactively refill Personal FM / Style Radio when approaching queue end
+        if (playMode.value === 'fm') {
+          void ensureFmQueueToppedUp();
+        }
         scheduleNextTrackPrefetch(seq, 0);
       }
       return true;
@@ -2681,17 +2788,17 @@ export const usePlayerStore = defineStore('player', () => {
     if (currentIndex.value + 1 < queue.value.length) {
       currentIndex.value += 1;
       consumePinnedKeyAt(currentIndex.value);
+      if (playMode.value === 'fm') {
+        void ensureFmQueueToppedUp();
+      }
       await loadAndPlayCurrent(true, undefined, {
         manualCrossfade: !isAutoAdvance,
         autoAdvance: isAutoAdvance,
       });
     } else if (playMode.value === 'fm') {
-      const more = await fetchFmBatchResilient('play', 2);
-      if (more.length > 0) {
-        const nextIdx = queue.value.length;
-        queue.value.push(...more);
-        currentIndex.value = nextIdx;
-        syncNativeContextAndCatalog();
+      const appended = await ensureFmQueueToppedUp(true);
+      if (appended > 0 && currentIndex.value + 1 < queue.value.length) {
+        currentIndex.value += 1;
         await loadAndPlayCurrent(true, undefined, {
           manualCrossfade: !isAutoAdvance,
           autoAdvance: isAutoAdvance,
