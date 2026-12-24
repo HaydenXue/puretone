@@ -226,6 +226,11 @@ internal class CacheManager(
     }
 
     /**
+     * Last refreshed progress values without starting another cache refresh
+     */
+    fun readProgress(): Pair<Long, Long> = Pair(cachedCurrentMs, cachedTotalMs)
+
+    /**
      * Get current volume state
      */
     fun getVolumeState(): Pair<Int, Boolean> = Pair(cachedVolume, cachedMuted)

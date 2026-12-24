@@ -1,9 +1,12 @@
 package com.xhd2005.puretone.player
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +34,9 @@ class DlnaCastControllerTest {
         var seekResult = true
         var volumeResult = true
         var progress: DlnaProgress? = DlnaProgress(2_000L, 240_000L, DlnaTransportState.PLAYING)
+        var progressSequence: MutableList<DlnaProgress>? = null
+        var progressStarted: CompletableDeferred<Unit>? = null
+        var releaseProgress: CompletableDeferred<Unit>? = null
         var playResumesProgress: Boolean = false
         var remoteVolume: Int? = 35
         var lastConnectedMime = ""
@@ -83,7 +89,12 @@ class DlnaCastControllerTest {
 
         override suspend fun fetchProgress(): DlnaProgress? {
             calls += "progress"
-            return progress
+            val snapshot = progressSequence?.removeFirstOrNull() ?: progress
+            val gate = releaseProgress
+            releaseProgress = null
+            progressStarted?.complete(Unit)
+            gate?.await()
+            return snapshot
         }
 
         override suspend fun fetchVolume(): Int? {
@@ -374,6 +385,107 @@ class DlnaCastControllerTest {
             assertTrue(second.ok)
             assertTrue(controller.isCasting)
             assertEquals(DlnaPhase.PLAYING, controller.currentState.phase)
+        } finally {
+            controller.shutdown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun switchTrackResetsRendererWhenPreviousItemAlreadyEnded() = runBlocking {
+        val transport = FakeTransport()
+        val (controller, scope) = newController(transport)
+        try {
+            assertTrue(controller.cast(request(durationMs = 200_000L)).ok)
+            transport.progress = DlnaProgress(199_800L, 200_000L, DlnaTransportState.PAUSED)
+            controller.refreshNow()
+            transport.calls.clear()
+            transport.progress = DlnaProgress(0L, 180_000L, DlnaTransportState.PLAYING)
+
+            val result = controller.switchTrack(
+                request(durationMs = 180_000L).copy(title = "七里香", trackSeq = 2),
+            )
+            assertTrue(result.ok)
+            val stopIndex = transport.calls.indexOf("stop")
+            val connectIndex = transport.calls.indexOfFirst { it.startsWith("connect:") }
+            assertTrue(stopIndex >= 0 && connectIndex > stopIndex)
+        } finally {
+            controller.shutdown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun switchTrackDoesNotReissuePlayForOldTrackReportedAtPause() = runBlocking {
+        val transport = FakeTransport()
+        val (controller, scope) = newController(transport)
+        try {
+            assertTrue(controller.cast(request(durationMs = 200_000L)).ok)
+            transport.calls.clear()
+            transport.progressSequence = mutableListOf(
+                DlnaProgress(199_000L, 200_000L, DlnaTransportState.PAUSED),
+                DlnaProgress(0L, 180_000L, DlnaTransportState.PLAYING),
+            )
+
+            val result = controller.switchTrack(
+                request(durationMs = 180_000L).copy(title = "七里香", trackSeq = 2),
+            )
+            assertTrue(result.ok)
+            assertEquals(DlnaPhase.PLAYING, controller.currentState.phase)
+            assertEquals(180_000L, controller.currentState.durationMs)
+            assertEquals(2, controller.currentState.trackSeq)
+            assertTrue(transport.calls.none { it == "play" })
+            assertTrue(transport.calls.count { it == "progress" } >= 2)
+        } finally {
+            controller.shutdown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun inFlightPollCannotOverwriteNewTrackSwitchState() = runBlocking {
+        val transport = FakeTransport()
+        val (controller, scope) = newController(transport)
+        val listener = RecordingListener().also { controller.addListener(it) }
+        try {
+            assertTrue(controller.cast(request(durationMs = 200_000L).copy(trackSeq = 1)).ok)
+            transport.progress = DlnaProgress(150_000L, 200_000L, DlnaTransportState.PLAYING)
+            transport.calls.clear()
+
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            transport.progressStarted = started
+            transport.releaseProgress = release
+            val poll = launch(Dispatchers.Default) { controller.refreshNow() }
+            started.await()
+
+            transport.progress = DlnaProgress(0L, 180_000L, DlnaTransportState.PLAYING)
+            // Switching must not wait for a slow poll network request.
+            val switch = launch(Dispatchers.Default) {
+                controller.switchTrack(
+                    request(durationMs = 180_000L).copy(title = "七里香", trackSeq = 2),
+                )
+            }
+            switch.join()
+            assertEquals("七里香", controller.currentState.title)
+            assertEquals(2, controller.currentState.trackSeq)
+            assertEquals(0L, controller.currentState.positionMs)
+
+            // The stale old-track poll result finishes later and must be discarded.
+            release.complete(Unit)
+            poll.join()
+            assertTrue(listener.progress.none { it.positionMs == 150_000L })
+            assertEquals("七里香", controller.currentState.title)
+            assertEquals(2, controller.currentState.trackSeq)
+            assertEquals(180_000L, controller.currentState.durationMs)
+            assertEquals(0L, controller.currentState.positionMs)
+            assertEquals(DlnaPhase.PLAYING, controller.currentState.phase)
+
+            controller.refreshNow()
+            val publishedSeqs = listener.states.filter { it.casting }.map { it.trackSeq }
+            assertEquals(publishedSeqs.sorted(), publishedSeqs)
+            assertEquals(2, listener.progress.last().trackSeq)
+            assertEquals(0L, listener.progress.last().positionMs)
         } finally {
             controller.shutdown()
             scope.cancel()

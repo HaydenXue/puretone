@@ -423,6 +423,91 @@ describe('DLNA cast store dispatch (Phase 1)', () => {
     expect(player.currentIndex).toBe(1);
   });
 
+  it('keeps the current cast track and position when a switch is rejected', async () => {
+    const player = usePlayerStore();
+    await player.hydrate();
+    const secondSong: Song = { ...SONG, id: 'song-2', title: '七里香' };
+    player.queue = [SONG, secondSong];
+    player.currentIndex = 0;
+    mocks.cast.mockResolvedValue({ ok: true, state: castState({ trackSeq: 0 }) });
+    mocks.resolvePlayableStream.mockResolvedValue({
+      url: 'http://fs.youthandroid2.kugou.com/202612241200/hash/track.mp3',
+      quality: '320',
+      sourceTag: '高品 320k',
+      isUnblocked: false,
+      headers: {},
+    });
+    expect(await player.startCasting(DEVICE)).toBe(true);
+    player.currentTimeMs = 42_000;
+    player.durationMs = 214_000;
+
+    mocks.switchTrack.mockResolvedValueOnce({
+      ok: false,
+      state: castState({ trackSeq: 0 }),
+      errorCode: 'SOURCE_UNREACHABLE',
+      errorMessage: '音频直链暂时无法访问',
+    });
+    await player.next();
+
+    expect(player.currentIndex).toBe(0);
+    expect(player.currentSong?.title).toBe('晴天');
+    expect(player.currentTimeMs).toBe(42_000);
+    expect(player.durationMs).toBe(214_000);
+    expect(player.isCasting).toBe(true);
+    expect(mocks.echoLoad).not.toHaveBeenCalled();
+
+    // The rejected attempt must not consume a track sequence, so the retry and
+    // subsequent native progress events stay aligned with the renderer state.
+    mocks.switchTrack.mockImplementation(async (req: any) => ({
+      ok: true,
+      state: castState({
+        title: req.title,
+        durationMs: req.durationMs || 214000,
+        trackSeq: req.trackSeq || 0,
+      }),
+    }));
+    await player.next();
+    expect(player.currentIndex).toBe(1);
+    expect(mocks.switchTrack).toHaveBeenLastCalledWith(expect.objectContaining({ trackSeq: 1 }));
+    expect(player.currentTimeMs).toBe(0);
+  });
+
+  it('restarts the new track once when renderer reports EOF right after switching', async () => {
+    const player = usePlayerStore();
+    await player.hydrate();
+    const secondSong: Song = { ...SONG, id: 'song-2', title: '七里香' };
+    player.queue = [SONG, secondSong];
+    player.currentIndex = 0;
+    mocks.cast.mockResolvedValue({ ok: true, state: castState({ trackSeq: 0 }) });
+    mocks.resolvePlayableStream.mockResolvedValue({
+      url: 'http://fs.youthandroid2.kugou.com/202612241200/hash/track.mp3',
+      quality: '320',
+      sourceTag: '高品 320k',
+      isUnblocked: false,
+      headers: {},
+    });
+    expect(await player.startCasting(DEVICE)).toBe(true);
+    await player.next();
+    expect(player.currentIndex).toBe(1);
+    expect(mocks.switchTrack).toHaveBeenCalledTimes(1);
+    player.currentTimeMs = player.durationMs;
+    mocks.echoPlay.mockClear();
+
+    mocks.mediaCommandHandlers[0]({ command: 'castAutoNext' });
+    await vi.waitFor(() => {
+      expect(mocks.echoPlay).toHaveBeenCalled();
+    });
+    expect(player.currentIndex).toBe(1);
+    expect(mocks.switchTrack).toHaveBeenCalledTimes(1);
+
+    // A second EOF for the same track must advance normally (never loop).
+    player.currentTimeMs = player.durationMs;
+    mocks.mediaCommandHandlers[0]({ command: 'castAutoNext' });
+    await vi.waitFor(() => {
+      expect(mocks.switchTrack).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('restarts the same cast track on near-end in repeat-one mode', async () => {
     const player = usePlayerStore();
     await player.hydrate();

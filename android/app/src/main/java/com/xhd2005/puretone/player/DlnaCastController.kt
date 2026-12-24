@@ -70,6 +70,7 @@ data class DlnaProgress(
     val positionMs: Long,
     val durationMs: Long,
     val state: DlnaTransportState,
+    val trackSeq: Int = 0,
 )
 
 data class DlnaCastState(
@@ -190,6 +191,8 @@ class DlnaCastController(
 
     @Volatile
     private var state: DlnaCastState = DlnaCastState()
+
+    private var stateRevision: Long = 0L
 
     @Volatile
     private var currentSessionId: Long = 0L
@@ -403,6 +406,19 @@ class DlnaCastController(
         )
         publish(connecting)
 
+        // When the old item already ended or is right at its end, some renderers
+        // keep the previous EOF playback task and immediately stop the new track
+        // at its end too. Reset the transport before handing over the new URI.
+        val nearEnded = previous.durationMs > 0L &&
+            previous.durationMs - previous.positionMs <= SWITCH_RESET_NEAR_END_MS
+        if (previous.phase != DlnaPhase.PLAYING || nearEnded) {
+            try {
+                transport.stop()
+            } catch (_: Exception) {
+            }
+            delay(SWITCH_RESET_SETTLE_MS)
+        }
+
         val connected = try {
             transport.connectAndPlay(device, cleanUrl, request.title, mimeType)
         } catch (e: Exception) {
@@ -432,7 +448,7 @@ class DlnaCastController(
             sessionId = sessionSequence.incrementAndGet()
             currentSessionId = sessionId
         }
-        ensureSwitchPlaying()
+        ensureSwitchPlaying(request.durationMs)
         synchronized(pollLock) { pollFailures = 0 }
         synchronized(stateLock) { nearEndNotified = false }
         val playing = connecting.copy(
@@ -449,10 +465,12 @@ class DlnaCastController(
     /**
      * Some renderers accept Play right after SetAVTransportURI but settle into
      * PAUSED/STOPPED when the previous item finishes around the same time.
-     * Wait for the switch to settle and re-issue Play until the transport is
-     * actually PLAYING (or still transitioning).
+     * Wait for the new item to settle and re-issue Play until the transport is
+     * actually PLAYING near the start with the expected duration. Never send
+     * extra Play while the old item is still reported as PLAYING, otherwise a
+     * renderer may restart the old track instead of honoring the new URI.
      */
-    private suspend fun ensureSwitchPlaying() {
+    private suspend fun ensureSwitchPlaying(expectedDurationMs: Long) {
         repeat(SWITCH_PLAY_VERIFY_ATTEMPTS) { attempt ->
             if (attempt > 0) delay(SWITCH_PLAY_VERIFY_DELAY_MS)
             val progress = try {
@@ -461,11 +479,15 @@ class DlnaCastController(
                 null
             }
             val state = progress?.state
+            val freshDuration = matchesExpectedDuration(progress?.durationMs ?: 0L, expectedDurationMs)
             when {
                 state == DlnaTransportState.PLAYING &&
-                    progress.positionMs <= SWITCH_PLAY_FRESH_POSITION_MS -> return
+                    progress != null &&
+                    progress.positionMs <= SWITCH_PLAY_FRESH_POSITION_MS &&
+                    freshDuration -> return
                 state == DlnaTransportState.PLAYING ||
-                    state == DlnaTransportState.BUFFERING -> Unit
+                    state == DlnaTransportState.BUFFERING ||
+                    !freshDuration -> Unit
                 else -> {
                     try {
                         transport.play()
@@ -474,6 +496,12 @@ class DlnaCastController(
                 }
             }
         }
+    }
+
+    private fun matchesExpectedDuration(actualMs: Long, expectedMs: Long): Boolean {
+        if (actualMs <= 0L || expectedMs <= 0L) return true
+        val tolerance = maxOf(SWITCH_DURATION_TOLERANCE_MS, expectedMs / 10L)
+        return kotlin.math.abs(actualMs - expectedMs) <= tolerance
     }
 
     /** Ends an active cast after the phone loses its LAN network (Wi-Fi/ethernet). */
@@ -537,21 +565,24 @@ class DlnaCastController(
     }
 
     suspend fun seek(positionMs: Long): Boolean {
-        if (!supported || !state.casting || state.phase == DlnaPhase.CONNECTING) return false
-        val duration = state.durationMs
-        val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
-        val ok = try {
-            transport.seek(target)
-        } catch (e: Exception) {
-            false
-        }
-        if (ok) {
-            synchronized(stateLock) { nearEndNotified = false }
-            updateStateIfChanged(notify = false) { current ->
-                if (current.casting) current.copy(positionMs = target) else current
+        val ok = mutex.withLock {
+            if (!supported || !state.casting || state.phase == DlnaPhase.CONNECTING) return@withLock false
+            val duration = state.durationMs
+            val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+            val success = try {
+                transport.seek(target)
+            } catch (e: Exception) {
+                false
             }
-            refreshNow()
+            if (success) {
+                synchronized(stateLock) { nearEndNotified = false }
+                updateStateIfChanged(notify = false) { current ->
+                    if (current.casting) current.copy(positionMs = target) else current
+                }
+            }
+            success
         }
+        if (ok) refreshNow()
         return ok
     }
 
@@ -592,64 +623,77 @@ class DlnaCastController(
         hadState
     }
 
+    /**
+     * Polls the renderer without blocking cast/control commands. A fetched
+     * snapshot is applied only if the session and state revision are still the
+     * ones observed before the request, so a lagging poll can never overwrite a
+     * newer switch/seek/pause state or publish out-of-order notifications.
+     */
     internal suspend fun refreshNow(): DlnaCastState {
         val sessionId = currentSessionId
         val snapshot = state
-        if (sessionId == 0L || !snapshot.casting) return snapshot
+        if (sessionId == 0L || !snapshot.casting || snapshot.phase == DlnaPhase.CONNECTING) return snapshot
+        val revision = synchronized(stateLock) { stateRevision }
         val progress = try {
             transport.fetchProgress()
         } catch (e: Exception) {
             null
         }
-        if (currentSessionId != sessionId) return state
         if (progress == null) {
             val failures = synchronized(pollLock) {
                 pollFailures += 1
                 pollFailures
             }
             if (failures >= MAX_POLL_FAILURES) {
-                endSessionLost(sessionId)
+                mutex.withLock { endSessionLostLocked(sessionId, revision) }
             }
             return state
         }
         synchronized(pollLock) { pollFailures = 0 }
-        var triggerNearEnd = false
-        val transition = synchronized(stateLock) {
-            if (currentSessionId != sessionId) return state
-            val old = state
-            if (!old.casting) return old
-            val duration = if (progress.durationMs > 0L) progress.durationMs else old.durationMs
-            val position = if (duration > 0L) {
-                progress.positionMs.coerceIn(0L, duration)
-            } else {
-                progress.positionMs.coerceAtLeast(0L)
-            }
-            val next = old.copy(
-                positionMs = position,
-                durationMs = duration,
-                phase = mapPhase(progress.state),
-            )
-            state = next
-            if (!nearEndNotified && isNearEnd(previousPhase = old.phase, durationMs = duration, positionMs = position, transportState = progress.state)) {
-                nearEndNotified = true
-                triggerNearEnd = true
-            }
-            old to next
+        return applyProgress(sessionId, revision, progress)
+    }
+
+    private fun applyProgress(
+        sessionId: Long,
+        expectedRevision: Long,
+        progress: DlnaProgress,
+    ): DlnaCastState = synchronized(stateLock) {
+        if (currentSessionId != sessionId) return state
+        val old = state
+        if (!old.casting || old.phase == DlnaPhase.CONNECTING) return old
+        if (stateRevision != expectedRevision) return old
+        val duration = if (progress.durationMs > 0L) progress.durationMs else old.durationMs
+        val position = if (duration > 0L) {
+            progress.positionMs.coerceIn(0L, duration)
+        } else {
+            progress.positionMs.coerceAtLeast(0L)
         }
-        val (previous, updated) = transition
-        if (updated.phase != previous.phase || updated.durationMs != previous.durationMs) {
+        val updated = old.copy(
+            positionMs = position,
+            durationMs = duration,
+            phase = mapPhase(progress.state),
+        )
+        state = updated
+        stateRevision += 1
+        var triggerNearEnd = false
+        if (!nearEndNotified && isNearEnd(previousPhase = old.phase, durationMs = duration, positionMs = position, transportState = progress.state)) {
+            nearEndNotified = true
+            triggerNearEnd = true
+        }
+        if (updated.phase != old.phase || updated.durationMs != old.durationMs) {
             for (listener in listeners) listener.onStateChanged(updated)
         }
         val progressEvent = DlnaProgress(
             positionMs = updated.positionMs,
             durationMs = updated.durationMs,
             state = mapTransportState(updated.phase),
+            trackSeq = updated.trackSeq,
         )
         for (listener in listeners) listener.onProgress(progressEvent)
         if (triggerNearEnd) {
             for (listener in listeners) listener.onNearEnd(updated)
         }
-        return updated
+        updated
     }
 
     private fun isNearEnd(
@@ -698,27 +742,28 @@ class DlnaCastController(
         }
     }
 
-    private suspend fun endSessionLost(sessionId: Long) {
-        mutex.withLock {
-            if (currentSessionId != sessionId || !state.casting) return@withLock
-            currentSessionId = 0L
-            synchronized(pollLock) { pollFailures = 0 }
-            synchronized(stateLock) { nearEndNotified = false }
-            val job = pollJob
-            pollJob = null
-            try {
-                transport.stop()
-            } catch (_: Exception) {
-            }
-            publish(
-                DlnaCastState(
-                    phase = DlnaPhase.ERROR,
-                    errorCode = "DEVICE_LOST",
-                    errorMessage = "投放设备已离线或连接中断，已退出投放",
-                ),
-            )
-            job?.cancel()
+    private suspend fun endSessionLostLocked(sessionId: Long, expectedRevision: Long) {
+        val stillCurrent = synchronized(stateLock) {
+            currentSessionId == sessionId && state.casting && stateRevision == expectedRevision
         }
+        if (!stillCurrent) return
+        currentSessionId = 0L
+        synchronized(pollLock) { pollFailures = 0 }
+        synchronized(stateLock) { nearEndNotified = false }
+        val job = pollJob
+        pollJob = null
+        try {
+            transport.stop()
+        } catch (_: Exception) {
+        }
+        publish(
+            DlnaCastState(
+                phase = DlnaPhase.ERROR,
+                errorCode = "DEVICE_LOST",
+                errorMessage = "投放设备已离线或连接中断，已退出投放",
+            ),
+        )
+        job?.cancel()
     }
 
     private fun validateRequest(request: DlnaCastRequest): CastFailure? {
@@ -780,21 +825,24 @@ class DlnaCastController(
     }
 
     private fun updateStateIfChanged(notify: Boolean = true, transform: (DlnaCastState) -> DlnaCastState) {
-        val old = synchronized(stateLock) {
+        synchronized(stateLock) {
             val before = state
             val after = transform(before)
+            if (after == before) return
             state = after
-            before
-        }
-        val newState = state
-        if (notify && newState != old) {
-            for (listener in listeners) listener.onStateChanged(newState)
+            stateRevision += 1
+            if (notify) {
+                for (listener in listeners) listener.onStateChanged(after)
+            }
         }
     }
 
     private fun publish(newState: DlnaCastState) {
-        synchronized(stateLock) { state = newState }
-        for (listener in listeners) listener.onStateChanged(newState)
+        synchronized(stateLock) {
+            state = newState
+            stateRevision += 1
+            for (listener in listeners) listener.onStateChanged(newState)
+        }
     }
 
     private fun mapPhase(transportState: DlnaTransportState): DlnaPhase = when (transportState) {
@@ -822,5 +870,8 @@ class DlnaCastController(
         private const val SWITCH_PLAY_VERIFY_ATTEMPTS = 5
         private const val SWITCH_PLAY_VERIFY_DELAY_MS = 300L
         private const val SWITCH_PLAY_FRESH_POSITION_MS = 3_000L
+        private const val SWITCH_DURATION_TOLERANCE_MS = 2_000L
+        private const val SWITCH_RESET_NEAR_END_MS = 2_000L
+        private const val SWITCH_RESET_SETTLE_MS = 300L
     }
 }

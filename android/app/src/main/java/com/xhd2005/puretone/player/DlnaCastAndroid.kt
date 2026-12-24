@@ -77,10 +77,11 @@ internal class UpnpCastTransport(context: Context) : DlnaTransport {
     }
 
     override suspend fun fetchProgress(): DlnaProgress? = withContext(Dispatchers.IO) {
-        val pair = DLNACast.getProgress() ?: return@withContext null
-        // Live GetTransportInfo every poll: getProgress()'s interpolated cache can stay
-        // "PLAYING" after the renderer reaches EOF or the speaker remote pauses it.
-        val state = when (DLNACast.getPlaybackState()) {
+        // Always read fresh position + transport state from the renderer: the
+        // interpolated cache can stay at an old position when EOF/pause/switch
+        // happens between polls, which breaks progress sync and near-end detection.
+        val pair = DLNACast.getProgressRealtime() ?: return@withContext null
+        val state = when (DLNACast.getState().playbackState) {
             DLNACast.PlaybackState.PLAYING -> DlnaTransportState.PLAYING
             DLNACast.PlaybackState.PAUSED -> DlnaTransportState.PAUSED
             DLNACast.PlaybackState.STOPPED -> DlnaTransportState.STOPPED

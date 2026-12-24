@@ -582,6 +582,10 @@ export const usePlayerStore = defineStore('player', () => {
   let lastCastErrorToastMessage = '';
   let castTrackSwitched = false;
   let suppressCastResumeOnExit = false;
+  let castSwitchInFlight = false;
+  let castAdvanceChain: Promise<unknown> = Promise.resolve();
+  let castSwitchSucceededAt = 0;
+  let castRestartedEndedSeq = -1;
 
   function showCastErrorOnce(message: string, duration = 3600) {
     const clean = String(message || '').trim();
@@ -599,6 +603,8 @@ export const usePlayerStore = defineStore('player', () => {
       if (!castTarget.value) {
         castTrackSwitched = false;
         suppressCastResumeOnExit = false;
+        castSwitchSucceededAt = 0;
+        castRestartedEndedSeq = -1;
       }
       castTarget.value = state.device;
       castPhase.value = state.phase;
@@ -630,6 +636,8 @@ export const usePlayerStore = defineStore('player', () => {
     castTarget.value = null;
     castTrackSwitched = false;
     suppressCastResumeOnExit = false;
+    castSwitchSucceededAt = 0;
+    castRestartedEndedSeq = -1;
     castPhase.value = state.phase || 'idle';
     castVolume.value = -1;
     if (state.phase === 'error' && state.errorMessage) {
@@ -916,7 +924,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function reconcileNativeStateFromService(forcePrefetch = false) {
-    if (reconcileInFlight) return;
+    if (reconcileInFlight || castSwitchInFlight) return;
     reconcileInFlight = true;
     try {
       const snap = await echoPlayer.getState().catch(() => null);
@@ -1792,12 +1800,14 @@ export const usePlayerStore = defineStore('player', () => {
     listenersBound = true;
 
     await dlnaCast.addListener((ev) => {
+      if (castSwitchInFlight) return;
       if (ev?.state) applyDlnaCastState(ev.state);
     });
     const initialCastState = await dlnaCast.getState().catch(() => null);
     if (initialCastState) applyDlnaCastState(initialCastState);
 
     await echoPlayer.onTimeUpdate((ev) => {
+      if (castSwitchInFlight && ev.trackSeq !== trackSeq) return;
       if (ev.trackSeq < trackSeq) return;
       if (ev.trackSeq > trackSeq) {
         void reconcileNativeStateFromService(true);
@@ -1854,6 +1864,7 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     await echoPlayer.onStateChange((ev) => {
+      if (castSwitchInFlight && ev.trackSeq !== trackSeq) return;
       if (ev.trackSeq < trackSeq) return;
       if (ev.trackSeq > trackSeq) {
         void reconcileNativeStateFromService(true);
@@ -1894,6 +1905,7 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     await echoPlayer.onError((ev) => {
+      if (castSwitchInFlight && ev.trackSeq !== trackSeq) return;
       if (ev.trackSeq < trackSeq) return;
       if (ev.trackSeq > trackSeq) {
         void reconcileNativeStateFromService(true);
@@ -1927,6 +1939,7 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     await echoPlayer.onPlaybackRecovery(async (ev) => {
+      if (castSwitchInFlight && ev.trackSeq !== trackSeq) return;
       if (ev.trackSeq < trackSeq) return;
       if (ev.trackSeq > trackSeq) {
         await reconcileNativeStateFromService(true);
@@ -2075,7 +2088,9 @@ export const usePlayerStore = defineStore('player', () => {
     await echoPlayer.onMediaCommand((ev) => {
       if (ev.command === 'next') void next();
       else if (ev.command === 'previous') void previous(true);
-      else if (ev.command === 'castAutoNext') void handleCastTrackEnded();
+      else if (ev.command === 'castAutoNext') {
+        if (!castSwitchInFlight) void handleCastTrackEnded();
+      }
       else if (ev.command === 'play') void togglePlay(true);
       else if (ev.command === 'pause') void togglePlay(false);
       else if (ev.command === 'toggle') void togglePlay();
@@ -2472,12 +2487,13 @@ export const usePlayerStore = defineStore('player', () => {
       manualCrossfade?: boolean;
       autoAdvance?: boolean;
       ignoreSongEffect?: boolean;
-      castSwitch?: boolean;
+      castSwitchApplied?: boolean;
+      castSwitchState?: DlnaCastState | null;
     },
   ): Promise<boolean> {
     const song = currentSong.value;
     if (!song) return false;
-    if (castTarget.value && !resumeOptions?.castSwitch) {
+    if (castTarget.value && !resumeOptions?.castSwitchApplied) {
       if (blockWhileCasting()) return false;
     }
     if (prefetchTimer) clearTimeout(prefetchTimer);
@@ -2639,45 +2655,22 @@ export const usePlayerStore = defineStore('player', () => {
       const nativeQueueIndex = toNativeCatalogIndex(currentIndex.value);
 
       if (castTarget.value) {
-        const device = castTarget.value;
-        if (!/^https?:\/\//i.test(playUrl) || /melune\.local\.cache/i.test(playUrl)) {
-          ui.showToast('本地音乐与离线缓存暂不支持投放，请选择在线歌曲', 3200);
+        if (!resumeOptions?.castSwitchApplied) {
+          // Cast switching is serialized by castSwitchToIndex after the native
+          // renderer confirmed the new URL; never load a local deck while casting.
           return false;
         }
-        if (hasCastBlockingHeaders(headers)) {
-          ui.showToast('该音源需要特殊请求头，暂不支持直接投放', 3200);
-          return false;
-        }
-        const castMime = guessCastMimeType(playUrl, resolvedQuality);
-        if (!castMime) {
-          ui.showToast('该音频格式暂不支持投放（支持 MP3 / AAC / M4A / FLAC）', 3400);
-          return false;
-        }
-        const castIsTrial = tag === '试听片段' || /试听/i.test(tag || '');
-        const res = await dlnaCast.switchTrack({
-          device,
-          url: playUrl,
-          title: song.title,
-          artist: song.artist || '',
-          album: song.album || '',
-          coverUrl: song.coverUrl || '',
-          durationMs: Math.round((song.duration || 0) * 1000),
-          mimeType: castMime,
-          headers: headers || {},
-          isTrial: castIsTrial,
-          trackSeq: seq,
-        });
-        if (res?.state) applyDlnaCastState(res.state);
-        if (!res?.ok) {
-          if (res?.errorMessage) showCastErrorOnce(res.errorMessage);
-          return false;
-        }
+        const appliedState = resumeOptions.castSwitchState;
+        if (appliedState) applyDlnaCastState(appliedState);
         castTrackSwitched = true;
         if (seq === trackSeq) {
           autoSkipStreak = 0;
-          isPlaying.value = !res.state || res.state.phase === 'playing';
-          isBuffering.value = res.state?.phase === 'connecting' || res.state?.phase === 'buffering';
-          if (res.state?.durationMs && res.state.durationMs > 0) durationMs.value = res.state.durationMs;
+          isPlaying.value = !appliedState || appliedState.phase === 'playing';
+          isBuffering.value =
+            appliedState?.phase === 'connecting' || appliedState?.phase === 'buffering';
+          if (appliedState?.durationMs && appliedState.durationMs > 0) {
+            durationMs.value = appliedState.durationMs;
+          }
         }
         return true;
       }
@@ -3064,6 +3057,7 @@ export const usePlayerStore = defineStore('player', () => {
     const song = queue.value[targetIndex];
     const ui = useUiStore();
     if (!song || !castTarget.value) return 'fatal';
+    const device = castTarget.value;
     let resolved: Awaited<ReturnType<typeof resolvePlayableStream>> | null = null;
     try {
       clearCachedResolvedStream(song);
@@ -3085,9 +3079,45 @@ export const usePlayerStore = defineStore('player', () => {
       ui.showToast(`「${song.title}」需要特殊请求头，暂不支持投放`, 3200);
       return 'retryable';
     }
-    if (!guessCastMimeType(url, resolved?.quality)) {
+    const castMime = guessCastMimeType(url, resolved?.quality);
+    if (!castMime) {
       ui.showToast(`「${song.title}」格式暂不支持投放`, 3000);
       return 'retryable';
+    }
+    if (!castTarget.value) return 'fatal';
+
+    const nextSeq = trackSeq + 1;
+    const castIsTrial =
+      resolved?.sourceTag === '试听片段' || /试听/i.test(resolved?.sourceTag || '');
+    let res: Awaited<ReturnType<typeof dlnaCast.switchTrack>> | null = null;
+    castSwitchInFlight = true;
+    try {
+      res = await dlnaCast.switchTrack({
+        device,
+        url,
+        title: song.title,
+        artist: song.artist || '',
+        album: song.album || '',
+        coverUrl: song.coverUrl || '',
+        durationMs: Math.round((song.duration || 0) * 1000),
+        mimeType: castMime,
+        headers: resolved?.headers || {},
+        isTrial: castIsTrial,
+        trackSeq: nextSeq,
+      });
+    } catch (_err) {
+      res = null;
+    }
+    if (!res?.ok) {
+      castSwitchInFlight = false;
+      if (res?.state) applyDlnaCastState(res.state);
+      if (res?.errorMessage) showCastErrorOnce(res.errorMessage);
+      else if (!res) useUiStore().showToast('切换投放曲目失败，请稍后重试', 3000);
+      return castTarget.value ? 'retryable' : 'fatal';
+    }
+    if (!castTarget.value) {
+      castSwitchInFlight = false;
+      return 'fatal';
     }
 
     const previousIndex = currentIndex.value;
@@ -3108,12 +3138,17 @@ export const usePlayerStore = defineStore('player', () => {
       },
       {
         autoAdvance: Boolean(opts?.autoAdvance),
-        castSwitch: true,
+        castSwitchApplied: true,
+        castSwitchState: res.state,
         ignoreSongEffect: true,
       },
     );
-    if (ok) return 'ok';
-    if (!castTarget.value) return 'fatal';
+    castSwitchInFlight = false;
+    if (ok) {
+      castSwitchSucceededAt = Date.now();
+      castRestartedEndedSeq = -1;
+      return 'ok';
+    }
     currentIndex.value = previousIndex;
     const prevSong = queue.value[previousIndex];
     if (prevSong) {
@@ -3121,7 +3156,22 @@ export const usePlayerStore = defineStore('player', () => {
       void refreshCoverPalette(prevSong.coverUrl);
       durationMs.value = Math.max(0, (prevSong.duration || 0) * 1000);
     }
-    return 'retryable';
+    return castTarget.value ? 'retryable' : 'fatal';
+  }
+
+  function enqueueCastAdvance(
+    direction: 1 | -1,
+    options?: { autoAdvance?: boolean },
+  ): Promise<boolean> {
+    const run = castAdvanceChain.then(
+      () => advanceCastQueue(direction, options),
+      () => advanceCastQueue(direction, options),
+    );
+    castAdvanceChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   async function advanceCastQueue(direction: 1 | -1, options?: { autoAdvance?: boolean }): Promise<boolean> {
@@ -3186,6 +3236,17 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function handleCastTrackEnded() {
     if (!castTarget.value) return;
+    const justSwitched = castSwitchSucceededAt > 0 && Date.now() - castSwitchSucceededAt < 3500;
+    const atTrackEnd = durationMs.value > 0 && currentTimeMs.value >= durationMs.value - 2500;
+    if (justSwitched && atTrackEnd && castRestartedEndedSeq !== trackSeq) {
+      // Some renderers finish the previous item's EOF task right after the new
+      // URI starts, reporting STOPPED at the new track's end. Restart the new
+      // track once instead of skipping to the following song.
+      castRestartedEndedSeq = trackSeq;
+      await seek(0);
+      await echoPlayer.play().catch(() => {});
+      return;
+    }
     if (sleepTimerMode.value === 'track') {
       clearSleepTimer();
       isPlaying.value = false;
@@ -3200,13 +3261,13 @@ export const usePlayerStore = defineStore('player', () => {
       await echoPlayer.play();
       return;
     }
-    await advanceCastQueue(1, { autoAdvance: true });
+    await enqueueCastAdvance(1, { autoAdvance: true });
   }
 
   async function next(options?: { autoAdvance?: boolean }) {
     if (!queue.value.length) return;
     if (castTarget.value) {
-      await advanceCastQueue(1, options);
+      await enqueueCastAdvance(1, options);
       return;
     }
     if (blockWhileCasting()) return;
@@ -3260,7 +3321,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!queue.value.length) return;
     if (castTarget.value) {
       echoSystem.haptic('light');
-      await advanceCastQueue(-1);
+      await enqueueCastAdvance(-1);
       return;
     }
     if (blockWhileCasting()) return;

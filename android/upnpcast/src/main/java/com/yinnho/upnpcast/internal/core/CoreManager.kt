@@ -231,7 +231,7 @@ internal class CoreManager(private val appContext: Context) {
     suspend fun getProgressRealtime(): Pair<Long, Long>? {
         val controller = currentController() ?: return null
         return if (cacheManager.refreshProgressCache(controller)) {
-            cacheManager.getProgress(controller)
+            cacheManager.readProgress()
         } else {
             null
         }

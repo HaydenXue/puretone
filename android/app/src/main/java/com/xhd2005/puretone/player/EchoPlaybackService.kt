@@ -990,7 +990,7 @@ class EchoPlaybackService : MediaLibraryService() {
 
         override fun onNearEnd(state: DlnaCastState) {
             mainHandler.post {
-                if (castModeActive) {
+                if (castModeActive && (state.trackSeq <= 0 || state.trackSeq == currentTrackSeq)) {
                     bridgeListener?.onMediaCommand("castAutoNext", null)
                 }
             }
@@ -1216,6 +1216,12 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private fun handleDlnaCastStateChanged(state: DlnaCastState) {
+        // Ignore lagging notifications from an older track so currentTrackSeq and
+        // metadata never regress after a switch (otherwise timeUpdate events carry
+        // the wrong trackSeq and the UI progress/lyrics freeze forever).
+        if (state.casting && state.trackSeq > 0 && currentTrackSeq > 0 && state.trackSeq < currentTrackSeq) {
+            return
+        }
         if (state.casting && !castModeActive) {
             enterDlnaCastMode(state)
         }
@@ -1224,7 +1230,7 @@ class EchoPlaybackService : MediaLibraryService() {
             return
         }
         val metadataChanged = syncCastMetadata(state)
-        if (state.trackSeq > 0 && castStartedTrackSeq > 0 && state.trackSeq != castStartedTrackSeq) {
+        if (state.trackSeq > 0 && state.trackSeq != castStartedTrackSeq) {
             castDidSwitchTrack = true
         }
         val previousPhase = lastCastPhase
@@ -1246,13 +1252,15 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private fun handleDlnaCastProgress(progress: DlnaProgress) {
         if (!castModeActive) return
+        if (progress.trackSeq > 0 && currentTrackSeq > 0 && progress.trackSeq < currentTrackSeq) return
+        val seq = progress.trackSeq.takeIf { it > 0 } ?: currentTrackSeq
         val playing = progress.state == DlnaTransportState.PLAYING
         lastPlayingPositionMs = progress.positionMs
         castLastPositionMs = progress.positionMs.coerceAtLeast(0L)
         if (progress.durationMs > 0L) {
             lastKnownStreamDurationMs = progress.durationMs
         }
-        bridgeListener?.onTimeUpdate(progress.positionMs, progress.durationMs, playing, currentTrackSeq)
+        bridgeListener?.onTimeUpdate(progress.positionMs, progress.durationMs, playing, seq)
         val jumped = lastCastPositionDispatchedMs >= 0L &&
             kotlin.math.abs(progress.positionMs - lastCastPositionDispatchedMs) > 1500L
         lastCastPositionDispatchedMs = progress.positionMs
