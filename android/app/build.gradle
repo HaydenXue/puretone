@@ -18,7 +18,8 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     defaultConfig {
-        applicationId "com.xhd2005.puretone"
+        // Fork package id so this build can be installed alongside upstream com.xhd2005.puretone
+        applicationId "io.github.heyiwf.puretone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 100
@@ -96,6 +97,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.core:core-ktx:$androidxCoreVersion"
+    implementation project(':upnpcast')
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
 

@@ -62,6 +62,7 @@ const VerificationModal = defineAsyncComponent(() => import('@/components/Verifi
 const UpdateModal = defineAsyncComponent(() => import('@/components/UpdateModal.vue'));
 const DesktopUpdateModal = defineAsyncComponent(() => import('@/desktop/components/DesktopUpdateModal.vue'));
 const MobileConnectSheet = defineAsyncComponent(() => import('@/components/MobileConnectSheet.vue'));
+const DlnaCastSheet = defineAsyncComponent(() => import('@/components/DlnaCastSheet.vue'));
 const ListenTogetherModal = defineAsyncComponent(() => import('@/components/ListenTogetherModal.vue'));
 const LanQuickTransferModal = defineAsyncComponent(() => import('@/components/LanQuickTransferModal.vue'));
 const TvShellAsync = defineAsyncComponent(() => import('@/tv/TvShell.vue'));
@@ -1044,6 +1045,7 @@ onMounted(async () => {
   <template v-else>
     <AppShell v-if="complianceReady" />
     <NowPlayingSheet />
+    <DlnaCastSheet v-if="ui.castSheetOpen" />
   </template>
   <FoliaPortraitWallStage v-if="mountedOverlays.portraitWall" />
   <AudioEffectSheet v-if="mountedOverlays.audioEffect" />

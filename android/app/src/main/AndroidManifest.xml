@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- SuperLyricApi 4.0 targets minSdk 26; all SuperLyric calls are strictly API 26+ guarded -->
-    <uses-sdk tools:overrideLibrary="com.hchen.superlyricapi" />
+    <!-- SuperLyricApi 4.0 targets minSdk 26 and UPnPCast targets minSdk 24; all calls are strictly API-gated -->
+    <uses-sdk tools:overrideLibrary="com.hchen.superlyricapi,com.yinnho.upnpcast" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

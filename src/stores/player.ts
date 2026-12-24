@@ -11,6 +11,13 @@ import {
 } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import {
+  dlnaCast,
+  guessCastMimeType,
+  hasCastBlockingHeaders,
+  type DlnaCastDevice,
+  type DlnaCastState,
+} from '@/native/dlnaCast';
+import {
   cleanSongTitleAndArtist,
   getActiveKugouSessionSnapshot,
   kugouApi,
@@ -317,6 +324,11 @@ export const usePlayerStore = defineStore('player', () => {
   const audioSpectrum = ref<number[]>(Array.from({ length: 16 }, () => 0));
   const playbackSpeed = ref<number>(1);
   const sourceTag = ref('');
+  // Active DLNA renderer target (Phase 1: direct-link online tracks only; DSP/gapless are bypassed).
+  const castTarget = ref<DlnaCastDevice | null>(null);
+  const castPhase = ref<DlnaCastState['phase']>('idle');
+  const castVolume = ref<number>(-1);
+  const isCasting = computed(() => Boolean(castTarget.value));
   const availableQualities = ref<AudioQuality[]>([]);
   const activeStreamQuality = ref<AudioQuality | null>(null);
   const qualityCapReason = ref('');
@@ -565,6 +577,180 @@ export const usePlayerStore = defineStore('player', () => {
     const poolName = fmPoolId.value === 1 ? '风格' : fmPoolId.value === 2 ? '探索' : '口味';
     return `${modeName} · ${poolName}`;
   });
+
+  let lastCastErrorToastAt = 0;
+  let lastCastErrorToastMessage = '';
+  let castTrackSwitched = false;
+  let suppressCastResumeOnExit = false;
+
+  function showCastErrorOnce(message: string, duration = 3600) {
+    const clean = String(message || '').trim();
+    if (!clean) return;
+    const now = Date.now();
+    if (clean === lastCastErrorToastMessage && now - lastCastErrorToastAt < 1500) return;
+    lastCastErrorToastMessage = clean;
+    lastCastErrorToastAt = now;
+    useUiStore().showToast(clean, duration);
+  }
+
+  function applyDlnaCastState(state: DlnaCastState | null | undefined) {
+    if (!state) return;
+    if (state.casting && state.device) {
+      if (!castTarget.value) {
+        castTrackSwitched = false;
+        suppressCastResumeOnExit = false;
+      }
+      castTarget.value = state.device;
+      castPhase.value = state.phase;
+      if (typeof state.volume === 'number' && state.volume >= 0) {
+        castVolume.value = state.volume;
+      }
+      if (state.phase === 'playing') {
+        isPlaying.value = true;
+        isBuffering.value = false;
+        playbackStalledReason.value = '';
+      } else if (state.phase === 'buffering') {
+        isPlaying.value = false;
+        isBuffering.value = true;
+      } else {
+        isPlaying.value = false;
+        isBuffering.value = false;
+        if (state.phase === 'connecting') playbackStalledReason.value = '';
+      }
+      if (state.durationMs > 0) durationMs.value = state.durationMs;
+      return;
+    }
+    const hadTarget = Boolean(castTarget.value);
+    const switchedTrack = castTrackSwitched;
+    const resumeAfterExit =
+      hadTarget &&
+      !suppressCastResumeOnExit &&
+      (isPlaying.value || castPhase.value === 'playing' || castPhase.value === 'buffering');
+    const castPosMs = Math.max(0, currentTimeMs.value);
+    castTarget.value = null;
+    castTrackSwitched = false;
+    suppressCastResumeOnExit = false;
+    castPhase.value = state.phase || 'idle';
+    castVolume.value = -1;
+    if (state.phase === 'error' && state.errorMessage) {
+      isPlaying.value = false;
+      isBuffering.value = false;
+      playbackStalledReason.value = '';
+      showCastErrorOnce(state.errorMessage);
+    } else if (hadTarget) {
+      isBuffering.value = false;
+      if (state.phase === 'idle') {
+        castPhase.value = 'idle';
+      }
+    }
+    if (!hadTarget || !currentSong.value) return;
+    if (switchedTrack) {
+      // The local deck still holds the pre-cast track; reload the current cast song
+      // and continue from the cast position (or stay paused if the cast was paused).
+      void loadAndPlayCurrent(resumeAfterExit, undefined, {
+        startPositionMs: Math.round(castPosMs),
+      });
+      return;
+    }
+    // Same track: native keeps the local deck and resumes it at this position.
+    currentTimeMs.value = castPosMs;
+    lastSampleTimeMs.value = castPosMs;
+    lastSampleAt.value = monotonicNow();
+  }
+
+  function blockWhileCasting(): boolean {
+    if (!castTarget.value) return false;
+    useUiStore().showToast('正在投放中，请先断开投放再切换歌曲', 2800);
+    return true;
+  }
+
+  async function startCasting(device: DlnaCastDevice): Promise<boolean> {
+    const ui = useUiStore();
+    const song = currentSong.value;
+    if (!song) {
+      ui.showToast('当前没有可投放的歌曲', 2400);
+      return false;
+    }
+    if (castTarget.value) {
+      ui.showToast('正在投放中，请先断开当前设备', 2600);
+      return false;
+    }
+    const supported = await dlnaCast.isSupported().catch(() => false);
+    if (!supported) {
+      ui.showToast('当前版本暂不支持 DLNA 投放（需 Android 7.0+）', 3000);
+      return false;
+    }
+    try {
+      echoSystem.haptic('light');
+      clearCachedResolvedStream(song);
+      const resolved = await resolvePlayableStream(song, getEffectivePreferredQuality(), {
+        enableUnblock: pluginRuntime.hasAudioResolvers(),
+        bypassCache: true,
+        sourcePriority: settingsStore.audioSourcePriority,
+      });
+      if (!/^https?:\/\//i.test(resolved.url) || /melune\.local\.cache/i.test(resolved.url)) {
+        ui.showToast('本地音乐与离线缓存暂不支持投放，请选择在线歌曲', 3200);
+        return false;
+      }
+      if (hasCastBlockingHeaders(resolved.headers)) {
+        ui.showToast('该音源需要特殊请求头，首期暂不支持直接投放', 3200);
+        return false;
+      }
+      const isTrial = resolved.sourceTag === '试听片段' || /试听/i.test(resolved.sourceTag || '');
+      const mimeType = guessCastMimeType(resolved.url, resolved.quality);
+      if (!mimeType) {
+        ui.showToast('该音频格式暂不支持投放（首期支持 MP3 / AAC / M4A / FLAC）', 3400);
+        return false;
+      }
+      if (isTrial) {
+        ui.showToast('当前为试听片段，音箱最多播放约 60 秒', 3200);
+      }
+      const res = await dlnaCast.cast({
+        device,
+        url: resolved.url,
+        title: song.title,
+        artist: song.artist || '',
+        album: song.album || '',
+        coverUrl: song.coverUrl || '',
+        durationMs: Math.round((song.duration || 0) * 1000),
+        mimeType,
+        headers: resolved.headers || {},
+        isTrial,
+        trackSeq: trackSeq > 0 ? trackSeq : 0,
+      });
+      if (res?.state) applyDlnaCastState(res.state);
+      if (!res?.ok) {
+        if (res?.errorMessage) showCastErrorOnce(res.errorMessage);
+        return false;
+      }
+      castTrackSwitched = false;
+      return true;
+    } catch (err: any) {
+      const message = String(err?.message || err || '投放音源解析失败，请稍后重试');
+      ui.showToast(message, 3400);
+      return false;
+    }
+  }
+
+  async function stopCasting(): Promise<void> {
+    if (!castTarget.value) return;
+    echoSystem.haptic('light');
+    const res = await dlnaCast.disconnect().catch(() => null);
+    if (res?.state) applyDlnaCastState(res.state);
+  }
+
+  async function setCastVolume(volume: number): Promise<void> {
+    if (!castTarget.value) return;
+    const previous = castVolume.value;
+    const clean = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+    castVolume.value = clean;
+    const res = await dlnaCast.setVolume(clean).catch(() => null);
+    if (res?.state) applyDlnaCastState(res.state);
+    if (!res?.ok) {
+      castVolume.value = previous;
+      if (res?.errorMessage) showCastErrorOnce(res.errorMessage, 2600);
+    }
+  }
 
   async function persistFmConfig() {
     await echoSystem.kvSetJson(FM_CONFIG_KEY, {
@@ -1071,6 +1257,7 @@ export const usePlayerStore = defineStore('player', () => {
   let qualitySwitchSuppressWatch = false;
 
   function triggerLiveQualityReload(nextQ: AudioQuality) {
+    if (castTarget.value) return;
     const song = currentSong.value;
     if (!song || trackSeq <= 0 || isResolving.value) return;
     if (activeSongEffectId.value !== 'off') {
@@ -1103,6 +1290,10 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function selectQualityForCurrentTrack(nextQ: AudioQuality) {
+    if (castTarget.value) {
+      useUiStore().showToast('正在投放中，请先断开投放再切换音质', 2600);
+      return false;
+    }
     const avail = availableQualities.value;
     if (currentSong.value && avail.length > 0 && !avail.includes(nextQ)) {
       useUiStore().showToast(
@@ -1223,8 +1414,8 @@ export const usePlayerStore = defineStore('player', () => {
     void echoSystem.kvSetJson(RECENT_KEY, []);
   }
 
-  function syncLiveLyricLine(posMs: number) {
-    if (!isPlaying.value) return;
+  function syncLiveLyricLine(posMs: number, force = false) {
+    if (!isPlaying.value && !force) return;
     const needsNativeLive = Boolean(settingsStore.showLockScreenLyrics || settingsStore.bluetoothCarLyrics);
     if (!needsNativeLive && !settingsStore.desktopLyricsEnabled) return;
     const lines = lyrics.value.lines;
@@ -1600,6 +1791,12 @@ export const usePlayerStore = defineStore('player', () => {
     if (listenersBound) return;
     listenersBound = true;
 
+    await dlnaCast.addListener((ev) => {
+      if (ev?.state) applyDlnaCastState(ev.state);
+    });
+    const initialCastState = await dlnaCast.getState().catch(() => null);
+    if (initialCastState) applyDlnaCastState(initialCastState);
+
     await echoPlayer.onTimeUpdate((ev) => {
       if (ev.trackSeq < trackSeq) return;
       if (ev.trackSeq > trackSeq) {
@@ -1634,6 +1831,10 @@ export const usePlayerStore = defineStore('player', () => {
       lastSampleTimeMs.value = ev.currentTimeMs;
       lastSampleAt.value = perfNow;
 
+      if (castTarget.value) {
+        // Cast progress/seek also drives lyric highlight even when the renderer is paused.
+        syncLiveLyricLine(ev.currentTimeMs, true);
+      }
       if (ev.isPlaying) {
         if (lastStatSampleAt > 0) {
           const deltaSec = (wallNow - lastStatSampleAt) / 1000;
@@ -1874,6 +2075,7 @@ export const usePlayerStore = defineStore('player', () => {
     await echoPlayer.onMediaCommand((ev) => {
       if (ev.command === 'next') void next();
       else if (ev.command === 'previous') void previous(true);
+      else if (ev.command === 'castAutoNext') void handleCastTrackEnded();
       else if (ev.command === 'play') void togglePlay(true);
       else if (ev.command === 'pause') void togglePlay(false);
       else if (ev.command === 'toggle') void togglePlay();
@@ -2270,10 +2472,14 @@ export const usePlayerStore = defineStore('player', () => {
       manualCrossfade?: boolean;
       autoAdvance?: boolean;
       ignoreSongEffect?: boolean;
+      castSwitch?: boolean;
     },
   ): Promise<boolean> {
     const song = currentSong.value;
     if (!song) return false;
+    if (castTarget.value && !resumeOptions?.castSwitch) {
+      if (blockWhileCasting()) return false;
+    }
     if (prefetchTimer) clearTimeout(prefetchTimer);
     shuffleNextIndexCache = -1;
 
@@ -2432,6 +2638,50 @@ export const usePlayerStore = defineStore('player', () => {
       syncNativeContextAndCatalog(true);
       const nativeQueueIndex = toNativeCatalogIndex(currentIndex.value);
 
+      if (castTarget.value) {
+        const device = castTarget.value;
+        if (!/^https?:\/\//i.test(playUrl) || /melune\.local\.cache/i.test(playUrl)) {
+          ui.showToast('本地音乐与离线缓存暂不支持投放，请选择在线歌曲', 3200);
+          return false;
+        }
+        if (hasCastBlockingHeaders(headers)) {
+          ui.showToast('该音源需要特殊请求头，暂不支持直接投放', 3200);
+          return false;
+        }
+        const castMime = guessCastMimeType(playUrl, resolvedQuality);
+        if (!castMime) {
+          ui.showToast('该音频格式暂不支持投放（支持 MP3 / AAC / M4A / FLAC）', 3400);
+          return false;
+        }
+        const castIsTrial = tag === '试听片段' || /试听/i.test(tag || '');
+        const res = await dlnaCast.switchTrack({
+          device,
+          url: playUrl,
+          title: song.title,
+          artist: song.artist || '',
+          album: song.album || '',
+          coverUrl: song.coverUrl || '',
+          durationMs: Math.round((song.duration || 0) * 1000),
+          mimeType: castMime,
+          headers: headers || {},
+          isTrial: castIsTrial,
+          trackSeq: seq,
+        });
+        if (res?.state) applyDlnaCastState(res.state);
+        if (!res?.ok) {
+          if (res?.errorMessage) showCastErrorOnce(res.errorMessage);
+          return false;
+        }
+        castTrackSwitched = true;
+        if (seq === trackSeq) {
+          autoSkipStreak = 0;
+          isPlaying.value = !res.state || res.state.phase === 'playing';
+          isBuffering.value = res.state?.phase === 'connecting' || res.state?.phase === 'buffering';
+          if (res.state?.durationMs && res.state.durationMs > 0) durationMs.value = res.state.durationMs;
+        }
+        return true;
+      }
+
       await echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
       const transitionAllowsCrossfade =
         settingsStore.transitionMode === 'fade' ||
@@ -2573,6 +2823,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function playSong(song: Song, newQueue?: Song[]) {
+    if (blockWhileCasting()) return;
     echoSystem.haptic('light');
     if (newQueue && newQueue.length > 0) {
       queue.value = [...newQueue];
@@ -2608,6 +2859,7 @@ export const usePlayerStore = defineStore('player', () => {
     },
   ) {
     if (!songs.length) return;
+    if (blockWhileCasting()) return;
     echoSystem.haptic('light');
     queue.value = [...songs];
     currentIndex.value = Math.max(0, Math.min(startIndex, songs.length - 1));
@@ -2641,6 +2893,7 @@ export const usePlayerStore = defineStore('player', () => {
     playMode?: PlayMode;
   }): Promise<boolean> {
     if (!Array.isArray(payload.queue) || payload.queue.length === 0) return false;
+    if (blockWhileCasting()) return false;
     const sanitizedQueue: Song[] = payload.queue.map((item) => {
       if (item.resolvedUrl && isLanNasAudioUri(item.resolvedUrl)) {
         return { ...item };
@@ -2691,6 +2944,7 @@ export const usePlayerStore = defineStore('player', () => {
     poolId?: PersonalFmPoolId;
     station?: FmStationSelection | null;
   }) {
+    if (blockWhileCasting()) return;
     echoSystem.haptic('medium');
     const ui = useUiStore();
     const opSeq = ++fmSwitchSeq;
@@ -2742,6 +2996,12 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentSong.value) return;
     echoSystem.haptic('light');
     const target = forceState !== undefined ? forceState : !isPlaying.value;
+    if (castTarget.value) {
+      // Native service routes play/pause to the DLNA renderer while casting; actual state arrives via cast events.
+      if (target) await echoPlayer.play();
+      else await echoPlayer.pause();
+      return;
+    }
     if (target) {
       if (trackSeq === 0) {
         await loadAndPlayCurrent(true, undefined, {
@@ -2795,8 +3055,161 @@ export const usePlayerStore = defineStore('player', () => {
     await next({ autoAdvance: true });
   }
 
+  type CastAdvanceOutcome = 'ok' | 'retryable' | 'fatal';
+
+  async function castSwitchToIndex(
+    targetIndex: number,
+    opts?: { autoAdvance?: boolean },
+  ): Promise<CastAdvanceOutcome> {
+    const song = queue.value[targetIndex];
+    const ui = useUiStore();
+    if (!song || !castTarget.value) return 'fatal';
+    let resolved: Awaited<ReturnType<typeof resolvePlayableStream>> | null = null;
+    try {
+      clearCachedResolvedStream(song);
+      resolved = await resolvePlayableStream(song, getEffectivePreferredQuality(), {
+        enableUnblock: pluginRuntime.hasAudioResolvers(),
+        bypassCache: true,
+        sourcePriority: settingsStore.audioSourcePriority,
+      });
+    } catch (err: any) {
+      ui.showToast(`「${song.title}」${String(err?.message || err || '音源解析失败')}`, 3000);
+      return 'retryable';
+    }
+    const url = String(resolved?.url || '');
+    if (!/^https?:\/\//i.test(url) || /melune\.local\.cache/i.test(url)) {
+      ui.showToast(`「${song.title}」为本地或离线缓存音源，暂不支持投放`, 3000);
+      return 'retryable';
+    }
+    if (hasCastBlockingHeaders(resolved?.headers)) {
+      ui.showToast(`「${song.title}」需要特殊请求头，暂不支持投放`, 3200);
+      return 'retryable';
+    }
+    if (!guessCastMimeType(url, resolved?.quality)) {
+      ui.showToast(`「${song.title}」格式暂不支持投放`, 3000);
+      return 'retryable';
+    }
+
+    const previousIndex = currentIndex.value;
+    currentIndex.value = targetIndex;
+    if (playMode.value === 'shuffle') {
+      consumePinnedKeyAt(targetIndex);
+      setShuffleNextIndex(-1);
+    }
+    const ok = await loadAndPlayCurrent(
+      true,
+      {
+        url,
+        sourceTag: resolved?.sourceTag || '',
+        headers: resolved?.headers,
+        quality: resolved?.quality,
+        availableQualities: resolved?.availableQualities,
+        qualityCapReason: resolved?.qualityCapReason,
+      },
+      {
+        autoAdvance: Boolean(opts?.autoAdvance),
+        castSwitch: true,
+        ignoreSongEffect: true,
+      },
+    );
+    if (ok) return 'ok';
+    if (!castTarget.value) return 'fatal';
+    currentIndex.value = previousIndex;
+    const prevSong = queue.value[previousIndex];
+    if (prevSong) {
+      void loadLyrics(prevSong);
+      void refreshCoverPalette(prevSong.coverUrl);
+      durationMs.value = Math.max(0, (prevSong.duration || 0) * 1000);
+    }
+    return 'retryable';
+  }
+
+  async function advanceCastQueue(direction: 1 | -1, options?: { autoAdvance?: boolean }): Promise<boolean> {
+    if (!queue.value.length || !castTarget.value) return false;
+    const isAuto = Boolean(options?.autoAdvance);
+    const ui = useUiStore();
+    if (!isAuto) {
+      autoSkipStreak = 0;
+      echoSystem.haptic('light');
+    }
+    if (direction === 1 && playMode.value === 'fm' && currentIndex.value === queue.value.length - 1) {
+      const more = await fetchFmBatchResilient('play', 2);
+      if (more.length > 0) {
+        queue.value.push(...more);
+        syncNativeContextAndCatalog(true);
+      }
+    }
+    const total = queue.value.length;
+    if (total <= 0) return false;
+    const maxSteps = isAuto ? Math.max(1, Math.min(total - 1, MAX_AUTO_SKIP_STREAK)) : 1;
+    const tried = new Set<number>();
+    let cursor = currentIndex.value;
+    for (let step = 0; step < maxSteps; step += 1) {
+      let target = -1;
+      if (total === 1) {
+        target = currentIndex.value;
+      } else if (playMode.value === 'shuffle' && direction === 1) {
+        if (step === 0) {
+          target = pickUpcomingIndex();
+          if (target < 0) target = (currentIndex.value + 1) % total;
+        } else {
+          let guard = 0;
+          do {
+            target = Math.floor(Math.random() * total);
+            guard += 1;
+          } while ((target === currentIndex.value || tried.has(target)) && guard < 40);
+        }
+      } else if (direction === 1) {
+        target = (cursor + 1) % total;
+      } else {
+        target = (cursor - 1 + total) % total;
+      }
+      if (target < 0 || target >= total) break;
+      if (tried.has(target) && tried.size < total) {
+        cursor = target;
+        continue;
+      }
+      tried.add(target);
+      cursor = target;
+      const outcome = await castSwitchToIndex(target, { autoAdvance: isAuto });
+      if (outcome === 'ok') {
+        return true;
+      }
+      if (outcome === 'fatal') return false;
+      if (!isAuto) return false;
+      autoSkipStreak += 1;
+      if (autoSkipStreak > MAX_AUTO_SKIP_STREAK || tried.size >= total) break;
+    }
+    if (isAuto) ui.showToast('后续曲目暂无可投放音源', 2800);
+    return false;
+  }
+
+  async function handleCastTrackEnded() {
+    if (!castTarget.value) return;
+    if (sleepTimerMode.value === 'track') {
+      clearSleepTimer();
+      isPlaying.value = false;
+      suppressCastResumeOnExit = true;
+      await stopCasting();
+      await echoPlayer.pause().catch(() => {});
+      useUiStore().showToast('当前曲目已播完，晚安');
+      return;
+    }
+    if (playMode.value === 'repeat-one') {
+      await seek(0);
+      await echoPlayer.play();
+      return;
+    }
+    await advanceCastQueue(1, { autoAdvance: true });
+  }
+
   async function next(options?: { autoAdvance?: boolean }) {
     if (!queue.value.length) return;
+    if (castTarget.value) {
+      await advanceCastQueue(1, options);
+      return;
+    }
+    if (blockWhileCasting()) return;
     const isAutoAdvance = Boolean(options?.autoAdvance);
     if (!isAutoAdvance) {
       autoSkipStreak = 0;
@@ -2845,6 +3258,12 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function previous(_forcePrevTrack = true) {
     if (!queue.value.length) return;
+    if (castTarget.value) {
+      echoSystem.haptic('light');
+      await advanceCastQueue(-1);
+      return;
+    }
+    if (blockWhileCasting()) return;
     echoSystem.haptic('light');
     currentIndex.value = (currentIndex.value - 1 + queue.value.length) % queue.value.length;
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
@@ -2858,6 +3277,11 @@ export const usePlayerStore = defineStore('player', () => {
     currentTimeMs.value = clamped;
     lastSampleTimeMs.value = clamped;
     lastSampleAt.value = monotonicNow();
+    if (castTarget.value) {
+      await echoPlayer.seek(clamped);
+      syncLiveLyricLine(clamped, true);
+      return;
+    }
     if (trackSeq === 0 && currentSong.value) {
       await loadAndPlayCurrent(Boolean(options?.autoResume), undefined, {
         startPositionMs: clamped,
@@ -2981,6 +3405,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function removeFromQueue(index: number) {
     if (index < 0 || index >= queue.value.length) return;
+    if (blockWhileCasting()) return;
     echoSystem.haptic('selection');
     const removingCurrent = index === currentIndex.value;
     queue.value.splice(index, 1);
@@ -3423,6 +3848,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function retryCurrentPlayback(): Promise<boolean> {
     if (!currentSong.value) return false;
+    if (blockWhileCasting()) return false;
     needsRecoveryResumeOnPlay = false;
     playbackStalledReason.value = '';
     recoveryAttemptsForCurrentTrack = 0;
@@ -3451,6 +3877,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function applySongEffect(rawEffectId: SongEffectId): Promise<boolean> {
+    if (blockWhileCasting()) return false;
     const effectId = sanitizeSongEffectId(rawEffectId);
     const ui = useUiStore();
     settingsStore.songEffectId = effectId;
@@ -3647,7 +4074,10 @@ export const usePlayerStore = defineStore('player', () => {
   function getInterpolatedTimeMs(): number {
     if (!isPlaying.value || isBuffering.value) return currentTimeMs.value;
     if (lastSampleAt.value <= 0) return currentTimeMs.value;
-    const elapsed = Math.max(0, Math.min(450, monotonicNow() - lastSampleAt.value));
+    // Cast progress arrives from 1s DLNA polling; extrapolate across a full poll
+    // window so lyric karaoke time never freezes between remote state samples.
+    const maxExtrapolationMs = castTarget.value ? 1800 : 450;
+    const elapsed = Math.max(0, Math.min(maxExtrapolationMs, monotonicNow() - lastSampleAt.value));
     return currentTimeMs.value + elapsed * (playbackSpeed.value || 1);
   }
 
@@ -3677,6 +4107,13 @@ export const usePlayerStore = defineStore('player', () => {
     audioSpectrum,
     playbackSpeed,
     sourceTag,
+    castTarget,
+    castPhase,
+    castVolume,
+    isCasting,
+    startCasting,
+    stopCasting,
+    setCastVolume,
     availableQualities,
     activeStreamQuality,
     qualityCapReason,

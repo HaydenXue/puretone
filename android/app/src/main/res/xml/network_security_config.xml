@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Default-deny cleartext HTTP across the entire app (including APK updates and auth APIs) -->
-    <base-config cleartextTrafficPermitted="false">
+    <!-- Cleartext is required for LAN-only DLNA SOAP control (renderer IPs are user-network specific),
+         local DLNA streaming and the same-Wi-Fi MELUNE Connect relay. Public APIs still use HTTPS. -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
 
-    <!-- Scoped cleartext allowlist strictly for upstream media CDNs that still return HTTP streams/covers -->
+    <!-- Scoped cleartext allowlist for upstream media CDNs that still return HTTP streams/covers -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">kugou.com</domain>
         <domain includeSubdomains="true">kgimg.com</domain>

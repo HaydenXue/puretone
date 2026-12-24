@@ -94,7 +94,7 @@ describe('MELUNE v2.8.2 Android Hotfix — Zero-Overlap NowPlaying Cover & Top-B
 
     expect(pkg.version).toBe('2.8.7-beta.8');
     expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
-    expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
+    expect(gradle).toContain('applicationId "io.github.heyiwf.puretone"');
     expect(gradle).toContain('versionCode 100');
     expect(gradle).toContain('versionName "2.8.7-beta.8"');
 

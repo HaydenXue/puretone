@@ -456,7 +456,7 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
     expect(gradle).toContain('versionCode 100');
     expect(gradle).toContain('versionName "2.8.7-beta.8"');
-    expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
+    expect(gradle).toContain('applicationId "io.github.heyiwf.puretone"');
     expect(tauri.version).toBe('2.8.7-beta.8');
     expect(tauri.identifier).toBe('com.xhd2005.puretone');
     expect(cargo).toContain('version = "2.8.7-beta.8"');

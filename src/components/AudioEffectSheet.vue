@@ -139,6 +139,7 @@ function selectSpatialSubTab(id: SpatialSubTab) {
 }
 
 async function onSelectSongEffect(id: SongEffectId) {
+  if (player.isCasting) return;
   // Always allow immediate preemption so weak-network switches can be superseded or reverted to 原声 immediately
   await player.applySongEffect(id);
 }
@@ -149,6 +150,7 @@ function onCancelSongEffectSwitch() {
 }
 
 async function handleResetAllAudio() {
+  if (player.isCasting) return;
   await player.resetAllAudioEffects();
   showCustomEqSliders.value = false;
 }
@@ -536,14 +538,14 @@ watch(
             >
               <div class="w-10 h-1 rounded-full bg-[var(--text-tertiary)] opacity-45 mb-2" />
               <div class="w-full flex items-center justify-between gap-2 px-0.5">
-                <div class="flex items-center gap-2 min-w-0">
+                <div class="flex items-center gap-2 min-w-0 flex-1">
                   <Icon :icon="iconAdjustments" class="w-5 h-5 am-accent-text shrink-0" />
-                  <h3 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0">
+                  <h3 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0 min-w-0">
                     {{ t('audio.sheetTitle') }}
                   </h3>
                   <span
                     v-if="player.sourceTag"
-                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text truncate max-w-[34%]"
+                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text shrink-0 whitespace-nowrap"
                   >
                     {{ player.sourceTag }}
                   </span>
@@ -552,7 +554,8 @@ watch(
                   <button
                     v-if="hasAnyAudioEffectActive"
                     type="button"
-                    class="h-7.5 px-2.5 rounded-full aes-active-pill text-[11px] font-semibold border-0 am-tap"
+                    class="h-7.5 px-2.5 rounded-full aes-active-pill text-[11px] font-semibold border-0 am-tap disabled:opacity-40"
+                    :disabled="player.isCasting"
                     data-audio-reset-all-btn
                     @touchstart.stop
                     @click="handleResetAllAudio"
@@ -616,6 +619,15 @@ watch(
               </div>
             </div>
 
+            <div
+              v-if="player.isCasting"
+              class="rounded-[14px] px-3 py-2 text-[11.5px] leading-relaxed shadow-xs"
+              style="background: var(--tone-info-bg); color: var(--tone-info-fg);"
+              data-audio-cast-bypass
+            >
+              正在投放至 {{ player.castTarget?.name }}：投放模式下本机 DSP / EQ / 空间音效 / 响度均衡已旁路，不会作用于音箱播放；断开投放后自动恢复。
+            </div>
+
             <!-- Apple-Style Underline Text Tab Bar (zero dual-grey-bar clash, isolated paint = zero flicker) -->
             <div class="aes-underline-tabs am-hairline-b" role="tablist" data-audio-effect-tabs>
               <button
@@ -637,7 +649,7 @@ watch(
           </div>
 
           <!-- Persistent 4-Pane Apple Parallax Stage (ZERO unmount, ZERO flicker, preserved scroll per tab!) -->
-          <div class="pt-pane-stage aes-body-stage">
+          <div class="pt-pane-stage aes-body-stage" :class="{ 'aes-cast-locked': player.isCasting }">
             <!-- ==================== PANE 0: BUILT-IN SONG EFFECTS ==================== -->
             <div
               class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
@@ -1510,5 +1522,11 @@ watch(
 
 .aes-body-stage {
   contain: layout style;
+}
+
+.aes-cast-locked {
+  opacity: 0.45;
+  filter: saturate(0.55);
+  pointer-events: none;
 }
 </style>

@@ -33,6 +33,7 @@ import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
+import iconCast from '@iconify/icons-tabler/cast';
 import type { SongClimaxRange } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -66,6 +67,7 @@ import { useNetworkStore } from '@/stores/network';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useI18n } from '@/i18n';
 import { echoPlayer } from '@/native/echoPlayer';
+import { dlnaCast } from '@/native/dlnaCast';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
@@ -82,6 +84,7 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
+const dlnaSupported = ref(false);
 
 watch(
   () => [ui.nowPlayingOpen, ui.nowPlayingMode],
@@ -112,6 +115,12 @@ onMounted(() => {
     autoLandMedia = window.matchMedia('(orientation: landscape)');
     autoLandMedia.addEventListener?.('change', handleAutoLandscapeOrientation);
   }
+  void dlnaCast
+    .isSupported()
+    .then((ok) => {
+      dlnaSupported.value = ok;
+    })
+    .catch(() => {});
 });
 onUnmounted(() => {
   autoLandMedia?.removeEventListener?.('change', handleAutoLandscapeOrientation);
@@ -1789,6 +1798,7 @@ function handleClearQueue() {
 const hasBlockingOverlaySheet = computed(() =>
   Boolean(
     ui.audioEffectSheetOpen ||
+      ui.castSheetOpen ||
       ui.commentsSheetSong ||
       ui.actionSheetSong ||
       (ui.addToPlaylistSongs && ui.addToPlaylistSongs.length > 0) ||
@@ -2324,6 +2334,22 @@ onUnmounted(() => {
         >
           <div class="px-1">
             <div
+              v-if="player.isCasting && player.castTarget"
+              class="relative z-40 flex justify-center"
+              style="margin-bottom: -4px;">
+              <button
+                type="button"
+                class="px-2.5 py-0.5 rounded-[7px] bg-white/15 text-white/92 text-[10.5px] font-semibold tracking-wide border-0 inline-flex items-center gap-1 truncate am-tap"
+                data-np-cast-badge
+                @click.stop="ui.openCastSheet()"
+              >
+                <Icon :icon="iconCast" class="w-3 h-3 shrink-0 opacity-85" />
+                <span class="truncate">
+                  {{ player.castPhase === 'connecting' ? '连接中' : '投放中' }} · {{ player.castTarget.name }}
+                </span>
+              </button>
+            </div>
+            <div
               class="scrub-hit"
               @pointerdown="onScrubPointerDown"
               @pointermove="onScrubPointerMove"
@@ -2446,6 +2472,22 @@ onUnmounted(() => {
               @click="ui.openSongComments(player.currentSong, 'comments')"
             >
               <Icon :icon="iconMessageCircle" class="w-6 h-6" />
+            </button>
+
+            <button
+              v-if="dlnaSupported"
+              type="button"
+              class="np-tool-btn relative am-tap"
+              :class="{ 'is-on': ui.castSheetOpen || player.isCasting }"
+              aria-label="投放至设备"
+              data-np-cast-btn
+              @click="ui.openCastSheet()"
+            >
+              <Icon :icon="iconCast" class="w-6 h-6" />
+              <span
+                v-if="player.isCasting"
+                class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-1 ring-black/35"
+              />
             </button>
 
             <button
@@ -2623,6 +2665,23 @@ onUnmounted(() => {
               <!-- Scrubber -->
               <div class="w-full">
                 <div
+                  v-if="player.isCasting && player.castTarget"
+                  class="relative z-40 flex justify-center"
+                  style="margin-bottom: -4px;"
+                >
+                  <button
+                    type="button"
+                    class="px-2 py-0.5 rounded-[6px] bg-white/14 text-white/90 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-1 truncate am-tap"
+                    data-np-cast-badge
+                    @click.stop="ui.openCastSheet()"
+                  >
+                    <Icon :icon="iconCast" class="w-2.5 h-2.5 shrink-0" />
+                    <span class="truncate">
+                      {{ player.castPhase === 'connecting' ? '连接中' : '投放中' }} · {{ player.castTarget.name }}
+                    </span>
+                  </button>
+                </div>
+                <div
                   class="scrub-hit"
                   @pointerdown="onScrubPointerDown"
                   @pointermove="onScrubPointerMove"
@@ -2703,6 +2762,21 @@ onUnmounted(() => {
                   @click="openAudioEffectSheet"
                 >
                   <Icon :icon="iconAdjustments" class="w-5.5 h-5.5" />
+                </button>
+                <button
+                  v-if="dlnaSupported"
+                  type="button"
+                  class="np-tool-btn relative am-tap"
+                  :class="{ 'is-on': ui.castSheetOpen || player.isCasting }"
+                  aria-label="投放至设备"
+                  data-np-cast-btn
+                  @click="ui.openCastSheet()"
+                >
+                  <Icon :icon="iconCast" class="w-5.5 h-5.5" />
+                  <span
+                    v-if="player.isCasting"
+                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-1 ring-black/35"
+                  />
                 </button>
                 <button
                   v-if="plugins.hasDeviceConnectCapability"

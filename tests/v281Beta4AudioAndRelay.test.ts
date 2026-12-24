@@ -42,7 +42,7 @@ describe('MELUNE v2.8.1-beta.4 — Audio Stability, Dynamic FM, Tray Console, Ha
 
     // Permanent immutable identities MUST NOT change (breaks overwrite installs & Windows Keyring!)
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
+    expect(gradle).toContain('applicationId "io.github.heyiwf.puretone"');
     expect(gradle).toContain('versionCode 100');
     expect(gradle).toContain('versionName "2.8.7-beta.8"');
 

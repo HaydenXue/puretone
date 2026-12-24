@@ -23,6 +23,7 @@ export const useUiStore = defineStore('ui', () => {
   const portraitCoverWallTab = ref<'playlists' | 'albums' | 'artists' | 'queue'>('albums');
   const audioEffectSheetOpen = ref(false);
   const connectSheetOpen = ref(false);
+  const castSheetOpen = ref(false);
   const accountSheetOpen = ref(false);
   const accountSheetTab = ref<'profile' | 'plugins' | 'settings'>('profile');
   const loginModalOpen = ref(false);
@@ -82,6 +83,7 @@ export const useUiStore = defineStore('ui', () => {
       nowPlayingOpen.value ||
         audioEffectSheetOpen.value ||
         connectSheetOpen.value ||
+        castSheetOpen.value ||
         accountSheetOpen.value ||
         loginModalOpen.value ||
         actionSheetSong.value ||
@@ -162,6 +164,15 @@ export const useUiStore = defineStore('ui', () => {
   function openConnectSheet() {
     echoSystem.haptic('light');
     connectSheetOpen.value = true;
+  }
+
+  function openCastSheet() {
+    echoSystem.haptic('light');
+    castSheetOpen.value = true;
+  }
+
+  function closeCastSheet() {
+    castSheetOpen.value = false;
   }
 
   function openNowPlaying(mode: 'cover' | 'lyrics' | 'queue' = 'cover') {
@@ -335,6 +346,10 @@ export const useUiStore = defineStore('ui', () => {
       closeSongActions();
       return true;
     }
+    if (castSheetOpen.value) {
+      castSheetOpen.value = false;
+      return true;
+    }
     if (connectSheetOpen.value) {
       connectSheetOpen.value = false;
       return true;
@@ -388,6 +403,7 @@ export const useUiStore = defineStore('ui', () => {
     portraitCoverWallTab,
     audioEffectSheetOpen,
     connectSheetOpen,
+    castSheetOpen,
     accountSheetOpen,
     accountSheetTab,
     loginModalOpen,
@@ -426,6 +442,8 @@ export const useUiStore = defineStore('ui', () => {
     triggerToastAction,
     openAccountSheet,
     openConnectSheet,
+    openCastSheet,
+    closeCastSheet,
     openNowPlaying,
     setNowPlayingLandscape,
     openNowPlayingLandscape,

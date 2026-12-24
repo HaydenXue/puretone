@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.xhd2005.puretone',
+  appId: 'io.github.heyiwf.puretone',
   appName: 'MELUNE',
   webDir: 'dist',
   server: {

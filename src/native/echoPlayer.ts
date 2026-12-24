@@ -81,6 +81,7 @@ export interface MediaCommandEvent {
     | 'startPersonalFm'
     | 'playDailyRecommend'
     | 'playCloudDisk'
+    | 'castAutoNext'
     | `playIndex:${number}`;
   positionMs?: number;
 }
