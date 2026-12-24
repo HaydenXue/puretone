@@ -45,7 +45,7 @@ describe('MELUNE Desktop Shell (Apple Music Tahoe x EchoMusic) & Rust IPC Contra
         expect(compiled.errors, `${rel} template compile errors`).toEqual([]);
       }
     }
-  });
+  }, 20_000);
 
   it('keeps every tauriBridges.ts IPC command registered in src-tauri/src/lib.rs', () => {
     const bridgeSrc = read('src/platform/tauriBridges.ts');

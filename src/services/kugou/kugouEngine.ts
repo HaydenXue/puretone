@@ -524,7 +524,10 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
       return useAxios({
         url: '/cloudlist.service/v5/add_list',
         data: dataMap,
-        params: ptype === 0 ? { last_time: clienttime, last_area: 'gztx', userid, token } : {},
+        params:
+          ptype === 0
+            ? { last_time: clienttime, last_area: 'gztx', userid, token }
+            : { userid, token },
         method: 'post',
         encryptType: 'android',
         cookie,
@@ -1315,6 +1318,25 @@ export function formatPlaylistTrackAddPayload(
  * (editable, accepts track additions/removals) are accurately distinguished from collected
  * playlists created by other users.
  */
+/**
+ * Infers KuGou cloudlist `/v5/add_list` source type:
+ * - `2` for collected albums (explicit `source === 2` or `collection_2_*` globalCollectionId)
+ * - `1` for normal playlists (default)
+ */
+export function inferCollectionSource(globalCollectionId?: string, explicitSource?: number): number {
+  if (explicitSource === 2 || explicitSource === 3) return explicitSource;
+  if (/^collection_2_/i.test(String(globalCollectionId || '').trim())) return 2;
+  return 1;
+}
+
+/**
+ * Extracts the numeric album ID embedded in KuGou's `collection_2_<albumId>_...` ID format.
+ */
+export function extractAlbumIdFromCollectionGid(globalCollectionId?: string): string {
+  const m = /^collection_2_(\d+)(?:_|$)/i.exec(String(globalCollectionId || '').trim());
+  return m ? m[1] : '';
+}
+
 export function classifyUserPlaylistOwnership(
   item: Record<string, any>,
   activeUserId?: string | number | null,
@@ -2575,6 +2597,7 @@ export const kugouApi = {
       songCount: songs.length,
       language: String(meta?.language ?? '').trim() || undefined,
       intro: parseStructuredIntro(meta?.intro).plainText || undefined,
+      globalCollectionId: String(meta?.global_collection_id ?? '').trim() || undefined,
       songs,
     };
   },
@@ -2976,6 +2999,7 @@ export const kugouApi = {
             createUserId: item.list_create_userid ? String(item.list_create_userid) : undefined,
             createListId: item.list_create_listid ? String(item.list_create_listid) : undefined,
             createGid: createGid || undefined,
+            collectionSource: Number(item.source || 1) || 1,
           };
         });
     };
@@ -3029,15 +3053,22 @@ export const kugouApi = {
     globalCollectionId: string;
     createUserId?: string;
     createListId?: string;
-  }): Promise<{ ok: boolean; listId?: string; message?: string }> {
+    source?: number;
+  }): Promise<{ ok: boolean; listId?: string; source?: number; message?: string }> {
     let createUserId = options.createUserId || '';
     let createListId = options.createListId || '';
     let name = options.name.trim() || '收藏歌单';
+    const gid = String(options.globalCollectionId || '').trim();
+    const initialSource = inferCollectionSource(gid, options.source);
+
+    if (initialSource === 2 && !createListId) {
+      createListId = extractAlbumIdFromCollectionGid(gid);
+    }
 
     // Fallback to /playlist/detail when creator metadata wasn't supplied in route query
-    if ((!createUserId || !createListId) && options.globalCollectionId) {
+    if ((!createUserId || !createListId) && gid) {
       try {
-        const detailRes = await callKugouRoute('/playlist/detail', { ids: options.globalCollectionId });
+        const detailRes = await callKugouRoute('/playlist/detail', { ids: gid });
         const raw = detailRes?.body?.data;
         const info = Array.isArray(raw) ? raw[0] : raw;
         if (info && typeof info === 'object') {
@@ -3050,22 +3081,54 @@ export const kugouApi = {
       }
     }
 
-    const res = await callKugouRoute('/playlist/add', {
-      name,
-      type: 1,
-      source: 1,
-      list_create_userid: createUserId ? Number(createUserId) : undefined,
-      list_create_listid: createListId ? Number(createListId) : undefined,
-      list_create_gid: options.globalCollectionId || '',
-    });
-    const b = res?.body ?? {};
-    const ok = Number(b.status ?? 0) === 1 || Number(b.error_code ?? b.errcode ?? -1) === 0;
-    const info = b.data?.info ?? b.data ?? {};
-    return {
-      ok,
-      listId: info?.listid ? String(info.listid) : undefined,
-      message: String(b.error ?? b.errmsg ?? b.msg ?? '').trim() || undefined,
+    const submitCollect = async (src: number, listIdVal: string) => {
+      const res = await callCloudlistWithSelfHeal('/playlist/add', {
+        name,
+        type: 1,
+        source: src,
+        list_create_userid: createUserId ? Number(createUserId) : 0,
+        list_create_listid: listIdVal ? Number(listIdVal) : 0,
+        list_create_gid: gid,
+      });
+      const b = res?.body ?? {};
+      const ok = Number(b.status ?? 0) === 1 || Number(b.error_code ?? b.errcode ?? -1) === 0;
+      const info = b.data?.info ?? b.data ?? {};
+      return {
+        ok,
+        listId: info?.listid ? String(info.listid) : undefined,
+        source: src,
+        message: String(b.error ?? b.errmsg ?? b.msg ?? '').trim() || undefined,
+      };
     };
+
+    try {
+      const first = await submitCollect(initialSource, createListId);
+      if (first.ok) return first;
+      // Issue #91: KuGou albums stored inside collected playlists require source=2.
+      // If source=1 failed on a non-user collection, retry once with source=2!
+      if (initialSource === 1) {
+        const fallbackAlbumId = createListId || extractAlbumIdFromCollectionGid(gid);
+        const second = await submitCollect(2, fallbackAlbumId);
+        if (second.ok) return second;
+      }
+      return first;
+    } catch (err: any) {
+      if (initialSource === 1) {
+        try {
+          const fallbackAlbumId = createListId || extractAlbumIdFromCollectionGid(gid);
+          const retry = await submitCollect(2, fallbackAlbumId);
+          if (retry.ok) return retry;
+        } catch {
+          // surface original error info
+        }
+      }
+      const info = extractKugouErrorInfo(err);
+      return {
+        ok: false,
+        source: initialSource,
+        message: info.message || '收藏失败，请检查网络或登录状态',
+      };
+    }
   },
 
   async updatePlaylist(options: {

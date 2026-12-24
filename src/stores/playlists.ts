@@ -553,13 +553,24 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     );
   }
 
-  function isCollected(globalCollectionId: string): PlaylistSummary | null {
+  function isCollected(globalCollectionId: string, albumId?: string): PlaylistSummary | null {
     const clean = String(globalCollectionId || '').trim();
-    if (!clean) return null;
+    const cleanAlbumId = String(albumId || '').trim();
+    if (!clean && !cleanAlbumId) return null;
     return (
-      playlists.value.find(
-        (p) => p.globalCollectionId === clean || p.id === clean,
-      ) || null
+      playlists.value.find((p) => {
+        if (clean && (p.globalCollectionId === clean || p.id === clean)) return true;
+        if (
+          cleanAlbumId &&
+          (p.collectionSource === 2 || /^collection_2_/i.test(p.globalCollectionId || '')) &&
+          (p.createListId === cleanAlbumId ||
+            p.id === cleanAlbumId ||
+            Boolean(p.globalCollectionId && p.globalCollectionId.startsWith(`collection_2_${cleanAlbumId}_`)))
+        ) {
+          return true;
+        }
+        return false;
+      }) || null
     );
   }
 
@@ -792,6 +803,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     globalCollectionId: string;
     createUserId?: string;
     createListId?: string;
+    source?: number;
     coverUrl?: string;
     trackCount?: number;
     creator?: string;
@@ -803,15 +815,17 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     const now = Date.now();
     const gid = String(options.globalCollectionId || '').trim();
     const createListId = String(options.createListId || '').trim();
-    // Issue #91 fix: clear any 25s pending-delete guard for this playlist before re-collecting!
+    const effectiveSource = res.source ?? options.source ?? (/^collection_2_/i.test(gid) ? 2 : 1);
+    // Issue #91 fix: clear any 25s pending-delete guard for this playlist/album before re-collecting!
     guards.deleted = guards.deleted.filter((g) => {
       if (gid && (g.globalCollectionId === gid || g.id === gid)) return false;
       if (createListId && (g.listId === createListId || g.id === createListId)) return false;
+      if (res.listId && (g.listId === res.listId || g.id === res.listId)) return false;
       return true;
     });
     const optimistic: PlaylistSummary = {
-      id: gid || createListId || `col-${now}`,
-      listId: createListId || undefined,
+      id: res.listId || gid || createListId || `col-${now}`,
+      listId: res.listId || createListId || undefined,
       globalCollectionId: gid,
       name: String(options.name || '收藏歌单').trim(),
       coverUrl: options.coverUrl || '',
@@ -821,6 +835,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
       isOwner: false,
       createUserId: options.createUserId || undefined,
       createListId: createListId || undefined,
+      collectionSource: effectiveSource,
     };
     guards.created = [
       { playlist: optimistic, expiresAt: now + PENDING_GUARD_TTL_MS },

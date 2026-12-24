@@ -75,6 +75,29 @@ const storePlaylist = computed(
   () => playlistsStore.findById(id.value) || playlistsStore.findById(queryListId.value),
 );
 
+// Issue #91: Snapshot collection metadata (including album source=2 & createListId) so uncollecting
+// and immediately re-collecting on the same detail page retains the exact KuGou collection params.
+const stickyCreateUserId = ref('');
+const stickyCreateListId = ref('');
+const stickyCollectionSource = ref<number | undefined>(undefined);
+
+watch(
+  [id, storePlaylist],
+  ([, pl], [prevId]) => {
+    if (prevId !== undefined && prevId !== id.value) {
+      stickyCreateUserId.value = '';
+      stickyCreateListId.value = '';
+      stickyCollectionSource.value = undefined;
+    }
+    if (pl) {
+      if (pl.createUserId) stickyCreateUserId.value = pl.createUserId;
+      if (pl.createListId) stickyCreateListId.value = pl.createListId;
+      if (pl.collectionSource) stickyCollectionSource.value = pl.collectionSource;
+    }
+  },
+  { immediate: true },
+);
+
 const cover = computed(() => {
   if (isFavorite.value) {
     return storePlaylist.value?.coverUrl || queryCover.value || player.localFavorites[0]?.coverUrl || '';
@@ -426,6 +449,9 @@ async function toggleCollectPlaylist() {
   try {
     const existing = collectedEntry.value;
     if (existing) {
+      if (existing.createUserId) stickyCreateUserId.value = existing.createUserId;
+      if (existing.createListId) stickyCreateListId.value = existing.createListId;
+      if (existing.collectionSource) stickyCollectionSource.value = existing.collectionSource;
       await playlistsStore.deletePlaylist(existing);
       echoSystem.haptic('success');
       ui.showToast(t('playlist.uncollectedToast', { name: name.value }));
@@ -433,8 +459,9 @@ async function toggleCollectPlaylist() {
       await playlistsStore.collectPlaylist({
         name: name.value,
         globalCollectionId: id.value,
-        createUserId: createUserId.value || undefined,
-        createListId: createListId.value || undefined,
+        createUserId: stickyCreateUserId.value || createUserId.value || undefined,
+        createListId: stickyCreateListId.value || createListId.value || undefined,
+        source: stickyCollectionSource.value,
         coverUrl: cover.value || undefined,
         trackCount: songs.value.length || expectedCount.value || 0,
       });

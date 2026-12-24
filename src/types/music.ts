@@ -69,6 +69,8 @@ export interface PlaylistSummary {
   createUserId?: string;
   createListId?: string;
   createGid?: string;
+  /** KuGou collection source type: 1 = normal playlist, 2 = album, 3 = other */
+  collectionSource?: number;
 }
 
 export interface PlaylistActionContext {
@@ -316,6 +318,7 @@ export interface AlbumSummary {
   songCount?: number;
   language?: string;
   intro?: string;
+  globalCollectionId?: string;
 }
 
 export interface AlbumDetail extends AlbumSummary {

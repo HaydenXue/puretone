@@ -263,16 +263,16 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     const changelog = readRel('CHANGELOG.md');
     const changelogDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.7');
-    expect(tauriConf.version).toBe('2.8.7-beta.7');
-    expect(cargoToml).toContain('version = "2.8.7-beta.7"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.7"');
+    expect(pkg.version).toBe('2.8.7-beta.8');
+    expect(tauriConf.version).toBe('2.8.7-beta.8');
+    expect(cargoToml).toContain('version = "2.8.7-beta.8"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.8"');
     expect(libRs).toContain('version_code: 98');
-    expect(gradle).toContain('versionCode 99');
-    expect(gradle).toContain('versionName "2.8.7-beta.7"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 99;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.7;');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.7');
+    expect(gradle).toContain('versionCode 100');
+    expect(gradle).toContain('versionName "2.8.7-beta.8"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 100;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.8;');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
     expect(bugTpl).toContain('v2.8.6');
     expect(changelog).toContain('## v2.8.6');
     expect(changelogDesktop).toContain('## desktop-v2.8.6');

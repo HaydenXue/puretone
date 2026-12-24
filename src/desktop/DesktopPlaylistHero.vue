@@ -113,6 +113,8 @@ const emit = defineEmits<{
           <span>{{ t('desktop.hero.shuffle') }}</span>
         </button>
 
+        <slot name="extra-actions" />
+
         <button
           v-if="showSearch"
           type="button"

@@ -4497,7 +4497,7 @@ export const enUS: Record<I18nKey, string> = {
   'desktop.settings.gravity3dParallax': '3D Gravity & Cursor Parallax',
   'desktop.settings.gravity3dParallaxSub': 'Gently tilt covers, fluid glow, and 3D Folia stage with device motion or mouse movement',
   'settings.cellularQuality.mobileTitle': 'Default quality on mobile data',
-  'settings.cellularQuality.followDefault': 'Follow default',
+  'settings.cellularQuality.followDefault': 'Auto',
   'settings.cellularQuality.standard': 'Standard',
   'settings.cellularQuality.high': 'High',
   'settings.cellularQuality.lossless': 'Lossless',
