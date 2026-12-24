@@ -25,6 +25,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { echoSystem } from '@/native/echoSystem';
+import { useGravityParallax } from '@/composables/useGravityParallax';
 import {
   computeVisiblePortraitWallCells,
   computeVisibleWatchHoneycombCells,
@@ -45,6 +46,25 @@ const ui = useUiStore();
 
 const stageRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+
+const { tiltX: wallTiltX, tiltY: wallTiltY } = useGravityParallax({
+  active: () =>
+    ui.portraitCoverWallOpen &&
+    settings.gravity3dParallax &&
+    !settings.desktopLowGpuMode &&
+    activeMosaicPreset.value?.options?.gravityParallax !== false,
+  containerRef: stageRef,
+  strength: () => activeMosaicPreset.value?.options?.gravityStrength || settings.gravity3dStrength || 'normal',
+});
+
+const wallCanvasParallaxStyle = computed(() => {
+  const x = wallTiltX.value * 8;
+  const y = wallTiltY.value * 6;
+  if (Math.abs(x) < 0.1 && Math.abs(y) < 0.1) return undefined;
+  return {
+    transform: `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(1.02)`,
+  };
+});
 
 const activeTab = computed<PortraitWallTab>({
   get: () => ui.portraitCoverWallTab,
@@ -1114,6 +1134,7 @@ onUnmounted(() => {
       <canvas
         ref="canvasRef"
         class="pw-canvas"
+        :style="wallCanvasParallaxStyle"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"

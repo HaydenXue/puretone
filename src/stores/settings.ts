@@ -124,6 +124,10 @@ export interface PersistedSettings {
   exclusiveAudioMode: boolean;
   sleepComfortEnabled: boolean;
   lyricOffsets: Record<string, number>;
+  lyricSourcePrefs?: Record<string, string>;
+  lyricDepthBlur?: boolean;
+  gravity3dParallax?: boolean;
+  gravity3dStrength?: 'subtle' | 'normal' | 'vivid';
   showTranslation: boolean;
   showRomanization?: boolean;
   showCoverLyricsPreview: boolean;
@@ -215,6 +219,10 @@ const DEFAULTS: PersistedSettings = {
   exclusiveAudioMode: false,
   sleepComfortEnabled: false,
   lyricOffsets: {},
+  lyricSourcePrefs: {},
+  lyricDepthBlur: true,
+  gravity3dParallax: true,
+  gravity3dStrength: 'normal',
   showTranslation: true,
   showRomanization: true,
   showCoverLyricsPreview: true,
@@ -537,6 +545,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const exclusiveAudioMode = ref<boolean>(DEFAULTS.exclusiveAudioMode);
   const sleepComfortEnabled = ref<boolean>(DEFAULTS.sleepComfortEnabled);
   const lyricOffsets = ref<Record<string, number>>({});
+  const lyricSourcePrefs = ref<Record<string, string>>({});
+  const lyricDepthBlur = ref<boolean>(DEFAULTS.lyricDepthBlur ?? true);
+  const gravity3dParallax = ref<boolean>(DEFAULTS.gravity3dParallax ?? true);
+  const gravity3dStrength = ref<'subtle' | 'normal' | 'vivid'>(DEFAULTS.gravity3dStrength ?? 'normal');
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
   const showRomanization = ref<boolean>(DEFAULTS.showRomanization ?? true);
   const showCoverLyricsPreview = ref<boolean>(DEFAULTS.showCoverLyricsPreview);
@@ -854,6 +866,26 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricOffsets.value = copy;
   }
 
+  function getLyricSourcePref(trackKey: string): string {
+    if (!trackKey) return 'auto';
+    return lyricSourcePrefs.value[trackKey] || 'auto';
+  }
+
+  function setLyricSourcePref(trackKey: string, sourceId: string): void {
+    if (!trackKey) return;
+    const copy = { ...lyricSourcePrefs.value };
+    if (!sourceId || sourceId === 'auto') {
+      delete copy[trackKey];
+    } else {
+      copy[trackKey] = sourceId;
+    }
+    const keys = Object.keys(copy);
+    if (keys.length > 200) {
+      delete copy[keys[0]];
+    }
+    lyricSourcePrefs.value = copy;
+  }
+
   let hydrated = false;
   let liquidGlassCrystalMigratedV1 = false;
 
@@ -918,6 +950,12 @@ export const useSettingsStore = defineStore('settings', () => {
     sleepComfortEnabled.value = saved.sleepComfortEnabled ?? DEFAULTS.sleepComfortEnabled;
     lyricOffsets.value =
       saved.lyricOffsets && typeof saved.lyricOffsets === 'object' ? { ...saved.lyricOffsets } : {};
+    lyricSourcePrefs.value =
+      saved.lyricSourcePrefs && typeof saved.lyricSourcePrefs === 'object' ? { ...saved.lyricSourcePrefs } : {};
+    lyricDepthBlur.value = typeof saved.lyricDepthBlur === 'boolean' ? saved.lyricDepthBlur : true;
+    gravity3dParallax.value = typeof saved.gravity3dParallax === 'boolean' ? saved.gravity3dParallax : true;
+    gravity3dStrength.value =
+      saved.gravity3dStrength === 'subtle' || saved.gravity3dStrength === 'vivid' ? saved.gravity3dStrength : 'normal';
     showTranslation.value = saved.showTranslation ?? DEFAULTS.showTranslation;
     showRomanization.value =
       typeof saved.showRomanization === 'boolean' ? saved.showRomanization : (DEFAULTS.showRomanization ?? true);
@@ -1123,6 +1161,10 @@ export const useSettingsStore = defineStore('settings', () => {
       exclusiveAudioMode,
       sleepComfortEnabled,
       lyricOffsets,
+      lyricSourcePrefs,
+      lyricDepthBlur,
+      gravity3dParallax,
+      gravity3dStrength,
       showTranslation,
       showRomanization,
       showCoverLyricsPreview,
@@ -1256,6 +1298,10 @@ export const useSettingsStore = defineStore('settings', () => {
       exclusiveAudioMode: exclusiveAudioMode.value,
       sleepComfortEnabled: sleepComfortEnabled.value,
       lyricOffsets: { ...lyricOffsets.value },
+      lyricSourcePrefs: { ...lyricSourcePrefs.value },
+      lyricDepthBlur: lyricDepthBlur.value,
+      gravity3dParallax: gravity3dParallax.value,
+      gravity3dStrength: gravity3dStrength.value,
       showTranslation: showTranslation.value,
       showRomanization: showRomanization.value,
       showCoverLyricsPreview: showCoverLyricsPreview.value,
@@ -1776,6 +1822,12 @@ export const useSettingsStore = defineStore('settings', () => {
     getLyricOffset,
     adjustLyricOffset,
     resetLyricOffset,
+    lyricSourcePrefs,
+    getLyricSourcePref,
+    setLyricSourcePref,
+    lyricDepthBlur,
+    gravity3dParallax,
+    gravity3dStrength,
     hydrate,
     exportSnapshot,
     importSnapshot,

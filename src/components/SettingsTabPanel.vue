@@ -636,6 +636,32 @@ async function handleCopyDiagnostics() {
             data-liquid-glass-control
           />
         </div>
+
+        <!-- 3D Gravity Parallax Toggle -->
+        <div class="px-4 py-3.5 flex items-center justify-between gap-3" data-mobile-gravity3d-setting>
+          <div class="min-w-0">
+            <div class="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+              {{ t('desktop.settings.gravity3dParallax') }}
+            </div>
+            <div class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+              {{ t('desktop.settings.gravity3dParallaxSub') }}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="settings.gravity3dParallax"
+            class="relative inline-flex h-[28px] w-[48px] shrink-0 items-center rounded-full border-0 p-0.5 transition-colors cursor-pointer"
+            :class="settings.gravity3dParallax ? 'am-accent-bg' : 'bg-[var(--bg-subtle)]'"
+            data-mobile-gravity3d-toggle
+            @click="echoSystem.haptic('selection'); settings.gravity3dParallax = !settings.gravity3dParallax"
+          >
+            <span
+              class="inline-block h-[24px] w-[24px] rounded-full bg-white shadow transition-transform duration-200"
+              :class="settings.gravity3dParallax ? 'translate-x-[20px]' : 'translate-x-0'"
+            />
+          </button>
+        </div>
       </div>
     </section>
 

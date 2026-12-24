@@ -255,6 +255,19 @@ useDesktopShortcuts({
   onVolumeUp: () => desktop.adjustVolume(0.05),
   onVolumeDown: () => desktop.adjustVolume(-0.05),
   onToggleMute: () => desktop.toggleMute(),
+  onToggleFavorite: () => {
+    if (!player.currentSong) return;
+    const wasFav = player.isCurrentFavorite;
+    void player.toggleFavorite(player.currentSong);
+    ui.showToast(wasFav ? t('desktop.dock.unlike') : t('desktop.dock.like'), 1200);
+  },
+  onToggleImmersive: () => {
+    if (desktop.immersiveOpen) {
+      desktop.closeImmersive();
+    } else if (player.currentSong) {
+      desktop.openImmersive();
+    }
+  },
   onFocusSearch: () => desktop.requestFocusSearch(),
   onFocusPageFilter: () => {
     const name = String(route.name || '');

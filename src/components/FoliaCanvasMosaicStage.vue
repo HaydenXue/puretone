@@ -13,6 +13,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
+import { useGravityParallax } from '@/composables/useGravityParallax';
 import {
   clampFoliaCamera,
   clampFoliaZoom,
@@ -40,6 +41,25 @@ const { t } = useI18n();
 
 const stageRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+
+const { tiltX: mosaicTiltX, tiltY: mosaicTiltY } = useGravityParallax({
+  active: () =>
+    props.active &&
+    settings.gravity3dParallax &&
+    !settings.desktopLowGpuMode &&
+    props.stageOptions?.gravityParallax !== false,
+  containerRef: stageRef,
+  strength: () => props.stageOptions?.gravityStrength || settings.gravity3dStrength || 'normal',
+});
+
+const mosaicCanvasParallaxStyle = computed(() => {
+  const x = mosaicTiltX.value * 9;
+  const y = mosaicTiltY.value * 7;
+  if (Math.abs(x) < 0.1 && Math.abs(y) < 0.1) return undefined;
+  return {
+    transform: `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(1.022)`,
+  };
+});
 const pannedAway = ref(false);
 const zoomBadgeText = ref('1.00×');
 const showVinylSleeve = ref(props.stageOptions?.showVinyl !== false);
@@ -1407,6 +1427,7 @@ onUnmounted(() => {
     <canvas
       ref="canvasRef"
       class="fc-canvas"
+      :style="mosaicCanvasParallaxStyle"
       data-folia-canvas
       @pointerdown="handlePointerDown"
       @pointermove="handlePointerMove"

@@ -35,6 +35,7 @@ export interface CanvasLyricLineLayout {
   romaRows: CanvasWrappedRow[];
   transRows: CanvasWrappedRow[];
   hasWords: boolean;
+  duetRight?: boolean;
 }
 
 export interface CanvasLyricMetrics {
@@ -161,6 +162,15 @@ function tokenizePlainText(text: string): string[] {
   return text.match(/[A-Za-z0-9'’-]+|\s+|./gu) || [text];
 }
 
+const DUET_RIGHT_PREFIX_RE = /^(?:女\s*[:：]|B\s*[:：]|\[v2\]|和声\s*[:：]|合声\s*[:：]|Vocal\s*2\s*[:：])/i;
+
+/**
+ * Detects whether a lyric line belongs to the secondary duet vocal part (right-aligned in Apple Music / Coda).
+ */
+export function detectDuetVoiceSide(text: string): 'left' | 'right' {
+  return DUET_RIGHT_PREFIX_RE.test(String(text || '').trim()) ? 'right' : 'left';
+}
+
 function wrapTokensToRows(
   rawTokens: Array<{ text: string; startMs: number; durationMs: number }>,
   maxWidth: number,
@@ -170,6 +180,7 @@ function wrapTokensToRows(
   centered: boolean,
   viewportWidth: number,
   measure: TextWidthMeasurer,
+  rightAligned = false,
 ): CanvasWrappedRow[] {
   const safeMaxW = Math.max(80, maxWidth);
   const rows: Array<{ tokens: Array<{ text: string; width: number; startMs: number; durationMs: number }>; width: number }> = [];
@@ -234,7 +245,11 @@ function wrapTokensToRows(
   flushRow();
 
   return rows.map((r, rIdx) => {
-    const startX = centered ? Math.max(padX, (viewportWidth - r.width) / 2) : padX;
+    const startX = centered
+      ? Math.max(padX, (viewportWidth - r.width) / 2)
+      : rightAligned
+        ? Math.max(padX, viewportWidth - padX - r.width)
+        : padX;
     let cursorX = startX;
     const positioned: CanvasLyricToken[] = r.tokens.map((t) => {
       const item: CanvasLyricToken = {
@@ -288,6 +303,7 @@ export function layoutLyricLines(
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
+    const duetRight = !centered && detectDuetVoiceSide(line.text) === 'right';
     const hasWords = Boolean(line.words && line.words.length > 0);
     const mainRawTokens = hasWords
       ? line.words!.map((w) => ({ text: w.text, startMs: w.startMs, durationMs: w.durationMs }))
@@ -302,6 +318,7 @@ export function layoutLyricLines(
       centered,
       options.viewportWidth,
       measure,
+      duetRight,
     );
 
     const mainHeight = Math.max(metrics.mainLineHeight, mainRows.length * metrics.mainLineHeight);
@@ -323,6 +340,7 @@ export function layoutLyricLines(
         centered,
         options.viewportWidth,
         measure,
+        duetRight,
       );
       romaHeight = romaRows.length > 0 ? metrics.romaGap + romaRows.length * metrics.romaLineHeight : 0;
     }
@@ -345,6 +363,7 @@ export function layoutLyricLines(
         centered,
         options.viewportWidth,
         measure,
+        duetRight,
       );
       transHeight = transRows.length > 0 ? metrics.transGap + transRows.length * metrics.transLineHeight : 0;
     }
@@ -360,6 +379,7 @@ export function layoutLyricLines(
       romaRows,
       transRows,
       hasWords,
+      duetRight,
     });
 
     cursorY += totalLineHeight + metrics.lineGap;
@@ -482,6 +502,58 @@ export interface CanvasRenderParams {
   accentHex?: string;
   edgeMaskGradient?: CanvasGradient | null;
   depthBlur?: boolean;
+  /** Elapsed milliseconds since the active lyric line changed (drives Coda cascade wave settle). */
+  lineTransitionElapsedMs?: number;
+  /** Direction of line change (+1 forward, -1 backward). */
+  lineTransitionDir?: number;
+  /** Enables subtle word-level lift & soft glow on sustained long-tone syllables (>=650ms). */
+  longToneEmphasis?: boolean;
+}
+
+/**
+ * Coda KaraokeLyricLine-inspired long-tone emphasis for sustained karaoke syllables (>= 650ms):
+ * gently lifts the active sustained word by up to -2.2px and adds a soft luminous halo.
+ */
+export function computeWordLongToneLiftAndGlow(
+  token: Pick<CanvasLyricToken, 'startMs' | 'durationMs'>,
+  nowMs: number,
+): { liftPx: number; glowAlpha: number } {
+  const dur = Number(token.durationMs || 0);
+  if (dur < 650) return { liftPx: 0, glowAlpha: 0 };
+  const elapsed = nowMs - token.startMs;
+  if (elapsed <= 0 || elapsed >= dur + 220) return { liftPx: 0, glowAlpha: 0 };
+  const p = Math.max(0, Math.min(1, elapsed / dur));
+  // Smooth bell envelope that rises through the sustained note and gently settles right after
+  const sustainWave = elapsed <= dur ? Math.sin(Math.min(1, p) * Math.PI) : Math.max(0, 1 - (elapsed - dur) / 220) * 0.25;
+  const strength = Math.min(1, (dur - 500) / 900);
+  return {
+    liftPx: Number((-2.2 * sustainWave * strength).toFixed(2)),
+    glowAlpha: Number((0.58 * sustainWave * strength).toFixed(3)),
+  };
+}
+
+/**
+ * Coda AppleMusicLyricsColumn-inspired staggered spring cascade offset (px) on line transitions.
+ * Lines further from the active line lag slightly (~18ms per step) creating a liquid ripple wave.
+ */
+export function computeCascadeLineOffsetPx(
+  lineIndex: number,
+  activeIndex: number,
+  elapsedMs: number,
+  direction = 1,
+): number {
+  if (activeIndex < 0 || !Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs > 560) return 0;
+  const dist = Math.min(6, Math.abs(lineIndex - activeIndex));
+  if (dist === 0) return 0;
+  const delayMs = dist * 18;
+  const localMs = elapsedMs - delayMs;
+  if (localMs <= 0) {
+    return Number((direction * Math.min(11, dist * 2.1)).toFixed(2));
+  }
+  const t = Math.min(1, localMs / 340);
+  // Critically damped ease-out cubic
+  const remain = Math.pow(1 - t, 3);
+  return Number((direction * Math.min(11, dist * 2.1) * remain).toFixed(2));
 }
 
 /**
@@ -572,7 +644,16 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
     if (line.y + line.height < cullTop) continue;
     if (line.y > cullBottom) break;
 
-    const screenY = line.y - scrollY;
+    const cascadeY =
+      !params.userScrolling && typeof params.lineTransitionElapsedMs === 'number'
+        ? computeCascadeLineOffsetPx(
+            i,
+            activeIndex,
+            params.lineTransitionElapsedMs,
+            params.lineTransitionDir || 1,
+          )
+        : 0;
+    const screenY = line.y - scrollY + cascadeY;
     const isActive = i === activeIndex;
     const isHovered = i === hoverIndex;
     const rawAlpha = i < alphas.length ? alphas[i] : getTargetLineAlpha(i, activeIndex, false);
@@ -625,7 +706,8 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
         ctx.fillText(row.text, row.x, screenY + row.y);
       }
 
-      // Pass 2: Pure crisp left-to-right clipped sweep per wrapped row
+      // Pass 2: Pure crisp left-to-right clipped sweep per wrapped row + Coda long-tone lift & glow
+      const enableLongTone = params.longToneEmphasis !== false;
       ctx.fillStyle = `rgba(${activeInkRgb}, ${Math.min(1, baseAlpha).toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
@@ -640,6 +722,21 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
           ctx.clip();
           ctx.fillText(row.text, row.x, screenY + row.y);
           ctx.restore();
+        }
+        // Subtle luminous lift halo on currently sustained long-tone words (>= 650ms)
+        if (enableLongTone && !isLight) {
+          for (let ti = 0; ti < row.tokens.length; ti += 1) {
+            const tok = row.tokens[ti];
+            if (tok.durationMs < 650) continue;
+            const lt = computeWordLongToneLiftAndGlow(tok, nowMs);
+            if (lt.glowAlpha <= 0.02) continue;
+            ctx.save();
+            ctx.shadowColor = `rgba(${activeInkRgb}, ${lt.glowAlpha.toFixed(3)})`;
+            ctx.shadowBlur = 12;
+            ctx.fillStyle = `rgba(${activeInkRgb}, ${Math.min(1, 0.72 + lt.glowAlpha * 0.45).toFixed(3)})`;
+            ctx.fillText(tok.text, tok.x, screenY + row.y + lt.liftPx);
+            ctx.restore();
+          }
         }
       }
     } else {

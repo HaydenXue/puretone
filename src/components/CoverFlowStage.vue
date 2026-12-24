@@ -21,6 +21,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
+import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 
 const props = defineProps<{
   active: boolean;
@@ -42,6 +43,30 @@ let controlsHideTimer: ReturnType<typeof setTimeout> | null = null;
 const coverFlowStyle = computed<'aurora' | 'minimal'>(() =>
   props.stageOptions?.coverFlowStyle === 'minimal' ? 'minimal' : 'aurora',
 );
+
+const gravityEnabled = computed(
+  () =>
+    props.active &&
+    settings.gravity3dParallax &&
+    !settings.desktopLowGpuMode &&
+    props.stageOptions?.gravityParallax !== false,
+);
+
+const {
+  tiltX: gravityTiltX,
+  tiltY: gravityTiltY,
+  permissionNeeded: iosMotionPermissionNeeded,
+  recalibrate: recalibrateGravity,
+  requestIosMotionPermission,
+} = useGravityParallax({
+  active: () => gravityEnabled.value,
+  containerRef: stageRef,
+  strength: () => props.stageOptions?.gravityStrength || settings.gravity3dStrength || 'normal',
+});
+
+watch([gravityTiltX, gravityTiltY], () => {
+  if (props.active) markDirty();
+});
 
 const CARD_FALLBACK_COLORS: readonly string[] = [
   '#232b42',
@@ -703,13 +728,16 @@ function renderFrame() {
   ctx.fillStyle = '#06070d';
   ctx.fillRect(0, 0, stageW, stageH);
 
+  const gx = gravityEnabled.value ? gravityTiltX.value : 0;
+  const gy = gravityEnabled.value ? gravityTiltY.value : 0;
+
   if (coverFlowStyle.value === 'aurora') {
     const g1 = ctx.createRadialGradient(
-      stageW * 0.32,
-      stageH * 0.28,
+      stageW * (0.32 - gx * 0.08),
+      stageH * (0.28 - gy * 0.06),
       10,
-      stageW * 0.32,
-      stageH * 0.28,
+      stageW * (0.32 - gx * 0.08),
+      stageH * (0.28 - gy * 0.06),
       Math.max(stageW, stageH) * 0.68,
     );
     g1.addColorStop(0, `${fluid[0] || '#243665'}72`);
@@ -718,11 +746,11 @@ function renderFrame() {
     ctx.fillRect(0, 0, stageW, stageH);
 
     const g2 = ctx.createRadialGradient(
-      stageW * 0.72,
-      stageH * 0.68,
+      stageW * (0.72 + gx * 0.08),
+      stageH * (0.68 + gy * 0.06),
       10,
-      stageW * 0.72,
-      stageH * 0.68,
+      stageW * (0.72 + gx * 0.08),
+      stageH * (0.68 + gy * 0.06),
       Math.max(stageW, stageH) * 0.62,
     );
     g2.addColorStop(0, `${fluid[1] || '#3d2148'}5c`);
@@ -819,14 +847,19 @@ function renderFrame() {
 
     const effSize = cardSize * s.scale;
     const isCenter = s.index === centerSlot && Math.abs(s.offset) < 0.35;
+    // Gravity / Cursor 3D physical perspective shift: center card leans with wrist/cursor, side cards shift by depth
+    const depthWeight = Math.max(0.35, s.scale);
+    const cardCx = s.x + gx * 18 * depthWeight;
+    const cardCy = deckCy + gy * 12 * depthWeight;
+    const cardYawDeg = s.yawDeg + gx * (isCenter ? 11.5 : 8.5);
 
     // Draw emerging spinning vinyl disc right behind the centered card!
     if (isCenter && showVinylDisc.value && vinylReveal > 0.02) {
       const centerImg = requestCoverImage(song.coverUrl || '');
       drawVinylBehindCenterCard(
         ctx,
-        s.x,
-        deckCy,
+        cardCx - gx * 4,
+        cardCy - gy * 2,
         effSize,
         vinylReveal,
         vinylAngleRad,
@@ -838,16 +871,40 @@ function renderFrame() {
     const box = drawPerspectiveCard(
       ctx,
       sprite,
-      s.x,
-      deckCy,
+      cardCx,
+      cardCy,
       effSize,
-      s.yawDeg,
+      cardYawDeg,
       s.opacity,
       isCenter,
       accentHex,
       !lowGpu,
       dpr,
     );
+
+    // Physical liquid specular glint sweep across centered album sleeve when tilted
+    if (isCenter && (Math.abs(gx) > 0.03 || Math.abs(gy) > 0.03)) {
+      const glint = computeSpecularGlintParams(gx, gy);
+      const gw = Math.max(20, box.right - box.left);
+      const gh = Math.max(20, box.bottom - box.top);
+      const sweepCenter = box.left + (glint.offsetPct / 100) * gw;
+      ctx.save();
+      traceRoundedRect(ctx, box.left, box.top, gw, gh, Math.max(8, effSize * 0.068));
+      ctx.clip();
+      const glintGrad = ctx.createLinearGradient(
+        sweepCenter - gw * 0.45,
+        box.top,
+        sweepCenter + gw * 0.45,
+        box.bottom,
+      );
+      glintGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      glintGrad.addColorStop(0.46, `rgba(255, 255, 255, ${glint.intensity.toFixed(3)})`);
+      glintGrad.addColorStop(0.54, `rgba(255, 255, 255, ${(glint.intensity * 0.55).toFixed(3)})`);
+      glintGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = glintGrad;
+      ctx.fillRect(box.left, box.top, gw, gh);
+      ctx.restore();
+    }
     box.index = s.index;
     box.zDepth = s.zIndex;
     hitBoxes.push(box);
@@ -1232,6 +1289,24 @@ onUnmounted(() => {
             · {{ centerIndex + 1 }} / {{ player.queue.length }}
           </span>
         </div>
+        <button
+          v-if="iosMotionPermissionNeeded && gravityEnabled"
+          type="button"
+          class="mt-1 px-2.5 py-0.5 rounded-full border border-white/25 bg-white/14 text-white text-[10.5px] font-semibold cursor-pointer am-tap"
+          data-coverflow-ios-gyro-btn
+          @click.stop="requestIosMotionPermission()"
+        >
+          启用 3D 重力感应
+        </button>
+        <button
+          v-else-if="gravityEnabled"
+          type="button"
+          class="sr-only"
+          data-coverflow-recalibrate-btn
+          @click.stop="recalibrateGravity()"
+        >
+          校准 3D 零点
+        </button>
       </div>
 
       <div class="cf-transport-row">

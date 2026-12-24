@@ -11,6 +11,7 @@ import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import type { AlbumSummary, ArtistSummary, HotSearchTab, PlaylistSummary, Song } from '@/types/music';
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
+import { mergeMultiSourceSearchResults } from '@/utils/multiSourceSearch';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { echoSystem } from '@/native/echoSystem';
 import { useNetworkStore } from '@/stores/network';
@@ -40,10 +41,11 @@ function openAudioMatchPlugin() {
 }
 const query = ref('');
 const submittedQuery = ref('');
-const selectedSource = ref<string>('kugou');
+const selectedSource = ref<string>('all');
 const searchSourceOptions = computed(() => {
   if (!plugins.searchProviders.length) return [];
   return [
+    { id: 'all', label: t('search.allSources') },
     { id: 'kugou', label: '酷狗' },
     ...plugins.searchProviders.map((p) => ({ id: p.id, label: p.label })),
   ];
@@ -133,11 +135,17 @@ watch(query, (val) => {
   }, 280);
 });
 
-watch(searchSourceOptions, (opts) => {
-  if (!opts.length || !opts.some((o) => o.id === selectedSource.value)) {
-    selectedSource.value = 'kugou';
-  }
-});
+watch(
+  searchSourceOptions,
+  (opts) => {
+    if (!opts.length) {
+      selectedSource.value = 'kugou';
+    } else if (!opts.some((o) => o.id === selectedSource.value)) {
+      selectedSource.value = 'all';
+    }
+  },
+  { immediate: true },
+);
 
 function selectSearchSource(sourceId: string) {
   if (selectedSource.value === sourceId) return;
@@ -163,7 +171,40 @@ async function runSearch(keyword?: string) {
   void echoSystem.kvSetJson(HISTORY_KEY, nextHist);
 
   try {
-    if (selectedSource.value !== 'kugou') {
+    if (selectedSource.value === 'all' && plugins.searchProviders.length > 0) {
+      const providers = plugins.searchProviders.slice(0, 8);
+      const withTimeout = <T,>(p: Promise<T>, fallback: T, ms = 4500): Promise<T> =>
+        Promise.race([
+          p.catch(() => fallback),
+          new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+        ]);
+      const [songRes, artistRes, albumRes, plRes, extGroups] = await Promise.all([
+        withTimeout(kugouApi.searchSongs(kw, 1, 25), { songs: [], total: 0 }),
+        withTimeout(kugouApi.searchArtists(kw, 1, 15), []),
+        withTimeout(kugouApi.searchAlbums(kw, 1, 16), []),
+        withTimeout(kugouApi.searchPlaylists(kw, 1, 16), []),
+        Promise.all(
+          providers.map(async (prov, idx) => {
+            const r = await withTimeout(plugins.searchViaProvider(prov.id, kw, 1, 18), { songs: [], total: 0 });
+            return {
+              sourceId: prov.id,
+              sourceLabel: prov.label,
+              songs: r.songs,
+              priority: idx + 1,
+            };
+          }),
+        ),
+      ]);
+      songs.value = mergeMultiSourceSearchResults(
+        [{ sourceId: 'kugou', sourceLabel: '酷狗', songs: songRes.songs, priority: 0 }, ...extGroups],
+        80,
+      );
+      artists.value = artistRes;
+      albums.value = albumRes;
+      playlists.value = plRes;
+      return;
+    }
+    if (selectedSource.value !== 'kugou' && selectedSource.value !== 'all') {
       const extRes = await plugins.searchViaProvider(selectedSource.value, kw, 1, 35);
       songs.value = extRes.songs;
       artists.value = [];
@@ -315,7 +356,7 @@ function openAlbum(al: AlbumSummary) {
 
       <!-- ==================== SEARCH RESULTS (4-TAB: SONGS / ARTISTS / ALBUMS / PLAYLISTS) ==================== -->
       <div v-else-if="submittedQuery" class="overflow-x-hidden">
-        <div v-if="selectedSource === 'kugou'" class="px-5 mb-3 am-hairline-b">
+        <div v-if="selectedSource === 'kugou' || selectedSource === 'all'" class="px-5 mb-3 am-hairline-b">
           <div class="srch-tab-bar" role="tablist" data-search-result-tabs>
             <div
               class="srch-tab-indicator"

@@ -10,6 +10,8 @@ export type DesktopShortcutActionId =
   | 'volumeUp'
   | 'volumeDown'
   | 'toggleMute'
+  | 'toggleFavorite'
+  | 'toggleImmersive'
   | 'focusSearch'
   | 'focusPageFilter'
   | 'locateCurrent'
@@ -27,6 +29,8 @@ export const DEFAULT_DESKTOP_SHORTCUTS: Record<DesktopShortcutActionId, string> 
   locateCurrent: 'Mod+L',
   toggleDesktopLyrics: 'Mod+D',
   toggleMute: 'Mod+M',
+  toggleFavorite: 'L',
+  toggleImmersive: 'F',
   focusSearch: 'Mod+K',
   focusPageFilter: 'Mod+F',
   toggleFullscreen: 'F11',
@@ -48,6 +52,8 @@ export interface DesktopShortcutHandlers {
   onLocateCurrent?: () => void;
   onToggleDesktopLyrics?: () => void;
   onToggleMute?: () => void;
+  onToggleFavorite?: () => void;
+  onToggleImmersive?: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onZoomReset?: () => void;
@@ -136,6 +142,13 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   const el = target as { tagName?: string; isContentEditable?: boolean };
   const tag = String(el.tagName || '').toUpperCase();
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+}
+
+function isInsideInteractiveMenuOrList(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { closest?: (sel: string) => unknown };
+  if (typeof el.closest !== 'function') return false;
+  return Boolean(el.closest('[data-desktop-search-autocomplete], [role="listbox"], [role="menu"]'));
 }
 
 export function dispatchDesktopKeydown(
@@ -228,19 +241,31 @@ export function dispatchDesktopKeydown(
     return true;
   }
 
-  if (handlers.onToggleMute && matchesShortcutCombo(e, comboOf('toggleMute'))) {
+  if (handlers.onToggleMute && (matchesShortcutCombo(e, comboOf('toggleMute')) || (!custom.toggleMute && matchesShortcutCombo(e, 'M')))) {
     e.preventDefault();
     handlers.onToggleMute();
     return true;
   }
 
-  if (matchesShortcutCombo(e, comboOf('next'))) {
+  if (handlers.onToggleFavorite && matchesShortcutCombo(e, comboOf('toggleFavorite'))) {
+    e.preventDefault();
+    handlers.onToggleFavorite();
+    return true;
+  }
+
+  if (handlers.onToggleImmersive && matchesShortcutCombo(e, comboOf('toggleImmersive'))) {
+    e.preventDefault();
+    handlers.onToggleImmersive();
+    return true;
+  }
+
+  if (matchesShortcutCombo(e, comboOf('next')) || (!custom.next && matchesShortcutCombo(e, 'Shift+ArrowRight'))) {
     e.preventDefault();
     handlers.onNext();
     return true;
   }
 
-  if (matchesShortcutCombo(e, comboOf('previous'))) {
+  if (matchesShortcutCombo(e, comboOf('previous')) || (!custom.previous && matchesShortcutCombo(e, 'Shift+ArrowLeft'))) {
     e.preventDefault();
     handlers.onPrevious();
     return true;
@@ -258,13 +283,20 @@ export function dispatchDesktopKeydown(
     return true;
   }
 
-  if (matchesShortcutCombo(e, comboOf('volumeUp'))) {
+  const inMenu = isInsideInteractiveMenuOrList(e.target);
+  if (
+    matchesShortcutCombo(e, comboOf('volumeUp')) ||
+    (!inMenu && !custom.volumeUp && matchesShortcutCombo(e, 'ArrowUp'))
+  ) {
     e.preventDefault();
     handlers.onVolumeUp();
     return true;
   }
 
-  if (matchesShortcutCombo(e, comboOf('volumeDown'))) {
+  if (
+    matchesShortcutCombo(e, comboOf('volumeDown')) ||
+    (!inMenu && !custom.volumeDown && matchesShortcutCombo(e, 'ArrowDown'))
+  ) {
     e.preventDefault();
     handlers.onVolumeDown();
     return true;

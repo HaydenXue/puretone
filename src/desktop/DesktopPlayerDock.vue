@@ -39,6 +39,7 @@ import DesktopSmartImage from './components/DesktopSmartImage.vue';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { useListenTogetherStore } from '@/stores/listenTogether';
 import { useOpticalGlassLens } from '@/composables/useOpticalGlassLens';
+import { useGlassSpotlight } from '@/composables/useGlassSpotlight';
 
 const router = useRouter();
 const player = usePlayerStore();
@@ -64,6 +65,10 @@ const dockArtRef = ref<HTMLElement | null>(null);
 const dockMetaRef = ref<HTMLElement | null>(null);
 const dockCapsuleRef = ref<HTMLElement | null>(null);
 useOpticalGlassLens(dockCapsuleRef, 'dock', 22);
+useGlassSpotlight(dockCapsuleRef, {
+  isDisabled: () => settings.liquidGlassPreset === 'off',
+  pressDeform: false,
+});
 const volumeDragging = ref(false);
 const volumeHovered = ref(false);
 
@@ -498,7 +503,7 @@ onUnmounted(() => {
 
     <div
       ref="dockCapsuleRef"
-      class="dt-player-dock dt-dock-shell relative w-full h-[70px] rounded-[18px] select-none"
+      class="dt-player-dock dt-dock-shell lg-spotlight-surface relative w-full h-[70px] rounded-[18px] select-none"
       data-desktop-floating-dock-capsule
       @contextmenu.prevent.stop="onDockContextMenu"
     >

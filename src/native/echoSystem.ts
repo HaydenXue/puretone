@@ -726,7 +726,7 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.7-beta.6',
+        versionName: '2.8.7-beta.7',
         versionCode: 98,
       }));
     }
@@ -734,9 +734,9 @@ export const echoSystem = {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.6', versionCode: 98 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.7', versionCode: 98 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.6', versionCode: 98 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.7', versionCode: 98 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

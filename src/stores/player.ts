@@ -36,6 +36,7 @@ import {
 } from '@/constants/songEffects';
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
 import { fetchLyricsForSong, type FetchLyricsOptions } from '@/services/playback/krcParser';
+import { fetchLyricsWithSourceOverride, type LyricSourceId } from '@/services/playback/multiLyricSources';
 import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl, resolveAccentForeground } from '@/services/playback/coverPalette';
 import { getTrackKey } from '@/services/playback/trackUtils';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
@@ -333,6 +334,7 @@ export const usePlayerStore = defineStore('player', () => {
     source: 'none',
   });
   const lyricsLoading = ref(false);
+  const activeLyricSource = ref<LyricSourceId>('auto');
 
   const recentPlays = ref<Song[]>([]);
   const localFavorites = ref<Song[]>([]);
@@ -2193,20 +2195,48 @@ export const usePlayerStore = defineStore('player', () => {
 
   let activeLyricSourceKey = '';
 
-  async function loadLyrics(song: Song, options?: FetchLyricsOptions) {
+  async function loadLyrics(song: Song, options?: FetchLyricsOptions & { lyricSourceOverride?: LyricSourceId }) {
     const scopeKey = `${options?.resolvedSourcePlatform || ''}:${options?.resolvedExternalId || ''}`;
+    const trackKey = song.hash ? song.hash.toLowerCase() : song.id;
+    const preferredSrc = (options?.lyricSourceOverride || settingsStore.getLyricSourcePref(trackKey) || 'auto') as LyricSourceId;
     activeLyricSourceKey = scopeKey;
     lyricsLoading.value = true;
     lyrics.value = { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };
     const reqSeq = trackSeq;
     try {
-      const parsed = await fetchLyricsForSong(song, options);
-      if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) {
-        lyrics.value = parsed;
+      if (preferredSrc !== 'auto') {
+        const res = await fetchLyricsWithSourceOverride(song, preferredSrc);
+        if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) {
+          lyrics.value = res.lyrics;
+          activeLyricSource.value = res.actualSource;
+        }
+      } else {
+        let parsed = await fetchLyricsForSong(song, options);
+        let actual: LyricSourceId = 'kugou';
+        if (!parsed || parsed.lines.length < 2) {
+          const fallback = await fetchLyricsWithSourceOverride(song, 'auto');
+          if (fallback.lyrics.lines.length >= 2) {
+            parsed = fallback.lyrics;
+            actual = fallback.actualSource;
+          }
+        }
+        if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) {
+          lyrics.value = parsed;
+          activeLyricSource.value = actual;
+        }
       }
     } finally {
       if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) lyricsLoading.value = false;
     }
+  }
+
+  async function switchLyricSource(sourceId: LyricSourceId) {
+    const song = currentSong.value;
+    if (!song) return;
+    const trackKey = song.hash ? song.hash.toLowerCase() : song.id;
+    settingsStore.setLyricSourcePref(trackKey, sourceId);
+    activeLyricSource.value = sourceId;
+    await loadLyrics(song, { lyricSourceOverride: sourceId });
   }
 
   async function refreshSongAvailableQualities(song: Song, expectedSeq: number) {
@@ -3660,6 +3690,8 @@ export const usePlayerStore = defineStore('player', () => {
     climaxRange,
     lyrics,
     lyricsLoading,
+    activeLyricSource,
+    switchLyricSource,
     recentPlays,
     localFavorites,
     localFavoriteKeys,

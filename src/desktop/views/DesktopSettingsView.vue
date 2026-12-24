@@ -490,6 +490,8 @@ const shortcutItems = computed<EditableShortcutRow[]>(() => {
     { id: 'locateCurrent', label: t('desktop.settings.scLocate') },
     { id: 'toggleDesktopLyrics', label: t('desktop.settings.scLyrics') },
     { id: 'toggleMute', label: t('desktop.settings.scMute') },
+    { id: 'toggleFavorite', label: t('desktop.settings.scToggleFavorite') },
+    { id: 'toggleImmersive', label: t('desktop.settings.scToggleImmersive') },
     { id: 'focusSearch', label: t('desktop.settings.scSearch') },
     { id: 'focusPageFilter', label: t('desktop.hero.searchList') },
     { id: 'toggleFullscreen', label: t('desktop.settings.scFullscreen') },
@@ -1042,6 +1044,24 @@ function bandHeightPct(db: number): number {
                     data-settings-liquid-glass-selector
                     @update:model-value="(val) => (settings.liquidGlassPreset = val as LiquidGlassPreset)"
                   />
+                </div>
+
+                <div class="dt-settings-row">
+                  <div>
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('desktop.settings.gravity3dParallax') }}</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('desktop.settings.gravity3dParallaxSub') }}</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="settings.gravity3dParallax"
+                    class="dt-switch"
+                    :class="settings.gravity3dParallax ? 'is-on' : ''"
+                    data-settings-gravity3d-toggle
+                    @click="settings.gravity3dParallax = !settings.gravity3dParallax"
+                  >
+                    <span class="dt-switch-thumb" />
+                  </button>
                 </div>
               </div>
             </div>

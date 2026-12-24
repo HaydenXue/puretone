@@ -212,6 +212,8 @@ export interface MeluneLandscapeStageOptions {
   clockStyle?: 'standby' | 'vinyl-desk' | 'minimal';
   clockShowSeconds?: boolean;
   honeycombScale?: 'compact' | 'standard' | 'large';
+  gravityParallax?: boolean;
+  gravityStrength?: 'subtle' | 'normal' | 'vivid';
 }
 
 export interface MeluneLandscapeStagePreset {

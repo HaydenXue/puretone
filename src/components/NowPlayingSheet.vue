@@ -70,6 +70,9 @@ import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
 import LyricAppearancePopover from './LyricAppearancePopover.vue';
+import AudioSignalChainSheet from './AudioSignalChainSheet.vue';
+import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
+import { useGlassSpotlight } from '@/composables/useGlassSpotlight';
 const LandscapeStudioStage = defineAsyncComponent(() => import('./LandscapeStudioStage.vue'));
 
 const router = useRouter();
@@ -391,6 +394,51 @@ onMounted(() => {
 // Track active landscape sub-mode / opacity so opaque plugin stages pause hidden FluidCoverBackground (saves GPU!)
 const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow' | 'clock'>('studio');
 const activeLandscapeOpaque = ref(false);
+const signalChainOpen = ref(false);
+const npControlsSpotlightRef = ref<HTMLElement | null>(null);
+const stageHostRef = ref<HTMLElement | null>(null);
+
+const npGravityActive = computed(
+  () =>
+    ui.nowPlayingOpen &&
+    !isLandscape.value &&
+    ui.nowPlayingMode === 'cover' &&
+    !ringGestureLocked.value &&
+    settings.gravity3dParallax &&
+    !settings.desktopLowGpuMode,
+);
+
+const { tiltX: npTiltX, tiltY: npTiltY } = useGravityParallax({
+  active: () => npGravityActive.value,
+  containerRef: stageHostRef,
+  strength: () => settings.gravity3dStrength || 'normal',
+});
+
+useGlassSpotlight(npControlsSpotlightRef, {
+  pressDeform: false,
+  isDisabled: () => Boolean(settings.desktopLowGpuMode),
+});
+
+const centerCoverParallaxStyle = computed(() => {
+  if (!npGravityActive.value || !player.isPlaying) return undefined;
+  const rx = (-npTiltY.value * 5.8).toFixed(2);
+  const ry = (npTiltX.value * 6.4).toFixed(2);
+  if (Math.abs(npTiltX.value) < 0.02 && Math.abs(npTiltY.value) < 0.02) return undefined;
+  return {
+    transform: `perspective(820px) rotateX(${rx}deg) rotateY(${ry}deg)`,
+  };
+});
+
+const centerCoverGlintStyle = computed(() => {
+  if (!npGravityActive.value || !player.isPlaying) return { opacity: '0' };
+  const mag = Math.hypot(npTiltX.value, npTiltY.value);
+  if (mag < 0.04) return { opacity: '0' };
+  const g = computeSpecularGlintParams(npTiltX.value, npTiltY.value);
+  return {
+    opacity: String(Math.min(0.65, g.intensity * 2.1).toFixed(3)),
+    background: `linear-gradient(${g.angleDeg.toFixed(1)}deg, rgba(255,255,255,0) ${Math.max(0, g.offsetPct - 24).toFixed(1)}%, rgba(255,255,255,0.28) ${g.offsetPct.toFixed(1)}%, rgba(255,255,255,0) ${Math.min(100, g.offsetPct + 24).toFixed(1)}%)`,
+  };
+});
 
 // Shared Chorus Climax marker unified from player store (KuGou climax -> native acoustic -> lyric/golden fallback)
 const climaxRange = computed(() => player.climaxRange);
@@ -790,7 +838,7 @@ function handleQueueRowClick(rowIndex: number) {
 // - Dragging mutates DOM transforms directly inside rAF -> ZERO Vue re-renders per frame!
 // - On swipe commit, the incoming card glides to tx=0 and BECOMES centerSlotId in-place ->
 //   0.00px teleport delta, mathematically IMPOSSIBLE to bounce back from the opposite direction!
-const stageHostRef = ref<HTMLElement | null>(null);
+// stageHostRef declared earlier alongside NowPlaying parallax hooks
 const artworkWrapRef = ref<HTMLElement | null>(null);
 const coverSlotRef = ref<HTMLElement | null>(null);
 const miniSlotRef = ref<HTMLElement | null>(null);
@@ -1829,6 +1877,8 @@ onUnmounted(() => {
         :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
         :static-mode="renderedLandscape"
+        :tilt-x="npTiltX"
+        :tilt-y="npTiltY"
       />
 
       <!-- Choreographed Rotation Stage (smooth dissolve -> Crossfade rotate -> single-shot mount & spring reveal) -->
@@ -1917,7 +1967,8 @@ onUnmounted(() => {
                 :src="slotUrls[slotId]"
                 decoding="async"
                 :alt="slotId === centerSlotId ? player.currentSong.title : ''"
-                class="art-layer w-full h-full object-cover"
+                class="art-layer w-full h-full object-cover transition-transform duration-150 ease-out"
+                :style="slotId === centerSlotId ? centerCoverParallaxStyle : undefined"
               />
               <div
                 v-else
@@ -1925,6 +1976,14 @@ onUnmounted(() => {
               >
                 <Icon :icon="iconMusic" class="w-20 h-20" />
               </div>
+
+              <!-- Liquid 3D Gravity Specular Sheen Overlay -->
+              <div
+                v-if="slotId === centerSlotId"
+                class="absolute inset-0 pointer-events-none transition-opacity duration-200"
+                :style="centerCoverGlintStyle"
+                data-np-cover-glint
+              />
 
               <Transition name="heart-pop">
                 <div v-if="heartBurst && slotId === centerSlotId" class="heart-burst-overlay">
@@ -2256,7 +2315,8 @@ onUnmounted(() => {
 
         <!-- Pure-GPU Floating Overlay Scrubber & Transport Controls (ZERO layout reflow!) -->
         <div
-          class="np-controls"
+          ref="npControlsSpotlightRef"
+          class="np-controls lg-spotlight-surface"
           :class="{
             'is-immersive-hidden': isLyricsImmersive,
             'is-lyrics-backdrop': ui.nowPlayingMode === 'lyrics',
@@ -2289,6 +2349,15 @@ onUnmounted(() => {
                 >
                   <Icon :icon="iconAdjustments" class="w-3 h-3 shrink-0 opacity-85" />
                   <span class="truncate">{{ player.sourceTag || t('audio.sheetTitle') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="px-2 py-0.5 rounded-[7px] bg-white/12 text-white/86 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 shrink-0 am-tap"
+                  data-np-signal-chain-btn
+                  :aria-label="t('signalChain.title')"
+                  @click.stop="signalChainOpen = true"
+                >
+                  <span>链路</span>
                 </button>
                 <span
                   v-if="
@@ -2821,6 +2890,7 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+      <AudioSignalChainSheet :open="signalChainOpen" @close="signalChainOpen = false" />
     </div>
   </Transition>
 </template>

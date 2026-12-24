@@ -10,6 +10,7 @@ import iconX from '@iconify/icons-tabler/x';
 import iconSearch from '@iconify/icons-tabler/search';
 import type { AlbumSummary, ArtistSummary, HotSearchTab, PlaylistSummary, Song } from '@/types/music';
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
+import { mergeMultiSourceSearchResults } from '@/utils/multiSourceSearch';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { echoSystem } from '@/native/echoSystem';
 import { useNetworkStore } from '@/stores/network';
@@ -38,10 +39,11 @@ const { t, effectiveLocale } = useI18n();
 
 const scrollRef = ref<HTMLElement | null>(null);
 const submittedQuery = ref('');
-const selectedSource = ref<string>('kugou');
+const selectedSource = ref<string>('all');
 const searchSourceOptions = computed(() => {
   if (!plugins.searchProviders.length) return [];
   return [
+    { id: 'all', label: t('search.allSources') },
     { id: 'kugou', label: '酷狗' },
     ...plugins.searchProviders.map((p) => ({ id: p.id, label: p.label })),
   ];
@@ -94,11 +96,17 @@ async function loadHistory() {
   history.value = await echoSystem.kvGetJson<string[]>(HISTORY_KEY, []);
 }
 
-watch(searchSourceOptions, (opts) => {
-  if (!opts.length || !opts.some((o) => o.id === selectedSource.value)) {
-    selectedSource.value = 'kugou';
-  }
-});
+watch(
+  searchSourceOptions,
+  (opts) => {
+    if (!opts.length) {
+      selectedSource.value = 'kugou';
+    } else if (!opts.some((o) => o.id === selectedSource.value)) {
+      selectedSource.value = 'all';
+    }
+  },
+  { immediate: true },
+);
 
 function selectSearchSource(sourceId: string) {
   if (selectedSource.value === sourceId) return;
@@ -130,7 +138,43 @@ async function runSearch(keyword: string) {
   void echoSystem.kvSetJson(HISTORY_KEY, nextHist);
 
   try {
-    if (selectedSource.value !== 'kugou') {
+    if (selectedSource.value === 'all' && plugins.searchProviders.length > 0) {
+      const providers = plugins.searchProviders.slice(0, 8);
+      const withTimeout = <T,>(p: Promise<T>, fallback: T, ms = 4500): Promise<T> =>
+        Promise.race([
+          p.catch(() => fallback),
+          new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+        ]);
+      const [songRes, lyricRes, artistRes, albumRes, plRes, extGroups] = await Promise.all([
+        withTimeout(kugouApi.searchSongs(kw, 1, 30), { songs: [], total: 0 }),
+        withTimeout(kugouApi.searchByLyrics(kw, 1, 20), { songs: [], total: 0 }),
+        withTimeout(kugouApi.searchArtists(kw, 1, 18), []),
+        withTimeout(kugouApi.searchAlbums(kw, 1, 18), []),
+        withTimeout(kugouApi.searchPlaylists(kw, 1, 18), []),
+        Promise.all(
+          providers.map(async (prov, idx) => {
+            const r = await withTimeout(plugins.searchViaProvider(prov.id, kw, 1, 20), { songs: [], total: 0 });
+            return {
+              sourceId: prov.id,
+              sourceLabel: prov.label,
+              songs: r.songs,
+              priority: idx + 1,
+            };
+          }),
+        ),
+      ]);
+      if (seq !== searchSeq) return;
+      songs.value = mergeMultiSourceSearchResults(
+        [{ sourceId: 'kugou', sourceLabel: '酷狗', songs: songRes.songs, priority: 0 }, ...extGroups],
+        90,
+      );
+      lyricSongs.value = lyricRes.songs;
+      artists.value = artistRes;
+      albums.value = albumRes;
+      playlists.value = plRes;
+      return;
+    }
+    if (selectedSource.value !== 'kugou' && selectedSource.value !== 'all') {
       const extRes = await plugins.searchViaProvider(selectedSource.value, kw, 1, 40);
       if (seq !== searchSeq) return;
       songs.value = extRes.songs;
@@ -303,7 +347,7 @@ watch(
       </div>
 
       <!-- Segmented Result Tabs (with Lyrics Search!) -->
-      <div v-if="selectedSource === 'kugou'" class="px-7 pt-4 pb-3 overflow-x-auto dt-stage-pad">
+      <div v-if="selectedSource === 'kugou' || selectedSource === 'all'" class="px-7 pt-4 pb-3 overflow-x-auto dt-stage-pad">
         <DesktopSegmentedGlider
           :model-value="activeTab"
           :options="[

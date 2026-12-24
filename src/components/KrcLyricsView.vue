@@ -2,8 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore, type LyricRenderMode } from '@/stores/settings';
+import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
+import { formatLyricLineForCopy } from '@/services/playback/multiLyricSources';
 import { advanceMonotonicLyricTime, findActiveLyricIndex } from '@/utils/lyricClock';
 import {
   computeDesiredScrollY,
@@ -36,7 +38,115 @@ const emit = defineEmits<{
 
 const player = usePlayerStore();
 const settings = useSettingsStore();
+const ui = useUiStore();
 const { t } = useI18n();
+
+// Issue #85: Long-press (mobile) / Right-click (desktop) lyric line copy & action menu
+const lineMenu = ref<{
+  open: boolean;
+  index: number;
+  x: number;
+  y: number;
+  text: string;
+  hasBilingual: boolean;
+  startMs: number;
+}>({
+  open: false,
+  index: -1,
+  x: 0,
+  y: 0,
+  text: '',
+  hasBilingual: false,
+  startMs: 0,
+});
+let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+let suppressNextTapAfterLongPress = false;
+let lineTransitionAt = 0;
+let lineTransitionDir = 1;
+
+function clearLongPressTimer() {
+  if (longPressTimer) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+}
+
+function closeLineMenu() {
+  lineMenu.value.open = false;
+}
+
+function openLineMenuAt(clientX: number, clientY: number) {
+  const canvas = canvasRef.value;
+  if (!canvas || !docLayout) return;
+  const rect = canvas.getBoundingClientRect();
+  const localY = clientY - rect.top;
+  const hit = hitTestLyricLine(docLayout, localY + scrollY, 16);
+  if (!hit) return;
+  const line = player.lyrics.lines[hit.index];
+  if (!line || !line.text?.trim()) return;
+  echoSystem.haptic('medium');
+  const menuW = 208;
+  const menuH = 160;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
+  const x = Math.max(12, Math.min(vw - menuW - 12, clientX - menuW * 0.5));
+  const y = Math.max(12, Math.min(vh - menuH - 12, clientY - menuH - 12 > 16 ? clientY - menuH - 12 : clientY + 12));
+  lineMenu.value = {
+    open: true,
+    index: hit.index,
+    x,
+    y,
+    text: line.text.trim(),
+    hasBilingual: Boolean(line.translation?.trim() || line.romanization?.trim()),
+    startMs: line.startMs,
+  };
+}
+
+async function copySelectedLyricLine(includeBilingual: boolean) {
+  const line = player.lyrics.lines[lineMenu.value.index];
+  closeLineMenu();
+  if (!line) return;
+  const text = formatLyricLineForCopy(line, includeBilingual);
+  if (!text) return;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else if (typeof document !== 'undefined') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    echoSystem.haptic('success');
+    ui.showToast(includeBilingual ? t('lyrics.copiedBilingual') : t('lyrics.copiedLine'));
+  } catch {
+    ui.showToast(t('common.copyFailed'));
+  }
+}
+
+function seekFromLineMenu() {
+  const idx = lineMenu.value.index;
+  const startMs = lineMenu.value.startMs;
+  closeLineMenu();
+  if (idx >= 0) seekToLyricLine(idx, startMs);
+}
+
+function openPosterFromLineMenu() {
+  closeLineMenu();
+  if (player.currentSong) {
+    ui.lyricPosterSong = player.currentSong;
+  }
+}
+
+function onCanvasContextMenu(e: MouseEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  openLineMenuAt(e.clientX, e.clientY);
+}
 
 const effectiveRenderMode = computed<LyricRenderMode>(() =>
   settings.lyricRenderMode === 'line' ? 'line' : 'karaoke',
@@ -256,6 +366,8 @@ function drawNow() {
         : props.theme === 'light'
           ? player.palette?.accentLight || '#3456be'
           : player.palette?.accentDark || '#7daeff';
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const transitionElapsed = lineTransitionAt > 0 ? nowPerf - lineTransitionAt : 9999;
   renderLyricCanvas({
     ctx: ctx2d,
     doc: docLayout,
@@ -272,6 +384,10 @@ function drawNow() {
     highlightColor: settings.lyricHighlightColor,
     accentHex,
     edgeMaskGradient,
+    depthBlur: settings.lyricDepthBlur && !settings.desktopLowGpuMode,
+    lineTransitionElapsedMs: settings.desktopLowGpuMode ? 9999 : transitionElapsed,
+    lineTransitionDir,
+    longToneEmphasis: !settings.desktopLowGpuMode,
   });
 }
 
@@ -303,6 +419,8 @@ function syncClock(forceSnap = false): boolean {
   displayTimeMs = forceSnap ? rawMs : advanceMonotonicLyricTime(displayTimeMs, rawMs, player.isPlaying);
   const nextIdx = findActiveLyricIndex(player.lyrics.lines, displayTimeMs, 90);
   if (nextIdx !== activeIndex) {
+    lineTransitionDir = nextIdx > activeIndex ? 1 : -1;
+    lineTransitionAt = forceSnap ? 0 : typeof performance !== 'undefined' ? performance.now() : Date.now();
     activeIndex = nextIdx;
     alphasConverging = true;
     scrollToActive(!forceSnap);
@@ -457,7 +575,10 @@ let lastScrollGestureEndAt = 0;
 function onTouchStart(e: TouchEvent) {
   const t0 = e.touches[0];
   if (!t0) return;
+  closeLineMenu();
   clearHoverPreview();
+  clearLongPressTimer();
+  suppressNextTapAfterLongPress = false;
   isTouching = true;
   cancelMotion();
   touchStartY = t0.clientY;
@@ -465,6 +586,14 @@ function onTouchStart(e: TouchEvent) {
   lastTouchY = t0.clientY;
   lastTouchTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   didScrollGesture = false;
+  const startClientX = t0.clientX;
+  const startClientY = t0.clientY;
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null;
+    if (!isTouching || didScrollGesture) return;
+    suppressNextTapAfterLongPress = true;
+    openLineMenuAt(startClientX, startClientY);
+  }, 460);
 }
 
 function onTouchMove(e: TouchEvent) {
@@ -472,6 +601,9 @@ function onTouchMove(e: TouchEvent) {
   if (!t0 || !docLayout) return;
   const dyTotal = t0.clientY - touchStartY;
   const dxTotal = t0.clientX - touchStartX;
+  if (Math.hypot(dxTotal, dyTotal) > 8) {
+    clearLongPressTimer();
+  }
   if (!didScrollGesture && Math.abs(dyTotal) > 6 && Math.abs(dyTotal) >= Math.abs(dxTotal) * 0.75) {
     didScrollGesture = true;
     userScrolling = true;
@@ -498,9 +630,14 @@ function onTouchMove(e: TouchEvent) {
 }
 
 function onTouchEnd(e: TouchEvent) {
+  clearLongPressTimer();
   lastTouchEndAt = Date.now();
   clearHoverPreview();
   isTouching = false;
+  if (suppressNextTapAfterLongPress) {
+    suppressNextTapAfterLongPress = false;
+    return;
+  }
   const maxY = getMaxScrollY();
   if (scrollY < 0 || scrollY > maxY) {
     lastScrollGestureEndAt = Date.now();
@@ -532,6 +669,7 @@ function onTouchEnd(e: TouchEvent) {
 }
 
 function onTouchCancel() {
+  clearLongPressTimer();
   isTouching = false;
   didScrollGesture = false;
   scrollY = clampScrollY(scrollY);
@@ -712,6 +850,8 @@ watch(
     settings.lyricHighlightColor,
     settings.lyricLineSpacing,
     settings.lyricAlign,
+    settings.lyricDepthBlur,
+    settings.desktopLowGpuMode,
     settings.showTranslation,
     settings.showRomanization,
     effectiveRenderMode.value,
@@ -766,6 +906,7 @@ onMounted(() => {
 onUnmounted(() => {
   cancelMotion();
   stopRaf();
+  clearLongPressTimer();
   if (scrollResumeTimer) clearTimeout(scrollResumeTimer);
   if (tapPulseTimer) clearTimeout(tapPulseTimer);
   resizeObserver?.disconnect();
@@ -809,7 +950,65 @@ onUnmounted(() => {
       @mousemove="onCanvasMouseMove"
       @mouseleave="onCanvasMouseLeave"
       @click="onCanvasClick"
+      @contextmenu="onCanvasContextMenu"
     />
+
+    <!-- Issue #85: Long-press / Right-click Single & Bilingual Lyric Copy Menu -->
+    <Teleport to="body">
+      <div
+        v-if="lineMenu.open"
+        class="fixed inset-0 z-[270]"
+        @click="closeLineMenu"
+        @contextmenu.prevent="closeLineMenu"
+      >
+        <div
+          class="fixed w-[208px] rounded-[18px] p-1.5 border border-white/18 bg-[#151824]/92 text-white shadow-2xl space-y-0.5 lg-specular-rim"
+          :style="{
+            left: `${lineMenu.x}px`,
+            top: `${lineMenu.y}px`,
+            WebkitBackdropFilter: 'blur(28px) saturate(180%)',
+            backdropFilter: 'blur(28px) saturate(180%)',
+          }"
+          data-lyric-line-copy-menu
+          @click.stop
+        >
+          <div class="px-2.5 py-1 text-[11px] text-white/55 truncate border-b border-white/10 mb-1">
+            {{ lineMenu.text }}
+          </div>
+          <button
+            type="button"
+            class="w-full h-8.5 px-2.5 rounded-xl border-0 bg-transparent hover:bg-white/12 text-left text-[12.5px] font-medium text-white cursor-pointer flex items-center justify-between"
+            data-lyric-copy-single-btn
+            @click="copySelectedLyricLine(false)"
+          >
+            <span>{{ t('lyrics.copySingle') }}</span>
+          </button>
+          <button
+            v-if="lineMenu.hasBilingual"
+            type="button"
+            class="w-full h-8.5 px-2.5 rounded-xl border-0 bg-transparent hover:bg-white/12 text-left text-[12.5px] font-medium text-white cursor-pointer flex items-center justify-between"
+            data-lyric-copy-bilingual-btn
+            @click="copySelectedLyricLine(true)"
+          >
+            <span>{{ t('lyrics.copyBilingual') }}</span>
+          </button>
+          <button
+            type="button"
+            class="w-full h-8.5 px-2.5 rounded-xl border-0 bg-transparent hover:bg-white/12 text-left text-[12.5px] font-medium text-white/88 cursor-pointer flex items-center justify-between"
+            @click="seekFromLineMenu"
+          >
+            <span>{{ t('lyrics.playFromLine') }}</span>
+          </button>
+          <button
+            type="button"
+            class="w-full h-8.5 px-2.5 rounded-xl border-0 bg-transparent hover:bg-white/12 text-left text-[12.5px] font-medium text-white/88 cursor-pointer flex items-center justify-between"
+            @click="openPosterFromLineMenu"
+          >
+            <span>{{ t('lyrics.makePoster') }}</span>
+          </button>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- Desktop Hover Timestamp Seek Indicator Pill (strictly fine-pointer mouse & seek enabled) -->
     <div

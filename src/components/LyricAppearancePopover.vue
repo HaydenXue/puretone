@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconRotateClockwise from '@iconify/icons-tabler/rotate-clockwise';
 import iconX from '@iconify/icons-tabler/x';
@@ -10,6 +11,10 @@ import {
   type LyricHighlightColor,
   type LyricLineSpacing,
 } from '@/stores/settings';
+import { usePlayerStore } from '@/stores/player';
+import { useUiStore } from '@/stores/ui';
+import { useI18n } from '@/i18n';
+import { LYRIC_SOURCE_OPTIONS, type LyricSourceId } from '@/services/playback/multiLyricSources';
 import { echoSystem } from '@/native/echoSystem';
 
 const props = withDefaults(
@@ -28,38 +33,81 @@ const emit = defineEmits<{
 }>();
 
 const settings = useSettingsStore();
+const player = usePlayerStore();
+const ui = useUiStore();
+const { t } = useI18n();
 
-const sizeOptions: Array<{ id: LyricFontSize; label: string }> = [
-  { id: 'standard', label: '标准' },
-  { id: 'large', label: '偏大' },
-  { id: 'xlarge', label: '超大' },
-];
+const currentTrackKey = computed(() => {
+  const s = player.currentSong;
+  return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
+});
 
-const fontOptions: Array<{ id: LyricFontFamily; label: string }> = [
-  { id: 'system', label: '系统' },
-  { id: 'pingfang', label: '苹方' },
-  { id: 'source-han', label: '思源' },
-  { id: 'lxgw', label: '霞鹜楷' },
-];
+const currentOffsetMs = computed(() =>
+  currentTrackKey.value ? settings.getLyricOffset(currentTrackKey.value) : 0,
+);
 
-const colorOptions: Array<{ id: LyricHighlightColor; label: string; swatch: string }> = [
-  { id: 'white', label: '纯白', swatch: '#ffffff' },
-  { id: 'accent', label: '随动', swatch: 'linear-gradient(135deg, #6b96ff, #ff375f)' },
-  { id: 'gold', label: '鎏金', swatch: '#ffd60a' },
-  { id: 'cyan', label: '冰蓝', swatch: '#64d2ff' },
-];
+const currentOffsetLabel = computed(() => {
+  const sec = currentOffsetMs.value / 1000;
+  if (Math.abs(sec) < 0.01) return '0.0s';
+  return `${sec > 0 ? '+' : ''}${sec.toFixed(1)}s`;
+});
 
-const spacingOptions: Array<{ id: LyricLineSpacing; label: string }> = [
-  { id: 'compact', label: '紧凑' },
-  { id: 'normal', label: '标准' },
-  { id: 'relaxed', label: '舒展' },
-];
+const selectedLyricSource = computed<LyricSourceId>(() =>
+  currentTrackKey.value ? (settings.getLyricSourcePref(currentTrackKey.value) as LyricSourceId) : 'auto',
+);
 
-const alignOptions: Array<{ id: LyricAlignMode; label: string }> = [
-  { id: 'auto', label: '默认' },
-  { id: 'center', label: '居中' },
-  { id: 'left', label: '居左' },
-];
+function nudgeOffset(deltaMs: number) {
+  if (!currentTrackKey.value) return;
+  echoSystem.haptic('selection');
+  const next = settings.adjustLyricOffset(currentTrackKey.value, deltaMs);
+  ui.showToast(`歌词偏移：${next >= 0 ? '+' : ''}${(next / 1000).toFixed(1)}s`);
+}
+
+function resetOffset() {
+  if (!currentTrackKey.value) return;
+  echoSystem.haptic('light');
+  settings.resetLyricOffset(currentTrackKey.value);
+  ui.showToast('已重置本曲歌词偏移');
+}
+
+function chooseLyricSource(src: LyricSourceId) {
+  echoSystem.haptic('selection');
+  void player.switchLyricSource(src);
+  const opt = LYRIC_SOURCE_OPTIONS.find((o) => o.id === src);
+  ui.showToast(`已切换歌词源：${opt?.label || src}`);
+}
+
+const sizeOptions = computed<Array<{ id: LyricFontSize; label: string }>>(() => [
+  { id: 'standard', label: t('lyrics.sizeStandard') },
+  { id: 'large', label: t('lyrics.sizeLarge') },
+  { id: 'xlarge', label: t('lyrics.sizeXLarge') },
+]);
+
+const fontOptions = computed<Array<{ id: LyricFontFamily; label: string }>>(() => [
+  { id: 'system', label: t('desktop.settings.fontSystem') },
+  { id: 'pingfang', label: t('desktop.settings.fontPingfang') },
+  { id: 'source-han', label: t('desktop.settings.fontSourceHan') },
+  { id: 'lxgw', label: t('desktop.settings.fontLxgw') },
+]);
+
+const colorOptions = computed<Array<{ id: LyricHighlightColor; label: string; swatch: string }>>(() => [
+  { id: 'white', label: t('lyrics.colorWhite'), swatch: '#ffffff' },
+  { id: 'accent', label: t('lyrics.colorAccent'), swatch: 'linear-gradient(135deg, #6b96ff, #ff375f)' },
+  { id: 'gold', label: t('lyrics.colorGold'), swatch: '#ffd60a' },
+  { id: 'cyan', label: t('lyrics.colorCyan'), swatch: '#64d2ff' },
+]);
+
+const spacingOptions = computed<Array<{ id: LyricLineSpacing; label: string }>>(() => [
+  { id: 'compact', label: t('lyrics.spacingCompact') },
+  { id: 'normal', label: t('lyrics.spacingNormal') },
+  { id: 'relaxed', label: t('lyrics.spacingRelaxed') },
+]);
+
+const alignOptions = computed<Array<{ id: LyricAlignMode; label: string }>>(() => [
+  { id: 'auto', label: t('lyrics.alignAuto') },
+  { id: 'center', label: t('lyrics.alignCenter') },
+  { id: 'left', label: t('lyrics.alignLeft') },
+]);
 
 function pick<T>(setter: (v: T) => void, val: T) {
   echoSystem.haptic('selection');
@@ -73,6 +121,7 @@ function resetAppearance() {
   settings.lyricHighlightColor = 'white';
   settings.lyricLineSpacing = 'normal';
   settings.lyricAlign = 'auto';
+  settings.lyricDepthBlur = true;
 }
 </script>
 
@@ -92,8 +141,8 @@ function resetAppearance() {
       <div class="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-white/12">
         <div class="flex items-center gap-2">
           <span class="px-2 py-0.5 rounded-full bg-white/14 text-[11px] font-bold tracking-wide">Aa</span>
-          <span class="text-[14px] font-bold tracking-tight">歌词外观</span>
-          <span class="text-[11px] text-white/50">实时预览</span>
+          <span class="text-[14px] font-bold tracking-tight">{{ t('lyrics.appearanceTitle') }}</span>
+          <span class="text-[11px] text-white/50">{{ t('lyrics.livePreview') }}</span>
         </div>
         <div class="flex items-center gap-1.5">
           <button
@@ -103,15 +152,15 @@ function resetAppearance() {
             @click="resetAppearance"
           >
             <Icon :icon="iconRotateClockwise" class="w-3 h-3" />
-            <span>默认</span>
+            <span>{{ t('lyrics.resetDefault') }}</span>
           </button>
           <button
             type="button"
             class="h-7 px-3 rounded-full border-0 bg-white text-[#10131e] text-[12px] font-semibold inline-flex items-center justify-center cursor-pointer am-tap"
-            aria-label="完成歌词外观设置"
+            :aria-label="t('common.done')"
             @click="emit('close')"
           >
-            完成
+            {{ t('common.done') }}
           </button>
         </div>
       </div>
@@ -120,7 +169,7 @@ function resetAppearance() {
         <!-- Font Size + Line Spacing Compact Row -->
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
-            <div class="text-[11px] font-semibold text-white/62">字号</div>
+            <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.sizeLabel') }}</div>
             <div class="grid grid-cols-3 gap-1">
               <button
                 v-for="opt in sizeOptions"
@@ -141,7 +190,7 @@ function resetAppearance() {
           </div>
 
           <div class="space-y-1">
-            <div class="text-[11px] font-semibold text-white/62">行间距</div>
+            <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.spacingLabel') }}</div>
             <div class="grid grid-cols-3 gap-1">
               <button
                 v-for="opt in spacingOptions"
@@ -164,7 +213,7 @@ function resetAppearance() {
 
         <!-- Font Family -->
         <div class="space-y-1">
-          <div class="text-[11px] font-semibold text-white/62">字体</div>
+          <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.fontLabel') }}</div>
           <div class="grid grid-cols-4 gap-1.5">
             <button
               v-for="opt in fontOptions"
@@ -186,7 +235,7 @@ function resetAppearance() {
 
         <!-- Highlight Color -->
         <div class="space-y-1">
-          <div class="text-[11px] font-semibold text-white/62">高亮配色</div>
+          <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.colorLabel') }}</div>
           <div class="grid grid-cols-4 gap-1.5">
             <button
               v-for="opt in colorOptions"
@@ -210,24 +259,83 @@ function resetAppearance() {
           </div>
         </div>
 
-        <!-- Alignment -->
-        <div class="space-y-1">
-          <div class="text-[11px] font-semibold text-white/62">对齐方式</div>
-          <div class="grid grid-cols-3 gap-1.5">
+        <!-- Alignment + Depth Blur -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="space-y-1">
+            <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.alignLabel') }}</div>
+            <div class="grid grid-cols-3 gap-1">
+              <button
+                v-for="opt in alignOptions"
+                :key="opt.id"
+                type="button"
+                class="h-8 rounded-xl border text-[12px] font-semibold cursor-pointer transition-colors am-tap"
+                :class="
+                  settings.lyricAlign === opt.id
+                    ? 'border-white/35 bg-white text-[#10131e]'
+                    : 'border-white/10 bg-white/8 text-white/82'
+                "
+                :data-lyric-align-opt="opt.id"
+                @click="pick((v) => (settings.lyricAlign = v), opt.id)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.depthBlurLabel') }}</div>
             <button
-              v-for="opt in alignOptions"
-              :key="opt.id"
               type="button"
-              class="h-8 rounded-xl border text-[12px] font-semibold cursor-pointer transition-colors am-tap"
+              class="w-full h-8 rounded-xl border text-[12px] font-semibold cursor-pointer transition-colors am-tap"
               :class="
-                settings.lyricAlign === opt.id
+                settings.lyricDepthBlur
+                  ? 'border-white/35 bg-white text-[#10131e]'
+                  : 'border-white/10 bg-white/8 text-white/80'
+              "
+              data-lyric-depth-blur-toggle
+              @click="pick((v) => (settings.lyricDepthBlur = v), !settings.lyricDepthBlur)"
+            >
+              {{ settings.lyricDepthBlur ? t('lyrics.depthBlurOn') : t('lyrics.depthBlurOff') }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Per-Track Lyric Timing Offset (EchoMusic / Salt Style) -->
+        <div v-if="currentTrackKey" class="space-y-1" data-lyric-offset-controls>
+          <div class="flex items-center justify-between text-[11px] font-semibold text-white/62">
+            <span>{{ t('lyrics.offsetLabel') }}</span>
+            <span class="tabular-nums text-white/88">{{ currentOffsetLabel }}</span>
+          </div>
+          <div class="grid grid-cols-5 gap-1">
+            <button type="button" class="h-8 rounded-xl border border-white/10 bg-white/8 text-white/85 text-[11.5px] font-semibold cursor-pointer am-tap" @click="nudgeOffset(-500)">-0.5s</button>
+            <button type="button" class="h-8 rounded-xl border border-white/10 bg-white/8 text-white/85 text-[11.5px] font-semibold cursor-pointer am-tap" @click="nudgeOffset(-200)">-0.2s</button>
+            <button type="button" class="h-8 rounded-xl border border-white/12 bg-white/14 text-white text-[11.5px] font-semibold cursor-pointer am-tap" @click="resetOffset">{{ t('lyrics.offsetReset') }}</button>
+            <button type="button" class="h-8 rounded-xl border border-white/10 bg-white/8 text-white/85 text-[11.5px] font-semibold cursor-pointer am-tap" @click="nudgeOffset(200)">+0.2s</button>
+            <button type="button" class="h-8 rounded-xl border border-white/10 bg-white/8 text-white/85 text-[11.5px] font-semibold cursor-pointer am-tap" @click="nudgeOffset(500)">+0.5s</button>
+          </div>
+        </div>
+
+        <!-- Multi-Lyric Source Switcher (Remembers Per Track) -->
+        <div v-if="currentTrackKey" class="space-y-1" data-lyric-source-switcher>
+          <div class="flex items-center justify-between text-[11px] font-semibold text-white/62">
+            <span>{{ t('lyrics.sourceLabel') }}</span>
+            <span class="text-[10.5px] text-white/55">{{ t('lyrics.sourcePerTrack') }}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              v-for="src in LYRIC_SOURCE_OPTIONS"
+              :key="src.id"
+              type="button"
+              class="h-8 rounded-xl border text-[11.5px] font-semibold cursor-pointer transition-colors am-tap px-2 truncate"
+              :class="
+                selectedLyricSource === src.id
                   ? 'border-white/35 bg-white text-[#10131e]'
                   : 'border-white/10 bg-white/8 text-white/82'
               "
-              :data-lyric-align-opt="opt.id"
-              @click="pick((v) => (settings.lyricAlign = v), opt.id)"
+              :data-lyric-source-opt="src.id"
+              @click="chooseLyricSource(src.id)"
             >
-              {{ opt.label }}
+              {{ src.label }}
             </button>
           </div>
         </div>
@@ -248,7 +356,7 @@ function resetAppearance() {
       <div class="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/12">
         <div class="flex items-center gap-2">
           <span class="px-2 py-0.5 rounded-full bg-white/14 text-[11px] font-bold tracking-wide">Aa</span>
-          <span class="text-[13px] font-bold tracking-tight">歌词外观</span>
+          <span class="text-[13px] font-bold tracking-tight">{{ t('lyrics.appearanceTitle') }}</span>
         </div>
         <div class="flex items-center gap-1">
           <button
@@ -258,12 +366,12 @@ function resetAppearance() {
             @click="resetAppearance"
           >
             <Icon :icon="iconRotateClockwise" class="w-3 h-3" />
-            <span>默认</span>
+            <span>{{ t('lyrics.resetDefault') }}</span>
           </button>
           <button
             type="button"
             class="w-6.5 h-6.5 rounded-full border-0 bg-white/10 hover:bg-white/18 text-white/80 flex items-center justify-center cursor-pointer am-tap"
-            aria-label="关闭歌词外观"
+            :aria-label="t('common.close')"
             @click="emit('close')"
           >
             <Icon :icon="iconX" class="w-3.5 h-3.5" />
@@ -274,7 +382,7 @@ function resetAppearance() {
       <div class="space-y-3">
         <!-- Font Size -->
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold text-white/62">字号</div>
+          <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.sizeLabel') }}</div>
           <div class="grid grid-cols-3 gap-1.5">
             <button
               v-for="opt in sizeOptions"
@@ -296,7 +404,7 @@ function resetAppearance() {
 
         <!-- Font Family -->
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold text-white/62">字体</div>
+          <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.fontLabel') }}</div>
           <div class="grid grid-cols-4 gap-1.5">
             <button
               v-for="opt in fontOptions"
@@ -318,7 +426,7 @@ function resetAppearance() {
 
         <!-- Highlight Color -->
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold text-white/62">高亮配色</div>
+          <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.colorLabel') }}</div>
           <div class="grid grid-cols-4 gap-1.5">
             <button
               v-for="opt in colorOptions"
@@ -345,7 +453,7 @@ function resetAppearance() {
         <!-- Line Spacing & Alignment -->
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1.5">
-            <div class="text-[11px] font-semibold text-white/62">行间距</div>
+            <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.spacingLabel') }}</div>
             <div class="grid grid-cols-3 gap-1">
               <button
                 v-for="opt in spacingOptions"
@@ -366,7 +474,7 @@ function resetAppearance() {
           </div>
 
           <div class="space-y-1.5">
-            <div class="text-[11px] font-semibold text-white/62">对齐</div>
+            <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.alignLabel') }}</div>
             <div class="grid grid-cols-3 gap-1">
               <button
                 v-for="opt in alignOptions"
@@ -384,6 +492,58 @@ function resetAppearance() {
                 {{ opt.label }}
               </button>
             </div>
+          </div>
+        </div>
+
+        <!-- Depth Blur + Per-Track Offset + Multi-Source (Desktop Stage) -->
+        <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+          <span class="text-[11px] font-semibold text-white/68">{{ t('lyrics.depthBlurLabel') }}</span>
+          <button
+            type="button"
+            class="h-6.5 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors"
+            :class="
+              settings.lyricDepthBlur
+                ? 'border-white/35 bg-white text-[#10131e]'
+                : 'border-white/10 bg-white/8 text-white/75'
+            "
+            @click="pick((v) => (settings.lyricDepthBlur = v), !settings.lyricDepthBlur)"
+          >
+            {{ settings.lyricDepthBlur ? t('common.open') : t('common.close') }}
+          </button>
+        </div>
+
+        <div v-if="currentTrackKey" class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-semibold text-white/62">
+            <span>{{ t('lyrics.offsetLabel') }}</span>
+            <span class="tabular-nums text-white/88">{{ currentOffsetLabel }}</span>
+          </div>
+          <div class="grid grid-cols-5 gap-1">
+            <button type="button" class="h-7 rounded-lg border border-white/10 bg-white/8 hover:bg-white/16 text-white/85 text-[11px] font-semibold cursor-pointer" @click="nudgeOffset(-500)">-0.5s</button>
+            <button type="button" class="h-7 rounded-lg border border-white/10 bg-white/8 hover:bg-white/16 text-white/85 text-[11px] font-semibold cursor-pointer" @click="nudgeOffset(-200)">-0.2s</button>
+            <button type="button" class="h-7 rounded-lg border border-white/14 bg-white/14 hover:bg-white/22 text-white text-[11px] font-semibold cursor-pointer" @click="resetOffset">{{ t('lyrics.offsetReset') }}</button>
+            <button type="button" class="h-7 rounded-lg border border-white/10 bg-white/8 hover:bg-white/16 text-white/85 text-[11px] font-semibold cursor-pointer" @click="nudgeOffset(200)">+0.2s</button>
+            <button type="button" class="h-7 rounded-lg border border-white/10 bg-white/8 hover:bg-white/16 text-white/85 text-[11px] font-semibold cursor-pointer" @click="nudgeOffset(500)">+0.5s</button>
+          </div>
+        </div>
+
+        <div v-if="currentTrackKey" class="space-y-1.5" data-lyric-source-switcher>
+          <div class="text-[11px] font-semibold text-white/62">{{ t('lyrics.sourceLabel') }} · {{ t('lyrics.sourcePerTrack') }}</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              v-for="src in LYRIC_SOURCE_OPTIONS"
+              :key="src.id"
+              type="button"
+              class="h-7 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors truncate px-2"
+              :class="
+                selectedLyricSource === src.id
+                  ? 'border-white/35 bg-white text-[#10131e]'
+                  : 'border-white/10 bg-white/8 text-white/80 hover:bg-white/14'
+              "
+              :data-lyric-source-opt="src.id"
+              @click="chooseLyricSource(src.id)"
+            >
+              {{ src.label }}
+            </button>
           </div>
         </div>
       </div>

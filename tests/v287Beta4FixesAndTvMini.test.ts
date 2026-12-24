@@ -183,13 +183,13 @@ describe('MELUNE v2.8.7-beta.4 — Progress Flicker Fix, True PC Gapless (#75), 
     const cargo = readRel('src-tauri/Cargo.toml');
     const pbx = readRel('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.8.7-beta.6');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.6');
-    expect(tauri.version).toBe('2.8.7-beta.6');
-    expect(cargo).toContain('version = "2.8.7-beta.6"');
-    expect(gradle).toContain('versionCode 98');
-    expect(gradle).toContain('versionName "2.8.7-beta.6"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 98;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.6;');
+    expect(pkg.version).toBe('2.8.7-beta.7');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.7');
+    expect(tauri.version).toBe('2.8.7-beta.7');
+    expect(cargo).toContain('version = "2.8.7-beta.7"');
+    expect(gradle).toContain('versionCode 99');
+    expect(gradle).toContain('versionName "2.8.7-beta.7"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 99;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.7;');
   });
 });
