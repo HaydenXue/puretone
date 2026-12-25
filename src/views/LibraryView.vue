@@ -36,6 +36,7 @@ import { useCollapsingTitle } from '@/composables/useCollapsingTitle';
 import { echoSystem } from '@/native/echoSystem';
 import AvatarButton from '@/components/AvatarButton.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
+import AmbientHorizonGlow from '@/components/AmbientHorizonGlow.vue';
 
 const router = useRouter();
 const accounts = useAccountsStore();
@@ -302,6 +303,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
 
 <template>
   <div class="h-full flex flex-col relative">
+    <AmbientHorizonGlow :accent-override="pluginsStore.activeWorkspace?.accentColor || ''" />
     <!-- Zero-Overlap Collapsing Sticky Header -->
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="flex items-center justify-between h-11 px-5">

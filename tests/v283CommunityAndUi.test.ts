@@ -142,14 +142,14 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
   });
 
   it('4. Apple Music UI polish: Apple Top 100 Rankings, slim Replay KPIs, 0ms instant launch, fixed 3-tab bar + quick search & PureTune optical Liquid Glass', () => {
-    // Recalibrated 3-tier optical Liquid Glass eliminates bottom text ghosting + exposes SmallControl/Panel/Surface blur
+    // Ultra-Clear iOS 26 Crystal Liquid Glass exposes SmallControl/Panel/Surface blur & low translucent veil
     for (const isDark of [false, true]) {
       const crystal = computeLiquidGlassVars('crystal', isDark);
-      expect(parseInt(crystal['--lg-blur'], 10)).toBeGreaterThanOrEqual(28);
-      expect(parseInt(crystal['--lg-blur-control'], 10)).toBeGreaterThanOrEqual(20);
-      expect(parseInt(crystal['--lg-blur-panel'], 10)).toBeGreaterThanOrEqual(28);
-      expect(parseInt(crystal['--lg-blur-surface'], 10)).toBeGreaterThanOrEqual(40);
-      expect(Number(crystal['--lg-veil-opacity'])).toBeGreaterThanOrEqual(0.8);
+      expect(parseInt(crystal['--lg-blur'], 10)).toBeGreaterThanOrEqual(20);
+      expect(parseInt(crystal['--lg-blur-control'], 10)).toBeGreaterThanOrEqual(16);
+      expect(parseInt(crystal['--lg-blur-panel'], 10)).toBeGreaterThanOrEqual(22);
+      expect(parseInt(crystal['--lg-blur-surface'], 10)).toBeGreaterThanOrEqual(32);
+      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.35);
       expect(crystal['--lg-prism-rim']).toContain('inset');
     }
 
@@ -258,7 +258,7 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     if (!fs.existsSync(regPath)) return;
 
     const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-    expect(reg.plugins).toHaveLength(9);
+    expect(reg.plugins).toHaveLength(11);
     if (!fs.existsSync(path.resolve(ROOT, '../melune-plugins/plugins/melune-smart-unblock/index.js'))) return;
 
     const byId = new Map<string, any>(reg.plugins.map((p: any) => [p.id, p]));
@@ -452,14 +452,14 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     const tauri = JSON.parse(read('src-tauri/tauri.conf.json'));
     const cargo = read('src-tauri/Cargo.toml');
 
-    expect(pkg.version).toBe('2.8.7-beta.9');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
-    expect(gradle).toContain('versionCode 101');
-    expect(gradle).toContain('versionName "2.8.7-beta.9"');
+    expect(pkg.version).toBe('2.9.0-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
+    expect(gradle).toContain('versionCode 102');
+    expect(gradle).toContain('versionName "2.9.0-beta.1"');
     expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
-    expect(tauri.version).toBe('2.8.7-beta.9');
+    expect(tauri.version).toBe('2.9.0-beta.1');
     expect(tauri.identifier).toBe('com.xhd2005.puretone');
-    expect(cargo).toContain('version = "2.8.7-beta.9"');
+    expect(cargo).toContain('version = "2.9.0-beta.1"');
     expect(compareSemver('2.8.3-beta.2', '2.8.3-beta.1')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.2')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.1')).toBeGreaterThan(0);

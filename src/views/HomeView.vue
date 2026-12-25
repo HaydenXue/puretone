@@ -2,10 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
+import iconArrowsSort from '@iconify/icons-tabler/arrows-sort';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
+import iconPlus from '@iconify/icons-tabler/plus';
 import iconRadio from '@iconify/icons-tabler/radio';
+import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconTrophy from '@iconify/icons-tabler/trophy';
 import type { PlaylistSummary, Song } from '@/types/music';
@@ -34,6 +37,8 @@ import type { MelunePanelBadge } from '@/services/plugins/types';
 import AvatarButton from '@/components/AvatarButton.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import PureToneMark from '@/components/PureToneMark.vue';
+import AmbientHorizonGlow from '@/components/AmbientHorizonGlow.vue';
+import SourceWorkspacePill from '@/components/SourceWorkspacePill.vue';
 
 const router = useRouter();
 const accounts = useAccountsStore();
@@ -49,8 +54,36 @@ const dailySongs = ref<Song[]>([]);
 const rankCharts = ref<RankChartSummary[]>([]);
 const newSongs = ref<Song[]>([]);
 const playlists = computed(() => playlistsStore.playlists);
+const localPlaylists = computed(() => playlistsStore.localCustomSummaries);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
+const creatingLocalOpen = ref(false);
+const newLocalName = ref('');
+
+const LOCAL_SORT_LABELS: Record<'updated' | 'created' | 'name' | 'tracks', string> = {
+  updated: '最近更新',
+  created: '创建时间',
+  name: '歌单名',
+  tracks: '曲目数',
+};
+
+function cycleLocalPlaylistSort() {
+  echoSystem.haptic('selection');
+  const order: Array<'updated' | 'created' | 'name' | 'tracks'> = ['updated', 'created', 'name', 'tracks'];
+  const idx = order.indexOf(playlistsStore.localPlaylistSortMode);
+  playlistsStore.localPlaylistSortMode = order[(idx + 1) % order.length];
+  ui.showToast(`本地歌单排序：${LOCAL_SORT_LABELS[playlistsStore.localPlaylistSortMode]}`);
+}
+
+async function submitQuickLocalPlaylist() {
+  const clean = newLocalName.value.trim();
+  if (!clean) return;
+  echoSystem.haptic('medium');
+  await playlistsStore.createPlaylist({ name: clean, localOnly: true });
+  newLocalName.value = '';
+  creatingLocalOpen.value = false;
+  ui.showToast(`已创建本地全源歌单「${clean}」`);
+}
 
 const EN_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const seasonalMoment = computed(() => resolveSeasonalMoment(new Date(), effectiveLocale.value));
@@ -216,8 +249,21 @@ async function loadHomeData() {
   }
 }
 
-onMounted(() => void loadHomeData());
+onMounted(() => {
+  void loadHomeData();
+  if (plugins.activeWorkspace) {
+    void plugins.refreshActiveWorkspace(false);
+  }
+});
 watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
+watch(
+  () => plugins.activeWorkspaceKey,
+  (key) => {
+    if (key !== 'builtin') {
+      void plugins.refreshActiveWorkspace(false);
+    }
+  },
+);
 watch(
   () => network.lastRecoveredAt,
   (ts) => {
@@ -231,6 +277,7 @@ watch(
 
 <template>
   <div class="h-full flex flex-col relative">
+    <AmbientHorizonGlow :accent-override="plugins.activeWorkspace?.accentColor || ''" />
     <!-- Zero-Overlap Collapsing Sticky Header -->
     <header class="sticky-bar" :class="{ 'sticky-glass': headerGlassActive }">
       <div class="flex items-center justify-between h-11 px-5">
@@ -238,23 +285,170 @@ watch(
           class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] pointer-events-none"
           :style="{ opacity: compactTitleOpacity }"
         >
-          {{ t('home.title') }}
+          {{ plugins.activeWorkspace?.shortLabel || t('home.title') }}
         </span>
         <AvatarButton class="md:hidden" />
       </div>
     </header>
 
-    <div ref="scrollContainerRef" class="flex-1 am-scroll pb-48 md:pb-24" @scroll.passive="onScroll">
-      <!-- iOS Large Title + Time-of-Day Editorial Greeting -->
+    <div ref="scrollContainerRef" class="flex-1 am-scroll pb-48 md:pb-24 relative z-[1]" @scroll.passive="onScroll">
+      <!-- iOS Large Title + Time-of-Day Editorial Greeting + Source Workspace Pill -->
       <div class="px-5 md:px-7 pt-[calc(var(--safe-top)+44px)] pb-3 max-w-[1380px] mx-auto w-full" :style="{ opacity: largeTitleOpacity }">
         <div class="text-[13px] font-semibold text-[var(--text-secondary)] truncate mb-1" data-home-greeting>
-          {{ greetingText }}
+          {{ plugins.activeWorkspace ? (plugins.workspaceHomeFeed?.greeting || `${plugins.activeWorkspace.label} · 专属工作区`) : greetingText }}
         </div>
-        <h1 class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)] m-0">
-          {{ t('home.title') }}
-        </h1>
+        <div class="flex items-center justify-between gap-3">
+          <h1 class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)] m-0 truncate">
+            {{ plugins.activeWorkspace?.shortLabel || t('home.title') }}
+          </h1>
+          <SourceWorkspacePill align="right" class="shrink-0" />
+        </div>
       </div>
 
+      <!-- ==================== ACTIVE PLUGIN SOURCE WORKSPACE HOME ==================== -->
+      <template v-if="plugins.activeWorkspace">
+        <section class="px-5 md:px-7 mt-2 space-y-5 max-w-[1380px] mx-auto w-full" data-mobile-workspace-home>
+          <!-- Workspace Action Header Banner -->
+          <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] p-4 shadow-xs flex items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="text-[15.5px] font-bold text-[var(--text-primary)] truncate">
+                {{ plugins.workspaceHomeFeed?.title || plugins.activeWorkspace.label }}
+              </div>
+              <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ plugins.workspaceHomeFeed?.subtitle || '实时同步该数据源精选与个人曲库' }}
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                v-if="plugins.workspaceHomeFeed?.loginAction"
+                type="button"
+                class="h-8.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 am-tap"
+                @click="
+                  plugins.dispatchActiveWorkspaceAction(
+                    plugins.workspaceHomeFeed.loginAction.action,
+                    plugins.workspaceHomeFeed.loginAction.payload,
+                  )
+                "
+              >
+                {{ plugins.workspaceHomeFeed.loginAction.label }}
+              </button>
+              <button
+                type="button"
+                class="w-8.5 h-8.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] border-0 flex items-center justify-center am-tap"
+                :disabled="plugins.workspaceLoading"
+                @click="plugins.refreshActiveWorkspace(true)"
+              >
+                <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.workspaceLoading }" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Loading Skeleton -->
+          <div v-if="plugins.workspaceLoading && !plugins.workspaceHomeFeed?.shelves?.length" class="grid grid-cols-2 gap-3.5">
+            <div v-for="i in 4" :key="i" class="h-[156px] rounded-[20px] bg-[var(--bg-subtle)] animate-pulse" />
+          </div>
+
+          <!-- Workspace Shelves -->
+          <template v-else-if="plugins.workspaceHomeFeed">
+            <div
+              v-for="shelf in plugins.workspaceHomeFeed.shelves"
+              :key="shelf.id"
+              class="space-y-2.5"
+            >
+              <div class="flex items-baseline justify-between gap-2">
+                <h2 class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] m-0 truncate">
+                  {{ shelf.title }}
+                </h2>
+                <span v-if="shelf.subtitle" class="text-[11.5px] text-[var(--text-tertiary)] truncate">
+                  {{ shelf.subtitle }}
+                </span>
+              </div>
+
+              <div
+                :class="
+                  shelf.layout === 'grid'
+                    ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3'
+                    : 'am-hscroll flex gap-3 pb-1 -mx-5 px-5'
+                "
+              >
+                <button
+                  v-for="item in shelf.items"
+                  :key="item.id"
+                  type="button"
+                  class="text-left bg-transparent border-0 p-0 cursor-pointer am-tap min-w-0"
+                  :class="shelf.layout === 'grid' ? 'w-full' : 'w-[140px] shrink-0'"
+                  @click="plugins.dispatchActiveWorkspaceAction(item.action, item.payload)"
+                >
+                  <div
+                    class="w-full aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-subtle)] shadow-xs relative flex items-center justify-center"
+                    :style="!item.coverUrl && item.placeholderColor ? { backgroundColor: item.placeholderColor } : undefined"
+                  >
+                    <img v-if="item.coverUrl" :src="item.coverUrl" loading="lazy" class="w-full h-full object-cover" alt="" />
+                    <Icon v-else :icon="iconMusic" class="w-7 h-7 text-white/80" />
+                    <span
+                      v-if="item.badge"
+                      class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/58 text-white text-[10px] font-semibold backdrop-blur-sm"
+                    >
+                      {{ item.badge }}
+                    </span>
+                  </div>
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate mt-1.5 leading-snug">
+                    {{ item.title }}
+                  </div>
+                  <div v-if="item.subtitle" class="text-[11.5px] text-[var(--text-secondary)] truncate">
+                    {{ item.subtitle }}
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- Workspace Tracks -->
+            <div v-if="plugins.workspaceHomeFeed.tracks?.length" class="space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-[19px] font-bold tracking-tight text-[var(--text-primary)] m-0">
+                  {{ plugins.workspaceHomeFeed.tracksTitle || '精选曲目' }}
+                </h2>
+                <button
+                  type="button"
+                  class="text-[13px] font-semibold am-accent-text bg-transparent border-0 p-0 am-tap"
+                  @click="player.playQueue(plugins.workspaceHomeFeed.tracks!, 0)"
+                >
+                  {{ t('common.playAll') }}
+                </button>
+              </div>
+              <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] divide-y divide-[var(--hairline)] overflow-hidden shadow-xs">
+                <button
+                  v-for="(song, idx) in plugins.workspaceHomeFeed.tracks.slice(0, 15)"
+                  :key="song.id || idx"
+                  type="button"
+                  class="w-full px-3.5 py-2.5 bg-transparent border-0 flex items-center gap-3 text-left am-row-press"
+                  @click="player.playQueue(plugins.workspaceHomeFeed.tracks!, idx)"
+                >
+                  <div class="w-10.5 h-10.5 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] shrink-0 flex items-center justify-center">
+                    <img v-if="song.coverUrl" :src="song.coverUrl" loading="lazy" class="w-full h-full object-cover" alt="" />
+                    <Icon v-else :icon="iconMusic" class="w-4 h-4 text-[var(--text-tertiary)]" />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[14px] font-semibold text-[var(--text-primary)] truncate">{{ song.title }}</div>
+                    <div class="text-[12px] text-[var(--text-secondary)] truncate">{{ song.artist }}</div>
+                  </div>
+                  <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-else-if="!plugins.workspaceHomeFeed.shelves?.length"
+              class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] px-5 py-8 text-center text-[13px] text-[var(--text-secondary)]"
+            >
+              {{ plugins.workspaceHomeFeed.emptyHint || '暂无内容，点击右上角刷新试试' }}
+            </div>
+          </template>
+        </section>
+      </template>
+
+      <!-- ==================== DEFAULT BUILT-IN HOME ==================== -->
+      <template v-else>
       <!-- Compact Guest Login Banner (Discovery Rankings & New Songs still load right below!) -->
       <div v-if="!accounts.isLoggedIn" class="px-5 md:px-7 mt-2 mb-3 max-w-[1380px] mx-auto w-full">
         <div class="rounded-[20px] p-4 bg-[var(--bg-grouped)] flex items-center justify-between gap-3">
@@ -579,6 +773,85 @@ watch(
             </div>
             <div class="text-[14px] font-medium text-[var(--text-primary)] truncate mt-2">{{ pl.name }}</div>
             <div class="text-[12px] text-[var(--text-secondary)]">{{ t('common.songsCount', { count: pl.trackCount }) }}</div>
+          </div>
+        </div>
+      </section>
+      </template>
+
+      <!-- 6. Standalone Local Multi-Source Playlists Shelf (Issue #97 — always visible when created, with Sort & Quick Create) -->
+      <section v-if="localPlaylists.length || creatingLocalOpen" class="mt-7 max-w-[1380px] mx-auto w-full" data-home-local-playlists>
+        <div class="px-5 md:px-7 flex items-center justify-between gap-2 mb-3">
+          <button
+            type="button"
+            class="flex items-center gap-1 bg-transparent border-0 p-0 text-[21px] font-bold tracking-tight text-[var(--text-primary)] am-tap"
+            @click="router.push('/library')"
+          >
+            <span>本地多源歌单</span>
+            <Icon :icon="iconChevronRight" class="w-5 h-5 text-[var(--text-tertiary)]" />
+          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              v-if="localPlaylists.length > 1"
+              type="button"
+              class="h-7.5 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 am-tap"
+              data-home-local-sort-btn
+              @click="cycleLocalPlaylistSort"
+            >
+              <Icon :icon="iconArrowsSort" class="w-3.5 h-3.5" />
+              <span>{{ LOCAL_SORT_LABELS[playlistsStore.localPlaylistSortMode] }}</span>
+            </button>
+            <button
+              type="button"
+              class="h-7.5 px-2.5 rounded-full bg-[var(--bg-subtle)] am-accent-text text-[11.5px] font-semibold border-0 inline-flex items-center gap-1 am-tap"
+              data-home-local-create-btn
+              @click="echoSystem.haptic('selection'); creatingLocalOpen = !creatingLocalOpen"
+            >
+              <Icon :icon="iconPlus" class="w-3.5 h-3.5" />
+              <span>新建</span>
+            </button>
+          </div>
+        </div>
+
+        <form
+          v-if="creatingLocalOpen"
+          class="px-5 md:px-7 mb-3 flex items-center gap-2"
+          @submit.prevent="submitQuickLocalPlaylist"
+        >
+          <input
+            v-model="newLocalName"
+            type="text"
+            maxlength="40"
+            placeholder="输入新的本地全源歌单名称…"
+            class="flex-1 min-w-0 h-9.5 px-3.5 rounded-full bg-[var(--bg-card)] border border-[var(--hairline)] text-[13px] text-[var(--text-primary)] outline-none"
+          />
+          <button
+            type="submit"
+            class="h-9.5 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap disabled:opacity-45"
+            :disabled="!newLocalName.trim()"
+          >
+            创建
+          </button>
+        </form>
+
+        <div class="am-hscroll flex gap-3.5 px-5 md:px-7">
+          <div
+            v-for="pl in localPlaylists"
+            :key="`local-${pl.id}`"
+            class="w-[144px] shrink-0 cursor-pointer am-tap"
+            @click="openPlaylist(pl)"
+          >
+            <div class="relative w-[144px] h-[144px] rounded-[16px] overflow-hidden shadow-sm border border-[var(--hairline)]">
+              <PlaylistCover
+                :playlist-key="getPlaylistCacheKey(pl)"
+                :cover-url="pl.coverUrl"
+                :alt="pl.name"
+              />
+              <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded-full bg-black/58 text-white text-[9.5px] font-semibold">
+                本地全源
+              </span>
+            </div>
+            <div class="text-[14px] font-semibold text-[var(--text-primary)] truncate mt-2">{{ pl.name }}</div>
+            <div class="text-[12px] text-[var(--text-secondary)] tabular-nums">{{ t('common.songsCount', { count: pl.trackCount }) }}</div>
           </div>
         </div>
       </section>

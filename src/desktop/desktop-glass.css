@@ -282,24 +282,32 @@ html.dark[data-liquid-glass="liquid"] {
   --dt-dock-bg: rgba(26, 29, 40, 0.72);
 }
 
+/* macOS 26 Tahoe Layered Crystal Glass Hierarchy:
+   - Floating Dock / Popovers: 30-38% ultra-clear crystal refraction
+   - Sidebars & Right Inspector: 42-50% translucent mist letting cover aura glow through
+   - Main Reading Canvas: 76-82% airy clean surface for effortless long reading */
 html[data-liquid-glass="crystal"] {
-  --lg-blur: 32px;
+  --lg-blur: 28px;
   --lg-sat: 235%;
-  --dt-ambient-opacity: 0.28;
-  --dt-panel-bg: rgba(255, 255, 255, 0.76);
-  --dt-sidebar-bg: rgba(255, 255, 255, 0.56);
-  --dt-inspector-bg: rgba(255, 255, 255, 0.62);
-  --dt-dock-bg: rgba(255, 255, 255, 0.62);
+  --dt-ambient-opacity: 0.34;
+  --dt-panel-bg: rgba(255, 255, 255, 0.78);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.44);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.48);
+  --dt-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.54) 0%, rgba(244, 249, 255, 0.42) 52%, rgba(255, 255, 255, 0.48) 100%);
+  --dt-glass-popover-bg: rgba(252, 253, 255, 0.74);
   --dt-glass-card-bg: rgba(255, 255, 255, 0.54);
+  --dt-panel-border: rgba(255, 255, 255, 0.72);
 }
 
 html.dark[data-liquid-glass="crystal"] {
-  --dt-ambient-opacity: 0.38;
-  --dt-panel-bg: rgba(15, 17, 24, 0.72);
-  --dt-sidebar-bg: rgba(18, 20, 30, 0.56);
-  --dt-inspector-bg: rgba(18, 20, 30, 0.60);
-  --dt-dock-bg: rgba(24, 27, 40, 0.58);
-  --dt-glass-card-bg: rgba(255, 255, 255, 0.072);
+  --dt-ambient-opacity: 0.42;
+  --dt-panel-bg: rgba(15, 17, 24, 0.78);
+  --dt-sidebar-bg: rgba(18, 21, 32, 0.44);
+  --dt-inspector-bg: rgba(18, 21, 32, 0.48);
+  --dt-dock-bg: linear-gradient(180deg, rgba(38, 44, 66, 0.52) 0%, rgba(18, 21, 34, 0.40) 52%, rgba(28, 33, 50, 0.46) 100%);
+  --dt-glass-popover-bg: rgba(20, 24, 36, 0.72);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.068);
+  --dt-panel-border: rgba(255, 255, 255, 0.14);
 }
 
 /* Apple Music subtle dynamic top ambient wash inside rounded canvas views */

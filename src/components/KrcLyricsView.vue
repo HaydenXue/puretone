@@ -31,7 +31,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  userScroll: [];
+  userScroll: [direction: 'up' | 'down'];
   tapBlank: [];
   lineSeek: [];
 }>();
@@ -232,6 +232,8 @@ let touchStartX = 0;
 let lastTouchY = 0;
 let lastTouchTime = 0;
 let didScrollGesture = false;
+let lastEmittedScrollDir: 'up' | 'down' | null = null;
+let scrollDirAnchorY = 0;
 
 // Measure cache to avoid redundant ctx.measureText calls during relayout
 const measureCache = new Map<string, number>();
@@ -612,6 +614,8 @@ function onTouchStart(e: TouchEvent) {
   touchStartY = t0.clientY;
   touchStartX = t0.clientX;
   lastTouchY = t0.clientY;
+  scrollDirAnchorY = t0.clientY;
+  lastEmittedScrollDir = null;
   lastTouchTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   didScrollGesture = false;
   const startClientX = t0.clientX;
@@ -636,10 +640,34 @@ function onTouchMove(e: TouchEvent) {
     didScrollGesture = true;
     userScrolling = true;
     alphasConverging = true;
-    emit('userScroll');
+    const initialDir: 'up' | 'down' = dyTotal < 0 ? 'up' : 'down';
+    lastEmittedScrollDir = initialDir;
+    scrollDirAnchorY = t0.clientY;
+    emit('userScroll', initialDir);
     scheduleAutoResume();
   }
   if (!didScrollGesture) return;
+
+  // Detect mid-gesture swipe direction reversal (with 14px hysteresis so finger jitter never flickers HUD)
+  if (lastEmittedScrollDir === 'up') {
+    if (t0.clientY < scrollDirAnchorY) {
+      scrollDirAnchorY = t0.clientY;
+    } else if (t0.clientY - scrollDirAnchorY > 14) {
+      lastEmittedScrollDir = 'down';
+      scrollDirAnchorY = t0.clientY;
+      emit('userScroll', 'down');
+      scheduleAutoResume();
+    }
+  } else if (lastEmittedScrollDir === 'down') {
+    if (t0.clientY > scrollDirAnchorY) {
+      scrollDirAnchorY = t0.clientY;
+    } else if (scrollDirAnchorY - t0.clientY > 14) {
+      lastEmittedScrollDir = 'up';
+      scrollDirAnchorY = t0.clientY;
+      emit('userScroll', 'up');
+      scheduleAutoResume();
+    }
+  }
 
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const dtMs = Math.max(4, now - lastTouchTime);
@@ -680,12 +708,15 @@ function onTouchEnd(e: TouchEvent) {
 
   if (didScrollGesture) {
     didScrollGesture = false;
+    lastEmittedScrollDir = null;
     lastScrollGestureEndAt = Date.now();
     inertiaVelocity = Math.max(-2400, Math.min(2400, inertiaVelocity));
     scheduleAutoResume();
     ensureRafRunning();
     return;
   }
+
+  lastEmittedScrollDir = null;
 
   // Crisp Tap: honor lyric seek toggle & 350ms post-scroll anti-accidental-tap shield
   const t0 = e.changedTouches[0];
@@ -700,6 +731,7 @@ function onTouchCancel() {
   clearLongPressTimer();
   isTouching = false;
   didScrollGesture = false;
+  lastEmittedScrollDir = null;
   scrollY = clampScrollY(scrollY);
   inertiaVelocity = 0;
   drawNow();
@@ -809,11 +841,11 @@ function handlePointTap(clientY: number) {
 }
 
 function onWheel(e: WheelEvent) {
-  if (!docLayout) return;
+  if (!docLayout || e.deltaY === 0) return;
   cancelMotion();
   userScrolling = true;
   alphasConverging = true;
-  emit('userScroll');
+  emit('userScroll', e.deltaY > 0 ? 'up' : 'down');
   scrollY = clampScrollY(scrollY + e.deltaY * 0.85);
   scheduleAutoResume();
   drawNow();

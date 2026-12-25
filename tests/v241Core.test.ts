@@ -69,12 +69,12 @@ describe('MELUNE v2.4.1 core upgrades', () => {
 
     const directManifests = buildManifestCandidateUrls('direct');
     expect(directManifests.every((m) => m.url.includes('github'))).toBe(true);
-    expect(directManifests.some((m) => m.url.includes('ghfast.top'))).toBe(false);
+    expect(directManifests.some((m) => m.url.includes('gh-proxy.org'))).toBe(false);
 
     const apkUrl = 'https://github.com/HaydenXue/puretone/releases/download/v2.4.1/MELUNE-v2.4.1-release.apk';
     const autoDl = buildApkDownloadCandidates(apkUrl, 'auto', 'https://my-cf.example.com/');
     expect(autoDl[0].url).toBe(`https://my-cf.example.com/${apkUrl}`);
-    expect(autoDl.some((c) => c.url.startsWith('https://ghfast.top/'))).toBe(true);
+    expect(autoDl.some((c) => c.url.startsWith('https://gh-proxy.org/'))).toBe(true);
     expect(autoDl[autoDl.length - 1].url).toBe(apkUrl);
 
     const directDl = buildApkDownloadCandidates(apkUrl, 'direct');

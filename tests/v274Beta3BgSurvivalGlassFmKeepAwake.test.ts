@@ -144,11 +144,11 @@ describe('MELUNE v2.7.4-beta.3 — Background Survival, Personal FM Fix, Liquid 
     expect(lightOff['--lg-veil-opacity']).toBe('1');
     expect(lightFrosted['--lg-blur']).toBe('32px');
     expect(lightLiquid['--lg-blur']).toBe('26px');
-    expect(lightCrystal['--lg-blur']).toBe('30px');
-    expect(lightCrystal['--lg-sat']).toBe('195%');
-    expect(Number(lightCrystal['--lg-veil-opacity'])).toBeGreaterThanOrEqual(0.75);
+    expect(lightCrystal['--lg-blur']).toBe('22px');
+    expect(lightCrystal['--lg-sat']).toBe('215%');
+    expect(Number(lightCrystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.35);
     expect(darkOff['--lg-blur']).toBe('0px');
-    expect(darkCrystal['--lg-blur']).toBe('30px');
+    expect(darkCrystal['--lg-blur']).toBe('22px');
     expect(lightCrystal['--lg-capsule-bg']).not.toBe(darkCrystal['--lg-capsule-bg']);
 
     // Zero forbidden Chromium <111 CSS functions across all generated values

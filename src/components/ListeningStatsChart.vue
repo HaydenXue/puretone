@@ -10,20 +10,46 @@ import iconReceipt from '@iconify/icons-tabler/receipt';
 import iconUser from '@iconify/icons-tabler/user';
 import { buildLast7DaysSeries, useStatsStore } from '@/stores/stats';
 import { usePlayerStore } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 
 const stats = useStatsStore();
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t, effectiveLocale } = useI18n();
 
 const mode = ref<'7d' | '24h'>('7d');
+const statsScope = ref<'current' | 'all'>('current');
 const selectedDayIdx = ref<number>(6);
 const selectedHourIdx = ref<number>(-1);
 
-const weekSeries = computed(() => buildLast7DaysSeries(stats.daily, new Date(), effectiveLocale.value));
+const resolvedScopeKey = computed(() => {
+  if (statsScope.value === 'all' || !plugins.activeWorkspace) return 'all';
+  return plugins.activeWorkspace.key;
+});
+
+const scopedStats = computed(() => stats.getScopedStats(resolvedScopeKey.value));
+
+const sourceDistribution = computed(() =>
+  stats.getSourceDistribution((key) => {
+    if (key === 'builtin') return { label: '默认曲库', color: '#3456be' };
+    const ws = plugins.availableSourceWorkspaces.find((w) => w.key === key);
+    if (ws) return { label: ws.shortLabel || ws.label, color: ws.accentColor };
+    const [pid, sub] = key.split(':');
+    const inst = plugins.getInstalledPlugin(pid);
+    if (inst) {
+      return {
+        label: sub ? `${inst.manifest.name} · ${sub.toUpperCase()}` : inst.manifest.name,
+      };
+    }
+    return { label: sub || key };
+  }),
+);
+
+const weekSeries = computed(() => buildLast7DaysSeries(scopedStats.value.daily, new Date(), effectiveLocale.value));
 const hourSeries = computed(() => stats.today24HourSeries);
 
 watch(mode, (next) => {
@@ -49,7 +75,7 @@ function formatMinutesPretty(mins: number): string {
 }
 
 const totalDurationLocalized = computed(() => {
-  const mins = Math.floor(stats.totalSeconds / 60);
+  const mins = Math.floor(scopedStats.value.totalSeconds / 60);
   if (mins < 60) return t('profile.durM', { m: mins });
   const hours = Math.floor(mins / 60);
   const remMin = mins % 60;
@@ -65,7 +91,7 @@ const avgLineBottomPct = computed(() => {
   return Math.min(92, Math.max(8, Math.round((s.avgMinutes / s.maxMinutes) * 100)));
 });
 
-const topSongsSlice = computed(() => stats.topSongs.slice(0, 5));
+const topSongsSlice = computed(() => scopedStats.value.topSongs.slice(0, 5));
 const maxTopSongPlays = computed(() =>
   Math.max(1, ...topSongsSlice.value.map((item) => Number(item.count || 0))),
 );
@@ -126,6 +152,43 @@ function playTopStatSong(key: string) {
         </button>
       </div>
 
+      <!-- Workspace Scoped Stats Switcher (only shown when a plugin source workspace is active) -->
+      <div
+        v-if="plugins.activeWorkspace"
+        class="flex items-center justify-between gap-2 px-1"
+        data-stats-scope-bar
+      >
+        <span class="text-[11.5px] font-semibold text-[var(--text-secondary)] truncate">
+          统计范围 · {{ statsScope === 'current' ? plugins.activeWorkspace.label : '全部数据源聚合' }}
+        </span>
+        <div class="inline-flex p-0.5 rounded-full bg-[var(--bg-subtle)] shrink-0">
+          <button
+            type="button"
+            class="h-6 px-2.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer transition-colors"
+            :class="
+              statsScope === 'current'
+                ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-2xs'
+                : 'bg-transparent text-[var(--text-secondary)]'
+            "
+            @click="echoSystem.haptic('selection'); statsScope = 'current'"
+          >
+            当前源
+          </button>
+          <button
+            type="button"
+            class="h-6 px-2.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer transition-colors"
+            :class="
+              statsScope === 'all'
+                ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-2xs'
+                : 'bg-transparent text-[var(--text-secondary)]'
+            "
+            @click="echoSystem.haptic('selection'); statsScope = 'all'"
+          >
+            全部聚合
+          </button>
+        </div>
+      </div>
+
       <div class="grid grid-cols-2 p-1 rounded-[12px] bg-[var(--bg-subtle)]">
         <button
           type="button"
@@ -161,7 +224,7 @@ function playTopStatSong(key: string) {
     >
       <div class="px-2.5 min-w-0 flex flex-col items-center text-center">
         <div class="text-[14.5px] font-bold text-[var(--text-primary)] tabular-nums truncate max-w-full leading-tight">
-          {{ stats.todayPlays }} {{ t('stats.songUnit') }}
+          {{ scopedStats.todayPlays }} {{ t('stats.songUnit') }}
         </div>
         <div class="mt-1 inline-flex items-center justify-center gap-1 max-w-full text-[10.5px] text-[var(--text-secondary)]">
           <Icon :icon="iconFlame" class="w-3 h-3 text-[#ff375f] shrink-0" />
@@ -175,18 +238,55 @@ function playTopStatSong(key: string) {
         </div>
         <div class="mt-1 inline-flex items-center justify-center gap-1 max-w-full text-[10.5px] text-[var(--text-secondary)]">
           <Icon :icon="iconClock" class="w-3 h-3 text-[#0284c7] shrink-0" />
-          <span class="truncate">累计 {{ stats.totalPlays }} {{ t('stats.songUnit') }}</span>
+          <span class="truncate">累计 {{ scopedStats.totalPlays }} {{ t('stats.songUnit') }}</span>
         </div>
       </div>
 
       <div class="px-2.5 min-w-0 flex flex-col items-center text-center">
         <div class="text-[14.5px] font-bold text-[var(--text-primary)] truncate max-w-full leading-tight">
-          {{ stats.topArtist?.name || '--' }}
+          {{ scopedStats.topArtist?.name || '--' }}
         </div>
         <div class="mt-1 inline-flex items-center justify-center gap-1 max-w-full text-[10.5px] text-[var(--text-secondary)]">
           <Icon :icon="iconUser" class="w-3 h-3 text-[#d97706] shrink-0" />
           <span class="truncate">{{ t('stats.topArtist') }}</span>
         </div>
+      </div>
+    </div>
+
+    <!-- Creative UI D: Multi-Source Soundscape Distribution Bar -->
+    <div
+      v-if="sourceDistribution.length > 0"
+      class="rounded-[16px] bg-[var(--bg-subtle)]/50 border border-[var(--hairline)] px-3.5 py-2.5 space-y-2"
+      data-stats-soundscape-card
+    >
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="font-bold text-[var(--text-primary)]">声景来源分布</span>
+        <span class="text-[var(--text-tertiary)] tabular-nums">
+          {{ sourceDistribution.length }} 个曲库源
+        </span>
+      </div>
+      <div
+        class="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden flex gap-[2px]"
+        data-stats-source-distribution
+      >
+        <div
+          v-for="src in sourceDistribution"
+          :key="src.key"
+          class="h-full rounded-full transition-all duration-300"
+          :style="{ width: `${src.percent}%`, backgroundColor: src.color }"
+          :title="`${src.label}: ${src.percent}%`"
+        />
+      </div>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-[var(--text-secondary)]">
+        <span
+          v-for="src in sourceDistribution.slice(0, 5)"
+          :key="`leg-${src.key}`"
+          class="inline-flex items-center gap-1 tabular-nums"
+        >
+          <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: src.color }" />
+          <span class="font-medium text-[var(--text-primary)]">{{ src.label }}</span>
+          <span class="opacity-75">{{ src.percent }}%</span>
+        </span>
       </div>
     </div>
 

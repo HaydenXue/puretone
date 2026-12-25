@@ -20,6 +20,7 @@ import type { MelunePanelBlock, MelunePanelSection, MelunePanelView } from '@/se
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopUiMode } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui';
+import SegmentedControl from './SegmentedControl.vue';
 
 const props = defineProps<{
   pluginId: string;
@@ -294,24 +295,18 @@ onUnmounted(() => {
           "
         >
           <template v-for="(blk, bi) in sec.blocks" :key="`${si}-${bi}`">
-            <!-- Segmented Pill Switcher -->
+            <!-- Segmented Pill Switcher (Upgraded to 120fps Draggable Liquid Glass SegmentedControl) -->
             <div
               v-if="blk.type === 'segmented'"
-              class="pr-segmented"
               data-plugin-segmented
             >
-              <button
-                v-for="opt in blk.options"
-                :key="opt.id"
-                type="button"
-                class="pr-seg-item am-tap"
-                :class="{ 'is-active': blk.value === opt.id }"
-                :disabled="Boolean(actingKey)"
-                @click="blk.value !== opt.id && runAction(blk.action, { id: blk.id, value: opt.id }, `seg:${blk.id}:${opt.id}`)"
-              >
-                <span class="truncate">{{ opt.label }}</span>
-                <span v-if="opt.badge" class="pr-seg-badge tabular-nums">{{ opt.badge }}</span>
-              </button>
+              <SegmentedControl
+                :model-value="blk.value"
+                :options="blk.options.map((o) => ({ id: o.id, label: o.badge ? `${o.label} ${o.badge}` : o.label }))"
+                variant="pill"
+                size="md"
+                @change="(val) => blk.value !== String(val) && runAction(blk.action, { id: blk.id, value: String(val) }, `seg:${blk.id}:${String(val)}`)"
+              />
             </div>
 
             <!-- Compact Tool Header OR Apple Music Editorial Playlist Hero (when coverUrl / backAction present) -->
@@ -1877,7 +1872,7 @@ onUnmounted(() => {
 }
 
 .pr-inset-list-standalone {
-  border-radius: 20px;
+  border-radius: var(--ml-radius-card, 22px);
   background: var(--bg-card);
   border: 1px solid rgba(15, 23, 42, 0.065);
   box-shadow:

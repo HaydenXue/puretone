@@ -26,6 +26,7 @@ import iconPhoto from '@iconify/icons-tabler/photo';
 import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
 import iconMicrophone2 from '@iconify/icons-tabler/microphone-2';
 import iconWand from '@iconify/icons-tabler/wand';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
@@ -33,9 +34,6 @@ import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
-import iconVolume from '@iconify/icons-tabler/volume';
-import iconVolume2 from '@iconify/icons-tabler/volume-2';
-import iconVolumeOff from '@iconify/icons-tabler/volume-off';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import {
   computeCoverCarouselLayout,
@@ -108,6 +106,7 @@ function handleAutoLandscapeOrientation() {
   }
 }
 onMounted(() => {
+  ensureUnityMobileVolume();
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     autoLandMedia = window.matchMedia('(orientation: landscape)');
     autoLandMedia.addEventListener?.('change', handleAutoLandscapeOrientation);
@@ -1339,123 +1338,11 @@ const scrubbing = ref(false);
 const scrubRatio = ref(0);
 let activeScrubPointerId: number | null = null;
 
-// Apple Music iOS 26 Translucent Volume Slider state (gracefully synced with echoPlayer)
-const NP_VOLUME_STORAGE_KEY = 'melune.np.volume.v1';
-function loadStoredVolume(): number {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(NP_VOLUME_STORAGE_KEY) : null;
-    if (raw !== null) {
-      const n = Number(raw);
-      if (Number.isFinite(n)) return Math.max(0, Math.min(1, n));
-    }
-  } catch {
-    // ignore storage errors
+// Mobile NowPlaying uses hardware volume keys; keep software playback gain at 1.0 unity gain
+function ensureUnityMobileVolume() {
+  if (typeof echoPlayer?.setVolume === 'function') {
+    void Promise.resolve(echoPlayer.setVolume(1)).catch(() => {});
   }
-  return 0.85;
-}
-const volumeLevel = ref(loadStoredVolume());
-const volumeBeforeMute = ref(Math.max(0.2, volumeLevel.value || 0.85));
-const draggingVolume = ref(false);
-const volumeTrackRef = ref<HTMLElement | null>(null);
-let activeVolumePointerId: number | null = null;
-
-function persistMobileVolume(v: number) {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(NP_VOLUME_STORAGE_KEY, v.toFixed(3));
-    }
-  } catch {
-    // ignore
-  }
-}
-
-function applyVolumeLevel(next: number, commitStorage = false) {
-  const clean = Math.max(0, Math.min(1, Number.isFinite(next) ? next : 0.85));
-  volumeLevel.value = clean;
-  if (clean > 0.02) {
-    volumeBeforeMute.value = clean;
-  }
-  void echoPlayer.setVolume(clean).catch(() => {});
-  if (commitStorage) persistMobileVolume(clean);
-}
-
-async function syncVolumeFromPlayer() {
-  try {
-    const snap = await echoPlayer.getState();
-    if (snap && typeof snap.volume === 'number' && Number.isFinite(snap.volume) && !draggingVolume.value) {
-      const clean = Math.max(0, Math.min(1, snap.volume));
-      volumeLevel.value = clean;
-      if (clean > 0.02) volumeBeforeMute.value = clean;
-    }
-  } catch {
-    // non-fatal
-  }
-}
-
-function volumeRatioFromClientX(clientX: number): number {
-  const el = volumeTrackRef.value;
-  if (!el) return volumeLevel.value;
-  const rect = el.getBoundingClientRect();
-  if (rect.width <= 0) return volumeLevel.value;
-  return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-}
-
-function onVolumePointerDown(e: PointerEvent) {
-  e.stopPropagation();
-  const el = e.currentTarget as HTMLElement;
-  activeVolumePointerId = e.pointerId;
-  try {
-    el.setPointerCapture(e.pointerId);
-  } catch {
-    // non-fatal
-  }
-  draggingVolume.value = true;
-  clearLyricsHideTimer();
-  echoSystem.haptic('selection');
-  applyVolumeLevel(volumeRatioFromClientX(e.clientX));
-}
-
-function onVolumePointerMove(e: PointerEvent) {
-  if (!draggingVolume.value || e.pointerId !== activeVolumePointerId) return;
-  e.stopPropagation();
-  applyVolumeLevel(volumeRatioFromClientX(e.clientX));
-}
-
-function finishVolumeDrag(e: PointerEvent) {
-  if (!draggingVolume.value || e.pointerId !== activeVolumePointerId) return;
-  e.stopPropagation();
-  const el = e.currentTarget as HTMLElement;
-  try {
-    if (el.hasPointerCapture?.(e.pointerId)) {
-      el.releasePointerCapture(e.pointerId);
-    }
-  } catch {
-    // ignore
-  }
-  activeVolumePointerId = null;
-  draggingVolume.value = false;
-  persistMobileVolume(volumeLevel.value);
-  if (volumeLevel.value <= 0.01 || volumeLevel.value >= 0.99) {
-    echoSystem.haptic('light');
-  }
-  scheduleLyricsAutoHide();
-}
-
-function onTapVolumeMuteToggle() {
-  echoSystem.haptic('light');
-  if (volumeLevel.value <= 0.01) {
-    applyVolumeLevel(Math.max(0.2, volumeBeforeMute.value || 0.85), true);
-  } else {
-    volumeBeforeMute.value = volumeLevel.value;
-    applyVolumeLevel(0, true);
-  }
-  scheduleLyricsAutoHide();
-}
-
-function onTapVolumeMaxStep() {
-  echoSystem.haptic('light');
-  applyVolumeLevel(Math.min(1, volumeLevel.value + 0.15), true);
-  scheduleLyricsAutoHide();
 }
 
 const whisperAudioBadgeLabel = computed(() => {
@@ -1496,9 +1383,9 @@ function clearLyricsHideTimer() {
 function scheduleLyricsAutoHide() {
   clearLyricsHideTimer();
   if (isLandscape.value || ui.nowPlayingMode !== 'lyrics' || !ui.nowPlayingOpen) return;
-  if (!player.isPlaying || scrubbing.value || draggingVolume.value) return;
+  if (!player.isPlaying || scrubbing.value) return;
   lyricsHideTimer = setTimeout(() => {
-    if (!isLandscape.value && ui.nowPlayingMode === 'lyrics' && player.isPlaying && !scrubbing.value && !draggingVolume.value) {
+    if (!isLandscape.value && ui.nowPlayingMode === 'lyrics' && player.isPlaying && !scrubbing.value) {
       lyricsHudVisible.value = false;
     }
   }, 3000);
@@ -1510,10 +1397,16 @@ function revealLyricsHud(autoHide = true) {
   else clearLyricsHideTimer();
 }
 
-function onLyricsUserScroll() {
-  if (!isLandscape.value && ui.nowPlayingMode === 'lyrics') {
-    revealLyricsHud(true);
+function onLyricsUserScroll(direction: 'up' | 'down' = 'down') {
+  if (isLandscape.value || ui.nowPlayingMode !== 'lyrics') return;
+  if (direction === 'up') {
+    if (lyricsHudVisible.value) {
+      lyricsHudVisible.value = false;
+    }
+    clearLyricsHideTimer();
+    return;
   }
+  revealLyricsHud(true);
 }
 
 function onLyricsTapBlank() {
@@ -1566,7 +1459,7 @@ watch(
     if (open && hasSong) {
       artworkReadyForTransition.value = false;
       syncIdleSlotUrls();
-      void syncVolumeFromPlayer();
+      ensureUnityMobileVolume();
       await nextTick();
       if (!isLandscape.value) {
         measureArtworkSlots();
@@ -1946,7 +1839,8 @@ const fluidBgActive = computed(
   () =>
     ui.nowPlayingOpen &&
     !isLandscape.value &&
-    ui.nowPlayingMode !== 'lyrics' &&
+    settings.liquidGlassPreset !== 'off' &&
+    !settings.desktopLowGpuMode &&
     !hasBlockingOverlaySheet.value,
 );
 
@@ -2038,6 +1932,8 @@ onUnmounted(() => {
       <FluidCoverBackground
         :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
+        :cover-url="player.currentSong?.coverUrl"
+        :mist-intensity="ui.nowPlayingMode === 'lyrics' ? 'lyrics' : 'normal'"
         :static-mode="renderedLandscape"
         :tilt-x="npTiltX"
         :tilt-y="npTiltY"
@@ -2161,19 +2057,46 @@ onUnmounted(() => {
               </div>
             </button>
 
-            <!-- Ultra-Clean Apple Music Mini Header: Lyrics -> ONLY Aa + More; Queue -> ONLY Favorite + More -->
-            <div class="np-mini-actions flex items-center gap-2 shrink-0" data-np-minimal-mini-actions>
-              <button
-                v-if="ui.nowPlayingMode === 'lyrics'"
-                type="button"
-                class="np-circle-btn np-glass-chip am-tap text-[13.5px] font-bold tracking-tight"
-                :class="ui.lyricAppearanceOpen ? 'np-glass-chip-active text-white' : 'text-white/95'"
-                aria-label="歌词外观设置"
-                data-np-mini-aa-btn
-                @click.stop="toggleLyricsAppearanceDrawer"
-              >
-                Aa
-              </button>
+            <!-- Clean Crystal Mini Header: Lyrics -> 译 / 音 / 歌词工具 / •••; Queue -> Favorite + More -->
+            <div
+              class="np-mini-actions flex items-center shrink-0"
+              :class="ui.nowPlayingMode === 'lyrics' ? 'gap-1.5' : 'gap-2'"
+              data-np-minimal-mini-actions
+            >
+              <template v-if="ui.nowPlayingMode === 'lyrics'">
+                <button
+                  v-if="player.lyrics.hasTranslation"
+                  type="button"
+                  class="np-mini-circle-btn np-glass-chip am-tap text-[12.5px] font-bold"
+                  :class="settings.showTranslation ? 'np-glass-chip-lit' : 'text-white/78'"
+                  aria-label="切换歌词翻译"
+                  data-np-mini-trans-btn
+                  @click.stop="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
+                >
+                  译
+                </button>
+                <button
+                  v-if="player.lyrics.hasRomanization"
+                  type="button"
+                  class="np-mini-circle-btn np-glass-chip am-tap text-[12.5px] font-bold"
+                  :class="settings.showRomanization ? 'np-glass-chip-lit' : 'text-white/78'"
+                  aria-label="切换歌词音译或罗马音"
+                  data-np-mini-roma-btn
+                  @click.stop="settings.showRomanization = !settings.showRomanization; echoSystem.haptic('selection')"
+                >
+                  音
+                </button>
+                <button
+                  type="button"
+                  class="np-mini-circle-btn np-glass-chip am-tap"
+                  :class="ui.lyricAppearanceOpen ? 'np-glass-chip-lit' : 'text-white/92'"
+                  aria-label="歌词工具与样式"
+                  data-np-mini-lyric-tools-btn
+                  @click.stop="toggleLyricsAppearanceDrawer"
+                >
+                  <Icon :icon="iconAdjustmentsHorizontal" class="w-[17px] h-[17px]" />
+                </button>
+              </template>
               <button
                 v-else
                 type="button"
@@ -2190,12 +2113,13 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                class="np-circle-btn np-glass-chip am-tap"
+                class="np-glass-chip am-tap"
+                :class="ui.nowPlayingMode === 'lyrics' ? 'np-mini-circle-btn' : 'np-circle-btn'"
                 aria-label="更多选项与歌词工具"
                 data-np-mini-more-btn
                 @click="ui.lyricAppearanceOpen = false; ui.openSongActions(player.currentSong)"
               >
-                <Icon :icon="iconDots" class="w-5 h-5" />
+                <Icon :icon="iconDots" :class="ui.nowPlayingMode === 'lyrics' ? 'w-[18px] h-[18px]' : 'w-5 h-5'" />
               </button>
             </div>
           </div>
@@ -2320,7 +2244,7 @@ onUnmounted(() => {
           >
             <KrcLyricsView
               :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
-              @user-scroll="ui.lyricAppearanceOpen = false; onLyricsUserScroll()"
+              @user-scroll="(dir) => { ui.lyricAppearanceOpen = false; onLyricsUserScroll(dir); }"
               @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
               @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
             />
@@ -2545,50 +2469,6 @@ onUnmounted(() => {
               @click="player.next(); scheduleLyricsAutoHide()"
             >
               <Icon :icon="iconPlayerTrackNextFilled" class="w-9 h-9" />
-            </button>
-          </div>
-
-          <!-- Apple Music iOS 26 Translucent Volume Slider Bar -->
-          <div
-            class="np-volume-bar"
-            :class="{ 'is-dragging': draggingVolume }"
-            data-np-volume-bar
-          >
-            <button
-              type="button"
-              class="np-vol-icon-btn am-tap"
-              :aria-label="volumeLevel <= 0.01 ? '取消静音' : '静音'"
-              @click.stop="onTapVolumeMuteToggle"
-            >
-              <Icon
-                :icon="volumeLevel <= 0.01 ? iconVolumeOff : iconVolume2"
-                class="w-[15px] h-[15px]"
-              />
-            </button>
-            <div
-              ref="volumeTrackRef"
-              class="np-vol-hit"
-              role="slider"
-              aria-label="音量"
-              :aria-valuemin="0"
-              :aria-valuemax="100"
-              :aria-valuenow="Math.round(volumeLevel * 100)"
-              @pointerdown="onVolumePointerDown"
-              @pointermove="onVolumePointerMove"
-              @pointerup="finishVolumeDrag"
-              @pointercancel="finishVolumeDrag"
-            >
-              <div class="np-vol-track" :class="{ 'is-dragging': draggingVolume }">
-                <div class="np-vol-fill" :style="{ width: `${(volumeLevel * 100).toFixed(2)}%` }" />
-              </div>
-            </div>
-            <button
-              type="button"
-              class="np-vol-icon-btn am-tap"
-              aria-label="增大音量"
-              @click.stop="onTapVolumeMaxStep"
-            >
-              <Icon :icon="iconVolume" class="w-[16px] h-[16px]" />
             </button>
           </div>
 
@@ -3164,6 +3044,13 @@ onUnmounted(() => {
   border-color: rgba(255, 255, 255, 0.36);
 }
 
+.np-glass-chip-lit {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.96);
+  color: #101420;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
 .np-stage-host {
   position: relative;
   flex: 1;
@@ -3223,8 +3110,8 @@ onUnmounted(() => {
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 24px 8px;
+  gap: 10px;
+  padding: 6px 20px 8px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -3318,7 +3205,7 @@ onUnmounted(() => {
 
 .np-pane-lyrics {
   padding-top: 68px;
-  padding-bottom: calc(var(--safe-bottom) + 244px);
+  padding-bottom: calc(var(--safe-bottom) + 198px);
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0px,
@@ -3341,11 +3228,11 @@ onUnmounted(() => {
 }
 
 .np-pane-lyrics.is-appearance-open {
-  padding-bottom: calc(var(--safe-bottom) + 46vh);
+  padding-bottom: calc(var(--safe-bottom) + 34vh);
 }
 
 .np-pane-queue {
-  padding-bottom: calc(var(--safe-bottom) + 232px);
+  padding-bottom: calc(var(--safe-bottom) + 188px);
 }
 
 .np-pane.is-active {
@@ -3364,8 +3251,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 16px;
-  padding: 8px 28px calc(var(--safe-bottom) + 238px);
+  gap: 18px;
+  padding: 8px 28px calc(var(--safe-bottom) + 196px);
 }
 
 .np-artwork-wrap {
@@ -3482,6 +3369,17 @@ onUnmounted(() => {
   justify-content: center;
 }
 
+.np-mini-circle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .np-controls {
   position: absolute;
   left: 0;
@@ -3569,67 +3467,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-evenly;
-  margin: 8px 0 6px;
-}
-
-.np-volume-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 2px;
-  margin: 2px 0 8px;
-  color: rgba(255, 255, 255, 0.54);
-  transition: color 180ms ease;
-}
-
-.np-volume-bar.is-dragging {
-  color: rgba(255, 255, 255, 0.94);
-}
-
-.np-vol-icon-btn {
-  width: 24px;
-  height: 24px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.np-vol-hit {
-  flex: 1;
-  min-width: 0;
-  padding: 10px 0;
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-}
-
-.np-vol-track {
-  position: relative;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
-  overflow: hidden;
-  transition: height 190ms var(--spring-ease);
-}
-
-.np-vol-track.is-dragging {
-  height: 11px;
-}
-
-.np-vol-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  transition: background-color 160ms ease;
-}
-
-.np-vol-track.is-dragging .np-vol-fill {
-  background: rgba(255, 255, 255, 0.98);
+  margin: 12px 0 10px;
 }
 
 .np-skip-btn,

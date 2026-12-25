@@ -128,7 +128,7 @@ describe('MELUNE v2.8.6 — Community Fixes, Speed-Raced Updaters, Flat Settings
     expect(rustHttp).toContain('detect_system_http_proxy');
 
     const androidUpdater = readText('android/app/src/main/java/com/xhd2005/puretone/plugins/EchoSystemPlugin.kt');
-    expect(androidUpdater).toContain('bytes=0-1023');
+    expect(androidUpdater).toContain('bytes=0-196607');
     expect(androidUpdater).toContain('skipLabels');
     expect(androidUpdater).toContain('Range');
     expect(androidUpdater).toContain('0x50'); // PK zip magic check
@@ -163,8 +163,7 @@ describe('MELUNE v2.8.6 — Community Fixes, Speed-Raced Updaters, Flat Settings
 
     const mobileSettings = readText('src/components/SettingsTabPanel.vue');
     expect(mobileSettings).toContain('data-settings-flat-page');
-    expect(mobileSettings).not.toContain('activeSubPage');
-    expect(mobileSettings).not.toContain('data-settings-subpage-header');
+    expect(mobileSettings).toContain('data-settings-directory');
     expect(mobileSettings).not.toContain('replaySplash');
     expect(mobileSettings).not.toContain('data-bg-diag-panel');
     expect(mobileSettings).not.toContain('data-backup-json-textarea');
@@ -203,7 +202,7 @@ describe('MELUNE v2.8.6 — Community Fixes, Speed-Raced Updaters, Flat Settings
   });
 
   it('6. Aligns all 4-platform version metadata & changelogs to 2.8.6 (versionCode 98)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
@@ -212,13 +211,13 @@ describe('MELUNE v2.8.6 — Community Fixes, Speed-Raced Updaters, Flat Settings
     const clMobile = readText('CHANGELOG.md');
     const clDesktop = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.9');
-    expect(tauriConf.version).toBe('2.8.7-beta.9');
-    expect(cargoToml).toContain('version = "2.8.7-beta.9"');
-    expect(gradle).toContain('versionCode 101');
-    expect(gradle).toContain('versionName "2.8.7-beta.9"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 101;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.8.7-beta.9;');
+    expect(pkg.version).toBe('2.9.0-beta.1');
+    expect(tauriConf.version).toBe('2.9.0-beta.1');
+    expect(cargoToml).toContain('version = "2.9.0-beta.1"');
+    expect(gradle).toContain('versionCode 102');
+    expect(gradle).toContain('versionName "2.9.0-beta.1"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 102;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0-beta.1;');
     expect(clMobile).toContain('## v2.8.6');
     expect(clDesktop).toContain('## desktop-v2.8.6');
   });

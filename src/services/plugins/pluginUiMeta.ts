@@ -14,6 +14,11 @@ import iconDownload from '@iconify/icons-tabler/download';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconMicrophone2 from '@iconify/icons-tabler/microphone-2';
 import iconHeadphones from '@iconify/icons-tabler/headphones';
+import iconRadio from '@iconify/icons-tabler/radio';
+import iconMessageCircle from '@iconify/icons-tabler/message-circle';
+import iconDisc from '@iconify/icons-tabler/disc';
+import iconServer from '@iconify/icons-tabler/server';
+import iconBrandYoutube from '@iconify/icons-tabler/brand-youtube';
 import type { MelunePermission, MelunePluginManifest } from './types';
 
 export interface PluginVisualIdentity {
@@ -80,6 +85,21 @@ export function resolvePluginVisual(manifest: Pick<MelunePluginManifest, 'icon' 
   }
   if (iconKey === 'moon') {
     return makeVisual(iconMoon, '#312e81', '#6366f1', '实用工具');
+  }
+  if (iconKey === 'radio') {
+    return makeVisual(iconRadio, '#0ea5e9', '#6366f1', '开源电台');
+  }
+  if (iconKey === 'message-circle' || iconKey === 'comments') {
+    return makeVisual(iconMessageCircle, '#ec4899', '#8b5cf6', '多源热评');
+  }
+  if (iconKey === 'server' || iconKey === 'nas') {
+    return makeVisual(iconServer, '#2563eb', '#06b6d4', '私有曲库');
+  }
+  if (iconKey === 'disc' || iconKey === 'vinyl') {
+    return makeVisual(iconDisc, '#8b5cf6', '#3456be', '专辑封面');
+  }
+  if (iconKey === 'brand-youtube' || iconKey === 'youtube') {
+    return makeVisual(iconBrandYoutube, '#ef4444', '#f97316', '视频音轨');
   }
   if (iconKey === 'wand' || cat === 'lyrics') {
     return makeVisual(iconKey === 'wand' ? iconWand : iconSparkles, '#8b5cf6', '#ec4899', '歌词增强');

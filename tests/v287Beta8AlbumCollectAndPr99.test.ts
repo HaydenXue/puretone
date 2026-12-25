@@ -62,7 +62,7 @@ describe('MELUNE v2.8.7-beta.8 — Issue #91 Album Re-Collection (source=2), Com
   });
 
   it('4. Aligns all 4-platform descriptors and changelogs to 2.8.7-beta.8 (versionCode 100) with contributor credit', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -72,14 +72,14 @@ describe('MELUNE v2.8.7-beta.8 — Issue #91 Album Re-Collection (source=2), Com
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.9');
-    expect(tauri.version).toBe('2.8.7-beta.9');
-    expect(cargo).toContain('version = "2.8.7-beta.9"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.9"');
-    expect(gradle).toContain('versionCode 101');
-    expect(gradle).toContain('versionName "2.8.7-beta.9"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 101;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.9;');
+    expect(pkg.version).toBe('2.9.0-beta.1');
+    expect(tauri.version).toBe('2.9.0-beta.1');
+    expect(cargo).toContain('version = "2.9.0-beta.1"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.1"');
+    expect(gradle).toContain('versionCode 102');
+    expect(gradle).toContain('versionName "2.9.0-beta.1"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 102;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.1;');
     expect(changelog).toContain('## v2.8.7-beta.8');
     expect(changelog).toContain('@kestrenuke');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.8');

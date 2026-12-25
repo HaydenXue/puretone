@@ -20,6 +20,7 @@ import iconArrowsMaximize from '@iconify/icons-tabler/arrows-maximize';
 import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconPhoto from '@iconify/icons-tabler/photo';
+import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
 import type { Song, SongComment } from '@/types/music';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { formatCommentTime, parseFloorReplyContent, replaceKugouEmoticons } from '@/utils/commentFormat';
@@ -30,6 +31,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import KrcLyricsView from '@/components/KrcLyricsView.vue';
+import LyricAppearancePopover from '@/components/LyricAppearancePopover.vue';
 import DesktopSegmentedGlider from './components/DesktopSegmentedGlider.vue';
 import { useDesktopStore, type DesktopInspectorTab } from './desktopState';
 import { useDesktopVirtualList } from './useDesktopVirtualList';
@@ -90,6 +92,39 @@ const formattedOffset = computed(() => {
   const sec = currentLyricOffsetMs.value / 1000;
   if (Math.abs(sec) < 0.05) return '0.0s';
   return `${sec > 0 ? '+' : ''}${sec.toFixed(1)}s`;
+});
+
+const inspectorLyricToolsOpen = ref(false);
+
+watch(
+  () => [desktop.inspectorOpen, desktop.inspectorTab] as const,
+  ([open, tab]) => {
+    if (!open || tab !== 'lyrics') {
+      inspectorLyricToolsOpen.value = false;
+    }
+  },
+);
+
+const showInspectorLyricsMist = computed(
+  () =>
+    Boolean(player.currentSong) &&
+    !settings.desktopLowGpuMode &&
+    settings.liquidGlassPreset !== 'off',
+);
+
+const inspectorLyricsMistStyle = computed(() => {
+  const colors = player.palette?.fluidColors || ['#233b86', '#192458', '#0e1638', '#241948'];
+  const c0 = colors[0] || '#233b86';
+  const c1 = colors[1] || '#192458';
+  const c2 = colors[2] || '#0e1638';
+  return {
+    background: [
+      `radial-gradient(ellipse 92% 62% at 18% 12%, ${c0} 0%, transparent 72%)`,
+      `radial-gradient(ellipse 84% 58% at 86% 42%, ${c1} 0%, transparent 74%)`,
+      `radial-gradient(ellipse 96% 64% at 44% 92%, ${c2} 0%, transparent 76%)`,
+    ].join(', '),
+    opacity: settings.isDark ? '0.32' : '0.13',
+  };
 });
 
 // ==================== TAB 2: VIRTUALIZED POINTER-DRAG QUEUE ====================
@@ -752,48 +787,45 @@ onUnmounted(() => {
         v-if="desktop.inspectorTab === 'lyrics'"
         class="flex-1 min-h-0 flex flex-col relative"
         data-desktop-inspector-lyrics
+        @mousedown="inspectorLyricToolsOpen = false"
         @contextmenu.prevent.stop="openInspectorSongContextMenu"
       >
+        <!-- Subtle Cover-Tinted Atmospheric Mist Layer (disabled in Low-GPU / liquidGlassPreset === 'off') -->
+        <div
+          v-if="showInspectorLyricsMist"
+          class="pointer-events-none absolute inset-0 overflow-hidden z-0 transition-opacity duration-500"
+          :style="inspectorLyricsMistStyle"
+          aria-hidden="true"
+          data-inspector-lyrics-mist
+        />
+
         <div
           v-if="player.currentSong"
-          class="px-3 py-2 flex items-center justify-between gap-2 border-b border-[var(--hairline)] shrink-0"
+          class="relative z-10 px-3 py-2 flex items-center justify-between gap-2 border-b border-[var(--hairline)] shrink-0"
         >
-          <div class="flex items-center gap-1">
-            <span class="text-[11px] text-[var(--text-tertiary)] mr-0.5">{{ t('desktop.inspector.lyricOffset') }}</span>
+          <div class="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
-              class="h-6 px-1.5 rounded-md border border-[var(--hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer tabular-nums"
-              @click="settings.adjustLyricOffset(currentTrackKey, -500)"
+              class="h-6.5 px-2.5 rounded-full border text-[11px] font-bold cursor-pointer transition-colors"
+              :class="
+                settings.showTranslation
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/32'
+                  : 'bg-transparent text-[var(--text-tertiary)] border-[var(--hairline)] hover:text-[var(--text-primary)]'
+              "
+              :title="t('desktop.settings.showTrans')"
+              data-inspector-translation-btn
+              @click="settings.showTranslation = !settings.showTranslation"
             >
-              -0.5s
+              译
             </button>
-            <button
-              type="button"
-              class="h-6 px-2 rounded-md border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[11px] font-bold tabular-nums cursor-pointer"
-              :class="currentLyricOffsetMs !== 0 ? 'am-accent-text' : 'text-[var(--text-tertiary)]'"
-              :title="t('desktop.inspector.lyricOffsetReset')"
-              @click="settings.resetLyricOffset(currentTrackKey)"
-            >
-              {{ formattedOffset }}
-            </button>
-            <button
-              type="button"
-              class="h-6 px-1.5 rounded-md border border-[var(--hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer tabular-nums"
-              @click="settings.adjustLyricOffset(currentTrackKey, 500)"
-            >
-              +0.5s
-            </button>
-          </div>
-
-          <div class="flex items-center gap-1">
             <button
               v-if="player.lyrics.hasRomanization"
               type="button"
-              class="h-6 px-2 rounded-md border text-[11px] font-bold cursor-pointer transition-colors"
+              class="h-6.5 px-2.5 rounded-full border text-[11px] font-bold cursor-pointer transition-colors"
               :class="
                 settings.showRomanization
-                  ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/30'
-                  : 'bg-transparent text-[var(--text-tertiary)] border-[var(--hairline)]'
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/32'
+                  : 'bg-transparent text-[var(--text-tertiary)] border-[var(--hairline)] hover:text-[var(--text-primary)]'
               "
               title="音译 / 罗马音"
               data-inspector-romanization-btn
@@ -802,20 +834,21 @@ onUnmounted(() => {
               音
             </button>
             <button
+              v-if="currentLyricOffsetMs !== 0"
               type="button"
-              class="h-6 px-2 rounded-md border text-[11px] font-bold cursor-pointer transition-colors"
-              :class="
-                settings.showTranslation
-                  ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/30'
-                  : 'bg-transparent text-[var(--text-tertiary)] border-[var(--hairline)]'
-              "
-              @click="settings.showTranslation = !settings.showTranslation"
+              class="h-6 px-2 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/12 am-accent-text text-[10.5px] font-bold tabular-nums cursor-pointer shrink-0"
+              title="当前已设置歌词偏移，点击打开歌词工具"
+              @mousedown.stop
+              @click.stop="inspectorLyricToolsOpen = !inspectorLyricToolsOpen"
             >
-              {{ t('desktop.inspector.translation') }}
+              {{ formattedOffset }}
             </button>
+          </div>
+
+          <div class="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              class="h-6 w-6 rounded-md border flex items-center justify-center cursor-pointer transition-colors"
+              class="h-6.5 w-6.5 rounded-full border flex items-center justify-center cursor-pointer transition-colors"
               :class="
                 desktop.desktopLyricsState.visible
                   ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/30'
@@ -828,19 +861,44 @@ onUnmounted(() => {
             </button>
             <button
               type="button"
-              class="h-6 w-6 rounded-md border border-[var(--hairline)] bg-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)]/40 flex items-center justify-center cursor-pointer transition-colors"
+              class="h-6.5 w-6.5 rounded-full border border-[var(--hairline)] bg-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)]/40 flex items-center justify-center cursor-pointer transition-colors"
               :title="t('desktop.stage.lyricPoster')"
               data-inspector-lyric-poster-btn
               @click="openLyricPosterFromInspector"
             >
               <Icon :icon="iconPhoto" class="w-3.5 h-3.5" />
             </button>
+            <button
+              type="button"
+              class="h-6.5 px-2.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              :class="
+                inspectorLyricToolsOpen
+                  ? 'bg-[var(--dt-selected-row)] am-accent-text border-[var(--accent)]/35'
+                  : 'bg-transparent text-[var(--text-secondary)] border-[var(--hairline)] hover:text-[var(--text-primary)] hover:border-[var(--accent)]/35'
+              "
+              title="歌词工具（时间轴微调 / 歌词源 / 排版样式）"
+              data-inspector-lyric-tools-btn
+              @mousedown.stop
+              @click.stop="inspectorLyricToolsOpen = !inspectorLyricToolsOpen"
+            >
+              <Icon :icon="iconAdjustmentsHorizontal" class="w-3.5 h-3.5 shrink-0" />
+              <span>工具</span>
+            </button>
           </div>
+        </div>
+
+        <!-- Anchored Redesigned Lyric Tools Popover -->
+        <div v-if="player.currentSong" class="absolute right-2.5 top-[44px] z-[60]">
+          <LyricAppearancePopover
+            :open="inspectorLyricToolsOpen"
+            variant="inspector"
+            @close="inspectorLyricToolsOpen = false"
+          />
         </div>
 
         <div
           v-if="!player.currentSong"
-          class="flex-1 flex flex-col items-center justify-center gap-3 text-[var(--text-tertiary)] px-6 text-center"
+          class="relative z-[1] flex-1 flex flex-col items-center justify-center gap-3 text-[var(--text-tertiary)] px-6 text-center"
         >
           <div class="w-20 h-20 rounded-[16px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] flex items-center justify-center shadow-xs">
             <Icon :icon="iconMusic" class="w-8 h-8 opacity-45" />
@@ -857,7 +915,7 @@ onUnmounted(() => {
             开启私人 FM 漫游
           </button>
         </div>
-        <div v-else class="flex-1 min-h-0 px-2 pb-3">
+        <div v-else class="relative z-[1] flex-1 min-h-0 px-2 pb-3">
           <KrcLyricsView
             :active="desktop.inspectorOpen && desktop.inspectorTab === 'lyrics'"
             :compact="true"

@@ -34,6 +34,12 @@ const ALLOWED_WEB_AUTH_SUFFIXES = [
   '163.com',
   'qq.com',
   'gtimg.cn',
+  'bilibili.com',
+  'kuwo.cn',
+  'migu.cn',
+  'youtube.com',
+  'google.com',
+  'spotify.com',
 ];
 
 export function isAllowedWebAuthUrl(rawUrl: string): boolean {

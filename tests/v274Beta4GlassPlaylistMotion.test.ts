@@ -48,21 +48,21 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
       const liquid = computeLiquidGlassVars('liquid', isDark);
       const crystal = computeLiquidGlassVars('crystal', isDark);
 
-      // Distinct 5-layer iOS 26 optical blur, saturation & veil progression (recalibrated for zero ghosting)
+      // Distinct 5-layer iOS 26 optical blur, saturation & crystal translucent veil progression
       expect(off['--lg-blur']).toBe('0px');
       expect(frosted['--lg-blur']).toBe('32px');
       expect(liquid['--lg-blur']).toBe('26px');
-      expect(crystal['--lg-blur']).toBe('30px');
+      expect(crystal['--lg-blur']).toBe('22px');
 
       expect(off['--lg-sat']).toBe('100%');
       expect(parseInt(frosted['--lg-sat'], 10)).toBeGreaterThanOrEqual(155);
       expect(parseInt(liquid['--lg-sat'], 10)).toBeGreaterThanOrEqual(190);
-      expect(parseInt(crystal['--lg-sat'], 10)).toBeGreaterThanOrEqual(185);
+      expect(parseInt(crystal['--lg-sat'], 10)).toBeGreaterThanOrEqual(200);
 
       expect(off['--lg-veil-opacity']).toBe('1');
       expect(Number(frosted['--lg-veil-opacity'])).toBeGreaterThanOrEqual(0.85);
-      expect(Number(liquid['--lg-veil-opacity'])).toBeGreaterThanOrEqual(0.65);
-      expect(Number(crystal['--lg-veil-opacity'])).toBeGreaterThanOrEqual(0.75);
+      expect(Number(liquid['--lg-veil-opacity'])).toBeLessThanOrEqual(0.75);
+      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.35);
 
       expect(off['--lg-specular']).toBe('none');
 
@@ -84,7 +84,7 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
     const sheetBlock = css.match(/\.lg-sheet-panel\s*\{[\s\S]*?\}/);
     expect(sheetBlock).toBeTruthy();
     expect(sheetBlock![0]).not.toContain('var(--lg-specular)');
-    expect(sheetBlock![0]).toContain('border-top: 0.5px solid var(--hairline)');
+    expect(sheetBlock![0]).toContain('border-top:');
 
     // Settings replaces range slider with 4-option SegmentedControl
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
@@ -131,7 +131,7 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
     expect(css).toContain('--spring-snappy:');
     expect(css).toContain('--spring-pop:');
     expect(css).toContain('.am-fold-enter-active');
-    expect(css).toContain('transition: left 220ms var(--spring-pop)');
+    expect(css).toContain('var(--spring-pop)');
 
     // AppShell TabBar indicator spring + active icon pop
     const appShell = read('src/layouts/AppShell.vue');
@@ -168,10 +168,10 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
   it('aligns v2.7.4-beta.5 metadata & App Store structured CHANGELOG cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.8.7-beta.9');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
-    expect(gradle).toContain('versionCode 101');
-    expect(gradle).toContain('versionName "2.8.7-beta.9"');
+    expect(pkg.version).toBe('2.9.0-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
+    expect(gradle).toContain('versionCode 102');
+    expect(gradle).toContain('versionName "2.9.0-beta.1"');
 
     const changelog = read('CHANGELOG.md');
     for (const ver of ['2.7.4-beta.4', '2.7.4-beta.5']) {

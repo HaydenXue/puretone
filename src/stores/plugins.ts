@@ -53,6 +53,9 @@ import {
   type MelunePlayerFooterIcon,
   type MelunePluginManifest,
   type MelunePluginPresentation,
+  type MeluneSourceWorkspaceDescriptor,
+  type MeluneSourceWorkspaceHomeFeed,
+  type MeluneSourceWorkspaceProfile,
   type SavedPluginRegistry,
 } from '@/services/plugins/types';
 
@@ -144,6 +147,12 @@ export function isDefaultRegistryEntry(reg: Pick<SavedPluginRegistry, 'id' | 'ur
   );
 }
 
+export interface ResolvedSourceWorkspaceItem extends MeluneSourceWorkspaceDescriptor {
+  key: string;
+  pluginId: string;
+  pluginName: string;
+}
+
 export const usePluginsStore = defineStore('plugins', () => {
   const registries = ref<SavedPluginRegistry[]>([]);
   const installed = ref<InstalledMelunePlugin[]>([]);
@@ -174,6 +183,95 @@ export const usePluginsStore = defineStore('plugins', () => {
   const libraryDismissedIds = ref<string[]>([]);
   const lastAutoSyncAt = ref(0);
   const runtimeTick = ref(0);
+  const availableSourceWorkspaces = ref<ResolvedSourceWorkspaceItem[]>([]);
+  const workspaceHomeFeed = ref<MeluneSourceWorkspaceHomeFeed | null>(null);
+  const workspaceProfile = ref<MeluneSourceWorkspaceProfile | null>(null);
+  const workspaceLoading = ref(false);
+  let workspaceSyncSeq = 0;
+
+  async function refreshAvailableWorkspaces() {
+    if (safeMode.value) {
+      availableSourceWorkspaces.value = [];
+      return;
+    }
+    const items = await pluginRuntime.listSourceWorkspaces().catch(() => []);
+    availableSourceWorkspaces.value = items;
+    const settings = useSettingsStore();
+    const curKey = String(settings.activeSourceWorkspace || 'builtin').trim();
+    if (curKey !== 'builtin' && !items.some((w) => w.key === curKey)) {
+      settings.activeSourceWorkspace = 'builtin';
+      workspaceHomeFeed.value = null;
+      workspaceProfile.value = null;
+    }
+  }
+
+  const activeWorkspaceKey = computed<string>(() => {
+    const settings = useSettingsStore();
+    const raw = String(settings.activeSourceWorkspace || 'builtin').trim();
+    if (!raw || raw === 'builtin') return 'builtin';
+    if (availableSourceWorkspaces.value.some((w) => w.key === raw)) return raw;
+    return 'builtin';
+  });
+
+  const activeWorkspace = computed<ResolvedSourceWorkspaceItem | null>(() => {
+    const key = activeWorkspaceKey.value;
+    if (key === 'builtin') return null;
+    return availableSourceWorkspaces.value.find((w) => w.key === key) || null;
+  });
+
+  async function refreshActiveWorkspace(force = false) {
+    const ws = activeWorkspace.value;
+    if (!ws) {
+      workspaceHomeFeed.value = null;
+      workspaceProfile.value = null;
+      workspaceLoading.value = false;
+      return;
+    }
+    const seq = ++workspaceSyncSeq;
+    workspaceLoading.value = true;
+    try {
+      const [feed, prof] = await Promise.all([
+        pluginRuntime.getSourceWorkspaceHomeFeed(ws.pluginId, ws.id, { force }).catch(() => null),
+        pluginRuntime.getSourceWorkspaceProfile(ws.pluginId, ws.id).catch(() => null),
+      ]);
+      if (seq !== workspaceSyncSeq) return;
+      workspaceHomeFeed.value = feed;
+      workspaceProfile.value = prof;
+      const latest = await pluginRuntime.listSourceWorkspaces().catch(() => null);
+      if (seq === workspaceSyncSeq && Array.isArray(latest)) {
+        availableSourceWorkspaces.value = latest;
+      }
+    } finally {
+      if (seq === workspaceSyncSeq) {
+        workspaceLoading.value = false;
+      }
+    }
+  }
+
+  async function setActiveWorkspace(key: string) {
+    const clean = String(key || 'builtin').trim() || 'builtin';
+    const settings = useSettingsStore();
+    if (clean !== 'builtin' && !availableSourceWorkspaces.value.some((w) => w.key === clean)) {
+      settings.activeSourceWorkspace = 'builtin';
+      workspaceHomeFeed.value = null;
+      workspaceProfile.value = null;
+      return;
+    }
+    settings.activeSourceWorkspace = clean;
+    if (clean === 'builtin') {
+      workspaceHomeFeed.value = null;
+      workspaceProfile.value = null;
+      return;
+    }
+    await refreshActiveWorkspace(false);
+  }
+
+  async function dispatchActiveWorkspaceAction(action: string, payload?: Record<string, unknown>) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    await pluginRuntime.dispatchSourceWorkspaceAction(ws.pluginId, ws.id, action, payload);
+    await refreshActiveWorkspace(true);
+  }
 
   let hydrated = false;
   let unsubStatus: (() => void) | null = null;
@@ -893,6 +991,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     if (!unsubStatus) {
       unsubStatus = pluginRuntime.subscribeStatus(() => {
         runtimeTick.value += 1;
+        void refreshAvailableWorkspaces();
       });
     }
     if (!unsubPanel) {
@@ -1110,6 +1209,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
     await echoSystem.kvSetJson(SAFE_MODE_KEY, { enabled: safeMode.value });
     runtimeTick.value += 1;
+    void refreshAvailableWorkspaces();
   }
 
   async function addOrRefreshRegistry(rawUrl: string): Promise<SavedPluginRegistry> {
@@ -1804,6 +1904,50 @@ export const usePluginsStore = defineStore('plugins', () => {
       await pluginRuntime.unloadPlugin(pluginId);
     }
     runtimeTick.value += 1;
+    void refreshAvailableWorkspaces();
+  }
+
+  async function batchSetPluginsEnabled(pluginIds: readonly string[], enabled: boolean): Promise<number> {
+    const idSet = new Set(pluginIds.map((x) => String(x || '').trim()).filter(Boolean));
+    if (!idSet.size) return 0;
+    let changed = 0;
+    bindHostBridge();
+    const toLoad: InstalledMelunePlugin[] = [];
+    const toUnload: string[] = [];
+    for (let i = 0; i < installed.value.length; i += 1) {
+      const item = installed.value[i];
+      if (!idSet.has(item.manifest.id) || item.enabled === enabled) continue;
+      const updated: InstalledMelunePlugin = { ...item, enabled };
+      installed.value.splice(i, 1, updated);
+      changed += 1;
+      if (enabled && !safeMode.value) toLoad.push(updated);
+      else toUnload.push(item.manifest.id);
+    }
+    if (!changed) return 0;
+    await echoSystem.kvSetJson(INSTALLED_KEY, installed.value);
+    for (const u of toUnload) {
+      if (carActivePluginId.value === u) carActivePluginId.value = '';
+      await pluginRuntime.unloadPlugin(u).catch(() => {});
+    }
+    for (const l of toLoad) {
+      await pluginRuntime.loadPlugin(l).catch(() => {});
+    }
+    runtimeTick.value += 1;
+    await refreshAvailableWorkspaces();
+    return changed;
+  }
+
+  async function batchUninstallPlugins(pluginIds: readonly string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(pluginIds.map((x) => String(x || '').trim()).filter(Boolean)));
+    if (!uniqueIds.length) return 0;
+    let removed = 0;
+    for (const id of uniqueIds) {
+      if (!installed.value.some((p) => p.manifest.id === id)) continue;
+      await uninstallPlugin(id);
+      removed += 1;
+    }
+    await refreshAvailableWorkspaces();
+    return removed;
   }
 
   async function clearPluginStorage(pluginId: string): Promise<number> {
@@ -2054,6 +2198,18 @@ export const usePluginsStore = defineStore('plugins', () => {
     cancelInstallReview,
     confirmPendingInstall,
     togglePluginEnabled,
+    batchSetPluginsEnabled,
+    batchUninstallPlugins,
+    availableSourceWorkspaces,
+    activeWorkspaceKey,
+    activeWorkspace,
+    workspaceHomeFeed,
+    workspaceProfile,
+    workspaceLoading,
+    refreshAvailableWorkspaces,
+    refreshActiveWorkspace,
+    setActiveWorkspace,
+    dispatchActiveWorkspaceAction,
     clearPluginStorage,
     uninstallPlugin,
     handleDeepLinkUri,

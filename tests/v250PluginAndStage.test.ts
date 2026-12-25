@@ -252,7 +252,9 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
       'melune-lx-source-adapter',
       'melune-lyric-cleaner',
       'melune-media-server',
+      'melune-motion-cover',
       'melune-playlist-import',
+      'melune-radio-ambience',
     ]);
 
     pluginRuntime.setHostBridge({
@@ -303,9 +305,9 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
           { startMs: 5000, endMs: 8000, text: '窗外的麻雀 在电线杆上多嘴' },
           { startMs: 9000, endMs: 12000, text: '你说这一句 很有夏天的感觉' },
         ],
-        hasWordTiming: false,
+        hasWordTiming: true,
         hasTranslation: false,
-        source: 'kugou-lrc',
+        source: 'kugou-krc',
       },
       { id: '2', hash: 'h', title: '七里香', artist: '周杰伦', album: '', coverUrl: '', duration: 299 },
     );

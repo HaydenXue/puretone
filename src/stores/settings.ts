@@ -179,6 +179,7 @@ export interface PersistedSettings {
   ignoreBriefAudioFocusLoss?: boolean;
   macosMenuBarLyrics?: boolean;
   audioSourcePriority?: string[];
+  activeSourceWorkspace?: string;
 }
 
 const STORAGE_KEY = 'settings.v1';
@@ -269,6 +270,7 @@ const DEFAULTS: PersistedSettings = {
   ignoreBriefAudioFocusLoss: false,
   macosMenuBarLyrics: true,
   audioSourcePriority: ['kugou'],
+  activeSourceWorkspace: 'builtin',
 };
 
 export function sanitizeCarUiScale(raw: unknown): CarUiScaleMode {
@@ -594,6 +596,20 @@ export const useSettingsStore = defineStore('settings', () => {
   const ignoreBriefAudioFocusLoss = ref<boolean>(DEFAULTS.ignoreBriefAudioFocusLoss ?? false);
   const macosMenuBarLyrics = ref<boolean>(DEFAULTS.macosMenuBarLyrics ?? true);
   const audioSourcePriority = ref<string[]>(['kugou']);
+  const activeSourceWorkspace = ref<string>(DEFAULTS.activeSourceWorkspace ?? 'builtin');
+
+  function syncRegistryNetworkPrefs() {
+    void import('@/services/plugins/registryClient')
+      .then((mod: any) => {
+        if (typeof mod?.setRegistryNetworkConfig === 'function') {
+          mod.setRegistryNetworkConfig({
+            mirrorMode: updateMirrorMode.value,
+            customMirror: customUpdateMirror.value,
+          });
+        }
+      })
+      .catch(() => {});
+  }
 
   function getEffectiveAudioSourceOrder(activePluginIds: string[]): string[] {
     const activeSet = new Set(activePluginIds.map((x) => String(x || '').trim()).filter(Boolean));
@@ -1067,6 +1083,11 @@ export const useSettingsStore = defineStore('settings', () => {
     macosMenuBarLyrics.value =
       typeof saved.macosMenuBarLyrics === 'boolean' ? saved.macosMenuBarLyrics : true;
     audioSourcePriority.value = sanitizeAudioSourcePriority(saved.audioSourcePriority);
+    activeSourceWorkspace.value =
+      typeof saved.activeSourceWorkspace === 'string' && saved.activeSourceWorkspace.trim()
+        ? saved.activeSourceWorkspace.trim()
+        : 'builtin';
+    syncRegistryNetworkPrefs();
     if (isDesktopRuntime()) {
       void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
     }
@@ -1212,8 +1233,10 @@ export const useSettingsStore = defineStore('settings', () => {
       enableOpticalGlassRefraction,
       ignoreBriefAudioFocusLoss,
       audioSourcePriority,
+      activeSourceWorkspace,
     ],
     () => {
+      syncRegistryNetworkPrefs();
       applyDesktopVisualPrefs();
       void persist();
     },
@@ -1353,6 +1376,7 @@ export const useSettingsStore = defineStore('settings', () => {
       ignoreBriefAudioFocusLoss: ignoreBriefAudioFocusLoss.value,
       macosMenuBarLyrics: macosMenuBarLyrics.value,
       audioSourcePriority: sanitizeAudioSourcePriority(audioSourcePriority.value),
+      activeSourceWorkspace: activeSourceWorkspace.value || 'builtin',
     };
   }
 
@@ -1548,6 +1572,10 @@ export const useSettingsStore = defineStore('settings', () => {
     if (Array.isArray(saved.audioSourcePriority)) {
       audioSourcePriority.value = sanitizeAudioSourcePriority(saved.audioSourcePriority);
     }
+    if (typeof saved.activeSourceWorkspace === 'string' && saved.activeSourceWorkspace.trim()) {
+      activeSourceWorkspace.value = saved.activeSourceWorkspace.trim();
+    }
+    syncRegistryNetworkPrefs();
     mobileHiddenTabs.value = [];
     applyThemeClass();
     applyLiquidGlassToDocument(liquidGlassPreset.value, isDark.value);
@@ -1796,6 +1824,7 @@ export const useSettingsStore = defineStore('settings', () => {
     ignoreBriefAudioFocusLoss,
     macosMenuBarLyrics,
     audioSourcePriority,
+    activeSourceWorkspace,
     getEffectiveAudioSourceOrder,
     moveAudioSourcePriority,
     promoteAudioSourceToTop,

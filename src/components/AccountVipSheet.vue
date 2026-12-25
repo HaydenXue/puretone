@@ -7,6 +7,8 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconCrown from '@iconify/icons-tabler/crown';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconDevices from '@iconify/icons-tabler/devices';
+import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconMusic from '@iconify/icons-tabler/music';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
@@ -19,6 +21,9 @@ import ListeningStatsChart from './ListeningStatsChart.vue';
 import PluginHubTab from './PluginHubTab.vue';
 import SettingsTabPanel from './SettingsTabPanel.vue';
 import LoginDevicesSheet from './LoginDevicesSheet.vue';
+import SegmentedControl from './SegmentedControl.vue';
+import AmbientHorizonGlow from './AmbientHorizonGlow.vue';
+import SourceWorkspacePill from './SourceWorkspacePill.vue';
 
 type ProfileSectionTab = 'profile' | 'plugins' | 'settings';
 
@@ -59,20 +64,6 @@ const activeTabIndex = computed(() => {
 
 const paneTransition = useApplePaneTransition(activeTabIndex);
 
-const tabThumbStyle = computed(() => {
-  const idx = activeTabIndex.value;
-  const leftPct = ((idx * 100) / 3).toFixed(4);
-  const leftOffset = 4 - (idx * 8) / 3;
-  const leftExpr =
-    leftOffset >= 0
-      ? `calc(${leftPct}% + ${leftOffset.toFixed(3)}px)`
-      : `calc(${leftPct}% - ${Math.abs(leftOffset).toFixed(3)}px)`;
-  return {
-    width: 'calc(33.3333% - 2.667px)',
-    left: leftExpr,
-  };
-});
-
 function onPluginsScroll(e: Event) {
   const el = e.target as HTMLElement | null;
   if (el) plugins.saveHubScrollTop(el.scrollTop);
@@ -112,9 +103,21 @@ watch(
       if (accounts.activeAccount) {
         void accounts.refreshAccountProfile(accounts.activeAccount.userid);
       }
+      if (plugins.activeWorkspace) {
+        void plugins.refreshActiveWorkspace(false);
+      }
     }
   },
   { immediate: true },
+);
+
+watch(
+  () => plugins.activeWorkspaceKey,
+  (key) => {
+    if (ui.accountSheetOpen && key !== 'builtin') {
+      void plugins.refreshActiveWorkspace(false);
+    }
+  },
 );
 
 const activeAcc = computed(() => accounts.activeAccount);
@@ -195,12 +198,13 @@ const compactMetaLine = computed(() => {
       <div class="lg-sheet-slide" @click.stop>
         <div
           :ref="dragSheet.setSheetEl"
-          class="lg-sheet-panel lg-sheet-wide w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden"
+          class="lg-sheet-panel lg-sheet-wide w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden relative"
           :style="dragSheet.sheetStyle.value"
         >
+          <AmbientHorizonGlow :accent-override="plugins.activeWorkspace?.accentColor || ''" compact />
           <!-- 120fps GPU-Draggable Handle, Header & iOS 3-Segment Tabs -->
           <div
-            class="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+            class="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing relative z-10"
             @touchstart="dragSheet.onHandleTouchStart"
             @touchmove="dragSheet.onHandleTouchMove"
             @touchend="dragSheet.onHandleTouchEnd"
@@ -210,39 +214,29 @@ const compactMetaLine = computed(() => {
               <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55" />
             </div>
 
-            <div class="flex items-center justify-between px-5 pt-0.5 pb-2.5">
-              <span class="text-[20px] font-bold tracking-tight text-[var(--text-primary)]">{{ t('profile.header') }}</span>
-              <button
-                type="button"
-                class="text-[16px] font-semibold am-accent-text bg-transparent border-0 px-1 py-1 am-tap"
-                @click="ui.accountSheetOpen = false"
-              >
-                {{ t('common.done') }}
-              </button>
-            </div>
-
-            <!-- iOS 26 Segmented Navigation Control with Flicker-Free Sliding Pill Thumb -->
-            <div class="px-4 pb-3 am-hairline-b" @touchstart.stop>
-              <div class="pt-seg-group grid-cols-3 !p-1 !rounded-[15px]">
-                <div
-                  class="pt-seg-thumb !top-1 !bottom-1 !rounded-[11px]"
-                  :style="tabThumbStyle"
-                />
+            <div class="flex items-center justify-between gap-2 px-5 pt-0.5 pb-2.5">
+              <span class="text-[20px] font-bold tracking-tight text-[var(--text-primary)] truncate">{{ t('profile.header') }}</span>
+              <div class="flex items-center gap-2 shrink-0" @touchstart.stop>
+                <SourceWorkspacePill compact align="right" />
                 <button
-                  v-for="tab in sectionTabs"
-                  :key="tab.id"
                   type="button"
-                  class="relative z-[1] h-8 rounded-[11px] text-[13px] font-semibold border-0 bg-transparent transition-colors duration-200"
-                  :class="
-                    activeTab === tab.id
-                      ? 'text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)]'
-                  "
-                  @click="switchTab(tab.id)"
+                  class="text-[16px] font-semibold am-accent-text bg-transparent border-0 px-1 py-1 am-tap"
+                  @click="ui.accountSheetOpen = false"
                 >
-                  {{ tab.label }}
+                  {{ t('common.done') }}
                 </button>
               </div>
+            </div>
+
+            <!-- iOS 26 Draggable Liquid Glass 3-Segment Control -->
+            <div class="px-4 pb-3 am-hairline-b" @touchstart.stop>
+              <SegmentedControl
+                :model-value="activeTab"
+                :options="sectionTabs"
+                size="md"
+                data-account-sheet-tabs
+                @update:model-value="(v) => switchTab(v as ProfileSectionTab)"
+              />
             </div>
           </div>
 
@@ -259,8 +253,141 @@ const compactMetaLine = computed(() => {
                 @touchend.passive="dragSheet.onBodyTouchEnd"
                 @touchcancel.passive="dragSheet.onBodyTouchEnd"
               >
-              <!-- Apple Music Replay Editorial Profile Hero Card (Light/Dark Dual-Mode Airy Frosted Glass) -->
-              <section class="profile-hero-card" data-profile-hero-card>
+              <!-- Active Source Workspace Profile Hero Card (when switched to a plugin workspace) -->
+              <section
+                v-if="plugins.activeWorkspace"
+                class="profile-hero-card"
+                data-workspace-profile-card
+              >
+                <img
+                  v-if="plugins.workspaceProfile?.avatar"
+                  :src="plugins.workspaceProfile.avatar"
+                  class="profile-hero-blur"
+                  alt=""
+                  aria-hidden="true"
+                />
+                <div class="profile-hero-scrim" aria-hidden="true" />
+                <div class="relative z-[1] px-4 py-4 space-y-3">
+                  <div class="flex items-center gap-3">
+                    <div
+                      class="w-12 h-12 rounded-full overflow-hidden profile-hero-avatar shrink-0 shadow-sm flex items-center justify-center"
+                      :style="
+                        !plugins.workspaceProfile?.avatar && plugins.activeWorkspace.accentColor
+                          ? { backgroundColor: plugins.activeWorkspace.accentColor }
+                          : undefined
+                      "
+                    >
+                      <img
+                        v-if="plugins.workspaceProfile?.avatar"
+                        :src="plugins.workspaceProfile.avatar"
+                        class="w-full h-full object-cover"
+                        alt=""
+                      />
+                      <span v-else class="text-[17px] font-bold text-white">
+                        {{ (plugins.workspaceProfile?.nickname || plugins.activeWorkspace.label).slice(0, 1) }}
+                      </span>
+                    </div>
+
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="text-[17px] font-bold profile-hero-title tracking-tight truncate">
+                          {{ plugins.workspaceProfile?.nickname || plugins.activeWorkspace.label }}
+                        </span>
+                        <span
+                          v-if="plugins.workspaceProfile?.badge || plugins.activeWorkspace.badge"
+                          class="px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold text-white shrink-0 leading-none"
+                          :style="{ backgroundColor: plugins.activeWorkspace.accentColor || 'var(--accent)' }"
+                        >
+                          {{ plugins.workspaceProfile?.badge || plugins.activeWorkspace.badge }}
+                        </span>
+                      </div>
+                      <div class="mt-0.5 text-[11.5px] profile-hero-muted truncate">
+                        {{ plugins.workspaceProfile?.subtitle || `${plugins.activeWorkspace.pluginName} 工作区` }}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      class="w-8 h-8 rounded-full profile-hero-sec-btn flex items-center justify-center am-tap shrink-0"
+                      :disabled="plugins.workspaceLoading"
+                      @click="plugins.refreshActiveWorkspace(true)"
+                    >
+                      <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.workspaceLoading }" />
+                    </button>
+                  </div>
+
+                  <div
+                    v-if="plugins.workspaceProfile?.metrics?.length"
+                    class="grid profile-hero-metrics pt-2.5 text-center"
+                    :style="{ gridTemplateColumns: `repeat(${Math.min(3, plugins.workspaceProfile.metrics.length)}, minmax(0, 1fr))` }"
+                  >
+                    <div
+                      v-for="m in plugins.workspaceProfile.metrics.slice(0, 3)"
+                      :key="m.label"
+                      class="px-1 min-w-0"
+                    >
+                      <div class="text-[14px] font-bold profile-hero-title tabular-nums truncate">{{ m.value }}</div>
+                      <div class="text-[10.5px] profile-hero-muted mt-0.5 truncate">{{ m.label }}</div>
+                    </div>
+                  </div>
+
+                  <div
+                    v-if="plugins.workspaceProfile?.primaryAction || plugins.workspaceProfile?.secondaryAction"
+                    class="flex items-center gap-2 pt-1"
+                  >
+                    <button
+                      v-if="plugins.workspaceProfile?.primaryAction"
+                      type="button"
+                      class="flex-1 h-9.5 rounded-[13px] profile-hero-primary-btn text-[13px] font-bold border-0 am-tap shadow-xs"
+                      @click="
+                        plugins.dispatchActiveWorkspaceAction(
+                          plugins.workspaceProfile.primaryAction.action,
+                          plugins.workspaceProfile.primaryAction.payload,
+                        )
+                      "
+                    >
+                      {{ plugins.workspaceProfile.primaryAction.label }}
+                    </button>
+                    <button
+                      v-if="plugins.workspaceProfile?.secondaryAction"
+                      type="button"
+                      class="h-9.5 px-4 rounded-[13px] profile-hero-sec-btn text-[12.5px] font-semibold am-tap"
+                      @click="
+                        plugins.dispatchActiveWorkspaceAction(
+                          plugins.workspaceProfile.secondaryAction.action,
+                          plugins.workspaceProfile.secondaryAction.payload,
+                        )
+                      "
+                    >
+                      {{ plugins.workspaceProfile.secondaryAction.label }}
+                    </button>
+                  </div>
+
+                  <!-- Workspace Cloud Playlists Strip -->
+                  <div v-if="plugins.workspaceProfile?.playlists?.length" class="pt-2.5 profile-hero-metrics space-y-2">
+                    <div class="text-[11px] font-semibold profile-hero-muted">该数据源云端歌单</div>
+                    <div class="am-hscroll flex gap-2.5 pb-0.5">
+                      <button
+                        v-for="pl in plugins.workspaceProfile.playlists.slice(0, 8)"
+                        :key="pl.id"
+                        type="button"
+                        class="w-[104px] shrink-0 text-left bg-transparent border-0 p-0 am-tap"
+                        @click="plugins.dispatchActiveWorkspaceAction(pl.action, pl.payload)"
+                      >
+                        <div class="w-[104px] h-[104px] rounded-[13px] overflow-hidden bg-[var(--bg-subtle)] shadow-xs flex items-center justify-center">
+                          <img v-if="pl.coverUrl" :src="pl.coverUrl" class="w-full h-full object-cover" alt="" />
+                          <Icon v-else :icon="iconMusic" class="w-6 h-6 text-[var(--text-tertiary)]" />
+                        </div>
+                        <div class="text-[12px] font-semibold profile-hero-title truncate mt-1.5">{{ pl.title }}</div>
+                        <div v-if="pl.subtitle" class="text-[10.5px] profile-hero-muted truncate">{{ pl.subtitle }}</div>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Apple Music Replay Editorial Profile Hero Card (Default Built-in Library) -->
+              <section v-else class="profile-hero-card" data-profile-hero-card>
                 <img
                   v-if="accounts.isLoggedIn && activeAcc?.avatar"
                   :src="activeAcc.avatar"

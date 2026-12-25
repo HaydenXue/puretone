@@ -1646,7 +1646,7 @@ export const usePlayerStore = defineStore('player', () => {
         if (lastStatSampleAt > 0) {
           const deltaSec = (wallNow - lastStatSampleAt) / 1000;
           if (deltaSec > 0 && deltaSec <= 5) {
-            statsStore.addListeningDeltaSec(deltaSec);
+            statsStore.addListeningDeltaSec(deltaSec, currentSong.value);
           }
         }
         lastStatSampleAt = wallNow;
