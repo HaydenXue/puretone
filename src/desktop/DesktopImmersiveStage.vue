@@ -12,6 +12,7 @@ import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
+import iconMessageCircle from '@iconify/icons-tabler/message-circle';
 import iconBadgeCc from '@iconify/icons-tabler/badge-cc';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
@@ -22,8 +23,8 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import FluidCoverBackground from '@/components/FluidCoverBackground.vue';
 import KrcLyricsView from '@/components/KrcLyricsView.vue';
+import InlineStageComments from '@/components/InlineStageComments.vue';
 import LyricAppearancePopover from '@/components/LyricAppearancePopover.vue';
-import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import DesktopAudioFxPopover from './components/DesktopAudioFxPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
 import { isMacDesktopRuntime } from '@/platform/runtime';
@@ -46,45 +47,24 @@ const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl
 const hudVisible = ref(true);
 const stageAudioFxOpen = ref(false);
 const stageLyricAppearanceOpen = ref(false);
+const stageCommentsOpen = ref(false);
 const stageRootRef = ref<HTMLElement | null>(null);
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-const stageParallaxActive = computed(
-  () =>
-    desktop.immersiveOpen &&
-    settings.gravity3dParallax &&
-    settings.liquidGlassPreset !== 'off' &&
-    desktop.immersiveMode === 'studio',
-);
-const stageParallax = useGravityParallax({
-  active: () => stageParallaxActive.value,
-  strength: () => settings.gravity3dStrength,
-  containerRef: stageRootRef,
-});
-
+// Desktop immersive cover stays flat & rock-steady (zero mouse-tracking 3D tilt)
 const stageCoverTiltStyle = computed(() => {
-  const gx = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltX.value : 0;
-  const gy = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltY.value : 0;
-  const rx = (-gy * 7.2).toFixed(2);
-  const ry = (gx * 9.0).toFixed(2);
-  const scale = player.isPlaying ? 1 : 0.88;
+  const scale = player.isPlaying ? 1 : 0.96;
   return {
-    transform: `perspective(980px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${scale})`,
+    transform: `scale(${scale})`,
     boxShadow: player.isPlaying
       ? '0 34px 88px rgba(0, 0, 0, 0.58), 0 12px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 52px color-mix(in srgb, var(--stage-accent) 34%, transparent)'
       : '0 14px 34px rgba(0, 0, 0, 0.42), 0 4px 12px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
   };
 });
 
-const stageCoverGlintStyle = computed(() => {
-  const gx = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltX.value : 0;
-  const gy = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltY.value : 0;
-  const glint = computeSpecularGlintParams(gx, gy);
-  return {
-    background: `linear-gradient(${glint.angleDeg.toFixed(1)}deg, rgba(255,255,255,0) 24%, rgba(255,255,255,${glint.intensity.toFixed(3)}) ${glint.offsetPct.toFixed(1)}%, rgba(255,255,255,0) 78%)`,
-    opacity: stageParallaxActive.value && player.isPlaying ? '1' : '0',
-  };
-});
+const stageCoverGlintStyle = computed(() => ({
+  opacity: '0',
+}));
 
 // 60fps interpolated timeline + full pointer drag scrubbing
 const scrubbing = ref(false);
@@ -342,16 +322,16 @@ function onStageEnter(el: Element, done: () => void) {
       ),
     );
 
-    // 2. Gentle artwork bloom settle (0.90 -> 1.0)
+    // 2. Seamless zero-scale cover opacity settle (no ugly zoom bounce on fullscreen open!)
     const coverEl = stageCoverSlotRef.value;
     if (coverEl && typeof coverEl.animate === 'function') {
       pushAnim(
         coverEl.animate(
           [
-            { transform: 'scale(0.9)', opacity: 0.35 },
-            { transform: 'scale(1)', opacity: 1 },
+            { opacity: 0.72 },
+            { opacity: 1 },
           ],
-          { duration: 450, delay: 45, easing: STAGE_ENTER_EASING, fill: 'both' },
+          { duration: 280, easing: 'ease-out', fill: 'both' },
         ),
       );
     }
@@ -439,10 +419,10 @@ function onStageLeave(el: Element, done: () => void) {
     pushAnim(
       coverEl.animate(
         [
-          { transform: 'scale(1)', opacity: 1 },
-          { transform: 'scale(0.92)', opacity: 0.72 },
+          { opacity: 1 },
+          { opacity: 0.85 },
         ],
-        { duration: 260, easing: STAGE_LEAVE_EASING, fill: 'both' },
+        { duration: 200, easing: 'ease-out', fill: 'both' },
       ),
     );
   }
@@ -584,8 +564,8 @@ function openStageSongContextMenu(e: MouseEvent) {
         mist-intensity="lyrics"
         :active="desktop.immersiveOpen || leavingStage"
         :static-mode="!stageContentReady"
-        :tilt-x="stageParallax.tiltX.value"
-        :tilt-y="stageParallax.tiltY.value"
+        :tilt-x="0"
+        :tilt-y="0"
       />
 
       <!-- Top Floating Liquid Glass HUD (auto-fades after 3s idle) -->
@@ -656,6 +636,22 @@ function openStageSongContextMenu(e: MouseEvent) {
             @click="settings.showRomanization = !settings.showRomanization"
           >
             音
+          </button>
+
+          <button
+            v-if="desktop.immersiveMode === 'studio' && player.currentSong"
+            type="button"
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press"
+            :class="
+              stageCommentsOpen
+                ? 'border-white/38 bg-white text-[#10131e] shadow-sm'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/82'
+            "
+            title="同背景歌曲评论"
+            data-stage-comments-btn
+            @click="stageCommentsOpen = !stageCommentsOpen; wakeHud()"
+          >
+            <Icon :icon="iconMessageCircle" class="w-4 h-4" />
           </button>
 
           <button
@@ -904,11 +900,20 @@ function openStageSongContextMenu(e: MouseEvent) {
           </div>
 
           <div ref="stageLyricsColRef" class="col-span-7 h-full py-4 min-h-0">
-            <KrcLyricsView
-              v-if="stageContentReady"
-              :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio'"
-              theme="dark"
-            />
+            <Transition name="am-fade" mode="out-in">
+              <InlineStageComments
+                v-if="stageContentReady && stageCommentsOpen"
+                key="dt-stage-comments"
+                :song="player.currentSong"
+                :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio' && stageCommentsOpen"
+              />
+              <KrcLyricsView
+                v-else-if="stageContentReady"
+                key="dt-stage-lyrics"
+                :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio' && !stageCommentsOpen"
+                theme="dark"
+              />
+            </Transition>
           </div>
         </div>
 

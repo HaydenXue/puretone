@@ -221,19 +221,19 @@ describe('MELUNE v2.8.6 — UI Redesign & 13 Community Issues Closure', () => {
   });
 
   it('8. All 4-platform version descriptors align to 2.8.6 / versionCode 98', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
     const gradle = readText('android/app/build.gradle');
     const iosPbx = readText('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.9.0-beta.1');
-    expect(tauriConf.version).toBe('2.9.0-beta.1');
-    expect(cargoToml).toContain('version = "2.9.0-beta.1"');
-    expect(gradle).toContain('versionCode 102');
-    expect(gradle).toContain('versionName "2.9.0-beta.1"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 102;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0-beta.1;');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(tauriConf.version).toBe('2.9.0-beta.2');
+    expect(cargoToml).toContain('version = "2.9.0-beta.2"');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 103;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
   });
 });

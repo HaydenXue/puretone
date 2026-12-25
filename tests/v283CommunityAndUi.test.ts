@@ -452,14 +452,14 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     const tauri = JSON.parse(read('src-tauri/tauri.conf.json'));
     const cargo = read('src-tauri/Cargo.toml');
 
-    expect(pkg.version).toBe('2.9.0-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
-    expect(gradle).toContain('versionCode 102');
-    expect(gradle).toContain('versionName "2.9.0-beta.1"');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
     expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
-    expect(tauri.version).toBe('2.9.0-beta.1');
+    expect(tauri.version).toBe('2.9.0-beta.2');
     expect(tauri.identifier).toBe('com.xhd2005.puretone');
-    expect(cargo).toContain('version = "2.9.0-beta.1"');
+    expect(cargo).toContain('version = "2.9.0-beta.2"');
     expect(compareSemver('2.8.3-beta.2', '2.8.3-beta.1')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.2')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.1')).toBeGreaterThan(0);

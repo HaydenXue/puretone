@@ -292,17 +292,18 @@ watch(
     </header>
 
     <div ref="scrollContainerRef" class="flex-1 am-scroll pb-48 md:pb-24 relative z-[1]" @scroll.passive="onScroll">
-      <!-- iOS Large Title + Time-of-Day Editorial Greeting + Source Workspace Pill -->
+      <!-- iOS Large Title + Time-of-Day Editorial Greeting (Title-Integrated Source Workspace Switcher!) -->
       <div class="px-5 md:px-7 pt-[calc(var(--safe-top)+44px)] pb-3 max-w-[1380px] mx-auto w-full" :style="{ opacity: largeTitleOpacity }">
         <div class="text-[13px] font-semibold text-[var(--text-secondary)] truncate mb-1" data-home-greeting>
           {{ plugins.activeWorkspace ? (plugins.workspaceHomeFeed?.greeting || `${plugins.activeWorkspace.label} · 专属工作区`) : greetingText }}
         </div>
-        <div class="flex items-center justify-between gap-3">
-          <h1 class="text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)] m-0 truncate">
-            {{ plugins.activeWorkspace?.shortLabel || t('home.title') }}
-          </h1>
-          <SourceWorkspacePill align="right" class="shrink-0" />
-        </div>
+        <h1 class="m-0 min-w-0">
+          <SourceWorkspacePill
+            variant="title"
+            :title-text="plugins.activeWorkspace?.shortLabel || t('home.title')"
+            align="left"
+          />
+        </h1>
       </div>
 
       <!-- ==================== ACTIVE PLUGIN SOURCE WORKSPACE HOME ==================== -->
@@ -383,7 +384,7 @@ watch(
                     class="w-full aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-subtle)] shadow-xs relative flex items-center justify-center"
                     :style="!item.coverUrl && item.placeholderColor ? { backgroundColor: item.placeholderColor } : undefined"
                   >
-                    <img v-if="item.coverUrl" :src="item.coverUrl" loading="lazy" class="w-full h-full object-cover" alt="" />
+                    <img v-if="item.coverUrl" :src="item.coverUrl" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-cover" alt="" />
                     <Icon v-else :icon="iconMusic" class="w-7 h-7 text-white/80" />
                     <span
                       v-if="item.badge"

@@ -307,7 +307,7 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.4.0');
+    expect(manifest.version).toBe('3.5.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.0-beta.3',
@@ -356,10 +356,10 @@ describe('v2.7.0-beta.4 Release Deliverables & Regressions', () => {
     expect(extractedStable).not.toContain('v2.7.0-beta.4');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.9.0-beta.1');
+    expect(pkg.version).toBe('2.9.0-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 102');
-    expect(gradle).toContain('versionName "2.9.0-beta.1"');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
   });
 
   it('uses pure-Canvas GPU CoverFlow deck, centered Studio lyrics, and time-budgeted Folia Portrait Wall', () => {

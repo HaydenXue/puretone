@@ -554,7 +554,11 @@ function openAccountSection(section: 'plugins' | 'settings') {
   width: calc((100% - 8px) / 3);
   padding: 1px;
   pointer-events: none;
-  transition: transform 360ms var(--spring-pop);
+  transition: left 280ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1));
+}
+
+.lg-tab-indicator.is-dragging {
+  will-change: transform;
 }
 
 .lg-tab-indicator-inner {

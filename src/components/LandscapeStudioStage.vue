@@ -582,9 +582,9 @@ onUnmounted(() => {
 
 <template>
   <div v-if="player.currentSong" class="ls-root" data-landscape-studio @click="revealHud(true)">
-    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left, hidden in full-bleed Folia Mosaic & Clock Screensaver) -->
+    <!-- Subtle StandBy Tabletop Clock Badge (Top-Left, studio mode only so CoverFlow/Mosaic/Clock stay 100% unobstructed) -->
     <div
-      v-if="mode !== 'mosaic' && mode !== 'clock'"
+      v-if="mode === 'studio'"
       class="ls-clock-badge tabular-nums"
       :class="{ 'is-quiet': !hudVisible && mode === 'studio' }"
       data-landscape-clock
@@ -595,7 +595,10 @@ onUnmounted(() => {
     <!-- Minimal Auto-Hiding Corner Capsule HUD (ZERO center top-bar occlusion!) -->
     <div
       class="ls-corner-hud"
-      :class="{ 'is-hidden': !hudVisible && mode === 'studio' }"
+      :class="{
+        'is-hidden': !hudVisible && mode === 'studio',
+        'is-coda-light-hud': mode === 'coverflow' && !settings.isDark && (activePluginCoverFlowStage?.options?.coverFlowStyle || 'coda') === 'coda',
+      }"
       @click.stop
     >
       <template v-if="mode === 'studio'">
@@ -1048,6 +1051,19 @@ onUnmounted(() => {
 
 .ls-chip-pill.is-exit {
   background: rgba(255, 255, 255, 0.16);
+}
+
+.ls-corner-hud.is-coda-light-hud .ls-chip-pill,
+.ls-corner-hud.is-coda-light-hud .ls-chip-circle {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #11131a;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.ls-corner-hud.is-coda-light-hud .ls-chip-pill.is-exit {
+  background: rgba(15, 23, 42, 0.08);
+  color: #11131a;
 }
 
 /* ==================== MODE 1: TRUE-FULLSCREEN SPLIT IMMERSION ==================== */

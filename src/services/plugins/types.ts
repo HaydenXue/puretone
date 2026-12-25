@@ -170,6 +170,8 @@ export interface PluginResolvedAudio {
   headers?: Record<string, string>;
   sourcePlatform?: string;
   externalId?: string;
+  /** True when the upstream platform returned only a short VIP preview clip */
+  isTrial?: boolean;
 }
 
 export interface MeluneAudioResolverProvider {
@@ -206,7 +208,7 @@ export interface MeluneLandscapeStageOptions {
   portraitDefaultTab?: 'playlists' | 'albums' | 'artists' | 'queue';
   coverFlowScale?: 'compact' | 'standard' | 'large';
   coverFlowSpread?: 'compact' | 'wide';
-  coverFlowStyle?: 'aurora' | 'minimal';
+  coverFlowStyle?: 'coda' | 'aurora' | 'minimal';
   mosaicDensity?: 'auto' | 'compact' | 'spacious';
   showVinyl?: boolean;
   clockStyle?: 'standby' | 'vinyl-desk' | 'minimal';
@@ -214,6 +216,8 @@ export interface MeluneLandscapeStageOptions {
   honeycombScale?: 'compact' | 'standard' | 'large';
   gravityParallax?: boolean;
   gravityStrength?: 'subtle' | 'normal' | 'vivid';
+  gravityScroll?: boolean;
+  gravityScrollSensitivity?: 'gentle' | 'normal' | 'brisk';
 }
 
 export interface MeluneLandscapeStagePreset {
@@ -767,6 +771,7 @@ export interface MelunePluginContext {
     openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
     openSelfPanel?: () => void;
+    openPanel?: (pluginId?: string) => void;
     openHostWorkbench?: (target: 'downloads' | 'connect' | 'listen-together') => void;
     getPlayerShortcutVisible?: () => boolean;
     setPlayerShortcutVisible?: (visible: boolean) => void;

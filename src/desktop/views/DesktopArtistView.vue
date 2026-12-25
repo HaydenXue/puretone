@@ -228,13 +228,13 @@ watch(
 
 <template>
   <div ref="scrollRef" class="h-full overflow-y-auto dt-scroll pb-28 select-none relative" data-desktop-artist-view>
-    <!-- Subtle Ambient Artist Halo -->
-    <div v-if="displayAvatar" class="absolute inset-x-0 top-0 h-[260px] overflow-hidden pointer-events-none z-0">
-      <img :src="displayAvatar" alt="" class="w-full h-full object-cover scale-125 blur-3xl opacity-16" />
-      <div
-        class="absolute inset-0"
-        style="background: linear-gradient(180deg, transparent 0%, var(--dt-canvas-solid) 96%);"
-      />
+    <!-- Subtle Ambient Artist Halo (True Alpha Mask — Zero Horizontal Seam) -->
+    <div
+      v-if="displayAvatar"
+      class="absolute inset-x-0 top-0 h-[340px] overflow-hidden pointer-events-none z-0"
+      style="-webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.45) 56%, transparent 100%); mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.45) 56%, transparent 100%);"
+    >
+      <img :src="displayAvatar" alt="" referrerpolicy="no-referrer" class="w-full h-full object-cover scale-125 blur-3xl opacity-18" />
     </div>
 
     <div class="dt-stage-container relative z-10">
@@ -374,7 +374,7 @@ watch(
           </button>
         </div>
 
-        <div class="inline-flex p-0.5 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)]">
+        <div class="inline-flex p-[3px] rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)]">
           <button
             type="button"
             class="px-3 h-7 rounded-full text-[11.5px] font-semibold border-0 cursor-pointer transition-colors"
@@ -393,7 +393,7 @@ watch(
           </button>
         </div>
 
-        <div class="inline-flex p-0.5 rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)]" data-artist-layout-toggle>
+        <div class="inline-flex p-[3px] rounded-full bg-[var(--bg-subtle)] border border-[var(--hairline)]" data-artist-layout-toggle>
           <button
             type="button"
             class="px-2.5 h-7 rounded-full text-[11.5px] font-semibold border-0 cursor-pointer transition-colors"

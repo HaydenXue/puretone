@@ -68,6 +68,7 @@ import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
+import InlineStageComments from './InlineStageComments.vue';
 import LyricAppearancePopover from './LyricAppearancePopover.vue';
 import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import { useGlassSpotlight } from '@/composables/useGlassSpotlight';
@@ -81,11 +82,20 @@ const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
 
+const showLyricsComments = ref(false);
+
+function toggleLyricsCommentsView() {
+  echoSystem.haptic('selection');
+  ui.lyricAppearanceOpen = false;
+  showLyricsComments.value = !showLyricsComments.value;
+}
+
 watch(
   () => [ui.nowPlayingOpen, ui.nowPlayingMode],
   ([open, mode]) => {
     if (!open || mode !== 'lyrics') {
       ui.lyricAppearanceOpen = false;
+      showLyricsComments.value = false;
     }
   },
 );
@@ -2057,18 +2067,18 @@ onUnmounted(() => {
               </div>
             </button>
 
-            <!-- Clean Crystal Mini Header: Lyrics -> 译 / 音 / 歌词工具 / •••; Queue -> Favorite + More -->
+            <!-- Coda-Style Frameless Minimal Floating Mini Header -->
             <div
               class="np-mini-actions flex items-center shrink-0"
-              :class="ui.nowPlayingMode === 'lyrics' ? 'gap-1.5' : 'gap-2'"
+              :class="ui.nowPlayingMode === 'lyrics' ? 'gap-1' : 'gap-2'"
               data-np-minimal-mini-actions
             >
               <template v-if="ui.nowPlayingMode === 'lyrics'">
                 <button
-                  v-if="player.lyrics.hasTranslation"
+                  v-if="player.lyrics.hasTranslation && !showLyricsComments"
                   type="button"
-                  class="np-mini-circle-btn np-glass-chip am-tap text-[12.5px] font-bold"
-                  :class="settings.showTranslation ? 'np-glass-chip-lit' : 'text-white/78'"
+                  class="np-bare-icon-btn am-tap text-[13px] font-bold"
+                  :class="settings.showTranslation ? 'text-white' : 'text-white/48'"
                   aria-label="切换歌词翻译"
                   data-np-mini-trans-btn
                   @click.stop="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
@@ -2076,10 +2086,10 @@ onUnmounted(() => {
                   译
                 </button>
                 <button
-                  v-if="player.lyrics.hasRomanization"
+                  v-if="player.lyrics.hasRomanization && !showLyricsComments"
                   type="button"
-                  class="np-mini-circle-btn np-glass-chip am-tap text-[12.5px] font-bold"
-                  :class="settings.showRomanization ? 'np-glass-chip-lit' : 'text-white/78'"
+                  class="np-bare-icon-btn am-tap text-[13px] font-bold"
+                  :class="settings.showRomanization ? 'text-white' : 'text-white/48'"
                   aria-label="切换歌词音译或罗马音"
                   data-np-mini-roma-btn
                   @click.stop="settings.showRomanization = !settings.showRomanization; echoSystem.haptic('selection')"
@@ -2088,13 +2098,37 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="button"
-                  class="np-mini-circle-btn np-glass-chip am-tap"
-                  :class="ui.lyricAppearanceOpen ? 'np-glass-chip-lit' : 'text-white/92'"
+                  class="np-bare-icon-btn am-tap"
+                  :class="showLyricsComments ? 'text-white is-active-bare' : 'text-white/76'"
+                  aria-label="切换歌曲评论"
+                  data-np-mini-comments-btn
+                  @click.stop="toggleLyricsCommentsView"
+                >
+                  <Icon :icon="iconMessageCircle" class="w-[19px] h-[19px]" />
+                </button>
+                <button
+                  v-if="!showLyricsComments"
+                  type="button"
+                  class="np-bare-icon-btn am-tap"
+                  :class="ui.lyricAppearanceOpen ? 'text-white is-active-bare' : 'text-white/76'"
                   aria-label="歌词工具与样式"
                   data-np-mini-lyric-tools-btn
                   @click.stop="toggleLyricsAppearanceDrawer"
                 >
-                  <Icon :icon="iconAdjustmentsHorizontal" class="w-[17px] h-[17px]" />
+                  <Icon :icon="iconAdjustmentsHorizontal" class="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  type="button"
+                  class="np-bare-icon-btn am-tap"
+                  aria-label="收藏到我喜欢"
+                  data-np-mini-fav-btn
+                  @click.stop="handleFavoriteButtonClick"
+                >
+                  <Icon
+                    :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+                    class="w-[19px] h-[19px] transition-transform duration-200"
+                    :class="player.isCurrentFavorite ? 'text-[#ff375f] scale-108' : 'text-white/82'"
+                  />
                 </button>
               </template>
               <button
@@ -2113,13 +2147,13 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                class="np-glass-chip am-tap"
-                :class="ui.nowPlayingMode === 'lyrics' ? 'np-mini-circle-btn' : 'np-circle-btn'"
+                class="am-tap"
+                :class="ui.nowPlayingMode === 'lyrics' ? 'np-bare-icon-btn text-white/84' : 'np-circle-btn np-glass-chip'"
                 aria-label="更多选项与歌词工具"
                 data-np-mini-more-btn
                 @click="ui.lyricAppearanceOpen = false; ui.openSongActions(player.currentSong)"
               >
-                <Icon :icon="iconDots" :class="ui.nowPlayingMode === 'lyrics' ? 'w-[18px] h-[18px]' : 'w-5 h-5'" />
+                <Icon :icon="iconDots" :class="ui.nowPlayingMode === 'lyrics' ? 'w-[19px] h-[19px]' : 'w-5 h-5'" />
               </button>
             </div>
           </div>
@@ -2233,21 +2267,35 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS (with clean bottom fade mask above controls!) -->
+          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS & CODA INLINE COMMENTS OVER SAME FLUID MIST -->
           <div
             class="np-pane np-pane-detail np-pane-lyrics"
             :class="{
               'is-active': ui.nowPlayingMode === 'lyrics',
-              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen,
+              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen && !showLyricsComments,
               'is-appearance-open': ui.lyricAppearanceOpen,
             }"
           >
-            <KrcLyricsView
-              :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
-              @user-scroll="(dir) => { ui.lyricAppearanceOpen = false; onLyricsUserScroll(dir); }"
-              @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
-              @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
-            />
+            <Transition name="am-fade" mode="out-in">
+              <div
+                v-if="showLyricsComments"
+                key="inline-comments"
+                class="h-full w-full px-5 pt-2 pb-2 flex flex-col min-h-0"
+              >
+                <InlineStageComments
+                  :song="player.currentSong"
+                  :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && showLyricsComments"
+                />
+              </div>
+              <KrcLyricsView
+                v-else
+                key="canvas-lyrics"
+                :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
+                @user-scroll="(dir) => { ui.lyricAppearanceOpen = false; onLyricsUserScroll(dir); }"
+                @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
+                @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
+              />
+            </Transition>
           </div>
           <!-- Mobile Bottom Half-Sheet Live-Preview Lyric Appearance Drawer -->
           <LyricAppearancePopover
@@ -3378,6 +3426,25 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.np-bare-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms var(--spring-ease);
+}
+
+.np-bare-icon-btn.is-active-bare {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 .np-controls {

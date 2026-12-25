@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { formatLyricLineForCopy } from '@/services/playback/multiLyricSources';
 import { advanceMonotonicLyricTime, findActiveLyricIndex } from '@/utils/lyricClock';
+import { filterLyricCreditLines } from '@/utils/lyricCreditFilter';
 import {
   computeDesiredScrollY,
   hitTestLyricLine,
@@ -40,6 +41,10 @@ const player = usePlayerStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
+
+const displayedLines = computed(() =>
+  filterLyricCreditLines(player.lyrics.lines, settings.filterLyricCredits),
+);
 
 // Issue #85: Long-press (mobile) / Right-click (desktop) lyric line copy & action menu
 const lineMenu = ref<{
@@ -82,7 +87,7 @@ function openLineMenuAt(clientX: number, clientY: number) {
   const localY = clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 16);
   if (!hit) return;
-  const line = player.lyrics.lines[hit.index];
+  const line = displayedLines.value[hit.index];
   if (!line || !line.text?.trim()) return;
   echoSystem.haptic('medium');
   const menuW = 208;
@@ -103,7 +108,7 @@ function openLineMenuAt(clientX: number, clientY: number) {
 }
 
 async function copySelectedLyricLine(includeBilingual: boolean) {
-  const line = player.lyrics.lines[lineMenu.value.index];
+  const line = displayedLines.value[lineMenu.value.index];
   closeLineMenu();
   if (!line) return;
   const text = formatLyricLineForCopy(line, includeBilingual);
@@ -287,7 +292,7 @@ function rebuildLayout(snapToActive = false) {
   }
   if (!ctx2d) return;
 
-  const lines = player.lyrics.lines;
+  const lines = displayedLines.value;
   docLayout = layoutLyricLines(
     lines,
     {
@@ -423,7 +428,7 @@ function scrollToActive(smooth = true) {
 function syncClock(forceSnap = false): boolean {
   const rawMs = getRawShiftedTimeMs();
   displayTimeMs = forceSnap ? rawMs : advanceMonotonicLyricTime(displayTimeMs, rawMs, player.isPlaying);
-  const nextIdx = findActiveLyricIndex(player.lyrics.lines, displayTimeMs, 90);
+  const nextIdx = findActiveLyricIndex(displayedLines.value, displayTimeMs, 90);
   if (nextIdx !== activeIndex) {
     lineTransitionDir = nextIdx > activeIndex ? 1 : -1;
     lineTransitionAt = forceSnap ? 0 : typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -483,9 +488,9 @@ function stepPhysics(dtSec: number) {
 }
 
 function needsRaf(): boolean {
-  if (!props.active || !player.lyrics.lines.length) return false;
+  if (!props.active || !displayedLines.value.length) return false;
   const activeLineHasWords =
-    activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
+    activeIndex >= 0 && Boolean(displayedLines.value[activeIndex]?.words?.length);
   const mode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && mode === 'karaoke' && activeLineHasWords;
   return (
@@ -543,7 +548,7 @@ function tick(now: number) {
   }
   const wasMoving = springActive || Math.abs(inertiaVelocity) > 12 || alphasConverging;
   stepPhysics(dtSec);
-  const activeHasWords = activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
+  const activeHasWords = activeIndex >= 0 && Boolean(displayedLines.value[activeIndex]?.words?.length);
   const curMode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && curMode === 'karaoke' && activeHasWords;
   const shouldDraw =
@@ -754,8 +759,8 @@ function onCanvasMouseMove(e: MouseEvent) {
   const localY = e.clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
   const nextHover = hit ? hit.index : -1;
-  if (hit && player.lyrics.lines[hit.index]) {
-    const lineMs = Math.max(0, player.lyrics.lines[hit.index].startMs - lyricOffsetMs.value);
+  if (hit && displayedLines.value[hit.index]) {
+    const lineMs = Math.max(0, displayedLines.value[hit.index].startMs - lyricOffsetMs.value);
     const centerY = hit.y - scrollY + Math.min(hit.height * 0.5, 20);
     hoverPreview.value = {
       visible: centerY > 24 && centerY < viewportH - 24,
@@ -832,7 +837,7 @@ function handlePointTap(clientY: number) {
     emit('tapBlank');
     return;
   }
-  const line = player.lyrics.lines[hit.index];
+  const line = displayedLines.value[hit.index];
   if (!line) {
     emit('tapBlank');
     return;
@@ -904,13 +909,14 @@ watch(lyricOffsetMs, () => {
 
 watch(
   () => [
-    player.lyrics.lines,
+    displayedLines.value,
     settings.lyricFontSize,
     settings.lyricFontFamily,
     settings.lyricHighlightColor,
     settings.lyricLineSpacing,
     settings.lyricAlign,
     settings.lyricDepthBlur,
+    settings.filterLyricCredits,
     settings.desktopLowGpuMode,
     settings.showTranslation,
     settings.showRomanization,
@@ -995,7 +1001,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-else-if="!player.lyrics.lines.length" class="krc-empty" @click="emit('tapBlank')">
+    <div v-else-if="!displayedLines.length" class="krc-empty" @click="emit('tapBlank')">
       <p
         class="text-[20px] font-bold tracking-tight"
         :class="props.theme === 'light' ? 'text-[var(--text-primary)]/80' : 'text-white/78'"
@@ -1011,7 +1017,7 @@ onUnmounted(() => {
     </div>
 
     <canvas
-      v-show="!player.lyricsLoading && player.lyrics.lines.length > 0"
+      v-show="!player.lyricsLoading && displayedLines.length > 0"
       ref="canvasRef"
       class="krc-canvas"
       @touchstart.passive="onTouchStart"

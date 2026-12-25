@@ -70,7 +70,6 @@ const thumbStyle = computed(() => {
   const widthInset = (totalInsetPx / n).toFixed(3);
   return {
     width: `calc(${widthPct}% - ${widthInset}px)`,
-    left: `${insetPx}px`,
     ...dragSlider.dropletTransformStyle.value,
   };
 });

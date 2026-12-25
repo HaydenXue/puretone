@@ -34,12 +34,16 @@ export interface Song {
   sourceTag?: string;
   /** Originating music-source plugin ID (enables origin-first direct stream resolution) */
   sourcePluginId?: string;
+  /** Optional originating track identifier declared by a plugin */
+  sourceTrackId?: string;
   /** Optional originating sub-platform identifier declared by a multi-source extension */
   sourcePlatform?: string;
   /** Optional extension-specific metadata bag preserved across queue/playlist handoff */
   extra?: Record<string, unknown>;
   /** Optional lyric policy declared by an extension ('unsupported' skips fuzzy lyric lookup) */
   lyricsMode?: 'auto' | 'strict' | 'unsupported';
+  /** True for continuous live radio / ambience HTTP streams (bypasses catalog lookup & disk cache) */
+  isLiveStream?: boolean;
   /** Explicit URL override when unblocked */
   resolvedUrl?: string;
   resolvedQuality?: AudioQuality;

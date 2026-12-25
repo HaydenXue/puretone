@@ -238,10 +238,10 @@ describe('MELUNE v2.8.7-beta.6 — Plugin Local Playlists, FM Auto-Refill, Queue
     expect(aura).not.toMatch(/oklch|oklab|color-mix/i);
 
     expect(computeLineDepthBlurPx(4, 4, false, false)).toBe(0);
-    expect(computeLineDepthBlurPx(5, 4, false, false)).toBe(0); // adjacent line stays sharp (v2.9 zero-ghosting)
+    expect(computeLineDepthBlurPx(5, 4, false, false)).toBeCloseTo(1.1, 2); // Coda soft progressive depth bokeh
     expect(computeLineDepthBlurPx(7, 4, true, false)).toBe(0);
     expect(computeLineDepthBlurPx(7, 4, false, true)).toBe(0);
-    expect(computeLineDepthBlurPx(6, 4, false, false)).toBeGreaterThan(0);
+    expect(computeLineDepthBlurPx(6, 4, false, false)).toBeGreaterThan(computeLineDepthBlurPx(5, 4, false, false));
     expect(computeLineDepthBlurPx(7, 4, false, false)).toBeGreaterThan(computeLineDepthBlurPx(6, 4, false, false));
 
     const tvShell = readText('src/tv/TvShell.vue');
@@ -301,16 +301,16 @@ describe('MELUNE v2.8.7-beta.6 — Plugin Local Playlists, FM Auto-Refill, Queue
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
-    expect(pkg.version).toBe('2.9.0-beta.1');
-    expect(tauri.version).toBe('2.9.0-beta.1');
-    expect(cargo).toContain('version = "2.9.0-beta.1"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.1"');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(tauri.version).toBe('2.9.0-beta.2');
+    expect(cargo).toContain('version = "2.9.0-beta.2"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.2"');
     expect(libRs).toContain('version_code: 98');
-    expect(gradle).toContain('versionCode 102');
-    expect(gradle).toContain('versionName "2.9.0-beta.1"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 102;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.1;');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 103;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
     expect(changelog).toContain('## v2.8.7-beta.6');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.6');
   });

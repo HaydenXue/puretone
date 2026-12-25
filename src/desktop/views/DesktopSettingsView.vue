@@ -1764,6 +1764,25 @@ function bandHeightPct(db: number): number {
                 </button>
               </div>
 
+              <div class="dt-settings-row" data-dt-filter-lyric-credits-setting>
+                <div>
+                  <div class="text-[13.5px] font-medium text-[var(--text-primary)]">自动过滤歌词制作人声明行</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                    过滤词曲、混音、母带师、发行公司等非正文行，只留纯粹歌词（参考 Coda）
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="settings.filterLyricCredits"
+                  class="dt-switch"
+                  :class="settings.filterLyricCredits ? 'is-on' : ''"
+                  @click="settings.filterLyricCredits = !settings.filterLyricCredits"
+                >
+                  <span class="dt-switch-thumb" />
+                </button>
+              </div>
+
               <div class="dt-settings-row" data-dt-default-playlist-sort-setting>
                 <div>
                   <div class="text-[13.5px] font-medium text-[var(--text-primary)]">歌单默认排序</div>

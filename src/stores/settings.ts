@@ -126,6 +126,7 @@ export interface PersistedSettings {
   lyricOffsets: Record<string, number>;
   lyricSourcePrefs?: Record<string, string>;
   lyricDepthBlur?: boolean;
+  filterLyricCredits?: boolean;
   gravity3dParallax?: boolean;
   gravity3dStrength?: 'subtle' | 'normal' | 'vivid';
   showTranslation: boolean;
@@ -222,6 +223,7 @@ const DEFAULTS: PersistedSettings = {
   lyricOffsets: {},
   lyricSourcePrefs: {},
   lyricDepthBlur: true,
+  filterLyricCredits: true,
   gravity3dParallax: true,
   gravity3dStrength: 'normal',
   showTranslation: true,
@@ -549,6 +551,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const lyricOffsets = ref<Record<string, number>>({});
   const lyricSourcePrefs = ref<Record<string, string>>({});
   const lyricDepthBlur = ref<boolean>(DEFAULTS.lyricDepthBlur ?? true);
+  const filterLyricCredits = ref<boolean>(DEFAULTS.filterLyricCredits ?? true);
   const gravity3dParallax = ref<boolean>(DEFAULTS.gravity3dParallax ?? true);
   const gravity3dStrength = ref<'subtle' | 'normal' | 'vivid'>(DEFAULTS.gravity3dStrength ?? 'normal');
   const showTranslation = ref<boolean>(DEFAULTS.showTranslation);
@@ -969,6 +972,7 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricSourcePrefs.value =
       saved.lyricSourcePrefs && typeof saved.lyricSourcePrefs === 'object' ? { ...saved.lyricSourcePrefs } : {};
     lyricDepthBlur.value = typeof saved.lyricDepthBlur === 'boolean' ? saved.lyricDepthBlur : true;
+    filterLyricCredits.value = typeof saved.filterLyricCredits === 'boolean' ? saved.filterLyricCredits : true;
     gravity3dParallax.value = typeof saved.gravity3dParallax === 'boolean' ? saved.gravity3dParallax : true;
     gravity3dStrength.value =
       saved.gravity3dStrength === 'subtle' || saved.gravity3dStrength === 'vivid' ? saved.gravity3dStrength : 'normal';
@@ -1184,6 +1188,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricOffsets,
       lyricSourcePrefs,
       lyricDepthBlur,
+      filterLyricCredits,
       gravity3dParallax,
       gravity3dStrength,
       showTranslation,
@@ -1323,6 +1328,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricOffsets: { ...lyricOffsets.value },
       lyricSourcePrefs: { ...lyricSourcePrefs.value },
       lyricDepthBlur: lyricDepthBlur.value,
+      filterLyricCredits: filterLyricCredits.value,
       gravity3dParallax: gravity3dParallax.value,
       gravity3dStrength: gravity3dStrength.value,
       showTranslation: showTranslation.value,
@@ -1440,6 +1446,8 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricOffsets.value = { ...saved.lyricOffsets };
     }
     if (typeof saved.showTranslation === 'boolean') showTranslation.value = saved.showTranslation;
+    if (typeof saved.lyricDepthBlur === 'boolean') lyricDepthBlur.value = saved.lyricDepthBlur;
+    if (typeof saved.filterLyricCredits === 'boolean') filterLyricCredits.value = saved.filterLyricCredits;
     if (typeof saved.showRomanization === 'boolean') showRomanization.value = saved.showRomanization;
     if (typeof saved.showCoverLyricsPreview === 'boolean') showCoverLyricsPreview.value = saved.showCoverLyricsPreview;
     if (saved.coverLyricsFontSize !== undefined) {
@@ -1855,6 +1863,7 @@ export const useSettingsStore = defineStore('settings', () => {
     getLyricSourcePref,
     setLyricSourcePref,
     lyricDepthBlur,
+    filterLyricCredits,
     gravity3dParallax,
     gravity3dStrength,
     hydrate,

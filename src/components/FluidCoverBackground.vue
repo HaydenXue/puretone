@@ -60,7 +60,7 @@ function buildBlurredCoverMistDataUrl(url: string): Promise<string | null> {
         ctx1.imageSmoothingEnabled = true;
         ctx1.imageSmoothingQuality = 'high';
         if (typeof ctx1.filter === 'string') {
-          ctx1.filter = 'blur(3px) saturate(1.42) brightness(0.92)';
+          ctx1.filter = 'blur(3px) saturate(1.62) brightness(1.04)';
         }
         ctx1.drawImage(img, 0, 0, MIST_PASS1_SIZE, MIST_PASS1_SIZE);
 
@@ -76,7 +76,7 @@ function buildBlurredCoverMistDataUrl(url: string): Promise<string | null> {
         ctx2.imageSmoothingQuality = 'high';
         const hasCanvasFilter = typeof ctx2.filter === 'string';
         if (hasCanvasFilter) {
-          ctx2.filter = 'blur(11px) saturate(1.24)';
+          ctx2.filter = 'blur(12px) saturate(1.38)';
           ctx2.drawImage(c1, -8, -8, MIST_PASS2_SIZE + 16, MIST_PASS2_SIZE + 16);
         } else {
           // Soft multi-tap fallback when ctx.filter is unavailable
@@ -525,12 +525,12 @@ onUnmounted(() => {
   left: 0;
   z-index: 3;
   pointer-events: none;
-  opacity: 0.34;
+  opacity: 0.56;
   transition: opacity 520ms ease;
 }
 
 .fluid-mist-wrap.is-lyrics-mist {
-  opacity: 0.48;
+  opacity: 0.78;
 }
 
 .fluid-mist-layer {
@@ -562,7 +562,7 @@ onUnmounted(() => {
 }
 
 .fluid-bg.is-lyrics-mist .orb {
-  opacity: 0.64;
+  opacity: 0.84;
 }
 
 .orb-1 {
@@ -615,12 +615,12 @@ onUnmounted(() => {
 
 .fluid-scrim.is-lyrics-mist {
   background:
-    radial-gradient(ellipse at 50% 38%, rgba(12, 15, 26, 0.22) 0%, rgba(7, 9, 18, 0.56) 100%),
+    radial-gradient(ellipse at 50% 42%, rgba(8, 10, 18, 0.14) 0%, rgba(6, 8, 16, 0.34) 100%),
     linear-gradient(
       180deg,
-      rgba(8, 10, 18, 0.44) 0%,
-      rgba(10, 13, 24, 0.32) 44%,
-      rgba(6, 8, 15, 0.62) 100%
+      rgba(8, 10, 18, 0.24) 0%,
+      rgba(8, 10, 18, 0.16) 44%,
+      rgba(6, 8, 14, 0.38) 100%
     );
 }
 

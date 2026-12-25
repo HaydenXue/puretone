@@ -133,9 +133,9 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
     expect(css).toContain('.am-fold-enter-active');
     expect(css).toContain('var(--spring-pop)');
 
-    // AppShell TabBar indicator spring + active icon pop
+    // AppShell TabBar indicator spring + active icon pop (uses zero-flicker resting left transition)
     const appShell = read('src/layouts/AppShell.vue');
-    expect(appShell).toContain('transition: transform 360ms var(--spring-pop)');
+    expect(appShell).toContain('transition: left 280ms var(--spring-coda');
     expect(appShell).toContain('@keyframes am-tab-pop');
 
     // MiniPlayer smooth track crossfade + play/pause micro-scale
@@ -168,10 +168,10 @@ describe('MELUNE v2.7.4-beta.4 — 4-Tier Optical Liquid Glass, Ergonomic Playli
   it('aligns v2.7.4-beta.5 metadata & App Store structured CHANGELOG cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.9.0-beta.1');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.1');
-    expect(gradle).toContain('versionCode 102');
-    expect(gradle).toContain('versionName "2.9.0-beta.1"');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
 
     const changelog = read('CHANGELOG.md');
     for (const ver of ['2.7.4-beta.4', '2.7.4-beta.5']) {

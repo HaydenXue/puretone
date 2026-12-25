@@ -811,6 +811,10 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'ui.panel');
           this.host.openPluginPanel?.(id);
         },
+        openPanel: () => {
+          this.assertPermission(id, granted, 'ui.panel');
+          this.host.openPluginPanel?.(id);
+        },
         openHostWorkbench: (target: 'downloads' | 'connect' | 'listen-together') => {
           if (target === 'connect') {
             this.assertPermission(id, granted, 'device.connect');
@@ -1828,17 +1832,26 @@ class MelunePluginRuntime {
   async resolveFallbackAudio(
     song: Song,
     quality: AudioQuality,
-    options?: { priorityOrder?: string[]; onlyPluginId?: string },
+    options?: { priorityOrder?: string[]; onlyPluginId?: string; excludePluginIds?: string[] },
   ): Promise<PluginResolvedAudio | null> {
-    const resolvers = options?.onlyPluginId
-      ? (this.loaded.get(options.onlyPluginId)?.lastError
-          ? []
-          : this.loaded.get(options.onlyPluginId)?.audioResolvers || [])
-      : this.getActiveAudioResolvers(options?.priorityOrder);
+    const excluded = new Set((options?.excludePluginIds || []).filter(Boolean));
+    let resolvers: MeluneAudioResolverProvider[];
+    if (options?.onlyPluginId) {
+      const entry = this.loaded.get(options.onlyPluginId);
+      resolvers = !entry || entry.lastError || excluded.has(entry.id) ? [] : entry.audioResolvers;
+    } else {
+      resolvers = [];
+      for (const entry of this.getOrderedAudioResolverEntries(options?.priorityOrder)) {
+        if (excluded.has(entry.id)) continue;
+        resolvers.push(...entry.audioResolvers);
+      }
+    }
     for (const resolver of resolvers) {
       try {
         const res = await resolver.resolveFallback(song, quality);
-        if (res?.url && /^https?:\/\//i.test(res.url)) return res;
+        if (res?.url && /^https?:\/\//i.test(res.url) && !res.isTrial && res.sourceTag !== '试听片段') {
+          return res;
+        }
       } catch {
         // isolate resolver errors
       }

@@ -109,12 +109,12 @@ onMounted(() => void loadAlbum());
 
 <template>
   <div ref="scrollRef" class="h-full overflow-y-auto dt-scroll select-none relative" data-desktop-album-view>
-    <div v-if="displayCover" class="absolute inset-x-0 top-0 h-[280px] overflow-hidden pointer-events-none z-0">
-      <img :src="displayCover" alt="" class="w-full h-full object-cover scale-125 blur-3xl opacity-[0.14]" />
-      <div
-        class="absolute inset-0"
-        style="background: linear-gradient(180deg, transparent 0%, var(--dt-canvas-solid) 95%);"
-      />
+    <div
+      v-if="displayCover"
+      class="absolute inset-x-0 top-0 h-[340px] overflow-hidden pointer-events-none z-0"
+      style="-webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.45) 56%, transparent 100%); mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.45) 56%, transparent 100%);"
+    >
+      <img :src="displayCover" alt="" referrerpolicy="no-referrer" class="w-full h-full object-cover scale-125 blur-3xl opacity-[0.16]" />
     </div>
 
     <div class="dt-stage-container relative z-10">

@@ -557,9 +557,9 @@ export function computeCascadeLineOffsetPx(
 }
 
 /**
- * Progressive depth-of-field blur (px) by line distance from activeIndex.
- * Keeps active line and immediate previous/next lines razor-sharp (0px), and snaps cleanly to 0px
- * while the user is manually scrolling or hovering a line.
+ * Coda-inspired silky progressive depth-of-field blur (px) by line distance from activeIndex.
+ * Active line is strictly 0px razor-sharp; inactive lines gently melt into the luminous fluid
+ * cover mist, and snap cleanly to 0px whenever the user manually scrolls or hovers.
  */
 export function computeLineDepthBlurPx(
   index: number,
@@ -569,9 +569,10 @@ export function computeLineDepthBlurPx(
 ): number {
   if (userScrolling || isHovered || activeIndex < 0) return 0;
   const dist = Math.abs(index - activeIndex);
-  if (dist === 0 || dist === 1) return 0;
-  if (dist === 2) return 0.65;
-  return 1.35;
+  if (dist === 0) return 0;
+  if (dist === 1) return 1.1;
+  if (dist === 2) return 2.3;
+  return 3.5;
 }
 
 function formatLyricTimestamp(ms: number): string {
@@ -727,17 +728,18 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
 
         const hasGlow = rowGlowAlpha > 0.02;
         if (sweepW >= row.width - 0.25) {
+          ctx.save();
           if (hasGlow) {
-            ctx.save();
             ctx.shadowColor = `rgba(${activeInkRgb}, ${(rowGlowAlpha * 0.85).toFixed(3)})`;
             ctx.shadowBlur = 10;
-            ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 0;
-            ctx.fillText(row.text, row.x, screenY + row.y);
-            ctx.restore();
-          } else {
-            ctx.fillText(row.text, row.x, screenY + row.y);
+          } else if (!isLight) {
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+            ctx.shadowBlur = 8;
           }
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.fillText(row.text, row.x, screenY + row.y);
+          ctx.restore();
         } else {
           ctx.save();
           ctx.beginPath();
@@ -746,19 +748,30 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
           if (hasGlow) {
             ctx.shadowColor = `rgba(${activeInkRgb}, ${(rowGlowAlpha * 0.85).toFixed(3)})`;
             ctx.shadowBlur = 10;
-            ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 0;
+          } else if (!isLight) {
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.22)';
+            ctx.shadowBlur = 7;
           }
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
           ctx.fillText(row.text, row.x, screenY + row.y);
           ctx.restore();
         }
       }
     } else {
+      ctx.save();
+      if (isActive && !isLight) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+      }
       ctx.fillStyle = `rgba(${isActive ? activeInkRgb : inkRgb}, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         ctx.fillText(row.text, row.x, screenY + row.y);
       }
+      ctx.restore();
     }
 
     const mainHeightPx = Math.max(metrics.mainLineHeight, line.mainRows.length * metrics.mainLineHeight);

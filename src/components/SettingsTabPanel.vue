@@ -78,9 +78,9 @@ const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-type SettingsSubPage = null | 'appearance' | 'audio' | 'lyrics' | 'system' | 'updates' | 'about';
+type SettingsCategoryId = 'appearance' | 'audio' | 'lyrics' | 'system' | 'updates' | 'about';
 
-const activeSubPage = ref<SettingsSubPage>(null);
+const activeCategory = ref<SettingsCategoryId>('appearance');
 const searchQuery = ref('');
 const showSourcesPanel = ref(false);
 const showCurrentChangelog = ref(false);
@@ -230,9 +230,10 @@ const mirrorModeOptions: ReadonlyArray<{ id: UpdateMirrorMode; label: string }> 
 
 const directoryItems = computed<
   Array<{
-    id: Exclude<SettingsSubPage, null>;
+    id: SettingsCategoryId;
     group: 'primary' | 'secondary';
     title: string;
+    shortTitle: string;
     subtitle: string;
     badge: string;
     icon: any;
@@ -245,16 +246,18 @@ const directoryItems = computed<
     id: 'appearance',
     group: 'primary',
     title: '外观与液态玻璃',
-    subtitle: '深浅主题、强调色、通透折射与 3D 视差',
+    shortTitle: '外观玻璃',
+    subtitle: '深浅主题、强调色、通透折射与 3D 重力感应',
     badge: `${appearanceOptions.value.find((o) => o.id === settings.appearance)?.label || ''} · ${activeGlassPresetLabel.value}`,
     icon: iconPalette,
     toneClass: 'st-tone-pink',
-    keywords: '外观 主题 深色 浅色 跟随系统 强调色 液态玻璃 毛玻璃 3D 视差 省电 theme dark light glass',
+    keywords: '外观 主题 深色 浅色 跟随系统 强调色 液态玻璃 毛玻璃 3D 视差 重力 省电 theme dark light glass',
   },
   {
     id: 'audio',
     group: 'primary',
     title: '音频与音源',
+    shortTitle: '音频音源',
     subtitle: '无损音质、EQ 音效、独占直通与多音源排序',
     badge: audioEntryBadge.value,
     icon: iconAdjustments,
@@ -265,16 +268,18 @@ const directoryItems = computed<
     id: 'lyrics',
     group: 'primary',
     title: '歌词与播放体验',
-    subtitle: '逐字卡拉OK、桌面悬浮歌词、锁屏与车载蓝牙',
+    shortTitle: '歌词播放',
+    subtitle: '逐字卡拉OK、景深虚化、声明过滤、悬浮歌词与锁屏',
     badge: `${settings.lyricRenderMode === 'line' ? '逐行' : '逐字'} · ${settings.desktopLyricsEnabled ? '悬浮已开' : '常亮设置'}`,
     icon: iconMusic,
     toneClass: 'st-tone-amber',
-    keywords: '歌词 逐字 翻译 罗马音 悬浮 桌面歌词 画中画 锁屏 灵动岛 原子岛 蓝牙 车载 横屏 常亮 lyrics',
+    keywords: '歌词 逐字 翻译 罗马音 景深 虚化 过滤 声明 悬浮 桌面歌词 画中画 锁屏 灵动岛 原子岛 蓝牙 车载 横屏 常亮 lyrics',
   },
   {
     id: 'system',
     group: 'primary',
     title: '存储、保活与通用',
+    shortTitle: '存储系统',
     subtitle: '缓存上限、后台白名单、设备形态与多语言',
     badge: `${cacheUsedLabel.value} / ${cacheLimitLabel.value}`,
     icon: iconDatabase,
@@ -285,6 +290,7 @@ const directoryItems = computed<
     id: 'updates',
     group: 'secondary',
     title: '更新与国内加速',
+    shortTitle: '更新加速',
     subtitle: '检查新版、测试通道、国内镜像测速与自定义节点',
     badge: ui.availableUpdateVersion ? `新版 v${ui.availableUpdateVersion}` : `v${appVersion.value}`,
     icon: iconDownload,
@@ -296,6 +302,7 @@ const directoryItems = computed<
     id: 'about',
     group: 'secondary',
     title: '关于弥音与开源共建',
+    shortTitle: '关于弥音',
     subtitle: '官方交流群、开源仓库、免责声明与诊断信息',
     badge: 'GPL-3.0',
     icon: iconInfoCircle,
@@ -304,29 +311,36 @@ const directoryItems = computed<
   },
 ]);
 
-const activeSubPageMeta = computed(() =>
-  directoryItems.value.find((item) => item.id === activeSubPage.value) || null,
-);
+const normalizedSettingsSearch = computed(() => searchQuery.value.trim().toLowerCase());
 
 const filteredDirectoryItems = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
+  const q = normalizedSettingsSearch.value;
   if (!q) return directoryItems.value;
   return directoryItems.value.filter(
     (item) =>
       item.title.toLowerCase().includes(q) ||
+      item.shortTitle.toLowerCase().includes(q) ||
       item.subtitle.toLowerCase().includes(q) ||
       item.keywords.toLowerCase().includes(q),
   );
 });
 
-function openSubPage(id: Exclude<SettingsSubPage, null>) {
+const activeCategoryMeta = computed(
+  () => directoryItems.value.find((item) => item.id === activeCategory.value) || directoryItems.value[0],
+);
+
+function selectCategory(id: SettingsCategoryId) {
+  if (activeCategory.value === id && !searchQuery.value) return;
   echoSystem.haptic('selection');
-  activeSubPage.value = id;
+  searchQuery.value = '';
+  activeCategory.value = id;
 }
 
-function goBackToDirectory() {
-  echoSystem.haptic('selection');
-  activeSubPage.value = null;
+function showCategorySection(id: SettingsCategoryId): boolean {
+  if (normalizedSettingsSearch.value) {
+    return filteredDirectoryItems.value.some((item) => item.id === id);
+  }
+  return activeCategory.value === id;
 }
 
 async function handleProbeMirrors() {
@@ -640,143 +654,74 @@ async function handleCopyDiagnostics() {
 </script>
 
 <template>
-  <!-- iOS 26 Layered Settings Directory (6 Focused Subpages + Crystal Search + China OTA Speed Test) -->
-  <div class="space-y-4 pb-6" data-settings-flat-page data-settings-layered-root>
-    <!-- ==================== ROOT DIRECTORY VIEW ==================== -->
-    <template v-if="activeSubPage === null">
-      <!-- Crystal Search Bar -->
-      <div class="px-3.5 h-10 rounded-full bg-[var(--bg-card)] border border-[var(--hairline)] shadow-xs flex items-center gap-2">
-        <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          placeholder="搜索设置项（主题、液态玻璃、歌词、国内加速…）"
-          class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
-          data-mobile-settings-search-input
-        />
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="w-5 h-5 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
-          @click="searchQuery = ''"
-        >
-          <Icon :icon="iconX" class="w-3 h-3" />
-        </button>
-      </div>
-
-      <!-- Primary Settings Group -->
-      <section class="space-y-2.5" data-settings-directory>
-        <div
-          v-if="filteredDirectoryItems.some((i) => i.group === 'primary')"
-          class="st-card divide-y divide-[var(--hairline)]"
-        >
-          <button
-            v-for="item in filteredDirectoryItems.filter((i) => i.group === 'primary')"
-            :key="item.id"
-            type="button"
-            class="st-dir-row am-row-press"
-            :data-settings-dir-row="item.id"
-            @click="openSubPage(item.id)"
-          >
-            <span class="st-badge" :class="item.toneClass">
-              <Icon :icon="item.icon" class="w-4 h-4 text-white" />
-            </span>
-            <div class="min-w-0 flex-1">
-              <div class="text-[14.5px] font-semibold text-[var(--text-primary)] truncate leading-snug">
-                {{ item.title }}
-              </div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                {{ item.subtitle }}
-              </div>
-            </div>
-            <span class="text-[11.5px] font-medium text-[var(--text-tertiary)] truncate max-w-[116px] shrink-0">
-              {{ item.badge }}
-            </span>
-            <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-          </button>
-        </div>
-
-        <!-- Secondary Settings Group (Updates & About) -->
-        <div
-          v-if="filteredDirectoryItems.some((i) => i.group === 'secondary')"
-          class="st-card divide-y divide-[var(--hairline)]"
-        >
-          <button
-            v-for="item in filteredDirectoryItems.filter((i) => i.group === 'secondary')"
-            :key="item.id"
-            type="button"
-            class="st-dir-row am-row-press"
-            :data-settings-dir-row="item.id"
-            @click="openSubPage(item.id)"
-          >
-            <span class="st-badge" :class="item.toneClass">
-              <Icon :icon="item.icon" class="w-4 h-4 text-white" />
-            </span>
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[14.5px] font-semibold text-[var(--text-primary)] truncate leading-snug">
-                  {{ item.title }}
-                </span>
-                <span v-if="item.hasDot" class="w-2 h-2 rounded-full bg-[#ff3b30] shrink-0" />
-              </div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                {{ item.subtitle }}
-              </div>
-            </div>
-            <span
-              class="text-[11.5px] font-semibold truncate max-w-[116px] shrink-0"
-              :class="item.hasDot ? 'am-accent-text' : 'text-[var(--text-tertiary)]'"
-            >
-              {{ item.badge }}
-            </span>
-            <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-          </button>
-        </div>
-
-        <div
-          v-if="!filteredDirectoryItems.length"
-          class="st-card px-5 py-8 text-center text-[13px] text-[var(--text-secondary)]"
-        >
-          未找到与「{{ searchQuery }}」相关的设置项
-        </div>
-      </section>
-
-      <!-- Compact Version Footer Pill -->
-      <div class="px-2 flex items-center justify-between text-[11px] text-[var(--text-tertiary)]">
-        <span>MELUNE v{{ appVersion }} · {{ settings.updateMirrorMode === 'direct' ? 'GitHub 直连' : '国内加速已启用' }}</span>
-        <button
-          type="button"
-          class="bg-transparent border-0 p-0 text-[11.5px] font-semibold am-accent-text am-tap"
-          @click="openSubPage('updates')"
-        >
-          检查更新 / 测速
-        </button>
-      </div>
-    </template>
-
-    <!-- ==================== SLIDE-IN SUBPAGE VIEW ==================== -->
-    <template v-else>
-      <div
-        class="sticky top-0 z-10 -mx-1 px-1 py-1.5 flex items-center justify-between gap-2"
-        :data-settings-subpage="activeSubPage"
+  <!-- Unified Apple × Coda Preferences: Compact Search + Horizontal Category Pills + Direct Single-Page Cards -->
+  <div class="space-y-3.5 pb-6" data-settings-flat-page data-settings-unified-pills>
+    <!-- Compact Crystal Search Field -->
+    <div class="st-search-bar px-3.5 h-10 rounded-full bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center gap-2">
+      <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+      <input
+        v-model="searchQuery"
+        type="text"
+        placeholder="搜索设置项（主题、液态玻璃、歌词、国内加速…）"
+        class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+        data-mobile-settings-search-input
+      />
+      <button
+        v-if="searchQuery"
+        type="button"
+        class="w-5 h-5 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
+        @click="searchQuery = ''"
       >
-        <button
-          type="button"
-          class="h-8.5 pl-2 pr-3.5 rounded-full lg-capsule border-0 inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--text-primary)] am-tap shadow-xs"
-          data-settings-subpage-back
-          @click="goBackToDirectory"
-        >
-          <Icon :icon="iconChevronLeft" class="w-4 h-4 am-accent-text" />
-          <span>设置</span>
-        </button>
-        <span class="text-[14.5px] font-bold text-[var(--text-primary)] truncate">
-          {{ activeSubPageMeta?.title }}
-        </span>
-        <span class="w-14 shrink-0" />
-      </div>
+        <Icon :icon="iconX" class="w-3 h-3" />
+      </button>
+    </div>
 
-      <!-- ==================== SUBPAGE 1: 外观与液态玻璃 ==================== -->
-      <section v-if="activeSubPage === 'appearance'" class="space-y-1.5" data-settings-group="appearance">
+    <!-- Horizontal Scrollable Category Pills (1-Tap Direct Access, Zero Subpage Maze!) -->
+    <div class="am-hscroll flex items-center gap-2 -mx-4 px-4 py-0.5" data-settings-category-pills>
+      <button
+        v-for="item in directoryItems"
+        :key="item.id"
+        type="button"
+        class="st-cat-pill am-tap shrink-0"
+        :class="!normalizedSettingsSearch && activeCategory === item.id ? 'is-active' : ''"
+        :data-settings-cat-pill="item.id"
+        @click="selectCategory(item.id)"
+      >
+        <span class="st-cat-pill-icon" :class="item.toneClass">
+          <Icon :icon="item.icon" class="w-3 h-3 text-white" />
+        </span>
+        <span class="whitespace-nowrap">{{ item.shortTitle }}</span>
+        <span v-if="item.hasDot" class="w-1.5 h-1.5 rounded-full bg-[#ff3b30] shrink-0" />
+      </button>
+    </div>
+
+    <!-- Active Category Contextual Caption (when not searching) -->
+    <div v-if="!normalizedSettingsSearch && activeCategoryMeta" class="px-1 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="text-[15px] font-bold tracking-tight text-[var(--text-primary)] truncate">
+          {{ activeCategoryMeta.title }}
+        </div>
+        <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+          {{ activeCategoryMeta.subtitle }}
+        </div>
+      </div>
+      <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] shrink-0 max-w-[132px] truncate">
+        {{ activeCategoryMeta.badge }}
+      </span>
+    </div>
+
+    <!-- Empty Search Notice -->
+    <div
+      v-if="normalizedSettingsSearch && !filteredDirectoryItems.length"
+      class="st-card px-5 py-8 text-center text-[13px] text-[var(--text-secondary)]"
+    >
+      未找到与「{{ searchQuery }}」相关的设置项
+    </div>
+
+    <Transition name="st-pane-fade" mode="out-in">
+      <div :key="normalizedSettingsSearch ? `search:${normalizedSettingsSearch}` : activeCategory" class="space-y-3.5">
+      <!-- ==================== CATEGORY 1: 外观与液态玻璃 ==================== -->
+      <section v-if="showCategorySection('appearance')" class="space-y-1.5" data-settings-group="appearance">
         <div class="st-card divide-y divide-[var(--hairline)]">
 
         <!-- Visual 3-Card Theme Picker -->
@@ -919,8 +864,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== SUBPAGE 2: 音频与音源 ==================== -->
-    <section v-if="activeSubPage === 'audio'" class="space-y-3" data-settings-group="audio">
+    <!-- ==================== CATEGORY 2: 音频与音源 ==================== -->
+    <section v-if="showCategorySection('audio')" class="space-y-3" data-settings-group="audio">
       <div class="st-card divide-y divide-[var(--hairline)]">
         <button
           type="button"
@@ -986,8 +931,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== SUBPAGE 3: 歌词与播放体验 ==================== -->
-    <section v-if="activeSubPage === 'lyrics'" class="space-y-1.5" data-settings-group="playback">
+    <!-- ==================== CATEGORY 3: 歌词与播放体验 ==================== -->
+    <section v-if="showCategorySection('lyrics')" class="space-y-1.5" data-settings-group="playback">
       <div class="st-card divide-y divide-[var(--hairline)]">
 
         <!-- Lyric Render Mode & Font Size -->
@@ -1005,6 +950,28 @@ async function handleCopyDiagnostics() {
             </div>
           </div>
         </div>
+
+        <!-- Auto Filter Lyric Credit / Metadata Lines (Coda parity) -->
+        <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-filter-lyric-credits-setting>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">自动过滤制作人/版权声明行</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+              自动净化作词、作曲、母带师、发行公司等非正文行，只留纯粹歌词
+            </div>
+          </div>
+          <input v-model="settings.filterLyricCredits" type="checkbox" class="ios-switch shrink-0" />
+        </label>
+
+        <!-- Progressive Depth Blur Toggle -->
+        <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-lyric-depth-blur-setting>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">歌词渐进景深虚化</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+              非当前行歌词随距离柔和虚化融入彩雾背景，滑动查阅时自动恢复清晰
+            </div>
+          </div>
+          <input v-model="settings.lyricDepthBlur" type="checkbox" class="ios-switch shrink-0" />
+        </label>
 
         <!-- Single Clean Tap-to-Seek Lyric Switch (with built-in bottom guard & post-scroll shield) -->
         <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-lyric-seek-toggle>
@@ -1158,8 +1125,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== SUBPAGE 4: 存储、保活与通用 ==================== -->
-    <section v-if="activeSubPage === 'system'" class="space-y-1.5" data-settings-group="system">
+    <!-- ==================== CATEGORY 4: 存储、保活与通用 ==================== -->
+    <section v-if="showCategorySection('system')" class="space-y-1.5" data-settings-group="system">
       <div class="st-card divide-y divide-[var(--hairline)]">
         <!-- Audio Cache Limit & Clear -->
         <div class="px-4 py-3.5 space-y-2.5">
@@ -1321,8 +1288,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== SUBPAGE 5: 更新与国内加速 ==================== -->
-    <section v-if="activeSubPage === 'updates'" class="space-y-3" data-settings-update>
+    <!-- ==================== CATEGORY 5: 更新与国内加速 ==================== -->
+    <section v-if="showCategorySection('updates')" class="space-y-3" data-settings-update>
       <div class="st-card divide-y divide-[var(--hairline)]">
         <!-- Hero Version & One-Tap Update Check -->
         <div class="px-4 py-3.5 space-y-2.5">
@@ -1479,8 +1446,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== SUBPAGE 6: 关于弥音与开源共建 ==================== -->
-    <section v-if="activeSubPage === 'about'" class="space-y-2.5" data-settings-about>
+    <!-- ==================== CATEGORY 6: 关于弥音与开源共建 ==================== -->
+    <section v-if="showCategorySection('about')" class="space-y-2.5" data-settings-about>
       <!-- Compact MELUNE Brand & Author Card -->
       <div class="st-card divide-y divide-[var(--hairline)]" data-about-author-card>
         <div class="px-4 py-3.5 space-y-2.5">
@@ -1627,11 +1594,73 @@ async function handleCopyDiagnostics() {
         </button>
       </div>
     </section>
-    </template>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
+.st-search-bar {
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.035);
+}
+
+.dark .st-search-bar {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
+}
+
+.st-cat-pill {
+  height: 36px;
+  padding: 0 13px 0 7px;
+  border-radius: 999px;
+  border: 0.5px solid var(--hairline);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6.5px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease, box-shadow 200ms ease, transform 200ms var(--spring-coda);
+}
+
+.st-cat-pill.is-active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(var(--accent-rgb, 52, 86, 190), 0.26);
+}
+
+.st-cat-pill-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-cat-pill.is-active .st-cat-pill-icon {
+  background: rgba(255, 255, 255, 0.22) !important;
+  box-shadow: none;
+}
+
+.st-pane-fade-enter-active {
+  transition: opacity 200ms ease, transform 240ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1));
+}
+.st-pane-fade-leave-active {
+  transition: opacity 120ms ease, transform 130ms ease;
+}
+.st-pane-fade-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+}
+.st-pane-fade-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
 .st-group-head {
   display: flex;
   align-items: center;

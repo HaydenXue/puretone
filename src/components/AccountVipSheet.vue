@@ -217,7 +217,6 @@ const compactMetaLine = computed(() => {
             <div class="flex items-center justify-between gap-2 px-5 pt-0.5 pb-2.5">
               <span class="text-[20px] font-bold tracking-tight text-[var(--text-primary)] truncate">{{ t('profile.header') }}</span>
               <div class="flex items-center gap-2 shrink-0" @touchstart.stop>
-                <SourceWorkspacePill compact align="right" />
                 <button
                   type="button"
                   class="text-[16px] font-semibold am-accent-text bg-transparent border-0 px-1 py-1 am-tap"
@@ -262,12 +261,25 @@ const compactMetaLine = computed(() => {
                 <img
                   v-if="plugins.workspaceProfile?.avatar"
                   :src="plugins.workspaceProfile.avatar"
+                  referrerpolicy="no-referrer"
                   class="profile-hero-blur"
                   alt=""
                   aria-hidden="true"
                 />
                 <div class="profile-hero-scrim" aria-hidden="true" />
                 <div class="relative z-[1] px-4 py-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2 pb-1">
+                    <SourceWorkspacePill variant="embedded" align="left" />
+                    <button
+                      type="button"
+                      class="w-7.5 h-7.5 rounded-full profile-hero-sec-btn flex items-center justify-center am-tap shrink-0"
+                      :disabled="plugins.workspaceLoading"
+                      aria-label="刷新工作区"
+                      @click="plugins.refreshActiveWorkspace(true)"
+                    >
+                      <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': plugins.workspaceLoading }" />
+                    </button>
+                  </div>
                   <div class="flex items-center gap-3">
                     <div
                       class="w-12 h-12 rounded-full overflow-hidden profile-hero-avatar shrink-0 shadow-sm flex items-center justify-center"
@@ -280,6 +292,7 @@ const compactMetaLine = computed(() => {
                       <img
                         v-if="plugins.workspaceProfile?.avatar"
                         :src="plugins.workspaceProfile.avatar"
+                        referrerpolicy="no-referrer"
                         class="w-full h-full object-cover"
                         alt=""
                       />
@@ -305,15 +318,6 @@ const compactMetaLine = computed(() => {
                         {{ plugins.workspaceProfile?.subtitle || `${plugins.activeWorkspace.pluginName} 工作区` }}
                       </div>
                     </div>
-
-                    <button
-                      type="button"
-                      class="w-8 h-8 rounded-full profile-hero-sec-btn flex items-center justify-center am-tap shrink-0"
-                      :disabled="plugins.workspaceLoading"
-                      @click="plugins.refreshActiveWorkspace(true)"
-                    >
-                      <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.workspaceLoading }" />
-                    </button>
                   </div>
 
                   <div
@@ -375,7 +379,7 @@ const compactMetaLine = computed(() => {
                         @click="plugins.dispatchActiveWorkspaceAction(pl.action, pl.payload)"
                       >
                         <div class="w-[104px] h-[104px] rounded-[13px] overflow-hidden bg-[var(--bg-subtle)] shadow-xs flex items-center justify-center">
-                          <img v-if="pl.coverUrl" :src="pl.coverUrl" class="w-full h-full object-cover" alt="" />
+                          <img v-if="pl.coverUrl" :src="pl.coverUrl" referrerpolicy="no-referrer" class="w-full h-full object-cover" alt="" />
                           <Icon v-else :icon="iconMusic" class="w-6 h-6 text-[var(--text-tertiary)]" />
                         </div>
                         <div class="text-[12px] font-semibold profile-hero-title truncate mt-1.5">{{ pl.title }}</div>
@@ -398,6 +402,9 @@ const compactMetaLine = computed(() => {
                 <div class="profile-hero-scrim" aria-hidden="true" />
 
                 <div v-if="!accounts.isLoggedIn" class="relative z-[1] p-5 text-center space-y-3">
+                  <div v-if="plugins.availableSourceWorkspaces.length" class="flex justify-end -mt-1 -mb-1">
+                    <SourceWorkspacePill variant="embedded" align="right" />
+                  </div>
                   <div class="w-14 h-14 rounded-2xl profile-hero-pill mx-auto flex items-center justify-center">
                     <Icon :icon="iconCrown" class="w-7 h-7" />
                   </div>
@@ -417,6 +424,10 @@ const compactMetaLine = computed(() => {
                 </div>
 
                 <div v-else-if="activeAcc" class="relative z-[1] px-4 py-3.5 space-y-3">
+                  <div v-if="plugins.availableSourceWorkspaces.length" class="flex items-center justify-between gap-2">
+                    <SourceWorkspacePill variant="embedded" align="left" />
+                    <span class="text-[10.5px] font-medium profile-hero-muted">数据源工作区</span>
+                  </div>
                   <!-- Compact Apple ID Identity Row (~45% shorter, zero nested bloat) -->
                   <div class="flex items-center gap-3">
                     <div class="w-12 h-12 rounded-full overflow-hidden profile-hero-avatar shrink-0 shadow-sm">

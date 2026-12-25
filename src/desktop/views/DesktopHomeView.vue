@@ -374,20 +374,23 @@ watch(
   <div class="h-full overflow-y-auto overflow-x-hidden dt-scroll px-7 pt-6 pb-28 select-none relative" data-desktop-home-view>
     <AmbientHorizonGlow :accent-override="plugins.activeWorkspace?.accentColor || ''" />
     <div class="dt-stage-container relative z-10 min-w-0">
-      <!-- Apple Music Editorial Greeting Header -->
+      <!-- Apple Music Editorial Greeting Header (Title-Integrated Workspace Switcher) -->
       <header class="flex items-end justify-between gap-4 pb-4 border-b border-[var(--hairline)]">
         <div class="min-w-0">
           <div class="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--text-tertiary)] mb-1">
             {{ plugins.activeWorkspace ? `${plugins.activeWorkspace.label} · WORKSPACE` : `${todayLabel} · MELUNE` }}
           </div>
-          <h1 class="dt-apple-title truncate">
-            {{ plugins.activeWorkspace ? (plugins.workspaceHomeFeed?.greeting || plugins.activeWorkspace.label) : greetingText }}
+          <h1 class="m-0 min-w-0">
+            <SourceWorkspacePill
+              variant="title"
+              :title-text="plugins.activeWorkspace ? (plugins.workspaceHomeFeed?.greeting || plugins.activeWorkspace.label) : greetingText"
+              title-class="dt-apple-title truncate"
+              align="left"
+            />
           </h1>
         </div>
 
         <div class="flex items-center gap-2 shrink-0 pb-0.5">
-          <SourceWorkspacePill align="right" />
-
           <button
             v-if="!plugins.activeWorkspace && !accounts.isLoggedIn"
             type="button"
@@ -479,6 +482,7 @@ watch(
                       v-if="item.coverUrl"
                       :src="item.coverUrl"
                       alt=""
+                      referrerpolicy="no-referrer"
                       class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
                     />
                     <Icon v-else :icon="iconMusic" class="w-8 h-8 text-white/80" />

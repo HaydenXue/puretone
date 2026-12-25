@@ -212,16 +212,23 @@ export function useLiquidGlassDragSlider(options: UseLiquidGlassDragSliderOption
   );
 
   const dropletTransformStyle = computed(() => {
-    const posPct = (effectiveSlotPos.value * 100).toFixed(3);
+    const inset = resolveInset();
+    const totalInset = inset * 2;
+    const n = Math.max(1, options.count());
+    const idx = Math.max(0, Math.min(n - 1, options.activeIndex()));
     if (isDragging.value) {
+      const posPct = (effectiveSlotPos.value * 100).toFixed(3);
       return {
+        left: `${inset}px`,
         transform: `translate3d(${posPct}%, 0, 0) scale(${dragScaleX.value}, ${dragScaleY.value})`,
         transition: 'none',
       };
     }
+    // Resting state uses pure flat CSS `left` (ZERO resting `translate3d` GPU layer -> eliminates Android WebView flicker!)
     return {
-      transform: `translate3d(${posPct}%, 0, 0)`,
-      transition: 'transform 340ms var(--spring-pop, cubic-bezier(0.34, 1.34, 0.64, 1))',
+      left: `calc(${inset}px + (100% - ${totalInset}px) * ${idx} / ${n})`,
+      transform: 'none',
+      transition: 'left 260ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1))',
     };
   });
 
