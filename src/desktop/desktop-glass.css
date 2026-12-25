@@ -1226,16 +1226,28 @@ body.is-lyrics-overlay-window #app {
   overflow: hidden !important;
 }
 
-/* Liquid Glass Off = Ultra Low-GPU Power Saver Mode (Issue #37)
+/* Liquid Glass Off = Ultra Low-GPU Power Saver Mode (Issue #37 / #101)
    Disables ALL backdrop-filter blurs, SVG refraction filters, and continuous ambient GPU animations */
 .dt-low-gpu .dt-sidebar,
 .dt-low-gpu .dt-player-dock,
 .dt-low-gpu .dt-dock-glass,
 .dt-low-gpu .dt-inspector,
+.dt-low-gpu .dt-inspector-panel,
+.dt-low-gpu .dt-floating-panel,
+.dt-low-gpu .dt-stage-surface,
+.dt-low-gpu .dt-canvas-panel,
 .dt-low-gpu .dt-popover,
 .dt-low-gpu .dt-liquid-card,
 .dt-low-gpu .dt-glass-card,
-.dt-low-gpu .dt-settings-rail {
+.dt-low-gpu .dt-glass-pill-control,
+.dt-low-gpu .dt-liquid-pill,
+.dt-low-gpu .dt-editorial-hero,
+.dt-low-gpu .dt-settings-group,
+.dt-low-gpu .dt-settings-rail,
+.dt-low-gpu .dt-glass-card button,
+.dt-low-gpu .dt-liquid-card button,
+.dt-low-gpu .dt-card-lift button,
+.dt-low-gpu [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -1246,6 +1258,11 @@ body.is-lyrics-overlay-window #app {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   animation: none !important;
+}
+
+.dt-low-gpu .dt-dock-cover-aura.is-playing {
+  animation: none !important;
+  opacity: 0.12 !important;
 }
 
 .dt-low-gpu .dt-ambient-top-glow,

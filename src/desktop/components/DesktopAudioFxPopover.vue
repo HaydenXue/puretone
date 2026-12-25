@@ -8,6 +8,10 @@ import iconX from '@iconify/icons-tabler/x';
 import iconHeadphones from '@iconify/icons-tabler/headphones';
 import iconPlus from '@iconify/icons-tabler/plus';
 import iconTrash from '@iconify/icons-tabler/trash';
+import iconWaveSine from '@iconify/icons-tabler/wave-sine';
+import iconCpu from '@iconify/icons-tabler/cpu';
+import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import type { AudioQuality } from '@/types/music';
 import {
   echoPlayer,
@@ -21,7 +25,8 @@ import {
   type HeadphoneModelItem,
   type SpatialEffectItem,
 } from '@/services/kugou/kugouEngine';
-import { SONG_EFFECT_OPTIONS, type SongEffectId } from '@/constants/songEffects';
+import { getSongEffectLabel, SONG_EFFECT_OPTIONS, type SongEffectId } from '@/constants/songEffects';
+import { isDesktopUiMode, isIosRuntime, isMacDesktopRuntime } from '@/platform/runtime';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
@@ -128,6 +133,102 @@ const activeSpecLabel = computed(() => {
   const kbps = sp.bitrateKbps ? `${sp.bitrateKbps} kbps` : '';
   return [sp.codec, [sr, bits].filter(Boolean).join(' / '), kbps].filter(Boolean).join(' · ');
 });
+
+// ---- Integrated Apple-Native Compact Audio Signal Chain ----
+const signalCodec = computed(() => {
+  const sp = player.activeAudioSpec;
+  if (sp?.codec) return String(sp.codec).toUpperCase();
+  const tag = String(player.sourceTag || '').toUpperCase();
+  if (tag.includes('FLAC') || tag.includes('无损') || tag.includes('HI-RES')) return 'FLAC';
+  if (tag.includes('AAC') || tag.includes('M4A')) return 'AAC';
+  if (tag.includes('WAV')) return 'WAV';
+  return 'PCM / MP3';
+});
+
+const signalSourceText = computed(() => {
+  if (player.sourceTag) return player.sourceTag;
+  if (player.currentSong?.sourceTag) return player.currentSong.sourceTag;
+  return player.currentSong ? 'MELUNE Stream' : t('desktop.audioFx.noSong');
+});
+
+const signalDecodeText = computed(() => {
+  const sp = player.activeAudioSpec;
+  if (sp?.codec) {
+    const sr = sp.sampleRate
+      ? sp.sampleRate >= 1000
+        ? `${(sp.sampleRate / 1000).toFixed(sp.sampleRate % 1000 === 0 ? 0 : 1)} kHz`
+        : `${sp.sampleRate} Hz`
+      : '';
+    const bits = sp.bitDepth ? `${sp.bitDepth}-bit` : '';
+    const kbps = sp.bitrateKbps ? `${sp.bitrateKbps} kbps` : '';
+    return [signalCodec.value, [sr, bits].filter(Boolean).join('/'), kbps].filter(Boolean).join(' · ');
+  }
+  const q = displayedQuality.value;
+  if (q === 'high') return `${signalCodec.value} · Hi-Res`;
+  if (q === 'flac') return `${signalCodec.value} · 44.1 kHz/16-bit`;
+  if (q === '320') return 'MP3 · 320 kbps';
+  return 'MP3 · 128 kbps';
+});
+
+const signalIsExclusive = computed(() => Boolean(settings.exclusiveAudioMode));
+
+const signalDspText = computed(() => {
+  if (signalIsExclusive.value) return t('signalChain.dspBypassed');
+  const active: string[] = [];
+  if (settings.eqPreset && settings.eqPreset !== 'flat') {
+    active.push(`EQ (${t(`settings.eq.${settings.eqPreset}` as any)})`);
+  }
+  if (settings.volumeLeveling) active.push(`${settings.volumeTargetLufs} LUFS`);
+  if (settings.songEffectId && settings.songEffectId !== 'off') {
+    active.push(getSongEffectLabel(settings.songEffectId));
+  }
+  if (settings.spatialEffectId) {
+    active.push(settings.spatialEffectName || t('audio.tabSpatial'));
+  }
+  return active.length ? active.join(' + ') : t('signalChain.dspDirect');
+});
+
+const signalOutputText = computed(() => {
+  const modeTag = signalIsExclusive.value ? t('signalChain.exclusive') : t('signalChain.shared');
+  const backend = isMacDesktopRuntime()
+    ? 'CoreAudio'
+    : isDesktopUiMode()
+      ? 'WASAPI'
+      : isIosRuntime()
+        ? 'AVAudioEngine'
+        : signalIsExclusive.value
+          ? 'USB DAC Direct'
+          : 'Android Media3';
+  const selectedDev = desktop.outputDevices.find((d) => d.isSelected);
+  if (selectedDev?.name) {
+    return `${backend} · ${selectedDev.name}`;
+  }
+  return `${backend} (${modeTag})`;
+});
+
+const signalTierBadge = computed(() => {
+  if (signalIsExclusive.value) return 'Bit-Perfect';
+  const sp = player.activeAudioSpec;
+  if ((sp?.bitDepth || 0) >= 24 || (sp?.sampleRate || 0) >= 88200 || displayedQuality.value === 'high') {
+    return 'Hi-Res Lossless';
+  }
+  if (
+    signalCodec.value === 'FLAC' ||
+    signalCodec.value === 'ALAC' ||
+    signalCodec.value === 'WAV' ||
+    displayedQuality.value === 'flac'
+  ) {
+    return 'Lossless';
+  }
+  return 'High Quality';
+});
+
+const signalIsHiFi = computed(
+  () =>
+    signalIsExclusive.value ||
+    signalTierBadge.value === 'Hi-Res Lossless' ||
+    signalTierBadge.value === 'Lossless',
+);
 
 async function pickAudioOutputDevice(deviceId: string, name: string) {
   const ok = await desktop.selectOutputDevice(deviceId);
@@ -304,6 +405,9 @@ watch(
   () => [props.open, activeTab.value, spatialSub.value] as const,
   ([isOpen, tab, sub]) => {
     if (!isOpen) return;
+    if (!desktop.outputDevices.length && !desktop.loadingDevices) {
+      void desktop.refreshOutputDevices();
+    }
     if (tab === 'spatial') {
       if (sub === 'artist') void ensureArtistEffects();
       else if (sub === 'headphone') void ensureHeadphones();
@@ -327,12 +431,106 @@ onMounted(() => {
   <Transition name="dt-popover">
     <div
       v-if="open"
-      class="dt-popover dt-popover-origin-bc w-[536px] max-w-[calc(100vw-32px)] h-[min(368px,calc(100vh-148px))] rounded-[22px] overflow-hidden flex select-none"
+      class="dt-popover dt-popover-origin-bc w-[552px] max-w-[calc(100vw-32px)] h-[min(436px,calc(100vh-148px))] rounded-[22px] overflow-hidden flex flex-col select-none"
       :class="placement === 'stage' ? 'text-white' : ''"
       data-desktop-audiofx-popover
       @mousedown.stop
       @click.stop
     >
+      <!-- Top Section: Sleek Apple-Native Compact Audio Signal Chain Card -->
+      <div
+        class="shrink-0 px-3.5 pt-3 pb-2.5 border-b border-[var(--hairline)] bg-[var(--bg-subtle)]/30"
+        data-audio-signal-chain-card
+      >
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+              :class="signalIsHiFi ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]' : 'bg-[var(--accent)]'"
+            />
+            <span class="text-[11px] font-bold tracking-wide text-[var(--text-secondary)] truncate">
+              {{ t('signalChain.title') }}
+            </span>
+          </div>
+          <span
+            class="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide shrink-0 border"
+            :class="
+              signalIsExclusive
+                ? 'bg-emerald-500/14 text-emerald-500 border-emerald-500/30'
+                : 'bg-[var(--accent)]/12 am-accent-text border-[var(--accent)]/25'
+            "
+          >
+            {{ signalTierBadge }}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1.25fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1.15fr)] items-center gap-1">
+          <div
+            class="px-2 py-1.5 rounded-[10px] bg-[var(--bg-card)]/75 border border-[var(--hairline)] min-w-0"
+            :title="signalSourceText"
+          >
+            <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
+              <Icon :icon="iconWaveSine" class="w-2.5 h-2.5 text-sky-400 shrink-0" />
+              <span class="truncate">{{ t('signalChain.nodeSource') }}</span>
+            </div>
+            <div class="text-[11px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
+              {{ signalSourceText }}
+            </div>
+          </div>
+
+          <Icon :icon="iconChevronRight" class="w-3 h-3 text-[var(--text-tertiary)] opacity-55 shrink-0" />
+
+          <div
+            class="px-2 py-1.5 rounded-[10px] bg-[var(--bg-card)]/75 border border-[var(--hairline)] min-w-0"
+            :title="signalDecodeText"
+          >
+            <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
+              <Icon :icon="iconCpu" class="w-2.5 h-2.5 text-violet-400 shrink-0" />
+              <span class="truncate">{{ t('signalChain.nodeDecode') }}</span>
+            </div>
+            <div class="text-[11px] font-semibold text-[var(--text-primary)] tabular-nums truncate mt-0.5">
+              {{ signalDecodeText }}
+            </div>
+          </div>
+
+          <Icon :icon="iconChevronRight" class="w-3 h-3 text-[var(--text-tertiary)] opacity-55 shrink-0" />
+
+          <button
+            type="button"
+            class="px-2 py-1.5 rounded-[10px] bg-[var(--bg-card)]/75 hover:bg-[var(--dt-hover-row)] border border-[var(--hairline)] min-w-0 text-left cursor-pointer transition-colors"
+            :title="signalDspText"
+            @click="selectFxTab('eq')"
+          >
+            <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
+              <Icon :icon="iconAdjustments" class="w-2.5 h-2.5 text-amber-400 shrink-0" />
+              <span class="truncate">{{ t('signalChain.nodeDsp') }}</span>
+            </div>
+            <div class="text-[11px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
+              {{ signalDspText }}
+            </div>
+          </button>
+
+          <Icon :icon="iconChevronRight" class="w-3 h-3 text-[var(--text-tertiary)] opacity-55 shrink-0" />
+
+          <button
+            type="button"
+            class="px-2 py-1.5 rounded-[10px] bg-[var(--bg-card)]/75 hover:bg-[var(--dt-hover-row)] border border-[var(--hairline)] min-w-0 text-left cursor-pointer transition-colors"
+            :title="signalOutputText"
+            @click="selectFxTab('output')"
+          >
+            <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
+              <Icon :icon="iconHeadphones" class="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+              <span class="truncate">{{ t('signalChain.nodeOutput') }}</span>
+            </div>
+            <div class="text-[11px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
+              {{ signalOutputText }}
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Lower Split Workbench: Left Vertical Category Rail + Right Fluid Content -->
+      <div class="flex-1 min-h-0 flex overflow-hidden">
       <!-- Left Vertical Category Rail (EchoMusic Desktop Pattern) -->
       <aside class="w-[116px] shrink-0 border-r border-[var(--hairline)] p-2.5 flex flex-col justify-between bg-[var(--bg-subtle)]/35">
         <nav class="flex flex-col gap-1">
@@ -810,6 +1008,7 @@ onMounted(() => {
           </div>
         </div>
         </div>
+      </div>
       </div>
     </div>
   </Transition>

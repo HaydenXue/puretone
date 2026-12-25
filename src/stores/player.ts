@@ -502,6 +502,9 @@ export const usePlayerStore = defineStore('player', () => {
   let lastHandledEndedSeq = -1;
   let autoSkipStreak = 0;
   const MAX_AUTO_SKIP_STREAK = 5;
+  const MAX_EXTERNAL_AUTO_SKIP_STREAK = 3;
+  let external403Streak = 0;
+  const MAX_EXTERNAL_403_SKIP_STREAK = 2;
   let currentTrackWasAutoAdvanced = false;
   let reconcileInFlight = false;
   let nativeCatalogSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -776,6 +779,7 @@ export const usePlayerStore = defineStore('player', () => {
         needsRecoveryResumeOnPlay = false;
         playbackStalledReason.value = '';
         autoSkipStreak = 0;
+        external403Streak = 0;
 
         const song = currentSong.value;
         if (song) {
@@ -1635,6 +1639,10 @@ export const usePlayerStore = defineStore('player', () => {
       lastSampleAt.value = perfNow;
 
       if (ev.isPlaying) {
+        if (ev.currentTimeMs >= 1000) {
+          autoSkipStreak = 0;
+          external403Streak = 0;
+        }
         if (lastStatSampleAt > 0) {
           const deltaSec = (wallNow - lastStatSampleAt) / 1000;
           if (deltaSec > 0 && deltaSec <= 5) {
@@ -1685,6 +1693,8 @@ export const usePlayerStore = defineStore('player', () => {
         clearBufferingSlowTimer();
         if (ev.isPlaying) {
           playbackStalledReason.value = '';
+          autoSkipStreak = 0;
+          external403Streak = 0;
         }
       }
       if (ev.ended) {
@@ -1719,6 +1729,8 @@ export const usePlayerStore = defineStore('player', () => {
         errorMessage: ev.message,
       });
       if (decision.action === 'stop_with_notice') {
+        autoSkipStreak = 0;
+        external403Streak = 0;
         needsRecoveryResumeOnPlay = true;
         playbackStalledReason.value = !network.isOnline ? 'offline' : 'error';
         ui.showToast(decision.toastMessage);
@@ -1805,11 +1817,17 @@ export const usePlayerStore = defineStore('player', () => {
           const errRaw = `${ev.errorCode || ''} ${ev.message || ''}`;
           const isNonRecoverableExternalAuthErr =
             isExternalPluginOrigin &&
-            /403|forbidden|login_required|风控|unauthorized|人机/i.test(errRaw);
-          const maxStreak = isExternalPluginOrigin ? 2 : MAX_AUTO_SKIP_STREAK;
+            /login_required|人机|风控|captcha|unauthorized/i.test(errRaw);
+          const isExternal403Err =
+            isExternalPluginOrigin &&
+            !isNonRecoverableExternalAuthErr &&
+            /403|forbidden/i.test(errRaw);
+          const maxStreak = isExternalPluginOrigin ? MAX_EXTERNAL_AUTO_SKIP_STREAK : MAX_AUTO_SKIP_STREAK;
+          const canSkipExternal403 = !isExternal403Err || external403Streak < MAX_EXTERNAL_403_SKIP_STREAK;
           const canAutoSkip =
             currentTrackWasAutoAdvanced &&
             !isNonRecoverableExternalAuthErr &&
+            canSkipExternal403 &&
             queue.value.length > 1 &&
             autoSkipStreak < Math.min(maxStreak, queue.value.length - 1);
           const decision = decidePlaybackRecovery({
@@ -1851,18 +1869,35 @@ export const usePlayerStore = defineStore('player', () => {
 
           if (decision.action === 'skip_next') {
             autoSkipStreak += 1;
-            ui.showToast(decision.toastMessage);
+            if (isExternal403Err) {
+              external403Streak += 1;
+              ui.showToast(`「${song.title}」单曲暂无版权/风控，已自动跳过`);
+            } else {
+              external403Streak = 0;
+              ui.showToast(decision.toastMessage);
+            }
             await next({ autoAdvance: true });
             return;
           }
 
           if (decision.action === 'stop_with_notice') {
+            const hitExternalSkipLimit =
+              isExternalPluginOrigin &&
+              currentTrackWasAutoAdvanced &&
+              !isNonRecoverableExternalAuthErr &&
+              (autoSkipStreak >= Math.min(maxStreak, Math.max(1, queue.value.length - 1)) ||
+                (isExternal403Err && external403Streak >= MAX_EXTERNAL_403_SKIP_STREAK));
+            autoSkipStreak = 0;
+            external403Streak = 0;
             isPlaying.value = false;
             isBuffering.value = false;
             clearBufferingSlowTimer();
             needsRecoveryResumeOnPlay = true;
             playbackStalledReason.value = !useNetworkStore().isOnline ? 'offline' : 'error';
-            ui.showToast(decision.toastMessage);
+            ui.showToast(
+              hitExternalSkipLimit ? '连续多首外部曲目不可用，已暂停自动切歌' : decision.toastMessage,
+              hitExternalSkipLimit ? 3800 : undefined,
+            );
           }
           return;
         }
@@ -2029,6 +2064,7 @@ export const usePlayerStore = defineStore('player', () => {
 
       // Immediately top up the next 4 fresh upcoming tracks in ExoPlayer + sync catalog
       autoSkipStreak = 0;
+      external403Streak = 0;
       syncNativeContextAndCatalog();
       scheduleNextTrackPrefetch(trackSeq, 0);
     });
@@ -2298,6 +2334,10 @@ export const usePlayerStore = defineStore('player', () => {
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
       currentTrackWasAutoAdvanced = Boolean(resumeOptions?.autoAdvance);
+      if (!currentTrackWasAutoAdvanced) {
+        autoSkipStreak = 0;
+        external403Streak = 0;
+      }
       lastLiveLyricSent = '';
       lastDesktopLyricKey = '';
       currentTimeMs.value = resumePosMs;
@@ -2498,7 +2538,10 @@ export const usePlayerStore = defineStore('player', () => {
         if (playbackSpeed.value !== 1) {
           void echoPlayer.setSpeed(playbackSpeed.value);
         }
-        autoSkipStreak = 0;
+        if (!resumeOptions?.autoAdvance) {
+          autoSkipStreak = 0;
+          external403Streak = 0;
+        }
         isPlaying.value = autoPlay;
         // Issue #95: persist active track immediately on play start so swiping away the app never loses Song A
         void flushPersistQueueNow();
@@ -2516,20 +2559,39 @@ export const usePlayerStore = defineStore('player', () => {
         const isExternalPluginOrigin = Boolean(String(song.sourcePluginId || '').trim());
         const isNonRecoverableExternalAuthErr =
           isExternalPluginOrigin &&
-          /403|forbidden|login_required|风控|unauthorized|人机/i.test(msg);
-        const maxStreak = isExternalPluginOrigin ? 1 : MAX_AUTO_SKIP_STREAK;
+          /login_required|人机|风控|captcha|unauthorized/i.test(msg);
+        const isExternal403Err =
+          isExternalPluginOrigin &&
+          !isNonRecoverableExternalAuthErr &&
+          /403|forbidden/i.test(msg);
+        const maxStreak = isExternalPluginOrigin ? MAX_EXTERNAL_AUTO_SKIP_STREAK : MAX_AUTO_SKIP_STREAK;
+        const canSkipExternal403 = !isExternal403Err || external403Streak < MAX_EXTERNAL_403_SKIP_STREAK;
         const canAutoSkip =
           Boolean(resumeOptions?.autoAdvance) &&
           !isNonRecoverableExternalAuthErr &&
+          canSkipExternal403 &&
           queue.value.length > 1 &&
           autoSkipStreak < Math.min(maxStreak, queue.value.length - 1);
         if (canAutoSkip) {
           autoSkipStreak += 1;
-          ui.showToast(`「${song.title}」暂无可用音源，已自动切下一首`);
+          if (isExternal403Err) {
+            external403Streak += 1;
+            ui.showToast(`「${song.title}」单曲暂无版权/风控，已自动跳过`);
+          } else {
+            external403Streak = 0;
+            ui.showToast(`「${song.title}」暂无可用音源，已自动切下一首`);
+          }
           await next({ autoAdvance: true });
           return false;
         }
+        const hitExternalSkipLimit =
+          isExternalPluginOrigin &&
+          Boolean(resumeOptions?.autoAdvance) &&
+          !isNonRecoverableExternalAuthErr &&
+          (autoSkipStreak >= Math.min(maxStreak, Math.max(1, queue.value.length - 1)) ||
+            (isExternal403Err && external403Streak >= MAX_EXTERNAL_403_SKIP_STREAK));
         autoSkipStreak = 0;
+        external403Streak = 0;
         isPlaying.value = false;
         isBuffering.value = false;
         clearBufferingSlowTimer();
@@ -2537,13 +2599,19 @@ export const usePlayerStore = defineStore('player', () => {
         const isTimeout = /超时|timeout|abort/i.test(msg);
         playbackStalledReason.value = !useNetworkStore().isOnline ? 'offline' : isTimeout ? 'timeout' : 'error';
         if (isExternalPluginOrigin) {
-          // External plugin track failed on manual click or auth/403 error: stop cleanly without auto-skip loop
-          ui.showToast(
-            /403|forbidden/i.test(msg)
-              ? `「${song.title}」音频直链被拒 (HTTP 403)，请切换代理节点或检查插件设置`
-              : msg || `「${song.title}」加载失败，请检查代理或插件设置`,
-            3800,
-          );
+          // External plugin track failed on manual click, auth wall, or repeated streak limit
+          if (hitExternalSkipLimit) {
+            ui.showToast('连续多首外部曲目不可用，已暂停自动切歌', 3800);
+          } else if (isNonRecoverableExternalAuthErr) {
+            ui.showToast(msg || `「${song.title}」需要登录或触发风控验证，请检查插件设置`, 3800);
+          } else {
+            ui.showToast(
+              /403|forbidden/i.test(msg)
+                ? `「${song.title}」音频直链被拒 (HTTP 403)，请切换代理节点或检查插件设置`
+                : msg || `「${song.title}」加载失败，请检查代理或插件设置`,
+              3800,
+            );
+          }
         } else if (pluginRuntime.hasAudioResolvers() && !isTimeout && useNetworkStore().isOnline) {
           if (song.isGray && accountsStore.isLoggedIn && !isSongFavorite(song)) {
             ui.showToast('无版权曲目，点击 ❤️ 收藏后可尝试酷狗官方解锁，或使用换源', 3200);
@@ -2800,6 +2868,7 @@ export const usePlayerStore = defineStore('player', () => {
     const isAutoAdvance = Boolean(options?.autoAdvance);
     if (!isAutoAdvance) {
       autoSkipStreak = 0;
+      external403Streak = 0;
       echoSystem.haptic('light');
     }
     if (playMode.value === 'shuffle' && queue.value.length > 1) {

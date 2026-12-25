@@ -8,8 +8,6 @@ import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconDisc from '@iconify/icons-tabler/disc';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
-import iconHeart from '@iconify/icons-tabler/heart';
-import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconSearch from '@iconify/icons-tabler/search';
 import iconX from '@iconify/icons-tabler/x';
 import type { AlbumDetail, Song } from '@/types/music';
@@ -19,9 +17,7 @@ import {
   buildCoverAuraGradient,
   extractPaletteFromCoverUrl,
 } from '@/services/playback/coverPalette';
-import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
-import { usePlaylistsStore } from '@/stores/playlists';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -32,13 +28,10 @@ const DesktopSongTable = defineAsyncComponent(() => import('@/desktop/DesktopSon
 
 const route = useRoute();
 const router = useRouter();
-const accounts = useAccountsStore();
 const player = usePlayerStore();
-const playlistsStore = usePlaylistsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 const isDesktop = computed(() => isDesktopUiMode());
-const collectBusy = ref(false);
 
 const albumId = computed(() => decodeURIComponent(String(route.params.id || '')));
 const fallbackName = computed(() => String(route.query.name || ''));
@@ -58,43 +51,6 @@ const displayCover = computed(() => album.value?.coverUrl || fallbackCover.value
 const displayArtist = computed(() => album.value?.artist || fallbackArtist.value || '');
 const displayArtistId = computed(() => album.value?.artistId || fallbackArtistId.value || '');
 const songs = computed(() => album.value?.songs || []);
-const collectedAlbumEntry = computed(() =>
-  playlistsStore.isCollected(album.value?.globalCollectionId || '', albumId.value),
-);
-
-async function toggleCollectAlbum() {
-  if (!accounts.isLoggedIn) {
-    ui.loginModalOpen = true;
-    return;
-  }
-  if (collectBusy.value || !albumId.value) return;
-  echoSystem.haptic('medium');
-  collectBusy.value = true;
-  try {
-    const existing = collectedAlbumEntry.value;
-    if (existing) {
-      await playlistsStore.deletePlaylist(existing);
-      echoSystem.haptic('success');
-      ui.showToast(t('playlist.uncollectedToast', { name: displayTitle.value }));
-    } else {
-      await playlistsStore.collectPlaylist({
-        name: displayTitle.value,
-        globalCollectionId: album.value?.globalCollectionId || '',
-        createListId: albumId.value,
-        source: 2,
-        coverUrl: displayCover.value || undefined,
-        trackCount: songs.value.length || album.value?.songCount || 0,
-        creator: displayArtist.value || undefined,
-      });
-      echoSystem.haptic('success');
-      ui.showToast(t('playlist.collectedToast', { name: displayTitle.value }));
-    }
-  } catch (e: any) {
-    ui.showToast(e?.message || t('playlist.actionFailed'), 3000);
-  } finally {
-    collectBusy.value = false;
-  }
-}
 const filteredSongs = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
   if (!q) return songs.value;
@@ -222,21 +178,7 @@ watch(albumId, () => void loadAlbum());
         :track-count="filteredSongs.length"
         @play-all="playAll"
         @shuffle-all="shufflePlay"
-      >
-        <template #extra-actions>
-          <button
-            type="button"
-            class="dt-spring-press h-9 px-3.5 rounded-[10px] border-0 bg-[var(--bg-subtle)] hover:bg-[var(--dt-hover-row)] text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-            :class="collectedAlbumEntry ? 'am-accent-text' : 'text-[var(--text-primary)]'"
-            :disabled="collectBusy"
-            data-album-collect-btn
-            @click="toggleCollectAlbum"
-          >
-            <Icon :icon="collectedAlbumEntry ? iconHeartFilled : iconHeart" class="w-4 h-4" />
-            <span>{{ collectedAlbumEntry ? t('playlist.collectedBtn') : t('playlist.collectBtn') }}</span>
-          </button>
-        </template>
-      </DesktopPlaylistHero>
+      />
 
       <!-- Apple Music / Coda Album Hero: Centered on Phone, Horizontal Split on Tablet (>= 768px) -->
       <section
@@ -296,8 +238,8 @@ watch(albumId, () => void loadAlbum());
               </div>
             </div>
 
-            <!-- Play / Shuffle / Collect Buttons -->
-            <div class="w-full max-w-sm md:max-w-[370px] mx-auto md:mx-0 flex items-center gap-2.5 pt-1">
+            <!-- Play / Shuffle Buttons -->
+            <div class="w-full max-w-sm md:max-w-[320px] mx-auto md:mx-0 flex items-center gap-2.5 pt-1">
               <button
                 type="button"
                 class="flex-1 h-11 rounded-[14px] am-accent-bg text-[var(--accent-fg)] text-[14.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 shadow-xs am-tap"
@@ -315,17 +257,6 @@ watch(albumId, () => void loadAlbum());
               >
                 <Icon :icon="iconArrowsShuffle" class="w-4.5 h-4.5" />
                 <span>{{ t('common.shuffle') }}</span>
-              </button>
-              <button
-                type="button"
-                class="h-11 w-11 shrink-0 rounded-[14px] bg-[var(--bg-subtle)] border-0 inline-flex items-center justify-center am-tap transition-colors"
-                :class="collectedAlbumEntry ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
-                :disabled="collectBusy"
-                :aria-label="collectedAlbumEntry ? t('playlist.collectedBtn') : t('playlist.collectBtn')"
-                data-album-collect-btn
-                @click="toggleCollectAlbum"
-              >
-                <Icon :icon="collectedAlbumEntry ? iconHeartFilled : iconHeart" class="w-5 h-5" />
               </button>
             </div>
           </div>

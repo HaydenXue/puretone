@@ -28,15 +28,15 @@ describe('MELUNE v2.8.5-beta.1 Flagship macOS & iOS Architecture', () => {
     const gradle = readText('android/app/build.gradle');
     const pbxproj = readText('ios/App/App.xcodeproj/project.pbxproj');
 
-    expect(pkg.version).toBe('2.8.7-beta.8');
-    expect(tauriConf.version).toBe('2.8.7-beta.8');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
-    expect(cargoToml).toContain('version = "2.8.7-beta.8"');
+    expect(pkg.version).toBe('2.8.7-beta.9');
+    expect(tauriConf.version).toBe('2.8.7-beta.9');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
+    expect(cargoToml).toContain('version = "2.8.7-beta.9"');
     expect(cargoToml).toContain('"macos-private-api"');
-    expect(gradle).toContain('versionCode 100');
-    expect(gradle).toContain('versionName "2.8.7-beta.8"');
-    expect(pbxproj).toContain('MARKETING_VERSION = 2.8.7-beta.8;');
-    expect(pbxproj).toContain('CURRENT_PROJECT_VERSION = 100;');
+    expect(gradle).toContain('versionCode 101');
+    expect(gradle).toContain('versionName "2.8.7-beta.9"');
+    expect(pbxproj).toContain('MARKETING_VERSION = 2.8.7-beta.9;');
+    expect(pbxproj).toContain('CURRENT_PROJECT_VERSION = 101;');
     expect(pbxproj).toContain('IPHONEOS_DEPLOYMENT_TARGET = 15.0;');
   });
 

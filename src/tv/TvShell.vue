@@ -35,7 +35,7 @@ import type { UiFormFactorOverride } from '@/platform/runtime';
 import PureToneMark from '@/components/PureToneMark.vue';
 import MeluneBrandAboutCard from '@/components/MeluneBrandAboutCard.vue';
 import { resolveSeasonalMoment } from '@/utils/seasonalMoments';
-import { useSpatialNav } from './useSpatialNav';
+import { toSpatialRect, useSpatialNav } from './useSpatialNav';
 import TvNowPlayingStage from './TvNowPlayingStage.vue';
 import './tv-stage.css';
 
@@ -466,7 +466,110 @@ function onTopNavTabConfirm(sectionId: TvSectionId) {
   }, 120);
 }
 
-const { focusFirstInScope } = useSpatialNav({
+/**
+ * Issue #77: Keep ArrowLeft / ArrowRight inside `[data-tv-zone="main"]` strictly within the
+ * current container / horizontal band so horizontal presses NEVER jump up into the top nav bar.
+ * Top navigation is exclusively entered via ArrowUp.
+ */
+function findHorizontalMainCandidate(
+  active: HTMLElement,
+  direction: 'ArrowLeft' | 'ArrowRight',
+): HTMLElement | null {
+  const mainEl = rootRef.value?.querySelector<HTMLElement>('[data-tv-zone="main"]');
+  if (!mainEl || !mainEl.contains(active)) return null;
+
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1920;
+  const cur = toSpatialRect(active.getBoundingClientRect());
+  const nodes = Array.from(mainEl.querySelectorAll<HTMLElement>('[data-tv-focusable]'));
+
+  const sameContainerBand: Array<{ el: HTMLElement; score: number }> = [];
+  const sameBandAny: Array<{ el: HTMLElement; score: number }> = [];
+
+  for (const el of nodes) {
+    if (el === active) continue;
+    if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') continue;
+    const rawRect = el.getBoundingClientRect();
+    if (rawRect.width <= 0 || rawRect.height <= 0) continue;
+    if (vw > 0 && (rawRect.right <= 2 || rawRect.left >= vw - 2)) continue;
+    const style = window.getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+
+    const r = toSpatialRect(rawRect);
+    const primary = direction === 'ArrowRight' ? r.cx - cur.cx : cur.cx - r.cx;
+    if (primary <= 4) continue;
+
+    const edgeGap =
+      direction === 'ArrowRight'
+        ? Math.max(0, r.left - cur.right)
+        : Math.max(0, cur.left - r.right);
+    const verticalDelta = Math.abs(r.cy - cur.cy);
+    const vOverlap = Math.min(cur.bottom, r.bottom) - Math.max(cur.top, r.top);
+    const minH = Math.max(1, Math.min(cur.height, r.height));
+    const inHorizontalBand =
+      vOverlap >= Math.min(12, minH * 0.25) ||
+      verticalDelta <= Math.max(cur.height, r.height) * 0.55;
+
+    if (!inHorizontalBand) continue;
+
+    const sameParent = Boolean(active.parentElement && el.parentElement === active.parentElement);
+    const score = edgeGap + verticalDelta * 1.4 + primary * 0.15;
+    if (sameParent) {
+      sameContainerBand.push({ el, score });
+    } else {
+      sameBandAny.push({ el, score });
+    }
+  }
+
+  if (sameContainerBand.length > 0) {
+    sameContainerBand.sort((a, b) => a.score - b.score);
+    return sameContainerBand[0].el;
+  }
+  if (sameBandAny.length > 0) {
+    sameBandAny.sort((a, b) => a.score - b.score);
+    return sameBandAny[0].el;
+  }
+
+  // Dual-pane Settings fallback when focused card sits vertically below the shorter left rail
+  if (direction === 'ArrowLeft' && active.closest('.tv-settings-content')) {
+    const railTarget =
+      mainEl.querySelector<HTMLElement>('.tv-settings-rail .tv-settings-nav-btn.is-active[data-tv-focusable]') ||
+      mainEl.querySelector<HTMLElement>('.tv-settings-rail [data-tv-focusable]');
+    if (railTarget) return railTarget;
+  }
+  if (direction === 'ArrowRight' && active.closest('.tv-settings-rail')) {
+    const contentTarget = mainEl.querySelector<HTMLElement>('.tv-settings-content [data-tv-focusable]');
+    if (contentTarget) return contentTarget;
+  }
+
+  return null;
+}
+
+function handleMainHorizontalNav(
+  direction: 'ArrowLeft' | 'ArrowRight',
+  originalEvent?: KeyboardEvent,
+): boolean {
+  const activeDom = document.activeElement as HTMLElement | null;
+  if (activeDom) {
+    const tag = activeDom.tagName.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || activeDom.isContentEditable) {
+      return false;
+    }
+  }
+  const active =
+    activeDom?.closest?.<HTMLElement>('[data-tv-focusable]') ?? getCurrentFocusedElement();
+  if (!active) return false;
+  const currentZone = active.closest<HTMLElement>('[data-tv-zone]')?.dataset.tvZone;
+  if (currentZone !== 'main') return false;
+
+  const nextTarget = findHorizontalMainCandidate(active, direction);
+  originalEvent?.preventDefault();
+  if (nextTarget) {
+    focusElement(nextTarget);
+  }
+  return true;
+}
+
+const { focusFirstInScope, focusElement, getCurrentFocusedElement } = useSpatialNav({
   rootRef,
   isOverlayOpen: () => ktvOpen.value || activeModal.value !== '' || exitConfirmOpen.value,
   isBlockedByGlobalModal: () => ui.complianceModalOpen,
@@ -485,6 +588,14 @@ const { focusFirstInScope } = useSpatialNav({
   onKeyIntercept: (rawKey, originalEvent) => {
     if (ktvOpen.value && !activeModal.value && !ui.updateReleaseInfo) {
       return Boolean(ktvStageRef.value?.handleRemoteKey?.(rawKey, originalEvent));
+    }
+    if (
+      !activeModal.value &&
+      !exitConfirmOpen.value &&
+      !ui.updateReleaseInfo &&
+      (rawKey === 'ArrowLeft' || rawKey === 'ArrowRight')
+    ) {
+      return handleMainHorizontalNav(rawKey, originalEvent);
     }
     return false;
   },

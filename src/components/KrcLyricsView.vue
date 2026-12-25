@@ -218,8 +218,11 @@ let springVelocity = 0;
 let inertiaVelocity = 0; // px/sec after touch release
 let alphasConverging = false;
 
+const LOW_GPU_LYRIC_DRAW_INTERVAL_MS = 100;
 let rafId = 0;
+let lowGpuRafTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRafNow = 0;
+let lastCanvasDrawAt = 0;
 let scrollResumeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
@@ -367,6 +370,7 @@ function drawNow() {
           ? player.palette?.accentLight || '#3456be'
           : player.palette?.accentDark || '#7daeff';
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  lastCanvasDrawAt = nowPerf;
   const transitionElapsed = lineTransitionAt > 0 ? nowPerf - lineTransitionAt : 9999;
   renderLyricCanvas({
     ctx: ctx2d,
@@ -430,7 +434,8 @@ function syncClock(forceSnap = false): boolean {
 }
 
 function stepPhysics(dtSec: number) {
-  const dt = Math.max(0.001, Math.min(0.05, dtSec));
+  const maxDt = settings.liquidGlassPreset === 'off' ? 0.12 : 0.05;
+  const dt = Math.max(0.001, Math.min(maxDt, dtSec));
 
   if (springActive && !userScrolling && !isTouching) {
     const x = scrollY - springTargetY;
@@ -495,10 +500,34 @@ function stopRaf() {
     cancelAnimationFrame(rafId);
     rafId = 0;
   }
+  if (lowGpuRafTimer !== null) {
+    clearTimeout(lowGpuRafTimer);
+    lowGpuRafTimer = null;
+  }
   lastRafNow = 0;
 }
 
+function scheduleNextRaf() {
+  if (!needsRaf()) {
+    stopRaf();
+    return;
+  }
+  if (settings.liquidGlassPreset === 'off') {
+    if (lowGpuRafTimer === null) {
+      lowGpuRafTimer = setTimeout(() => {
+        lowGpuRafTimer = null;
+        if (!rafId && needsRaf()) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }, LOW_GPU_LYRIC_DRAW_INTERVAL_MS);
+    }
+    return;
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
 function tick(now: number) {
+  rafId = 0;
   if (!needsRaf()) {
     stopRaf();
     return;
@@ -515,25 +544,24 @@ function tick(now: number) {
   const activeHasWords = activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
   const curMode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && curMode === 'karaoke' && activeHasWords;
-  if (
+  const shouldDraw =
     needsLiveKaraoke ||
     lineChanged ||
     wasMoving ||
     springActive ||
-    alphasConverging
-  ) {
-    drawNow();
+    alphasConverging;
+  if (shouldDraw) {
+    const isLowGpu = settings.liquidGlassPreset === 'off';
+    if (!isLowGpu || lineChanged || lastCanvasDrawAt === 0 || now - lastCanvasDrawAt >= LOW_GPU_LYRIC_DRAW_INTERVAL_MS - 12) {
+      drawNow();
+    }
   }
 
-  if (needsRaf()) {
-    rafId = requestAnimationFrame(tick);
-  } else {
-    stopRaf();
-  }
+  scheduleNextRaf();
 }
 
 function ensureRafRunning() {
-  if (rafId || !needsRaf()) return;
+  if (rafId || lowGpuRafTimer !== null || !needsRaf()) return;
   lastRafNow = typeof performance !== 'undefined' ? performance.now() : 0;
   rafId = requestAnimationFrame(tick);
 }
@@ -870,6 +898,18 @@ watch(
         drawNow();
       }
     });
+  },
+);
+
+watch(
+  () => settings.liquidGlassPreset,
+  () => {
+    lastCanvasDrawAt = 0;
+    if (props.active) {
+      stopRaf();
+      drawNow();
+      ensureRafRunning();
+    }
   },
 );
 

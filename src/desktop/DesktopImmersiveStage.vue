@@ -24,7 +24,6 @@ import { useI18n } from '@/i18n';
 import FluidCoverBackground from '@/components/FluidCoverBackground.vue';
 import KrcLyricsView from '@/components/KrcLyricsView.vue';
 import LyricAppearancePopover from '@/components/LyricAppearancePopover.vue';
-import AudioSignalChainSheet from '@/components/AudioSignalChainSheet.vue';
 import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import DesktopAudioFxPopover from './components/DesktopAudioFxPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
@@ -48,7 +47,6 @@ const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl
 const hudVisible = ref(true);
 const stageAudioFxOpen = ref(false);
 const stageLyricAppearanceOpen = ref(false);
-const stageSignalChainOpen = ref(false);
 const stageRootRef = ref<HTMLElement | null>(null);
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -66,34 +64,27 @@ const stageParallax = useGravityParallax({
 });
 
 const stageCoverTiltStyle = computed(() => {
-  const gx = stageParallaxActive.value ? stageParallax.tiltX.value : 0;
-  const gy = stageParallaxActive.value ? stageParallax.tiltY.value : 0;
-  const rx = (-gy * 7.5).toFixed(2);
-  const ry = (gx * 9.5).toFixed(2);
-  const scale = player.isPlaying ? 1 : 0.93;
+  const gx = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltX.value : 0;
+  const gy = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltY.value : 0;
+  const rx = (-gy * 7.2).toFixed(2);
+  const ry = (gx * 9.0).toFixed(2);
+  const scale = player.isPlaying ? 1 : 0.88;
   return {
     transform: `perspective(980px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${scale})`,
-    boxShadow: `0 32px 84px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 46px color-mix(in srgb, var(--stage-accent) 30%, transparent)`,
+    boxShadow: player.isPlaying
+      ? '0 34px 88px rgba(0, 0, 0, 0.58), 0 12px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 52px color-mix(in srgb, var(--stage-accent) 34%, transparent)'
+      : '0 14px 34px rgba(0, 0, 0, 0.42), 0 4px 12px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
   };
 });
 
 const stageCoverGlintStyle = computed(() => {
-  const gx = stageParallaxActive.value ? stageParallax.tiltX.value : 0;
-  const gy = stageParallaxActive.value ? stageParallax.tiltY.value : 0;
+  const gx = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltX.value : 0;
+  const gy = stageParallaxActive.value && player.isPlaying ? stageParallax.tiltY.value : 0;
   const glint = computeSpecularGlintParams(gx, gy);
   return {
     background: `linear-gradient(${glint.angleDeg.toFixed(1)}deg, rgba(255,255,255,0) 24%, rgba(255,255,255,${glint.intensity.toFixed(3)}) ${glint.offsetPct.toFixed(1)}%, rgba(255,255,255,0) 78%)`,
-    opacity: stageParallaxActive.value ? '1' : '0',
+    opacity: stageParallaxActive.value && player.isPlaying ? '1' : '0',
   };
-});
-
-const stageSignalChainLabel = computed(() => {
-  const spec = player.activeAudioSpec;
-  if (spec?.codec) {
-    const khz = spec.sampleRate ? ` · ${(spec.sampleRate / 1000).toFixed(1).replace(/\.0$/, '')}kHz` : '';
-    return `${spec.codec.toUpperCase()}${khz}`;
-  }
-  return (player.activeStreamQuality || t('signalChain.title')).toUpperCase();
 });
 
 // 60fps interpolated timeline + full pointer drag scrubbing
@@ -117,9 +108,9 @@ function wakeHud() {
   hudVisible.value = true;
   clearIdleTimer();
   if (!desktop.immersiveOpen) return;
-  if (stageLyricAppearanceOpen.value || stageAudioFxOpen.value || stageSignalChainOpen.value) return;
+  if (stageLyricAppearanceOpen.value || stageAudioFxOpen.value) return;
   idleTimer = setTimeout(() => {
-    if (!stageLyricAppearanceOpen.value && !stageAudioFxOpen.value && !stageSignalChainOpen.value) {
+    if (!stageLyricAppearanceOpen.value && !stageAudioFxOpen.value) {
       hudVisible.value = false;
     }
   }, 3000);
@@ -194,8 +185,9 @@ watch(
 function onStageEscapeCapture(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !desktop.immersiveOpen) return;
   if (ui.lyricPosterSong) return; // Let DesktopShell/ui.closeTopOverlay close the higher z-[145] Lyric Poster first!
-  if (stageAudioFxOpen.value) {
+  if (stageAudioFxOpen.value || stageLyricAppearanceOpen.value) {
     stageAudioFxOpen.value = false;
+    stageLyricAppearanceOpen.value = false;
     e.stopImmediatePropagation();
     e.preventDefault();
   }
@@ -641,24 +633,6 @@ function openStageSongContextMenu(e: MouseEvent) {
         </div>
 
         <div class="flex items-center gap-2">
-          <!-- Audio Signal Chain Pill -->
-          <button
-            v-if="player.currentSong"
-            type="button"
-            class="h-9 px-3 rounded-full border border-white/16 bg-white/10 hover:bg-white/18 backdrop-blur-xl inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-white/92 cursor-pointer transition-all dt-spring-press"
-            :title="t('signalChain.title')"
-            data-stage-signal-chain-btn
-            @click.stop="
-              stageSignalChainOpen = true;
-              stageLyricAppearanceOpen = false;
-              stageAudioFxOpen = false;
-              wakeHud();
-            "
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-            <span class="tabular-nums">{{ stageSignalChainLabel }}</span>
-          </button>
-
           <!-- Single-Track Lyric Offset Fine-Tuner Pill (-0.5s / 0.0s / +0.5s) -->
           <div
             v-if="player.currentSong"
@@ -823,7 +797,7 @@ function openStageSongContextMenu(e: MouseEvent) {
             />
             <div
               ref="stageCoverSlotRef"
-              class="relative z-10 w-[310px] h-[310px] xl:w-[376px] xl:h-[376px] rounded-[28px] overflow-hidden border border-white/20 bg-white/8 transition-transform duration-300 ease-out will-change-transform"
+              class="dt-stage-cover-card relative z-10 w-[310px] h-[310px] xl:w-[376px] xl:h-[376px] rounded-[28px] overflow-hidden border border-white/20 bg-white/8 will-change-transform"
               :style="stageCoverTiltStyle"
             >
               <img v-if="displayedCoverUrl" :src="displayedCoverUrl" alt="" class="w-full h-full object-cover" />
@@ -1241,16 +1215,16 @@ function openStageSongContextMenu(e: MouseEvent) {
           </div>
         </div>
       </div>
-
-      <AudioSignalChainSheet
-        :open="stageSignalChainOpen"
-        @close="stageSignalChainOpen = false; wakeHud()"
-      />
     </div>
   </Transition>
 </template>
 
 <style scoped>
+.dt-stage-cover-card {
+  transition:
+    transform 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 440ms cubic-bezier(0.32, 0.72, 0, 1);
+}
 .dt-vinyl-disc {
   background:
     radial-gradient(circle at center, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 32%, transparent 33%),

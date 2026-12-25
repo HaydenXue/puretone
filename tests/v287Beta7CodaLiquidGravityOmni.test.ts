@@ -229,7 +229,7 @@ describe('MELUNE v2.8.7-beta.7 — Multi-Source Search, Coda Liquid Glass, 3D Gr
     expect(glassCss).not.toMatch(/oklch\(|oklab\(|color-mix\(/);
 
     // 4-platform version alignment
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -239,14 +239,14 @@ describe('MELUNE v2.8.7-beta.7 — Multi-Source Search, Coda Liquid Glass, 3D Gr
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.8');
-    expect(tauri.version).toBe('2.8.7-beta.8');
-    expect(cargo).toContain('version = "2.8.7-beta.8"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.8"');
-    expect(gradle).toContain('versionCode 100');
-    expect(gradle).toContain('versionName "2.8.7-beta.8"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 100;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.8;');
+    expect(pkg.version).toBe('2.8.7-beta.9');
+    expect(tauri.version).toBe('2.8.7-beta.9');
+    expect(cargo).toContain('version = "2.8.7-beta.9"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.9"');
+    expect(gradle).toContain('versionCode 101');
+    expect(gradle).toContain('versionName "2.8.7-beta.9"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 101;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.9;');
     expect(changelog).toContain('## v2.8.7-beta.7');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.7');
   });

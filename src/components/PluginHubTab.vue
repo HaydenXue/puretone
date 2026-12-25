@@ -122,6 +122,34 @@ interface StoreItem {
   isOfficial: boolean;
 }
 
+type StoreCategoryGroupKey = 'audio' | 'lyrics' | 'utility' | 'account';
+
+interface StoreCategorySection {
+  key: string;
+  title: string;
+  showHeader: boolean;
+  items: StoreItem[];
+}
+
+const STORE_CATEGORY_GROUPS: ReadonlyArray<{
+  key: StoreCategoryGroupKey;
+  title: string;
+}> = [
+  { key: 'audio', title: '音源引擎' },
+  { key: 'lyrics', title: '歌词与视觉' },
+  { key: 'utility', title: '听歌工具' },
+  { key: 'account', title: '账号与服务' },
+];
+
+function resolveStoreCategoryGroup(rawCategory?: string): StoreCategoryGroupKey {
+  const key = String(rawCategory || '').trim().toLowerCase();
+  if (key === 'audio' || key === 'source') return 'audio';
+  if (key === 'lyrics' || key === 'visual' || key === 'ui') return 'lyrics';
+  if (key === 'tool' || key === 'utility' || !key) return 'utility';
+  if (key === 'account' || key === 'other') return 'account';
+  return 'account';
+}
+
 const isIosPlatform = computed(() => isIosUiMode());
 const thirdPartyRegistries = computed(() => plugins.registries.filter((r) => !isDefaultRegistryEntry(r)));
 
@@ -166,7 +194,43 @@ const featuredCatalog = computed<StoreItem[]>(() => {
 
 const storeCatalog = computed<StoreItem[]>(() => {
   if (selectedCategory.value === 'all') return allStoreItems.value;
-  return allStoreItems.value.filter((item) => (item.manifest.category || 'utility') === selectedCategory.value);
+  const targetGroup = resolveStoreCategoryGroup(selectedCategory.value);
+  return allStoreItems.value.filter(
+    (item) => resolveStoreCategoryGroup(item.manifest.category) === targetGroup,
+  );
+});
+
+const groupedStoreSections = computed<StoreCategorySection[]>(() => {
+  const buckets: Record<StoreCategoryGroupKey, StoreItem[]> = {
+    audio: [],
+    lyrics: [],
+    utility: [],
+    account: [],
+  };
+  for (const item of storeCatalog.value) {
+    buckets[resolveStoreCategoryGroup(item.manifest.category)].push(item);
+  }
+  return STORE_CATEGORY_GROUPS
+    .map((group) => ({
+      key: group.key,
+      title: group.title,
+      showHeader: true,
+      items: buckets[group.key],
+    }))
+    .filter((section) => section.items.length > 0);
+});
+
+const displayStoreSections = computed<StoreCategorySection[]>(() => {
+  if (selectedCategory.value === 'all') return groupedStoreSections.value;
+  if (!storeCatalog.value.length) return [];
+  return [
+    {
+      key: selectedCategory.value,
+      title: '',
+      showHeader: false,
+      items: storeCatalog.value,
+    },
+  ];
 });
 
 function syncInitialTab() {
@@ -591,8 +655,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                   class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
                   :class="
                     isDefaultRegistryEntry(reg)
-                      ? 'bg-[var(--accent)]/14 am-accent-text'
-                      : 'bg-[#ff9500]/14 text-[#b45309] dark:text-[#fbbf24]'
+                      ? 'pt-tone-info'
+                      : 'pt-tone-warning'
                   "
                 >
                   {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
@@ -703,10 +767,10 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
             </div>
 
-            <!-- Spacious 2-Row Info: Crisp 4-Char Short Name (never truncated!) + Live Badge -->
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="text-[15.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            <!-- Spacious 2-Row Info: Bounded Title (never overflows on 360px phones) + Live Badge -->
+            <div class="min-w-0 flex-1 overflow-hidden">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[15px] font-semibold text-[var(--text-primary)] truncate min-w-0">
                   {{ item.manifest.name }}
                 </span>
                 <span
@@ -844,8 +908,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               </button>
             </div>
 
-            <div class="mt-3">
-              <div class="text-[17px] font-bold tracking-tight leading-tight text-white">
+            <div class="mt-3 min-w-0">
+              <div class="text-[17px] font-bold tracking-tight leading-tight text-white truncate">
                 {{ item.manifest.name }}
               </div>
               <p class="text-[12px] text-white/85 mt-1 m-0 line-clamp-2 leading-snug">
@@ -856,27 +920,34 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </div>
       </section>
 
-      <!-- Multi-Source Store Quick Bar & Source Filter Pills -->
-      <div class="am-hscroll flex items-center gap-2 pb-0.5" data-mobile-store-sources-bar>
-        <button
-          type="button"
-          class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
-          data-store-quick-add-source-btn
-          @click="echoSystem.haptic('selection'); showMenuPanel = true"
+      <!-- Store Management Compact 2-Column Action Bar + Separated Source Filter Rail -->
+      <div class="space-y-2" data-mobile-store-sources-bar>
+        <div class="grid grid-cols-2 gap-2" data-store-quick-actions-bar>
+          <button
+            type="button"
+            class="h-9.5 px-3 rounded-[14px] text-[12.5px] font-semibold border border-[var(--hairline)] min-w-0 inline-flex items-center justify-center gap-1.5 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+            data-store-quick-add-source-btn
+            @click="echoSystem.haptic('selection'); showMenuPanel = true"
+          >
+            <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+            <span class="truncate">添加扩展源</span>
+          </button>
+          <button
+            type="button"
+            class="h-9.5 px-3 rounded-[14px] text-[12.5px] font-semibold border border-[var(--hairline)] min-w-0 inline-flex items-center justify-center gap-1.5 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+            data-store-quick-lan-transfer-btn
+            @click="openLanQuickTransfer"
+          >
+            <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+            <span class="truncate">扫码传源/文件</span>
+          </button>
+        </div>
+
+        <div
+          v-if="thirdPartyRegistries.length > 0"
+          class="am-hscroll flex items-center gap-1.5 pb-0.5"
+          data-mobile-store-source-filter
         >
-          <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text" />
-          <span>添加扩展源</span>
-        </button>
-        <button
-          type="button"
-          class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
-          data-store-quick-lan-transfer-btn
-          @click="openLanQuickTransfer"
-        >
-          <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
-          <span>扫码传源/文件</span>
-        </button>
-        <template v-if="thirdPartyRegistries.length > 0">
           <button
             type="button"
             class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
@@ -905,7 +976,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             v-for="reg in thirdPartyRegistries"
             :key="`src-pill-${reg.url}`"
             type="button"
-            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
+            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 max-w-[164px] truncate am-tap transition-colors"
             :class="
               selectedRegistryUrl === reg.url
                 ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
@@ -915,7 +986,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           >
             {{ reg.name }}
           </button>
-        </template>
+        </div>
       </div>
 
       <!-- Horizontal Category Pills -->
@@ -967,72 +1038,99 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </button>
       </div>
 
-      <!-- Curated Store List -->
+      <!-- Curated Apple Inset Grouped Store List -->
       <div
-        v-else-if="storeCatalog.length"
-        class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs"
+        v-else-if="displayStoreSections.length"
+        class="space-y-4"
+        data-mobile-store-grouped-list
       >
-        <div
-          v-for="item in storeCatalog"
-          :key="item.manifest.id"
-          class="px-4 py-3.5 flex items-center gap-3.5"
+        <section
+          v-for="section in displayStoreSections"
+          :key="section.key"
+          class="space-y-1.5"
+          :data-store-category-group="section.key"
         >
-          <div
-            class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
-            :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
-          >
-            <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
+          <div v-if="section.showHeader" class="flex items-center justify-between gap-2 px-2">
+            <span class="text-[12px] font-semibold tracking-wide text-[var(--text-secondary)]">
+              {{ section.title }}
+            </span>
+            <span class="text-[11px] font-medium text-[var(--text-tertiary)] tabular-nums">
+              {{ section.items.length }}
+            </span>
           </div>
 
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[15.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                {{ item.manifest.name }}
-              </span>
-              <span
-                class="px-1.5 py-[1px] rounded-full text-[9.5px] font-bold shrink-0"
+          <div class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+            <div
+              v-for="item in section.items"
+              :key="item.manifest.id"
+              class="px-3.5 py-3.5 flex items-center gap-3"
+              data-mobile-store-item
+            >
+              <div
+                class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
+                :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
+              >
+                <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
+              </div>
+
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[15px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+                    {{ item.manifest.name }}
+                  </span>
+                  <span
+                    class="px-1.5 py-[1px] rounded-full text-[9.5px] font-bold shrink-0 leading-tight"
+                    :class="
+                      item.isOfficial
+                        ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                        : 'pt-tone-warning'
+                    "
+                    data-store-item-origin-badge
+                  >
+                    {{ item.isOfficial ? '官方' : '第三方' }}
+                  </span>
+                  <span
+                    v-if="plugins.developerMode"
+                    class="text-[10.5px] text-[var(--text-tertiary)] shrink-0 tabular-nums"
+                  >
+                    v{{ item.manifest.version }}
+                  </span>
+                </div>
+                <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0 line-clamp-2 leading-snug">
+                  {{ item.manifest.tagline || item.manifest.description }}
+                </p>
+                <div
+                  v-if="!item.isOfficial && item.registryName"
+                  class="mt-1 text-[10.5px] text-[var(--text-tertiary)] truncate leading-tight"
+                  data-store-item-registry-meta
+                >
+                  来源 · {{ item.registryName }}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="h-8.5 px-3.5 rounded-full text-[12.5px] font-semibold border-0 shrink-0 whitespace-nowrap am-tap"
                 :class="
-                  item.isOfficial
-                    ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                    : 'bg-[#ff9500]/14 text-[#b45309] dark:text-[#fbbf24]'
+                  plugins.getAvailableUpdate(item.manifest.id)
+                    ? 'bg-[#ff9500] text-white'
+                    : plugins.getInstalledPlugin(item.manifest.id)
+                      ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                      : 'am-accent-bg text-[var(--accent-fg)]'
                 "
-                data-store-item-origin-badge
+                @click="handleStoreAction(item)"
               >
-                {{ item.isOfficial ? '官方' : `第三方 · ${item.registryName}` }}
-              </span>
-              <span
-                v-if="plugins.developerMode"
-                class="text-[11px] text-[var(--text-tertiary)] shrink-0 tabular-nums"
-              >
-                v{{ item.manifest.version }}
-              </span>
+                {{
+                  plugins.getAvailableUpdate(item.manifest.id)
+                    ? t('plugins.btnUpdate')
+                    : plugins.getInstalledPlugin(item.manifest.id)
+                      ? t('plugins.btnOpen')
+                      : t('plugins.btnGet')
+                }}
+              </button>
             </div>
-            <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0 line-clamp-2 leading-snug">
-              {{ item.manifest.tagline || item.manifest.description }}
-            </p>
           </div>
-
-          <button
-            type="button"
-            class="h-8.5 px-4 rounded-full text-[12.5px] font-semibold border-0 shrink-0 am-tap"
-            :class="
-              plugins.getAvailableUpdate(item.manifest.id)
-                ? 'bg-[#ff9500] text-white'
-                : plugins.getInstalledPlugin(item.manifest.id)
-                  ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                  : 'am-accent-bg text-[var(--accent-fg)]'
-            "
-            @click="handleStoreAction(item)"
-          >
-            {{
-              plugins.getAvailableUpdate(item.manifest.id)
-                ? t('plugins.btnUpdate')
-                : plugins.getInstalledPlugin(item.manifest.id)
-                  ? t('plugins.btnOpen')
-                  : t('plugins.btnGet')
-            }}
-          </button>
-        </div>
+        </section>
       </div>
 
       <!-- Empty Store -->

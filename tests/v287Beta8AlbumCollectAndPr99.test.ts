@@ -25,7 +25,7 @@ describe('MELUNE v2.8.7-beta.8 — Issue #91 Album Re-Collection (source=2), Com
     expect(extractAlbumIdFromCollectionGid('collection_3_960303_1_0')).toBe('');
   });
 
-  it('2. Preserves sticky collection metadata in PlaylistDetailView and adds native album collect button in AlbumDetailView (#91)', () => {
+  it('2. Preserves sticky collection metadata in PlaylistDetailView and clean Play/Shuffle album hero (#91)', () => {
     const plView = readText('src/views/PlaylistDetailView.vue');
     const albumView = readText('src/views/AlbumDetailView.vue');
     const desktopAlbumView = readText('src/desktop/views/DesktopAlbumView.vue');
@@ -33,10 +33,8 @@ describe('MELUNE v2.8.7-beta.8 — Issue #91 Album Re-Collection (source=2), Com
 
     expect(plView).toContain('stickyCollectionSource');
     expect(plView).toContain('source: stickyCollectionSource.value');
-    expect(albumView).toContain('data-album-collect-btn');
-    expect(albumView).toContain('source: 2');
-    expect(desktopAlbumView).toContain('data-album-collect-btn');
-    expect(desktopAlbumView).toContain('source: 2');
+    expect(albumView).not.toContain('data-album-collect-btn');
+    expect(desktopAlbumView).not.toContain('data-album-collect-btn');
     expect(heroView).toContain('<slot name="extra-actions" />');
 
     for (const rel of [
@@ -64,7 +62,7 @@ describe('MELUNE v2.8.7-beta.8 — Issue #91 Album Re-Collection (source=2), Com
   });
 
   it('4. Aligns all 4-platform descriptors and changelogs to 2.8.7-beta.8 (versionCode 100) with contributor credit', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -74,14 +72,14 @@ describe('MELUNE v2.8.7-beta.8 — Issue #91 Album Re-Collection (source=2), Com
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.8.7-beta.8');
-    expect(tauri.version).toBe('2.8.7-beta.8');
-    expect(cargo).toContain('version = "2.8.7-beta.8"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.8"');
-    expect(gradle).toContain('versionCode 100');
-    expect(gradle).toContain('versionName "2.8.7-beta.8"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 100;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.8;');
+    expect(pkg.version).toBe('2.8.7-beta.9');
+    expect(tauri.version).toBe('2.8.7-beta.9');
+    expect(cargo).toContain('version = "2.8.7-beta.9"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.8.7-beta.9"');
+    expect(gradle).toContain('versionCode 101');
+    expect(gradle).toContain('versionName "2.8.7-beta.9"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 101;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.8.7-beta.9;');
     expect(changelog).toContain('## v2.8.7-beta.8');
     expect(changelog).toContain('@kestrenuke');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.8');

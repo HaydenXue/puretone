@@ -64,6 +64,48 @@ const exportingAll = ref(false);
 
 const visibleInstalled = computed(() => getDesktopVisibleInstalledPlugins(plugins.installed));
 const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries, selectedSourceUrl.value));
+
+type DesktopStoreCategoryGroupKey = 'audio' | 'lyrics' | 'utility' | 'account';
+
+const DESKTOP_STORE_CATEGORY_GROUPS: ReadonlyArray<{
+  key: DesktopStoreCategoryGroupKey;
+  title: string;
+}> = [
+  { key: 'audio', title: '音源引擎' },
+  { key: 'lyrics', title: '歌词与视觉' },
+  { key: 'utility', title: '听歌工具' },
+  { key: 'account', title: '账号与服务' },
+];
+
+function resolveDesktopStoreCategoryGroup(rawCategory?: string): DesktopStoreCategoryGroupKey {
+  const key = String(rawCategory || '').trim().toLowerCase();
+  if (key === 'audio' || key === 'source') return 'audio';
+  if (key === 'lyrics' || key === 'visual' || key === 'ui') return 'lyrics';
+  if (key === 'tool' || key === 'utility' || !key) return 'utility';
+  if (key === 'account' || key === 'other') return 'account';
+  return 'account';
+}
+
+const groupedDesktopStoreSections = computed<
+  Array<{ key: DesktopStoreCategoryGroupKey; title: string; items: DesktopRegistryPluginEntry[] }>
+>(() => {
+  const buckets: Record<DesktopStoreCategoryGroupKey, DesktopRegistryPluginEntry[]> = {
+    audio: [],
+    lyrics: [],
+    utility: [],
+    account: [],
+  };
+  for (const entry of visibleStore.value) {
+    buckets[resolveDesktopStoreCategoryGroup(entry.manifest.category)].push(entry);
+  }
+  return DESKTOP_STORE_CATEGORY_GROUPS
+    .map((group) => ({
+      key: group.key,
+      title: group.title,
+      items: buckets[group.key],
+    }))
+    .filter((section) => section.items.length > 0);
+});
 const thirdPartyRegistries = computed(() => plugins.registries.filter((r) => !isDefaultRegistryEntry(r)));
 const hiddenMobileCount = computed(() => getDesktopHiddenMobileCount(plugins.registries));
 const desktopUpdates = computed(() => getDesktopAvailableUpdates(plugins.installed, plugins.getAvailableUpdate));
@@ -159,7 +201,8 @@ watch(
         selectedPluginId.value = visibleInstalled.value[0].manifest.id;
       }
     } else if (!selectedStoreEntry.value && visibleStore.value.length) {
-      selectedPluginId.value = visibleStore.value[0].manifest.id;
+      selectedPluginId.value =
+        groupedDesktopStoreSections.value[0]?.items[0]?.manifest.id || visibleStore.value[0].manifest.id;
     }
   },
   { immediate: true },
@@ -444,8 +487,8 @@ onMounted(() => {
                     class="px-1.5 py-[1px] rounded text-[9.5px] font-bold shrink-0"
                     :class="
                       isDefaultRegistryEntry(reg)
-                        ? 'bg-[var(--accent)]/14 am-accent-text'
-                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                        ? 'pt-tone-info'
+                        : 'pt-tone-warning'
                     "
                   >
                     {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
@@ -664,78 +707,103 @@ onMounted(() => {
             </button>
           </div>
 
-          <div
-            v-for="entry in visibleStore"
-            :key="entry.manifest.id"
-            class="p-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors"
-            :class="
-              selectedPluginId === entry.manifest.id
-                ? 'bg-[var(--dt-selected-row)]'
-                : 'hover:bg-[var(--dt-hover-row)]'
-            "
-            data-desktop-store-item
-            @click="selectedPluginId = entry.manifest.id"
-          >
-            <span
-              class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white shrink-0"
-              :style="pluginVisualSurfaceStyle(resolvePluginVisual(entry.manifest))"
+          <div v-else class="space-y-3" data-desktop-store-grouped-list>
+            <div
+              v-for="group in groupedDesktopStoreSections"
+              :key="group.key"
+              class="space-y-1"
+              :data-desktop-store-category-group="group.key"
             >
-              <Icon :icon="resolvePluginVisual(entry.manifest).icon" class="w-4.5 h-4.5" />
-            </span>
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                  {{ entry.manifest.name }}
+              <div class="px-2 pt-1 pb-0.5 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold tracking-wider text-[var(--text-tertiary)]">
+                  {{ group.title }}
                 </span>
-                <span
-                  class="px-1.5 py-[1px] rounded text-[9.5px] font-semibold shrink-0"
-                  :class="
-                    entry.isOfficial
-                      ? getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
-                        ? 'bg-[var(--accent)]/14 am-accent-text'
-                        : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-tertiary)]'
-                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                  "
-                  data-desktop-ext-scope-badge
-                >
-                  {{
-                    !entry.isOfficial
-                      ? '第三方源'
-                      : getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
-                        ? t('desktop.ext.scopeDesktopOnly')
-                        : t('desktop.ext.scopeCrossPlatform')
-                  }}
+                <span class="text-[10.5px] font-medium text-[var(--text-tertiary)] tabular-nums opacity-80">
+                  {{ group.items.length }}
                 </span>
               </div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">
-                {{ entry.manifest.tagline || entry.manifest.description }}
+
+              <div
+                v-for="entry in group.items"
+                :key="entry.manifest.id"
+                class="p-2.5 rounded-xl flex items-center gap-2.5 cursor-pointer transition-colors"
+                :class="
+                  selectedPluginId === entry.manifest.id
+                    ? 'bg-[var(--dt-selected-row)]'
+                    : 'hover:bg-[var(--dt-hover-row)]'
+                "
+                data-desktop-store-item
+                @click="selectedPluginId = entry.manifest.id"
+              >
+                <span
+                  class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white shrink-0 shadow-2xs"
+                  :style="pluginVisualSurfaceStyle(resolvePluginVisual(entry.manifest))"
+                >
+                  <Icon :icon="resolvePluginVisual(entry.manifest).icon" class="w-4.5 h-4.5" />
+                </span>
+                <div class="flex-1 min-w-0 overflow-hidden">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+                      {{ entry.manifest.name }}
+                    </span>
+                    <span
+                      class="px-1.5 py-[1px] rounded text-[9.5px] font-semibold shrink-0 max-w-[68px] truncate leading-tight"
+                      :class="
+                        entry.isOfficial
+                          ? getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
+                            ? 'pt-tone-info'
+                            : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-tertiary)]'
+                          : 'pt-tone-warning'
+                      "
+                      data-desktop-ext-scope-badge
+                    >
+                      {{
+                        !entry.isOfficial
+                          ? '第三方'
+                          : getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
+                            ? t('desktop.ext.scopeDesktopOnly')
+                            : t('desktop.ext.scopeCrossPlatform')
+                      }}
+                    </span>
+                  </div>
+                  <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{ entry.manifest.tagline || entry.manifest.description }}
+                  </div>
+                  <div
+                    v-if="!entry.isOfficial && entry.registryName"
+                    class="text-[10px] text-[var(--text-tertiary)] truncate mt-0.5 leading-tight"
+                    data-desktop-store-item-registry-meta
+                  >
+                    来源 · {{ entry.registryName }}
+                  </div>
+                </div>
+                <button
+                  v-if="plugins.getAvailableUpdate(entry.manifest.id)"
+                  type="button"
+                  class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1"
+                  :disabled="plugins.installingId === entry.manifest.id"
+                  data-desktop-store-update-btn
+                  @click.stop="handleUpdateSingle(entry.manifest.id)"
+                >
+                  <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ plugins.installingId === entry.manifest.id ? '更新中…' : `更新 v${entry.manifest.version}` }}</span>
+                </button>
+                <span
+                  v-else-if="isInstalledId(entry.manifest.id)"
+                  class="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] shrink-0 whitespace-nowrap"
+                >
+                  {{ t('desktop.ext.installedBadge') }}
+                </span>
+                <button
+                  v-else
+                  type="button"
+                  class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                  @click.stop="plugins.requestInstallReview(entry.manifest, entry.registryUrl, entry.registryName)"
+                >
+                  {{ t('desktop.ext.install') }}
+                </button>
               </div>
             </div>
-            <button
-              v-if="plugins.getAvailableUpdate(entry.manifest.id)"
-              type="button"
-              class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer shrink-0 inline-flex items-center gap-1"
-              :disabled="plugins.installingId === entry.manifest.id"
-              data-desktop-store-update-btn
-              @click.stop="handleUpdateSingle(entry.manifest.id)"
-            >
-              <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5" />
-              <span>{{ plugins.installingId === entry.manifest.id ? '更新中…' : `更新 v${entry.manifest.version}` }}</span>
-            </button>
-            <span
-              v-else-if="isInstalledId(entry.manifest.id)"
-              class="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] shrink-0"
-            >
-              {{ t('desktop.ext.installedBadge') }}
-            </span>
-            <button
-              v-else
-              type="button"
-              class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold cursor-pointer shrink-0"
-              @click.stop="plugins.requestInstallReview(entry.manifest, entry.registryUrl, entry.registryName)"
-            >
-              {{ t('desktop.ext.install') }}
-            </button>
           </div>
         </template>
       </aside>
@@ -907,12 +975,18 @@ onMounted(() => {
               >
                 <Icon :icon="resolvePluginVisual(selectedStoreEntry.manifest).icon" class="w-6 h-6" />
               </span>
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <h2 class="text-[19px] font-bold text-[var(--text-primary)] m-0 truncate">
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="flex items-center gap-2 min-w-0">
+                  <h2 class="text-[19px] font-bold text-[var(--text-primary)] m-0 truncate min-w-0">
                     {{ selectedStoreEntry.manifest.name }}
                   </h2>
-                  <span class="text-[11.5px] font-mono text-[var(--text-tertiary)]">
+                  <span
+                    class="px-1.5 py-[1px] rounded text-[10px] font-bold shrink-0"
+                    :class="selectedStoreEntry.isOfficial ? 'pt-tone-info' : 'pt-tone-warning'"
+                  >
+                    {{ selectedStoreEntry.isOfficial ? '官方' : '第三方' }}
+                  </span>
+                  <span class="text-[11.5px] font-mono text-[var(--text-tertiary)] shrink-0">
                     v{{ selectedStoreEntry.manifest.version }}
                   </span>
                 </div>

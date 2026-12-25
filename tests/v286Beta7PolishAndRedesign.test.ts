@@ -213,7 +213,7 @@ describe('MELUNE v2.8.6 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Curated P
       assertCleanSfc(sfc);
     }
 
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
+    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.9');
     expect(readRel('CHANGELOG.md')).toContain('## v2.8.6');
     expect(readRel('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.8.6');
   });

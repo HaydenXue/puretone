@@ -33,8 +33,9 @@ import iconLayoutGrid from '@iconify/icons-tabler/layout-grid';
 import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
-import type { SongClimaxRange } from '@/types/music';
-import { kugouApi } from '@/services/kugou/kugouEngine';
+import iconVolume from '@iconify/icons-tabler/volume';
+import iconVolume2 from '@iconify/icons-tabler/volume-2';
+import iconVolumeOff from '@iconify/icons-tabler/volume-off';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import {
   computeCoverCarouselLayout,
@@ -70,7 +71,6 @@ import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
 import LyricAppearancePopover from './LyricAppearancePopover.vue';
-import AudioSignalChainSheet from './AudioSignalChainSheet.vue';
 import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import { useGlassSpotlight } from '@/composables/useGlassSpotlight';
 const LandscapeStudioStage = defineAsyncComponent(() => import('./LandscapeStudioStage.vue'));
@@ -394,7 +394,6 @@ onMounted(() => {
 // Track active landscape sub-mode / opacity so opaque plugin stages pause hidden FluidCoverBackground (saves GPU!)
 const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow' | 'clock'>('studio');
 const activeLandscapeOpaque = ref(false);
-const signalChainOpen = ref(false);
 const npControlsSpotlightRef = ref<HTMLElement | null>(null);
 const stageHostRef = ref<HTMLElement | null>(null);
 
@@ -973,7 +972,7 @@ function clearRingDirectStyles() {
 function paintRingDirect(tx: number) {
   const assign = getRingSlotAssignment(centerSlotId.value);
   const stride = getPortraitStride();
-  const baseScale = player.isPlaying ? 1 : 0.84;
+  const baseScale = player.isPlaying ? 1 : 0.85;
   const layout = computeCoverCarouselLayout(tx, stride, baseScale);
 
   const applyOne = (id: RingSlotId, transform: string, opacity: number, zIndex: number) => {
@@ -1030,6 +1029,10 @@ function applyRingIdleTransforms(disableTransition = false) {
     isPlaying: player.isPlaying,
     swipeX: 0,
   });
+  const idleCoverTransform =
+    ui.nowPlayingMode === 'cover' && !player.isPlaying
+      ? 'translate3d(0, 0, 0) scale3d(0.85, 0.85, 1)'
+      : centerTf.transform;
   const freezeNow = disableTransition || !artworkReadyForTransition.value || ringPostCommitFreeze.value;
 
   for (const id of RING_SLOT_IDS) {
@@ -1038,7 +1041,7 @@ function applyRingIdleTransforms(disableTransition = false) {
     if (id === assign.center) {
       el.style.display = '';
       el.style.transition = freezeNow ? 'none' : '';
-      el.style.transform = centerTf.transform;
+      el.style.transform = idleCoverTransform;
       el.style.opacity = '1';
       el.style.visibility = 'visible';
       el.style.zIndex = '24';
@@ -1047,7 +1050,7 @@ function applyRingIdleTransforms(disableTransition = false) {
       const offX = id === assign.prev ? -stride : stride;
       el.style.transition = 'none';
       el.style.display = 'none';
-      el.style.transform = `perspective(1000px) translate3d(${offX.toFixed(2)}px, 0, 0) scale3d(0.84, 0.84, 1)`;
+      el.style.transform = `perspective(1000px) translate3d(${offX.toFixed(2)}px, 0, 0) scale3d(0.85, 0.85, 1)`;
       el.style.opacity = '0';
       el.style.visibility = 'hidden';
       el.style.zIndex = '22';
@@ -1336,6 +1339,141 @@ const scrubbing = ref(false);
 const scrubRatio = ref(0);
 let activeScrubPointerId: number | null = null;
 
+// Apple Music iOS 26 Translucent Volume Slider state (gracefully synced with echoPlayer)
+const NP_VOLUME_STORAGE_KEY = 'melune.np.volume.v1';
+function loadStoredVolume(): number {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(NP_VOLUME_STORAGE_KEY) : null;
+    if (raw !== null) {
+      const n = Number(raw);
+      if (Number.isFinite(n)) return Math.max(0, Math.min(1, n));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 0.85;
+}
+const volumeLevel = ref(loadStoredVolume());
+const volumeBeforeMute = ref(Math.max(0.2, volumeLevel.value || 0.85));
+const draggingVolume = ref(false);
+const volumeTrackRef = ref<HTMLElement | null>(null);
+let activeVolumePointerId: number | null = null;
+
+function persistMobileVolume(v: number) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(NP_VOLUME_STORAGE_KEY, v.toFixed(3));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function applyVolumeLevel(next: number, commitStorage = false) {
+  const clean = Math.max(0, Math.min(1, Number.isFinite(next) ? next : 0.85));
+  volumeLevel.value = clean;
+  if (clean > 0.02) {
+    volumeBeforeMute.value = clean;
+  }
+  void echoPlayer.setVolume(clean).catch(() => {});
+  if (commitStorage) persistMobileVolume(clean);
+}
+
+async function syncVolumeFromPlayer() {
+  try {
+    const snap = await echoPlayer.getState();
+    if (snap && typeof snap.volume === 'number' && Number.isFinite(snap.volume) && !draggingVolume.value) {
+      const clean = Math.max(0, Math.min(1, snap.volume));
+      volumeLevel.value = clean;
+      if (clean > 0.02) volumeBeforeMute.value = clean;
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function volumeRatioFromClientX(clientX: number): number {
+  const el = volumeTrackRef.value;
+  if (!el) return volumeLevel.value;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0) return volumeLevel.value;
+  return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+}
+
+function onVolumePointerDown(e: PointerEvent) {
+  e.stopPropagation();
+  const el = e.currentTarget as HTMLElement;
+  activeVolumePointerId = e.pointerId;
+  try {
+    el.setPointerCapture(e.pointerId);
+  } catch {
+    // non-fatal
+  }
+  draggingVolume.value = true;
+  clearLyricsHideTimer();
+  echoSystem.haptic('selection');
+  applyVolumeLevel(volumeRatioFromClientX(e.clientX));
+}
+
+function onVolumePointerMove(e: PointerEvent) {
+  if (!draggingVolume.value || e.pointerId !== activeVolumePointerId) return;
+  e.stopPropagation();
+  applyVolumeLevel(volumeRatioFromClientX(e.clientX));
+}
+
+function finishVolumeDrag(e: PointerEvent) {
+  if (!draggingVolume.value || e.pointerId !== activeVolumePointerId) return;
+  e.stopPropagation();
+  const el = e.currentTarget as HTMLElement;
+  try {
+    if (el.hasPointerCapture?.(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+  } catch {
+    // ignore
+  }
+  activeVolumePointerId = null;
+  draggingVolume.value = false;
+  persistMobileVolume(volumeLevel.value);
+  if (volumeLevel.value <= 0.01 || volumeLevel.value >= 0.99) {
+    echoSystem.haptic('light');
+  }
+  scheduleLyricsAutoHide();
+}
+
+function onTapVolumeMuteToggle() {
+  echoSystem.haptic('light');
+  if (volumeLevel.value <= 0.01) {
+    applyVolumeLevel(Math.max(0.2, volumeBeforeMute.value || 0.85), true);
+  } else {
+    volumeBeforeMute.value = volumeLevel.value;
+    applyVolumeLevel(0, true);
+  }
+  scheduleLyricsAutoHide();
+}
+
+function onTapVolumeMaxStep() {
+  echoSystem.haptic('light');
+  applyVolumeLevel(Math.min(1, volumeLevel.value + 0.15), true);
+  scheduleLyricsAutoHide();
+}
+
+const whisperAudioBadgeLabel = computed(() => {
+  const sp = player.activeAudioSpec;
+  if (sp?.codec) {
+    const codec = String(sp.codec).toUpperCase();
+    if ((sp.bitDepth || 0) >= 24 || (sp.sampleRate || 0) >= 88200) {
+      return `母带 · ${codec}`;
+    }
+    if (codec === 'FLAC' || codec === 'ALAC' || codec === 'WAV') {
+      return `无损 · ${codec}`;
+    }
+    if (player.sourceTag) return player.sourceTag;
+    return codec;
+  }
+  return player.sourceTag || t('audio.sheetTitle');
+});
+
 // Lyrics 3s Auto-Immersive HUD state
 const lyricsHudVisible = ref(true);
 let lyricsHideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1358,9 +1496,9 @@ function clearLyricsHideTimer() {
 function scheduleLyricsAutoHide() {
   clearLyricsHideTimer();
   if (isLandscape.value || ui.nowPlayingMode !== 'lyrics' || !ui.nowPlayingOpen) return;
-  if (!player.isPlaying || scrubbing.value) return;
+  if (!player.isPlaying || scrubbing.value || draggingVolume.value) return;
   lyricsHideTimer = setTimeout(() => {
-    if (!isLandscape.value && ui.nowPlayingMode === 'lyrics' && player.isPlaying && !scrubbing.value) {
+    if (!isLandscape.value && ui.nowPlayingMode === 'lyrics' && player.isPlaying && !scrubbing.value && !draggingVolume.value) {
       lyricsHudVisible.value = false;
     }
   }, 3000);
@@ -1428,6 +1566,7 @@ watch(
     if (open && hasSong) {
       artworkReadyForTransition.value = false;
       syncIdleSlotUrls();
+      void syncVolumeFromPlayer();
       await nextTick();
       if (!isLandscape.value) {
         measureArtworkSlots();
@@ -1816,6 +1955,29 @@ function openAudioEffectSheet() {
   ui.audioEffectSheetOpen = true;
 }
 
+function handleFooterConnectAction() {
+  echoSystem.haptic('light');
+  if (plugins.hasDeviceConnectCapability) {
+    ui.openConnectSheet();
+    return;
+  }
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios' && echoPlayer.presentAirPlayPicker) {
+    void echoPlayer.presentAirPlayPicker();
+    return;
+  }
+  ui.audioEffectSheetOpen = true;
+}
+
+function toggleLyricsAppearanceDrawer() {
+  echoSystem.haptic('selection');
+  ui.lyricAppearanceOpen = !ui.lyricAppearanceOpen;
+  if (ui.lyricAppearanceOpen) {
+    clearLyricsHideTimer();
+  } else {
+    scheduleLyricsAutoHide();
+  }
+}
+
 function pluginFooterIconFor(iconName: string) {
   switch (iconName) {
     case 'microphone':
@@ -1908,16 +2070,6 @@ onUnmounted(() => {
           @touchend.passive="onHandleTouchEnd"
         >
           <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasPortraitCoverWall && plugins.isPlayerShortcutVisible('melune-folia')"
-            type="button"
-            class="np-portrait-wall-trigger np-glass-chip am-tap"
-            aria-label="竖版封面视界"
-            data-open-portrait-wall-btn
-            @click.stop="ui.openPortraitCoverWall('queue')"
-          >
-            <Icon :icon="iconLayoutGrid" class="w-4 h-4 text-white/92" />
-          </button>
-          <button
             v-if="player.sleepTimerBadge && ui.nowPlayingMode === 'cover'"
             type="button"
             data-np-sleep-pill
@@ -1928,16 +2080,6 @@ onUnmounted(() => {
             <span class="tabular-nums">{{ player.sleepTimerBadge }}</span>
           </button>
           <div v-else class="np-handle" />
-          <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
-            type="button"
-            class="np-landscape-trigger np-glass-chip am-tap"
-            :aria-label="t('np.enterLandscape')"
-            data-enter-landscape-btn
-            @click.stop="enterLandscapeMode"
-          >
-            <Icon :icon="iconDeviceMobileRotated" class="w-4 h-4 text-white/92" />
-          </button>
         </div>
 
         <div ref="stageHostRef" class="np-stage-host" data-ring-carousel>
@@ -2019,9 +2161,21 @@ onUnmounted(() => {
               </div>
             </button>
 
-            <!-- Ultra-Clean Apple Music Lyrics Header: ONLY Favorite + More (gives song title 75%+ width!) -->
+            <!-- Ultra-Clean Apple Music Mini Header: Lyrics -> ONLY Aa + More; Queue -> ONLY Favorite + More -->
             <div class="np-mini-actions flex items-center gap-2 shrink-0" data-np-minimal-mini-actions>
               <button
+                v-if="ui.nowPlayingMode === 'lyrics'"
+                type="button"
+                class="np-circle-btn np-glass-chip am-tap text-[13.5px] font-bold tracking-tight"
+                :class="ui.lyricAppearanceOpen ? 'np-glass-chip-active text-white' : 'text-white/95'"
+                aria-label="歌词外观设置"
+                data-np-mini-aa-btn
+                @click.stop="toggleLyricsAppearanceDrawer"
+              >
+                Aa
+              </button>
+              <button
+                v-else
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
                 aria-label="收藏到我喜欢"
@@ -2115,33 +2269,19 @@ onUnmounted(() => {
 
             <div class="np-meta-row">
               <div class="min-w-0 flex-1 pr-3">
-                <h1 class="text-[22px] font-bold text-white truncate tracking-tight leading-snug">
+                <h1 class="text-[22px] font-bold text-white truncate tracking-tight leading-snug m-0">
                   {{ player.currentSong.title }}
                 </h1>
                 <button
                   type="button"
-                  class="mt-0.5 max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[16px] text-white/70 active:text-white transition-colors text-left"
+                  class="mt-0.5 max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[16px] font-medium text-white/70 active:text-white transition-colors text-left"
                   @click.stop="openCurrentArtist"
                 >
                   <span class="truncate">{{ player.currentSong.artist }}</span>
-                  <Icon :icon="iconChevronRight" class="w-4 h-4 opacity-60 shrink-0" />
+                  <Icon :icon="iconChevronRight" class="w-4 h-4 opacity-55 shrink-0" />
                 </button>
               </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  data-portrait-playmode-btn
-                  class="np-circle-btn np-glass-chip am-tap"
-                  :class="player.playMode !== 'sequence' ? 'am-accent-text' : 'text-white/90'"
-                  :aria-label="playModeLabel"
-                  @click.stop="handlePortraitCyclePlayMode"
-                >
-                  <Icon
-                    :icon="playModeIcon"
-                    class="w-[19px] h-[19px] transition-transform duration-200"
-                    :class="player.playMode !== 'sequence' ? 'scale-105' : ''"
-                  />
-                </button>
+              <div class="flex items-center gap-2.5 shrink-0">
                 <button
                   type="button"
                   class="np-circle-btn np-glass-chip am-tap"
@@ -2339,25 +2479,15 @@ onUnmounted(() => {
               class="flex items-center justify-between text-[11px] font-medium tabular-nums mt-0.5 transition-colors gap-2"
               :class="scrubbing ? 'text-white' : 'text-white/58'"
             >
-              <span>{{ fmtTime(displayElapsedMs) }}</span>
+              <span class="shrink-0">{{ fmtTime(displayElapsedMs) }}</span>
               <div class="flex items-center justify-center gap-1.5 min-w-0">
                 <button
                   type="button"
-                  class="px-2.5 py-0.5 rounded-[7px] bg-white/15 text-white/92 text-[10.5px] font-semibold tracking-wide border-0 inline-flex items-center gap-1 truncate am-tap"
+                  class="np-audio-badge border-0 inline-flex items-center justify-center truncate am-tap"
                   data-np-audio-pill
                   @click.stop="openAudioEffectSheet"
                 >
-                  <Icon :icon="iconAdjustments" class="w-3 h-3 shrink-0 opacity-85" />
-                  <span class="truncate">{{ player.sourceTag || t('audio.sheetTitle') }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="px-2 py-0.5 rounded-[7px] bg-white/12 text-white/86 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 shrink-0 am-tap"
-                  data-np-signal-chain-btn
-                  :aria-label="t('signalChain.title')"
-                  @click.stop="signalChainOpen = true"
-                >
-                  <span>链路</span>
+                  <span class="truncate">{{ whisperAudioBadgeLabel }}</span>
                 </button>
                 <span
                   v-if="
@@ -2365,7 +2495,7 @@ onUnmounted(() => {
                     player.songEffectSwitching ||
                     (plugins.hasKaraokeCapability && (plugins.karaokeState?.enabled || plugins.karaokeState?.switching))
                   "
-                  class="px-2 py-0.5 rounded-[6px] bg-white/22 text-white text-[10px] font-semibold tracking-wide inline-flex items-center gap-0.5 shrink-0 pointer-events-none select-none"
+                  class="px-2 py-0.5 rounded-[6px] bg-white/18 text-white/90 text-[10px] font-semibold tracking-wide inline-flex items-center gap-0.5 shrink-0 pointer-events-none select-none"
                   data-karaoke-status-pill
                 >
                   <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5 shrink-0" />
@@ -2380,17 +2510,8 @@ onUnmounted(() => {
                     }}
                   </span>
                 </span>
-                <button
-                  v-if="showChorusJump"
-                  type="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-white/18 text-white/95 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0"
-                  @click.stop="jumpToChorus"
-                >
-                  <Icon :icon="iconSparkles" class="w-2.5 h-2.5" />
-                  <span>{{ t('np.chorusJump') }}</span>
-                </button>
               </div>
-              <span>-{{ fmtTime(displayRemainingMs) }}</span>
+              <span class="shrink-0">-{{ fmtTime(displayRemainingMs) }}</span>
             </div>
           </div>
 
@@ -2427,7 +2548,51 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Clean Monochrome Footer Tools + Plugin Footer Actions (max 2) -->
+          <!-- Apple Music iOS 26 Translucent Volume Slider Bar -->
+          <div
+            class="np-volume-bar"
+            :class="{ 'is-dragging': draggingVolume }"
+            data-np-volume-bar
+          >
+            <button
+              type="button"
+              class="np-vol-icon-btn am-tap"
+              :aria-label="volumeLevel <= 0.01 ? '取消静音' : '静音'"
+              @click.stop="onTapVolumeMuteToggle"
+            >
+              <Icon
+                :icon="volumeLevel <= 0.01 ? iconVolumeOff : iconVolume2"
+                class="w-[15px] h-[15px]"
+              />
+            </button>
+            <div
+              ref="volumeTrackRef"
+              class="np-vol-hit"
+              role="slider"
+              aria-label="音量"
+              :aria-valuemin="0"
+              :aria-valuemax="100"
+              :aria-valuenow="Math.round(volumeLevel * 100)"
+              @pointerdown="onVolumePointerDown"
+              @pointermove="onVolumePointerMove"
+              @pointerup="finishVolumeDrag"
+              @pointercancel="finishVolumeDrag"
+            >
+              <div class="np-vol-track" :class="{ 'is-dragging': draggingVolume }">
+                <div class="np-vol-fill" :style="{ width: `${(volumeLevel * 100).toFixed(2)}%` }" />
+              </div>
+            </div>
+            <button
+              type="button"
+              class="np-vol-icon-btn am-tap"
+              aria-label="增大音量"
+              @click.stop="onTapVolumeMaxStep"
+            >
+              <Icon :icon="iconVolume" class="w-[16px] h-[16px]" />
+            </button>
+          </div>
+
+          <!-- Apple Music Minimal 3-Icon Footer Dock: Lyrics | Connect/Audio | Queue -->
           <div class="np-footer-bar">
             <button
               type="button"
@@ -2441,21 +2606,11 @@ onUnmounted(() => {
 
             <button
               type="button"
-              class="np-tool-btn am-tap"
-              :aria-label="t('np.comments')"
-              @click="ui.openSongComments(player.currentSong, 'comments')"
-            >
-              <Icon :icon="iconMessageCircle" class="w-6 h-6" />
-            </button>
-
-            <button
-              v-if="plugins.hasDeviceConnectCapability"
-              type="button"
               class="np-tool-btn relative am-tap"
               :class="{ 'is-on': ui.connectSheetOpen, 'text-white': connect.hasLivePeers && !ui.connectSheetOpen }"
-              aria-label="弥音接力"
+              :aria-label="plugins.hasDeviceConnectCapability ? '弥音接力' : t('audio.sheetTitle')"
               data-np-connect-btn
-              @click="ui.openConnectSheet()"
+              @click="handleFooterConnectAction"
             >
               <Icon :icon="iconDevices" class="w-6 h-6" />
               <span
@@ -2532,7 +2687,7 @@ onUnmounted(() => {
             <div class="np-tablet-left">
               <!-- Intrinsic 1:1 Cover Artwork (Chromium 80+ safe padding-top square, zero aspect-ratio) -->
               <div class="np-tablet-art-shell" @click="onTabletCoverTap">
-                <div class="np-tablet-art-box">
+                <div class="np-tablet-art-box" :class="{ 'is-paused-depth': !player.isPlaying }">
                   <img
                     v-if="displayedCoverUrl"
                     :src="displayedCoverUrl"
@@ -2890,7 +3045,6 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <AudioSignalChainSheet :open="signalChainOpen" @close="signalChainOpen = false" />
     </div>
   </Transition>
 </template>
@@ -3005,6 +3159,11 @@ onUnmounted(() => {
   border: 0.5px solid var(--lg-fluid-btn-border);
 }
 
+.np-glass-chip-active {
+  background: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
 .np-stage-host {
   position: relative;
   flex: 1;
@@ -3026,7 +3185,10 @@ onUnmounted(() => {
   overflow: hidden;
   background: rgba(255, 255, 255, 0.08);
   transform-origin: center center;
-  box-shadow: 0 24px 58px rgba(0, 0, 0, 0.48), 0 8px 20px rgba(0, 0, 0, 0.28);
+  box-shadow:
+    0 28px 68px rgba(0, 0, 0, 0.54),
+    0 10px 26px rgba(0, 0, 0, 0.32),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14);
   transition: none;
   will-change: transform, opacity;
   backface-visibility: hidden;
@@ -3035,9 +3197,9 @@ onUnmounted(() => {
 
 .np-shared-artwork.is-center-slot:not(.is-ring-locked) {
   transition:
-    transform 390ms var(--spring-ease),
+    transform 440ms var(--spring-ease),
     opacity 220ms ease,
-    box-shadow 360ms var(--spring-ease);
+    box-shadow 440ms var(--spring-ease);
 }
 
 .np-shared-artwork.is-ring-locked,
@@ -3046,7 +3208,10 @@ onUnmounted(() => {
 }
 
 .np-shared-artwork.is-paused-depth {
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.18);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
 .np-mini-header {
@@ -3153,7 +3318,7 @@ onUnmounted(() => {
 
 .np-pane-lyrics {
   padding-top: 68px;
-  padding-bottom: calc(var(--safe-bottom) + 210px);
+  padding-bottom: calc(var(--safe-bottom) + 244px);
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0px,
@@ -3180,7 +3345,7 @@ onUnmounted(() => {
 }
 
 .np-pane-queue {
-  padding-bottom: calc(var(--safe-bottom) + 196px);
+  padding-bottom: calc(var(--safe-bottom) + 232px);
 }
 
 .np-pane.is-active {
@@ -3200,7 +3365,7 @@ onUnmounted(() => {
   flex-direction: column;
   justify-content: center;
   gap: 16px;
-  padding: 8px 28px calc(var(--safe-bottom) + 202px);
+  padding: 8px 28px calc(var(--safe-bottom) + 238px);
 }
 
 .np-artwork-wrap {
@@ -3387,11 +3552,84 @@ onUnmounted(() => {
   border-radius: 999px;
 }
 
+.np-audio-badge {
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  max-width: 168px;
+}
+
 .np-transport {
   display: flex;
   align-items: center;
   justify-content: space-evenly;
-  margin: 10px 0 12px;
+  margin: 8px 0 6px;
+}
+
+.np-volume-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px;
+  margin: 2px 0 8px;
+  color: rgba(255, 255, 255, 0.54);
+  transition: color 180ms ease;
+}
+
+.np-volume-bar.is-dragging {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.np-vol-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.np-vol-hit {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.np-vol-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  transition: height 190ms var(--spring-ease);
+}
+
+.np-vol-track.is-dragging {
+  height: 11px;
+}
+
+.np-vol-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  transition: background-color 160ms ease;
+}
+
+.np-vol-track.is-dragging .np-vol-fill {
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .np-skip-btn,
@@ -3565,7 +3803,22 @@ onUnmounted(() => {
   border-radius: 22px;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.44), 0 6px 16px rgba(0, 0, 0, 0.26);
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.48),
+    0 8px 20px rgba(0, 0, 0, 0.28),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  transform: scale3d(1, 1, 1);
+  transition:
+    transform 440ms var(--spring-ease),
+    box-shadow 440ms var(--spring-ease);
+}
+
+.np-tablet-art-box.is-paused-depth {
+  transform: scale3d(0.85, 0.85, 1);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
 .np-tablet-right {
