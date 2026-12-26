@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.TimeSource
 
 /**
  * Pure-Kotlin DLNA cast state machine (no Android dependencies) so it can be
@@ -179,6 +180,7 @@ class DlnaCastController(
     private val supported: Boolean = true,
     private val pollIntervalMs: Long = 1000L,
     private val coroutineScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val timeSource: TimeSource = TimeSource.Monotonic,
     private val canReuseLocalTrack: (DlnaCastRequest) -> Boolean = { it.trackSeq > 0 },
 ) {
     interface Listener {
@@ -303,7 +305,7 @@ class DlnaCastController(
             delay(SWITCH_RESET_SETTLE_MS)
         }
 
-        val verified = if (connect(request, mimeType)) ensureSwitchPlaying(request) else null
+        val verified = connectAndVerifySwitch(request, mimeType)
         if (verified == null) {
             val failed = endSessionLocked(previous, "CAST_FAILED", "切换投放曲目失败，请确认设备仍在线")
             return@withLock DlnaCastResult(false, failed, failed.errorCode, failed.errorMessage)
@@ -342,7 +344,9 @@ class DlnaCastController(
     } == true
 
     /** Ignore stale samples. Only a new item stuck paused/stopped warrants one extra Play. */
-    private suspend fun ensureSwitchPlaying(request: DlnaCastRequest): DlnaProgress? {
+    private suspend fun connectAndVerifySwitch(request: DlnaCastRequest, mime: String): DlnaProgress? {
+        val started = timeSource.markNow()
+        if (!connect(request, mime)) return null
         var retriedPlay = false
         var missedSample = false
         repeat(SWITCH_PLAY_VERIFY_ATTEMPTS) { index ->
@@ -353,7 +357,9 @@ class DlnaCastController(
                 missedSample = true
                 return@repeat
             }
-            if (progress.positionMs !in 0L..SWITCH_PLAY_FRESH_POSITION_MS) return@repeat
+            // A renderer can already be playing while the Play reply or first poll is in flight.
+            val latestPosition = started.elapsedNow().inWholeMilliseconds + SWITCH_POSITION_TOLERANCE_MS
+            if (progress.positionMs !in 0L..latestPosition) return@repeat
             if (!request.isTrial && !matchesExpectedDuration(progress.durationMs, request.durationMs)) return@repeat
             when (progress.state) {
                 DlnaTransportState.PLAYING -> return progress
@@ -500,15 +506,25 @@ class DlnaCastController(
         } else {
             progress.positionMs.coerceAtLeast(0L)
         }
-        val updated = old.copy(
-            positionMs = position,
-            durationMs = duration,
-            phase = mapPhase(progress.state),
-        )
+        val phase = mapPhase(progress.state)
+        val resetAtEnd = position == 0L && old.phase == DlnaPhase.PLAYING && old.positionMs > 0L &&
+            old.durationMs > 0L && old.durationMs - old.positionMs <= NEAR_END_PAUSED_MS
+        // Position and transport state come from separate requests. At EOF the
+        // clock can clear before STOPPED arrives. An explicit seek already updated old.
+        if (resetAtEnd && (phase == DlnaPhase.PLAYING || phase == DlnaPhase.BUFFERING)) return old
+
+        val updated = old.copy(positionMs = position, durationMs = duration, phase = phase)
         if (updated.phase != old.phase || updated.durationMs != old.durationMs) publish(updated)
         else state = updated
         notifyProgress(updated)
-        if (!nearEndNotified && isNearEnd(old, duration, position, progress.state)) {
+        val remaining = duration - position
+        val reachedEnd = duration > 0L && when (phase) {
+            DlnaPhase.PLAYING -> remaining <= NEAR_END_PLAYING_MS
+            DlnaPhase.PAUSED, DlnaPhase.STOPPED ->
+                resetAtEnd || (old.phase == DlnaPhase.PLAYING && remaining <= NEAR_END_PAUSED_MS)
+            else -> false
+        }
+        if (!nearEndNotified && reachedEnd) {
             nearEndNotified = true
             for (listener in listeners) listener.onNearEnd(updated)
         }
@@ -518,27 +534,6 @@ class DlnaCastController(
     private fun notifyProgress(snapshot: DlnaCastState) {
         val event = DlnaProgress(snapshot.positionMs, snapshot.durationMs, mapTransportState(snapshot.phase), snapshot.trackSeq)
         for (listener in listeners) listener.onProgress(event)
-    }
-
-    private fun isNearEnd(
-        previous: DlnaCastState,
-        durationMs: Long,
-        positionMs: Long,
-        transportState: DlnaTransportState,
-    ): Boolean {
-        if (durationMs <= 0L) return false
-        val remaining = durationMs - positionMs
-        return when (transportState) {
-            DlnaTransportState.PLAYING -> remaining <= NEAR_END_PLAYING_MS
-            DlnaTransportState.PAUSED, DlnaTransportState.STOPPED, DlnaTransportState.IDLE -> {
-                // Some speakers clear position and duration at EOF. A manual
-                // Stop mid-song must still leave the current queue item alone.
-                val resetAtEnd = positionMs == 0L && previous.positionMs > 0L &&
-                    previous.durationMs > 0L && previous.durationMs - previous.positionMs <= NEAR_END_PAUSED_MS
-                previous.phase == DlnaPhase.PLAYING && (remaining <= NEAR_END_PAUSED_MS || resetAtEnd)
-            }
-            else -> false
-        }
     }
 
     private fun rejectedSwitch(failure: CastFailure): DlnaCastResult =
@@ -683,7 +678,7 @@ class DlnaCastController(
         private const val NEAR_END_PAUSED_MS = 1500L
         private const val SWITCH_PLAY_VERIFY_ATTEMPTS = 5
         private const val SWITCH_PLAY_VERIFY_DELAY_MS = 300L
-        private const val SWITCH_PLAY_FRESH_POSITION_MS = 3_000L
+        private const val SWITCH_POSITION_TOLERANCE_MS = 3_000L
         private const val SWITCH_DURATION_TOLERANCE_MS = 2_000L
         private const val SWITCH_RESET_NEAR_END_MS = 2_000L
         private const val SWITCH_RESET_SETTLE_MS = 300L

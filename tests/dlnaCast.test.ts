@@ -847,8 +847,6 @@ describe('DLNA cast Phase 2 queue, session mapping and recovery contracts', () =
     expect(controller).toContain('NOT_CASTING');
     expect(controller).toContain('NETWORK_LOST');
     expect(controller).toContain('NEAR_END_PLAYING_MS');
-    expect(controller).toContain('ensureSwitchPlaying');
-    expect(controller).toContain('SWITCH_PLAY_FRESH_POSITION_MS');
     expect(controller).toContain('val trackSeq: Int = 0');
 
     const plugin = read('android/app/src/main/java/com/xhd2005/puretone/plugins/DlnaCastPlugin.kt');

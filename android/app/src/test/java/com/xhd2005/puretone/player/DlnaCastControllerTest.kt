@@ -14,6 +14,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class DlnaCastControllerTest {
 
@@ -416,6 +418,37 @@ class DlnaCastControllerTest {
     }
 
     @Test
+    fun slowPlayReplyAcceptsElapsedPlaybackButNotAnOldPosition() = runBlocking {
+        val clock = TestTimeSource()
+        val transport = FakeTransport()
+        val delayed = object : DlnaTransport by transport {
+            override suspend fun connectAndPlay(device: DlnaDevice, url: String, title: String, mimeType: String): Boolean {
+                clock += 5.seconds
+                return true
+            }
+        }
+        val controller = DlnaCastController(
+            transport = delayed,
+            prober = StreamProber { StreamProbeResult(reachable = true) },
+            timeSource = clock,
+            pollIntervalMs = 60_000L,
+        )
+        try {
+            assertTrue(controller.cast(request().copy(trackSeq = 1)).ok)
+            transport.progressSequence = mutableListOf(
+                DlnaProgress(70_000L, 214_000L, DlnaTransportState.PLAYING),
+                DlnaProgress(5_000L, 214_000L, DlnaTransportState.PLAYING),
+            )
+            val result = controller.switchTrack(request().copy(trackSeq = 2))
+            assertTrue(result.ok)
+            assertEquals(5_000L, result.state.positionMs)
+            assertEquals(2, result.state.trackSeq)
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
     fun switchTrackDoesNotReissuePlayForOldTrackReportedAtPause() = runBlocking {
         val transport = FakeTransport()
         val (controller, scope) = newController(transport)
@@ -804,6 +837,31 @@ class DlnaCastControllerTest {
                 repeat(2) { controller.refreshNow() }
                 assertEquals(if (position == 10_000L) 0 else 1, listener.nearEnds.size)
             }
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun zeroPositionBeforeStoppedKeepsEofEvidenceUnlessTheUserSeeks() = runBlocking {
+        val transport = FakeTransport()
+        val (controller, _) = newController(transport)
+        val listener = RecordingListener().also { controller.addListener(it) }
+        try {
+            assertTrue(controller.cast(request()).ok)
+            assertTrue(controller.seek(213_000L))
+            transport.progress = DlnaProgress(0L, 214_000L, DlnaTransportState.PLAYING)
+            assertEquals(213_000L, controller.refreshNow().positionMs)
+            assertTrue(listener.nearEnds.isEmpty())
+            transport.progress = DlnaProgress(0L, 0L, DlnaTransportState.STOPPED)
+            repeat(2) { controller.refreshNow() }
+            assertEquals(1, listener.nearEnds.size)
+
+            assertTrue(controller.play())
+            assertTrue(controller.seek(213_000L))
+            assertTrue(controller.seek(0L))
+            assertEquals(0L, controller.refreshNow().positionMs)
+            assertEquals(1, listener.nearEnds.size)
         } finally {
             controller.shutdown()
         }
