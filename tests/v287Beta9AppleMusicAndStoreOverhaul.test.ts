@@ -38,13 +38,9 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
     expect(stage).not.toContain('data-stage-signal-chain-btn');
     expect(stage).not.toContain('AudioSignalChainSheet');
 
-    // Unified signal-chain card embedded in mobile & desktop audio panels
+    // Audio signal-chain telemetry card fully removed from both mobile & desktop audio panels (v2.9.0-beta.3 polish)
     for (const panel of [audioSheet, desktopFx]) {
-      expect(panel).toContain('data-audio-signal-chain-card');
-      expect(panel).toContain("t('signalChain.nodeSource')");
-      expect(panel).toContain("t('signalChain.nodeDecode')");
-      expect(panel).toContain("t('signalChain.nodeDsp')");
-      expect(panel).toContain("t('signalChain.nodeOutput')");
+      expect(panel).not.toContain('data-audio-signal-chain-card');
     }
 
     // Mobile portrait volume bar removed in v2.9.0-beta.1; whisper audio pill & exposed lyric tools retained
@@ -63,16 +59,16 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
     expect(metaBlock).not.toContain('data-portrait-playmode-btn');
     expect((metaBlock.match(/class="np-circle-btn/g) || []).length).toBe(2);
 
-    // Clean 3-icon portrait footer bar: Lyrics | Connect/Audio | Up Next Queue (no Comments button)
+    // Symmetric 4-icon portrait footer bar: Lyrics | Comments | Connect/DLNA Cast | Up Next Queue (v2.9.0-beta.3)
     const footerStart = nowPlaying.indexOf('<div class="np-footer-bar">');
     const footerEnd = nowPlaying.indexOf('<!-- ==================== TABLET LANDSCAPE', footerStart);
     expect(footerStart).toBeGreaterThan(-1);
     expect(footerEnd).toBeGreaterThan(footerStart);
     const footerBlock = nowPlaying.slice(footerStart, footerEnd);
     expect(footerBlock).toContain('aria-label="Lyrics"');
+    expect(footerBlock).toContain("t('np.comments')");
     expect(footerBlock).toContain('data-np-connect-btn');
     expect(footerBlock).toContain('aria-label="Up Next"');
-    expect(footerBlock).not.toContain("t('np.comments')");
   });
 
   it('2. Fixes mobile & desktop store overlap with truncate/bounded origin badges, 4-category grouping & Apple-grade PluginPanelRenderer', () => {
@@ -184,8 +180,8 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
       expect(src, `Chromium 80+ forbidden CSS in ${rel}`).not.toMatch(/oklch\(|oklab\(|color-mix\(|:global\(\.dark\)/);
     }
 
-    // 4-platform version alignment: 2.8.7-beta.9 / versionCode 103
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    // 4-platform version alignment: 2.8.7-beta.9 / versionCode 104
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -196,16 +192,16 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(tauri.version).toBe('2.9.0-beta.2');
-    expect(cargo).toContain('version = "2.9.0-beta.2"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.2"');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 103;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
-    expect(echoSys).toContain("versionName: '2.9.0-beta.2'");
-    expect(echoSys).toContain('versionCode: 103');
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(tauri.version).toBe('2.9.0-beta.3');
+    expect(cargo).toContain('version = "2.9.0-beta.3"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.3"');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 104;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.3;');
+    expect(echoSys).toContain("versionName: '2.9.0-beta.3'");
+    expect(echoSys).toContain('versionCode: 104');
     expect(changelog).toContain('## v2.8.7-beta.9');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.9');
   });

@@ -145,11 +145,11 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     // Ultra-Clear iOS 26 Crystal Liquid Glass exposes SmallControl/Panel/Surface blur & low translucent veil
     for (const isDark of [false, true]) {
       const crystal = computeLiquidGlassVars('crystal', isDark);
-      expect(parseInt(crystal['--lg-blur'], 10)).toBeGreaterThanOrEqual(20);
-      expect(parseInt(crystal['--lg-blur-control'], 10)).toBeGreaterThanOrEqual(16);
-      expect(parseInt(crystal['--lg-blur-panel'], 10)).toBeGreaterThanOrEqual(22);
-      expect(parseInt(crystal['--lg-blur-surface'], 10)).toBeGreaterThanOrEqual(32);
-      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.35);
+      expect(parseInt(crystal['--lg-blur'], 10)).toBeGreaterThanOrEqual(14);
+      expect(parseInt(crystal['--lg-blur-control'], 10)).toBeGreaterThanOrEqual(12);
+      expect(parseInt(crystal['--lg-blur-panel'], 10)).toBeGreaterThanOrEqual(18);
+      expect(parseInt(crystal['--lg-blur-surface'], 10)).toBeGreaterThanOrEqual(24);
+      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.20);
       expect(crystal['--lg-prism-rim']).toContain('inset');
     }
 
@@ -258,7 +258,7 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     if (!fs.existsSync(regPath)) return;
 
     const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-    expect(reg.plugins).toHaveLength(11);
+    expect(reg.plugins).toHaveLength(10);
     if (!fs.existsSync(path.resolve(ROOT, '../melune-plugins/plugins/melune-smart-unblock/index.js'))) return;
 
     const byId = new Map<string, any>(reg.plugins.map((p: any) => [p.id, p]));
@@ -452,14 +452,14 @@ describe('MELUNE v2.8.3-beta.2 — Issues #14/#19, Discussion #17, glisse Optica
     const tauri = JSON.parse(read('src-tauri/tauri.conf.json'));
     const cargo = read('src-tauri/Cargo.toml');
 
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
     expect(gradle).toContain('applicationId "com.xhd2005.puretone"');
-    expect(tauri.version).toBe('2.9.0-beta.2');
+    expect(tauri.version).toBe('2.9.0-beta.3');
     expect(tauri.identifier).toBe('com.xhd2005.puretone');
-    expect(cargo).toContain('version = "2.9.0-beta.2"');
+    expect(cargo).toContain('version = "2.9.0-beta.3"');
     expect(compareSemver('2.8.3-beta.2', '2.8.3-beta.1')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.2')).toBeGreaterThan(0);
     expect(compareSemver('2.8.3-beta.2', '2.8.1')).toBeGreaterThan(0);

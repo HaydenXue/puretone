@@ -15,32 +15,32 @@ html.is-apple-platform.is-ios body {
   -webkit-touch-callout: none;
 }
 
-/* Enhanced Apple Metal Optical Translucent Capsules & Floating Chrome */
-html.is-apple-platform .lg-tabbar,
-html.is-apple-platform .lg-miniplayer,
-html.is-apple-platform .lg-capsule {
-  -webkit-backdrop-filter: blur(34px) saturate(225%);
-  backdrop-filter: blur(34px) saturate(225%);
+/* Enhanced Apple Metal Optical Translucent Capsules & Floating Chrome (preserve Snell optical lens when active) */
+html.is-apple-platform .lg-tabbar:not([data-optical-lens="1"]),
+html.is-apple-platform .lg-miniplayer:not([data-optical-lens="1"]),
+html.is-apple-platform .lg-capsule:not([data-optical-lens="1"]) {
+  -webkit-backdrop-filter: blur(22px) saturate(235%);
+  backdrop-filter: blur(22px) saturate(235%);
   box-shadow:
     0 12px 32px rgba(0, 0, 0, 0.14),
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.65),
-    inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.22);
+    inset 0 1.25px 0.5px rgba(255, 255, 255, 0.72),
+    inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.24);
 }
 
-html.is-apple-platform.dark .lg-tabbar,
-html.is-apple-platform.dark .lg-miniplayer,
-html.is-apple-platform.dark .lg-capsule {
-  -webkit-backdrop-filter: blur(38px) saturate(240%);
-  backdrop-filter: blur(38px) saturate(240%);
+html.is-apple-platform.dark .lg-tabbar:not([data-optical-lens="1"]),
+html.is-apple-platform.dark .lg-miniplayer:not([data-optical-lens="1"]),
+html.is-apple-platform.dark .lg-capsule:not([data-optical-lens="1"]) {
+  -webkit-backdrop-filter: blur(24px) saturate(240%);
+  backdrop-filter: blur(24px) saturate(240%);
   box-shadow:
     0 14px 36px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
-    inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.08);
+    inset 0 1.25px 0.5px rgba(255, 255, 255, 0.34),
+    inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.10);
 }
 
 html.is-apple-platform .lg-sheet-panel {
-  -webkit-backdrop-filter: blur(42px) saturate(220%);
-  backdrop-filter: blur(42px) saturate(220%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* macOS Tahoe Translucent Sidebar & Vibrancy Harmony */
@@ -108,16 +108,14 @@ html.is-apple-platform.is-macos [data-desktop-titlebar] {
 
 .lg-specular-rim {
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.56),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.16),
-    inset 1px 0 0 rgba(255, 255, 255, 0.22);
+    0 12px 32px rgba(0, 0, 0, 0.14),
+    inset 0 0.75px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.14);
 }
 
 .dark .lg-specular-rim {
   box-shadow:
-    0 16px 38px rgba(0, 0, 0, 0.44),
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
-    inset 1px 0 0 rgba(255, 255, 255, 0.10);
+    0 16px 38px rgba(0, 0, 0, 0.42),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.24);
 }

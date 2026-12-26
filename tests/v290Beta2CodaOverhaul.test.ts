@@ -16,7 +16,7 @@ const ROOT = path.resolve(__dirname, '..');
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const V290B2_TOUCHED_SFCS = [
-  'src/components/InlineStageComments.vue',
+  'src/components/SongCommentsSheet.vue',
   'src/components/CoverFlowStage.vue',
   'src/components/LandscapeStudioStage.vue',
   'src/components/NowPlayingSheet.vue',
@@ -175,11 +175,11 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
     expect(right1.scale).toBeCloseTo(0.9, 1);
     expect(right2.tx).toBeGreaterThan(right1.tx);
 
-    // Coda progressive depth bokeh (active/scroll/hover always crisp 0px)
+    // v2.9.0-beta.3 removes per-frame Canvas ctx.filter blur for 120fps zero-stutter lyrics
     expect(computeLineDepthBlurPx(4, 4, false, false)).toBe(0);
-    expect(computeLineDepthBlurPx(5, 4, false, false)).toBeCloseTo(1.1, 2);
-    expect(computeLineDepthBlurPx(6, 4, false, false)).toBeCloseTo(2.3, 2);
-    expect(computeLineDepthBlurPx(7, 4, false, false)).toBeCloseTo(3.5, 2);
+    expect(computeLineDepthBlurPx(5, 4, false, false)).toBe(0);
+    expect(computeLineDepthBlurPx(6, 4, false, false)).toBe(0);
+    expect(computeLineDepthBlurPx(7, 4, false, false)).toBe(0);
     expect(computeLineDepthBlurPx(6, 4, true, false)).toBe(0);
     expect(computeLineDepthBlurPx(6, 4, false, true)).toBe(0);
   });
@@ -190,7 +190,6 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
     expect(stage).not.toContain('useGravityParallax');
     expect(stage).not.toContain('rotateX(');
     expect(stage).not.toContain('rotateY(');
-    expect(stage).toContain('InlineStageComments');
     expect(stage).toContain('data-stage-comments-btn');
 
     // Zero hard horizontal halo edge on all 4 Desktop Detail Views (pure alpha mask-image)
@@ -207,7 +206,6 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
 
     // Mobile & Car UI refinements
     const np = readText('src/components/NowPlayingSheet.vue');
-    expect(np).toContain('InlineStageComments');
     expect(np).toContain('np-bare-icon-btn');
     const carCss = readText('src/car/car-cockpit.css');
     expect(carCss).toContain('text-align: center');
@@ -238,7 +236,7 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
       }
     }
 
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -246,14 +244,14 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
     const pbx = readText('ios/App/App.xcodeproj/project.pbxproj');
     const echoSys = readText('src/native/echoSystem.ts');
 
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(tauri.version).toBe('2.9.0-beta.2');
-    expect(cargo).toContain('version = "2.9.0-beta.2"');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 103;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
-    expect(echoSys).toContain("versionName: '2.9.0-beta.2'");
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(tauri.version).toBe('2.9.0-beta.3');
+    expect(cargo).toContain('version = "2.9.0-beta.3"');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 104;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.3;');
+    expect(echoSys).toContain("versionName: '2.9.0-beta.3'");
     expect(readText('CHANGELOG.md')).toContain('## v2.9.0-beta.2');
     expect(readText('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.9.0-beta.2');
   });

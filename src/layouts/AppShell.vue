@@ -554,11 +554,9 @@ function openAccountSection(section: 'plugins' | 'settings') {
   width: calc((100% - 8px) / 3);
   padding: 1px;
   pointer-events: none;
-  transition: left 280ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1));
-}
-
-.lg-tab-indicator.is-dragging {
   will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .lg-tab-indicator-inner {
@@ -566,25 +564,23 @@ function openAccountSection(section: 'plugins' | 'settings') {
   height: 100%;
   border-radius: 999px;
   background: var(--lg-active-pill);
-  border: 0.5px solid var(--lg-active-pill-border, rgba(255, 255, 255, 0.3));
+  border: 0.5px solid var(--lg-active-pill-border, rgba(255, 255, 255, 0.16));
   box-shadow: var(--lg-active-pill-shadow);
-  transition: box-shadow 180ms ease, border-color 180ms ease, background 180ms ease;
+  transition: box-shadow 200ms ease, border-color 200ms ease, background 200ms ease;
 }
 
 .lg-tab-indicator-inner.is-dragging {
-  border-color: rgba(255, 255, 255, 0.72);
+  border-color: rgba(255, 255, 255, 0.52);
   box-shadow:
-    0 8px 24px rgba(15, 23, 42, 0.18),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -1px 0 rgba(120, 175, 255, 0.28);
+    0 6px 20px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .dark .lg-tab-indicator-inner.is-dragging {
-  border-color: rgba(255, 255, 255, 0.44);
+  border-color: rgba(255, 255, 255, 0.26);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.54),
-    inset 0 1.5px 0 rgba(220, 240, 255, 0.50),
-    inset 0 -1px 0 rgba(255, 195, 224, 0.22);
+    0 8px 24px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .tab-btn {

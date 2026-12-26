@@ -1,15 +1,27 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
+import iconCast from '@iconify/icons-tabler/cast';
 import iconX from '@iconify/icons-tabler/x';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import { dlnaCast } from '@/native/dlnaCast';
 import { useUiStore } from '@/stores/ui';
 import MobileConnectPanel from './MobileConnectPanel.vue';
 
 const connect = useConnectStore();
 const ui = useUiStore();
+const dlnaSupported = ref(false);
+
+onMounted(async () => {
+  dlnaSupported.value = await dlnaCast.isSupported().catch(() => false);
+});
+
+function switchToDlnaCast() {
+  ui.connectSheetOpen = false;
+  ui.castSheetOpen = true;
+}
 const connectVisual = computed(() =>
   resolvePluginVisual({
     id: 'melune.connect',
@@ -101,6 +113,16 @@ watch(
                   </template>
                 </div>
               </div>
+              <button
+                v-if="dlnaSupported"
+                type="button"
+                class="h-8 px-2.5 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 am-tap"
+                title="局域网 DLNA 音频投放"
+                @click="switchToDlnaCast"
+              >
+                <Icon :icon="iconCast" class="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>DLNA 投屏</span>
+              </button>
               <button
                 type="button"
                 class="w-9 h-9 rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 am-tap"

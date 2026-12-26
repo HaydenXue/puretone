@@ -48,6 +48,7 @@ import {
   type InstalledMelunePlugin,
   type MeluneAudioEffectState,
   type MeluneKaraokeMode,
+  type MeluneLandscapeStagePreset,
   type MelunePanelBadge,
   type MelunePermission,
   type MelunePlayerFooterIcon,
@@ -205,65 +206,24 @@ export const usePluginsStore = defineStore('plugins', () => {
     }
   }
 
-  const activeWorkspaceKey = computed<string>(() => {
-    const settings = useSettingsStore();
-    const raw = String(settings.activeSourceWorkspace || 'builtin').trim();
-    if (!raw || raw === 'builtin') return 'builtin';
-    if (availableSourceWorkspaces.value.some((w) => w.key === raw)) return raw;
-    return 'builtin';
-  });
+  // Decoupled Main UI Policy (v2.9.0-beta.3):
+  // The main Home/Library/Search shell always stays MELUNE's pure native interface;
+  // third-party source plugins handle playlist import & background audio/lyric resolution instead of hijacking chrome.
+  const activeWorkspaceKey = computed<string>(() => 'builtin');
 
-  const activeWorkspace = computed<ResolvedSourceWorkspaceItem | null>(() => {
-    const key = activeWorkspaceKey.value;
-    if (key === 'builtin') return null;
-    return availableSourceWorkspaces.value.find((w) => w.key === key) || null;
-  });
+  const activeWorkspace = computed<ResolvedSourceWorkspaceItem | null>(() => null);
 
-  async function refreshActiveWorkspace(force = false) {
-    const ws = activeWorkspace.value;
-    if (!ws) {
-      workspaceHomeFeed.value = null;
-      workspaceProfile.value = null;
-      workspaceLoading.value = false;
-      return;
-    }
-    const seq = ++workspaceSyncSeq;
-    workspaceLoading.value = true;
-    try {
-      const [feed, prof] = await Promise.all([
-        pluginRuntime.getSourceWorkspaceHomeFeed(ws.pluginId, ws.id, { force }).catch(() => null),
-        pluginRuntime.getSourceWorkspaceProfile(ws.pluginId, ws.id).catch(() => null),
-      ]);
-      if (seq !== workspaceSyncSeq) return;
-      workspaceHomeFeed.value = feed;
-      workspaceProfile.value = prof;
-      const latest = await pluginRuntime.listSourceWorkspaces().catch(() => null);
-      if (seq === workspaceSyncSeq && Array.isArray(latest)) {
-        availableSourceWorkspaces.value = latest;
-      }
-    } finally {
-      if (seq === workspaceSyncSeq) {
-        workspaceLoading.value = false;
-      }
-    }
+  async function refreshActiveWorkspace(_force = false) {
+    workspaceHomeFeed.value = null;
+    workspaceProfile.value = null;
+    workspaceLoading.value = false;
   }
 
-  async function setActiveWorkspace(key: string) {
-    const clean = String(key || 'builtin').trim() || 'builtin';
+  async function setActiveWorkspace(_key: string) {
     const settings = useSettingsStore();
-    if (clean !== 'builtin' && !availableSourceWorkspaces.value.some((w) => w.key === clean)) {
-      settings.activeSourceWorkspace = 'builtin';
-      workspaceHomeFeed.value = null;
-      workspaceProfile.value = null;
-      return;
-    }
-    settings.activeSourceWorkspace = clean;
-    if (clean === 'builtin') {
-      workspaceHomeFeed.value = null;
-      workspaceProfile.value = null;
-      return;
-    }
-    await refreshActiveWorkspace(false);
+    settings.activeSourceWorkspace = 'builtin';
+    workspaceHomeFeed.value = null;
+    workspaceProfile.value = null;
   }
 
   async function dispatchActiveWorkspaceAction(action: string, payload?: Record<string, unknown>) {
@@ -621,35 +581,61 @@ export const usePluginsStore = defineStore('plugins', () => {
     return pluginRuntime.getRegisteredLandscapeStages();
   });
 
-  // Legacy v2.x melune-folia registered only 'mosaic': smoothly synthesize studio & coverflow until updated to v3.0.0
+  // Built-in core 3D landscape stages (always available out of the box, zero plugin required;
+  // optional landscape plugins may still append or override preset options cleanly).
   const effectiveLandscapeStages = computed(() => {
     const raw = registeredLandscapeStages.value;
-    const foliaLegacy = installed.value.some(
-      (p) => p.manifest.id === 'melune-folia' && p.enabled && compareSemver(p.manifest.version, '3.0.0') < 0,
-    );
-    if (!foliaLegacy || !raw.length) return raw;
-    const result = [...raw];
-    if (!result.some((s) => s.id === 'studio' || s.engine === 'landscape-studio')) {
-      result.unshift({
+    const builtins: Array<MeluneLandscapeStagePreset & { pluginId: string }> = [
+      {
         id: 'studio',
-        pluginId: 'melune-folia',
-        label: '沉浸工作台',
-        shortLabel: '沉浸台',
-        engine: 'landscape-studio',
+        pluginId: 'builtin',
+        label: '3D 黑胶画境',
+        shortLabel: '黑胶画境',
+        engine: 'landscape-studio' as const,
         opaque: false,
-      });
-    }
-    if (!result.some((s) => s.id === 'coverflow' || s.engine === 'coverflow-3d')) {
-      result.push({
+      },
+      {
         id: 'coverflow',
-        pluginId: 'melune-folia',
-        label: '3D 封面墙',
-        shortLabel: '3D 封面',
-        engine: 'coverflow-3d',
+        pluginId: 'builtin',
+        label: '3D 封面视界',
+        shortLabel: '封面视界',
+        engine: 'coverflow-3d' as const,
         opaque: false,
-      });
+        options: {
+          coverFlowStyle: 'coda' as const,
+          gravityParallax: true,
+          gravityScroll: true,
+        },
+      },
+      {
+        id: 'clock',
+        pluginId: 'builtin',
+        label: '黑胶时钟',
+        shortLabel: '黑胶时钟',
+        engine: 'folia-vinyl-clock' as const,
+        opaque: true,
+      },
+      {
+        id: 'mosaic',
+        pluginId: 'builtin',
+        label: '动态封面墙',
+        shortLabel: '封面墙',
+        engine: 'folia-canvas-mosaic' as const,
+        opaque: true,
+        supportsPortraitWall: true,
+      },
+    ];
+    if (!raw.length) return builtins;
+    const merged = builtins.map((def) => {
+      const override = raw.find((s) => s.id === def.id || s.engine === def.engine);
+      return override ? { ...def, ...override, options: { ...def.options, ...override.options } } : def;
+    });
+    for (const extra of raw) {
+      if (!merged.some((m) => m.id === extra.id || m.engine === extra.engine)) {
+        merged.push(extra);
+      }
     }
-    return result;
+    return merged;
   });
 
   const hasLandscapeCapability = computed(() => effectiveLandscapeStages.value.length > 0);

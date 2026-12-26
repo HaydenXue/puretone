@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconCast from '@iconify/icons-tabler/cast';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconHeadphones from '@iconify/icons-tabler/headphones';
 import iconMusic from '@iconify/icons-tabler/music';
@@ -13,10 +15,8 @@ import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconUpload from '@iconify/icons-tabler/upload';
 import iconX from '@iconify/icons-tabler/x';
-import iconWaveSine from '@iconify/icons-tabler/wave-sine';
-import iconCpu from '@iconify/icons-tabler/cpu';
 import type { AudioQuality } from '@/types/music';
-import { isDesktopUiMode, isIosRuntime, isMacDesktopRuntime } from '@/platform/runtime';
+import { dlnaCast } from '@/native/dlnaCast';
 import {
   echoPlayer,
   EQ_BAND_LABELS,
@@ -97,89 +97,18 @@ const activeDecodedSpecText = computed(() => {
   return [sp.codec, [sr, bits].filter(Boolean).join(' / '), kbps].filter(Boolean).join(' · ');
 });
 
-// ---- Compact Apple-Native Audio Signal Chain Telemetry ----
-const signalCodec = computed(() => {
-  const sp = player.activeAudioSpec;
-  if (sp?.codec) return String(sp.codec).toUpperCase();
-  const tag = String(player.sourceTag || '').toUpperCase();
-  if (tag.includes('FLAC') || tag.includes('无损') || tag.includes('HI-RES')) return 'FLAC';
-  if (tag.includes('AAC') || tag.includes('M4A')) return 'AAC';
-  if (tag.includes('WAV')) return 'WAV';
-  return 'PCM / MP3';
+const dlnaSupported = ref(false);
+onMounted(() => {
+  void dlnaCast.isSupported().then((ok) => {
+    dlnaSupported.value = ok;
+  }).catch(() => {});
 });
 
-const signalSourceText = computed(
-  () => player.sourceTag || player.currentSong?.sourceTag || 'MELUNE Stream',
-);
-
-const signalDecodeText = computed(() => {
-  const sp = player.activeAudioSpec;
-  if (sp?.codec) {
-    const sr = sp.sampleRate
-      ? sp.sampleRate >= 1000
-        ? `${(sp.sampleRate / 1000).toFixed(sp.sampleRate % 1000 === 0 ? 0 : 1)} kHz`
-        : `${sp.sampleRate} Hz`
-      : '';
-    const bits = sp.bitDepth ? `${sp.bitDepth}-bit` : '';
-    const kbps = sp.bitrateKbps ? `${sp.bitrateKbps} kbps` : '';
-    return [signalCodec.value, [sr, bits].filter(Boolean).join(' / '), kbps].filter(Boolean).join(' · ');
-  }
-  const q = displayedQuality.value;
-  if (q === 'high') return `${signalCodec.value} · Hi-Res`;
-  if (q === 'flac') return `${signalCodec.value} · 44.1 kHz / 16-bit`;
-  if (q === '320') return 'MP3 · 320 kbps';
-  return 'MP3 · 128 kbps';
-});
-
-const signalIsExclusive = computed(() => Boolean(settings.exclusiveAudioMode));
-
-const signalDspText = computed(() => {
-  if (signalIsExclusive.value) return t('signalChain.dspBypassed');
-  const active: string[] = [];
-  if (settings.eqPreset && settings.eqPreset !== 'flat') {
-    active.push(`EQ (${t(`settings.eq.${settings.eqPreset}` as any)})`);
-  }
-  if (settings.volumeLeveling) active.push(`${settings.volumeTargetLufs} LUFS`);
-  if (settings.songEffectId && settings.songEffectId !== 'off') {
-    active.push(getSongEffectLabel(settings.songEffectId));
-  }
-  if (settings.spatialEffectId) {
-    active.push(settings.spatialEffectName || t('audio.tabSpatial'));
-  }
-  return active.length ? active.join(' + ') : t('signalChain.dspDirect');
-});
-
-const signalOutputBackendText = computed(() => {
-  const modeTag = signalIsExclusive.value ? t('signalChain.exclusive') : t('signalChain.shared');
-  if (isMacDesktopRuntime()) return `CoreAudio (${modeTag})`;
-  if (isDesktopUiMode()) return `WASAPI (${modeTag})`;
-  if (isIosRuntime()) return 'AVAudioEngine / CoreAudio';
-  return signalIsExclusive.value ? `USB DAC Direct (${modeTag})` : `Android Media3 (${modeTag})`;
-});
-
-const signalTierLabel = computed(() => {
-  if (signalIsExclusive.value) return 'Bit-Perfect';
-  const sp = player.activeAudioSpec;
-  if ((sp?.bitDepth || 0) >= 24 || (sp?.sampleRate || 0) >= 88200 || displayedQuality.value === 'high') {
-    return 'Hi-Res Lossless';
-  }
-  if (
-    signalCodec.value === 'FLAC' ||
-    signalCodec.value === 'ALAC' ||
-    signalCodec.value === 'WAV' ||
-    displayedQuality.value === 'flac'
-  ) {
-    return 'Lossless';
-  }
-  return 'High Quality';
-});
-
-const signalIsHiFi = computed(
-  () =>
-    signalIsExclusive.value ||
-    signalTierLabel.value === 'Hi-Res Lossless' ||
-    signalTierLabel.value === 'Lossless',
-);
+function openDlnaFromAudioSheet() {
+  echoSystem.haptic('light');
+  ui.audioEffectSheetOpen = false;
+  ui.openCastSheet();
+}
 
 function isQualityAvailableForCurrentSong(q: AudioQuality): boolean {
   if (!player.currentSong) return true;
@@ -206,7 +135,7 @@ const tabUnderlineStyle = computed(() => {
   const idx = activeTabIndex.value;
   return {
     width: `${(100 / n).toFixed(4)}%`,
-    left: `${((idx * 100) / n).toFixed(4)}%`,
+    transform: `translate3d(${idx * 100}%, 0, 0)`,
   };
 });
 
@@ -661,73 +590,6 @@ watch(
               </div>
             </div>
 
-            <!-- Compact Apple-Native Audio Signal Chain Telemetry Card (Source -> Decode -> DSP -> Output) -->
-            <div
-              v-if="!player.isCasting"
-              class="aes-signal-card rounded-[16px] px-3 py-2 shadow-xs space-y-1.5"
-              data-audio-signal-chain-card
-            >
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <span
-                    class="w-1.5 h-1.5 rounded-full shrink-0"
-                    :class="signalIsHiFi ? 'aes-signal-dot-hifi' : 'am-accent-bg'"
-                  />
-                  <span class="text-[11px] font-bold tracking-wide text-[var(--text-secondary)] truncate">
-                    {{ t('signalChain.title') }}
-                  </span>
-                </div>
-                <span
-                  class="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide shrink-0"
-                  :class="signalIsExclusive ? 'aes-signal-tier-exclusive' : 'aes-active-pill'"
-                >
-                  {{ signalTierLabel }}
-                </span>
-              </div>
-
-              <div class="grid grid-cols-2 gap-1.5">
-                <div class="aes-signal-node rounded-[10px] px-2 py-1 min-w-0">
-                  <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
-                    <Icon :icon="iconWaveSine" class="w-2.5 h-2.5 aes-signal-ico-source shrink-0" />
-                    <span class="truncate">1 · {{ t('signalChain.nodeSource') }}</span>
-                  </div>
-                  <div class="text-[11px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
-                    {{ signalSourceText }}
-                  </div>
-                </div>
-
-                <div class="aes-signal-node rounded-[10px] px-2 py-1 min-w-0">
-                  <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
-                    <Icon :icon="iconCpu" class="w-2.5 h-2.5 aes-signal-ico-decode shrink-0" />
-                    <span class="truncate">2 · {{ t('signalChain.nodeDecode') }}</span>
-                  </div>
-                  <div class="text-[11px] font-semibold text-[var(--text-primary)] tabular-nums truncate mt-0.5">
-                    {{ signalDecodeText }}
-                  </div>
-                </div>
-
-                <div class="aes-signal-node rounded-[10px] px-2 py-1 min-w-0">
-                  <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
-                    <Icon :icon="iconAdjustments" class="w-2.5 h-2.5 aes-signal-ico-dsp shrink-0" />
-                    <span class="truncate">3 · {{ t('signalChain.nodeDsp') }}</span>
-                  </div>
-                  <div class="text-[11px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
-                    {{ signalDspText }}
-                  </div>
-                </div>
-
-                <div class="aes-signal-node rounded-[10px] px-2 py-1 min-w-0">
-                  <div class="flex items-center gap-1 text-[9.5px] font-semibold text-[var(--text-tertiary)]">
-                    <Icon :icon="iconHeadphones" class="w-2.5 h-2.5 aes-signal-ico-output shrink-0" />
-                    <span class="truncate">4 · {{ t('signalChain.nodeOutput') }}</span>
-                  </div>
-                  <div class="text-[11px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
-                    {{ signalOutputBackendText }}
-                  </div>
-                </div>
-              </div>
-            </div>
-
             <!-- Aligned Standalone Quality Card Strip (honest per-track ceiling + real Media3 spec) -->
             <div
               class="rounded-[16px] bg-[var(--bg-card)] px-3 py-2 shadow-xs space-y-1.5"
@@ -787,7 +649,7 @@ watch(
               <button
                 type="button"
                 class="w-full h-10 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text text-[14px] font-semibold border-0 am-tap"
-                @click="close(); ui.openCastSheet()"
+                @click="openDlnaFromAudioSheet"
               >
                 管理投放
               </button>
@@ -902,6 +764,31 @@ watch(
               <div class="rounded-[20px] bg-[var(--bg-card)] overflow-hidden shadow-xs">
                 <AudioEngineSettingsPanel />
               </div>
+
+              <!-- Secondary DLNA Output Entry (PR #102 consolidated cleanly inside Audio Output rather than hijacking player footer) -->
+              <button
+                v-if="dlnaSupported"
+                type="button"
+                class="w-full rounded-[18px] bg-[var(--bg-card)] px-4 py-3 border-0 flex items-center justify-between gap-3 text-left shadow-xs am-tap"
+                data-audio-dlna-entry
+                @click="openDlnaFromAudioSheet"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-8 h-8 rounded-[10px] bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+                    <Icon :icon="iconCast" class="w-4 h-4 am-accent-text" />
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                      局域网 DLNA 音频投放
+                    </div>
+                    <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                      投射至第三方智能音箱或电视（与弥音接力互补）
+                    </div>
+                  </div>
+                </div>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+
               <div class="rounded-[16px] bg-[var(--bg-card)] px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)] leading-relaxed shadow-xs">
                 DSP 防干扰已自动启用：均衡器 512 点精确净空防削波、干声侧链防响度抽吸，夜听护耳模式下自动旁路额外响度增益。
               </div>
@@ -1644,8 +1531,6 @@ watch(
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 2px 0 6px;
-  isolation: isolate;
-  contain: layout paint style;
 }
 
 .aes-underline-tab {
@@ -1660,22 +1545,28 @@ watch(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color 180ms ease;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  -webkit-font-smoothing: antialiased;
+  transition: color 160ms ease;
 }
 
 .aes-underline-tab.is-active {
   color: var(--text-primary);
-  font-weight: 700;
 }
 
 .aes-underline-indicator {
   position: absolute;
+  left: 0;
   bottom: 0;
   height: 2.5px;
   display: flex;
   justify-content: center;
   pointer-events: none;
-  transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .aes-underline-bar {
@@ -1692,65 +1583,5 @@ watch(
 .aes-cast-locked {
   height: auto;
   overflow-y: auto;
-}
-
-.aes-signal-card {
-  background: var(--bg-card);
-  border: 0.5px solid var(--hairline);
-}
-
-.aes-signal-node {
-  background: rgba(118, 118, 128, 0.08);
-}
-
-.dark .aes-signal-node {
-  background: rgba(255, 255, 255, 0.055);
-}
-
-.aes-signal-dot-hifi {
-  background: #34c759;
-  box-shadow: 0 0 6px rgba(52, 199, 89, 0.55);
-}
-
-.aes-signal-tier-exclusive {
-  background: rgba(52, 199, 89, 0.16);
-  color: #1b7f36;
-}
-
-.dark .aes-signal-tier-exclusive {
-  background: rgba(52, 199, 89, 0.22);
-  color: #4ade80;
-}
-
-.aes-signal-ico-source {
-  color: #0284c7;
-}
-
-.dark .aes-signal-ico-source {
-  color: #38bdf8;
-}
-
-.aes-signal-ico-decode {
-  color: #7c3aed;
-}
-
-.dark .aes-signal-ico-decode {
-  color: #c084fc;
-}
-
-.aes-signal-ico-dsp {
-  color: #d97706;
-}
-
-.dark .aes-signal-ico-dsp {
-  color: #fbbf24;
-}
-
-.aes-signal-ico-output {
-  color: #059669;
-}
-
-.dark .aes-signal-ico-output {
-  color: #34d399;
 }
 </style>

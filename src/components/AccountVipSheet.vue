@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconPlus from '@iconify/icons-tabler/plus';
@@ -7,14 +7,11 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconCrown from '@iconify/icons-tabler/crown';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconDevices from '@iconify/icons-tabler/devices';
-import iconRefresh from '@iconify/icons-tabler/refresh';
-import iconMusic from '@iconify/icons-tabler/music';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
-import { useApplePaneTransition } from '@/composables/useApplePaneTransition';
 import { echoSystem } from '@/native/echoSystem';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import ListeningStatsChart from './ListeningStatsChart.vue';
@@ -23,7 +20,6 @@ import SettingsTabPanel from './SettingsTabPanel.vue';
 import LoginDevicesSheet from './LoginDevicesSheet.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import AmbientHorizonGlow from './AmbientHorizonGlow.vue';
-import SourceWorkspacePill from './SourceWorkspacePill.vue';
 
 type ProfileSectionTab = 'profile' | 'plugins' | 'settings';
 
@@ -57,12 +53,35 @@ const sectionTabs = computed<Array<{ id: ProfileSectionTab; label: string }>>(()
   { id: 'settings', label: t('profile.tab.settings') },
 ]);
 
-const activeTabIndex = computed(() => {
-  const idx = sectionTabs.value.findIndex((item) => item.id === activeTab.value);
-  return idx >= 0 ? idx : 0;
+const visitedTabs = ref<Record<ProfileSectionTab, boolean>>({
+  profile: true,
+  plugins: false,
+  settings: false,
+});
+const leavingTab = ref<ProfileSectionTab | null>(null);
+const enteringTab = ref<ProfileSectionTab | null>(null);
+let tabAnimTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearTabAnimTimer() {
+  if (tabAnimTimer) {
+    clearTimeout(tabAnimTimer);
+    tabAnimTimer = null;
+  }
+}
+
+onBeforeUnmount(() => {
+  clearTabAnimTimer();
 });
 
-const paneTransition = useApplePaneTransition(activeTabIndex);
+function getAccPaneClass(tab: ProfileSectionTab): string {
+  if (activeTab.value === tab) {
+    return enteringTab.value === tab ? 'acc-pane is-active is-entering' : 'acc-pane is-active';
+  }
+  if (leavingTab.value === tab) {
+    return 'acc-pane is-leaving';
+  }
+  return 'acc-pane';
+}
 
 function onPluginsScroll(e: Event) {
   const el = e.target as HTMLElement | null;
@@ -72,15 +91,35 @@ function onPluginsScroll(e: Event) {
 function switchTab(next: ProfileSectionTab) {
   if (activeTab.value === next) return;
   echoSystem.haptic('selection');
+  clearTabAnimTimer();
+  const prev = activeTab.value;
+  leavingTab.value = prev;
+  enteringTab.value = next;
+  visitedTabs.value[next] = true;
   activeTab.value = next;
   ui.accountSheetTab = next;
+  tabAnimTimer = setTimeout(() => {
+    leavingTab.value = null;
+    enteringTab.value = null;
+    tabAnimTimer = null;
+  }, 185);
+  if (next === 'plugins' && plugins.hubScrollTop > 0) {
+    void nextTick(() => {
+      if (pluginsScrollRef.value) {
+        pluginsScrollRef.value.scrollTop = plugins.hubScrollTop;
+      }
+    });
+  }
 }
 
 watch(
   () => ui.accountSheetTab,
   (nextTab) => {
-    if (nextTab && activeTab.value !== nextTab) {
-      activeTab.value = nextTab;
+    if (nextTab) {
+      visitedTabs.value[nextTab] = true;
+      if (activeTab.value !== nextTab) {
+        activeTab.value = nextTab;
+      }
     }
   },
   { immediate: true },
@@ -90,7 +129,9 @@ watch(
   () => ui.accountSheetOpen,
   (open) => {
     if (open) {
-      activeTab.value = ui.accountSheetTab || 'profile';
+      const targetTab = ui.accountSheetTab || 'profile';
+      visitedTabs.value[targetTab] = true;
+      activeTab.value = targetTab;
       dragSheet.reset();
       echoSystem.haptic('light');
       if (activeTab.value === 'plugins' && plugins.hubScrollTop > 0) {
@@ -103,21 +144,9 @@ watch(
       if (accounts.activeAccount) {
         void accounts.refreshAccountProfile(accounts.activeAccount.userid);
       }
-      if (plugins.activeWorkspace) {
-        void plugins.refreshActiveWorkspace(false);
-      }
     }
   },
   { immediate: true },
-);
-
-watch(
-  () => plugins.activeWorkspaceKey,
-  (key) => {
-    if (ui.accountSheetOpen && key !== 'builtin') {
-      void plugins.refreshActiveWorkspace(false);
-    }
-  },
 );
 
 const activeAcc = computed(() => accounts.activeAccount);
@@ -201,7 +230,7 @@ const compactMetaLine = computed(() => {
           class="lg-sheet-panel lg-sheet-wide w-full h-[88vh] max-h-[88vh] rounded-t-[28px] flex flex-col overflow-hidden relative"
           :style="dragSheet.sheetStyle.value"
         >
-          <AmbientHorizonGlow :accent-override="plugins.activeWorkspace?.accentColor || ''" compact />
+          <AmbientHorizonGlow compact />
           <!-- 120fps GPU-Draggable Handle, Header & iOS 3-Segment Tabs -->
           <div
             class="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing relative z-10"
@@ -239,159 +268,21 @@ const compactMetaLine = computed(() => {
             </div>
           </div>
 
-          <!-- Persistent 3-Pane GPU Stage: ZERO unmount, ZERO blank gap, independent scroll -->
-          <div class="pt-pane-stage">
+          <!-- Constant-Opaque Apple Micro-Lift 3-Tab Stage: lazy mount, preserved scroll, ZERO flicker -->
+          <div class="flex-1 min-h-0 relative overflow-hidden">
               <!-- ==================== TAB 1: 档案统计 ==================== -->
               <div
                 ref="profileScrollRef"
-                class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
-                :class="paneTransition.getPaneClass(0)"
-                :aria-hidden="activeTabIndex !== 0"
+                class="am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
+                :class="getAccPaneClass('profile')"
+                :aria-hidden="activeTab !== 'profile'"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
                 @touchmove="dragSheet.onBodyTouchMove"
                 @touchend.passive="dragSheet.onBodyTouchEnd"
                 @touchcancel.passive="dragSheet.onBodyTouchEnd"
               >
-              <!-- Active Source Workspace Profile Hero Card (when switched to a plugin workspace) -->
-              <section
-                v-if="plugins.activeWorkspace"
-                class="profile-hero-card"
-                data-workspace-profile-card
-              >
-                <img
-                  v-if="plugins.workspaceProfile?.avatar"
-                  :src="plugins.workspaceProfile.avatar"
-                  referrerpolicy="no-referrer"
-                  class="profile-hero-blur"
-                  alt=""
-                  aria-hidden="true"
-                />
-                <div class="profile-hero-scrim" aria-hidden="true" />
-                <div class="relative z-[1] px-4 py-4 space-y-3">
-                  <div class="flex items-center justify-between gap-2 pb-1">
-                    <SourceWorkspacePill variant="embedded" align="left" />
-                    <button
-                      type="button"
-                      class="w-7.5 h-7.5 rounded-full profile-hero-sec-btn flex items-center justify-center am-tap shrink-0"
-                      :disabled="plugins.workspaceLoading"
-                      aria-label="刷新工作区"
-                      @click="plugins.refreshActiveWorkspace(true)"
-                    >
-                      <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': plugins.workspaceLoading }" />
-                    </button>
-                  </div>
-                  <div class="flex items-center gap-3">
-                    <div
-                      class="w-12 h-12 rounded-full overflow-hidden profile-hero-avatar shrink-0 shadow-sm flex items-center justify-center"
-                      :style="
-                        !plugins.workspaceProfile?.avatar && plugins.activeWorkspace.accentColor
-                          ? { backgroundColor: plugins.activeWorkspace.accentColor }
-                          : undefined
-                      "
-                    >
-                      <img
-                        v-if="plugins.workspaceProfile?.avatar"
-                        :src="plugins.workspaceProfile.avatar"
-                        referrerpolicy="no-referrer"
-                        class="w-full h-full object-cover"
-                        alt=""
-                      />
-                      <span v-else class="text-[17px] font-bold text-white">
-                        {{ (plugins.workspaceProfile?.nickname || plugins.activeWorkspace.label).slice(0, 1) }}
-                      </span>
-                    </div>
-
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5 min-w-0">
-                        <span class="text-[17px] font-bold profile-hero-title tracking-tight truncate">
-                          {{ plugins.workspaceProfile?.nickname || plugins.activeWorkspace.label }}
-                        </span>
-                        <span
-                          v-if="plugins.workspaceProfile?.badge || plugins.activeWorkspace.badge"
-                          class="px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold text-white shrink-0 leading-none"
-                          :style="{ backgroundColor: plugins.activeWorkspace.accentColor || 'var(--accent)' }"
-                        >
-                          {{ plugins.workspaceProfile?.badge || plugins.activeWorkspace.badge }}
-                        </span>
-                      </div>
-                      <div class="mt-0.5 text-[11.5px] profile-hero-muted truncate">
-                        {{ plugins.workspaceProfile?.subtitle || `${plugins.activeWorkspace.pluginName} 工作区` }}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    v-if="plugins.workspaceProfile?.metrics?.length"
-                    class="grid profile-hero-metrics pt-2.5 text-center"
-                    :style="{ gridTemplateColumns: `repeat(${Math.min(3, plugins.workspaceProfile.metrics.length)}, minmax(0, 1fr))` }"
-                  >
-                    <div
-                      v-for="m in plugins.workspaceProfile.metrics.slice(0, 3)"
-                      :key="m.label"
-                      class="px-1 min-w-0"
-                    >
-                      <div class="text-[14px] font-bold profile-hero-title tabular-nums truncate">{{ m.value }}</div>
-                      <div class="text-[10.5px] profile-hero-muted mt-0.5 truncate">{{ m.label }}</div>
-                    </div>
-                  </div>
-
-                  <div
-                    v-if="plugins.workspaceProfile?.primaryAction || plugins.workspaceProfile?.secondaryAction"
-                    class="flex items-center gap-2 pt-1"
-                  >
-                    <button
-                      v-if="plugins.workspaceProfile?.primaryAction"
-                      type="button"
-                      class="flex-1 h-9.5 rounded-[13px] profile-hero-primary-btn text-[13px] font-bold border-0 am-tap shadow-xs"
-                      @click="
-                        plugins.dispatchActiveWorkspaceAction(
-                          plugins.workspaceProfile.primaryAction.action,
-                          plugins.workspaceProfile.primaryAction.payload,
-                        )
-                      "
-                    >
-                      {{ plugins.workspaceProfile.primaryAction.label }}
-                    </button>
-                    <button
-                      v-if="plugins.workspaceProfile?.secondaryAction"
-                      type="button"
-                      class="h-9.5 px-4 rounded-[13px] profile-hero-sec-btn text-[12.5px] font-semibold am-tap"
-                      @click="
-                        plugins.dispatchActiveWorkspaceAction(
-                          plugins.workspaceProfile.secondaryAction.action,
-                          plugins.workspaceProfile.secondaryAction.payload,
-                        )
-                      "
-                    >
-                      {{ plugins.workspaceProfile.secondaryAction.label }}
-                    </button>
-                  </div>
-
-                  <!-- Workspace Cloud Playlists Strip -->
-                  <div v-if="plugins.workspaceProfile?.playlists?.length" class="pt-2.5 profile-hero-metrics space-y-2">
-                    <div class="text-[11px] font-semibold profile-hero-muted">该数据源云端歌单</div>
-                    <div class="am-hscroll flex gap-2.5 pb-0.5">
-                      <button
-                        v-for="pl in plugins.workspaceProfile.playlists.slice(0, 8)"
-                        :key="pl.id"
-                        type="button"
-                        class="w-[104px] shrink-0 text-left bg-transparent border-0 p-0 am-tap"
-                        @click="plugins.dispatchActiveWorkspaceAction(pl.action, pl.payload)"
-                      >
-                        <div class="w-[104px] h-[104px] rounded-[13px] overflow-hidden bg-[var(--bg-subtle)] shadow-xs flex items-center justify-center">
-                          <img v-if="pl.coverUrl" :src="pl.coverUrl" referrerpolicy="no-referrer" class="w-full h-full object-cover" alt="" />
-                          <Icon v-else :icon="iconMusic" class="w-6 h-6 text-[var(--text-tertiary)]" />
-                        </div>
-                        <div class="text-[12px] font-semibold profile-hero-title truncate mt-1.5">{{ pl.title }}</div>
-                        <div v-if="pl.subtitle" class="text-[10.5px] profile-hero-muted truncate">{{ pl.subtitle }}</div>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <!-- Apple Music Replay Editorial Profile Hero Card (Default Built-in Library) -->
-              <section v-else class="profile-hero-card" data-profile-hero-card>
+              <!-- Apple Music Replay Editorial Profile Hero Card -->
+              <section class="profile-hero-card" data-profile-hero-card>
                 <img
                   v-if="accounts.isLoggedIn && activeAcc?.avatar"
                   :src="activeAcc.avatar"
@@ -402,9 +293,6 @@ const compactMetaLine = computed(() => {
                 <div class="profile-hero-scrim" aria-hidden="true" />
 
                 <div v-if="!accounts.isLoggedIn" class="relative z-[1] p-5 text-center space-y-3">
-                  <div v-if="plugins.availableSourceWorkspaces.length" class="flex justify-end -mt-1 -mb-1">
-                    <SourceWorkspacePill variant="embedded" align="right" />
-                  </div>
                   <div class="w-14 h-14 rounded-2xl profile-hero-pill mx-auto flex items-center justify-center">
                     <Icon :icon="iconCrown" class="w-7 h-7" />
                   </div>
@@ -424,10 +312,6 @@ const compactMetaLine = computed(() => {
                 </div>
 
                 <div v-else-if="activeAcc" class="relative z-[1] px-4 py-3.5 space-y-3">
-                  <div v-if="plugins.availableSourceWorkspaces.length" class="flex items-center justify-between gap-2">
-                    <SourceWorkspacePill variant="embedded" align="left" />
-                    <span class="text-[10.5px] font-medium profile-hero-muted">数据源工作区</span>
-                  </div>
                   <!-- Compact Apple ID Identity Row (~45% shorter, zero nested bloat) -->
                   <div class="flex items-center gap-3">
                     <div class="w-12 h-12 rounded-full overflow-hidden profile-hero-avatar shrink-0 shadow-sm">
@@ -599,10 +483,11 @@ const compactMetaLine = computed(() => {
 
               <!-- ==================== TAB 2: 扩展插件 (melune-ext/v1) ==================== -->
               <div
+                v-if="visitedTabs.plugins"
                 ref="pluginsScrollRef"
-                class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
-                :class="paneTransition.getPaneClass(1)"
-                :aria-hidden="activeTabIndex !== 1"
+                class="am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
+                :class="getAccPaneClass('plugins')"
+                :aria-hidden="activeTab !== 'plugins'"
                 @scroll.passive="onPluginsScroll"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
                 @touchmove="dragSheet.onBodyTouchMove"
@@ -614,10 +499,11 @@ const compactMetaLine = computed(() => {
 
               <!-- ==================== TAB 3: 偏好设置 ==================== -->
               <div
+                v-if="visitedTabs.settings"
                 ref="settingsScrollRef"
-                class="pt-pane am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
-                :class="paneTransition.getPaneClass(2)"
-                :aria-hidden="activeTabIndex !== 2"
+                class="am-scroll px-4 pt-4 pb-[calc(var(--safe-bottom)+32px)] space-y-4"
+                :class="getAccPaneClass('settings')"
+                :aria-hidden="activeTab !== 'settings'"
                 @touchstart.passive="dragSheet.onBodyTouchStart"
                 @touchmove="dragSheet.onBodyTouchMove"
                 @touchend.passive="dragSheet.onBodyTouchEnd"
@@ -637,6 +523,48 @@ const compactMetaLine = computed(() => {
 </template>
 
 <style scoped>
+.acc-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background-color: var(--lg-sheet-bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.acc-pane.is-leaving {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.acc-pane.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 4;
+}
+
+.acc-pane.is-entering {
+  animation: accPaneReveal 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes accPaneReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .profile-hero-card {
   position: relative;
   overflow: hidden;

@@ -7,14 +7,12 @@ import {
 } from '@/utils/liquidGlassLens';
 
 /**
- * Vue composable that optionally mounts `0kzh/glisse` Snell optical refraction + 1.22px directional
- * specular rim onto a floating glass capsule element.
+ * Vue composable that mounts `0kzh/glisse` Snell optical refraction + 1.22px directional
+ * specular rim onto compact floating glass capsule elements (TabBar / MiniPlayer / Desktop Dock).
  *
- * Performance Guard (v2.8.4-beta.1):
- * Real-time SVG `<feDisplacementMap>` forces full framebuffer readbacks on Android WebView every
- * scroll frame. By default (`enableOpticalGlassRefraction = false`), capsules render via pure GPU
- * hardware-composited specular CSS glass at locked 90/120fps with zero SVG filter overhead.
- * Flagship users may opt into live optical refraction in Settings.
+ * Enabled by default (`enableOpticalGlassRefraction = true`) for crystal water-droplet refraction
+ * on floating capsules while full-screen bottom sheets remain opaque zero-blur. Automatically
+ * detaches when the user disables optical refraction or enables Low-GPU mode in Settings.
  */
 export function useOpticalGlassLens(
   elRef: Ref<HTMLElement | null>,
@@ -37,9 +35,10 @@ export function useOpticalGlassLens(
       () => settings.liquidGlassPreset,
       () => settings.isDark,
       () => settings.enableOpticalGlassRefraction,
+      () => settings.desktopLowGpuMode,
     ],
-    ([el, preset, isDark, opticalEnabled]) => {
-      if (!el || !opticalEnabled) {
+    ([el, preset, isDark, opticalEnabled, lowGpu]) => {
+      if (!el || !opticalEnabled || lowGpu) {
         detach();
         return;
       }

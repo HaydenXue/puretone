@@ -1,0 +1,49 @@
+name: Sync Contributors Wall
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-contributors-wall
+  cancel-in-progress: true
+
+jobs:
+  sync-contributors:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Refresh README native GitHub contributors wall
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/updateContributors.mjs
+
+      - name: Commit updated README if changed
+        run: |
+          if git diff --quiet README.md; then
+            echo "Contributors wall unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs(readme): sync contributors wall [skip ci]"
+          git push origin HEAD:main

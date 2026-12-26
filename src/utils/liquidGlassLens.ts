@@ -200,23 +200,25 @@ export function getOpticalProfile(
     // Inner sliding tab droplet sits inside .lg-tabbar (which already owns an SVG backdrop-filter).
     // Render crisp 1.22px directional specular rim ONLY (zero nested SVG backdrop-filter compositor bugs!).
     return isCrystal
-      ? { bevelRatio: 0.42, maxBevelPx: 22, strength: 0, dispersion: 0, preBlur: 0, rimIntensity: 1.0 }
-      : { bevelRatio: 0.38, maxBevelPx: 20, strength: 0, dispersion: 0, preBlur: 0, rimIntensity: 0.85 };
+      ? { bevelRatio: 0.44, maxBevelPx: 22, strength: 0, dispersion: 0, preBlur: 0, rimIntensity: 1.06 }
+      : { bevelRatio: 0.38, maxBevelPx: 20, strength: 0, dispersion: 0, preBlur: 0, rimIntensity: 0.88 };
   }
   if (variant === 'dock') {
+    // Wide 780px Desktop Dock: preserve curved bevel refraction & prismatic rim while softening the center
+    // (`preBlur: 14px`) so scrolling playlist rows melt into color bokeh instead of colliding with dock text!
     return isCrystal
-      ? { bevelRatio: 0.42, maxBevelPx: 26, strength: 2.05, dispersion: 0.92, preBlur: 3.5, rimIntensity: 0.96 }
-      : { bevelRatio: 0.34, maxBevelPx: 22, strength: 1.35, dispersion: 0.55, preBlur: 7.0, rimIntensity: 0.80 };
+      ? { bevelRatio: 0.45, maxBevelPx: 28, strength: 2.25, dispersion: 0.95, preBlur: 14.0, rimIntensity: 1.06 }
+      : { bevelRatio: 0.36, maxBevelPx: 24, strength: 1.50, dispersion: 0.62, preBlur: 16.0, rimIntensity: 0.86 };
   }
   if (variant === 'pill') {
     return isCrystal
-      ? { bevelRatio: 0.42, maxBevelPx: 26, strength: 2.10, dispersion: 0.95, preBlur: 3.5, rimIntensity: 1.0 }
-      : { bevelRatio: 0.34, maxBevelPx: 22, strength: 1.35, dispersion: 0.55, preBlur: 6.5, rimIntensity: 0.82 };
+      ? { bevelRatio: 0.46, maxBevelPx: 28, strength: 2.25, dispersion: 1.0, preBlur: 2.5, rimIntensity: 1.08 }
+      : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.50, dispersion: 0.65, preBlur: 5.0, rimIntensity: 0.88 };
   }
-  // 'capsule' (mobile floating tab bar)
+  // 'capsule' (mobile floating tab bar) — true crystal water-droplet bevel refraction
   return isCrystal
-    ? { bevelRatio: 0.44, maxBevelPx: 26, strength: 2.15, dispersion: 0.95, preBlur: 3.5, rimIntensity: 1.0 }
-    : { bevelRatio: 0.36, maxBevelPx: 22, strength: 1.40, dispersion: 0.55, preBlur: 6.5, rimIntensity: 0.84 };
+    ? { bevelRatio: 0.46, maxBevelPx: 28, strength: 2.35, dispersion: 1.0, preBlur: 2.5, rimIntensity: 1.08 }
+    : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.55, dispersion: 0.65, preBlur: 5.0, rimIntensity: 0.88 };
 }
 
 function hash01(n: number): number {
@@ -409,20 +411,20 @@ export function generateOpticalLensMaps(
         const topCatch = Math.max(0, -ny);
         const facing = Math.min(1, diagFacing * 0.85 + topCatch * 0.38);
 
-        // Rim widens slightly on bright corners and stays delicate on sides
-        const strokeW = baseThick * (0.78 + 0.58 * facing);
+        // Rim widens slightly on bright curved corners to mimic domed water-droplet meniscus catchlight
+        const strokeW = baseThick * (0.85 + 0.68 * facing);
         const innerDist = -dist;
-        if (innerDist < 0 || innerDist > strokeW + 1.2) continue;
+        if (innerDist < 0 || innerDist > strokeW + 1.5) continue;
 
         // Smooth inner & outer anti-aliased edge
         const outerAA = Math.min(1, Math.max(0, innerDist / 0.85));
-        const innerAA = Math.min(1, Math.max(0, (strokeW + 0.9 - innerDist) / 1.15));
+        const innerAA = Math.min(1, Math.max(0, (strokeW + 1.05 - innerDist) / 1.25));
         const mask = outerAA * innerAA;
         if (mask <= 0.002) continue;
 
         const baseAlpha = isDark
-          ? (0.14 + 0.44 * Math.pow(facing, 1.35)) * profile.rimIntensity
-          : (0.34 + 0.62 * Math.pow(facing, 1.15)) * profile.rimIntensity;
+          ? (0.18 + 0.52 * Math.pow(facing, 1.26)) * profile.rimIntensity
+          : (0.40 + 0.60 * Math.pow(facing, 1.08)) * profile.rimIntensity;
         const alpha = Math.max(0, Math.min(1, mask * baseAlpha));
 
         // Subtle cool-prismatic white highlight on top-left, warm-crystal tint on bottom-right

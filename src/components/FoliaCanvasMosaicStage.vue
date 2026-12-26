@@ -68,12 +68,44 @@ const floatingLyricText = ref('');
 const floatingProgressPct = ref(0);
 let vinylAngleRad = 0;
 let lastDomHudSyncTs = 0;
+let hudAutoHideTimer: ReturnType<typeof setTimeout> | null = null;
+const HUD_AUTO_HIDE_MS = 3000;
 const hoveredTileMeta = ref<{
   key: string;
   song: Song;
   screenX: number;
   screenY: number;
 } | null>(null);
+
+function clearHudHideTimer() {
+  if (hudAutoHideTimer) {
+    clearTimeout(hudAutoHideTimer);
+    hudAutoHideTimer = null;
+  }
+}
+
+function scheduleHudAutoHide() {
+  clearHudHideTimer();
+  if (!props.active || !player.isPlaying || isDragging || isPinching || props.cleanHeroMode) return;
+  hudAutoHideTimer = setTimeout(() => {
+    if (props.active && player.isPlaying && !isDragging && !isPinching) {
+      hudHidden.value = true;
+    }
+  }, HUD_AUTO_HIDE_MS);
+}
+
+function wakeHud(autoHide = true) {
+  if (hudHidden.value) {
+    hudHidden.value = false;
+  }
+  if (autoHide) scheduleHudAutoHide();
+  else clearHudHideTimer();
+}
+
+defineExpose({
+  hudHidden,
+  wakeHud,
+});
 
 const SYSTEM_FONT =
   '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", sans-serif';
@@ -454,11 +486,248 @@ function computeVinylOpticalOffsetX(layout: Folia2DLayout, zoom: number): number
   return -Math.round(hw * 0.16);
 }
 
+interface MosaicArtworkIdentity {
+  coverKey: string;
+  albumKey: string;
+  idKey: string;
+}
+
+interface MosaicArtworkCandidate extends MosaicArtworkIdentity {
+  song: Song;
+  queueIndex: number;
+}
+
+const GENERIC_ALBUM_NAMES = new Set(['', '未知专辑', 'unknown', 'unknown album', 'single', '单曲']);
+
+function normalizeMosaicCoverKey(url: string | undefined): string {
+  const clean = String(url || '').trim();
+  if (!clean) return '';
+  return clean.replace(/^http:\/\//i, 'https://');
+}
+
+function normalizeMosaicAlbumKey(song: Song): string {
+  const alb = String(song.album || '').trim().toLowerCase();
+  if (GENERIC_ALBUM_NAMES.has(alb)) return '';
+  const artist = String(song.artist || '').trim().toLowerCase();
+  return `${alb}::${artist}`;
+}
+
+function makeArtworkIdentity(song: Song, overrideCoverUrl?: string): MosaicArtworkIdentity {
+  return {
+    coverKey: normalizeMosaicCoverKey(overrideCoverUrl || song.coverUrl),
+    albumKey: normalizeMosaicAlbumKey(song),
+    idKey: String(song.id || song.hash || song.title || '').trim().toLowerCase(),
+  };
+}
+
+function sharesMosaicArtwork(a: MosaicArtworkIdentity, b: MosaicArtworkIdentity): boolean {
+  if (a.coverKey && b.coverKey && a.coverKey === b.coverKey) return true;
+  if (a.albumKey && b.albumKey && a.albumKey === b.albumKey) return true;
+  if (!a.coverKey && !b.coverKey && a.idKey && b.idKey && a.idKey === b.idKey) return true;
+  return false;
+}
+
+function coordMixHash(col: number, row: number, idx: number): number {
+  return (((col + 1) * 73856093) ^ ((row + 1) * 19349663) ^ ((idx + 1) * 83492791)) >>> 0;
+}
+
+function buildUniqueMosaicArtworkPool(
+  queue: readonly Song[],
+  safeCur: number,
+  heroIdentity: MosaicArtworkIdentity,
+): MosaicArtworkCandidate[] {
+  const pool: MosaicArtworkCandidate[] = [];
+  const seenCovers = new Set<string>();
+  const seenAlbums = new Set<string>();
+  const seenIds = new Set<string>();
+
+  const tryAdd = (song: Song | null | undefined, queueIndex: number, requireCover: boolean) => {
+    if (!song) return;
+    const identity = makeArtworkIdentity(song);
+    if (requireCover && !identity.coverKey) return;
+    if (sharesMosaicArtwork(identity, heroIdentity)) return;
+    if (identity.coverKey && seenCovers.has(identity.coverKey)) return;
+    if (identity.albumKey && seenAlbums.has(identity.albumKey)) return;
+    if (!identity.coverKey && !identity.albumKey && identity.idKey && seenIds.has(identity.idKey)) return;
+
+    if (identity.coverKey) seenCovers.add(identity.coverKey);
+    if (identity.albumKey) seenAlbums.add(identity.albumKey);
+    if (identity.idKey) seenIds.add(identity.idKey);
+    pool.push({
+      song,
+      queueIndex,
+      ...identity,
+    });
+  };
+
+  // Pass 1: Deduplicated unique artwork from active queue (prioritizing tracks with real cover URLs)
+  for (let i = 0; i < queue.length; i += 1) {
+    if (i === safeCur) continue;
+    tryAdd(queue[i], i, true);
+  }
+
+  // Pass 2: Enrich sparse/single-album queues with distinct covers from recent plays & local favorites
+  for (const s of player.recentPlays) {
+    tryAdd(s, -1, true);
+  }
+  for (const s of player.localFavorites) {
+    tryAdd(s, -1, true);
+  }
+
+  // Pass 3: Include coverless distinct queue tracks if unique artwork pool is still tiny
+  if (pool.length < 6) {
+    for (let i = 0; i < queue.length; i += 1) {
+      if (i === safeCur) continue;
+      tryAdd(queue[i], i, false);
+    }
+  }
+
+  // Ultimate fallback for single-track queue with empty history
+  if (pool.length === 0 && queue[safeCur]) {
+    pool.push({
+      song: queue[safeCur],
+      queueIndex: safeCur,
+      ...heroIdentity,
+    });
+  }
+
+  return pool;
+}
+
+function deduplicateMosaicGridLayout(layout: Folia2DLayout, queue: readonly Song[], safeCur: number): void {
+  const heroIdentity = makeArtworkIdentity(layout.hero.song, props.displayedCoverUrl || layout.hero.song.coverUrl);
+  const pool = buildUniqueMosaicArtworkPool(queue, safeCur, heroIdentity);
+  if (pool.length === 0) return;
+
+  const grid: Array<Array<MosaicArtworkIdentity | null>> = Array.from({ length: layout.rows }, () =>
+    Array<MosaicArtworkIdentity | null>(layout.cols).fill(null),
+  );
+
+  // Reserve the 2x2 hero cells in the adjacency grid so no adjacent 1x1 tile duplicates the active hero artwork
+  for (let hr = layout.hero.row; hr <= layout.hero.row + 1; hr += 1) {
+    for (let hc = layout.hero.col; hc <= layout.hero.col + 1; hc += 1) {
+      if (hr >= 0 && hr < layout.rows && hc >= 0 && hc < layout.cols) {
+        grid[hr][hc] = heroIdentity;
+      }
+    }
+  }
+
+  const usageCounts = new Int32Array(pool.length);
+
+  for (let idx = 0; idx < layout.cells.length; idx += 1) {
+    const cell = layout.cells[idx];
+    const c = cell.col;
+    const r = cell.row;
+
+    const orthoNeighbors: MosaicArtworkIdentity[] = [];
+    const diagNeighbors: MosaicArtworkIdentity[] = [];
+    const radius2Neighbors: MosaicArtworkIdentity[] = [];
+
+    for (let dr = -2; dr <= 2; dr += 1) {
+      const nr = r + dr;
+      if (nr < 0 || nr >= layout.rows) continue;
+      for (let dc = -2; dc <= 2; dc += 1) {
+        if (dc === 0 && dr === 0) continue;
+        const nc = c + dc;
+        if (nc < 0 || nc >= layout.cols) continue;
+        const neighbor = grid[nr][nc];
+        if (!neighbor) continue;
+        const dist = Math.max(Math.abs(dc), Math.abs(dr));
+        if (dist === 1) {
+          if (dc === 0 || dr === 0) orthoNeighbors.push(neighbor);
+          else diagNeighbors.push(neighbor);
+        } else {
+          radius2Neighbors.push(neighbor);
+        }
+      }
+    }
+
+    let bestIdx = 0;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (let p = 0; p < pool.length; p += 1) {
+      const cand = pool[p];
+      let orthoConflict = 0;
+      for (let k = 0; k < orthoNeighbors.length; k += 1) {
+        if (sharesMosaicArtwork(cand, orthoNeighbors[k])) orthoConflict += 1;
+      }
+      let diagConflict = 0;
+      for (let k = 0; k < diagNeighbors.length; k += 1) {
+        if (sharesMosaicArtwork(cand, diagNeighbors[k])) diagConflict += 1;
+      }
+      let r2Conflict = 0;
+      for (let k = 0; k < radius2Neighbors.length; k += 1) {
+        if (sharesMosaicArtwork(cand, radius2Neighbors[k])) r2Conflict += 1;
+      }
+
+      const score =
+        orthoConflict * 1_000_000 +
+        diagConflict * 100_000 +
+        usageCounts[p] * 120 +
+        r2Conflict * 35 +
+        (coordMixHash(c, r, p) % 23) * 0.05;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = p;
+      }
+    }
+
+    const picked = pool[bestIdx];
+    usageCounts[bestIdx] += 1;
+    grid[r][c] = picked;
+    cell.song = picked.song;
+    cell.queueIndex = picked.queueIndex;
+    cell.isCurrent = picked.queueIndex === safeCur;
+    cell.key = `f2d-${c}-${r}-${picked.song.id}`;
+  }
+}
+
+function parseColorHexToRgb(input: string | undefined, fallback: [number, number, number]): [number, number, number] {
+  const raw = String(input || '').trim();
+  if (raw.startsWith('#')) {
+    const clean = raw.slice(1);
+    const full =
+      clean.length === 3
+        ? clean
+            .split('')
+            .map((ch) => ch + ch)
+            .join('')
+        : clean.slice(0, 6);
+    if (/^[0-9a-fA-F]{6}$/.test(full)) {
+      return [
+        parseInt(full.slice(0, 2), 16),
+        parseInt(full.slice(2, 4), 16),
+        parseInt(full.slice(4, 6), 16),
+      ];
+    }
+  }
+  const m = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (m) {
+    return [
+      Math.max(0, Math.min(255, Number(m[1]) || 0)),
+      Math.max(0, Math.min(255, Number(m[2]) || 0)),
+      Math.max(0, Math.min(255, Number(m[3]) || 0)),
+    ];
+  }
+  return fallback;
+}
+
+function rgbaFromColor(input: string | undefined, alpha: number, fallback: [number, number, number] = [107, 150, 255]): string {
+  const [r, g, b] = parseColorHexToRgb(input, fallback);
+  const a = Math.max(0, Math.min(1, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+}
+
 function rebuildLayout(centerHero: boolean) {
   const density = props.stageOptions?.mosaicDensity || 'auto';
   const tileSize = resolveFoliaTileSize(viewportW, viewportH, density);
   const gap = props.stageOptions?.gap ?? 2;
   const next = computeFolia2DLayout(player.queue, player.currentIndex, tileSize, gap);
+  if (next) {
+    const safeCur = player.currentIndex >= 0 && player.currentIndex < player.queue.length ? player.currentIndex : 0;
+    deduplicateMosaicGridLayout(next, player.queue, safeCur);
+  }
   cachedLayout = next;
   wallCacheKey = '';
   if (!next) return;
@@ -599,68 +868,71 @@ function drawVinylDiscHalfExposed(
   accentHex: string,
 ) {
   const radius = Math.min(hw, hh) * 0.455;
-  const cx = hx + hw * 0.94;
+  const cx = hx + hw * 0.90;
   const cy = hy + hh * 0.5;
+  const labelR = radius * 0.34;
 
-  // Soft GPU-fast radial drop shadow under the emerging vinyl record (zero canvas blur stall)
+  // Soft GPU-fast ambient drop shadow under the emerging audiophile LP
   const vShadowGrad = ctx.createRadialGradient(
-    cx + 5,
-    cy + 7,
-    radius * 0.72,
-    cx + 5,
-    cy + 7,
-    radius * 1.18,
+    cx + 6,
+    cy + 9,
+    radius * 0.68,
+    cx + 6,
+    cy + 9,
+    radius * 1.24,
   );
-  vShadowGrad.addColorStop(0, 'rgba(0, 0, 0, 0.56)');
-  vShadowGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0.24)');
+  vShadowGrad.addColorStop(0, 'rgba(0, 0, 0, 0.64)');
+  vShadowGrad.addColorStop(0.58, 'rgba(0, 0, 0, 0.28)');
   vShadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = vShadowGrad;
   ctx.beginPath();
-  ctx.arc(cx + 5, cy + 7, radius * 1.18, 0, Math.PI * 2);
+  ctx.arc(cx + 6, cy + 9, radius * 1.24, 0, Math.PI * 2);
   ctx.fill();
 
+  // 1. Rotating vinyl record body, micro-grooves & pressed album-art center label
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angleRad);
 
-  // Outer beveled vinyl rim + matte dark disc base
-  const discGrad = ctx.createRadialGradient(0, 0, radius * 0.26, 0, 0, radius);
-  discGrad.addColorStop(0, '#171923');
-  discGrad.addColorStop(0.55, '#0b0c12');
-  discGrad.addColorStop(0.94, '#151722');
-  discGrad.addColorStop(1, '#2a2d3d');
+  // Virgin black LP radial base with glossy dead-wax & outer lead-in bevel
+  const discGrad = ctx.createRadialGradient(0, 0, labelR * 0.85, 0, 0, radius);
+  discGrad.addColorStop(0, '#1c1f2b');
+  discGrad.addColorStop(0.36, '#151823');
+  discGrad.addColorStop(0.42, '#0a0b10');
+  discGrad.addColorStop(0.68, '#131621');
+  discGrad.addColorStop(0.92, '#090a0f');
+  discGrad.addColorStop(0.975, '#1e2230');
+  discGrad.addColorStop(1, '#2f3447');
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
   ctx.fillStyle = discGrad;
   ctx.fill();
 
-  // Dual anisotropic brushed-vinyl metallic specular light cones (45deg & 225deg)
-  const coneAlpha = 0.14;
-  for (const baseAng of [-Math.PI * 0.28, Math.PI * 0.72]) {
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, radius * 0.97, baseAng - 0.34, baseAng + 0.34);
-    ctx.closePath();
-    const sheenGrad = ctx.createRadialGradient(0, 0, radius * 0.32, 0, 0, radius);
-    sheenGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    sheenGrad.addColorStop(0.55, `rgba(255,255,255,${coneAlpha})`);
-    sheenGrad.addColorStop(1, 'rgba(255,255,255,0.03)');
-    ctx.fillStyle = sheenGrad;
-    ctx.fill();
-  }
-
-  // Concentric fine vinyl record grooves
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
-  ctx.lineWidth = 0.85;
-  for (let g = 0; g < 7; g += 1) {
-    const gr = radius * (0.44 + g * 0.075);
+  // Multi-ring authentic micro-grooves across playing surface (alternating highlight/shadow pitch)
+  const grooveSteps = 20;
+  for (let g = 0; g < grooveSteps; g += 1) {
+    const frac = 0.41 + (g / (grooveSteps - 1)) * 0.53;
+    const gr = radius * frac;
+    const isTrackDivider = g === 6 || g === 13;
     ctx.beginPath();
     ctx.arc(0, 0, gr, 0, Math.PI * 2);
+    ctx.strokeStyle = isTrackDivider
+      ? 'rgba(0, 0, 0, 0.52)'
+      : g % 2 === 0
+        ? 'rgba(255, 255, 255, 0.062)'
+        : 'rgba(255, 255, 255, 0.028)';
+    ctx.lineWidth = isTrackDivider ? 1.35 : 0.7;
     ctx.stroke();
   }
 
+  // Glossy inner lead-out dead-wax ring
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.375, 0, Math.PI * 2);
+  ctx.stroke();
+
   // Center circular album-art vinyl label
-  const labelR = radius * 0.34;
   ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, labelR, 0, Math.PI * 2);
@@ -671,22 +943,101 @@ function drawVinylDiscHalfExposed(
     ctx.fillStyle = accentHex;
     ctx.fillRect(-labelR, -labelR, labelR * 2, labelR * 2);
   }
+  // Subtle matte paper label shading
+  const paperVignette = ctx.createRadialGradient(0, 0, labelR * 0.35, 0, 0, labelR);
+  paperVignette.addColorStop(0, 'rgba(255, 255, 255, 0.04)');
+  paperVignette.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+  ctx.fillStyle = paperVignette;
+  ctx.fillRect(-labelR, -labelR, labelR * 2, labelR * 2);
   ctx.restore();
 
-  // Label border + metallic spindle ring + center hole
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.lineWidth = 1.2;
+  // Label perimeter + authentic 12" pressing indentation ring
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+  ctx.lineWidth = 1.05;
   ctx.beginPath();
   ctx.arc(0, 0, labelR, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#090a0f';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.lineWidth = 0.85;
   ctx.beginPath();
-  ctx.arc(0, 0, Math.max(3.5, radius * 0.065), 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.lineWidth = 1;
+  ctx.arc(0, 0, labelR * 0.72, 0, Math.PI * 2);
   ctx.stroke();
+
+  // Metallic spindle collar + crisp center spindle hole
+  const holeR = Math.max(3.6, radius * 0.068);
+  ctx.fillStyle = '#07080d';
+  ctx.beginPath();
+  ctx.arc(0, 0, holeR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Fixed studio-space diagonal specular light reflection across the spinning vinyl grooves
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.99, 0, Math.PI * 2);
+  ctx.arc(0, 0, labelR + 0.5, 0, Math.PI * 2, true);
+  ctx.clip('evenodd');
+
+  for (const baseAng of [-Math.PI * 0.24, Math.PI * 0.76]) {
+    // Broad soft atmospheric satin sheen cone
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, radius, baseAng - 0.42, baseAng + 0.42);
+    ctx.closePath();
+    const softCone = ctx.createRadialGradient(0, 0, labelR, 0, 0, radius);
+    softCone.addColorStop(0, 'rgba(255, 255, 255, 0.02)');
+    softCone.addColorStop(0.5, rgbaFromColor(accentHex, 0.14));
+    softCone.addColorStop(0.75, 'rgba(255, 255, 255, 0.11)');
+    softCone.addColorStop(1, 'rgba(255, 255, 255, 0.02)');
+    ctx.fillStyle = softCone;
+    ctx.fill();
+
+    // Crisp core specular ribbon catching overhead studio light
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, radius, baseAng - 0.14, baseAng + 0.14);
+    ctx.closePath();
+    const brightCore = ctx.createRadialGradient(0, 0, labelR * 1.1, 0, 0, radius * 0.98);
+    brightCore.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    brightCore.addColorStop(0.42, 'rgba(255, 255, 255, 0.22)');
+    brightCore.addColorStop(0.78, 'rgba(255, 255, 255, 0.14)');
+    brightCore.addColorStop(1, 'rgba(255, 255, 255, 0.03)');
+    ctx.fillStyle = brightCore;
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 3. Crisp outer bevel rim + subtle sleeve edge occlusion shadow
+  ctx.save();
+  ctx.translate(cx, cy);
+  const rimGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+  rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.30)');
+  rimGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.12)');
+  rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.22)');
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 0.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Sleeve cast shadow hugging right edge of the album jacket so vinyl tucks realistically behind it
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  const sleeveShadowW = Math.max(10, radius * 0.26);
+  const sleeveGrad = ctx.createLinearGradient(hx + hw - 2, cy, hx + hw + sleeveShadowW, cy);
+  sleeveGrad.addColorStop(0, 'rgba(0, 0, 0, 0.62)');
+  sleeveGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)');
+  sleeveGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = sleeveGrad;
+  ctx.fillRect(hx + hw - 2, cy - radius, sleeveShadowW + 4, radius * 2);
   ctx.restore();
 }
 
@@ -753,7 +1104,7 @@ function renderCanvasFrame() {
 
   // 1. Render background 1x1 album mosaic tiles via offscreen wall cache so stationary 175Hz karaoke frames blit in 1 GPU call
   const zoomQ = Math.round(z * 1000);
-  const nextWallKey = `${Math.round(camX * dpr)}|${Math.round(camY * dpr)}|${zoomQ}|${pixelW}x${pixelH}|${layout.cols}x${layout.rows}:${layout.cellSize}:${layout.gap}|${showCaptions ? 1 : 0}|${wallBitmapRevision}`;
+  const nextWallKey = `${Math.round(camX * dpr)}|${Math.round(camY * dpr)}|${zoomQ}|${pixelW}x${pixelH}|${layout.cols}x${layout.rows}:${layout.cellSize}:${layout.gap}|${showCaptions ? 1 : 0}|${fluidColors[0] || ''}|${fluidColors[1] || ''}|${wallBitmapRevision}`;
   if (typeof document !== 'undefined') {
     if (!wallCacheCanvas) {
       wallCacheCanvas = document.createElement('canvas');
@@ -841,9 +1192,9 @@ function renderCanvasFrame() {
     viewportH * 0.5,
     Math.max(viewportW, viewportH) * 0.72,
   );
-  vignette.addColorStop(0, 'rgba(6, 8, 16, 0.06)');
-  vignette.addColorStop(0.68, 'rgba(6, 8, 16, 0.34)');
-  vignette.addColorStop(1, 'rgba(4, 5, 10, 0.68)');
+  vignette.addColorStop(0, highContrast ? 'rgba(6, 8, 16, 0.10)' : 'rgba(6, 8, 16, 0.05)');
+  vignette.addColorStop(0.68, highContrast ? 'rgba(6, 8, 16, 0.46)' : 'rgba(6, 8, 16, 0.34)');
+  vignette.addColorStop(1, highContrast ? 'rgba(4, 5, 10, 0.78)' : 'rgba(4, 5, 10, 0.66)');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, viewportW, viewportH);
 
@@ -855,15 +1206,15 @@ function renderCanvasFrame() {
       const hsy = hoveredCell.y * z + camY;
       const hsize = layout.cellSize * z;
       ctx.save();
-      ctx.strokeStyle = player.palette.accentDark || '#ffffff';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+      ctx.lineWidth = 1.6;
       traceRoundedRect(ctx, hsx + 1, hsy + 1, hsize - 2, hsize - 2, tileRadius * z);
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  // 2. Render center 2x2 Now-Playing Hero Card (zero SaveLayer black-hole bug!)
+  // 2. Render center 2x2 Now-Playing Hero Card (elevated ambient halo + hairline glass rim)
   const h = layout.hero;
   const hx = h.x * z + camX;
   const hy = h.y * z + camY;
@@ -882,33 +1233,53 @@ function renderCanvasFrame() {
     const lowGpu = settings.liquidGlassPreset === 'off';
     const haloColor = player.palette.accentDark || player.palette.accentLight || '#6b96ff';
 
-    // Audio-energy Aurora halo behind the crisp 2x2 Hero Album Jacket
-    if (!lowGpu) {
-      const haloExpand = (10 + energy * 24) * z;
+    // Elevated soft ambient halo tinted by active artwork palette (replaces flat thick border!)
+    if (!lowGpu && highlightGlow) {
+      const haloExpand = (18 + energy * 24) * z;
+      const haloCx = hx + hw * (showVinylSleeve.value ? 0.60 : 0.5);
+      const haloCy = hy + hh * 0.5;
+      const haloR = hw * 0.88 + haloExpand;
       const haloGrad = ctx.createRadialGradient(
-        hx + hw * 0.56,
-        hy + hh * 0.5,
-        hw * 0.36,
-        hx + hw * 0.56,
-        hy + hh * 0.5,
-        hw * 0.78 + haloExpand,
+        haloCx,
+        haloCy,
+        hw * 0.24,
+        haloCx,
+        haloCy,
+        haloR,
       );
-      haloGrad.addColorStop(0, `${haloColor}${Math.round((0.26 + energy * 0.34) * 255).toString(16).padStart(2, '0')}`);
-      haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      haloGrad.addColorStop(0, rgbaFromColor(haloColor, 0.34 + energy * 0.18));
+      haloGrad.addColorStop(0.52, rgbaFromColor(haloColor, 0.14 + energy * 0.08));
+      haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = haloGrad;
-      ctx.fillRect(hx - haloExpand * 2, hy - haloExpand * 2, hw + haloExpand * 5.2, hh + haloExpand * 4);
+      ctx.fillRect(haloCx - haloR, haloCy - haloR, haloR * 2, haloR * 2);
+
+      // Soft feathered backlit perimeter cushion behind the album sleeve
+      for (let gLayer = 2; gLayer >= 0; gLayer -= 1) {
+        const pad = (gLayer + 1) * 4.5 * z;
+        const alpha = (gLayer === 0 ? 0.16 : gLayer === 1 ? 0.09 : 0.04) + energy * 0.04;
+        ctx.fillStyle = rgbaFromColor(haloColor, alpha);
+        traceRoundedRect(
+          ctx,
+          hx - pad,
+          hy - pad,
+          hw + pad * 2,
+          hh + pad * 2,
+          heroRadius + pad * 0.6,
+        );
+        ctx.fill();
+      }
     }
 
-    // Half-exposed rotating Vinyl Record emerging cleanly from behind the right edge of the 2x2 album jacket!
+    // Half-exposed rotating Vinyl Record emerging cleanly from behind the right edge of the 2x2 album jacket
     if (showVinylSleeve.value && hw >= 110) {
       drawVinylDiscHalfExposed(ctx, hx, hy, hw, hh, vinylAngleRad, heroImg, haloColor);
     }
 
     // Layered GPU-fast soft drop shadow under album sleeve (zero canvas blur overhead)
     for (let layer = 2; layer >= 0; layer -= 1) {
-      const spread = (layer + 1) * 5 * z;
-      const offsetY = (layer + 1) * 4 * z;
-      ctx.fillStyle = layer === 0 ? 'rgba(0, 0, 0, 0.34)' : layer === 1 ? 'rgba(0, 0, 0, 0.2)' : 'rgba(0, 0, 0, 0.1)';
+      const spread = (layer + 1) * 5.5 * z;
+      const offsetY = (layer + 1) * 4.5 * z;
+      ctx.fillStyle = layer === 0 ? 'rgba(0, 0, 0, 0.40)' : layer === 1 ? 'rgba(0, 0, 0, 0.22)' : 'rgba(0, 0, 0, 0.10)';
       traceRoundedRect(
         ctx,
         hx - spread * 0.4,
@@ -924,17 +1295,17 @@ function renderCanvasFrame() {
     traceRoundedRect(ctx, hx, hy, hw, hh, heroRadius);
     ctx.clip();
 
-    // Always draw CRISP unobstructed high-resolution album cover art (zero muddy 36px blur!)
+    // Crisp unobstructed high-resolution album cover art
     ctx.fillStyle = '#121521';
     ctx.fillRect(hx, hy, hw, hh);
     if (heroImg) {
       drawCoverBitmap(ctx, heroImg, hx, hy, hw, hh);
     }
 
-    // Subtle Apple Acrylic diagonal glass specular sheen across the upper-left corner of the album jacket
-    const acrylicSheen = ctx.createLinearGradient(hx, hy, hx + hw * 0.75, hy + hh * 0.65);
-    acrylicSheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
-    acrylicSheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.06)');
+    // Subtle Apple Studio diagonal specular glass sheen across upper-left corner
+    const acrylicSheen = ctx.createLinearGradient(hx, hy, hx + hw * 0.72, hy + hh * 0.62);
+    acrylicSheen.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+    acrylicSheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.045)');
     acrylicSheen.addColorStop(0.62, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = acrylicSheen;
     ctx.fillRect(hx, hy, hw, hh);
@@ -944,20 +1315,21 @@ function renderCanvasFrame() {
 
     ctx.restore();
 
-    // Outer subtle luminous rim around active 2x2 hero tile (zero expensive per-frame blur pass)
+    // Crisp hairline glass rim (replaces thick flat beige/colored border!)
     ctx.save();
-    const accentRim = player.palette.accentDark || player.palette.accentLight || 'rgba(255, 96, 130, 0.85)';
     if (rimGlow) {
-      ctx.globalAlpha = 0.28 + energy * 0.34;
-      ctx.strokeStyle = accentRim;
-      ctx.lineWidth = (4.2 + energy * 2.5) * z;
-      traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
+      ctx.strokeStyle = rgbaFromColor(haloColor, 0.18 + energy * 0.10);
+      ctx.lineWidth = Math.max(1.2, 1.5 * z);
+      traceRoundedRect(ctx, hx - 0.5, hy - 0.5, hw + 1, hh + 1, heroRadius + 0.5);
       ctx.stroke();
-      ctx.globalAlpha = 1;
     }
-    ctx.strokeStyle = rimGlow ? accentRim : 'rgba(255, 255, 255, 0.36)';
-    ctx.lineWidth = (rimGlow ? 1.8 : 1.2) * z;
-    traceRoundedRect(ctx, hx + 0.8, hy + 0.8, hw - 1.6, hh - 1.6, heroRadius);
+    const glassRim = ctx.createLinearGradient(hx, hy, hx + hw, hy + hh);
+    glassRim.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
+    glassRim.addColorStop(0.5, 'rgba(255, 255, 255, 0.28)');
+    glassRim.addColorStop(1, 'rgba(255, 255, 255, 0.14)');
+    ctx.strokeStyle = glassRim;
+    ctx.lineWidth = Math.max(1, 1.1 * z);
+    traceRoundedRect(ctx, hx + 0.55, hy + 0.55, hw - 1.1, hh - 1.1, Math.max(2, heroRadius - 0.5));
     ctx.stroke();
     ctx.restore();
   }
@@ -1100,8 +1472,11 @@ let isPinching = false;
 let pinchStartDist = 0;
 let pinchStartZoom = 1;
 
+let lastPointerWakeTs = 0;
+
 function handlePointerDown(e: PointerEvent) {
   if (!props.active || (e.button !== 0 && e.pointerType === 'mouse')) return;
+  wakeHud(false);
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try {
     canvasRef.value?.setPointerCapture(e.pointerId);
@@ -1142,6 +1517,13 @@ function handlePointerDown(e: PointerEvent) {
 }
 
 function handlePointerMove(e: PointerEvent) {
+  if (props.active) {
+    const now = performance.now();
+    if (hudHidden.value || now - lastPointerWakeTs > 400) {
+      lastPointerWakeTs = now;
+      wakeHud(!isDragging && !isPinching);
+    }
+  }
   if (activePointers.has(e.pointerId)) {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   }
@@ -1248,6 +1630,7 @@ function handlePointerUp(e: PointerEvent) {
       isPinching = false;
       activePointerId = -1;
       isDragging = false;
+      scheduleHudAutoHide();
     }
     return;
   }
@@ -1256,6 +1639,7 @@ function handlePointerUp(e: PointerEvent) {
   activePointerId = -1;
 
   if (didDragMove) {
+    scheduleHudAutoHide();
     ensureRaf();
     return;
   }
@@ -1265,6 +1649,7 @@ function handlePointerUp(e: PointerEvent) {
   for (const ctrl of hitControls) {
     if (pt.x >= ctrl.x && pt.x <= ctrl.x + ctrl.w && pt.y >= ctrl.y && pt.y <= ctrl.y + ctrl.h) {
       echoSystem.haptic('light');
+      wakeHud(true);
       if (ctrl.id === 'play') void player.togglePlay();
       else if (ctrl.id === 'prev') void player.previous();
       else if (ctrl.id === 'next') void player.next();
@@ -1281,19 +1666,31 @@ function handlePointerUp(e: PointerEvent) {
   const hit = hitTestFoliaCanvasPoint(cachedLayout, camX, camY, pt.x, pt.y, camZoom);
   if (hit?.kind === 'tile') {
     echoSystem.haptic('medium');
-    if (hit.cell.queueIndex === player.currentIndex) {
-      void player.togglePlay();
+    wakeHud(true);
+    const qIdx = hit.cell.queueIndex;
+    if (qIdx >= 0 && qIdx < player.queue.length && player.queue[qIdx]?.id === hit.cell.song.id) {
+      if (qIdx === player.currentIndex) {
+        void player.togglePlay();
+      } else {
+        void player.playQueue(player.queue, qIdx);
+      }
     } else {
-      void player.playQueue(player.queue, hit.cell.queueIndex);
+      void player.playSong(hit.cell.song);
     }
   } else {
-    // Tapping the hero or empty backdrop smoothly toggles floating dock visibility for pure wallpaper view
-    hudHidden.value = !hudHidden.value;
+    // Tapping empty space wakes controls cleanly when hidden, or hides them for pure wallpaper view
+    if (hudHidden.value) {
+      wakeHud(true);
+    } else {
+      clearHudHideTimer();
+      hudHidden.value = true;
+    }
   }
 }
 
 function handleWheel(e: WheelEvent) {
   if (!props.active || !cachedLayout) return;
+  wakeHud(true);
   targetCamX = null;
   targetCamY = null;
   targetZoom = null;
@@ -1351,17 +1748,41 @@ function syncViewportSize() {
 }
 
 watch(
-  () => [props.active, player.queue.length, player.currentIndex, props.stageOptions?.gap, props.stageOptions?.mosaicDensity],
+  () => [
+    props.active,
+    player.queue.length,
+    player.currentIndex,
+    player.currentSong?.id,
+    player.recentPlays.length,
+    player.localFavorites.length,
+    props.stageOptions?.gap,
+    props.stageOptions?.mosaicDensity,
+  ],
   ([act], prev) => {
     const prevIdx = Array.isArray(prev) ? prev[2] : -1;
     const trackChanged = player.currentIndex !== prevIdx;
     rebuildLayout(!pannedAway.value || (trackChanged && props.stageOptions?.autoRecenter !== false));
     if (act) {
+      wakeHud(true);
       pumpCoverQueue();
       ensureRaf();
     } else {
+      clearHudHideTimer();
+      hudHidden.value = false;
       stopRaf();
       clearMosaicSpritePool();
+    }
+  },
+);
+
+watch(
+  () => player.isPlaying,
+  (playing) => {
+    if (!props.active) return;
+    if (playing) {
+      scheduleHudAutoHide();
+    } else {
+      wakeHud(false);
     }
   },
 );
@@ -1406,10 +1827,14 @@ onMounted(() => {
     });
     resizeObs.observe(stageRef.value);
   }
-  if (props.active) ensureRaf();
+  if (props.active) {
+    wakeHud(true);
+    ensureRaf();
+  }
 });
 
 onUnmounted(() => {
+  clearHudHideTimer();
   stopRaf();
   clearMosaicSpritePool();
   resizeObs?.disconnect();
@@ -1422,6 +1847,7 @@ onUnmounted(() => {
     ref="stageRef"
     class="fc-root"
     data-folia-mosaic-stage
+    :data-hud-hidden="hudHidden ? 'true' : 'false'"
     @wheel.prevent="handleWheel"
   >
     <canvas
@@ -1439,18 +1865,7 @@ onUnmounted(() => {
 
     <!-- Floating Folia Hover Spotlight Pill -->
     <div
-      v-if="hoveredTileMeta && !cleanHeroMode"
-      class="fc-hover-pill pointer-events-none"
-      :style="{
-        left: `${hoveredTileMeta.screenX}px`,
-        top: `${hoveredTileMeta.screenY}px`,
-      }"
-    >
-      <span class="font-semibold truncate max-w-[180px]">{{ hoveredTileMeta.song.title }}</span>
-      <span class="opacity-65 truncate max-w-[120px]">{{ hoveredTileMeta.song.artist }}</span>
-    </div>
-    <div
-      v-else-if="hoveredTileMeta && cleanHeroMode"
+      v-if="hoveredTileMeta"
       class="fc-hover-pill pointer-events-none"
       :style="{
         left: `${hoveredTileMeta.screenX}px`,
@@ -1461,13 +1876,13 @@ onUnmounted(() => {
       <span class="opacity-65 truncate max-w-[120px]">{{ hoveredTileMeta.song.artist }}</span>
     </div>
 
-    <!-- Native Liquid Glass Floating Now-Playing & Lyrics Dock (Replaces crude Canvas buttons!) -->
+    <!-- Refined Apple Studio Translucent Floating Mini-Dock -->
     <div
       v-if="!cleanHeroMode && player.currentSong"
       class="fc-vinyl-dock"
       :class="{ 'is-hidden': hudHidden }"
       data-folia-vinyl-dock
-      @pointerdown.stop
+      @pointerdown.stop="wakeHud(true)"
     >
       <div class="fc-vinyl-dock-meta">
         <div class="fc-vinyl-dock-title truncate">{{ player.currentSong.title }}</div>
@@ -1481,7 +1896,7 @@ onUnmounted(() => {
           type="button"
           class="fc-dock-icon am-tap"
           aria-label="上一首"
-          @click="echoSystem.haptic('light'); player.previous(true)"
+          @click="wakeHud(true); echoSystem.haptic('light'); player.previous(true)"
         >
           <Icon :icon="iconPlayerTrackPrevFilled" class="w-4 h-4" />
         </button>
@@ -1489,7 +1904,7 @@ onUnmounted(() => {
           type="button"
           class="fc-dock-play am-tap"
           aria-label="播放暂停"
-          @click="echoSystem.haptic('light'); player.togglePlay()"
+          @click="wakeHud(true); echoSystem.haptic('light'); player.togglePlay()"
         >
           <Icon :icon="player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled" class="w-4.5 h-4.5" />
         </button>
@@ -1497,7 +1912,7 @@ onUnmounted(() => {
           type="button"
           class="fc-dock-icon am-tap"
           aria-label="下一首"
-          @click="echoSystem.haptic('light'); player.next()"
+          @click="wakeHud(true); echoSystem.haptic('light'); player.next()"
         >
           <Icon :icon="iconPlayerTrackNextFilled" class="w-4 h-4" />
         </button>
@@ -1506,7 +1921,7 @@ onUnmounted(() => {
           class="fc-dock-icon am-tap"
           :class="{ 'is-active': showVinylSleeve }"
           title="切换黑胶唱片视觉"
-          @click="echoSystem.haptic('selection'); showVinylSleeve = !showVinylSleeve; if (!pannedAway) recenterCamera(true); markDirty()"
+          @click="wakeHud(true); echoSystem.haptic('selection'); showVinylSleeve = !showVinylSleeve; if (!pannedAway) recenterCamera(true); markDirty()"
         >
           <Icon :icon="iconDisc" class="w-4 h-4" />
         </button>
@@ -1517,13 +1932,13 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="fc-bottom-pills">
+    <div class="fc-bottom-pills" :class="{ 'is-hidden': hudHidden }">
       <button
         v-if="canShowRecenter"
         type="button"
         class="fc-recenter-btn am-tap"
         data-folia-recenter-btn
-        @click.stop="recenterCamera(true); echoSystem.haptic('light')"
+        @click.stop="wakeHud(true); recenterCamera(true); echoSystem.haptic('light')"
       >
         <Icon :icon="iconFocus2" class="w-3.5 h-3.5" />
         <span>{{ t('np.mosaicRecenter') }}</span>
@@ -1564,15 +1979,24 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  transition: opacity 260ms ease, transform 280ms var(--spring-ease);
+}
+
+.fc-bottom-pills.is-hidden {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
 }
 
 .fc-recenter-btn {
   height: 30px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
-  border: 0.5px solid rgba(255, 255, 255, 0.24);
-  background: rgba(10, 12, 20, 0.72);
-  backdrop-filter: blur(14px);
+  border: 0.5px solid rgba(255, 255, 255, 0.20);
+  background: rgba(16, 19, 28, 0.68);
+  -webkit-backdrop-filter: blur(22px) saturate(1.65);
+  backdrop-filter: blur(22px) saturate(1.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 22px rgba(0, 0, 0, 0.36);
   color: rgba(255, 255, 255, 0.94);
   display: inline-flex;
   align-items: center;
@@ -1586,9 +2010,10 @@ onUnmounted(() => {
   height: 28px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 0.5px solid rgba(255, 255, 255, 0.18);
-  background: rgba(10, 12, 20, 0.58);
-  backdrop-filter: blur(14px);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 19, 28, 0.60);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
   color: rgba(255, 255, 255, 0.86);
   display: inline-flex;
   align-items: center;
@@ -1600,18 +2025,18 @@ onUnmounted(() => {
   position: absolute;
   transform: translate3d(-50%, -100%, 0);
   z-index: 22;
-  padding: 5px 11px;
+  padding: 5px 12px;
   border-radius: 999px;
-  border: 0.5px solid rgba(255, 255, 255, 0.26);
-  background: rgba(10, 12, 22, 0.78);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(14, 17, 26, 0.78);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
   color: #ffffff;
   font-size: 11.5px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44);
 }
 
 .fc-vinyl-dock {
@@ -1620,41 +2045,41 @@ onUnmounted(() => {
   bottom: max(var(--safe-bottom), 14px);
   transform: translate3d(-50%, 0, 0);
   z-index: 21;
-  width: min(460px, calc(100vw - 24px));
-  padding: 9px 14px 11px;
+  width: min(468px, calc(100vw - 28px));
+  padding: 9px 14px 11px 16px;
   border-radius: 22px;
-  border: 0.5px solid rgba(255, 255, 255, 0.22);
-  background: linear-gradient(180deg, rgba(22, 26, 40, 0.72) 0%, rgba(11, 13, 22, 0.84) 100%);
-  -webkit-backdrop-filter: blur(26px) saturate(1.65);
-  backdrop-filter: blur(26px) saturate(1.65);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 16px 38px rgba(0, 0, 0, 0.48);
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(26, 30, 44, 0.66) 0%, rgba(12, 14, 22, 0.80) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(1.75);
+  backdrop-filter: blur(28px) saturate(1.75);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 18px 42px rgba(0, 0, 0, 0.44);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   overflow: hidden;
-  transition: opacity 240ms ease, transform 280ms var(--spring-ease);
+  transition: opacity 260ms ease, transform 280ms var(--spring-ease);
 }
 
 .fc-vinyl-dock.is-hidden {
   opacity: 0;
-  transform: translate3d(-50%, 16px, 0);
+  transform: translate3d(-50%, 14px, 0);
   pointer-events: none;
 }
 
 @media (max-width: 760px), (max-height: 480px) {
   .fc-bottom-pills {
-    top: max(var(--safe-top), 14px);
+    top: max(var(--safe-top), 12px);
     bottom: auto;
     left: max(var(--safe-left), 14px);
   }
 
   .fc-vinyl-dock {
-    width: min(420px, calc(100vw - 24px));
-    padding: 7px 12px 9px;
-    border-radius: 18px;
+    width: min(424px, calc(100vw - 28px));
+    padding: 8px 12px 10px 14px;
+    border-radius: 20px;
     bottom: max(var(--safe-bottom), 10px);
-    gap: 8px;
+    gap: 10px;
   }
 }
 
@@ -1665,37 +2090,45 @@ onUnmounted(() => {
 
 .fc-vinyl-dock-title {
   font-size: 13px;
-  font-weight: 700;
-  color: #ffffff;
-  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: rgba(255, 255, 255, 0.96);
+  line-height: 1.24;
 }
 
 .fc-vinyl-dock-sub {
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.72);
-  line-height: 1.3;
+  letter-spacing: -0.005em;
+  color: rgba(255, 255, 255, 0.66);
+  line-height: 1.28;
 }
 
 .fc-vinyl-dock-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
 .fc-dock-icon {
-  width: 30px;
-  height: 30px;
+  width: 31px;
+  height: 31px;
   border-radius: 999px;
   border: 0;
   background: transparent;
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.84);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.fc-dock-icon:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
 }
 
 .fc-dock-icon.is-active {
@@ -1708,27 +2141,30 @@ onUnmounted(() => {
   height: 34px;
   border-radius: 999px;
   border: 0;
-  background: rgba(255, 255, 255, 0.94);
-  color: #10121a;
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f1119;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
 .fc-vinyl-dock-progress {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 16px;
+  right: 16px;
   bottom: 0;
-  height: 2.5px;
-  background: rgba(255, 255, 255, 0.14);
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
 }
 
 .fc-vinyl-dock-fill {
   height: 100%;
-  background: var(--accent, #fa2d48);
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.96) 100%);
   transition: width 180ms linear;
 }
 </style>

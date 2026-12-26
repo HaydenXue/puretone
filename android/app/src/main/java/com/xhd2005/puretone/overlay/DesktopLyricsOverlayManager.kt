@@ -126,7 +126,8 @@ object DesktopLyricsOverlayManager : DesktopLyricsStateListener {
     private const val KEY_STYLE = "style"
     private const val KEY_SHOW_IN_FOREGROUND = "show_in_foreground"
 
-    const val ACTION_UNLOCK_DESKTOP_LYRICS = "com.xhd2005.puretone.ACTION_UNLOCK_DESKTOP_LYRICS"
+    val ACTION_UNLOCK_DESKTOP_LYRICS: String
+        get() = "${com.xhd2005.puretone.BuildConfig.APPLICATION_ID}.ACTION_UNLOCK_DESKTOP_LYRICS"
     private const val UNLOCK_CHANNEL_ID = "melune_desktop_lyrics_unlock_v2"
     private const val LEGACY_UNLOCK_CHANNEL_ID = "melune_desktop_lyrics_unlock_v1"
     private const val UNLOCK_NOTIFICATION_ID = 4109

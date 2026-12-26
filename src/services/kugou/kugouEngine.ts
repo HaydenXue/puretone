@@ -3802,11 +3802,18 @@ export const kugouApi = {
     return callKugouRoute('/playhistory/upload', { mxid }, { authOverride });
   },
 
+  async getUserGradeInfo(authOverride?: { token: string; userid: string }) {
+    return callKugouRoute('/user/grade/info', {}, { authOverride });
+  },
+
   async reportListenTime(
     payload: { d_sec: number; diff_sec: number },
     authOverride?: { token: string; userid: string },
   ) {
-    return callKugouRoute('/user/grade/info', payload, { authOverride });
+    // Strictly clamp single genuine playback increment (never allow fake/inflated duration spikes)
+    const safeDiff = Math.max(15, Math.min(600, Math.round(Number(payload.diff_sec) || 0)));
+    const safeBase = Math.max(0, Math.round(Number(payload.d_sec) || 0));
+    return callKugouRoute('/user/grade/info', { d_sec: safeBase, diff_sec: safeDiff }, { authOverride });
   },
 
   async reportYouthListenSong(mixsongid: number, authOverride?: { token: string; userid: string }) {

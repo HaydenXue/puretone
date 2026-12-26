@@ -246,7 +246,6 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
     expect(registry.plugins.map((p) => p.id).sort()).toEqual([
       'melune-audio-match',
       'melune-connect',
-      'melune-folia',
       'melune-listen-together',
       'melune-local-music',
       'melune-lx-source-adapter',
@@ -295,13 +294,10 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
       expect(panel!.sections.length).toBeGreaterThan(0);
     }
 
-    // Verify melune-lyric-cleaner strips metadata cleanly
-    const cleaned = await pluginRuntime.applyLyricFilters(
+    // Verify streamlined melune-lyric-cleaner v2.1.0 leaves credit filtering to core & adds romaji/AMLL cleanly
+    const enhanced = await pluginRuntime.applyLyricFilters(
       {
         lines: [
-          { startMs: 0, endMs: 1000, text: '作词：方文山' },
-          { startMs: 1000, endMs: 2000, text: '作曲：周杰伦' },
-          { startMs: 2000, endMs: 3000, text: '酷狗音乐版权声明' },
           { startMs: 5000, endMs: 8000, text: '窗外的麻雀 在电线杆上多嘴' },
           { startMs: 9000, endMs: 12000, text: '你说这一句 很有夏天的感觉' },
         ],
@@ -311,7 +307,7 @@ describe('v2.5.0 melune-ext/v1 Plugin Protocol, Sandbox Isolation & Compliance D
       },
       { id: '2', hash: 'h', title: '七里香', artist: '周杰伦', album: '', coverUrl: '', duration: 299 },
     );
-    expect(cleaned.lines).toHaveLength(2);
-    expect(cleaned.lines[0].text).toBe('窗外的麻雀 在电线杆上多嘴');
+    expect(enhanced.lines).toHaveLength(2);
+    expect(enhanced.lines[0].text).toBe('窗外的麻雀 在电线杆上多嘴');
   });
 });

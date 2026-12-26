@@ -23,7 +23,6 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import FluidCoverBackground from '@/components/FluidCoverBackground.vue';
 import KrcLyricsView from '@/components/KrcLyricsView.vue';
-import InlineStageComments from '@/components/InlineStageComments.vue';
 import LyricAppearancePopover from '@/components/LyricAppearancePopover.vue';
 import DesktopAudioFxPopover from './components/DesktopAudioFxPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
@@ -47,7 +46,6 @@ const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl
 const hudVisible = ref(true);
 const stageAudioFxOpen = ref(false);
 const stageLyricAppearanceOpen = ref(false);
-const stageCommentsOpen = ref(false);
 const stageRootRef = ref<HTMLElement | null>(null);
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -643,13 +641,13 @@ function openStageSongContextMenu(e: MouseEvent) {
             type="button"
             class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press"
             :class="
-              stageCommentsOpen
+              Boolean(ui.commentsSheetSong)
                 ? 'border-white/38 bg-white text-[#10131e] shadow-sm'
                 : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/82'
             "
-            title="同背景歌曲评论"
+            title="查看歌曲评论"
             data-stage-comments-btn
-            @click="stageCommentsOpen = !stageCommentsOpen; wakeHud()"
+            @click="if (player.currentSong) { ui.commentsSheetTab = 'comments'; ui.commentsSheetSong = player.currentSong; } wakeHud()"
           >
             <Icon :icon="iconMessageCircle" class="w-4 h-4" />
           </button>
@@ -900,20 +898,12 @@ function openStageSongContextMenu(e: MouseEvent) {
           </div>
 
           <div ref="stageLyricsColRef" class="col-span-7 h-full py-4 min-h-0">
-            <Transition name="am-fade" mode="out-in">
-              <InlineStageComments
-                v-if="stageContentReady && stageCommentsOpen"
-                key="dt-stage-comments"
-                :song="player.currentSong"
-                :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio' && stageCommentsOpen"
-              />
-              <KrcLyricsView
-                v-else-if="stageContentReady"
-                key="dt-stage-lyrics"
-                :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio' && !stageCommentsOpen"
-                theme="dark"
-              />
-            </Transition>
+            <KrcLyricsView
+              v-if="stageContentReady"
+              key="dt-stage-lyrics"
+              :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio'"
+              theme="dark"
+            />
           </div>
         </div>
 

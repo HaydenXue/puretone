@@ -264,6 +264,13 @@ object DeviceFormFactorDetector {
     @JvmStatic
     fun detect(context: Context): FormFactorResult {
         val cfg = context.resources.configuration
+        val maxDim = maxOf(cfg.screenWidthDp, cfg.screenHeightDp).coerceAtLeast(1)
+        val minDim = minOf(cfg.screenWidthDp, cfg.screenHeightDp).coerceAtLeast(1)
+        val isUltraWide = cfg.screenWidthDp >= 1200 && (maxDim.toFloat() / minDim.toFloat()) >= 2.0f
+        // Dedicated standalone MELUNE TV APK (`com.xhd2005.puretone.tv`) always launches straight into TV mode
+        if (com.xhd2005.puretone.BuildConfig.MELUNE_EDITION == "tv" || context.packageName.endsWith(".tv")) {
+            return FormFactorResult(FORM_TV, "standalone_tv_edition", isUltraWide)
+        }
         val pm = context.packageManager
         val uiModeType = cfg.uiMode and Configuration.UI_MODE_TYPE_MASK
 

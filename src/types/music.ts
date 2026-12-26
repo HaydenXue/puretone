@@ -113,7 +113,7 @@ export interface ParsedLyrics {
   hasWordTiming: boolean;
   hasTranslation: boolean;
   hasRomanization?: boolean;
-  source: 'kugou-krc' | 'kugou-lrc' | 'netease' | 'lrclib' | 'local-embedded' | 'unsupported' | 'none';
+  source: 'kugou-krc' | 'kugou-lrc' | 'netease' | 'qq' | 'lrclib' | 'plugin' | 'local-embedded' | 'unsupported' | 'none';
   unsupportedReason?: string;
 }
 
@@ -142,7 +142,8 @@ export interface AccountProfile {
   province?: string;
   city?: string;
   registerTime?: number; // unix sec
-  listenDurationMin?: number; // KuGou cumulative minutes
+  listenDurationMin?: number;
+  listenDurationSec?: number; // KuGou cumulative minutes
   vipTiers?: {
     svip: VipTierStatus;
     luxuryVip: VipTierStatus;

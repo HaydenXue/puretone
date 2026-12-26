@@ -38,7 +38,6 @@ import AvatarButton from '@/components/AvatarButton.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import PureToneMark from '@/components/PureToneMark.vue';
 import AmbientHorizonGlow from '@/components/AmbientHorizonGlow.vue';
-import SourceWorkspacePill from '@/components/SourceWorkspacePill.vue';
 
 const router = useRouter();
 const accounts = useAccountsStore();
@@ -292,17 +291,13 @@ watch(
     </header>
 
     <div ref="scrollContainerRef" class="flex-1 am-scroll pb-48 md:pb-24 relative z-[1]" @scroll.passive="onScroll">
-      <!-- iOS Large Title + Time-of-Day Editorial Greeting (Title-Integrated Source Workspace Switcher!) -->
+      <!-- Pure Apple Music iOS Large Title + Time-of-Day Editorial Greeting -->
       <div class="px-5 md:px-7 pt-[calc(var(--safe-top)+44px)] pb-3 max-w-[1380px] mx-auto w-full" :style="{ opacity: largeTitleOpacity }">
         <div class="text-[13px] font-semibold text-[var(--text-secondary)] truncate mb-1" data-home-greeting>
-          {{ plugins.activeWorkspace ? (plugins.workspaceHomeFeed?.greeting || `${plugins.activeWorkspace.label} · 专属工作区`) : greetingText }}
+          {{ greetingText }}
         </div>
-        <h1 class="m-0 min-w-0">
-          <SourceWorkspacePill
-            variant="title"
-            :title-text="plugins.activeWorkspace?.shortLabel || t('home.title')"
-            align="left"
-          />
+        <h1 class="m-0 min-w-0 text-[34px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]">
+          {{ t('home.title') }}
         </h1>
       </div>
 

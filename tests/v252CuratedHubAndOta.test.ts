@@ -218,7 +218,7 @@ describe('v2.5.2 Independent Plugin OTA, Consumer/Dev Dual Modes, Curated 5 Plug
     if (!fs.existsSync(registryPath)) return;
 
     const registry = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-    expect(registry.plugins).toHaveLength(11);
+    expect(registry.plugins).toHaveLength(10);
 
     // All official plugins must have clean concise names & non-empty taglines
     for (const p of registry.plugins) {

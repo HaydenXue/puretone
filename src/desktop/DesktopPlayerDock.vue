@@ -64,7 +64,7 @@ const volumeSliderRef = ref<HTMLElement | null>(null);
 const dockArtRef = ref<HTMLElement | null>(null);
 const dockMetaRef = ref<HTMLElement | null>(null);
 const dockCapsuleRef = ref<HTMLElement | null>(null);
-useOpticalGlassLens(dockCapsuleRef, 'dock', 22);
+useOpticalGlassLens(dockCapsuleRef, 'dock', 18);
 useGlassSpotlight(dockCapsuleRef, {
   isDisabled: () => settings.liquidGlassPreset === 'off',
   pressDeform: false,
@@ -72,8 +72,9 @@ useGlassSpotlight(dockCapsuleRef, {
 const volumeDragging = ref(false);
 const volumeHovered = ref(false);
 
-// 60fps interpolated timeline clock + zero-layout GPU scaleX bar + background hidden pause (4fps in Low-GPU mode)
+// 15fps lightweight timeline clock + zero-layout GPU scaleX bar + background hidden pause (4fps in Low-GPU mode, Issue #105)
 const smoothTimeMs = ref(player.currentTimeMs);
+const NORMAL_CLOCK_INTERVAL_MS = 66;
 const LOW_GPU_CLOCK_INTERVAL_MS = 250;
 let rafId: number | null = null;
 let lowGpuClockTimer: ReturnType<typeof setTimeout> | null = null;
@@ -98,19 +99,14 @@ function syncClockNow() {
 function scheduleNextClockTick() {
   if (!player.isPlaying || player.isBuffering) return;
   if (typeof document !== 'undefined' && document.hidden) return;
-  if (settings.liquidGlassPreset === 'off') {
-    if (lowGpuClockTimer === null) {
-      lowGpuClockTimer = setTimeout(() => {
-        lowGpuClockTimer = null;
-        if (rafId === null) {
-          rafId = requestAnimationFrame(tickClock);
-        }
-      }, LOW_GPU_CLOCK_INTERVAL_MS);
-    }
-    return;
-  }
-  if (rafId === null) {
-    rafId = requestAnimationFrame(tickClock);
+  const interval = settings.liquidGlassPreset === 'off' ? LOW_GPU_CLOCK_INTERVAL_MS : NORMAL_CLOCK_INTERVAL_MS;
+  if (lowGpuClockTimer === null) {
+    lowGpuClockTimer = setTimeout(() => {
+      lowGpuClockTimer = null;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(tickClock);
+      }
+    }, interval);
   }
 }
 
@@ -118,9 +114,9 @@ function tickClock(now?: number) {
   rafId = null;
   if (typeof document !== 'undefined' && document.hidden) return;
   const ts = typeof now === 'number' ? now : performance.now();
-  const isLowGpu = settings.liquidGlassPreset === 'off';
+  const minStep = settings.liquidGlassPreset === 'off' ? LOW_GPU_CLOCK_INTERVAL_MS - 16 : NORMAL_CLOCK_INTERVAL_MS - 10;
   if (!scrubbing.value) {
-    if (!isLowGpu || lastClockTickAt === 0 || ts - lastClockTickAt >= LOW_GPU_CLOCK_INTERVAL_MS - 16) {
+    if (lastClockTickAt === 0 || ts - lastClockTickAt >= minStep) {
       lastClockTickAt = ts;
       syncClockNow();
     }
@@ -478,7 +474,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <footer class="w-full shrink-0 relative z-30" data-desktop-player-dock>
+  <footer class="dt-dock-host w-full shrink-0 relative z-30" data-desktop-player-dock>
     <!-- Floating Dock Popovers MUST live outside .dt-player-dock (.dt-player-dock > * uses position:relative; z-index:1 for optical refraction!) -->
     <!-- Anchored EchoMusic-style Audio FX & EQ Floating Popover -->
     <div
@@ -990,8 +986,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.dt-dock-shell {
+.dt-dock-host {
   container-type: inline-size;
+}
+
+.dt-dock-shell {
   display: grid;
   grid-template-columns: minmax(204px, 1.08fr) minmax(228px, 1.18fr) auto;
   align-items: center;

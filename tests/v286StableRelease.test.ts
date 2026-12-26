@@ -110,7 +110,7 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     }
 
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    expect(manifest.version).toBe('1.1.0');
+    expect(manifest.version).toBe('2.0.0');
 
     const adapterCode = fs.readFileSync(adapterPath, 'utf8');
     // Execute the plugin factory in a realistic sandbox with a mock LX v2 script modeled on Issue #69
@@ -263,16 +263,16 @@ describe('MELUNE v2.8.6 Stable Release — Issues #65-#69 & 4-Platform Release R
     const changelog = readRel('CHANGELOG.md');
     const changelogDesktop = readRel('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(tauriConf.version).toBe('2.9.0-beta.2');
-    expect(cargoToml).toContain('version = "2.9.0-beta.2"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.2"');
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(tauriConf.version).toBe('2.9.0-beta.3');
+    expect(cargoToml).toContain('version = "2.9.0-beta.3"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.3"');
     expect(libRs).toContain('version_code: 98');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 103;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 104;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0-beta.3;');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
     expect(bugTpl).toContain('v2.8.6');
     expect(changelog).toContain('## v2.8.6');
     expect(changelogDesktop).toContain('## desktop-v2.8.6');

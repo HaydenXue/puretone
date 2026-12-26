@@ -64,10 +64,11 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
       css.indexOf('.lg-modal-enter-active'),
       css.indexOf('/* Centered Dialog Modal Transition'),
     );
-    expect(lgModalBlock).toContain('opacity 360ms');
-    expect(lgModalBlock).toContain('transform 360ms');
-    expect(lgModalBlock).toContain('opacity 260ms');
-    expect(lgModalBlock).toContain('transform 260ms');
+    // Scrim transitions background-color (never parent opacity) so opaque bottom sheets never bleed rectangular tiles
+    expect(lgModalBlock).toContain('background-color 280ms');
+    expect(lgModalBlock).toContain('transform 320ms');
+    expect(lgModalBlock).toContain('background-color 220ms');
+    expect(lgModalBlock).toContain('transform 230ms');
   });
 
   it('keeps FluidCoverBackground GPU layers intact while paused, pre-warms NowPlaying sheets, and syncs native WebView surface color', () => {
@@ -94,8 +95,9 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
 
   it('unifies all NowPlaying drawer sheets to the 78vh Apple Music baseline & upgrades SongCommentsSheet + ComplianceDisclaimerModal', () => {
     const commentsVue = read('src/components/SongCommentsSheet.vue');
-    expect(commentsVue).toContain('h-[78vh] max-h-[78vh]');
-    expect(commentsVue).toContain('data-comments-main-tabs');
+    expect(commentsVue).toContain('h-[88vh] max-h-[88vh]');
+    expect(commentsVue).toContain('data-comments-pure-body');
+    expect(commentsVue).not.toContain('data-comments-main-tabs');
     expect(commentsVue).toContain('data-comments-submode-bar');
     expect(commentsVue).toContain('network.lastRecoveredAt');
     expect(commentsVue).not.toContain('pt-seg-thumb');
@@ -200,12 +202,12 @@ describe('MELUNE v2.7.2-beta.6 Permanent Anti-Flicker CI Guard, 78vh Sheet Parit
 
   it('aligns version metadata & CHANGELOG notes cleanly', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
 
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
 
     const stableNotes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2');
     expect(stableNotes).toContain('78vh');

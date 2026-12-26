@@ -209,14 +209,17 @@ export function useSpatialNav(options: UseSpatialNavOptions) {
 
   function resolveCurrentFocusable(focusables: HTMLElement[]): HTMLElement | null {
     const scope = getActiveScope();
+    // Issue #104 fix: Authoritatively prefer virtual focus (`currentFocusedEl`) over `document.activeElement`
+    // because many Android TV WebViews silently keep `document.activeElement` pinned on the first header tab ("发现")
+    // after `el.focus({ preventScroll: true })`, causing Left/Right/OK to jump back to "发现"!
+    if (currentFocusedEl && isElementFocusableInScope(currentFocusedEl, scope) && focusables.includes(currentFocusedEl)) {
+      return currentFocusedEl;
+    }
     const rawActive = document.activeElement as HTMLElement | null;
     const activeClosest = rawActive?.closest?.<HTMLElement>('[data-tv-focusable]') ?? null;
     if (activeClosest && focusables.includes(activeClosest)) {
       if (currentFocusedEl !== activeClosest) applyVirtualFocusClass(activeClosest);
       return activeClosest;
-    }
-    if (currentFocusedEl && isElementFocusableInScope(currentFocusedEl, scope) && focusables.includes(currentFocusedEl)) {
-      return currentFocusedEl;
     }
     return null;
   }

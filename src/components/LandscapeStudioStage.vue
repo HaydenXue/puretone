@@ -131,11 +131,15 @@ function resolvePreferredMode(): LandscapeMode {
 
 let userOverrodeModeInSession = false;
 const mode = ref<LandscapeMode>(resolvePreferredMode());
-const artStyle = ref<'cover' | 'vinyl'>('cover');
+const artStyle = ref<'cover' | 'vinyl'>('vinyl');
 const rightPane = ref<'lyrics' | 'queue'>('lyrics');
 const showOffsetBar = ref(false);
 const hudVisible = ref(true);
 const heartBurst = ref(false);
+
+function supportsAutoHideHud(m: LandscapeMode): boolean {
+  return m === 'studio' || m === 'mosaic';
+}
 
 function syncRequestedOrDefaultStage() {
   const req = ui.requestedLandscapeStage;
@@ -143,14 +147,14 @@ function syncRequestedOrDefaultStage() {
     mode.value = req;
     userOverrodeModeInSession = true;
     ui.requestedLandscapeStage = null;
-    revealHud(req === 'studio');
+    revealHud(supportsAutoHideHud(req));
     return;
   }
   if (!userOverrodeModeInSession) {
     const preferred = clampAvailableMode(settings.landscapeDefaultMode);
     if (preferred !== mode.value) {
       mode.value = preferred;
-      revealHud(preferred === 'studio');
+      revealHud(supportsAutoHideHud(preferred));
     }
   }
 }
@@ -201,27 +205,26 @@ function clearHudTimer() {
 
 function scheduleHudAutoHide() {
   clearHudTimer();
+  const isStudio = mode.value === 'studio';
+  const isMosaic = mode.value === 'mosaic';
   if (
     !props.active ||
-    mode.value !== 'studio' ||
+    (!isStudio && !isMosaic) ||
     !player.isPlaying ||
-    scrubbing.value ||
-    showOffsetBar.value ||
-    rightPane.value === 'queue'
+    (isStudio && (scrubbing.value || showOffsetBar.value || rightPane.value === 'queue'))
   ) {
     return;
   }
+  const delayMs = isMosaic ? 3000 : 3500;
   hudHideTimer = setTimeout(() => {
     if (
       props.active &&
-      mode.value === 'studio' &&
       player.isPlaying &&
-      !scrubbing.value &&
-      rightPane.value !== 'queue'
+      ((mode.value === 'studio' && !scrubbing.value && rightPane.value !== 'queue') || mode.value === 'mosaic')
     ) {
       hudVisible.value = false;
     }
-  }, 3500);
+  }, delayMs);
 }
 
 function revealHud(autoHide = true) {
@@ -253,7 +256,7 @@ function toggleMode() {
   userOverrodeModeInSession = true;
   mode.value = next;
   showOffsetBar.value = false;
-  revealHud(next === 'studio');
+  revealHud(supportsAutoHideHud(next));
 }
 
 function toggleArtStyle() {
@@ -581,7 +584,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="player.currentSong" class="ls-root" data-landscape-studio @click="revealHud(true)">
+  <div
+    v-if="player.currentSong"
+    class="ls-root"
+    data-landscape-studio
+    @pointerdown.passive="mode === 'mosaic' && revealHud(true)"
+    @click="revealHud(true)"
+  >
     <!-- Subtle StandBy Tabletop Clock Badge (Top-Left, studio mode only so CoverFlow/Mosaic/Clock stay 100% unobstructed) -->
     <div
       v-if="mode === 'studio'"
@@ -592,11 +601,11 @@ onUnmounted(() => {
       {{ clockText }}
     </div>
 
-    <!-- Minimal Auto-Hiding Corner Capsule HUD (ZERO center top-bar occlusion!) -->
+    <!-- Minimal Auto-Hiding Corner Capsule HUD (ZERO center top-bar occlusion; auto-hides in both Studio & Mosaic!) -->
     <div
       class="ls-corner-hud"
       :class="{
-        'is-hidden': !hudVisible && mode === 'studio',
+        'is-hidden': !hudVisible && (mode === 'studio' || mode === 'mosaic'),
         'is-coda-light-hud': mode === 'coverflow' && !settings.isDark && (activePluginCoverFlowStage?.options?.coverFlowStyle || 'coda') === 'coda',
       }"
       @click.stop
@@ -689,25 +698,55 @@ onUnmounted(() => {
                   </div>
                 </div>
 
-                <!-- Sub-style B: Compact Zero-Overflow Spinning Vinyl Disc -->
-                <div v-else key="art-vinyl" class="ls-disc-ring">
-                  <div class="ls-disc-spin" :class="{ 'is-paused': !player.isPlaying }">
-                    <div class="ls-disc-grooves" />
-                    <div class="ls-disc-label">
-                      <img
-                        v-if="displayedCoverUrl"
-                        :src="displayedCoverUrl"
-                        decoding="async"
-                        :alt="player.currentSong.title"
-                        class="w-full h-full object-cover"
-                      />
-                      <div v-else class="w-full h-full flex items-center justify-center bg-white/10 text-white/40">
-                        <Icon :icon="iconMusic" class="w-8 h-8" />
+                <!-- Sub-style B: Realistic 3D Machined Vinyl Turntable with S-Tonearm & Anisotropic Micro-Grooves -->
+                <div v-else key="art-vinyl" class="ls-turntable-shell" data-ls-3d-vinyl>
+                  <div class="ls-disc-ring">
+                    <div class="ls-disc-platter-dots" aria-hidden="true" />
+                    <div class="ls-disc-spin" :class="{ 'is-paused': !player.isPlaying }">
+                      <div class="ls-disc-grooves" />
+                      <div class="ls-disc-anisotropic" />
+                      <div class="ls-disc-label">
+                        <img
+                          v-if="displayedCoverUrl"
+                          :src="displayedCoverUrl"
+                          decoding="async"
+                          :alt="player.currentSong.title"
+                          class="w-full h-full object-cover"
+                        />
+                        <div v-else class="w-full h-full flex items-center justify-center bg-white/10 text-white/40">
+                          <Icon :icon="iconMusic" class="w-8 h-8" />
+                        </div>
+                        <div class="ls-disc-label-ring" />
+                        <div class="ls-disc-spindle" />
                       </div>
-                      <div class="ls-disc-spindle" />
                     </div>
+                    <div class="ls-disc-sheen" />
                   </div>
-                  <div class="ls-disc-sheen" />
+                  <!-- Realistic Brushed-Aluminum S-Shaped Tonearm (smooth drop on play, lift on pause!) -->
+                  <div
+                    class="ls-tonearm-assembly"
+                    :class="{ 'is-playing': player.isPlaying }"
+                    aria-hidden="true"
+                  >
+                    <div class="ls-tonearm-pivot" />
+                    <svg class="ls-tonearm-svg" viewBox="0 0 64 136" fill="none">
+                      <path
+                        d="M36 14 C36 46, 38 72, 27 98 L16 119"
+                        stroke="url(#meluneArmGrad)"
+                        stroke-width="4.2"
+                        stroke-linecap="round"
+                      />
+                      <rect x="7" y="114" width="14" height="19" rx="3" transform="rotate(26 14 123)" fill="#222632" stroke="rgba(255,255,255,0.45)" stroke-width="1" />
+                      <circle cx="11" cy="129" r="2.2" fill="#ff4d6d" />
+                      <defs>
+                        <linearGradient id="meluneArmGrad" x1="16" y1="14" x2="40" y2="120" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stop-color="#f2f5fb" />
+                          <stop offset="48%" stop-color="#9ca5b8" />
+                          <stop offset="100%" stop-color="#e3e8f2" />
+                        </linearGradient>
+                      </defs>
+                    </svg>
+                  </div>
                 </div>
               </Transition>
 
@@ -1135,14 +1174,42 @@ onUnmounted(() => {
   justify-content: center;
 }
 
+.ls-turntable-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  perspective: 900px;
+}
+
 .ls-disc-ring {
   position: relative;
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  padding: 5px;
-  background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.22), rgba(14, 16, 22, 0.85) 68%);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.54), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  padding: 7px;
+  background:
+    conic-gradient(
+      from 25deg,
+      rgba(255, 255, 255, 0.34),
+      rgba(120, 128, 146, 0.24) 24%,
+      rgba(20, 22, 30, 0.92) 48%,
+      rgba(255, 255, 255, 0.26) 75%,
+      rgba(255, 255, 255, 0.34)
+    );
+  box-shadow:
+    0 24px 52px rgba(0, 0, 0, 0.62),
+    0 6px 16px rgba(0, 0, 0, 0.40),
+    inset 0 1px 1px rgba(255, 255, 255, 0.42),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.65);
+}
+
+.ls-disc-platter-dots {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(255, 255, 255, 0.22);
+  pointer-events: none;
 }
 
 .ls-disc-spin {
@@ -1154,8 +1221,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: melune-vinyl-spin 22s linear infinite;
+  animation: melune-vinyl-spin 18s linear infinite;
   will-change: transform;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .ls-disc-spin.is-paused {
@@ -1169,19 +1237,76 @@ onUnmounted(() => {
 
 .ls-disc-grooves {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0;
   border-radius: 50%;
   background:
     repeating-radial-gradient(
       circle at center,
-      #14151a 0px,
-      #14151a 2px,
-      #20222a 2.5px,
-      #101116 4px
+      #0c0d11 0px,
+      #101218 1.5px,
+      #1d202a 2.1px,
+      #090a0e 3.2px
     );
+}
+
+.ls-disc-anisotropic {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      from 36deg,
+      rgba(255, 255, 255, 0.16) 0deg,
+      rgba(255, 255, 255, 0.0) 36deg,
+      rgba(255, 255, 255, 0.0) 145deg,
+      rgba(255, 255, 255, 0.14) 184deg,
+      rgba(255, 255, 255, 0.0) 222deg,
+      rgba(255, 255, 255, 0.0) 330deg,
+      rgba(255, 255, 255, 0.16) 360deg
+    );
+  pointer-events: none;
+}
+
+.ls-disc-label-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+}
+
+.ls-tonearm-assembly {
+  position: absolute;
+  top: -8px;
+  right: -18px;
+  width: 64px;
+  height: 136px;
+  transform-origin: 36px 14px;
+  transform: rotate(-22deg);
+  transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 5;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.55));
+}
+
+.ls-tonearm-assembly.is-playing {
+  transform: rotate(7deg);
+}
+
+.ls-tonearm-pivot {
+  position: absolute;
+  top: 2px;
+  left: 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, #f4f7fc, #7e879a 62%, #242936 100%);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.72);
+}
+
+.ls-tonearm-svg {
+  width: 100%;
+  height: 100%;
 }
 
 .ls-disc-label {

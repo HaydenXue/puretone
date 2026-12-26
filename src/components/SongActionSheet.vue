@@ -130,6 +130,29 @@ function resetLyricOffset() {
   ui.showToast(t('np.lyricOffsetReset'));
 }
 
+const songDurationText = computed(() => {
+  const s = song.value;
+  if (!s) return '';
+  const sec =
+    s.duration && s.duration > 0
+      ? s.duration
+      : isCurrentPlayingSong.value && player.durationMs > 0
+        ? Math.round(player.durationMs / 1000)
+        : 0;
+  if (!sec) return '';
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+});
+
+const songPeakQualityText = computed(() => {
+  const s = song.value;
+  if (!s) return '';
+  if (isCurrentPlayingSong.value && /hi-res/i.test(player.sourceTag || '')) return 'Hi-Res';
+  if (s.hashHigh) return 'Hi-Res';
+  if (s.hashFlac || (isCurrentPlayingSong.value && /flac|无损/i.test(player.sourceTag || ''))) return 'FLAC 无损';
+  if (s.hash320) return '320K HQ';
+  return '标准';
+});
+
 const dragSheet = useDraggableSheet({
   onDismiss: () => {
     ui.closeSongActions();
@@ -375,6 +398,25 @@ async function copyTitle() {
               >
                 <Icon :icon="iconX" class="w-4 h-4" />
               </button>
+            </div>
+
+            <!-- Concise Track Telemetry & Spec Pills (absorbed cleanly from former Details tab) -->
+            <div class="flex items-center gap-1.5 flex-wrap px-1" data-song-action-meta-strip>
+              <span class="px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold am-accent-text">
+                {{ songPeakQualityText }}
+              </span>
+              <span
+                v-if="songDurationText"
+                class="px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)] tabular-nums"
+              >
+                {{ songDurationText }}
+              </span>
+              <span
+                v-if="isCurrentPlayingSong && player.sourceTag"
+                class="px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)] truncate max-w-[160px]"
+              >
+                {{ player.sourceTag }}
+              </span>
             </div>
 
             <!-- 4-Tile Quick Action Grid (zero-overflow single-line labels!) -->

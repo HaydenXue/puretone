@@ -5,7 +5,8 @@
   Strictly local output only — NEVER pushes or publishes to GitHub.
 #>
 param(
-  [switch]$SkipNsis
+  [switch]$SkipNsis,
+  [switch]$SkipFrontendBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,9 +59,34 @@ try {
 
   # 1 & 2. Build production frontend (dist/) + Release Rust binary + NSIS installer in one single LTO pass!
   if (-not $SkipNsis) {
-    Write-Host "`n[1/3] Building frontend dist/, Release Rust binary & Windows NSIS Setup installer..." -ForegroundColor Yellow
-    pnpm exec tauri build --bundles nsis
-    if ($LASTEXITCODE -ne 0) { throw "Tauri NSIS Release build failed (exit $LASTEXITCODE)" }
+    $TauriBin = $null
+    $TauriCandidates = @(
+      (Join-Path $ProjectRoot 'node_modules\.bin\tauri.CMD'),
+      (Join-Path $RepoRoot 'echo-music-mobile\node_modules\.bin\tauri.CMD')
+    )
+    foreach ($cand in $TauriCandidates) {
+      if (Test-Path $cand) { $TauriBin = $cand; break }
+    }
+    $tauriArgs = @('build', '--bundles', 'nsis')
+    $skipCfgPath = $null
+    if ($SkipFrontendBuild) {
+      $skipCfgPath = Join-Path $env:TEMP "melune-tauri-skipbuild-$PID.json"
+      Set-Content -Path $skipCfgPath -Value '{"build":{"beforeBuildCommand":""}}' -Encoding ASCII
+      $tauriArgs += @('--config', $skipCfgPath)
+    }
+    Write-Host "`n[1/3] Building Release Rust binary & Windows NSIS Setup installer..." -ForegroundColor Yellow
+    try {
+      if ($TauriBin) {
+        & $TauriBin @tauriArgs
+      } else {
+        pnpm exec tauri @tauriArgs
+      }
+      if ($LASTEXITCODE -ne 0) { throw "Tauri NSIS Release build failed (exit $LASTEXITCODE)" }
+    } finally {
+      if ($skipCfgPath -and (Test-Path $skipCfgPath)) {
+        Remove-Item -Force $skipCfgPath -ErrorAction SilentlyContinue
+      }
+    }
   } else {
     Write-Host "`n[1/3] Building production frontend bundle (dist/)..." -ForegroundColor Yellow
     pnpm build

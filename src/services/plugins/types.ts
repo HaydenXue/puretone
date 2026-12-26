@@ -196,6 +196,20 @@ export interface MeluneAudioResolverProvider {
 
 export type MeluneLyricFilter = (lyrics: ParsedLyrics, song: Song) => ParsedLyrics | Promise<ParsedLyrics>;
 
+export interface PluginLyricPayload {
+  lyric: string;
+  tlyric?: string;
+  rlyric?: string;
+  crlyric?: string;
+  sourceLabel?: string;
+}
+
+export interface MeluneLyricProvider {
+  id?: string;
+  label?: string;
+  getLyrics: (song: Song) => Promise<PluginLyricPayload | null> | PluginLyricPayload | null;
+}
+
 export interface MeluneLandscapeStageOptions {
   gap?: number;
   showTileCaptions?: boolean;
@@ -891,6 +905,7 @@ export interface MelunePluginContext {
   readonly registerSourceWorkspaceProvider?: (provider: MeluneSourceWorkspaceProvider) => void;
   readonly registerAudioEffect?: (handler: MeluneAudioEffectHandler) => void;
   readonly registerLyricFilter: (filter: MeluneLyricFilter) => void;
+  readonly registerLyricProvider?: (provider: MeluneLyricProvider) => void;
   readonly registerLyricStyle: (preset: MeluneLyricStylePreset) => void;
   readonly registerLandscapeStage: (preset: MeluneLandscapeStagePreset) => void;
   readonly clearLandscapeStages?: () => void;

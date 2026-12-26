@@ -553,8 +553,10 @@ async function activatePcConnectRuntime() {
   emitPcConnectSnapshotNow();
   void connect.syncPcLocalLibraryToNas();
   connectSnapTimer = setInterval(() => {
+    // Issue #105: Zero snapshot serialization overhead when no mobile/TV peer is connected
+    if (!connect.hasLivePeers) return;
     emitPcConnectSnapshotNow(false);
-  }, 500);
+  }, 850);
 }
 
 let cachedPcStatsEnvelopeJson = '';

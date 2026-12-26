@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Capacitor } from '@capacitor/core';
 import QRCode from 'qrcode';
 import { Icon } from '@iconify/vue';
 import iconRadio from '@iconify/icons-tabler/radio';
@@ -17,21 +18,30 @@ import iconArrowLeft from '@iconify/icons-tabler/arrow-left';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconUser from '@iconify/icons-tabler/user';
 import iconX from '@iconify/icons-tabler/x';
+import iconDownload from '@iconify/icons-tabler/download';
+import iconExternalLink from '@iconify/icons-tabler/external-link';
+import iconShieldCheck from '@iconify/icons-tabler/shield-check';
+import iconSparkles from '@iconify/icons-tabler/sparkles';
 import type { EqPresetId } from '@/constants/audioEq';
 import type { CloudSongItem, PlayMode, PlaylistSummary, SleepTimerMode, Song } from '@/types/music';
 import { kugouApi, type PersonalFmMode, type RankChartSummary } from '@/services/kugou/kugouEngine';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
-import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore, type AccentThemeMode, type LyricFontSize, type TransitionModeId } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
-import { checkForAppUpdate, FALLBACK_APP_VERSION, getCurrentAppVersion } from '@/services/update/updateService';
+import {
+  checkForAppUpdate,
+  FALLBACK_APP_VERSION,
+  formatBytes,
+  getCurrentAppVersion,
+  resolveFastestBrowserDownloadUrl,
+} from '@/services/update/updateService';
 import { useConnectStore } from '@/services/sync/meluneConnectService';
 import { loadFullPlaylistWithSnapshot } from '@/services/playback/fullTrackLoader';
 import { useProgressiveRenderLimit } from '@/composables/useProgressiveRenderLimit';
 import { echoSystem } from '@/native/echoSystem';
-import type { UiFormFactorOverride } from '@/platform/runtime';
+import { cleanChangelogLineText, parseStructuredChangelog } from '@/utils/changelogParser';
 import PureToneMark from '@/components/PureToneMark.vue';
 import MeluneBrandAboutCard from '@/components/MeluneBrandAboutCard.vue';
 import { resolveSeasonalMoment } from '@/utils/seasonalMoments';
@@ -46,7 +56,6 @@ type TvModalId = '' | 'login' | 'remote';
 const accounts = useAccountsStore();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
-const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const connect = useConnectStore();
@@ -79,13 +88,208 @@ const tvScreensaverChoices = [
 
 const tvSearchSourceId = ref('kugou');
 const tvSearching = ref(false);
-const tvSearchSources = computed(() => [
-  { id: 'kugou', label: '酷狗曲库' },
-  ...plugins.searchProviders.map((sp) => ({
-    id: sp.id,
-    label: sp.label,
-  })),
-]);
+const tvSearchSources = computed(() => [{ id: 'kugou', label: '酷狗曲库' }]);
+
+// Native 10-Foot TV OTA Update Modal state
+const tvUpdateInfo = computed(() => ui.updateReleaseInfo);
+const isNativeAndroidTv = computed(() => Capacitor.isNativePlatform());
+const tvUpdateDownloading = ref(false);
+const tvUpdateCancelling = ref(false);
+const tvUpdateSwitchingNode = ref(false);
+const tvUpdateProgressPct = ref(0);
+const tvUpdateDownloadedText = ref('');
+const tvUpdateSpeedText = ref('');
+const tvUpdateNodeLabel = ref('');
+const tvUpdateSkippedNodes = ref<string[]>([]);
+const tvUpdateError = ref('');
+const tvUpdateCompleted = ref(false);
+let unsubTvUpdateProgress: (() => void) | null = null;
+let tvUpdateListenerPromise: Promise<void> | null = null;
+
+const tvUpdateNotesLines = computed(() => {
+  const raw = String(tvUpdateInfo.value?.releaseNotes || '').trim();
+  if (!raw) return ['包含电视端常规体验优化与问题修复。'];
+  const parsed = parseStructuredChangelog(raw);
+  const lines: string[] = [];
+  if (parsed.headline) {
+    lines.push(parsed.headline);
+  }
+  for (const h of parsed.highlights) {
+    const line = h.detail ? `${h.title}：${h.detail}` : h.title;
+    if (line && !lines.includes(line)) lines.push(line);
+  }
+  for (const g of parsed.groups) {
+    for (const item of g.items) {
+      const line = item.detail ? `${item.title}：${item.detail}` : item.title;
+      if (line && !lines.includes(line)) lines.push(line);
+    }
+  }
+  if (!lines.length) {
+    return raw
+      .split(/\r?\n/)
+      .map((l) => cleanChangelogLineText(l.replace(/^#+\s*/, '').replace(/^[-*•]\s*/, '')))
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+  return lines.slice(0, 8);
+});
+
+async function ensureTvUpdateProgressListener(): Promise<void> {
+  if (unsubTvUpdateProgress) return;
+  if (!tvUpdateListenerPromise) {
+    tvUpdateListenerPromise = echoSystem
+      .onUpdateDownloadProgress((ev) => {
+        if (ev.sourceLabel) tvUpdateNodeLabel.value = ev.sourceLabel;
+        if (ev.cancelled) {
+          if (tvUpdateSwitchingNode.value) return;
+          tvUpdateDownloading.value = false;
+          tvUpdateCancelling.value = false;
+          tvUpdateProgressPct.value = 0;
+          tvUpdateDownloadedText.value = '';
+          tvUpdateSpeedText.value = '';
+          tvUpdateError.value = '';
+          ui.showToast('已取消电视版更新下载');
+          void nextTick(() => focusFirstInScope('[data-tv-update-primary-btn]'));
+          return;
+        }
+        if (ev.error) {
+          tvUpdateDownloading.value = false;
+          tvUpdateCancelling.value = false;
+          tvUpdateSpeedText.value = '';
+          tvUpdateError.value = ev.error;
+          void nextTick(() => focusFirstInScope('[data-tv-update-primary-btn]'));
+          return;
+        }
+        tvUpdateProgressPct.value = Math.max(0, Math.min(100, Number(ev.percent || 0)));
+        if (ev.totalBytes > 0) {
+          tvUpdateDownloadedText.value = `${formatBytes(ev.downloadedBytes)} / ${formatBytes(ev.totalBytes)}`;
+        } else if (ev.downloadedBytes > 0) {
+          tvUpdateDownloadedText.value = formatBytes(ev.downloadedBytes);
+        }
+        if (ev.speedBytesPerSec && ev.speedBytesPerSec > 0 && !ev.done) {
+          tvUpdateSpeedText.value = `${formatBytes(ev.speedBytesPerSec)}/s`;
+        } else if (ev.done) {
+          tvUpdateSpeedText.value = '';
+        }
+        if (ev.done) {
+          tvUpdateDownloading.value = false;
+          tvUpdateCancelling.value = false;
+          tvUpdateCompleted.value = true;
+          ui.showToast('电视版安装包校验通过，请在系统弹窗中确认安装', 3200);
+          void nextTick(() => focusFirstInScope('[data-tv-update-later-btn], [data-tv-update-primary-btn]'));
+        }
+      })
+      .then((unsub) => {
+        unsubTvUpdateProgress = unsub;
+      })
+      .finally(() => {
+        tvUpdateListenerPromise = null;
+      });
+  }
+  await tvUpdateListenerPromise;
+}
+
+function resetTvUpdateState() {
+  tvUpdateDownloading.value = false;
+  tvUpdateCancelling.value = false;
+  tvUpdateSwitchingNode.value = false;
+  tvUpdateProgressPct.value = 0;
+  tvUpdateDownloadedText.value = '';
+  tvUpdateSpeedText.value = '';
+  tvUpdateNodeLabel.value = '';
+  tvUpdateSkippedNodes.value = [];
+  tvUpdateError.value = '';
+  tvUpdateCompleted.value = false;
+}
+
+function dismissTvUpdateModal() {
+  if (tvUpdateDownloading.value) return;
+  ui.updateReleaseInfo = null;
+}
+
+async function startTvUpdateDownload(skipOverride?: string[]) {
+  const info = tvUpdateInfo.value;
+  if (!info || (tvUpdateDownloading.value && !skipOverride)) return;
+  tvUpdateError.value = '';
+  tvUpdateCompleted.value = false;
+
+  const candidates = info.downloadCandidates?.length
+    ? info.downloadCandidates
+    : info.apkUrl
+      ? [{ url: info.apkUrl, label: 'GitHub 直连' }]
+      : [];
+
+  if (!isNativeAndroidTv.value || !candidates.length) {
+    const picked = await resolveFastestBrowserDownloadUrl(candidates, info.apkUrl || info.htmlUrl);
+    await echoSystem.openExternalUrl(picked.url);
+    ui.showToast(
+      picked.probed ? `已通过「${picked.label}」打开电视版下载链接` : '已打开电视版下载链接',
+      2600,
+    );
+    return;
+  }
+
+  const activeSkips = skipOverride ?? tvUpdateSkippedNodes.value;
+  await ensureTvUpdateProgressListener();
+  tvUpdateDownloading.value = true;
+  tvUpdateCancelling.value = false;
+  tvUpdateProgressPct.value = 1;
+  tvUpdateDownloadedText.value = '';
+  tvUpdateSpeedText.value = '';
+  tvUpdateNodeLabel.value = '正在测速优选最快国内镜像…';
+  void nextTick(() => focusFirstInScope('[data-tv-update-cancel-btn], [data-tv-update-switch-node]'));
+
+  const res = await echoSystem.downloadAndInstallApk({
+    url: candidates[0].url,
+    candidates,
+    fileName: info.apkFileName || `MELUNE-v${info.latestVersion}-TV.apk`,
+    expectedSha256: info.apkSha256,
+    expectedSizeBytes: info.apkSizeBytes || 0,
+    skipLabels: activeSkips.length ? activeSkips : undefined,
+  });
+  if (!res.started) {
+    tvUpdateDownloading.value = false;
+    tvUpdateCancelling.value = false;
+    if (res.message) {
+      tvUpdateError.value = res.message;
+      ui.showToast(res.message, 3200);
+    }
+    void nextTick(() => focusFirstInScope('[data-tv-update-primary-btn]'));
+  }
+}
+
+async function switchTvUpdateMirrorNode() {
+  const info = tvUpdateInfo.value;
+  if (!info || !tvUpdateDownloading.value || tvUpdateSwitchingNode.value) return;
+  tvUpdateSwitchingNode.value = true;
+  const cur = tvUpdateNodeLabel.value.trim();
+  const nextSkips = [...tvUpdateSkippedNodes.value];
+  if (cur && !cur.includes('测速') && !nextSkips.includes(cur)) {
+    nextSkips.push(cur);
+  }
+  const totalNodes = info.downloadCandidates?.length || 1;
+  if (nextSkips.length >= totalNodes) {
+    nextSkips.length = 0;
+  }
+  tvUpdateSkippedNodes.value = nextSkips;
+  await echoSystem.cancelUpdateDownload();
+  setTimeout(() => {
+    tvUpdateSwitchingNode.value = false;
+    void startTvUpdateDownload(nextSkips);
+  }, 220);
+}
+
+async function cancelTvUpdateDownload() {
+  if (!tvUpdateDownloading.value || tvUpdateCancelling.value) return;
+  tvUpdateCancelling.value = true;
+  await echoSystem.cancelUpdateDownload();
+  tvUpdateDownloading.value = false;
+  tvUpdateCancelling.value = false;
+  tvUpdateProgressPct.value = 0;
+  tvUpdateDownloadedText.value = '';
+  tvUpdateSpeedText.value = '';
+  void nextTick(() => focusFirstInScope('[data-tv-update-primary-btn]'));
+}
 
 const tvRemoteConnected = computed(() => Boolean(connect.hasLivePeers || connect.isHostOnline));
 const tvConnectedPeerCount = computed(() => Number(connect.hostInfo?.connectedClients?.length || 0));
@@ -295,13 +499,6 @@ const fmModes: Array<{ id: PersonalFmMode; label: string; sub: string }> = [
   { id: 'radio', label: '轻缓氛围 FM', sub: '下午茶与夜晚放松轻音乐' },
 ];
 
-const formFactorChoices: Array<{ id: UiFormFactorOverride; label: string }> = [
-  { id: 'auto', label: '自动识别' },
-  { id: 'tv', label: '电视大屏' },
-  { id: 'car', label: '车机驾驶舱' },
-  { id: 'mobile', label: '手机平板' },
-];
-
 const tvEqChoices: Array<{ id: Exclude<EqPresetId, 'custom'>; label: string }> = [
   { id: 'flat', label: '原声直出' },
   { id: 'live', label: '客厅影院环绕' },
@@ -313,7 +510,7 @@ const tvEqChoices: Array<{ id: Exclude<EqPresetId, 'custom'>; label: string }> =
 const tvSettingsTabs: Array<{ id: TvSettingsTabId; label: string }> = [
   { id: 'audio', label: '音频与音效' },
   { id: 'lyrics', label: '歌词与大屏' },
-  { id: 'timer', label: '睡眠与形态' },
+  { id: 'timer', label: '睡眠与系统' },
   { id: 'about', label: '更新与关于' },
 ];
 
@@ -337,14 +534,6 @@ const tvSleepChoices: Array<{ id: SleepTimerMode; label: string }> = [
   { id: '30', label: '30 分钟' },
   { id: '60', label: '60 分钟' },
 ];
-
-function selectTvFormFactor(mode: UiFormFactorOverride) {
-  ui.clearFormFactorRevertTimer();
-  settings.uiFormFactorMode = mode;
-  if (mode === 'mobile' || mode === 'auto') {
-    ui.showToast('已切换界面形态');
-  }
-}
 
 const featuredHeroCover = computed(
   () =>
@@ -571,21 +760,51 @@ function handleMainHorizontalNav(
 
 const { focusFirstInScope, focusElement, getCurrentFocusedElement } = useSpatialNav({
   rootRef,
-  isOverlayOpen: () => ktvOpen.value || activeModal.value !== '' || exitConfirmOpen.value,
+  isOverlayOpen: () =>
+    ktvOpen.value || activeModal.value !== '' || exitConfirmOpen.value || Boolean(ui.updateReleaseInfo),
   isBlockedByGlobalModal: () => ui.complianceModalOpen,
   onFocusChange: (el) => {
     if (!el || activeModal.value || ktvOpen.value || exitConfirmOpen.value || ui.updateReleaseInfo) return;
+    lastDpadKeyAt = Date.now();
+    // Issue #106: Auto-scroll Home canvas back to the very top when focus returns to topbar or hero banner!
+    const canvasEl = rootRef.value?.querySelector<HTMLElement>('.tv-canvas');
+    if (canvasEl && (el.closest('[data-tv-zone="topbar"]') || el.closest('.tv-editorial-hero'))) {
+      if (canvasEl.scrollTop > 0) {
+        try {
+          canvasEl.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch {
+          canvasEl.scrollTop = 0;
+        }
+      }
+    }
     const navId = el.getAttribute('data-tv-nav') as TvSectionId | null;
     if (navId && (navId === 'home' || navId === 'fm' || navId === 'library' || navId === 'cloud' || navId === 'search')) {
       scheduleNavFocusSwitch(navId);
       return;
     }
+    if (el.closest('[data-tv-zone="topbar"]')) {
+      clearFocusSwitchTimers();
+    }
     const settingsTabId = el.getAttribute('data-tv-settings-tab') as TvSettingsTabId | null;
-    if (settingsTabId && (settingsTabId === 'audio' || settingsTabId === 'lyrics' || settingsTabId === 'timer' || settingsTabId === 'about')) {
+    if (
+      settingsTabId &&
+      (settingsTabId === 'audio' ||
+        settingsTabId === 'lyrics' ||
+        settingsTabId === 'timer' ||
+        settingsTabId === 'about')
+    ) {
       scheduleSettingsTabFocusSwitch(settingsTabId);
     }
   },
   onKeyIntercept: (rawKey, originalEvent) => {
+    if (
+      rawKey === 'ArrowUp' ||
+      rawKey === 'ArrowDown' ||
+      rawKey === 'ArrowLeft' ||
+      rawKey === 'ArrowRight'
+    ) {
+      lastDpadKeyAt = Date.now();
+    }
     if (ktvOpen.value && !activeModal.value && !ui.updateReleaseInfo) {
       return Boolean(ktvStageRef.value?.handleRemoteKey?.(rawKey, originalEvent));
     }
@@ -610,15 +829,35 @@ const { focusFirstInScope, focusElement, getCurrentFocusedElement } = useSpatial
 });
 
 watch(
-  () => Boolean(ui.updateReleaseInfo),
-  (open) => {
-    setTimeout(() => {
-      focusFirstInScope(open ? '[data-tv-autofocus]' : '[data-tv-hero-play]');
-    }, 110);
+  tvUpdateInfo,
+  async (val) => {
+    resetTvUpdateState();
+    if (val) {
+      await ensureTvUpdateProgressListener();
+      void nextTick(() => focusFirstInScope('[data-tv-update-primary-btn]'));
+      setTimeout(() => {
+        if (ui.updateReleaseInfo) focusFirstInScope('[data-tv-update-primary-btn]');
+      }, 120);
+    } else {
+      setTimeout(() => {
+        focusFirstInScope(
+          ktvOpen.value ? '[data-tv-autofocus]' : '[data-tv-check-update-btn], [data-tv-hero-play]',
+        );
+      }, 110);
+    }
   },
+  { immediate: true },
 );
 
 function handleTvBackPress(): boolean {
+  if (ui.updateReleaseInfo) {
+    if (tvUpdateDownloading.value) {
+      ui.showToast('正在下载电视版安装包，如需中断请按「取消下载」', 2000);
+      return true;
+    }
+    dismissTvUpdateModal();
+    return true;
+  }
   if (exitConfirmOpen.value) {
     exitConfirmOpen.value = false;
     void nextTick(() => focusFirstInScope('[data-tv-hero-play], [data-tv-nav="home"]'));
@@ -735,7 +974,9 @@ async function openRemoteModal() {
     if (activeModal.value === 'remote') focusFirstInScope('[data-tv-modal-close]');
   }, 140);
   try {
-    await echoSystem.setLanHostDeviceName('MELUNE 客厅电视');
+    if (ui.detectedFormFactor === 'tv') {
+      await echoSystem.setLanHostDeviceName('弥音客厅电视');
+    }
     const info = await echoSystem.startLanHost();
     const hostIp = String(info?.hostIp || connect.hostInfo?.hostIp || '192.168.1.100');
     const port = Number(info?.port || connect.hostInfo?.port || 28640);
@@ -981,18 +1222,7 @@ async function runTvSearch(keyword?: string) {
   searchQuery.value = kw;
   tvSearching.value = true;
   try {
-    if (tvSearchSourceId.value !== 'kugou') {
-      const exists = plugins.searchProviders.some((p) => p.id === tvSearchSourceId.value);
-      if (exists) {
-        const res = await plugins.searchViaProvider(tvSearchSourceId.value, kw, 1, 20).catch(() => ({
-          songs: [] as Song[],
-          total: 0,
-        }));
-        searchResults.value = res.songs;
-        return;
-      }
-      tvSearchSourceId.value = 'kugou';
-    }
+    tvSearchSourceId.value = 'kugou';
     const res = await kugouApi.searchSongs(kw, 1, 20).catch(() => ({ songs: [] as Song[] }));
     searchResults.value = res.songs;
   } finally {
@@ -1086,6 +1316,9 @@ onUnmounted(() => {
   playlistAbortSignal.aborted = true;
   cloudAbortSignal.aborted = true;
   stopLoginPoll();
+  unsubTvUpdateProgress?.();
+  unsubTvUpdateProgress = null;
+  tvUpdateListenerPromise = null;
   if (clockTickTimer) {
     clearInterval(clockTickTimer);
     clockTickTimer = null;
@@ -1194,9 +1427,9 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- Main Full-Width Cinema Viewport with tvOS Page & Chart Transitions -->
+    <!-- Main Full-Width Cinema Viewport (instant leave, smooth enter — zero mode="out-in" stall!) -->
     <main class="tv-canvas" data-tv-zone="main" @scroll.passive="onTvCanvasScroll">
-      <Transition name="tv-page-swap" mode="out-in">
+      <Transition name="tv-page-swap">
       <!-- HOME: Chart Drill-In OR Editorial Hero Banner + Dual Borderless Square Poster Shelves -->
       <div v-if="activeSection === 'home'" :key="activeChart ? `chart-${activeChart.rankId}` : 'home-main'">
         <template v-if="activeChart">
@@ -1832,37 +2065,8 @@ onUnmounted(() => {
 
       <!-- SETTINGS: Complete Dual-Pane Apple TV Settings + Official Brand & Author Card -->
       <div v-else-if="activeSection === 'settings'" key="settings" data-tv-settings-page>
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div class="flex items-center justify-between gap-3 mb-3">
           <h2 class="tv-shelf-header !mb-0">电视偏好设置</h2>
-          <div class="flex flex-wrap items-center gap-2" data-tv-quick-form-factor>
-            <button
-              type="button"
-              class="tv-util-pill tv-focusable"
-              data-tv-focusable
-              data-tv-switch-car
-              @click="selectTvFormFactor('car')"
-            >
-              切回车机模式
-            </button>
-            <button
-              type="button"
-              class="tv-util-pill tv-focusable"
-              data-tv-focusable
-              data-tv-switch-mobile
-              @click="selectTvFormFactor('mobile')"
-            >
-              切回手机/平板
-            </button>
-            <button
-              type="button"
-              class="tv-util-pill tv-focusable"
-              data-tv-focusable
-              data-tv-switch-auto
-              @click="selectTvFormFactor('auto')"
-            >
-              恢复自动识别
-            </button>
-          </div>
         </div>
         <div class="tv-settings-layout">
           <aside class="tv-settings-rail">
@@ -2020,8 +2224,51 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- Tab 3: Sleep Timer & Form Factor -->
+            <!-- Tab 3: Sleep Timer, Built-In MELUNE Connect & Keep-Alive -->
             <div v-else-if="activeSettingsTab === 'timer'" class="tv-settings-stack">
+              <div class="tv-settings-card" data-tv-connect-card>
+                <div class="flex items-center justify-between gap-3 flex-wrap">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="tv-settings-label !mb-0">弥音接力 · 手机扫码点歌（内置）</span>
+                      <span
+                        class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                        :class="
+                          tvRemoteConnected
+                            ? 'bg-emerald-500/22 text-emerald-300'
+                            : 'bg-white/12 text-white/75'
+                        "
+                      >
+                        {{
+                          tvConnectedPeerCount > 0
+                            ? `已连接 ${tvConnectedPeerCount} 台手机`
+                            : tvRemoteConnected
+                              ? '接力服务已就绪'
+                              : '原生内置 · 免插件'
+                        }}
+                      </span>
+                    </div>
+                    <div class="text-[12.5px] text-white/62 mt-1">
+                      {{
+                        tvConnectedPeerCount > 0
+                          ? `当前已连接 ${tvConnectedPeerCount} 台手机，支持客厅远程点歌、推队列与 KTV 伴奏遥控`
+                          : '无需安装扩展插件，使用手机端弥音扫一扫即可把客厅电视变成无线点歌台'
+                      }}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="tv-btn-white tv-focusable shrink-0"
+                    data-tv-focusable
+                    data-tv-connect-open-qr
+                    @click="openRemoteModal"
+                  >
+                    <Icon :icon="iconQrcode" class="w-4 h-4" />
+                    <span>打开扫码点歌二维码</span>
+                  </button>
+                </div>
+              </div>
+
               <div class="tv-settings-card">
                 <div class="tv-settings-label">
                   客厅睡眠定时
@@ -2063,23 +2310,6 @@ onUnmounted(() => {
                     @click="openTvBatteryKeepAlive"
                   >
                     {{ tvBatteryIgnored ? '电池白名单：已开启' : '去开启电池优化白名单' }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="tv-settings-card">
-                <div class="tv-settings-label">界面形态切换</div>
-                <div class="flex flex-wrap gap-2.5">
-                  <button
-                    v-for="opt in formFactorChoices"
-                    :key="opt.id"
-                    type="button"
-                    class="tv-btn-glass tv-focusable"
-                    :class="{ '!bg-white !text-[#090a0f]': settings.uiFormFactorMode === opt.id }"
-                    data-tv-focusable
-                    @click="selectTvFormFactor(opt.id)"
-                  >
-                    {{ opt.label }}
                   </button>
                 </div>
               </div>
@@ -2134,14 +2364,23 @@ onUnmounted(() => {
 
     <!-- Subtle 10-Foot Remote Key Legend -->
     <div
-      class="relative z-5 px-6 pt-1.5 flex items-center justify-between text-[11.5px] text-white/46 select-none shrink-0"
+      class="relative z-5 px-3 pt-1.5 flex items-center justify-between gap-3 text-[11.5px] text-white/46 select-none shrink-0 min-w-0"
       data-tv-key-legend
     >
-      <span>遥控器：方向键选歌 · 确定直进大屏 · 顶栏「正在播放」一键回全屏 · 返回上级</span>
-      <span class="font-mono">{{ tvVersionLabel }}</span>
+      <span class="truncate min-w-0">遥控器：方向键选歌 · 确定直进大屏 · 顶栏「正在播放」一键回全屏 · 返回上级</span>
+      <span class="font-mono shrink-0">{{ tvVersionLabel }}</span>
     </div>
 
-    <!-- Centered tvOS Frosted Glass Modal for QR Login OR Phone-to-TV Remote -->
+    <TvNowPlayingStage
+      ref="ktvStageRef"
+      :open="ktvOpen"
+      :screensaver-idle-mins="tvScreensaverMins"
+      @close="ktvOpen = false"
+      @open-remote="openRemoteModal"
+      @focus-controls="(sel) => focusFirstInScope(sel || '[data-tv-stage-play-btn]')"
+    />
+
+    <!-- Centered tvOS Frosted Glass Modal for QR Login OR Native Built-In Phone-to-TV Remote -->
     <Transition name="tv-modal-pop" appear>
     <div v-if="activeModal" class="tv-modal-scrim" data-tv-scope="overlay">
       <div class="tv-modal-card">
@@ -2157,13 +2396,13 @@ onUnmounted(() => {
 
         <div class="flex-1 min-w-0 space-y-3">
           <div class="text-[22px] font-extrabold text-white">
-            {{ activeModal === 'login' ? '手机扫码登录弥音 TV' : '手机无线遥控客厅点歌' }}
+            {{ activeModal === 'login' ? '手机扫码登录弥音 TV' : '弥音接力 · 手机扫码点歌' }}
           </div>
           <p class="text-[14px] text-white/72 m-0 leading-relaxed">
             {{
               activeModal === 'login'
                 ? loginQrStatus
-                : '在手机端打开 弥音 → 弥音接力 → 扫一扫，即可把客厅电视当无线点歌台，远程选歌、推队列、切 KTV 伴奏。'
+                : '电视端已原生内置「弥音接力」（免插件）。在手机端打开 弥音 → 弥音接力 → 扫一扫，即可把客厅电视当无线点歌台，远程选歌、推队列、切 KTV 伴奏。'
             }}
           </p>
           <div v-if="activeModal === 'remote'" class="flex flex-wrap gap-2 text-[13px] font-mono">
@@ -2231,13 +2470,152 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <TvNowPlayingStage
-      ref="ktvStageRef"
-      :open="ktvOpen"
-      :screensaver-idle-mins="tvScreensaverMins"
-      @close="ktvOpen = false"
-      @open-remote="openRemoteModal"
-      @focus-controls="(sel) => focusFirstInScope(sel || '[data-tv-stage-play-btn]')"
-    />
+    <!-- 10-Foot D-Pad Navigable TV OTA Update Modal (Rendered last so it always wins overlay focus) -->
+    <Transition name="tv-modal-pop" appear>
+      <div
+        v-if="tvUpdateInfo"
+        class="tv-modal-scrim tv-update-scrim"
+        data-tv-scope="overlay"
+        data-tv-update-modal
+      >
+        <div class="tv-modal-card tv-update-card">
+          <div class="tv-update-head">
+            <PureToneMark :size="44" class="rounded-[12px] shrink-0" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="tv-update-title">
+                  发现弥音 TV 新版本 · v{{ tvUpdateInfo.latestVersion }}
+                </h2>
+                <span
+                  v-if="tvUpdateInfo.isPrerelease"
+                  class="px-2 py-0.5 rounded-full bg-amber-400/22 text-amber-200 text-[11px] font-extrabold tracking-wide uppercase shrink-0"
+                >
+                  BETA
+                </span>
+              </div>
+              <div class="tv-update-badges">
+                <span class="tv-update-badge font-mono" data-tv-update-pkg-badge>
+                  {{ tvUpdateInfo.apkFileName || 'MELUNE-TV.apk' }}
+                  <template v-if="tvUpdateInfo.apkSizeBytes"> · {{ formatBytes(tvUpdateInfo.apkSizeBytes) }}</template>
+                </span>
+                <span class="tv-update-badge is-mirror">
+                  <Icon :icon="iconShieldCheck" class="w-3.5 h-3.5 shrink-0" />
+                  <span class="truncate">{{ tvUpdateNodeLabel || tvUpdateInfo.checkedVia || '智能国内镜像加速' }}</span>
+                </span>
+                <span class="tv-update-badge">
+                  当前 v{{ tvUpdateInfo.currentVersion }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tv-update-notes-box" data-tv-update-notes>
+            <div class="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wider text-white/60 mb-1.5">
+              <Icon :icon="iconSparkles" class="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>版本更新亮点</span>
+            </div>
+            <ul class="tv-update-notes-list">
+              <li v-for="(line, idx) in tvUpdateNotesLines" :key="`tv-note-${idx}`" class="tv-update-note-item">
+                <span class="tv-update-note-dot" aria-hidden="true" />
+                <span class="min-w-0 flex-1">{{ line }}</span>
+              </li>
+            </ul>
+          </div>
+
+          <div
+            v-if="tvUpdateDownloading || tvUpdateProgressPct > 0 || tvUpdateError || tvUpdateCompleted"
+            class="tv-update-progress-box"
+            data-tv-update-progress
+          >
+            <div class="flex items-center justify-between gap-2 text-[12.5px] font-semibold">
+              <span class="text-white/92 truncate">
+                {{
+                  tvUpdateError
+                    ? tvUpdateError
+                    : tvUpdateCompleted || tvUpdateProgressPct >= 100
+                      ? '安装包校验通过，请在电视系统弹窗中确认安装'
+                      : tvUpdateNodeLabel || '正在测速优选最快国内镜像…'
+                }}
+              </span>
+              <span v-if="!tvUpdateError" class="text-white font-mono tabular-nums shrink-0">
+                {{ tvUpdateProgressPct }}%
+                <template v-if="tvUpdateSpeedText"> · {{ tvUpdateSpeedText }}</template>
+              </span>
+            </div>
+            <div v-if="!tvUpdateError" class="tv-update-progress-track">
+              <div
+                class="tv-update-progress-fill"
+                :style="{ width: `${Math.max(3, tvUpdateProgressPct)}%` }"
+              />
+            </div>
+            <div v-if="tvUpdateDownloadedText && !tvUpdateError" class="text-[11.5px] text-white/60 font-mono tabular-nums">
+              {{ tvUpdateDownloadedText }}
+            </div>
+          </div>
+
+          <div class="tv-update-actions">
+            <button
+              type="button"
+              class="tv-btn-white tv-focusable flex-1 justify-center"
+              :class="{ 'opacity-65': tvUpdateDownloading }"
+              :disabled="tvUpdateDownloading"
+              data-tv-focusable
+              data-tv-autofocus
+              data-tv-update-primary-btn
+              @click="startTvUpdateDownload()"
+            >
+              <Icon :icon="isNativeAndroidTv ? iconDownload : iconExternalLink" class="w-4.5 h-4.5 shrink-0" />
+              <span>
+                {{
+                  tvUpdateDownloading
+                    ? `正在下载 TV 版 (${tvUpdateProgressPct}%)…`
+                    : isNativeAndroidTv
+                      ? '立即下载并安装 TV 版'
+                      : '打开下载链接'
+                }}
+              </span>
+            </button>
+
+            <button
+              v-if="tvUpdateDownloading && (tvUpdateInfo.downloadCandidates?.length || 0) > 1"
+              type="button"
+              class="tv-btn-glass tv-focusable shrink-0"
+              data-tv-focusable
+              data-tv-update-switch-node
+              @click="switchTvUpdateMirrorNode"
+            >
+              <Icon :icon="iconRefresh" class="w-4 h-4 shrink-0" />
+              <span>切换线路</span>
+            </button>
+
+            <button
+              v-if="tvUpdateDownloading"
+              type="button"
+              class="tv-btn-glass tv-focusable shrink-0"
+              :disabled="tvUpdateCancelling"
+              data-tv-focusable
+              data-tv-update-cancel-btn
+              @click="cancelTvUpdateDownload"
+            >
+              <Icon :icon="iconX" class="w-4 h-4 shrink-0" />
+              <span>{{ tvUpdateCancelling ? '取消中…' : '取消下载' }}</span>
+            </button>
+
+            <button
+              v-else
+              type="button"
+              class="tv-btn-glass tv-focusable shrink-0"
+              data-tv-focusable
+              data-tv-modal-close
+              data-tv-update-later-btn
+              @click="dismissTvUpdateModal"
+            >
+              <Icon :icon="iconX" class="w-4 h-4 shrink-0" />
+              <span>稍后再说</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>

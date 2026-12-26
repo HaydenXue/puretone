@@ -35,7 +35,9 @@ import type {
   MeluneKaraokeMode,
   MeluneLandscapeStagePreset,
   MeluneLyricFilter,
+  MeluneLyricProvider,
   MeluneLyricStylePreset,
+  PluginLyricPayload,
   MeluneMediaDownloader,
   MelunePanelBadge,
   MelunePanelProvider,
@@ -290,6 +292,7 @@ interface LoadedPluginEntry {
   searchProviders: MeluneSearchProvider[];
   sourceWorkspaceProvider: MeluneSourceWorkspaceProvider | null;
   lyricFilters: MeluneLyricFilter[];
+  lyricProviders: MeluneLyricProvider[];
   landscapeStages: MeluneLandscapeStagePreset[];
   lyricStyles: MeluneLyricStylePreset[];
   panelProvider: MelunePanelProvider | null;
@@ -444,6 +447,7 @@ class MelunePluginRuntime {
       searchProviders: [],
       sourceWorkspaceProvider: null,
       lyricFilters: [],
+      lyricProviders: [],
       landscapeStages: [],
       lyricStyles: [],
       panelProvider: null,
@@ -1171,6 +1175,15 @@ class MelunePluginRuntime {
         this.assertPermission(id, granted, 'lyric.filter');
         entry.lyricFilters.push(filter);
       },
+      registerLyricProvider: (provider: MeluneLyricProvider) => {
+        if (!granted.has('lyric.filter') && !granted.has('audio.resolver')) {
+          this.assertPermission(id, granted, 'lyric.filter');
+        }
+        if (provider && typeof provider.getLyrics === 'function') {
+          entry.lyricProviders.push(provider);
+          this.emitStatusChange();
+        }
+      },
       registerLyricStyle: (preset: MeluneLyricStylePreset) => {
         this.assertPermission(id, granted, 'lyric.style');
         if (!preset?.id || !preset?.label) return;
@@ -1303,6 +1316,7 @@ class MelunePluginRuntime {
       searchProviders: [],
       sourceWorkspaceProvider: null,
       lyricFilters: [],
+      lyricProviders: [],
       landscapeStages: [],
       lyricStyles: [],
       panelProvider: null,
@@ -1859,7 +1873,25 @@ class MelunePluginRuntime {
     return null;
   }
 
-  // ---- Lyric Filter Host Hooks ----
+  // ---- Lyric Provider & Filter Host Hooks ----
+
+  async fetchPluginLyrics(song: Song): Promise<PluginLyricPayload | null> {
+    if (this.safeMode || !song) return null;
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.lyricProviders.length) continue;
+      for (const provider of entry.lyricProviders) {
+        try {
+          const res = await provider.getLyrics(song);
+          if (res && (String(res.lyric || '').trim() || String(res.crlyric || '').trim())) {
+            return res;
+          }
+        } catch {
+          // isolate broken lyric provider
+        }
+      }
+    }
+    return null;
+  }
 
   async applyLyricFilters(lyrics: ParsedLyrics, song: Song): Promise<ParsedLyrics> {
     if (this.safeMode || !lyrics.lines.length) return lyrics;

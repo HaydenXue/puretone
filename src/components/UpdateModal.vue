@@ -14,6 +14,7 @@ import { isIosUiMode } from '@/platform/runtime';
 import {
   DEFAULT_IOS_ALTSTORE_SOURCE_URL,
   formatBytes,
+  resolveFastestBrowserDownloadUrl,
   skipUpdateVersion,
 } from '@/services/update/updateService';
 import PureToneMark from './PureToneMark.vue';
@@ -203,8 +204,15 @@ async function handleCancelDownload() {
 async function handleOpenBrowser() {
   if (!info.value) return;
   echoSystem.haptic('light');
-  const preferredUrl = info.value.downloadCandidates?.[0]?.url || info.value.apkUrl || info.value.htmlUrl;
-  await echoSystem.openExternalUrl(preferredUrl);
+  ui.showToast('正在优选当前网络最快的国内加速下载线路…', 1800);
+  const picked = await resolveFastestBrowserDownloadUrl(
+    info.value.downloadCandidates || [],
+    info.value.apkUrl || info.value.htmlUrl,
+  );
+  await echoSystem.openExternalUrl(picked.url);
+  if (picked.probed) {
+    ui.showToast(`已通过「${picked.label}」在浏览器打开下载`, 2400);
+  }
 }
 
 async function handleCopyIosSource() {

@@ -21,11 +21,25 @@ android {
         applicationId "com.xhd2005.puretone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 103
-        versionName "2.9.0-beta.2"
+        versionCode 104
+        versionName "2.9.0-beta.3"
+        buildConfigField "String", "MELUNE_EDITION", "\"mobile\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    flavorDimensions += ["edition"]
+    productFlavors {
+        mobile {
+            dimension "edition"
+            buildConfigField "String", "MELUNE_EDITION", "\"mobile\""
+        }
+        tv {
+            dimension "edition"
+            applicationIdSuffix ".tv"
+            buildConfigField "String", "MELUNE_EDITION", "\"tv\""
         }
     }
 

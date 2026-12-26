@@ -292,9 +292,42 @@
 
 - **开发者 / 插件共建 QQ 群**：`1057534066`（仅面向提交代码 PR、参与多端调试或编写 `melune-ext/v1` 纯净插件的开发者；**入群需填写你的 GitHub ID 及熟悉的技术栈/参与方向并由管理员核验**。日常使用交流、排障反馈或求资源请移步用户交流群 `1136216873`）
 
-<a href="https://github.com/HaydenXue/puretone/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=HaydenXue/puretone" alt="Contributors" />
-</a>
+### 🌟 社区代码贡献致谢 / Community PR Highlights
+
+| 贡献者 | PR | 核心贡献 |
+| --- | --- | --- |
+| [<img src="https://avatars.githubusercontent.com/u/45261950?v=4&s=48" width="24" height="24" alt="@heyiWF" /> **@heyiWF**](https://github.com/heyiWF) | [#102](https://github.com/HaydenXue/puretone/pull/102) | Android 端局域网原生 UPnP/DLNA 音频投放、渲染器状态同步与回归测试（Issue `#84`） |
+| [<img src="https://avatars.githubusercontent.com/u/373158973?v=4&s=48" width="24" height="24" alt="@kestrenuke" /> **@kestrenuke**](https://github.com/kestrenuke) | [#99](https://github.com/HaydenXue/puretone/pull/99) | 移动端网络音质设置面板简/繁/英三语本地化补全（Issue `#87`） |
+
+### 👥 全量代码贡献者（GitHub Actions 自动同步）
+
+<!-- CONTRIBUTORS:START -->
+<table>
+  <tr>
+    <td align="center" valign="top" width="118">
+      <a href="https://github.com/HaydenXue">
+        <img src="https://avatars.githubusercontent.com/u/66865050?v=4&s=128" width="60" height="60" alt="@HaydenXue" /><br />
+        <sub><b>@HaydenXue</b></sub>
+      </a><br />
+      <sub>136 commits</sub>
+    </td>
+    <td align="center" valign="top" width="118">
+      <a href="https://github.com/heyiWF">
+        <img src="https://avatars.githubusercontent.com/u/45261950?v=4&s=128" width="60" height="60" alt="@heyiWF" /><br />
+        <sub><b>@heyiWF</b></sub>
+      </a><br />
+      <sub>2 commits</sub>
+    </td>
+    <td align="center" valign="top" width="118">
+      <a href="https://github.com/kestrenuke">
+        <img src="https://avatars.githubusercontent.com/u/373158973?v=4&s=128" width="60" height="60" alt="@kestrenuke" /><br />
+        <sub><b>@kestrenuke</b></sub>
+      </a><br />
+      <sub>1 commit</sub>
+    </td>
+  </tr>
+</table>
+<!-- CONTRIBUTORS:END -->
 
 ## 📈 Star History & ⚖️ License
 

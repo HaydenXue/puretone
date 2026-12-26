@@ -489,6 +489,7 @@ export const usePlayerStore = defineStore('player', () => {
   let lastLiveLyricSent = '';
   let lastDesktopLyricKey = '';
   let lastStatSampleAt = 0;
+  let pendingOfficialDurationSec = 0;
   let activeTrackCacheKey = '';
   let activeTrackIsUnblocked = false;
   let activeSongEffectUrl = '';
@@ -1884,6 +1885,15 @@ export const usePlayerStore = defineStore('player', () => {
           const deltaSec = (wallNow - lastStatSampleAt) / 1000;
           if (deltaSec > 0 && deltaSec <= 5) {
             statsStore.addListeningDeltaSec(deltaSec, currentSong.value);
+            // Genuine real-time listening duration accumulator for official KuGou sync (strictly wall-clock, zero seek inflation!)
+            if (settingsStore.syncOfficialKugouDuration && accountsStore.isLoggedIn && currentSong.value?.hash) {
+              pendingOfficialDurationSec += deltaSec;
+              if (pendingOfficialDurationSec >= 60) {
+                const flushSec = Math.floor(pendingOfficialDurationSec);
+                pendingOfficialDurationSec -= flushSec;
+                void accountsStore.syncGenuineListenDuration(flushSec, currentSong.value.mixSongId);
+              }
+            }
           }
         }
         lastStatSampleAt = wallNow;
@@ -1893,6 +1903,11 @@ export const usePlayerStore = defineStore('player', () => {
           void persistQueue();
         }
       } else {
+        if (pendingOfficialDurationSec >= 30 && settingsStore.syncOfficialKugouDuration && accountsStore.isLoggedIn) {
+          const flushSec = Math.floor(pendingOfficialDurationSec);
+          pendingOfficialDurationSec = 0;
+          void accountsStore.syncGenuineListenDuration(flushSec, currentSong.value?.mixSongId);
+        }
         lastStatSampleAt = 0;
       }
     });

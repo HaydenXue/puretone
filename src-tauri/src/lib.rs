@@ -1716,7 +1716,7 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Custom Apple Liquid Glass Tray Console Popup (replaces ugly Win32 dark TrackPopupMenu):
     // Left-click restores/focuses the main window; Right-click opens our floating glass console!
     let mut builder = TrayIconBuilder::with_id("melune-tray")
-        .tooltip("弥音 · MELUNE")
+        .tooltip("弥音")
         .on_tray_icon_event(|tray, event| match event {
             TrayIconEvent::Click {
                 button: MouseButton::Left,

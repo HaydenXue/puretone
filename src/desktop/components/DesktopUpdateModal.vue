@@ -20,6 +20,7 @@ import {
 } from '@/platform/tauriBridges';
 import { isDesktopRuntime, isMacDesktopRuntime } from '@/platform/runtime';
 import {
+  resolveFastestBrowserDownloadUrl,
   skipUpdateVersion,
   type DesktopMacArch,
   type ReleaseArchVariant,
@@ -302,7 +303,9 @@ async function revealDownloadedInstaller() {
 }
 
 async function openReleasePage() {
-  const url = info.value?.htmlUrl;
+  const fallback = info.value?.htmlUrl || '';
+  const best = await resolveFastestBrowserDownloadUrl(effectiveCandidates.value, fallback);
+  const url = best.url || fallback;
   if (url) await echoSystem.openExternalUrl(url);
 }
 

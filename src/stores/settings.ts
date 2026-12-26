@@ -101,6 +101,7 @@ export interface PersistedSettings {
   lyricAlign?: LyricAlignMode;
   lyricSeekMode?: LyricSeekMode;
   autoLandscapeNowPlaying?: boolean;
+  syncOfficialKugouDuration?: boolean;
   lyricRenderMode: LyricRenderMode;
   quality: AudioQuality;
   cellularQuality?: CellularQualityMode;
@@ -177,6 +178,7 @@ export interface PersistedSettings {
   carAutoResumeOnLaunch?: boolean;
   carUiScale?: CarUiScaleMode;
   enableOpticalGlassRefraction?: boolean;
+  opticalGlassRefractionMigratedV290?: boolean;
   ignoreBriefAudioFocusLoss?: boolean;
   macosMenuBarLyrics?: boolean;
   audioSourcePriority?: string[];
@@ -197,7 +199,8 @@ const DEFAULTS: PersistedSettings = {
   lyricLineSpacing: 'normal',
   lyricAlign: 'auto',
   lyricSeekMode: 'tap',
-  autoLandscapeNowPlaying: false,
+  autoLandscapeNowPlaying: true,
+  syncOfficialKugouDuration: true,
   lyricRenderMode: 'karaoke',
   quality: 'flac',
   cellularQuality: 'same',
@@ -268,7 +271,8 @@ const DEFAULTS: PersistedSettings = {
   uiFormFactorMode: 'auto',
   carAutoResumeOnLaunch: true,
   carUiScale: 'auto',
-  enableOpticalGlassRefraction: false,
+  enableOpticalGlassRefraction: true,
+  opticalGlassRefractionMigratedV290: true,
   ignoreBriefAudioFocusLoss: false,
   macosMenuBarLyrics: true,
   audioSourcePriority: ['kugou'],
@@ -525,7 +529,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const lyricLineSpacing = ref<LyricLineSpacing>(DEFAULTS.lyricLineSpacing ?? 'normal');
   const lyricAlign = ref<LyricAlignMode>(DEFAULTS.lyricAlign ?? 'auto');
   const lyricSeekMode = ref<LyricSeekMode>(DEFAULTS.lyricSeekMode ?? 'tap');
-  const autoLandscapeNowPlaying = ref<boolean>(DEFAULTS.autoLandscapeNowPlaying ?? false);
+  const autoLandscapeNowPlaying = ref<boolean>(DEFAULTS.autoLandscapeNowPlaying ?? true);
+  const syncOfficialKugouDuration = ref<boolean>(DEFAULTS.syncOfficialKugouDuration ?? true);
   const lyricRenderMode = ref<LyricRenderMode>(DEFAULTS.lyricRenderMode);
   const quality = ref<AudioQuality>(DEFAULTS.quality);
   const cellularQuality = ref<CellularQualityMode>(DEFAULTS.cellularQuality ?? 'same');
@@ -595,7 +600,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const uiFormFactorMode = ref<UiFormFactorOverride>(DEFAULTS.uiFormFactorMode ?? 'auto');
   const carAutoResumeOnLaunch = ref<boolean>(DEFAULTS.carAutoResumeOnLaunch ?? true);
   const carUiScale = ref<CarUiScaleMode>(DEFAULTS.carUiScale ?? 'auto');
-  const enableOpticalGlassRefraction = ref<boolean>(isApplePlatform());
+  const enableOpticalGlassRefraction = ref<boolean>(true);
+  const opticalGlassRefractionMigratedV290 = ref<boolean>(true);
   const ignoreBriefAudioFocusLoss = ref<boolean>(DEFAULTS.ignoreBriefAudioFocusLoss ?? false);
   const macosMenuBarLyrics = ref<boolean>(DEFAULTS.macosMenuBarLyrics ?? true);
   const audioSourcePriority = ref<string[]>(['kugou']);
@@ -934,7 +940,9 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricAlign.value = sanitizeLyricAlign(saved.lyricAlign);
     lyricSeekMode.value = sanitizeLyricSeekMode(saved.lyricSeekMode);
     autoLandscapeNowPlaying.value =
-      typeof saved.autoLandscapeNowPlaying === 'boolean' ? saved.autoLandscapeNowPlaying : false;
+      typeof saved.autoLandscapeNowPlaying === 'boolean' ? saved.autoLandscapeNowPlaying : true;
+    syncOfficialKugouDuration.value =
+      typeof saved.syncOfficialKugouDuration === 'boolean' ? saved.syncOfficialKugouDuration : true;
     lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     quality.value = sanitizeQuality(saved.quality);
     cellularQuality.value = sanitizeCellularQuality(saved.cellularQuality);
@@ -1078,10 +1086,13 @@ export const useSettingsStore = defineStore('settings', () => {
     carAutoResumeOnLaunch.value =
       typeof saved.carAutoResumeOnLaunch === 'boolean' ? saved.carAutoResumeOnLaunch : true;
     carUiScale.value = sanitizeCarUiScale(saved.carUiScale);
-    enableOpticalGlassRefraction.value =
-      typeof saved.enableOpticalGlassRefraction === 'boolean'
+    const alreadyMigratedOpticalV290 = saved.opticalGlassRefractionMigratedV290 === true;
+    opticalGlassRefractionMigratedV290.value = true;
+    enableOpticalGlassRefraction.value = !alreadyMigratedOpticalV290
+      ? true
+      : typeof saved.enableOpticalGlassRefraction === 'boolean'
         ? saved.enableOpticalGlassRefraction
-        : isApplePlatform();
+        : true;
     ignoreBriefAudioFocusLoss.value =
       typeof saved.ignoreBriefAudioFocusLoss === 'boolean' ? saved.ignoreBriefAudioFocusLoss : false;
     macosMenuBarLyrics.value =
@@ -1096,7 +1107,12 @@ export const useSettingsStore = defineStore('settings', () => {
       void tauriSystemBridge.setCloseToTray(desktopCloseToTray.value).catch(() => {});
     }
     hydrated = true;
-    if (shouldMigrateLegacyDefault || !alreadyMigrated || !alreadyMigratedPhoneHostV285) {
+    if (
+      shouldMigrateLegacyDefault ||
+      !alreadyMigrated ||
+      !alreadyMigratedPhoneHostV285 ||
+      !alreadyMigratedOpticalV290
+    ) {
       void persist();
     }
     applyThemeClass();
@@ -1163,6 +1179,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricAlign,
       lyricSeekMode,
       autoLandscapeNowPlaying,
+      syncOfficialKugouDuration,
       lyricRenderMode,
       quality,
       cellularQuality,
@@ -1303,6 +1320,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyricAlign: sanitizeLyricAlign(lyricAlign.value),
       lyricSeekMode: sanitizeLyricSeekMode(lyricSeekMode.value),
       autoLandscapeNowPlaying: autoLandscapeNowPlaying.value,
+      syncOfficialKugouDuration: syncOfficialKugouDuration.value,
       lyricRenderMode: lyricRenderMode.value,
       quality: quality.value,
       cellularQuality: cellularQuality.value,
@@ -1379,6 +1397,7 @@ export const useSettingsStore = defineStore('settings', () => {
       carAutoResumeOnLaunch: carAutoResumeOnLaunch.value,
       carUiScale: sanitizeCarUiScale(carUiScale.value),
       enableOpticalGlassRefraction: enableOpticalGlassRefraction.value,
+      opticalGlassRefractionMigratedV290: opticalGlassRefractionMigratedV290.value,
       ignoreBriefAudioFocusLoss: ignoreBriefAudioFocusLoss.value,
       macosMenuBarLyrics: macosMenuBarLyrics.value,
       audioSourcePriority: sanitizeAudioSourcePriority(audioSourcePriority.value),
@@ -1409,6 +1428,9 @@ export const useSettingsStore = defineStore('settings', () => {
     if (saved.lyricSeekMode !== undefined) lyricSeekMode.value = sanitizeLyricSeekMode(saved.lyricSeekMode);
     if (typeof saved.autoLandscapeNowPlaying === 'boolean') {
       autoLandscapeNowPlaying.value = saved.autoLandscapeNowPlaying;
+    }
+    if (typeof saved.syncOfficialKugouDuration === 'boolean') {
+      syncOfficialKugouDuration.value = saved.syncOfficialKugouDuration;
     }
     if (saved.lyricRenderMode) lyricRenderMode.value = sanitizeLyricRenderMode(saved.lyricRenderMode);
     if (saved.quality) quality.value = sanitizeQuality(saved.quality);
@@ -1752,6 +1774,7 @@ export const useSettingsStore = defineStore('settings', () => {
     lyricAlign,
     lyricSeekMode,
     autoLandscapeNowPlaying,
+    syncOfficialKugouDuration,
     lyricRenderMode,
     quality,
     cellularQuality,

@@ -380,7 +380,6 @@ const formFactorOptions: Array<{ id: UiFormFactorOverride; label: string }> = [
   { id: 'auto', label: '自动识别' },
   { id: 'mobile', label: '手机平板' },
   { id: 'car', label: '车机' },
-  { id: 'tv', label: '电视' },
 ];
 
 const currentChangelogBody = computed(() => extractVersionChangelog(changelogMd, appVersion.value));
@@ -1260,7 +1259,7 @@ async function handleCopyDiagnostics() {
           <div>
             <div class="text-[14px] font-semibold text-[var(--text-primary)]">设备界面形态</div>
             <div class="text-[11px] text-[var(--text-secondary)] mt-0.5">
-              自动识别手机、平板、车机与电视，亦可手动切换
+              自动识别手机、平板与车机，亦可手动切换（电视请安装独立 TV 版）
             </div>
           </div>
           <SegmentedControl

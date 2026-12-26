@@ -13,11 +13,15 @@ export function sanitizeUiFormFactorMode(raw: unknown): UiFormFactorOverride {
 export function resolveActiveShellMode(options: {
   override?: UiFormFactorOverride;
   detected?: DeviceFormFactor;
+  edition?: 'mobile' | 'tv' | 'car';
   search?: string;
   isDesktop?: boolean;
 }): ActiveShellMode {
   const isDt = typeof options.isDesktop === 'boolean' ? options.isDesktop : isDesktopRuntime();
   if (isDt) return 'desktop';
+
+  // Standalone Android TV APK (`edition === 'tv'`) is permanently locked to the 10-foot TV shell
+  if (options.edition === 'tv') return 'tv';
 
   const rawSearch =
     typeof options.search === 'string'

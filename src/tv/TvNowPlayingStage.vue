@@ -22,14 +22,11 @@ import iconRewindForward10 from '@iconify/icons-tabler/rewind-forward-10';
 import iconRepeat from '@iconify/icons-tabler/repeat';
 import iconRepeatOnce from '@iconify/icons-tabler/repeat-once';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
-import iconSwitchHorizontal from '@iconify/icons-tabler/switch-horizontal';
 import iconTypography from '@iconify/icons-tabler/typography';
 import iconX from '@iconify/icons-tabler/x';
 import type { EqPresetId } from '@/constants/audioEq';
-import type { AudioQuality, LyricWord, UnblockCandidate } from '@/types/music';
-import { pluginRuntime } from '@/services/plugins/pluginRuntime';
+import type { AudioQuality, LyricWord } from '@/types/music';
 import { usePlayerStore } from '@/stores/player';
-import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import PureToneMark from '@/components/PureToneMark.vue';
@@ -50,7 +47,6 @@ const SEEK_REPEAT_MS = 360;
 const CONTROLS_AUTO_HIDE_MS = 8000;
 
 const player = usePlayerStore();
-const plugins = usePluginsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 
@@ -63,8 +59,6 @@ const stageHud = ref<{ icon: 'play' | 'pause' | 'prev' | 'next' | 'rew' | 'fwd';
 const posterClock = ref('');
 const posterDate = ref('');
 const posterDriftIdx = ref(0);
-const altCandidates = ref<UnblockCandidate[]>([]);
-const altLoading = ref(false);
 const nowMs = ref(0);
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let driftTimer: ReturnType<typeof setInterval> | null = null;
@@ -460,34 +454,6 @@ function switchTvEq(id: Exclude<EqPresetId, 'custom'>, label: string) {
   ui.showToast(`已切换客厅音效：${label}`);
 }
 
-async function fetchAlternateSources() {
-  const s = player.currentSong;
-  if (!s) return;
-  altLoading.value = true;
-  altCandidates.value = [];
-  try {
-    const list = await pluginRuntime.scanAudioCandidates(s, settings.quality);
-    altCandidates.value = list.slice(0, 6);
-    if (!altCandidates.value.length) {
-      ui.showToast('未检索到其他音源备选，请确认已启用音源插件');
-    }
-  } finally {
-    altLoading.value = false;
-  }
-}
-
-async function pickAlternateSource(cand: UnblockCandidate) {
-  const s = player.currentSong;
-  if (!s) return;
-  const ok = await player.applyUnblockCandidate(s, cand, true);
-  if (ok) {
-    quickDrawerOpen.value = false;
-    ui.showToast(`已切换音源：${cand.channelLabel || cand.provider}`);
-  } else {
-    ui.showToast('该备选音源暂不可播，请尝试其他候选');
-  }
-}
-
 const song = computed(() => player.currentSong);
 const isAccompany = computed(() => settings.songEffectId === 'accompany');
 
@@ -638,9 +604,10 @@ async function toggleKtvAccompany() {
 function startTicker() {
   stopTicker();
   nowMs.value = player.getInterpolatedTimeMs();
+  // 110ms lightweight tick prevents WebView OOM/jank on 1.5GB/2GB Android 10 smart TVs (Issue #106)
   tickTimer = setInterval(() => {
     nowMs.value = player.getInterpolatedTimeMs();
-  }, 55);
+  }, 110);
 }
 
 function stopTicker() {
@@ -659,7 +626,6 @@ watch(
       posterMode.value = false;
       controlsVisible.value = false;
       stageHud.value = null;
-      altCandidates.value = [];
       clearHoldState();
       clearControlsHideTimer();
       updatePosterClock();
@@ -776,7 +742,7 @@ onUnmounted(() => {
             :class="{ '!bg-white !text-[#090a0f]': quickDrawerOpen }"
             data-tv-focusable
             data-tv-ktv-quick-btn
-            @click="quickDrawerOpen = !quickDrawerOpen; altCandidates = []"
+            @click="quickDrawerOpen = !quickDrawerOpen"
           >
             <Icon :icon="iconAdjustments" class="w-4 h-4" />
             <span>音质音效</span>
@@ -1131,7 +1097,7 @@ onUnmounted(() => {
         </div>
       </Transition>
 
-      <!-- KTV Stage In-Place Remote Quick Drawer (Quality / EQ / Cross-Source Switcher) -->
+      <!-- KTV Stage In-Place Remote Quick Drawer (Quality & EQ) -->
       <Transition name="tv-modal-pop">
         <div
           v-if="quickDrawerOpen"
@@ -1191,34 +1157,6 @@ onUnmounted(() => {
                     @click="switchTvEq(eq.id, eq.label)"
                   >
                     {{ eq.label }}
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="song && plugins.audioSourcePlugins.length > 0" class="space-y-2">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[12.5px] font-bold text-white/65">跨音源热切换</span>
-                  <button
-                    type="button"
-                    class="tv-btn-glass tv-focusable !h-8 !px-3 !text-[12px]"
-                    data-tv-focusable
-                    :disabled="altLoading"
-                    @click="fetchAlternateSources"
-                  >
-                    <Icon :icon="iconSwitchHorizontal" class="w-3.5 h-3.5" />
-                    <span>{{ altLoading ? '检索中…' : '查找备选音源' }}</span>
-                  </button>
-                </div>
-                <div v-if="altCandidates.length" class="flex flex-wrap gap-2">
-                  <button
-                    v-for="cand in altCandidates"
-                    :key="cand.id"
-                    type="button"
-                    class="tv-btn-glass tv-focusable !h-9 !px-3.5 !text-[12.5px]"
-                    data-tv-focusable
-                    @click="pickAlternateSource(cand)"
-                  >
-                    {{ cand.channelLabel || cand.provider }} · {{ cand.title }}
                   </button>
                 </div>
               </div>

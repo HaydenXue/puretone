@@ -155,7 +155,9 @@ async function copyQqGroup(label: string, groupId: string) {
     >
       <div class="min-w-0 flex-1">
         <div class="ml-contrib-title">开源共建与致谢 · Contributors</div>
-        <div class="ml-contrib-sub">欢迎提交 PR 或发布第三方插件源，合并后将在发版日志与致谢名单中永久署名</div>
+        <div class="ml-contrib-sub">
+          特别致谢：@heyiWF（安卓原生 DLNA/UPnP 投屏）、@kestrenuke（多语言翻译）· 欢迎提交 PR 共建弥音
+        </div>
       </div>
       <div class="ml-contrib-actions">
         <button

@@ -56,8 +56,7 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
 
     const css = read('src/styles/apple-music.css');
     expect(css).toContain('--seg-thumb-bg:');
-    expect(css).toContain('contain: layout paint style;');
-    expect(css).toContain('isolation: isolate;');
+    expect(css).toContain('transform: translateZ(0);');
     expect(css).toContain('var(--spring-pop)');
 
     const accountSheetSrc = read('src/components/AccountVipSheet.vue');
@@ -338,11 +337,11 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
     expect(appVue).toContain('consumePendingReturnToHub');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.5');
     expect(notes).toContain('SegmentedControl.vue');

@@ -1,4 +1,6 @@
 import { onMounted, onUnmounted, ref, watch, type Ref } from 'vue';
+import { Capacitor } from '@capacitor/core';
+import { echoSystem } from '@/native/echoSystem';
 
 export type GravityStrength = 'subtle' | 'normal' | 'vivid';
 
@@ -134,7 +136,13 @@ export function useGravityParallax(options: GravityParallaxOptions) {
   let sumGamma = 0;
   let receivedGyroEvent = false;
   let gyroListening = false;
-  let pointerListening = false;
+  let nativeGravityUnsub: (() => void) | null = null;
+  let nativeGravityRunning = false;
+  let nativeZeroX: number | null = null;
+  let nativeZeroY: number | null = null;
+  let nativeZeroCount = 0;
+  let nativeZeroSumX = 0;
+  let nativeZeroSumY = 0;
   let rafId = 0;
   let lastTs = 0;
 
@@ -144,6 +152,11 @@ export function useGravityParallax(options: GravityParallaxOptions) {
     sampleCount = 0;
     sumBeta = 0;
     sumGamma = 0;
+    nativeZeroX = null;
+    nativeZeroY = null;
+    nativeZeroCount = 0;
+    nativeZeroSumX = 0;
+    nativeZeroSumY = 0;
     calibrated.value = false;
   }
 
@@ -209,34 +222,45 @@ export function useGravityParallax(options: GravityParallaxOptions) {
     ensureLoop();
   }
 
-  function onPointerMove(e: PointerEvent) {
-    if (!options.active() || receivedGyroEvent) return;
-    if (e.pointerType === 'touch') return;
-    const host = options.containerRef?.value;
-    const rect = host
-      ? host.getBoundingClientRect()
-      : { left: 0, top: 0, width: window.innerWidth || 1200, height: window.innerHeight || 800 };
-    if (rect.width < 20 || rect.height < 20) return;
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    mode.value = 'pointer';
-    targetX = clampUnit(nx);
-    targetY = clampUnit(ny);
-    ensureLoop();
-  }
-
-  function onPointerLeave() {
-    if (receivedGyroEvent) return;
-    targetX = 0;
-    targetY = 0;
-    ensureLoop();
-  }
-
   function attachListeners() {
     if (typeof window === 'undefined') return;
+    // 1. Android Native 60Hz SensorManager Gravity Stream (bypasses WebView DeviceOrientation throttling & gimbal lock!)
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android' && !nativeGravityRunning) {
+      nativeGravityRunning = true;
+      void echoSystem
+        .onMotionGravityChange((ev) => {
+          if (!options.active()) return;
+          receivedGyroEvent = true;
+          mode.value = 'gyro';
+          if (nativeZeroX === null || nativeZeroY === null) {
+            nativeZeroSumX += ev.tiltX;
+            nativeZeroSumY += ev.tiltY;
+            nativeZeroCount += 1;
+            if (nativeZeroCount >= 4) {
+              nativeZeroX = nativeZeroSumX / nativeZeroCount;
+              nativeZeroY = nativeZeroSumY / nativeZeroCount;
+              calibrated.value = true;
+            }
+            return;
+          }
+          targetX = clampUnit((ev.tiltX - nativeZeroX) * 1.45);
+          targetY = clampUnit((ev.tiltY - nativeZeroY) * 1.45);
+          ensureLoop();
+        })
+        .then((unsub) => {
+          if (!nativeGravityRunning) {
+            unsub();
+            return;
+          }
+          nativeGravityUnsub = unsub;
+          return echoSystem.startMotionSensors({ gravity: true });
+        })
+        .catch(() => {});
+    }
+
+    // 2. Web / iOS DeviceOrientation gyroscope stream (Desktop pointer auto-rotate intentionally disabled!)
     const doe = (window as any).DeviceOrientationEvent;
     if (doe && typeof doe.requestPermission === 'function') {
-      // iOS 13+: requires user gesture first; avoid throwing or spamming
       const alreadyGranted = sessionStorage.getItem('melune.iosMotionGranted') === '1';
       if (alreadyGranted && !gyroListening) {
         window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
@@ -245,34 +269,23 @@ export function useGravityParallax(options: GravityParallaxOptions) {
       } else if (!alreadyGranted) {
         permissionNeeded.value = true;
       }
-    } else if (doe && !gyroListening) {
+    } else if (doe && !gyroListening && !(Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android')) {
       window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
       gyroListening = true;
-    }
-
-    const host = options.containerRef?.value || window;
-    if (!pointerListening) {
-      host.addEventListener('pointermove', onPointerMove as EventListener, { passive: true });
-      if (host !== window) {
-        host.addEventListener('pointerleave', onPointerLeave as EventListener, { passive: true });
-      }
-      pointerListening = true;
     }
   }
 
   function detachListeners() {
     if (typeof window === 'undefined') return;
+    if (nativeGravityRunning) {
+      nativeGravityRunning = false;
+      nativeGravityUnsub?.();
+      nativeGravityUnsub = null;
+      void echoSystem.startMotionSensors({ gravity: false }).catch(() => {});
+    }
     if (gyroListening) {
       window.removeEventListener('deviceorientation', onDeviceOrientation);
       gyroListening = false;
-    }
-    if (pointerListening) {
-      const host = options.containerRef?.value || window;
-      host.removeEventListener('pointermove', onPointerMove as EventListener);
-      if (host !== window) {
-        host.removeEventListener('pointerleave', onPointerLeave as EventListener);
-      }
-      pointerListening = false;
     }
     targetX = 0;
     targetY = 0;

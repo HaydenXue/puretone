@@ -377,37 +377,42 @@ html.dark[data-liquid-glass="crystal"] {
 .dt-player-dock {
   position: relative;
   isolation: isolate;
-  contain: layout style;
   background: var(--dt-dock-bg);
   border: 0.5px solid var(--dt-glass-border);
-  border-radius: 22px;
+  border-radius: 18px;
   box-shadow: var(--lg-prism-rim, var(--dt-glass-specular)), var(--dt-dock-shadow);
   -webkit-backdrop-filter: blur(max(var(--lg-blur-control, 24px), 22px)) saturate(var(--lg-sat, 195%));
   backdrop-filter: blur(max(var(--lg-blur-control, 24px), 22px)) saturate(var(--lg-sat, 195%));
   transition: background 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
 }
 
-/* 0kzh/glisse True Optical Snell Refraction + RGB Dispersion on Desktop WebView2 (isolated from overflow popovers!) */
+.dt-player-dock.lg-spotlight-surface {
+  overflow: visible;
+}
+
+/* 0kzh/glisse True Optical Snell Refraction + macOS Tahoe Frosted Water-Droplet on Desktop Dock.
+ * Applied directly on the capsule (never ::before, which belongs to .lg-spotlight-surface hover gleam
+ * with idle opacity: 0!) so preBlur(14px) + Snell bevel refraction + milky crystal translucency always paint. */
 .dt-player-dock[data-optical-lens="1"] {
-  background: transparent;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(246, 250, 255, 0.68) 52%,
+    rgba(255, 255, 255, 0.75) 100%
+  );
   border-color: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  -webkit-backdrop-filter: var(--lg-refract-filter, blur(14px) url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 215%)) brightness(var(--lg-bright, 1.04));
+  backdrop-filter: var(--lg-refract-filter, blur(14px) url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 215%)) brightness(var(--lg-bright, 1.04));
   box-shadow: var(--lg-refract-shadow, var(--dt-dock-shadow));
 }
 
-.dt-player-dock[data-optical-lens="1"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 0;
-  contain: strict;
-  transform: translateZ(0);
-  background: var(--lg-refract-bg, var(--dt-dock-bg));
-  -webkit-backdrop-filter: var(--lg-refract-filter, url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03));
-  backdrop-filter: var(--lg-refract-filter, url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03));
+.dark .dt-player-dock[data-optical-lens="1"] {
+  background: linear-gradient(
+    180deg,
+    rgba(36, 40, 56, 0.76) 0%,
+    rgba(20, 23, 34, 0.68) 52%,
+    rgba(30, 35, 50, 0.74) 100%
+  );
 }
 
 .dt-player-dock[data-optical-lens="1"]::after {
@@ -416,10 +421,30 @@ html.dark[data-liquid-glass="crystal"] {
   inset: -0.5px;
   border-radius: inherit;
   pointer-events: none;
-  z-index: 2;
-  background-image: var(--lg-rim-image, none);
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
+  z-index: 3;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.30) 0%,
+      rgba(255, 255, 255, 0.03) 22%,
+      rgba(255, 255, 255, 0) 56%,
+      rgba(165, 210, 255, 0.08) 100%
+    ),
+    var(--lg-rim-image, none);
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+}
+
+.dark .dt-player-dock[data-optical-lens="1"]::after {
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(230, 245, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.02) 24%,
+      rgba(255, 255, 255, 0) 58%,
+      rgba(155, 205, 255, 0.06) 100%
+    ),
+    var(--lg-rim-image, none);
 }
 
 .dt-player-dock > * {
@@ -431,14 +456,14 @@ html.dark[data-liquid-glass="crystal"] {
   position: absolute;
   inset-inline: 0;
   bottom: 0;
-  height: 108px;
+  height: 118px;
   pointer-events: none;
   z-index: 25;
-  opacity: var(--lg-refract-veil-opacity, 0.72);
+  opacity: 0.90;
   background: linear-gradient(
     to top,
     var(--dt-canvas-solid) 0%,
-    color-mix(in srgb, var(--dt-canvas-solid) 72%, transparent) 48%,
+    color-mix(in srgb, var(--dt-canvas-solid) 84%, transparent) 46%,
     transparent 100%
   );
   transition: opacity 280ms ease;

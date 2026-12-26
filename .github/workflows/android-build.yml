@@ -2,7 +2,6 @@ name: Android APK Build
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -71,7 +70,7 @@ jobs:
             echo "No release keystore secret configured; falling back to ephemeral debug keystore."
           fi
 
-      - name: Run Android unit tests & assemble signed APKs
+      - name: Run Android unit tests & assemble signed APKs (Mobile + TV)
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -79,29 +78,37 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew :app:testMobileDebugUnitTest :app:assembleMobileDebug :app:assembleTvDebug
           if [ -f app/release.keystore ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
-            ./gradlew :app:assembleRelease
+            ./gradlew :app:assembleMobileRelease :app:assembleTvRelease
             VER="${{ github.ref_name }}"
-            cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/MELUNE-${VER}-release.apk"
+            mkdir -p app/build/outputs/apk/release
+            cp app/build/outputs/apk/mobile/release/app-mobile-release.apk "app/build/outputs/apk/release/MELUNE-${VER}-release.apk"
+            cp app/build/outputs/apk/tv/release/app-tv-release.apk "app/build/outputs/apk/release/MELUNE-${VER}-TV.apk"
           fi
 
       - name: Verify APK Signing Certificate Fingerprint
         working-directory: android
         run: |
           APKSIGNER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner"
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            echo "=== Signed Release APK Cert ==="
-            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+          if [ -f app/build/outputs/apk/mobile/release/app-mobile-release.apk ]; then
+            echo "=== Signed Mobile Release APK Cert ==="
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/mobile/release/app-mobile-release.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
           fi
-          echo "=== Debug APK Cert ==="
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+          if [ -f app/build/outputs/apk/tv/release/app-tv-release.apk ]; then
+            echo "=== Signed TV Release APK Cert ==="
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/tv/release/app-tv-release.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+          fi
+          echo "=== Mobile Debug APK Cert ==="
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/mobile/debug/app-mobile-debug.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
 
-      - name: Upload Release APK Artifact
+      - name: Upload Release APK Artifacts (Mobile + TV)
         uses: actions/upload-artifact@v4
         with:
           name: MELUNE-Release-APK
-          path: android/app/build/outputs/apk/release/MELUNE-*-release.apk
+          path: |
+            android/app/build/outputs/apk/release/MELUNE-*-release.apk
+            android/app/build/outputs/apk/release/MELUNE-*-TV.apk
           if-no-files-found: ignore
           retention-days: 30
 
@@ -109,7 +116,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MELUNE-Debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk
+            android/app/build/outputs/apk/tv/debug/app-tv-debug.apk
           retention-days: 30
 
       - name: Generate China-Friendly Update Manifest (latest.json / beta.json)
@@ -119,9 +128,13 @@ jobs:
           export TAG="${{ github.ref_name }}"
           export VER="${TAG#v}"
           export APK_NAME="MELUNE-${TAG}-release.apk"
+          export TV_APK_NAME="MELUNE-${TAG}-TV.apk"
           APK_PATH="android/app/build/outputs/apk/release/${APK_NAME}"
+          TV_APK_PATH="android/app/build/outputs/apk/release/${TV_APK_NAME}"
           export APK_SIZE=$(stat -c%s "$APK_PATH")
           export APK_SHA=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          export TV_APK_SIZE=$(stat -c%s "$TV_APK_PATH")
+          export TV_APK_SHA=$(sha256sum "$TV_APK_PATH" | awk '{print $1}')
           export PUB_DATE=$(date -u +%Y-%m-%d)
           if [[ "$TAG" == *-* ]]; then
             export IS_PRERELEASE="true"
@@ -153,7 +166,11 @@ jobs:
               apkFileName: process.env.APK_NAME,
               apkSizeBytes: Number(process.env.APK_SIZE),
               apkSha256: process.env.APK_SHA,
-              githubDownloadUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/${process.env.APK_NAME}`
+              githubDownloadUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/${process.env.APK_NAME}`,
+              tvApkFileName: process.env.TV_APK_NAME,
+              tvApkSizeBytes: Number(process.env.TV_APK_SIZE),
+              tvApkSha256: process.env.TV_APK_SHA,
+              tvGithubDownloadUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/${process.env.TV_APK_NAME}`
             };
             const json = JSON.stringify(payload, null, 2) + "\n";
             fs.writeFileSync("dist-updates/beta.json", json);
@@ -165,7 +182,7 @@ jobs:
           echo "=== Generated update manifest (channel=${CHANNEL}, prerelease=${IS_PRERELEASE}) ==="
           cat dist-updates/beta.json
 
-      - name: Create GitHub Release on Tag (Permanent Signed Release APK + Manifest)
+      - name: Create GitHub Release on Tag (Permanent Signed Mobile + TV APKs + Manifest)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
@@ -173,6 +190,7 @@ jobs:
           prerelease: ${{ steps.gen_manifest.outputs.prerelease == 'true' }}
           files: |
             android/app/build/outputs/apk/release/MELUNE-*-release.apk
+            android/app/build/outputs/apk/release/MELUNE-*-TV.apk
             dist-updates/*.json
 
       - name: Publish updates branch & Purge jsDelivr CDN

@@ -1,6 +1,13 @@
 name: PR Check
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG*.md'
+      - 'docs/**'
+      - '.github/workflows/update-contributors.yml'
   pull_request:
     branches: [main]
 
@@ -8,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-check-${{ github.event.pull_request.number }}
+  group: pr-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,6 +51,7 @@ jobs:
 
   android-unit-test:
     name: Android Unit Tests (when android/ changes)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR code
@@ -72,4 +80,4 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon
+          ./gradlew :app:testMobileDebugUnitTest --no-daemon

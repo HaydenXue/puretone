@@ -52,18 +52,19 @@
   --tone-info-bg: rgba(52, 86, 190, 0.10);
   --tone-info-fg: #2b4cb2;
 
-  /* Liquid Glass Materials */
-  --lg-blur: 22px;
-  --lg-sat: 205%;
-  --lg-veil-opacity: 0.18;
-  --lg-border-width: 0.5px;
-  --lg-capsule-bg: linear-gradient(170deg, rgba(255, 255, 255, 0.58) 0%, rgba(242, 246, 255, 0.44) 100%);
-  --lg-surface-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.54) 0%, rgba(240, 245, 255, 0.40) 100%);
+  /* Crystal Water-Droplet iOS 26 Liquid Glass Materials (ultra-clear meniscus + optical refraction!) */
+  --lg-blur: 16px;
+  --lg-sat: 235%;
+  --lg-veil-opacity: 0.12;
+  --lg-border-width: 1px;
+  --lg-capsule-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, rgba(242, 248, 255, 0.16) 50%, rgba(252, 254, 255, 0.26) 100%);
+  --lg-surface-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.44) 0%, rgba(244, 248, 255, 0.30) 52%, rgba(250, 252, 255, 0.38) 100%);
   --lg-sheet-bg: #f6f7fb;
-  --sticky-glass-bg: rgba(255, 255, 255, 0.72);
-  --lg-specular: inset 0 1px 2px rgba(255, 255, 255, 0.48), inset 0 -0.5px 1px rgba(15, 23, 42, 0.04);
-  --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(240, 245, 255, 0.44) 100%);
-  --lg-active-pill-shadow: 0 3px 12px rgba(15, 23, 42, 0.09), inset 0 0.5px 1.5px rgba(255, 255, 255, 0.52);
+  --sticky-glass-bg: rgba(255, 255, 255, 0.56);
+  --lg-specular: inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(110, 168, 245, 0.24), inset 0 0 16px rgba(255, 255, 255, 0.26);
+  --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.60) 0%, rgba(240, 248, 255, 0.34) 52%, rgba(255, 255, 255, 0.50) 100%);
+  --lg-active-pill-border: rgba(255, 255, 255, 0.90);
+  --lg-active-pill-shadow: 0 3px 12px rgba(15, 23, 42, 0.09), inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
   --lg-fluid-btn-bg: linear-gradient(170deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.08) 100%);
   --lg-fluid-btn-border: rgba(255, 255, 255, 0.17);
   --lg-fluid-btn-shadow: inset 0 0.5px 2px rgba(255, 255, 255, 0.22), 0 6px 18px rgba(0, 0, 0, 0.20);
@@ -179,17 +180,19 @@
   --tone-info-bg: rgba(107, 150, 255, 0.20);
   --tone-info-fg: #93c5fd;
 
-  --lg-capsule-bg: linear-gradient(170deg, rgba(48, 52, 66, 0.54) 0%, rgba(22, 24, 34, 0.42) 100%);
-  --lg-surface-bg: linear-gradient(155deg, rgba(44, 48, 60, 0.50) 0%, rgba(20, 22, 30, 0.38) 100%);
+  --lg-capsule-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(18, 22, 36, 0.20) 46%, rgba(32, 40, 62, 0.28) 100%);
+  --lg-surface-bg: linear-gradient(160deg, rgba(36, 42, 60, 0.42) 0%, rgba(18, 21, 32, 0.34) 52%, rgba(28, 34, 50, 0.38) 100%);
   --lg-sheet-bg: #14151b;
   --lg-sheet-glass-bg: linear-gradient(180deg, rgba(22, 24, 33, 0.96) 0%, rgba(15, 17, 24, 0.98) 100%);
   --lg-stage-sheet-bg: linear-gradient(180deg, rgba(24, 29, 44, 0.84) 0%, rgba(14, 17, 28, 0.90) 100%);
-  --lg-text-halo: 0 1px 6px rgba(0, 0, 0, 0.40);
-  --sticky-glass-bg: rgba(12, 13, 19, 0.74);
-  --lg-specular: inset 0 0.5px 1.5px rgba(255, 255, 255, 0.14), inset 0 -0.5px 1px rgba(0, 0, 0, 0.28);
-  --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.09) 100%);
-  --lg-active-pill-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), inset 0 0.5px 1.5px rgba(255, 255, 255, 0.16);
+  --lg-text-halo: 0 1px 6px rgba(0, 0, 0, 0.46);
+  --sticky-glass-bg: rgba(12, 14, 22, 0.54);
+  --lg-specular: inset 0 1.5px 0 rgba(230, 244, 255, 0.46), inset 0 -1px 0 rgba(255, 196, 224, 0.20), inset 0 0 16px rgba(175, 215, 255, 0.10);
+  --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(215, 236, 255, 0.13) 52%, rgba(255, 255, 255, 0.22) 100%);
+  --lg-active-pill-border: rgba(255, 255, 255, 0.32);
+  --lg-active-pill-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 1.5px 0 rgba(255, 255, 255, 0.44);
   --lg-scrim: rgba(0, 0, 0, 0.56);
+  --glass-border: rgba(255, 255, 255, 0.28);
 
   /* Unified About Brand Flagship Card (Dark) */
   --ml-about-bg: linear-gradient(158deg, #1b2c68 0%, #121c44 52%, #0e1428 100%);
@@ -298,7 +301,10 @@ html.is-transparent-window #app {
   letter-spacing: -0.005em;
 }
 
-/* Uniform zero-overflow segmented control pills across all 3 locales (isolated paint + zero GPU layer-promotion flash) */
+/* Uniform zero-overflow segmented control pills across all 3 locales
+ * CRITICAL (Android Blink text-flicker fix): NEVER isolate/paint-contain the group while child thumb animates
+ * transform, AND lock .pt-seg-btn on the same GPU compositing plane (`translateZ(0)`) so label fonts never
+ * toggle between subpixel and grayscale antialiasing when switching tabs! */
 .pt-seg-group {
   position: relative;
   display: grid;
@@ -308,8 +314,6 @@ html.is-transparent-window #app {
   background: var(--bg-subtle);
   width: 100%;
   overflow: hidden;
-  isolation: isolate;
-  contain: layout paint style;
 }
 
 .pt-seg-thumb {
@@ -320,7 +324,9 @@ html.is-transparent-window #app {
   border-radius: 10px;
   background: var(--seg-thumb-bg);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  transition: left 260ms var(--spring-coda), box-shadow 180ms ease;
+  transition: box-shadow 180ms ease;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   pointer-events: none;
   z-index: 0;
 }
@@ -363,7 +369,11 @@ html.is-transparent-window #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color 180ms ease;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  -webkit-font-smoothing: antialiased;
+  transition: color 160ms ease;
 }
 
 .am-accent-text {
@@ -437,8 +447,8 @@ textarea::placeholder {
 /* 0kzh/glisse True Optical Snell Bevel Refraction + RGB Chromatic Dispersion + 1.22px Specular Rim */
 .lg-optical-lens[data-optical-lens="1"] {
   background: var(--lg-refract-bg, var(--lg-capsule-bg));
-  -webkit-backdrop-filter: var(--lg-refract-filter, blur(var(--lg-blur-control, 24px))) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
-  backdrop-filter: var(--lg-refract-filter, blur(var(--lg-blur-control, 24px))) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  -webkit-backdrop-filter: var(--lg-refract-filter, blur(var(--lg-blur-control, 14px))) saturate(var(--lg-refract-sat, 225%)) brightness(var(--lg-bright, 1.06)) contrast(var(--lg-contrast, 1.04));
+  backdrop-filter: var(--lg-refract-filter, blur(var(--lg-blur-control, 14px))) saturate(var(--lg-refract-sat, 225%)) brightness(var(--lg-bright, 1.06)) contrast(var(--lg-contrast, 1.04));
   border-color: transparent;
   box-shadow: var(--lg-refract-shadow, var(--lg-specular), var(--lg-outer-ring, 0 0 0 0.5px rgba(15, 23, 42, 0.12)), var(--pill-shadow));
 }
@@ -450,9 +460,29 @@ textarea::placeholder {
   border-radius: inherit;
   pointer-events: none;
   z-index: 4;
-  background-image: var(--lg-rim-image, none);
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(255, 255, 255, 0.04) 22%,
+      rgba(255, 255, 255, 0) 56%,
+      rgba(165, 210, 255, 0.10) 100%
+    ),
+    var(--lg-rim-image, none);
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+}
+
+.dark .lg-optical-lens[data-optical-lens="1"]::after {
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(230, 245, 255, 0.20) 0%,
+      rgba(255, 255, 255, 0.02) 24%,
+      rgba(255, 255, 255, 0) 58%,
+      rgba(155, 205, 255, 0.08) 100%
+    ),
+    var(--lg-rim-image, none);
 }
 
 .lg-optical-droplet[data-optical-lens="1"] {
@@ -486,24 +516,27 @@ textarea::placeholder {
     box-shadow 220ms ease;
 }
 
-/* Crisp Zero-Flicker Opaque Elevated Sheet Panel (no live backdrop-filter over scrolling Android WebView lists, zero background bleed-through) */
+/* Crisp Zero-Flicker Opaque Elevated Sheet Panel
+ * CRITICAL (Android Skia 256x256 tile guard): NEVER nest `contain: layout paint` + `isolation: isolate`
+ * with parent opacity transitions over GPU layers, and keep backdrop-filter strictly none so sheets
+ * never drop raster tiles into translucent rectangular cutouts! */
 .lg-sheet-panel {
-  background: var(--lg-sheet-bg);
+  background-color: var(--lg-sheet-bg);
+  background-image: none;
   box-shadow: 0 -10px 38px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
   border-top: 0.5px solid var(--glass-border, var(--hairline));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  isolation: isolate;
-  contain: layout paint;
 }
 
 html[data-liquid-glass="off"] .lg-sheet-panel {
-  background: var(--lg-sheet-bg);
+  background-color: var(--lg-sheet-bg);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
 .dark .lg-sheet-panel {
+  background-color: var(--lg-sheet-bg);
   box-shadow: 0 -14px 48px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   border-top: 0.5px solid rgba(255, 255, 255, 0.16);
 }
@@ -516,7 +549,6 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   justify-content: flex-end;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  isolation: isolate;
 }
 
 /* Tablet / Large Foldable Adaptation: center floating bottom sheets instead of stretching 1200px full width */
@@ -537,12 +569,10 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   }
 }
 
-/* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker; clips negative-margin dismiss slide) */
+/* Solid GPU-composited scrim (transitions ONLY background-color so child opaque sheets stay 100% opaque — zero tile bleed!) */
 .lg-scrim {
   background-color: var(--lg-scrim);
   overflow: hidden;
-  isolation: isolate;
-  contain: layout paint;
 }
 
 /* Liquid Glass Pill Button on Dark/Fluid Backgrounds */
@@ -640,24 +670,26 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   opacity: 0.96;
 }
 
-/* Decoupled Bottom Sheet Transition: Aligned root & child durations so Vue never clips spring slide mid-flight */
+/* Decoupled Bottom Sheet Transition:
+ * Scrim fades ONLY background-color (never parent opacity!), keeping .lg-sheet-panel 100% opaque on every
+ * single animation frame so Android Skia never blends/drops rectangular 256x256 raster tiles over NowPlaying! */
 .lg-modal-enter-active {
-  transition: opacity 360ms ease;
+  transition: background-color 280ms ease;
 }
 .lg-modal-leave-active {
-  transition: opacity 260ms ease;
+  transition: background-color 220ms ease;
 }
 .lg-modal-enter-active > .lg-sheet-slide,
 .lg-modal-enter-active > .lg-sheet-panel {
-  transition: transform 360ms var(--spring-ease);
+  transition: transform 320ms var(--spring-ease);
 }
 .lg-modal-leave-active > .lg-sheet-slide,
 .lg-modal-leave-active > .lg-sheet-panel {
-  transition: transform 260ms var(--ios-curve);
+  transition: transform 230ms var(--ios-curve);
 }
 .lg-modal-enter-from,
 .lg-modal-leave-to {
-  opacity: 0;
+  background-color: transparent !important;
 }
 .lg-modal-enter-from > .lg-sheet-slide,
 .lg-modal-leave-to > .lg-sheet-slide,
@@ -761,14 +793,14 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   right: 0;
   bottom: 0;
   left: 0;
+  background-color: var(--lg-sheet-bg);
   opacity: 0;
   transform: none;
   pointer-events: none;
   visibility: hidden;
-  contain: layout style;
   transition:
-    opacity 180ms ease,
-    visibility 0s linear 180ms;
+    opacity 120ms ease,
+    visibility 0s linear 120ms;
 }
 
 .pt-pane.is-before {
@@ -790,15 +822,14 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   transition: none !important;
 }
 
+/* Keep outgoing pane fully opaque underneath incoming pane so combined alpha stays 1.00 — ZERO backdrop flash! */
 .pt-pane.is-leaving {
-  opacity: 0;
+  opacity: 1;
   transform: none;
   visibility: visible;
   pointer-events: none;
-  z-index: 3;
-  transition:
-    opacity 140ms ease,
-    visibility 0s linear 140ms;
+  z-index: 2;
+  transition: visibility 0s linear 120ms;
 }
 
 .pt-pane.is-active {
@@ -808,7 +839,7 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   transform: none;
   z-index: 4;
   transition:
-    opacity 190ms ease,
+    opacity 120ms ease,
     visibility 0s linear 0s;
 }
 
@@ -955,21 +986,35 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   opacity: 0;
 }
 
-.ios-tab-enter-active,
+/* Constant-Opaque Root Tab Transition: outgoing page stays solid 1.00 underneath while incoming page lifts smoothly on top (ZERO background flash!) */
+.ios-tab-enter-active {
+  position: absolute !important;
+  inset: 0;
+  z-index: 4;
+  background-color: var(--bg-canvas);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition:
+    opacity 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .ios-tab-leave-active {
   position: absolute !important;
   inset: 0;
-  transition:
-    opacity 240ms ease,
-    transform 280ms var(--spring-ease);
+  z-index: 2;
+  opacity: 1 !important;
+  pointer-events: none;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition: opacity 190ms linear;
 }
 .ios-tab-enter-from {
   opacity: 0;
-  transform: translate3d(0, 8px, 0);
+  transform: translate3d(0, 6px, 0);
 }
 .ios-tab-leave-to {
-  opacity: 0;
-  transform: translate3d(0, -4px, 0);
+  opacity: 1;
+  transform: none;
 }
 
 /* Unified Global iOS 26 Pill Switch (shared across Preferences, Plugin Hub & all Plugin Panels) */
@@ -1029,21 +1074,23 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
 }
 
 /* Zero-Flicker Apple Micro-Lift Sub-Tab Transitions (Spatial sub-categories & flowing panels)
-   Matches `.ios-tab` & official Plugin panels — pure opacity + subtle vertical lift, ZERO horizontal curtain! */
+   Outgoing panel stays solid opaque underneath (z-index: 1) while incoming panel fades smoothly on top (z-index: 3) — ZERO alpha dip! */
 .pt-sub-push-enter-active,
 .pt-sub-pop-enter-active {
   z-index: 3;
+  background-color: var(--lg-sheet-bg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transition:
-    transform 240ms var(--spring-ease),
-    opacity 200ms ease;
+    transform 200ms var(--spring-ease),
+    opacity 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .pt-sub-push-leave-active,
 .pt-sub-pop-leave-active {
   z-index: 1;
+  opacity: 1 !important;
   pointer-events: none;
-  transition:
-    transform 170ms ease,
-    opacity 150ms ease;
+  transition: opacity 200ms linear;
 }
 .pt-sub-push-enter-from,
 .pt-sub-pop-enter-from {
@@ -1052,8 +1099,8 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
 }
 .pt-sub-push-leave-to,
 .pt-sub-pop-leave-to {
-  opacity: 0;
-  transform: translate3d(0, -4px, 0);
+  opacity: 1;
+  transform: none;
 }
 
 /* Smooth crossfade for dynamic Personal FM poster covers */

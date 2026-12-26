@@ -108,8 +108,9 @@ describe('MELUNE v2.8.7-beta.7 — Multi-Source Search, Coda Liquid Glass, 3D Gr
   });
 
   it('3. Enhances canvas lyrics with duet voice detection, long-tone lift/glow, cascade wave & copy formatting (#85)', () => {
-    expect(detectDuetVoiceSide('女：这一刻风很轻')).toBe('right');
-    expect(detectDuetVoiceSide('[v2] Still waiting for you')).toBe('right');
+    // v2.9.0-beta.3 unifies all duet/single lines to uniform left alignment
+    expect(detectDuetVoiceSide('女：这一刻风很轻')).toBe('left');
+    expect(detectDuetVoiceSide('[v2] Still waiting for you')).toBe('left');
     expect(detectDuetVoiceSide('男：你在哪里')).toBe('left');
     expect(detectDuetVoiceSide('普通单声部歌词')).toBe('left');
 
@@ -229,7 +230,7 @@ describe('MELUNE v2.8.7-beta.7 — Multi-Source Search, Coda Liquid Glass, 3D Gr
     expect(glassCss).not.toMatch(/oklch\(|oklab\(|color-mix\(/);
 
     // 4-platform version alignment
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -239,14 +240,14 @@ describe('MELUNE v2.8.7-beta.7 — Multi-Source Search, Coda Liquid Glass, 3D Gr
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(tauri.version).toBe('2.9.0-beta.2');
-    expect(cargo).toContain('version = "2.9.0-beta.2"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.2"');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 103;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(tauri.version).toBe('2.9.0-beta.3');
+    expect(cargo).toContain('version = "2.9.0-beta.3"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.3"');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 104;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.3;');
     expect(changelog).toContain('## v2.8.7-beta.7');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.7');
   });

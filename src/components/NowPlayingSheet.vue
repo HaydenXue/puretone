@@ -35,6 +35,8 @@ import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconCast from '@iconify/icons-tabler/cast';
+import type { SongClimaxRange } from '@/types/music';
+import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import {
   computeCoverCarouselLayout,
@@ -70,7 +72,6 @@ import { dlnaCast } from '@/native/dlnaCast';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
-import InlineStageComments from './InlineStageComments.vue';
 import LyricAppearancePopover from './LyricAppearancePopover.vue';
 import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import { useGlassSpotlight } from '@/composables/useGlassSpotlight';
@@ -84,30 +85,65 @@ const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
 const dlnaSupported = ref(false);
+// Tablet & unfolded foldable horizontal dual-column NowPlaying (declared before immediate orientation watchers!)
+const { isTabletLandscapeSplit } = useResponsiveViewport();
+const tabletRightTab = ref<'lyrics' | 'queue'>('lyrics');
 
-const showLyricsComments = ref(false);
+// Lightweight cached comment count badge for the symmetric 4-icon footer Comments button
+const commentCountCache = new Map<string, number>();
+const currentCommentCount = ref(0);
+let commentCountFetchSeq = 0;
 
-function toggleLyricsCommentsView() {
-  echoSystem.haptic('selection');
-  ui.lyricAppearanceOpen = false;
-  showLyricsComments.value = !showLyricsComments.value;
-}
+const commentBadgeText = computed(() => {
+  const n = currentCommentCount.value;
+  if (!n || n <= 0) return '';
+  if (n >= 10000) return `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}w`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+});
+
+watch(
+  () => [ui.nowPlayingOpen, player.currentSong?.hash || player.currentSong?.id || '', player.currentSong?.mixSongId || 0] as const,
+  async ([open, key, mixId]) => {
+    if (!open || !key) return;
+    if (commentCountCache.has(key)) {
+      currentCommentCount.value = commentCountCache.get(key) || 0;
+      return;
+    }
+    currentCommentCount.value = 0;
+    if (!mixId || mixId <= 0) return;
+    const seq = ++commentCountFetchSeq;
+    try {
+      const res = await kugouApi.getSongComments(mixId, 1, 1);
+      if (seq !== commentCountFetchSeq) return;
+      const total = Math.max(0, Number(res?.total || 0));
+      commentCountCache.set(key, total);
+      currentCommentCount.value = total;
+    } catch {
+      // non-fatal
+    }
+  },
+  { immediate: true },
+);
 
 watch(
   () => [ui.nowPlayingOpen, ui.nowPlayingMode],
   ([open, mode]) => {
     if (!open || mode !== 'lyrics') {
       ui.lyricAppearanceOpen = false;
-      showLyricsComments.value = false;
     }
   },
 );
 
-// Issue #41: Optional Auto-Landscape on physical rotation when NowPlaying is open
+// Smart Physical Auto-Landscape (works even when Android system auto-rotate is locked;
+// cleanly controlled by the user's autoLandscapeNowPlaying toggle in Settings!)
 let autoLandMedia: MediaQueryList | null = null;
+let unsubNativePhysicalOrient: (() => void) | null = null;
+let nativeOrientSensorRunning = false;
+
 function handleAutoLandscapeOrientation() {
   if (!settings.autoLandscapeNowPlaying || !ui.nowPlayingOpen || !plugins.hasLandscapeCapability) return;
-  if (isTabletLandscapeSplit.value) return;
+  if (isTabletLandscapeSplit.value || hasBlockingOverlaySheet.value) return;
   const isPhysLandscape =
     typeof window !== 'undefined' &&
     (window.innerWidth > window.innerHeight * 1.15 ||
@@ -118,12 +154,62 @@ function handleAutoLandscapeOrientation() {
     ui.setNowPlayingLandscape(false);
   }
 }
+
+async function syncNativeOrientationSensor() {
+  const shouldSense =
+    Capacitor.isNativePlatform() &&
+    Capacitor.getPlatform() === 'android' &&
+    ui.nowPlayingOpen &&
+    settings.autoLandscapeNowPlaying &&
+    !isTabletLandscapeSplit.value &&
+    plugins.hasLandscapeCapability;
+
+  if (shouldSense && !nativeOrientSensorRunning) {
+    nativeOrientSensorRunning = true;
+    await echoSystem.startMotionSensors({ orientation: true, gravity: ui.nowPlayingLandscape }).catch(() => {});
+  } else if (!shouldSense && nativeOrientSensorRunning) {
+    nativeOrientSensorRunning = false;
+    if (!ui.nowPlayingOpen) {
+      await echoSystem.stopMotionSensors().catch(() => {});
+    } else {
+      await echoSystem.startMotionSensors({ orientation: false, gravity: npGravityActive.value || ui.nowPlayingLandscape }).catch(() => {});
+    }
+  }
+}
+
+watch(
+  () => [
+    ui.nowPlayingOpen,
+    settings.autoLandscapeNowPlaying,
+    isTabletLandscapeSplit.value,
+    ui.nowPlayingLandscape,
+  ],
+  () => {
+    void syncNativeOrientationSensor();
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   ensureUnityMobileVolume();
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     autoLandMedia = window.matchMedia('(orientation: landscape)');
     autoLandMedia.addEventListener?.('change', handleAutoLandscapeOrientation);
   }
+  void echoSystem
+    .onPhysicalOrientationChange((ev) => {
+      if (!ui.nowPlayingOpen || !settings.autoLandscapeNowPlaying) return;
+      if (isTabletLandscapeSplit.value || hasBlockingOverlaySheet.value || !plugins.hasLandscapeCapability) return;
+      if (ev.isLandscape && !ui.nowPlayingLandscape) {
+        ui.setNowPlayingLandscape(true);
+      } else if (!ev.isLandscape && ui.nowPlayingLandscape) {
+        ui.setNowPlayingLandscape(false);
+      }
+    })
+    .then((unsub) => {
+      unsubNativePhysicalOrient = unsub;
+    })
+    .catch(() => {});
   void dlnaCast
     .isSupported()
     .then((ok) => {
@@ -134,6 +220,12 @@ onMounted(() => {
 onUnmounted(() => {
   autoLandMedia?.removeEventListener?.('change', handleAutoLandscapeOrientation);
   autoLandMedia = null;
+  unsubNativePhysicalOrient?.();
+  unsubNativePhysicalOrient = null;
+  if (nativeOrientSensorRunning) {
+    nativeOrientSensorRunning = false;
+    void echoSystem.stopMotionSensors().catch(() => {});
+  }
 });
 const { t } = useI18n();
 
@@ -155,10 +247,6 @@ const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() 
 
 // Double-buffered pre-decoded cover URL: zero empty gray flash on track switch!
 const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl || '');
-
-// Tablet & unfolded foldable horizontal dual-column NowPlaying (Apple Music iPadOS layout)
-const { isTabletLandscapeSplit } = useResponsiveViewport();
-const tabletRightTab = ref<'lyrics' | 'queue'>('lyrics');
 
 function onTabletCoverTap() {
   const now = Date.now();
@@ -1582,17 +1670,48 @@ onUnmounted(() => {
   if (heartBurstTimer) clearTimeout(heartBurstTimer);
 });
 
-// ---- Progress Computation ----
+// ---- Progress Computation (Monotonic post-seek & play/pause anti-flicker lock!) ----
+const postSeekLockUntil = ref(0);
+const postSeekTargetMs = ref(0);
+const toggleFreezeUntil = ref(0);
+const toggleFrozenMs = ref(0);
+
+watch(
+  () => player.isPlaying,
+  () => {
+    // Hold displayed scrubber cleanly for 220ms across Media3 play/pause state transitions -> zero jump flash!
+    toggleFrozenMs.value = Math.max(0, player.getInterpolatedTimeMs());
+    toggleFreezeUntil.value = performance.now() + 220;
+  },
+);
+
+watch(
+  () => player.currentSong?.hash || player.currentSong?.id || '',
+  () => {
+    postSeekLockUntil.value = 0;
+    toggleFreezeUntil.value = 0;
+  },
+);
+
+const effectiveScrubTimeMs = computed(() => {
+  if (scrubbing.value) return Math.round(scrubRatio.value * player.durationMs);
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (now < postSeekLockUntil.value) {
+    return Math.max(0, Math.min(player.durationMs || postSeekTargetMs.value, postSeekTargetMs.value));
+  }
+  if (now < toggleFreezeUntil.value) {
+    return Math.max(0, Math.min(player.durationMs || toggleFrozenMs.value, toggleFrozenMs.value));
+  }
+  return Math.max(0, player.currentTimeMs);
+});
 
 const progressRatio = computed(() => {
   if (scrubbing.value) return scrubRatio.value;
   if (!player.durationMs) return 0;
-  return Math.max(0, Math.min(1, player.currentTimeMs / player.durationMs));
+  return Math.max(0, Math.min(1, effectiveScrubTimeMs.value / player.durationMs));
 });
 
-const displayElapsedMs = computed(() =>
-  scrubbing.value ? Math.round(scrubRatio.value * player.durationMs) : player.currentTimeMs,
-);
+const displayElapsedMs = computed(() => effectiveScrubTimeMs.value);
 
 const displayRemainingMs = computed(() => Math.max(0, player.durationMs - displayElapsedMs.value));
 
@@ -1644,10 +1763,15 @@ function finishScrub(e: PointerEvent, commit: boolean) {
     // ignore
   }
   activeScrubPointerId = null;
-  scrubbing.value = false;
   if (commit && player.durationMs > 0) {
+    const targetMs = Math.round(scrubRatio.value * player.durationMs);
+    postSeekTargetMs.value = targetMs;
+    postSeekLockUntil.value = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 450;
+    scrubbing.value = false;
     echoSystem.haptic('light');
-    void player.seek(Math.round(scrubRatio.value * player.durationMs));
+    void player.seek(targetMs);
+  } else {
+    scrubbing.value = false;
   }
   scheduleLyricsAutoHide();
 }
@@ -1841,6 +1965,7 @@ function handleClearQueue() {
 const hasBlockingOverlaySheet = computed(() =>
   Boolean(
     ui.audioEffectSheetOpen ||
+      ui.connectSheetOpen ||
       ui.castSheetOpen ||
       ui.commentsSheetSong ||
       ui.actionSheetSong ||
@@ -1852,7 +1977,8 @@ const hasBlockingOverlaySheet = computed(() =>
       ui.accountSheetOpen ||
       ui.loginModalOpen ||
       ui.artistPickerCandidates ||
-      ui.portraitCoverWallOpen,
+      ui.portraitCoverWallOpen ||
+      plugins.activePanelPluginId,
   ),
 );
 
@@ -1870,13 +1996,21 @@ function openAudioEffectSheet() {
   ui.audioEffectSheetOpen = true;
 }
 
+const isIosAirPlayAvailable = computed(
+  () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios' && Boolean(echoPlayer.presentAirPlayPicker),
+);
+
 function handleFooterConnectAction() {
   echoSystem.haptic('light');
+  if (player.isCasting) {
+    ui.openCastSheet();
+    return;
+  }
   if (plugins.hasDeviceConnectCapability) {
     ui.openConnectSheet();
     return;
   }
-  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios' && echoPlayer.presentAirPlayPicker) {
+  if (isIosAirPlayAvailable.value && echoPlayer.presentAirPlayPicker) {
     void echoPlayer.presentAirPlayPicker();
     return;
   }
@@ -1997,6 +2131,18 @@ onUnmounted(() => {
             <span class="tabular-nums">{{ player.sleepTimerBadge }}</span>
           </button>
           <div v-else class="np-handle" />
+
+          <!-- Right minimalist Landscape 3D Cover World / Vinyl entry (Restored — Issues #103 & #107!) -->
+          <button
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability"
+            type="button"
+            class="np-landscape-trigger np-glass-chip border-0 am-tap"
+            aria-label="进入横屏 3D 封面视界与黑胶舞台"
+            data-np-landscape-btn
+            @click.stop="enterLandscapeMode"
+          >
+            <Icon :icon="iconDeviceMobileRotated" class="w-[18px] h-[18px]" />
+          </button>
         </div>
 
         <div ref="stageHostRef" class="np-stage-host" data-ring-carousel>
@@ -2086,7 +2232,7 @@ onUnmounted(() => {
             >
               <template v-if="ui.nowPlayingMode === 'lyrics'">
                 <button
-                  v-if="player.lyrics.hasTranslation && !showLyricsComments"
+                  v-if="player.lyrics.hasTranslation"
                   type="button"
                   class="np-bare-icon-btn am-tap text-[13px] font-bold"
                   :class="settings.showTranslation ? 'text-white' : 'text-white/48'"
@@ -2097,7 +2243,7 @@ onUnmounted(() => {
                   译
                 </button>
                 <button
-                  v-if="player.lyrics.hasRomanization && !showLyricsComments"
+                  v-if="player.lyrics.hasRomanization"
                   type="button"
                   class="np-bare-icon-btn am-tap text-[13px] font-bold"
                   :class="settings.showRomanization ? 'text-white' : 'text-white/48'"
@@ -2108,17 +2254,6 @@ onUnmounted(() => {
                   音
                 </button>
                 <button
-                  type="button"
-                  class="np-bare-icon-btn am-tap"
-                  :class="showLyricsComments ? 'text-white is-active-bare' : 'text-white/76'"
-                  aria-label="切换歌曲评论"
-                  data-np-mini-comments-btn
-                  @click.stop="toggleLyricsCommentsView"
-                >
-                  <Icon :icon="iconMessageCircle" class="w-[19px] h-[19px]" />
-                </button>
-                <button
-                  v-if="!showLyricsComments"
                   type="button"
                   class="np-bare-icon-btn am-tap"
                   :class="ui.lyricAppearanceOpen ? 'text-white is-active-bare' : 'text-white/76'"
@@ -2210,7 +2345,7 @@ onUnmounted(() => {
               @click.stop="coverLyricsPreview && toggleMode('lyrics')"
             >
               <div
-                class="np-cover-lyrics-line leading-snug truncate transition-colors duration-300"
+                class="np-cover-lyrics-line w-full text-center leading-snug truncate transition-colors duration-300"
                 :class="[
                   settings.coverLyricsFontSize === 'xlarge'
                     ? 'text-[18px]'
@@ -2223,7 +2358,7 @@ onUnmounted(() => {
                 {{ coverLyricsPreview?.current || '\u00A0' }}
               </div>
               <div
-                class="np-cover-lyrics-sub leading-snug text-white/50 truncate mt-0.5"
+                class="np-cover-lyrics-sub w-full text-center leading-snug text-white/50 truncate mt-0.5"
                 :class="
                   settings.coverLyricsFontSize === 'xlarge'
                     ? 'text-[14.5px]'
@@ -2278,35 +2413,21 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS & CODA INLINE COMMENTS OVER SAME FLUID MIST -->
+          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS -->
           <div
             class="np-pane np-pane-detail np-pane-lyrics"
             :class="{
               'is-active': ui.nowPlayingMode === 'lyrics',
-              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen && !showLyricsComments,
+              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen,
               'is-appearance-open': ui.lyricAppearanceOpen,
             }"
           >
-            <Transition name="am-fade" mode="out-in">
-              <div
-                v-if="showLyricsComments"
-                key="inline-comments"
-                class="h-full w-full px-5 pt-2 pb-2 flex flex-col min-h-0"
-              >
-                <InlineStageComments
-                  :song="player.currentSong"
-                  :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && showLyricsComments"
-                />
-              </div>
-              <KrcLyricsView
-                v-else
-                key="canvas-lyrics"
-                :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
-                @user-scroll="(dir) => { ui.lyricAppearanceOpen = false; onLyricsUserScroll(dir); }"
-                @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
-                @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
-              />
-            </Transition>
+            <KrcLyricsView
+              :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
+              @user-scroll="(dir) => { ui.lyricAppearanceOpen = false; onLyricsUserScroll(dir); }"
+              @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
+              @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
+            />
           </div>
           <!-- Mobile Bottom Half-Sheet Live-Preview Lyric Appearance Drawer -->
           <LyricAppearancePopover
@@ -2471,7 +2592,10 @@ onUnmounted(() => {
             >
               <div class="scrub-track" :class="{ 'is-scrubbing': scrubbing }">
                 <div v-if="climaxBarStyle" class="scrub-climax" :style="climaxBarStyle" />
-                <div class="scrub-fill" :style="{ width: `${progressRatio * 100}%` }" />
+                <div
+                  class="scrub-fill"
+                  :style="{ transform: `scaleX(${progressRatio.toFixed(5)})` }"
+                />
               </div>
             </div>
             <div
@@ -2547,7 +2671,7 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Lyrics, available output controls and queue -->
+          <!-- Apple Music Minimal 3-Icon Footer Dock: Lyrics | Connect/Audio | Queue -->
           <div class="np-footer-bar">
             <button
               type="button"
@@ -2560,32 +2684,38 @@ onUnmounted(() => {
             </button>
 
             <button
-              v-if="dlnaSupported"
               type="button"
               class="np-tool-btn relative am-tap"
-              :class="{ 'is-on': ui.castSheetOpen || player.isCasting }"
-              aria-label="投放至设备"
-              data-np-cast-btn
-              @click="ui.openCastSheet()"
+              :class="{ 'is-on': Boolean(ui.commentsSheetSong) }"
+              :aria-label="t('np.comments')"
+              data-np-comments-btn
+              @click="ui.openSongComments(player.currentSong, 'comments')"
             >
-              <Icon :icon="iconCast" class="w-6 h-6" />
+              <Icon :icon="iconMessageCircle" class="w-6 h-6" />
               <span
-                v-if="player.isCasting"
-                class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-1 ring-black/35"
-              />
+                v-if="commentBadgeText"
+                class="np-comment-count-badge"
+                data-np-comment-badge
+              >
+                {{ commentBadgeText }}
+              </span>
             </button>
 
             <button
+              v-if="plugins.hasDeviceConnectCapability || player.isCasting || isIosAirPlayAvailable"
               type="button"
               class="np-tool-btn relative am-tap"
-              :class="{ 'is-on': ui.connectSheetOpen, 'text-white': connect.hasLivePeers && !ui.connectSheetOpen }"
-              :aria-label="plugins.hasDeviceConnectCapability ? '弥音接力' : t('audio.sheetTitle')"
+              :class="{
+                'is-on': ui.connectSheetOpen || ui.castSheetOpen || player.isCasting,
+                'text-white': (connect.hasLivePeers || player.isCasting) && !ui.connectSheetOpen && !ui.castSheetOpen,
+              }"
+              :aria-label="player.isCasting ? '正在投屏投放' : plugins.hasDeviceConnectCapability ? '弥音接力 / 输出' : 'AirPlay 音频输出'"
               data-np-connect-btn
               @click="handleFooterConnectAction"
             >
-              <Icon :icon="iconDevices" class="w-6 h-6" />
+              <Icon :icon="player.isCasting ? iconCast : iconDevices" class="w-6 h-6" />
               <span
-                v-if="connect.hasLivePeers"
+                v-if="connect.hasLivePeers || player.isCasting"
                 class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#34c759] ring-1 ring-black/35"
               />
             </button>
@@ -3410,6 +3540,7 @@ onUnmounted(() => {
 .np-cover-lyrics {
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
   width: 100%;
   min-height: 44px;
@@ -3422,6 +3553,12 @@ onUnmounted(() => {
   transition:
     opacity 220ms ease,
     transform 360ms var(--spring-ease);
+}
+
+.np-cover-lyrics-line,
+.np-cover-lyrics-sub {
+  width: 100%;
+  text-align: center;
 }
 
 .np-cover-lyrics.is-size-standard {
@@ -3587,9 +3724,31 @@ onUnmounted(() => {
 .scrub-fill {
   position: relative;
   z-index: 1;
+  width: 100%;
   height: 100%;
   background: rgba(255, 255, 255, 0.94);
   border-radius: 999px;
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.np-comment-count-badge {
+  position: absolute;
+  top: 2px;
+  right: -2px;
+  min-width: 16px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 0.5px solid rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .np-audio-badge {

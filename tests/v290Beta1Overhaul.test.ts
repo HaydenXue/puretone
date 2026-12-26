@@ -59,8 +59,9 @@ describe('MELUNE v2.9.0-beta.1 — Full-Ecosystem Crystal Glass, Zero-Ghosting L
     expect(held.liftPx).toBe(0);
     expect(held.glowAlpha).toBeGreaterThan(0);
     expect(computeLineDepthBlurPx(4, 4, false, false)).toBe(0);
-    expect(computeLineDepthBlurPx(5, 4, false, false)).toBeCloseTo(1.1, 2);
-    expect(computeLineDepthBlurPx(6, 4, false, false)).toBeGreaterThan(computeLineDepthBlurPx(5, 4, false, false));
+    // v2.9.0-beta.3 removes per-frame Canvas blur to eliminate mobile PPT stutter
+    expect(computeLineDepthBlurPx(5, 4, false, false)).toBe(0);
+    expect(computeLineDepthBlurPx(6, 4, false, false)).toBe(0);
 
     const krcView = readText('src/components/KrcLyricsView.vue');
     expect(krcView).toContain("emit('userScroll'");
@@ -85,8 +86,8 @@ describe('MELUNE v2.9.0-beta.1 — Full-Ecosystem Crystal Glass, Zero-Ghosting L
   it('2. Delivers Ultra-Clear Crystal Liquid Glass tokens & 120fps draggable droplet sliders across mobile & desktop', () => {
     for (const isDark of [false, true]) {
       const crystal = computeLiquidGlassVars('crystal', isDark);
-      expect(crystal['--lg-blur']).toBe('22px');
-      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.25);
+      expect(crystal['--lg-blur']).toBe('16px');
+      expect(Number(crystal['--lg-veil-opacity'])).toBeLessThanOrEqual(0.20);
       expect(crystal['--lg-sheet-glass-bg']).toBeTruthy();
       expect(crystal['--lg-stage-sheet-bg']).toBeTruthy();
       for (const [k, v] of Object.entries(crystal)) {
@@ -221,7 +222,7 @@ describe('MELUNE v2.9.0-beta.1 — Full-Ecosystem Crystal Glass, Zero-Ghosting L
     }
   });
 
-  it('6. Compiles all touched Vue SFCs cleanly & aligns all 4 platforms to 2.9.0-beta.1 (versionCode 103)', () => {
+  it('6. Compiles all touched Vue SFCs cleanly & aligns all 4 platforms to 2.9.0-beta.1 (versionCode 104)', () => {
     for (const rel of V290_TOUCHED_SFCS) {
       const src = readText(rel);
       expect(src, `${rel} must not use v-html`).not.toContain('v-html');
@@ -237,7 +238,7 @@ describe('MELUNE v2.9.0-beta.1 — Full-Ecosystem Crystal Glass, Zero-Ghosting L
       }
     }
 
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.3');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -246,15 +247,15 @@ describe('MELUNE v2.9.0-beta.1 — Full-Ecosystem Crystal Glass, Zero-Ghosting L
     const pbx = readText('ios/App/App.xcodeproj/project.pbxproj');
     const echoSys = readText('src/native/echoSystem.ts');
 
-    expect(pkg.version).toBe('2.9.0-beta.2');
-    expect(tauri.version).toBe('2.9.0-beta.2');
-    expect(cargo).toContain('version = "2.9.0-beta.2"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.2"');
-    expect(gradle).toContain('versionCode 103');
-    expect(gradle).toContain('versionName "2.9.0-beta.2"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 103;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.2;');
-    expect(echoSys).toContain("versionName: '2.9.0-beta.2'");
+    expect(pkg.version).toBe('2.9.0-beta.3');
+    expect(tauri.version).toBe('2.9.0-beta.3');
+    expect(cargo).toContain('version = "2.9.0-beta.3"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.3"');
+    expect(gradle).toContain('versionCode 104');
+    expect(gradle).toContain('versionName "2.9.0-beta.3"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 104;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.3;');
+    expect(echoSys).toContain("versionName: '2.9.0-beta.3'");
     expect(readText('CHANGELOG.md')).toContain('## v2.9.0-beta.1');
     expect(readText('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.9.0-beta.1');
   });

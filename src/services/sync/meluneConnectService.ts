@@ -51,6 +51,8 @@ async function connectLanFetch(options: {
 export function formatDevicePlatformLabel(platform?: string): string {
   const p = String(platform || '').toLowerCase();
   if (p === 'windows' || p === 'macos' || p === 'desktop' || p === 'linux') return '电脑';
+  if (p === 'android-tv' || p === 'tv' || p === 'tvos') return '电视';
+  if (p === 'android-car' || p === 'car' || p === 'automotive') return '车机';
   if (p === 'android-tablet' || p === 'tablet' || p === 'ipad') return '平板';
   if (p === 'android-phone' || p === 'android' || p === 'ios' || p === 'phone') return '手机';
   return '设备';
@@ -58,6 +60,10 @@ export function formatDevicePlatformLabel(platform?: string): string {
 
 export function getLocalClientPlatform(): string {
   if (isDesktopRuntime()) return 'desktop';
+  if (typeof document !== 'undefined') {
+    if (document.documentElement.classList.contains('is-tv-mode')) return 'android-tv';
+    if (document.documentElement.classList.contains('is-car-mode')) return 'android-car';
+  }
   if (typeof window !== 'undefined' && Math.min(window.innerWidth || 0, window.innerHeight || 0) >= 600) {
     return 'android-tablet';
   }
@@ -67,6 +73,8 @@ export function getLocalClientPlatform(): string {
 export function getDefaultLocalClientName(): string {
   const plat = getLocalClientPlatform();
   if (plat === 'desktop') return '弥音电脑端';
+  if (plat === 'android-tv') return '弥音客厅电视';
+  if (plat === 'android-car') return '弥音车机端';
   if (plat === 'android-tablet') return '弥音平板端';
   return '弥音手机端';
 }

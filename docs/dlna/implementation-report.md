@@ -5,7 +5,7 @@
 ## 如何使用
 
 1. 让手机和支持 DLNA / UPnP 的播放设备接入同一局域网，打开正在播放的在线曲目。
-2. 点击播放页的投放图标，选择音箱或电视。如果路由器限制组播，可输入设备的局域网 IPv4 地址单独搜索。
+2. 在播放页打开音效面板，选择「响度与过渡」中的「局域网 DLNA 音频投放」，再选择音箱或电视。平板布局也可直接点击投放图标。如果路由器限制组播，可输入设备的局域网 IPv4 地址单独搜索。
 3. 使用播放页或系统媒体控件暂停、继续、切歌和拖动进度。点击设备名称可以调节设备音量或断开投放。
 
 设备需要直接访问音源。投放会把音频链接和曲目信息交给接收设备，链接可能包含临时访问凭据。只应选择受信任的设备和网络。
@@ -31,7 +31,7 @@
 在仓库根目录运行 `pnpm typecheck`、`pnpm test` 和 `pnpm build`。同步 Android 依赖后，在 `android/` 目录运行以下检查。
 
 ```sh
-./gradlew :upnpcast:testDebugUnitTest :upnpcast:lintDebug :app:testDebugUnitTest :app:assembleDebug
+./gradlew :upnpcast:testDebugUnitTest :upnpcast:lintDebug :app:testMobileDebugUnitTest :app:testTvDebugUnitTest :app:assembleMobileDebug :app:assembleTvDebug
 ```
 
 联调建议覆盖设备自动发现与手动搜索、暂停后定位、快速连切、曲终续播、设备失联，以及断开后恢复同一首歌或已切换的曲目。提交问题时请隐去音源链接、设备标识和网络地址。

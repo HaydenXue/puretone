@@ -213,22 +213,20 @@ export function useLiquidGlassDragSlider(options: UseLiquidGlassDragSliderOption
 
   const dropletTransformStyle = computed(() => {
     const inset = resolveInset();
-    const totalInset = inset * 2;
     const n = Math.max(1, options.count());
     const idx = Math.max(0, Math.min(n - 1, options.activeIndex()));
-    if (isDragging.value) {
-      const posPct = (effectiveSlotPos.value * 100).toFixed(3);
-      return {
-        left: `${inset}px`,
-        transform: `translate3d(${posPct}%, 0, 0) scale(${dragScaleX.value}, ${dragScaleY.value})`,
-        transition: 'none',
-      };
-    }
-    // Resting state uses pure flat CSS `left` (ZERO resting `translate3d` GPU layer -> eliminates Android WebView flicker!)
+    const slotPos = isDragging.value && dragSlotPos.value !== null ? dragSlotPos.value : idx;
+    const posPct = (slotPos * 100).toFixed(3);
+    // Single permanent GPU translate3d layer across BOTH idle and drag states -> zero layer-promotion flicker & silky spring settle!
+    const scalePart = isDragging.value
+      ? ` scale(${dragScaleX.value}, ${dragScaleY.value})`
+      : '';
     return {
-      left: `calc(${inset}px + (100% - ${totalInset}px) * ${idx} / ${n})`,
-      transform: 'none',
-      transition: 'left 260ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1))',
+      left: `${inset}px`,
+      transform: `translate3d(${posPct}%, 0, 0)${scalePart}`,
+      transition: isDragging.value
+        ? 'none'
+        : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
     };
   });
 

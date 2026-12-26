@@ -21,8 +21,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -247,6 +253,19 @@ class EchoSystemPlugin : Plugin() {
     @Volatile private var lastEmittedNetworkTransport: String? = null
     private var pendingNetworkNotifyRunnable: Runnable? = null
 
+    // Hardware Motion Sensors (On-demand: active ONLY while NowPlaying/CoverFlow is open -> 0% idle battery)
+    private var sensorManager: SensorManager? = null
+    private var gravitySensorListener: SensorEventListener? = null
+    private var orientationEventListener: OrientationEventListener? = null
+    @Volatile private var motionGravityActive = false
+    @Volatile private var motionOrientationActive = false
+    @Volatile private var lastPhysicalOrientation: String = "portrait"
+    @Volatile private var lastGravityEmitMs = 0L
+    private var filteredAccelX = 0f
+    private var filteredAccelY = 0f
+    private var filteredAccelZ = 9.81f
+    private var hasAccelSeed = false
+
     @Synchronized
     private fun getOrCreateLanHost(): MeluneLanHostServer {
         lanHostServer?.let { return it }
@@ -318,6 +337,7 @@ class EchoSystemPlugin : Plugin() {
     override fun handleOnDestroy() {
         if (instance === this) instance = null
         orientationTransitionSeq.incrementAndGet()
+        stopMotionSensorsInternal()
         unregisterNetworkCallbackSafe()
         pendingOrientationResolver?.invoke()
         pendingOrientationResolver = null
@@ -1043,6 +1063,7 @@ class EchoSystemPlugin : Plugin() {
             .put("detectedFormFactor", formFactor.formFactor)
             .put("detectedFormFactorReason", formFactor.reason)
             .put("isUltraWide", formFactor.isUltraWide)
+            .put("edition", BuildConfig.MELUNE_EDITION)
         if (pendingBundleObj != null) {
             result.put("pendingPluginBundle", pendingBundleObj)
         }
@@ -4460,6 +4481,210 @@ class EchoSystemPlugin : Plugin() {
                         .put("cancelled", true),
                 )
             }
+        }
+
+        @PluginMethod
+        fun startMotionSensors(call: PluginCall) {
+            val wantGravity = call.getBoolean("gravity", false) ?: false
+            val wantOrientation = call.getBoolean("orientation", false) ?: false
+            uiHandler.post {
+                val res = startMotionSensorsInternal(wantGravity, wantOrientation)
+                call.resolve(res)
+            }
+        }
+
+        @PluginMethod
+        fun stopMotionSensors(call: PluginCall) {
+            uiHandler.post {
+                stopMotionSensorsInternal()
+                call.resolve(JSObject().put("stopped", true))
+            }
+        }
+
+        private fun startMotionSensorsInternal(wantGravity: Boolean, wantOrientation: Boolean): JSObject {
+            var gravityStarted = false
+            var orientationStarted = false
+            val appCtx = context.applicationContext
+
+            if (wantGravity && !motionGravityActive) {
+                try {
+                    val sm = (sensorManager ?: (appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager))
+                        .also { sensorManager = it }
+                    val gravitySensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                    val fallbackAccel = if (gravitySensor == null) sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
+                    val targetSensor = gravitySensor ?: fallbackAccel
+                    if (sm != null && targetSensor != null) {
+                        val isRawAccel = gravitySensor == null
+                        hasAccelSeed = false
+                        val listener = object : SensorEventListener {
+                            override fun onSensorChanged(event: SensorEvent) {
+                                if (!motionGravityActive) return
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                if (nowMs - lastGravityEmitMs < 15L) return // ~60Hz cap
+                                lastGravityEmitMs = nowMs
+
+                                val rawX = event.values.getOrNull(0) ?: 0f
+                                val rawY = event.values.getOrNull(1) ?: 0f
+                                val rawZ = event.values.getOrNull(2) ?: 9.81f
+                                val gx: Float
+                                val gy: Float
+                                val gz: Float
+                                if (isRawAccel) {
+                                    if (!hasAccelSeed) {
+                                        filteredAccelX = rawX
+                                        filteredAccelY = rawY
+                                        filteredAccelZ = rawZ
+                                        hasAccelSeed = true
+                                    } else {
+                                        val alpha = 0.22f
+                                        filteredAccelX += (rawX - filteredAccelX) * alpha
+                                        filteredAccelY += (rawY - filteredAccelY) * alpha
+                                        filteredAccelZ += (rawZ - filteredAccelZ) * alpha
+                                    }
+                                    gx = filteredAccelX
+                                    gy = filteredAccelY
+                                    gz = filteredAccelZ
+                                } else {
+                                    gx = rawX
+                                    gy = rawY
+                                    gz = rawZ
+                                }
+
+                                // Remap hardware gravity axes to current display rotation so landscape CoverFlow
+                                // tilts left/right naturally regardless of ROTATION_0 / 90 / 270!
+                                val rot = try {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        activity?.display?.rotation ?: Surface.ROTATION_0
+                                    } else {
+                                        @Suppress("DEPRECATION")
+                                        activity?.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+                                    }
+                                } catch (_: Exception) {
+                                    Surface.ROTATION_0
+                                }
+                                val screenX: Float
+                                val screenY: Float
+                                when (rot) {
+                                    Surface.ROTATION_90 -> {
+                                        screenX = gy
+                                        screenY = -gx
+                                    }
+                                    Surface.ROTATION_270 -> {
+                                        screenX = -gy
+                                        screenY = gx
+                                    }
+                                    Surface.ROTATION_180 -> {
+                                        screenX = gx
+                                        screenY = -gy
+                                    }
+                                    else -> {
+                                        screenX = -gx
+                                        screenY = gy
+                                    }
+                                }
+                                val gNorm = 9.81f
+                                val tiltX = (screenX / (gNorm * 0.52f)).coerceIn(-1f, 1f)
+                                val tiltY = ((screenY - gNorm * 0.35f) / (gNorm * 0.55f)).coerceIn(-1f, 1f)
+                                val deg = when (rot) {
+                                    Surface.ROTATION_90 -> 90
+                                    Surface.ROTATION_180 -> 180
+                                    Surface.ROTATION_270 -> 270
+                                    else -> 0
+                                }
+                                notifyListeners(
+                                    "motionGravityChange",
+                                    JSObject()
+                                        .put("gx", gx.toDouble())
+                                        .put("gy", gy.toDouble())
+                                        .put("gz", gz.toDouble())
+                                        .put("tiltX", tiltX.toDouble())
+                                        .put("tiltY", tiltY.toDouble())
+                                        .put("screenOrientationDeg", deg),
+                                )
+                            }
+
+                            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                        }
+                        gravitySensorListener = listener
+                        motionGravityActive = true
+                        sm.registerListener(listener, targetSensor, SensorManager.SENSOR_DELAY_GAME)
+                        gravityStarted = true
+                    }
+                } catch (_: Exception) {
+                    motionGravityActive = false
+                }
+            } else if (!wantGravity && motionGravityActive) {
+                stopGravitySensorOnly()
+            } else if (wantGravity && motionGravityActive) {
+                gravityStarted = true
+            }
+
+            if (wantOrientation && !motionOrientationActive) {
+                try {
+                    val listener = object : OrientationEventListener(appCtx, SensorManager.SENSOR_DELAY_NORMAL) {
+                        override fun onOrientationChanged(orientation: Int) {
+                            if (!motionOrientationActive || orientation == ORIENTATION_UNKNOWN) return
+                            // 22-degree hysteresis deadbands prevent jitter near 45-degree diagonals
+                            val next = when {
+                                orientation in 68..112 -> "landscape-right"
+                                orientation in 248..292 -> "landscape-left"
+                                orientation <= 24 || orientation >= 336 -> "portrait"
+                                else -> return
+                            }
+                            if (next != lastPhysicalOrientation) {
+                                lastPhysicalOrientation = next
+                                val isLandscape = next.startsWith("landscape")
+                                notifyListeners(
+                                    "physicalOrientationChange",
+                                    JSObject()
+                                        .put("orientation", next)
+                                        .put("isLandscape", isLandscape)
+                                        .put("angle", orientation),
+                                )
+                            }
+                        }
+                    }
+                    if (listener.canDetectOrientation()) {
+                        orientationEventListener = listener
+                        motionOrientationActive = true
+                        listener.enable()
+                        orientationStarted = true
+                    }
+                } catch (_: Exception) {
+                    motionOrientationActive = false
+                }
+            } else if (!wantOrientation && motionOrientationActive) {
+                stopOrientationSensorOnly()
+            } else if (wantOrientation && motionOrientationActive) {
+                orientationStarted = true
+            }
+
+            return JSObject()
+                .put("gravityActive", gravityStarted || motionGravityActive)
+                .put("orientationActive", orientationStarted || motionOrientationActive)
+        }
+
+        private fun stopGravitySensorOnly() {
+            motionGravityActive = false
+            try {
+                gravitySensorListener?.let { sensorManager?.unregisterListener(it) }
+            } catch (_: Exception) {
+            }
+            gravitySensorListener = null
+        }
+
+        private fun stopOrientationSensorOnly() {
+            motionOrientationActive = false
+            try {
+                orientationEventListener?.disable()
+            } catch (_: Exception) {
+            }
+            orientationEventListener = null
+        }
+
+        private fun stopMotionSensorsInternal() {
+            stopGravitySensorOnly()
+            stopOrientationSensorOnly()
         }
 
         private fun decodeHttpChunkedBody(raw: ByteArray): ByteArray {

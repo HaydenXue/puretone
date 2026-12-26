@@ -220,10 +220,11 @@ export const useAccountsStore = defineStore('accounts', () => {
     refreshing.value = true;
     try {
       const auth = { token: target.token, userid: target.userid };
-      const [detailRes, vipRes, expiry] = await Promise.all([
+      const [detailRes, vipRes, expiry, gradeRes] = await Promise.all([
         kugouApi.getUserDetail(auth).catch(() => null),
         kugouApi.getUserVipDetail(auth).catch(() => null),
         fetchVipExpiryText(auth).catch(() => ''),
+        kugouApi.getUserGradeInfo(auth).catch(() => null),
       ]);
 
       if (isKugouAuthExpiredResponse(detailRes) || isKugouAuthExpiredResponse(vipRes)) {
@@ -249,6 +250,21 @@ export const useAccountsStore = defineStore('accounts', () => {
         if (data.city) target.city = String(data.city);
         if (data.rtime) target.registerTime = Number(data.rtime);
         if (data.duration !== undefined) target.listenDurationMin = Number(data.duration);
+      }
+
+      const gradeData = (gradeRes?.body?.data ?? gradeRes?.body ?? null) as Record<string, any> | null;
+      if (gradeData && typeof gradeData === 'object') {
+        const rawSec = Number(gradeData.d_sec ?? gradeData.duration_sec ?? gradeData.listen_time ?? 0);
+        const rawMin = Number(gradeData.duration ?? gradeData.listen_min ?? 0);
+        const rawGrade = Number(gradeData.grade ?? gradeData.p_grade ?? gradeData.level ?? 0);
+        if (rawGrade > 0) target.pGrade = rawGrade;
+        if (rawSec > 0) {
+          target.listenDurationSec = Math.round(rawSec);
+          target.listenDurationMin = Math.max(Number(target.listenDurationMin || 0), Math.floor(rawSec / 60));
+        } else if (rawMin > 0) {
+          target.listenDurationMin = Math.max(Number(target.listenDurationMin || 0), Math.round(rawMin));
+          target.listenDurationSec = Math.max(Number(target.listenDurationSec || 0), Math.round(rawMin * 60));
+        }
       }
 
       const vipData = vipRes?.body?.data ?? null;
@@ -283,6 +299,36 @@ export const useAccountsStore = defineStore('accounts', () => {
     }
   }
 
+  async function syncGenuineListenDuration(elapsedSec: number, mixSongId?: number): Promise<boolean> {
+    const target = activeAccount.value;
+    if (!target || !target.token || !target.userid) return false;
+    const safeDiff = Math.round(Number(elapsedSec) || 0);
+    if (safeDiff < 30 || safeDiff > 600) return false;
+    const auth = { token: target.token, userid: target.userid };
+    try {
+      let baseSec = Number(target.listenDurationSec || 0);
+      if (baseSec <= 0) {
+        const qRes = await kugouApi.getUserGradeInfo(auth).catch(() => null);
+        const qData = (qRes?.body?.data ?? qRes?.body ?? null) as Record<string, any> | null;
+        baseSec = Number(qData?.d_sec ?? qData?.duration_sec ?? (target.listenDurationMin || 0) * 60) || 0;
+      }
+      const res = await kugouApi.reportListenTime({ d_sec: baseSec, diff_sec: safeDiff }, auth);
+      const ok = res?.status === 200 && Number(res?.body?.status ?? 1) !== 0;
+      if (ok) {
+        const nextSec = baseSec + safeDiff;
+        target.listenDurationSec = nextSec;
+        target.listenDurationMin = Math.floor(nextSec / 60);
+        void persist();
+      }
+      if (mixSongId && mixSongId > 0) {
+        void kugouApi.uploadPlayHistory(mixSongId, auth).catch(() => {});
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     accounts,
     activeUserId,
@@ -303,5 +349,6 @@ export const useAccountsStore = defineStore('accounts', () => {
     removeAccount,
     updateVipExpiry,
     refreshAccountProfile,
+    syncGenuineListenDuration,
   };
 });

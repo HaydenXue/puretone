@@ -15,7 +15,8 @@ export const DEFAULT_IOS_ALTSTORE_SOURCE_URL = `https://cdn.jsdelivr.net/gh/${AP
 export const APP_AUTHOR = 'HaydenXue';
 export const APP_QQ_CHAT_GROUP = '1136216873';
 export const APP_QQ_NOTICE_GROUP = '1140527028';
-export const FALLBACK_APP_VERSION = '2.9.0-beta.2';
+export const FALLBACK_APP_VERSION = '2.9.0-beta.3';
+export const APP_CHINA_MIRROR_RELEASES_URL = `https://gh-proxy.org/${APP_RELEASES_URL}`;
 
 const LAST_CHECK_KEY = 'update.lastCheckAt.v1';
 const SKIPPED_VERSION_KEY = 'update.skippedVersion.v1';
@@ -46,6 +47,66 @@ export const BUILTIN_CHINA_MIRRORS: readonly MirrorNode[] = [
   { id: 'llkk', label: '国内加速 · llkk', prefix: 'https://gh.llkk.cc/' },
   { id: 'wgetla', label: '国内加速 · wget.la', prefix: 'https://wget.la/' },
 ] as const;
+
+/**
+ * Issue #109: Races candidate accelerated URLs via lightweight HEAD/Range probe (1.8s budget)
+ * before opening the system browser so users never land on a dead or GFW-blocked mirror!
+ */
+export async function resolveFastestBrowserDownloadUrl(
+  candidates: readonly UpdateDownloadCandidate[],
+  fallbackUrl: string,
+  timeoutMs = 1800,
+): Promise<{ url: string; label: string; probed: boolean }> {
+  const list = Array.isArray(candidates) ? candidates.filter((c) => Boolean(c?.url)) : [];
+  if (!list.length) {
+    return { url: fallbackUrl, label: '官方发布页', probed: false };
+  }
+  const top = list.slice(0, 6);
+  const hit = await new Promise<{ url: string; label: string } | null>((resolve) => {
+    let settled = false;
+    let remaining = top.length;
+    const guard = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs + 120);
+
+    const onMiss = () => {
+      remaining -= 1;
+      if (!settled && remaining <= 0) {
+        settled = true;
+        clearTimeout(guard);
+        resolve(null);
+      }
+    };
+
+    for (const cand of top) {
+      nativeHttpRequest({
+        method: 'GET',
+        url: cand.url,
+        headers: { Range: 'bytes=0-0' },
+        connectTimeoutMs: timeoutMs,
+        readTimeoutMs: timeoutMs,
+      })
+        .then((res) => {
+          if (!settled && (res.status === 200 || res.status === 206 || res.status === 302 || res.status === 301)) {
+            settled = true;
+            clearTimeout(guard);
+            resolve({ url: cand.url, label: cand.label });
+          } else {
+            onMiss();
+          }
+        })
+        .catch(() => onMiss());
+    }
+  });
+
+  if (hit) {
+    return { ...hit, probed: true };
+  }
+  return { url: top[0].url, label: top[0].label, probed: false };
+}
 
 export interface UpdateMirrorProbeResult {
   id: string;
@@ -305,21 +366,28 @@ export function compareSemver(a: string, b: string): number {
 
 export function pickReleaseApkAsset(
   assets: Array<{ name?: string; browser_download_url?: string; size?: number; digest?: string }>,
+  options: { tvEdition?: boolean } = {},
 ): { url: string; fileName: string; sizeBytes: number; sha256?: string } | null {
   if (!Array.isArray(assets) || !assets.length) return null;
   const apks = assets.filter(
     (a) => typeof a?.browser_download_url === 'string' && /\.apk$/i.test(String(a?.name || '')),
   );
   if (!apks.length) return null;
+  const isTvAsset = (name: string) => /(?:^|[-_.])tv(?:\.apk|[-_.])/i.test(name);
+  const tvEdition = Boolean(options.tvEdition);
+  const scoped = tvEdition
+    ? apks.filter((a) => isTvAsset(String(a.name || '')))
+    : apks.filter((a) => !isTvAsset(String(a.name || '')));
+  const pool = scoped.length ? scoped : apks;
   const preferred =
-    apks.find((a) => /release/i.test(String(a.name || ''))) ||
-    apks.find((a) => /melune|puretone/i.test(String(a.name || ''))) ||
-    apks[0];
+    pool.find((a) => /release/i.test(String(a.name || ''))) ||
+    pool.find((a) => /melune|puretone/i.test(String(a.name || ''))) ||
+    pool[0];
   const rawDigest = String(preferred.digest || '').trim();
   const shaMatch = rawDigest.match(/^(?:sha256:)?([0-9a-f]{64})$/i);
   return {
     url: String(preferred.browser_download_url || ''),
-    fileName: String(preferred.name || 'MELUNE-update.apk'),
+    fileName: String(preferred.name || (tvEdition ? 'MELUNE-update-TV.apk' : 'MELUNE-update.apk')),
     sizeBytes: Number(preferred.size || 0),
     sha256: shaMatch ? shaMatch[1].toLowerCase() : undefined,
   };
@@ -498,7 +566,7 @@ export function buildApkDownloadCandidates(
 export function parseLatestManifestJson(
   rawBody: string,
   expectedPlatform?: UpdatePlatform,
-  options: { preferredArch?: DesktopMacArch } = {},
+  options: { preferredArch?: DesktopMacArch; tvEdition?: boolean } = {},
 ): LatestManifestPayload | null {
   try {
     const data = JSON.parse(rawBody);
@@ -664,7 +732,15 @@ export function parseLatestManifestJson(
       };
     }
 
-    const shaRaw = String(data.apkSha256 ?? data.sha256 ?? '').trim().toLowerCase();
+    const isTv = Boolean(options.tvEdition);
+    const tvFile = isTv ? String(data.tvApkFileName || '').trim() : '';
+    const tvUrl = isTv ? String(data.tvGithubDownloadUrl || data.tvDownloadUrl || '').trim() : '';
+    const tvShaRaw = isTv ? String(data.tvApkSha256 || '').trim().toLowerCase() : '';
+    const shaRaw = (isTv && /^[0-9a-f]{64}$/.test(tvShaRaw)
+      ? tvShaRaw
+      : String(data.apkSha256 ?? data.sha256 ?? '').trim().toLowerCase());
+    const resolvedAndroidFile =
+      tvFile || String(data.apkFileName || (isTv ? `MELUNE-v${version}-TV.apk` : `MELUNE-v${version}-release.apk`)).trim();
     return {
       version,
       tag: String(data.tag || `v${version}`).trim(),
@@ -675,12 +751,13 @@ export function parseLatestManifestJson(
       releaseNotes: String(data.releaseNotes ?? data.notes ?? '').trim(),
       publishedAt: String(data.publishedAt || '').slice(0, 10),
       htmlUrl: String(data.htmlUrl || `${APP_RELEASES_URL}/tag/v${version}`).trim(),
-      apkFileName: String(data.apkFileName || `MELUNE-v${version}-release.apk`).trim(),
-      apkSizeBytes: Number(data.apkSizeBytes || 0) || 0,
+      apkFileName: resolvedAndroidFile,
+      apkSizeBytes: Number((isTv && data.tvApkSizeBytes) || data.apkSizeBytes || 0) || 0,
       apkSha256: /^[0-9a-f]{64}$/.test(shaRaw) ? shaRaw : undefined,
       githubDownloadUrl: String(
-        data.githubDownloadUrl ||
-          `${APP_REPO_URL}/releases/download/v${version}/${String(data.apkFileName || `MELUNE-v${version}-release.apk`).trim()}`,
+        tvUrl ||
+          data.githubDownloadUrl ||
+          `${APP_REPO_URL}/releases/download/v${version}/${resolvedAndroidFile}`,
       ).trim(),
     };
   } catch {
@@ -870,9 +947,10 @@ export async function checkForAppUpdate(
   const customMirror = options.customMirror || '';
   const channel: UpdateChannel = options.channel === 'beta' ? 'beta' : 'stable';
   let platform: UpdatePlatform = resolveUpdatePlatform(options.platform);
+  const launchFlags = await echoSystem.getLaunchFlags().catch(() => null);
+  const isTvEdition = platform === 'android' && launchFlags?.edition === 'tv';
   if (!options.platform && isDesktopRuntime() && platform === 'desktop') {
-    const flags = await echoSystem.getLaunchFlags().catch(() => null);
-    if (String(flags?.os || '').toLowerCase() === 'macos') {
+    if (String(launchFlags?.os || '').toLowerCase() === 'macos') {
       platform = 'macos';
     }
   }
@@ -917,7 +995,10 @@ export async function checkForAppUpdate(
       }
 
       if (ep.kind === 'manifest') {
-        const manifest = parseLatestManifestJson(res.body, platform, { preferredArch: preferredMacArch });
+        const manifest = parseLatestManifestJson(res.body, platform, {
+          preferredArch: preferredMacArch,
+          tvEdition: isTvEdition,
+        });
         if (!manifest) return null;
         const latestVersion = manifest.version;
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
@@ -988,7 +1069,7 @@ export async function checkForAppUpdate(
         const tagName = String(data?.tag_name || data?.name || currentVersion).trim();
         const latestVersion = tagName.replace(/^v/i, '');
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
-        const apk = pickReleaseApkAsset(data?.assets || []);
+        const apk = pickReleaseApkAsset(data?.assets || [], { tvEdition: isTvEdition });
         const rawApkUrl = apk?.url || '';
         const downloadCandidates = buildApkDownloadCandidates(rawApkUrl, mirrorMode, customMirror, {
           apkSha256: apk?.sha256,

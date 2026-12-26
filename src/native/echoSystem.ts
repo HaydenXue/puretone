@@ -31,10 +31,26 @@ export interface AppLaunchFlags {
   detectedFormFactor?: DeviceFormFactor;
   detectedFormFactorReason?: string;
   isUltraWide?: boolean;
+  edition?: 'mobile' | 'tv' | 'car';
   os?: string;
   arch?: string;
   nativeArch?: string;
   isRosetta?: boolean;
+}
+
+export interface PhysicalOrientationEvent {
+  orientation: 'portrait' | 'landscape-left' | 'landscape-right';
+  isLandscape: boolean;
+  angle: number;
+}
+
+export interface MotionGravityEvent {
+  gx: number;
+  gy: number;
+  gz: number;
+  tiltX: number;
+  tiltY: number;
+  screenOrientationDeg: number;
 }
 
 export type HapticStyle = 'light' | 'medium' | 'heavy' | 'selection' | 'success';
@@ -309,6 +325,11 @@ export interface EchoSystemPluginInterface {
   getDeviceRomInfo(): Promise<DeviceRomInfo>;
   getNetworkStatus(): Promise<{ online: boolean; transport?: 'wifi' | 'cellular' | 'ethernet' | 'unknown'; isMetered?: boolean }>;
   getSystemAppearance(): Promise<{ isDark: boolean }>;
+  startMotionSensors(options: { gravity?: boolean; orientation?: boolean }): Promise<{
+    gravityActive: boolean;
+    orientationActive: boolean;
+  }>;
+  stopMotionSensors(): Promise<{ stopped: boolean }>;
   openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
   openIslandNotificationSettings(): Promise<{ opened: boolean; target?: string }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
@@ -444,6 +465,14 @@ export interface EchoSystemPluginInterface {
   addListener(
     eventName: 'systemAppearanceChange',
     listener: (ev: { isDark: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'physicalOrientationChange',
+    listener: (ev: { orientation: 'portrait' | 'landscape'; degrees: number }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'motionGravityChange',
+    listener: (ev: { gx: number; gy: number; gz: number; roll: number; pitch: number }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -726,17 +755,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.9.0-beta.2',
-        versionCode: 103,
+        versionName: '2.9.0-beta.3',
+        versionCode: 104,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.9.0-beta.2', versionCode: 103 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.9.0-beta.3', versionCode: 104 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.9.0-beta.2', versionCode: 103 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.9.0-beta.3', versionCode: 104 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
@@ -1673,6 +1702,73 @@ export const echoSystem = {
     if (Capacitor.isNativePlatform()) {
       const handle = await EchoSystemNative.addListener('tvKey', (ev) => {
         if (ev?.key) cb(String(ev.key));
+      });
+      return () => {
+        void handle.remove();
+      };
+    }
+    return () => {};
+  },
+
+  async startMotionSensors(options: { gravity?: boolean; orientation?: boolean }): Promise<{
+    gravityActive: boolean;
+    orientationActive: boolean;
+  }> {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      try {
+        const res = await EchoSystemNative.startMotionSensors({
+          gravity: Boolean(options.gravity),
+          orientation: Boolean(options.orientation),
+        });
+        return {
+          gravityActive: Boolean(res?.gravityActive),
+          orientationActive: Boolean(res?.orientationActive),
+        };
+      } catch {
+        // graceful fallback on older builds
+      }
+    }
+    return { gravityActive: false, orientationActive: false };
+  },
+
+  async stopMotionSensors(): Promise<void> {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      await EchoSystemNative.stopMotionSensors().catch(() => {});
+    }
+  },
+
+  async onPhysicalOrientationChange(cb: (ev: PhysicalOrientationEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      const handle = await EchoSystemNative.addListener('physicalOrientationChange', (ev: any) => {
+        if (!ev) return;
+        cb({
+          orientation:
+            ev.orientation === 'landscape-left' || ev.orientation === 'landscape-right'
+              ? ev.orientation
+              : 'portrait',
+          isLandscape: Boolean(ev.isLandscape),
+          angle: Number(ev.angle || 0),
+        });
+      });
+      return () => {
+        void handle.remove();
+      };
+    }
+    return () => {};
+  },
+
+  async onMotionGravityChange(cb: (ev: MotionGravityEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      const handle = await EchoSystemNative.addListener('motionGravityChange', (ev: any) => {
+        if (!ev) return;
+        cb({
+          gx: Number(ev.gx || 0),
+          gy: Number(ev.gy || 0),
+          gz: Number(ev.gz || 9.81),
+          tiltX: Number(ev.tiltX || 0),
+          tiltY: Number(ev.tiltY || 0),
+          screenOrientationDeg: Number(ev.screenOrientationDeg || 0),
+        });
       });
       return () => {
         void handle.remove();

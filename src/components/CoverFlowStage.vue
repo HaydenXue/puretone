@@ -98,6 +98,102 @@ const CARD_FALLBACK_COLORS: readonly string[] = [
   '#352d22',
 ];
 
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+const STUDIO_AMBIENT_PRESETS: readonly [RgbColor, RgbColor, RgbColor][] = [
+  [{ r: 44, g: 68, b: 126 }, { r: 28, g: 38, b: 74 }, { r: 112, g: 154, b: 255 }],
+  [{ r: 88, g: 46, b: 102 }, { r: 40, g: 24, b: 58 }, { r: 192, g: 122, b: 235 }],
+  [{ r: 34, g: 82, b: 84 }, { r: 18, g: 46, b: 54 }, { r: 96, g: 204, b: 196 }],
+  [{ r: 102, g: 52, b: 58 }, { r: 52, g: 24, b: 34 }, { r: 236, g: 130, b: 142 }],
+  [{ r: 88, g: 68, b: 42 }, { r: 46, g: 36, b: 24 }, { r: 224, g: 178, b: 116 }],
+  [{ r: 54, g: 62, b: 110 }, { r: 28, g: 32, b: 64 }, { r: 142, g: 158, b: 246 }],
+];
+
+function parseColorToRgb(input: string | undefined, fallback: RgbColor): RgbColor {
+  const raw = String(input || '').trim();
+  if (!raw) return fallback;
+  if (raw.startsWith('#')) {
+    const clean = raw.slice(1);
+    const full =
+      clean.length === 3
+        ? clean
+            .split('')
+            .map((ch) => ch + ch)
+            .join('')
+        : clean.slice(0, 6);
+    if (/^[0-9a-fA-F]{6}$/.test(full)) {
+      return {
+        r: parseInt(full.slice(0, 2), 16),
+        g: parseInt(full.slice(2, 4), 16),
+        b: parseInt(full.slice(4, 6), 16),
+      };
+    }
+  }
+  const m = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (m) {
+    return {
+      r: Math.max(0, Math.min(255, Number(m[1]) || 0)),
+      g: Math.max(0, Math.min(255, Number(m[2]) || 0)),
+      b: Math.max(0, Math.min(255, Number(m[3]) || 0)),
+    };
+  }
+  return fallback;
+}
+
+function rgbaOf(c: RgbColor, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${a.toFixed(3)})`;
+}
+
+function mixRgb(a: RgbColor, b: RgbColor, t: number): RgbColor {
+  const k = Math.max(0, Math.min(1, t));
+  return {
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
+  };
+}
+
+function hashStringIdx(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+let ambientPrimaryRgb: RgbColor = { r: 44, g: 68, b: 126 };
+let ambientSecondaryRgb: RgbColor = { r: 30, g: 40, b: 78 };
+let ambientAccentRgb: RgbColor = { r: 107, g: 150, b: 255 };
+let centerTapPulse = 0;
+
+function resolveTargetStudioColors(): { primary: RgbColor; secondary: RgbColor; accent: RgbColor } {
+  const fluid = player.palette.fluidColors || ['#243665', '#3d2148', '#151c36', '#211530'];
+  const basePrimary = parseColorToRgb(fluid[0], { r: 44, g: 68, b: 126 });
+  const baseSecondary = parseColorToRgb(fluid[1], { r: 36, g: 28, b: 64 });
+  const baseAccent = parseColorToRgb(
+    isLightGallery.value ? player.palette.accentLight : player.palette.accentDark || player.palette.accentLight,
+    { r: 107, g: 150, b: 255 },
+  );
+
+  if (isFocusedCurrent.value || !focusedSong.value) {
+    return { primary: basePrimary, secondary: baseSecondary, accent: baseAccent };
+  }
+
+  const key = `${focusedSong.value.coverUrl || ''}|${focusedSong.value.album || ''}|${focusedSong.value.title || ''}`;
+  const preset = STUDIO_AMBIENT_PRESETS[hashStringIdx(key) % STUDIO_AMBIENT_PRESETS.length];
+  return {
+    primary: mixRgb(basePrimary, preset[0], 0.58),
+    secondary: mixRgb(baseSecondary, preset[1], 0.58),
+    accent: mixRgb(baseAccent, preset[2], 0.55),
+  };
+}
+
 function clearControlsTimer() {
   if (controlsHideTimer) {
     clearTimeout(controlsHideTimer);
@@ -134,12 +230,6 @@ const focusedSong = computed(() => {
 
 const isFocusedCurrent = computed(() => centerIndex.value === player.currentIndex);
 
-const headerHeading = computed(() => {
-  const alb = focusedSong.value?.album?.trim();
-  if (player.queue.length > 1) return alb ? `${alb}` : '音乐库';
-  return 'Cover Flow';
-});
-
 const playModeIcon = computed(() => {
   if (player.playMode === 'shuffle') return iconArrowsShuffle;
   if (player.playMode === 'repeat-one') return iconRepeatOnce;
@@ -154,19 +244,19 @@ const playModeLabel = computed(() => {
 });
 
 const projectionTuning = computed<CoverFlowProjectionOptions>(() => {
+  const compactSpread = props.stageOptions?.coverFlowSpread === 'compact';
   if (coverFlowStyle.value === 'coda') {
     return {
       codaGeometry: true,
-      spreadRatio: 0.62,
-      outerStepRatio: 0.25,
-      baseTiltDeg: 64,
-      maxTiltDeg: 66,
+      spreadRatio: compactSpread ? 0.72 : 0.80,
+      outerStepRatio: compactSpread ? 0.30 : 0.36,
+      baseTiltDeg: 44,
+      maxTiltDeg: 50,
     };
   }
-  const compactSpread = props.stageOptions?.coverFlowSpread === 'compact';
   return compactSpread
-    ? { spreadRatio: 0.72, outerStepRatio: 0.36, baseTiltDeg: 22, maxTiltDeg: 38 }
-    : { spreadRatio: 0.84, outerStepRatio: 0.46, baseTiltDeg: 24, maxTiltDeg: 40 };
+    ? { spreadRatio: 0.74, outerStepRatio: 0.38, baseTiltDeg: 24, maxTiltDeg: 38 }
+    : { spreadRatio: 0.86, outerStepRatio: 0.48, baseTiltDeg: 28, maxTiltDeg: 42 };
 });
 
 // ==================== Pure GPU 120Hz Single-Canvas Coda Cover Flow Engine ====================
@@ -353,8 +443,8 @@ function getRoundedCardSprite(
   const octx = off.getContext('2d');
   if (!octx) return null;
 
-  // Coda Cover Flow uses crisp architectural sleeves (~3.2% corner radius)
-  const radius = Math.round(spritePx * (isCodaMode ? 0.032 : 0.082));
+  // Apple Studio physical vinyl jacket corner radius (~7.2% smooth rounded corners)
+  const radius = Math.round(spritePx * (isCodaMode ? 0.072 : 0.084));
   octx.save();
   traceRoundedRect(octx, 0, 0, spritePx, spritePx, radius);
   octx.clip();
@@ -379,17 +469,18 @@ function getRoundedCardSprite(
     octx.fillRect(cx + rNote * 0.12, cy - rNote * 1.9, rNote * 1.35, Math.max(6, spritePx * 0.048));
   }
 
-  if (!isCodaMode) {
-    const sheen = octx.createLinearGradient(0, 0, 0, spritePx * 0.45);
-    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
-    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    octx.fillStyle = sheen;
-    octx.fillRect(0, 0, spritePx, spritePx * 0.45);
-  }
+  // Subtle matte-gloss studio sleeve key light sheen across upper-left jacket surface
+  const sheen = octx.createLinearGradient(0, 0, spritePx * 0.72, spritePx * 0.58);
+  sheen.addColorStop(0, isCodaMode ? 'rgba(255, 255, 255, 0.13)' : 'rgba(255, 255, 255, 0.17)');
+  sheen.addColorStop(0.32, isCodaMode ? 'rgba(255, 255, 255, 0.035)' : 'rgba(255, 255, 255, 0.05)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  octx.fillStyle = sheen;
+  octx.fillRect(0, 0, spritePx, spritePx);
   octx.restore();
 
-  octx.strokeStyle = isCodaMode ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.24)';
-  octx.lineWidth = Math.max(1, spritePx * 0.004);
+  // Crisp subtle inner edge bevel rim on sprite
+  octx.strokeStyle = isCodaMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.24)';
+  octx.lineWidth = Math.max(1, spritePx * 0.0045);
   traceRoundedRect(octx, 0.5, 0.5, spritePx - 1, spritePx - 1, Math.max(2, radius - 0.5));
   octx.stroke();
 
@@ -470,6 +561,50 @@ function drawVinylBehindCenterCard(
   ctx.restore();
 }
 
+function tracePerspectiveRoundedQuad(
+  ctx: CanvasRenderingContext2D,
+  tlX: number,
+  tlY: number,
+  trX: number,
+  trY: number,
+  brX: number,
+  brY: number,
+  blX: number,
+  blY: number,
+  cornerRatio: number,
+) {
+  const r = Math.max(0, Math.min(0.22, cornerRatio));
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const topLeftX = lerp(tlX, trX, r);
+  const topLeftY = lerp(tlY, trY, r);
+  const topRightX = lerp(trX, tlX, r);
+  const topRightY = lerp(trY, tlY, r);
+  const rightTopX = lerp(trX, brX, r);
+  const rightTopY = lerp(trY, brY, r);
+  const rightBotX = lerp(brX, trX, r);
+  const rightBotY = lerp(brY, trY, r);
+  const botRightX = lerp(brX, blX, r);
+  const botRightY = lerp(brY, blY, r);
+  const botLeftX = lerp(blX, brX, r);
+  const botLeftY = lerp(blY, brY, r);
+  const leftBotX = lerp(blX, tlX, r);
+  const leftBotY = lerp(blY, tlY, r);
+  const leftTopX = lerp(tlX, blX, r);
+  const leftTopY = lerp(tlY, blY, r);
+
+  ctx.beginPath();
+  ctx.moveTo(topLeftX, topLeftY);
+  ctx.lineTo(topRightX, topRightY);
+  ctx.quadraticCurveTo(trX, trY, rightTopX, rightTopY);
+  ctx.lineTo(rightBotX, rightBotY);
+  ctx.quadraticCurveTo(brX, brY, botRightX, botRightY);
+  ctx.lineTo(botLeftX, botLeftY);
+  ctx.quadraticCurveTo(blX, blY, leftBotX, leftBotY);
+  ctx.lineTo(leftTopX, leftTopY);
+  ctx.quadraticCurveTo(tlX, tlY, topLeftX, topLeftY);
+  ctx.closePath();
+}
+
 function drawPerspectiveCard(
   ctx: CanvasRenderingContext2D,
   sprite: HTMLCanvasElement,
@@ -479,21 +614,21 @@ function drawPerspectiveCard(
   yawDeg: number,
   opacity: number,
   isCenterFocused: boolean,
-  accentHex: string,
+  accentRgb: RgbColor,
   drawReflection: boolean,
   lightGallery: boolean,
   dpr: number,
 ): DrawnCardHitBox {
   const yawRad = (yawDeg * Math.PI) / 180;
-  const cosYaw = Math.max(0.24, Math.cos(yawRad));
+  const cosYaw = Math.max(0.32, Math.cos(yawRad));
   const sinYaw = Math.sin(yawRad);
-  const focal = Math.max(360, size * 2.85);
+  const focal = Math.max(480, size * 3.55);
 
   const halfW = size * 0.5;
   const halfH = size * 0.5;
   const projX = (lx: number) => {
     const z = lx * sinYaw;
-    const persp = focal / Math.max(80, focal + z);
+    const persp = focal / Math.max(120, focal + z);
     return { x: cx + lx * cosYaw * persp, persp };
   };
 
@@ -501,124 +636,220 @@ function drawPerspectiveCard(
   const rightEdge = projX(halfW);
   const minX = Math.min(leftEdge.x, rightEdge.x);
   const maxX = Math.max(leftEdge.x, rightEdge.x);
-  const maxHalfH = halfH * Math.max(leftEdge.persp, rightEdge.persp);
+  const spanX = Math.max(4, maxX - minX);
+  const leftHalfH = halfH * leftEdge.persp;
+  const rightHalfH = halfH * rightEdge.persp;
+  const maxHalfH = Math.max(leftHalfH, rightHalfH);
+  const cornerRatio = coverFlowStyle.value === 'coda' ? 0.072 : 0.084;
+  const cardRadius = size * cornerRatio;
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
 
-  // Crisp subtle floor contact shadow
-  const shadowY = cy + halfH + 3;
+  // Soft studio floor contact shadow beneath the jacket base
+  const shadowY = cy + maxHalfH + 4;
   const shadowGrad = ctx.createRadialGradient(
     cx,
     shadowY,
-    size * 0.1,
+    spanX * 0.12,
     cx,
     shadowY,
-    Math.max(24, (maxX - minX) * 0.6),
+    Math.max(28, spanX * 0.68),
   );
   if (lightGallery) {
-    shadowGrad.addColorStop(0, isCenterFocused ? 'rgba(15, 23, 42, 0.22)' : 'rgba(15, 23, 42, 0.12)');
+    shadowGrad.addColorStop(0, isCenterFocused ? 'rgba(15, 23, 42, 0.20)' : 'rgba(15, 23, 42, 0.11)');
+    shadowGrad.addColorStop(0.55, isCenterFocused ? 'rgba(15, 23, 42, 0.07)' : 'rgba(15, 23, 42, 0.035)');
   } else {
-    shadowGrad.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.54)' : 'rgba(0, 0, 0, 0.34)');
+    shadowGrad.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.62)' : 'rgba(0, 0, 0, 0.42)');
+    shadowGrad.addColorStop(0.58, isCenterFocused ? 'rgba(0, 0, 0, 0.24)' : 'rgba(0, 0, 0, 0.14)');
   }
   shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = shadowGrad;
-  ctx.fillRect(minX - 20, shadowY - 10, maxX - minX + 40, 22);
+  ctx.fillRect(minX - 28, shadowY - 12, spanX + 56, 26);
 
   if (Math.abs(yawDeg) < 0.85) {
     const dx = cx - halfW;
     const dy = cy - halfH;
-    if (isCenterFocused && coverFlowStyle.value === 'aurora') {
-      ctx.save();
-      const glow = ctx.createRadialGradient(cx, cy, size * 0.32, cx, cy, size * 0.78);
-      glow.addColorStop(0, `${accentHex}44`);
+
+    // Soft ambient backlight aura behind centered artwork
+    if (isCenterFocused && !lightGallery) {
+      const auraR = size * 0.92;
+      const glow = ctx.createRadialGradient(cx, cy, size * 0.28, cx, cy, auraR);
+      glow.addColorStop(0, rgbaOf(accentRgb, coverFlowStyle.value === 'aurora' ? 0.34 : 0.24));
+      glow.addColorStop(0.58, rgbaOf(accentRgb, 0.08));
       glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = glow;
-      ctx.fillRect(dx - size * 0.35, dy - size * 0.35, size * 1.7, size * 1.7);
-      ctx.restore();
+      ctx.fillRect(cx - auraR, cy - auraR, auraR * 2, auraR * 2);
     }
+
+    // Layered soft ambient drop shadow (zero GPU blur stall)
+    for (let layer = 2; layer >= 0; layer -= 1) {
+      const spread = (layer + 1) * 5.5;
+      const dropY = (layer + 1) * 4.5;
+      ctx.fillStyle = lightGallery
+        ? layer === 0
+          ? 'rgba(15, 23, 42, 0.11)'
+          : layer === 1
+            ? 'rgba(15, 23, 42, 0.055)'
+            : 'rgba(15, 23, 42, 0.025)'
+        : layer === 0
+          ? 'rgba(0, 0, 0, 0.38)'
+          : layer === 1
+            ? 'rgba(0, 0, 0, 0.20)'
+            : 'rgba(0, 0, 0, 0.09)';
+      traceRoundedRect(
+        ctx,
+        dx - spread * 0.36,
+        dy + dropY - spread * 0.12,
+        size + spread * 0.72,
+        size + spread * 0.44,
+        cardRadius + spread * 0.32,
+      );
+      ctx.fill();
+    }
+
     ctx.drawImage(sprite, dx, dy, size, size);
 
-    // Subtle Coda top-right translucent circular play affordance on centered cover
-    if (isCenterFocused && coverFlowStyle.value === 'coda') {
-      const btnR = Math.max(13, size * 0.085);
-      const bx = dx + size - btnR - Math.max(8, size * 0.055);
-      const by = dy + btnR + Math.max(8, size * 0.055);
+    // Subtle beveled studio glass edge highlight around centered vinyl jacket
+    const rimGrad = ctx.createLinearGradient(dx, dy, dx + size, dy + size);
+    if (lightGallery) {
+      rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+      rimGrad.addColorStop(0.5, 'rgba(15, 23, 42, 0.09)');
+      rimGrad.addColorStop(1, 'rgba(15, 23, 42, 0.15)');
+    } else {
+      rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
+      rimGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.14)');
+      rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
+    }
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 1.15;
+    traceRoundedRect(ctx, dx + 0.6, dy + 0.6, size - 1.2, size - 1.2, Math.max(2, cardRadius - 0.5));
+    ctx.stroke();
+
+    // Brief tactile rim feedback when tapping center artwork to toggle play/pause (zero persistent overlay!)
+    if (isCenterFocused && centerTapPulse > 0.01) {
+      const expand = (1 - centerTapPulse) * 14;
       ctx.save();
-      ctx.fillStyle = 'rgba(16, 18, 24, 0.52)';
-      ctx.beginPath();
-      ctx.arc(bx, by, btnR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = lightGallery
+        ? rgbaOf(accentRgb, 0.32 * centerTapPulse)
+        : `rgba(255, 255, 255, ${(0.34 * centerTapPulse).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      traceRoundedRect(
+        ctx,
+        dx - expand * 0.5,
+        dy - expand * 0.5,
+        size + expand,
+        size + expand,
+        cardRadius + expand * 0.45,
+      );
       ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      if (isFocusedCurrent.value && player.isPlaying) {
-        const bw = Math.max(2.5, btnR * 0.22);
-        const bh = btnR * 0.74;
-        ctx.fillRect(bx - bw * 1.4, by - bh * 0.5, bw, bh);
-        ctx.fillRect(bx + bw * 0.4, by - bh * 0.5, bw, bh);
-      } else {
-        const tr = btnR * 0.44;
-        ctx.beginPath();
-        ctx.moveTo(bx - tr * 0.65, by - tr * 0.9);
-        ctx.lineTo(bx + tr * 1.05, by);
-        ctx.lineTo(bx - tr * 0.65, by + tr * 0.9);
-        ctx.closePath();
-        ctx.fill();
-      }
       ctx.restore();
     }
   } else {
-    const slices = 24;
+    // Smooth clipped perspective quad eliminates jagged staircase edges completely!
+    const tlX = leftEdge.x;
+    const tlY = cy - leftHalfH;
+    const trX = rightEdge.x;
+    const trY = cy - rightHalfH;
+    const brX = rightEdge.x;
+    const brY = cy + rightHalfH;
+    const blX = leftEdge.x;
+    const blY = cy + leftHalfH;
+
+    // Subtle soft ambient backing shadow behind angled vinyl jacket
+    ctx.save();
+    ctx.fillStyle = lightGallery ? 'rgba(15, 23, 42, 0.09)' : 'rgba(0, 0, 0, 0.32)';
+    tracePerspectiveRoundedQuad(
+      ctx,
+      tlX,
+      tlY + 6,
+      trX,
+      trY + 6,
+      brX,
+      brY + 8,
+      blX,
+      blY + 8,
+      cornerRatio,
+    );
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    tracePerspectiveRoundedQuad(ctx, tlX, tlY, trX, trY, brX, brY, blX, blY, cornerRatio);
+    ctx.clip();
+
+    const slices = Math.max(40, Math.min(68, Math.ceil(spanX * 0.72)));
     const sw = sprite.width / slices;
     for (let i = 0; i < slices; i += 1) {
       const t0 = i / slices;
       const t1 = (i + 1) / slices;
-      const lx0 = -halfW + t0 * size;
-      const lx1 = -halfW + t1 * size;
-      const p0 = projX(lx0);
-      const p1 = projX(lx1);
-      const x0 = p0.x;
-      const x1 = p1.x;
-      const stripW = Math.max(0.75, Math.abs(x1 - x0) + 0.65);
-      const drawX = Math.min(x0, x1);
+      const p0 = projX(-halfW + t0 * size);
+      const p1 = projX(-halfW + t1 * size);
+      const stripW = Math.max(0.85, Math.abs(p1.x - p0.x) + 1.05);
+      const drawX = Math.min(p0.x, p1.x) - 0.3;
       const perspMid = (p0.persp + p1.persp) * 0.5;
       const drawH = size * perspMid;
       const drawY = cy - drawH * 0.5;
       ctx.drawImage(sprite, i * sw, 0, sw, sprite.height, drawX, drawY, stripW, drawH);
     }
 
-    // Subtle Coda depth shading across angled covers
+    // Refined studio key-light & depth falloff across angled vinyl sleeve
     const shadeGrad = ctx.createLinearGradient(minX, cy, maxX, cy);
-    const farShade = lightGallery ? 'rgba(15, 23, 42, 0.22)' : 'rgba(0, 0, 0, 0.40)';
-    const nearShade = lightGallery ? 'rgba(15, 23, 42, 0.02)' : 'rgba(0, 0, 0, 0.04)';
+    const farShade = lightGallery ? 'rgba(15, 23, 42, 0.20)' : 'rgba(5, 7, 14, 0.44)';
+    const nearShade = lightGallery ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.05)';
     if (yawDeg > 0) {
       shadeGrad.addColorStop(0, nearShade);
+      shadeGrad.addColorStop(0.32, 'rgba(0, 0, 0, 0)');
       shadeGrad.addColorStop(1, farShade);
     } else {
       shadeGrad.addColorStop(0, farShade);
+      shadeGrad.addColorStop(0.68, 'rgba(0, 0, 0, 0)');
       shadeGrad.addColorStop(1, nearShade);
     }
     ctx.fillStyle = shadeGrad;
-    ctx.beginPath();
-    ctx.moveTo(leftEdge.x, cy - halfH * leftEdge.persp);
-    ctx.lineTo(rightEdge.x, cy - halfH * rightEdge.persp);
-    ctx.lineTo(rightEdge.x, cy + halfH * rightEdge.persp);
-    ctx.lineTo(leftEdge.x, cy + halfH * leftEdge.persp);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fillRect(minX - 2, cy - maxHalfH - 2, spanX + 4, maxHalfH * 2 + 4);
+    ctx.restore();
+
+    // Specular beveled jacket edge highlight (brighter along front-facing near edge)
+    const bevelGrad = ctx.createLinearGradient(minX, cy - maxHalfH, maxX, cy + maxHalfH);
+    if (lightGallery) {
+      if (yawDeg > 0) {
+        bevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.80)');
+        bevelGrad.addColorStop(1, 'rgba(15, 23, 42, 0.14)');
+      } else {
+        bevelGrad.addColorStop(0, 'rgba(15, 23, 42, 0.14)');
+        bevelGrad.addColorStop(1, 'rgba(255, 255, 255, 0.80)');
+      }
+    } else {
+      if (yawDeg > 0) {
+        bevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.30)');
+        bevelGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.12)');
+        bevelGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
+      } else {
+        bevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
+        bevelGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.12)');
+        bevelGrad.addColorStop(1, 'rgba(255, 255, 255, 0.30)');
+      }
+    }
+    ctx.strokeStyle = bevelGrad;
+    ctx.lineWidth = 1.05;
+    tracePerspectiveRoundedQuad(ctx, tlX, tlY, trX, trY, brX, brY, blX, blY, cornerRatio);
+    ctx.stroke();
   }
 
-  // Native Canvas 42% Mirror Floor Reflection (matches Coda CoverFlowView.swift, ZERO CSS mask flicker!)
+  // Native Canvas Feathered Mirror Floor Reflection (flush to perspective base, zero flicker)
   if (drawReflection && typeof document !== 'undefined') {
-    const reflH = Math.round(size * 0.42);
-    const reflW = Math.max(16, Math.ceil(maxX - minX) + 4);
+    const reflH = Math.round(size * 0.40);
+    const minBotY = cy + Math.min(leftHalfH, rightHalfH);
+    const maxBotY = cy + maxHalfH;
+    const extraSlope = Math.ceil(Math.max(0, maxBotY - minBotY));
+    const scratchH = reflH + extraSlope + 4;
+    const reflW = Math.max(16, Math.ceil(spanX) + 6);
     if (!reflectScratchCanvas) {
       reflectScratchCanvas = document.createElement('canvas');
     }
     const rpxW = Math.max(16, Math.ceil(reflW * dpr));
-    const rpxH = Math.max(16, Math.ceil(reflH * dpr));
+    const rpxH = Math.max(16, Math.ceil(scratchH * dpr));
     if (reflectScratchCanvas.width < rpxW || reflectScratchCanvas.height < rpxH) {
       reflectScratchCanvas.width = Math.max(reflectScratchCanvas.width, rpxW);
       reflectScratchCanvas.height = Math.max(reflectScratchCanvas.height, rpxH);
@@ -626,77 +857,87 @@ function drawPerspectiveCard(
     const rctx = reflectScratchCanvas.getContext('2d');
     if (rctx) {
       rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      rctx.clearRect(0, 0, reflW, reflH);
-      rctx.save();
-      rctx.translate(0, reflH);
-      rctx.scale(1, -1);
+      rctx.clearRect(0, 0, reflW, scratchH);
 
-      const offsetX = minX - 2;
+      const offsetX = minX - 3;
+      const floorTop = minBotY + 3;
+
       if (Math.abs(yawDeg) < 0.85) {
+        rctx.save();
+        traceRoundedRect(rctx, 3, 0, size, reflH, cardRadius);
+        rctx.clip();
+        rctx.translate(3, reflH);
+        rctx.scale(1, -1);
         rctx.drawImage(
           sprite,
           0,
-          sprite.height * 0.58,
+          sprite.height * 0.60,
           sprite.width,
-          sprite.height * 0.42,
-          2,
+          sprite.height * 0.40,
+          0,
           0,
           size,
           reflH,
         );
+        rctx.restore();
       } else {
-        const slices = 18;
+        const slices = 34;
         const sw = sprite.width / slices;
         for (let i = 0; i < slices; i += 1) {
           const t0 = i / slices;
           const t1 = (i + 1) / slices;
           const p0 = projX(-halfW + t0 * size);
           const p1 = projX(-halfW + t1 * size);
-          const stripW = Math.max(0.75, Math.abs(p1.x - p0.x) + 0.65);
-          const drawX = Math.min(p0.x, p1.x) - offsetX;
+          const stripW = Math.max(0.85, Math.abs(p1.x - p0.x) + 1.0);
+          const drawX = Math.min(p0.x, p1.x) - offsetX - 0.25;
           const perspMid = (p0.persp + p1.persp) * 0.5;
           const sliceH = reflH * perspMid;
+          const stripTop = cy + halfH * perspMid + 3 - floorTop;
+          rctx.save();
+          rctx.translate(drawX, stripTop + sliceH);
+          rctx.scale(1, -1);
           rctx.drawImage(
             sprite,
             i * sw,
-            sprite.height * 0.58,
+            sprite.height * 0.60,
             sw,
-            sprite.height * 0.42,
-            drawX,
-            reflH - sliceH,
+            sprite.height * 0.40,
+            0,
+            0,
             stripW,
             sliceH,
           );
+          rctx.restore();
         }
       }
-      rctx.restore();
 
       rctx.globalCompositeOperation = 'destination-in';
-      const fade = rctx.createLinearGradient(0, 0, 0, reflH);
+      const fade = rctx.createLinearGradient(0, 0, 0, reflH + extraSlope * 0.6);
       if (lightGallery) {
-        fade.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.28)');
-        fade.addColorStop(0.55, 'rgba(0, 0, 0, 0.11)');
+        fade.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.28)' : 'rgba(0, 0, 0, 0.18)');
+        fade.addColorStop(0.38, isCenterFocused ? 'rgba(0, 0, 0, 0.11)' : 'rgba(0, 0, 0, 0.065)');
+        fade.addColorStop(0.75, 'rgba(0, 0, 0, 0.025)');
         fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
       } else {
-        fade.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.38)' : 'rgba(0, 0, 0, 0.25)');
-        fade.addColorStop(0.55, 'rgba(0, 0, 0, 0.10)');
+        fade.addColorStop(0, isCenterFocused ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.22)');
+        fade.addColorStop(0.36, isCenterFocused ? 'rgba(0, 0, 0, 0.15)' : 'rgba(0, 0, 0, 0.08)');
+        fade.addColorStop(0.74, 'rgba(0, 0, 0, 0.03)');
         fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
       }
       rctx.fillStyle = fade;
-      rctx.fillRect(0, 0, reflW, reflH);
+      rctx.fillRect(0, 0, reflW, scratchH);
       rctx.globalCompositeOperation = 'source-over';
 
-      const floorTop = cy + halfH + 2;
       ctx.drawImage(
         reflectScratchCanvas,
         0,
         0,
         Math.round(reflW * dpr),
-        Math.round(reflH * dpr),
+        Math.round(scratchH * dpr),
         offsetX,
         floorTop,
         reflW,
-        reflH,
+        scratchH,
       );
     }
   }
@@ -754,28 +995,86 @@ function renderFrame() {
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const fluid = player.palette.fluidColors || ['#243665', '#3d2148', '#151c36', '#211530'];
   const accentHex = player.palette.accentDark || player.palette.accentLight || '#6b96ff';
   const isCoda = coverFlowStyle.value === 'coda';
   const lightGallery = isLightGallery.value;
+  const cardSize = cardSizePx.value;
+  const isCompactMobile = stageH < 500;
+  const deckCy = stageH * (isCompactMobile ? 0.42 : 0.43);
+  const deckCx = stageW * 0.5;
 
-  // 1. Stage backdrop: Pure Coda Mirror Gallery (Light White / Dark Obsidian) OR Aurora Cinema
-  if (isCoda) {
-    ctx.fillStyle = lightGallery ? '#fbfbfd' : '#08090e';
+  // 1. Dynamic Apple Studio Ambient Gallery Backdrop (palette-reactive spotlight + subtle floor sheen)
+  if (lightGallery) {
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, stageH);
+    bgGrad.addColorStop(0, '#f6f7fa');
+    bgGrad.addColorStop(0.55, '#fbfbfd');
+    bgGrad.addColorStop(1, '#eff2f8');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, stageW, stageH);
+
+    const lightSpot = ctx.createRadialGradient(
+      deckCx,
+      deckCy - cardSize * 0.12,
+      cardSize * 0.15,
+      deckCx,
+      deckCy,
+      Math.max(stageW * 0.52, cardSize * 2.4),
+    );
+    lightSpot.addColorStop(0, rgbaOf(ambientAccentRgb, 0.11));
+    lightSpot.addColorStop(0.5, rgbaOf(ambientPrimaryRgb, 0.045));
+    lightSpot.addColorStop(1, 'rgba(251, 251, 253, 0)');
+    ctx.fillStyle = lightSpot;
     ctx.fillRect(0, 0, stageW, stageH);
   } else {
-    ctx.fillStyle = '#06070d';
-    ctx.fillRect(0, 0, stageW, stageH);
-    const g1 = ctx.createRadialGradient(stageW * 0.32, stageH * 0.28, 10, stageW * 0.32, stageH * 0.28, Math.max(stageW, stageH) * 0.68);
-    g1.addColorStop(0, `${fluid[0] || '#243665'}72`);
-    g1.addColorStop(1, 'rgba(6, 7, 13, 0)');
-    ctx.fillStyle = g1;
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, stageH);
+    baseGrad.addColorStop(0, '#10131e');
+    baseGrad.addColorStop(0.52, '#0c0f18');
+    baseGrad.addColorStop(1, '#07090f');
+    ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, stageW, stageH);
 
-    const g2 = ctx.createRadialGradient(stageW * 0.72, stageH * 0.68, 10, stageW * 0.72, stageH * 0.68, Math.max(stageW, stageH) * 0.62);
-    g2.addColorStop(0, `${fluid[1] || '#3d2148'}5c`);
-    g2.addColorStop(1, 'rgba(6, 7, 13, 0)');
-    ctx.fillStyle = g2;
+    // Primary overhead studio gallery spotlight anchored behind the focused cover
+    const spotR = Math.max(stageW * 0.56, cardSize * 2.55);
+    const spotGrad = ctx.createRadialGradient(
+      deckCx,
+      deckCy - cardSize * 0.08,
+      cardSize * 0.1,
+      deckCx,
+      deckCy,
+      spotR,
+    );
+    spotGrad.addColorStop(0, rgbaOf(ambientPrimaryRgb, isCoda ? 0.46 : 0.56));
+    spotGrad.addColorStop(0.36, rgbaOf(ambientPrimaryRgb, isCoda ? 0.21 : 0.28));
+    spotGrad.addColorStop(0.72, rgbaOf(ambientSecondaryRgb, 0.08));
+    spotGrad.addColorStop(1, 'rgba(7, 9, 15, 0)');
+    ctx.fillStyle = spotGrad;
+    ctx.fillRect(0, 0, stageW, stageH);
+
+    // Secondary atmospheric counter-fill washes for sculptural gallery depth
+    const fill1 = ctx.createRadialGradient(
+      stageW * 0.24,
+      stageH * 0.24,
+      10,
+      stageW * 0.24,
+      stageH * 0.24,
+      Math.max(stageW, stageH) * 0.62,
+    );
+    fill1.addColorStop(0, rgbaOf(ambientSecondaryRgb, isCoda ? 0.24 : 0.34));
+    fill1.addColorStop(1, 'rgba(7, 9, 15, 0)');
+    ctx.fillStyle = fill1;
+    ctx.fillRect(0, 0, stageW, stageH);
+
+    const fill2 = ctx.createRadialGradient(
+      stageW * 0.78,
+      stageH * 0.34,
+      10,
+      stageW * 0.78,
+      stageH * 0.34,
+      Math.max(stageW, stageH) * 0.58,
+    );
+    fill2.addColorStop(0, rgbaOf(ambientAccentRgb, isCoda ? 0.16 : 0.24));
+    fill2.addColorStop(1, 'rgba(7, 9, 15, 0)');
+    ctx.fillStyle = fill2;
     ctx.fillRect(0, 0, stageW, stageH);
   }
 
@@ -785,25 +1084,37 @@ function renderFrame() {
     return;
   }
 
-  const cardSize = cardSizePx.value;
-  const isCompactMobile = stageH < 500;
-  const deckCy = stageH * (isCompactMobile ? 0.45 : 0.44);
-  const deckCx = stageW * 0.5;
-
-  // Subtle mirror floor plane transition below cover row
-  const horizonY = deckCy + cardSize * 0.5 + 2;
+  // Satin studio gallery floor plane + subtle horizon sheen below cover row
+  const horizonY = deckCy + cardSize * 0.5 + 3;
   const floorGrad = ctx.createLinearGradient(0, horizonY, 0, stageH);
   if (lightGallery) {
-    floorGrad.addColorStop(0, 'rgba(240, 242, 248, 0.55)');
-    floorGrad.addColorStop(0.35, 'rgba(251, 251, 253, 0.92)');
-    floorGrad.addColorStop(1, '#fbfbfd');
+    floorGrad.addColorStop(0, 'rgba(255, 255, 255, 0.68)');
+    floorGrad.addColorStop(0.32, 'rgba(244, 246, 251, 0.90)');
+    floorGrad.addColorStop(1, '#eff2f8');
   } else {
-    floorGrad.addColorStop(0, 'rgba(255, 255, 255, 0.035)');
-    floorGrad.addColorStop(0.32, 'rgba(8, 9, 14, 0.45)');
-    floorGrad.addColorStop(1, '#08090e');
+    floorGrad.addColorStop(0, rgbaOf(ambientPrimaryRgb, 0.11));
+    floorGrad.addColorStop(0.28, 'rgba(9, 11, 18, 0.54)');
+    floorGrad.addColorStop(1, '#07090f');
   }
   ctx.fillStyle = floorGrad;
   ctx.fillRect(0, horizonY, stageW, stageH - horizonY);
+
+  // Subtle horizontal studio floor highlight kiss right at the horizon seam
+  const sheenHalfW = Math.min(stageW * 0.46, cardSize * 1.9);
+  const horizonSheen = ctx.createLinearGradient(deckCx - sheenHalfW, horizonY, deckCx + sheenHalfW, horizonY);
+  if (lightGallery) {
+    horizonSheen.addColorStop(0, 'rgba(15, 23, 42, 0)');
+    horizonSheen.addColorStop(0.5, 'rgba(15, 23, 42, 0.08)');
+    horizonSheen.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  } else {
+    horizonSheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    horizonSheen.addColorStop(0.32, rgbaOf(ambientAccentRgb, 0.14));
+    horizonSheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.16)');
+    horizonSheen.addColorStop(0.68, rgbaOf(ambientAccentRgb, 0.14));
+    horizonSheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  }
+  ctx.fillStyle = horizonSheen;
+  ctx.fillRect(deckCx - sheenHalfW, horizonY - 0.5, sheenHalfW * 2, 1.25);
 
   const centerSlot = Math.max(0, Math.min(total - 1, Math.round(deckPos)));
   const reach = isCoda ? 8 : 7;
@@ -868,7 +1179,7 @@ function renderFrame() {
       s.yawDeg,
       s.opacity,
       isCenter,
-      accentHex,
+      ambientAccentRgb,
       !lowGpu,
       lightGallery,
       dpr,
@@ -969,6 +1280,41 @@ function stepFrame(now: number) {
     needsMoreFrames = true;
   }
 
+  // Smoothly crossfade dynamic studio ambient lighting toward focused cover palette
+  const targetColors = resolveTargetStudioColors();
+  const colorDiff =
+    Math.abs(targetColors.primary.r - ambientPrimaryRgb.r) +
+    Math.abs(targetColors.primary.g - ambientPrimaryRgb.g) +
+    Math.abs(targetColors.primary.b - ambientPrimaryRgb.b) +
+    Math.abs(targetColors.secondary.r - ambientSecondaryRgb.r) +
+    Math.abs(targetColors.secondary.g - ambientSecondaryRgb.g) +
+    Math.abs(targetColors.secondary.b - ambientSecondaryRgb.b) +
+    Math.abs(targetColors.accent.r - ambientAccentRgb.r) +
+    Math.abs(targetColors.accent.g - ambientAccentRgb.g) +
+    Math.abs(targetColors.accent.b - ambientAccentRgb.b);
+  if (colorDiff > 1.2) {
+    const ck = 1 - Math.exp(-dtSec * 6.5);
+    ambientPrimaryRgb = mixRgb(ambientPrimaryRgb, targetColors.primary, ck);
+    ambientSecondaryRgb = mixRgb(ambientSecondaryRgb, targetColors.secondary, ck);
+    ambientAccentRgb = mixRgb(ambientAccentRgb, targetColors.accent, ck);
+    dirty = true;
+    needsMoreFrames = true;
+  } else if (colorDiff > 0.01) {
+    ambientPrimaryRgb = targetColors.primary;
+    ambientSecondaryRgb = targetColors.secondary;
+    ambientAccentRgb = targetColors.accent;
+    dirty = true;
+  }
+
+  if (centerTapPulse > 0.008) {
+    centerTapPulse = Math.max(0, centerTapPulse - dtSec * 2.8);
+    dirty = true;
+    needsMoreFrames = true;
+  } else if (centerTapPulse !== 0) {
+    centerTapPulse = 0;
+    dirty = true;
+  }
+
   if (dirty) {
     renderFrame();
     dirty = false;
@@ -1002,11 +1348,15 @@ function stepBy(delta: number) {
   goToIndex(Math.round(deckTarget) + delta, true);
 }
 
-function toggleFocusedPlay() {
+function toggleFocusedPlay(fromArtworkTap = false) {
   const idx = centerIndex.value;
   if (idx < 0 || idx >= player.queue.length) return;
   echoSystem.haptic('light');
   wakeControls(true);
+  if (fromArtworkTap) {
+    centerTapPulse = 1;
+    markDirty();
+  }
   if (idx === player.currentIndex) {
     void player.togglePlay();
   } else {
@@ -1095,7 +1445,7 @@ function handleStagePointerUp(e: PointerEvent) {
 
   if (hit) {
     if (hit.index === centerIndex.value) {
-      toggleFocusedPlay();
+      toggleFocusedPlay(true);
     } else {
       echoSystem.haptic('selection');
       wakeControls(true);
@@ -1228,6 +1578,8 @@ watch(
     player.queue.length,
     player.isPlaying,
     player.palette.accentDark,
+    player.palette.accentLight,
+    player.palette.fluidColors?.[0],
   ],
   ([act]) => {
     cardSizePx.value = computeSafeCardSize(stageW, stageH);
@@ -1248,6 +1600,10 @@ let resizeObs: ResizeObserver | null = null;
 onMounted(() => {
   syncStageSize();
   goToIndex(Math.max(0, player.currentIndex), false);
+  const initColors = resolveTargetStudioColors();
+  ambientPrimaryRgb = initColors.primary;
+  ambientSecondaryRgb = initColors.secondary;
+  ambientAccentRgb = initColors.accent;
   if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
     resizeObs = new ResizeObserver(() => syncStageSize());
     resizeObs.observe(stageRef.value);
@@ -1291,7 +1647,7 @@ onUnmounted(() => {
       />
     </div>
 
-    <!-- Coda-Style Minimal Top Header (Circular Back Pill + Centered Collection Title) -->
+    <!-- Minimal Top Header: Back Pill Only (Zero duplicated song/album title; top-right pills sit cleanly unobstructed) -->
     <header class="cf-top-header" @pointerdown.stop @click.stop>
       <button
         type="button"
@@ -1302,22 +1658,20 @@ onUnmounted(() => {
       >
         <Icon :icon="iconChevronLeft" class="w-4.5 h-4.5" />
       </button>
-      <div class="cf-top-title truncate">{{ headerHeading }}</div>
-      <div class="w-9 shrink-0" />
     </header>
 
-    <!-- Coda-Style Centered Track Caption Floating Over Center Floor Reflection -->
+    <!-- Single Refined Apple Studio Typography Caption Below Center Cover -->
     <div v-if="focusedSong" class="cf-center-caption pointer-events-none" data-coverflow-caption>
       <div class="cf-caption-title truncate">{{ focusedSong.title }}</div>
       <div class="cf-caption-sub truncate">
-        {{ focusedSong.artist }}
-        <span v-if="player.queue.length > 1" class="opacity-70 tabular-nums">
+        <span>{{ focusedSong.artist }}</span>
+        <span v-if="player.queue.length > 1" class="cf-caption-idx tabular-nums">
           · {{ centerIndex + 1 }} / {{ player.queue.length }}
         </span>
       </div>
     </div>
 
-    <!-- Coda-Style Ultra-Clean Minimal Bottom Bar (Now Playing Mini + Transport + Gravity Scroll Controls) -->
+    <!-- Sleek Minimal Floating Studio Transport Capsule -->
     <div
       v-if="focusedSong"
       class="cf-bottom-bar"
@@ -1328,7 +1682,7 @@ onUnmounted(() => {
     >
       <!-- Left: Current Playing Mini Track Pill -->
       <div class="cf-mini-track min-w-0 flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-[9px] overflow-hidden bg-black/10 shrink-0 shadow-xs flex items-center justify-center">
+        <div class="cf-mini-thumb shrink-0 flex items-center justify-center">
           <img
             v-if="player.currentSong?.coverUrl"
             :src="player.currentSong.coverUrl"
@@ -1338,7 +1692,7 @@ onUnmounted(() => {
           />
           <Icon v-else :icon="iconMusic" class="w-4 h-4 opacity-50" />
         </div>
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
           <div class="cf-mini-title truncate">{{ player.currentSong?.title || focusedSong.title }}</div>
           <div class="cf-mini-artist truncate">{{ player.currentSong?.artist || focusedSong.artist }}</div>
         </div>
@@ -1349,7 +1703,7 @@ onUnmounted(() => {
         <button type="button" class="cf-icon-btn am-tap" aria-label="上一张" @click="stepBy(-1)">
           <Icon :icon="iconPlayerTrackPrevFilled" class="w-4.5 h-4.5" />
         </button>
-        <button type="button" class="cf-play-btn am-tap" aria-label="播放暂停" @click="toggleFocusedPlay">
+        <button type="button" class="cf-play-btn am-tap" aria-label="播放暂停" @click="toggleFocusedPlay()">
           <Icon
             :icon="isFocusedCurrent && player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
             class="w-4.5 h-4.5"
@@ -1439,29 +1793,35 @@ onUnmounted(() => {
 }
 
 .cf-stage.is-coda-light {
-  background: #fbfbfd;
+  background: linear-gradient(180deg, #f6f7fa 0%, #fbfbfd 55%, #eff2f8 100%);
   --cf-ink: #11131a;
   --cf-muted: rgba(17, 19, 26, 0.56);
-  --cf-bar-bg: rgba(255, 255, 255, 0.86);
-  --cf-bar-border: rgba(15, 23, 42, 0.08);
-  --cf-bar-shadow: 0 10px 30px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --cf-btn-active-bg: rgba(52, 86, 190, 0.14);
+  --cf-bar-bg: rgba(255, 255, 255, 0.82);
+  --cf-bar-border: rgba(15, 23, 42, 0.09);
+  --cf-bar-shadow: 0 14px 36px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --cf-thumb-border: rgba(15, 23, 42, 0.08);
+  --cf-btn-hover-bg: rgba(15, 23, 42, 0.06);
+  --cf-btn-active-bg: rgba(52, 86, 190, 0.13);
   --cf-btn-active-fg: #3456be;
   --cf-play-bg: #11131a;
   --cf-play-fg: #ffffff;
+  --cf-caption-shadow: none;
 }
 
 .cf-stage.is-coda-dark {
-  background: #08090e;
-  --cf-ink: #ffffff;
-  --cf-muted: rgba(255, 255, 255, 0.66);
-  --cf-bar-bg: rgba(22, 24, 34, 0.82);
-  --cf-bar-border: rgba(255, 255, 255, 0.14);
-  --cf-bar-shadow: 0 16px 38px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --cf-btn-active-bg: rgba(107, 150, 255, 0.22);
-  --cf-btn-active-fg: #8bb0ff;
-  --cf-play-bg: #ffffff;
+  background: radial-gradient(ellipse 80% 62% at 50% 42%, #1b2236 0%, #0e111b 56%, #07090f 100%);
+  --cf-ink: rgba(255, 255, 255, 0.96);
+  --cf-muted: rgba(255, 255, 255, 0.62);
+  --cf-bar-bg: linear-gradient(180deg, rgba(28, 32, 46, 0.66) 0%, rgba(14, 16, 25, 0.78) 100%);
+  --cf-bar-border: rgba(255, 255, 255, 0.15);
+  --cf-bar-shadow: 0 20px 44px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --cf-thumb-border: rgba(255, 255, 255, 0.16);
+  --cf-btn-hover-bg: rgba(255, 255, 255, 0.10);
+  --cf-btn-active-bg: rgba(139, 176, 255, 0.20);
+  --cf-btn-active-fg: #a4c2ff;
+  --cf-play-bg: rgba(255, 255, 255, 0.96);
   --cf-play-fg: #0e1018;
+  --cf-caption-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
 }
 
 .cf-deck {
@@ -1485,14 +1845,11 @@ onUnmounted(() => {
 
 .cf-top-header {
   position: absolute;
-  top: max(var(--safe-top), 10px);
+  top: max(var(--safe-top), 12px);
   left: max(var(--safe-left), 16px);
-  right: max(var(--safe-right), 16px);
   z-index: 20;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   pointer-events: none;
 }
 
@@ -1503,6 +1860,8 @@ onUnmounted(() => {
   border-radius: 999px;
   border: 0.5px solid var(--cf-bar-border);
   background: var(--cf-bar-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(1.65);
+  backdrop-filter: blur(22px) saturate(1.65);
   color: var(--cf-ink);
   box-shadow: var(--cf-bar-shadow);
   display: inline-flex;
@@ -1511,57 +1870,57 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.cf-top-title {
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--cf-ink);
-  text-align: center;
-}
-
 .cf-center-caption {
   position: absolute;
   left: 50%;
-  bottom: calc(max(var(--safe-bottom), 10px) + 64px);
+  bottom: calc(max(var(--safe-bottom), 12px) + 68px);
   transform: translateX(-50%);
   z-index: 15;
-  width: min(360px, 64vw);
+  width: min(400px, 68vw);
   text-align: center;
+  text-shadow: var(--cf-caption-shadow);
 }
 
 .cf-caption-title {
-  font-size: 14.5px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
   color: var(--cf-ink);
-  line-height: 1.3;
+  line-height: 1.28;
 }
 
 .cf-caption-sub {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: 3px;
+  font-size: 12px;
   font-weight: 500;
+  letter-spacing: -0.005em;
   color: var(--cf-muted);
+}
+
+.cf-caption-idx {
+  margin-left: 3px;
+  opacity: 0.72;
 }
 
 .cf-bottom-bar {
   position: absolute;
   left: 50%;
-  bottom: max(var(--safe-bottom), 10px);
+  bottom: max(var(--safe-bottom), 12px);
   transform: translate3d(-50%, 0, 0);
   z-index: 20;
-  width: min(680px, calc(100vw - 28px));
-  height: 52px;
-  padding: 0 12px;
+  width: min(656px, calc(100vw - 32px));
+  height: 54px;
+  padding: 0 10px 0 9px;
   border-radius: 999px;
   border: 0.5px solid var(--cf-bar-border);
   background: var(--cf-bar-bg);
-  -webkit-backdrop-filter: blur(22px) saturate(1.6);
-  backdrop-filter: blur(22px) saturate(1.6);
+  -webkit-backdrop-filter: blur(28px) saturate(1.75);
+  backdrop-filter: blur(28px) saturate(1.75);
   box-shadow: var(--cf-bar-shadow);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   transition: opacity 240ms ease;
 }
 
@@ -1569,11 +1928,21 @@ onUnmounted(() => {
   opacity: 0.36;
 }
 
+.cf-mini-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(128, 128, 128, 0.14);
+  border: 0.5px solid var(--cf-thumb-border);
+}
+
 .cf-mini-title {
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 650;
+  letter-spacing: -0.015em;
   color: var(--cf-ink);
-  line-height: 1.2;
+  line-height: 1.22;
 }
 
 .cf-mini-artist {
@@ -1587,14 +1956,14 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cf-tools-row {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 3px;
+  gap: 4px;
 }
 
 .cf-icon-btn {
@@ -1610,6 +1979,11 @@ onUnmounted(() => {
   justify-content: center;
   cursor: pointer;
   transition: background-color 160ms ease, opacity 160ms ease, color 160ms ease;
+}
+
+.cf-icon-btn:hover {
+  opacity: 1;
+  background: var(--cf-btn-hover-bg);
 }
 
 .cf-icon-btn.is-active {
@@ -1634,7 +2008,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
 }
 
 .cf-ios-perm-btn {
@@ -1649,13 +2023,37 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+@media (max-width: 680px) {
+  .cf-bottom-bar {
+    gap: 8px;
+    padding: 0 8px;
+  }
+  .cf-transport-row {
+    gap: 4px;
+  }
+  .cf-tools-row {
+    gap: 2px;
+  }
+}
+
 @media (max-height: 440px) {
   .cf-bottom-bar {
-    height: 46px;
+    height: 48px;
     bottom: max(var(--safe-bottom), 8px);
   }
+  .cf-mini-thumb {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
   .cf-center-caption {
-    bottom: calc(max(var(--safe-bottom), 8px) + 52px);
+    bottom: calc(max(var(--safe-bottom), 8px) + 56px);
+  }
+  .cf-caption-title {
+    font-size: 14.5px;
+  }
+  .cf-caption-sub {
+    font-size: 11px;
   }
   .cf-icon-btn {
     width: 28px;

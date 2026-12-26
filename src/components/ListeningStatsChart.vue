@@ -33,22 +33,6 @@ const resolvedScopeKey = computed(() => {
 
 const scopedStats = computed(() => stats.getScopedStats(resolvedScopeKey.value));
 
-const sourceDistribution = computed(() =>
-  stats.getSourceDistribution((key) => {
-    if (key === 'builtin') return { label: '默认曲库', color: '#3456be' };
-    const ws = plugins.availableSourceWorkspaces.find((w) => w.key === key);
-    if (ws) return { label: ws.shortLabel || ws.label, color: ws.accentColor };
-    const [pid, sub] = key.split(':');
-    const inst = plugins.getInstalledPlugin(pid);
-    if (inst) {
-      return {
-        label: sub ? `${inst.manifest.name} · ${sub.toUpperCase()}` : inst.manifest.name,
-      };
-    }
-    return { label: sub || key };
-  }),
-);
-
 const weekSeries = computed(() => buildLast7DaysSeries(scopedStats.value.daily, new Date(), effectiveLocale.value));
 const hourSeries = computed(() => stats.today24HourSeries);
 
@@ -250,43 +234,6 @@ function playTopStatSong(key: string) {
           <Icon :icon="iconUser" class="w-3 h-3 text-[#d97706] shrink-0" />
           <span class="truncate">{{ t('stats.topArtist') }}</span>
         </div>
-      </div>
-    </div>
-
-    <!-- Creative UI D: Multi-Source Soundscape Distribution Bar -->
-    <div
-      v-if="sourceDistribution.length > 0"
-      class="rounded-[16px] bg-[var(--bg-subtle)]/50 border border-[var(--hairline)] px-3.5 py-2.5 space-y-2"
-      data-stats-soundscape-card
-    >
-      <div class="flex items-center justify-between gap-2 text-[11px]">
-        <span class="font-bold text-[var(--text-primary)]">声景来源分布</span>
-        <span class="text-[var(--text-tertiary)] tabular-nums">
-          {{ sourceDistribution.length }} 个曲库源
-        </span>
-      </div>
-      <div
-        class="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden flex gap-[2px]"
-        data-stats-source-distribution
-      >
-        <div
-          v-for="src in sourceDistribution"
-          :key="src.key"
-          class="h-full rounded-full transition-all duration-300"
-          :style="{ width: `${src.percent}%`, backgroundColor: src.color }"
-          :title="`${src.label}: ${src.percent}%`"
-        />
-      </div>
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-[var(--text-secondary)]">
-        <span
-          v-for="src in sourceDistribution.slice(0, 5)"
-          :key="`leg-${src.key}`"
-          class="inline-flex items-center gap-1 tabular-nums"
-        >
-          <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: src.color }" />
-          <span class="font-medium text-[var(--text-primary)]">{{ src.label }}</span>
-          <span class="opacity-75">{{ src.percent }}%</span>
-        </span>
       </div>
     </div>
 
