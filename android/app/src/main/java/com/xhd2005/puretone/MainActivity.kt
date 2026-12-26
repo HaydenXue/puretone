@@ -28,6 +28,7 @@ import com.getcapacitor.BridgeWebChromeClient
 import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.plugins.DeviceFormFactorDetector
+import com.xhd2005.puretone.plugins.DlnaCastPlugin
 import com.xhd2005.puretone.plugins.EchoHttpPlugin
 import com.xhd2005.puretone.plugins.EchoPlayerPlugin
 import com.xhd2005.puretone.plugins.EchoSystemPlugin
@@ -95,6 +96,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(EchoPlayerPlugin::class.java)
         registerPlugin(EchoSystemPlugin::class.java)
         registerPlugin(EchoWebAuthPlugin::class.java)
+        registerPlugin(DlnaCastPlugin::class.java)
 
         safeFileChooserLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult(),

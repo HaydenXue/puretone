@@ -96,6 +96,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.core:core-ktx:$androidxCoreVersion"
+    implementation project(':upnpcast')
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
 

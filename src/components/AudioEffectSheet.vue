@@ -561,10 +561,11 @@ const dragSheet = useDraggableSheet({
 });
 
 watch(
-  () => ui.audioEffectSheetOpen,
-  (open) => {
+  () => [ui.audioEffectSheetOpen, player.isCasting] as const,
+  ([open, casting]) => {
     if (open) {
       dragSheet.reset();
+      if (casting) return;
       showAllBrands.value = false;
       if (settings.eqPreset === 'custom') {
         showCustomEqSliders.value = true;
@@ -590,7 +591,7 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
 watch(
   () => network.lastRecoveredAt,
   (ts) => {
-    if (!ts || !ui.audioEffectSheetOpen) return;
+    if (!ts || !ui.audioEffectSheetOpen || player.isCasting) return;
     if (artistError.value) void loadArtistEffects(true);
     if (headphoneError.value) void loadHeadphonePlaza(true);
     if (marketError.value) void loadMarketEffects(true);
@@ -609,6 +610,7 @@ watch(
         <div
           :ref="dragSheet.setSheetEl"
           class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)]"
+          :class="{ 'aes-cast-locked': player.isCasting }"
           :style="dragSheet.sheetStyle.value"
           data-audio-effect-sheet
         >
@@ -637,7 +639,7 @@ watch(
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <button
-                    v-if="hasAnyAudioEffectActive"
+                    v-if="hasAnyAudioEffectActive && !player.isCasting"
                     type="button"
                     class="h-7.5 px-2.5 rounded-full aes-active-pill text-[11px] font-semibold border-0 am-tap"
                     data-audio-reset-all-btn
@@ -661,6 +663,7 @@ watch(
 
             <!-- Compact Apple-Native Audio Signal Chain Telemetry Card (Source -> Decode -> DSP -> Output) -->
             <div
+              v-if="!player.isCasting"
               class="aes-signal-card rounded-[16px] px-3 py-2 shadow-xs space-y-1.5"
               data-audio-signal-chain-card
             >
@@ -728,6 +731,7 @@ watch(
             <!-- Aligned Standalone Quality Card Strip (honest per-track ceiling + real Media3 spec) -->
             <div
               class="rounded-[16px] bg-[var(--bg-card)] px-3 py-2 shadow-xs space-y-1.5"
+              v-if="!player.isCasting"
               data-audio-quality-strip
             >
               <div class="flex items-center gap-2.5">
@@ -769,8 +773,28 @@ watch(
               </div>
             </div>
 
+            <div
+              v-if="player.isCasting"
+              class="rounded-[16px] px-4 py-3 bg-[var(--bg-card)] shadow-xs"
+              data-audio-cast-bypass
+            >
+              <p class="m-0 text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                正在投放至 {{ player.castTarget?.name }}
+              </p>
+              <p class="mt-1 mb-3 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                设备直接播放音源，音质和音效由设备控制。断开投放后将恢复本机设置。
+              </p>
+              <button
+                type="button"
+                class="w-full h-10 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text text-[14px] font-semibold border-0 am-tap"
+                @click="close(); ui.openCastSheet()"
+              >
+                管理投放
+              </button>
+            </div>
+
             <!-- Apple-Style Underline Text Tab Bar (zero dual-grey-bar clash, isolated paint = zero flicker) -->
-            <div class="aes-underline-tabs am-hairline-b" role="tablist" data-audio-effect-tabs>
+            <div v-else class="aes-underline-tabs am-hairline-b" role="tablist" data-audio-effect-tabs>
               <button
                 v-for="tab in tabOptions"
                 :key="tab.id"
@@ -790,7 +814,7 @@ watch(
           </div>
 
           <!-- Persistent 4-Pane Apple Parallax Stage (ZERO unmount, ZERO flicker, preserved scroll per tab!) -->
-          <div class="pt-pane-stage aes-body-stage">
+          <div v-if="!player.isCasting" class="pt-pane-stage aes-body-stage">
             <!-- ==================== PANE 0: BUILT-IN SONG EFFECTS ==================== -->
             <div
               class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
@@ -1663,6 +1687,11 @@ watch(
 
 .aes-body-stage {
   contain: layout style;
+}
+
+.aes-cast-locked {
+  height: auto;
+  overflow-y: auto;
 }
 
 .aes-signal-card {

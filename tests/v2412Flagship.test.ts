@@ -168,7 +168,9 @@ describe('v2.4.12 Full-Stack Security, Privacy & Open-Source Compliance Hardenin
     expect(manifest).toContain('android:maxSdkVersion="28"');
 
     const netSec = read('android/app/src/main/res/xml/network_security_config.xml');
-    expect(netSec).toContain('cleartextTrafficPermitted="false"');
+    // LAN-only DLNA must not enable cleartext globally.
+    expect(netSec).toContain('<base-config cleartextTrafficPermitted="false">');
+    expect(netSec).toContain('DLNA');
     expect(netSec).toContain('kugou.com');
 
     const filePaths = read('android/app/src/main/res/xml/file_paths.xml');
