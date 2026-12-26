@@ -103,6 +103,8 @@ vi.mock('@/native/echoPlayer', () => ({
 }));
 
 import {
+  type DlnaCastResult,
+  type DlnaCastState,
   dlnaCast,
   guessCastMimeType,
   hasCastBlockingHeaders,
@@ -111,6 +113,7 @@ import {
 import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { echoSystem } from '@/native/echoSystem';
+import { echoPlayer } from '@/native/echoPlayer';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -133,7 +136,7 @@ const DEVICE = {
   isTv: false,
 };
 
-function castState(overrides: Record<string, unknown> = {}) {
+function castState(overrides: Partial<DlnaCastState> = {}): DlnaCastState {
   return {
     casting: true,
     device: DEVICE,
@@ -235,6 +238,48 @@ describe('DLNA cast store dispatch (Phase 1)', () => {
     expect(await player.startCasting(DEVICE)).toBe(true);
     return player;
   }
+
+  it('keeps a pending cast seek visible through late polls and rolls back a rejected seek', async () => {
+    const player = await castQueue();
+    const tick = vi.mocked(echoPlayer.onTimeUpdate).mock.lastCall![0];
+    const progress = (currentTimeMs: number) => tick({
+      currentTimeMs, durationMs: 214_000, isPlaying: true, trackSeq: 0, sampledAt: Date.now() + 6_000,
+    });
+    let finish!: (result: DlnaCastResult) => void;
+    vi.mocked(dlnaCast.control).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = player.seek(35_000);
+    progress(6_000);
+    expect(player.currentTimeMs).toBe(35_000);
+    expect(dlnaCast.control).toHaveBeenCalledWith({ action: 'seek', positionMs: 35_000 });
+    expect(echoPlayer.seek).not.toHaveBeenCalled();
+    finish({ ok: true, state: castState({ positionMs: 35_000 }) });
+    await pending;
+    progress(36_000);
+    expect(player.currentTimeMs).toBe(36_000);
+    vi.mocked(dlnaCast.control).mockResolvedValueOnce({ ok: false, state: castState({ positionMs: 37_000 }) });
+    await player.seek(0);
+    expect(player.currentTimeMs).toBe(37_000);
+  });
+
+  it('drops a late seek reply when a newer seek or another track has taken over', async () => {
+    const player = await castQueue();
+    let finish!: (result: DlnaCastResult) => void;
+    const delaySeek = () => {
+      vi.mocked(dlnaCast.control).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      return player.seek(15_000);
+    };
+    const first = delaySeek();
+    await player.seek(0);
+    finish({ ok: false, state: castState({ positionMs: 5_000 }) });
+    await first;
+    expect(player.currentTimeMs).toBe(0);
+    const second = delaySeek();
+    await player.next();
+    finish({ ok: true, state: castState({ positionMs: 15_000 }) });
+    await second;
+    expect(player.currentSong?.id).toBe('two');
+    expect(player.currentTimeMs).toBe(0);
+  });
 
   it('does not interrupt local playback on a rejected preflight probe', async () => {
     const player = usePlayerStore();

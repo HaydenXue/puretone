@@ -510,8 +510,7 @@ export const usePlayerStore = defineStore('player', () => {
   let recoveryAttemptsForCurrentTrack = 0;
   let recoveryInFlight = false;
   let needsRecoveryResumeOnPlay = false;
-  let pendingSeekTargetMs = -1;
-  let pendingSeekGuardUntil = 0;
+  let pendingSeek: { targetMs: number; guardUntil: number | null } | null = null;
   let playPauseClockGuardUntil = 0;
   let lastHandledEndedSeq = -1;
   let autoSkipStreak = 0;
@@ -618,7 +617,7 @@ export const usePlayerStore = defineStore('player', () => {
         trackSeq = Math.max(trackSeq, state.trackSeq ?? 0);
         currentTimeMs.value = lastSampleTimeMs.value = Math.max(0, state.positionMs || 0);
         lastSampleAt.value = monotonicNow();
-        pendingSeekTargetMs = -1;
+        pendingSeek = null;
       }
       castTarget.value = state.device;
       castPhase.value = state.phase;
@@ -643,7 +642,7 @@ export const usePlayerStore = defineStore('player', () => {
       if (state.resumeLocal != null) isPlaying.value = resumeAfterExit;
       isBuffering.value = false;
       playbackStalledReason.value = '';
-      pendingSeekTargetMs = -1;
+      pendingSeek = null;
     }
     if (!hadTarget || !currentSong.value) return;
     if (state.reloadLocal) {
@@ -1853,12 +1852,11 @@ export const usePlayerStore = defineStore('player', () => {
       if (perfNow < playPauseClockGuardUntil && ev.isPlaying !== isPlaying.value) {
         return;
       }
-      // Ignore stale pre-seek ticks still in flight across the native bridge while ExoPlayer seeks/buffers
-      if (pendingSeekTargetMs >= 0 && wallNow < pendingSeekGuardUntil) {
-        if (Math.abs(ev.currentTimeMs - pendingSeekTargetMs) > 1500) {
-          return;
-        }
-        pendingSeekTargetMs = -1;
+      // A renderer acknowledges a seek explicitly. Only the local deck needs a time guard.
+      if (pendingSeek) {
+        if (pendingSeek.guardUntil === null) return;
+        if (wallNow < pendingSeek.guardUntil && Math.abs(ev.currentTimeMs - pendingSeek.targetMs) > 1500) return;
+        pendingSeek = null;
       }
       currentTimeMs.value = ev.currentTimeMs;
       if (ev.durationMs > 0) durationMs.value = ev.durationMs;
@@ -3163,7 +3161,7 @@ export const usePlayerStore = defineStore('player', () => {
       trackSeq = res.state.trackSeq ?? trackSeq + 1;
       currentTimeMs.value = lastSampleTimeMs.value = res.state.positionMs;
       lastSampleAt.value = monotonicNow();
-      pendingSeekTargetMs = -1;
+      pendingSeek = null;
       lastStatSampleAt = 0;
       needsRecoveryResumeOnPlay = false;
       activeSongEffectId.value = 'off';
@@ -3302,14 +3300,22 @@ export const usePlayerStore = defineStore('player', () => {
   async function seek(positionMs: number, options?: { autoResume?: boolean }) {
     const knownDurMs = durationMs.value || (currentSong.value?.duration ? currentSong.value.duration * 1000 : 0);
     const clamped = Math.max(0, knownDurMs > 0 ? Math.min(knownDurMs, positionMs) : positionMs);
-    pendingSeekTargetMs = clamped;
-    pendingSeekGuardUntil = Date.now() + 1800;
+    const previous = currentTimeMs.value;
+    const pendingSeekGuardUntil = Date.now() + 1800;
+    const request = { targetMs: clamped, guardUntil: castTarget.value ? null : pendingSeekGuardUntil };
+    pendingSeek = request;
     currentTimeMs.value = clamped;
     lastSampleTimeMs.value = clamped;
     lastSampleAt.value = monotonicNow();
     if (castTarget.value) {
-      await echoPlayer.seek(clamped);
-      syncLiveLyricLine(clamped, true);
+      const result = await dlnaCast.control({ action: 'seek', positionMs: clamped });
+      if (pendingSeek !== request) return;
+      pendingSeek = null;
+      const position = result.state?.positionMs ?? (result.ok ? clamped : previous);
+      currentTimeMs.value = lastSampleTimeMs.value = position;
+      lastSampleAt.value = monotonicNow();
+      syncLiveLyricLine(position, true);
+      if (!result.ok) showCastErrorOnce(result.errorMessage || '投放设备未能调整播放进度');
       return;
     }
     if (trackSeq === 0 && currentSong.value) {
