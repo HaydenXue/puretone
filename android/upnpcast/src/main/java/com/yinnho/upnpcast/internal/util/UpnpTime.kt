@@ -7,24 +7,13 @@ import java.util.Locale
  */
 internal object UpnpTime {
 
-    fun parseToMs(timeString: String): Long {
-        try {
-            if (timeString == "NOT_IMPLEMENTED" || timeString.isEmpty()) {
-                return 0L
-            }
+    private val time = Regex("""(\d{1,9}):([0-5]\d):([0-5]\d)(?:\.(\d+))?""")
 
-            val parts = timeString.split(":")
-            if (parts.size == 3) {
-                val hours = parts[0].toLongOrNull() ?: 0L
-                val minutes = parts[1].toLongOrNull() ?: 0L
-                val seconds = parts[2].toDoubleOrNull() ?: 0.0
-
-                return (hours * 3600 + minutes * 60 + seconds).toLong() * 1000
-            }
-            return 0L
-        } catch (e: Exception) {
-            return 0L
-        }
+    fun parseToMs(timeString: String): Long? {
+        val match = time.matchEntire(timeString.trim()) ?: return null
+        val (hours, minutes, seconds, fraction) = match.destructured
+        return (hours.toLong() * 3600 + minutes.toLong() * 60 + seconds.toLong()) * 1000 +
+            fraction.take(3).padEnd(3, '0').toLong()
     }
 
     fun format(positionMs: Long): String {

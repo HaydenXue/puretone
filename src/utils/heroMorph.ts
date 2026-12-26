@@ -387,6 +387,32 @@ export interface CoverFlowProjectionOptions {
   outerStepRatio?: number;
   baseTiltDeg?: number;
   maxTiltDeg?: number;
+  /** Enables authentic Coda / iPod Cover Flow compact 66° angled shelf proportions */
+  codaGeometry?: boolean;
+}
+
+export type GravityScrollSensitivity = 'gentle' | 'normal' | 'brisk';
+
+/**
+ * Pure physics mapping from normalized horizontal device tilt `tiltX` in `[-1, 1]`
+ * (where 1.0 corresponds to ~28 deg roll) into continuous Cover Flow carousel velocity (cards/sec).
+ * - Deadzone `|tiltX| <= deadzone` (~7 deg) returns strictly `0` so holding level never drifts.
+ * - Beyond deadzone, applies a smooth power curve so gentle tilts browse slowly and steeper tilts glide briskly.
+ */
+export function computeGravityScrollVelocity(
+  tiltX: number,
+  sensitivity: GravityScrollSensitivity = 'normal',
+  deadzone = 0.25,
+): number {
+  if (!Number.isFinite(tiltX)) return 0;
+  const clamped = Math.max(-1, Math.min(1, tiltX));
+  const dz = Math.max(0.08, Math.min(0.5, deadzone));
+  const mag = Math.abs(clamped);
+  if (mag <= dz) return 0;
+  const norm = (mag - dz) / Math.max(0.01, 1 - dz);
+  const maxSpeed = sensitivity === 'gentle' ? 2.2 : sensitivity === 'brisk' ? 5.0 : 3.4;
+  const speed = Math.pow(norm, 1.45) * maxSpeed;
+  return Number(((clamped >= 0 ? 1 : -1) * speed).toFixed(4));
 }
 
 export function computeCoverFlowCanvasCard(
@@ -399,11 +425,12 @@ export function computeCoverFlowCanvasCard(
   const safeSize = Math.max(100, Number(cardSizePx) || 168);
   const absOff = Math.abs(offset);
   const sign = offset === 0 ? 0 : offset > 0 ? 1 : -1;
-  const focal = 920;
-  const spreadRatio = typeof opts?.spreadRatio === 'number' ? opts.spreadRatio : 0.84;
-  const outerStepRatio = typeof opts?.outerStepRatio === 'number' ? opts.outerStepRatio : 0.46;
-  const baseTiltDeg = typeof opts?.baseTiltDeg === 'number' ? opts.baseTiltDeg : 18;
-  const maxTiltDeg = typeof opts?.maxTiltDeg === 'number' ? opts.maxTiltDeg : 32;
+  const isCoda = Boolean(opts?.codaGeometry);
+  const focal = isCoda ? 860 : 920;
+  const spreadRatio = typeof opts?.spreadRatio === 'number' ? opts.spreadRatio : isCoda ? 0.62 : 0.84;
+  const outerStepRatio = typeof opts?.outerStepRatio === 'number' ? opts.outerStepRatio : isCoda ? 0.25 : 0.46;
+  const baseTiltDeg = typeof opts?.baseTiltDeg === 'number' ? opts.baseTiltDeg : isCoda ? 64 : 18;
+  const maxTiltDeg = typeof opts?.maxTiltDeg === 'number' ? opts.maxTiltDeg : isCoda ? 66 : 32;
 
   let tx: number;
   let tz: number;
@@ -412,15 +439,15 @@ export function computeCoverFlowCanvasCard(
 
   if (absOff <= 1) {
     tx = offset * safeSize * spreadRatio;
-    tz = -absOff * 36;
-    scale = 1 - absOff * 0.13;
+    tz = isCoda ? -absOff * 28 : -absOff * 36;
+    scale = isCoda ? 1 - absOff * 0.1 : 1 - absOff * 0.13;
     angleDeg = absOff * baseTiltDeg;
   } else {
     const extra = absOff - 1;
     tx = sign * (safeSize * spreadRatio + extra * safeSize * outerStepRatio);
-    tz = -36 - extra * 24;
-    scale = Math.max(0.50, 0.87 * Math.pow(0.87, extra));
-    angleDeg = Math.min(maxTiltDeg, baseTiltDeg + extra * 3.0);
+    tz = isCoda ? -28 - extra * 16 : -36 - extra * 24;
+    scale = isCoda ? Math.max(0.76, 0.9 - extra * 0.015) : Math.max(0.50, 0.87 * Math.pow(0.87, extra));
+    angleDeg = Math.min(maxTiltDeg, baseTiltDeg + extra * (isCoda ? 0.6 : 3.0));
   }
 
   const angleRad = (angleDeg * Math.PI) / 180;
@@ -449,8 +476,16 @@ export function computeCoverFlowCanvasCard(
   const leftH = Math.max(1, bl.y - tl.y);
   const rightH = Math.max(1, br.y - tr.y);
 
-  const alpha = absOff <= 3.0 ? 1 : Math.max(0, 1 - (absOff - 3.0) * 0.27);
-  const shadeAlpha = Math.min(0.52, (angleDeg / 32) * 0.24 + Math.max(0, absOff - 0.5) * 0.06);
+  const alpha = isCoda
+    ? absOff <= 5.5
+      ? 1
+      : Math.max(0, 1 - (absOff - 5.5) * 0.45)
+    : absOff <= 3.0
+      ? 1
+      : Math.max(0, 1 - (absOff - 3.0) * 0.27);
+  const shadeAlpha = isCoda
+    ? Math.min(0.42, Math.min(1, absOff) * 0.14 + Math.max(0, absOff - 1) * 0.04)
+    : Math.min(0.52, (angleDeg / 32) * 0.24 + Math.max(0, absOff - 0.5) * 0.06);
   const zOrder = 1000 - Math.round(absOff * 100);
 
   return {

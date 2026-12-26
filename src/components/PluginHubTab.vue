@@ -18,7 +18,9 @@ import iconFileExport from '@iconify/icons-tabler/file-export';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconQrcode from '@iconify/icons-tabler/qrcode';
 import iconPlus from '@iconify/icons-tabler/plus';
+import iconCheck from '@iconify/icons-tabler/check';
 import { isDefaultRegistryEntry, usePluginsStore } from '@/stores/plugins';
+import SegmentedControl from './SegmentedControl.vue';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
@@ -53,6 +55,10 @@ const activeSubTab = computed<HubSubTab>({
 const selectedCategory = ref<'all' | MelunePluginCategory>('all');
 const selectedRegistryUrl = ref<string>('all');
 const showMenuPanel = ref(false);
+const batchMode = ref(false);
+const selectedBatchIds = ref<string[]>([]);
+const batchConfirmUninstall = ref(false);
+const batchBusy = ref(false);
 const sourceInput = ref('');
 const adding = ref(false);
 const scanningQr = ref(false);
@@ -60,6 +66,109 @@ const checkingAll = ref(false);
 const localBundleInputRef = ref<HTMLInputElement | null>(null);
 const exportingAll = ref(false);
 const importingBundle = ref(false);
+
+const hubTabOptions = computed(() => [
+  {
+    id: 'installed' as HubSubTab,
+    label: plugins.installed.length ? `${t('plugins.tabInstalled')} ${plugins.installed.length}` : t('plugins.tabInstalled'),
+  },
+  { id: 'store' as HubSubTab, label: t('plugins.tabStore') },
+]);
+
+const groupedInstalledSections = computed(() => {
+  const buckets: Record<StoreCategoryGroupKey, typeof plugins.installed> = {
+    audio: [],
+    lyrics: [],
+    utility: [],
+    account: [],
+  };
+  for (const item of plugins.installed) {
+    buckets[resolveStoreCategoryGroup(item.manifest.category)].push(item);
+  }
+  return STORE_CATEGORY_GROUPS
+    .map((group) => ({
+      key: group.key,
+      title: group.title,
+      items: buckets[group.key],
+    }))
+    .filter((sec) => sec.items.length > 0);
+});
+
+const allInstalledSelected = computed(
+  () => plugins.installed.length > 0 && selectedBatchIds.value.length === plugins.installed.length,
+);
+
+function toggleBatchMode() {
+  echoSystem.haptic('selection');
+  batchMode.value = !batchMode.value;
+  selectedBatchIds.value = [];
+  batchConfirmUninstall.value = false;
+}
+
+function toggleBatchSelect(pluginId: string) {
+  echoSystem.haptic('selection');
+  batchConfirmUninstall.value = false;
+  if (selectedBatchIds.value.includes(pluginId)) {
+    selectedBatchIds.value = selectedBatchIds.value.filter((id) => id !== pluginId);
+  } else {
+    selectedBatchIds.value = [...selectedBatchIds.value, pluginId];
+  }
+}
+
+function toggleBatchSelectAll() {
+  echoSystem.haptic('selection');
+  batchConfirmUninstall.value = false;
+  if (allInstalledSelected.value) {
+    selectedBatchIds.value = [];
+  } else {
+    selectedBatchIds.value = plugins.installed.map((p) => p.manifest.id);
+  }
+}
+
+async function handleBatchSetEnabled(enabled: boolean) {
+  if (!selectedBatchIds.value.length || batchBusy.value) return;
+  echoSystem.haptic('light');
+  batchBusy.value = true;
+  batchConfirmUninstall.value = false;
+  try {
+    const count = await plugins.batchSetPluginsEnabled(selectedBatchIds.value, enabled);
+    ui.showToast(count > 0 ? `已${enabled ? '启用' : '停用'} ${count} 款插件` : '所选插件已是目标状态');
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+async function handleBatchExport() {
+  if (!selectedBatchIds.value.length || batchBusy.value) return;
+  echoSystem.haptic('light');
+  batchBusy.value = true;
+  batchConfirmUninstall.value = false;
+  try {
+    await plugins.exportAllInstalledPlugins([...selectedBatchIds.value]);
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+async function handleBatchUninstall() {
+  if (!selectedBatchIds.value.length || batchBusy.value) return;
+  if (!batchConfirmUninstall.value) {
+    echoSystem.haptic('medium');
+    batchConfirmUninstall.value = true;
+    return;
+  }
+  echoSystem.haptic('medium');
+  batchBusy.value = true;
+  try {
+    const count = await plugins.batchUninstallPlugins(selectedBatchIds.value);
+    selectedBatchIds.value = [];
+    batchConfirmUninstall.value = false;
+    if (plugins.installed.length === 0) batchMode.value = false;
+    ui.showToast(`已卸载 ${count} 款插件`);
+  } finally {
+    batchBusy.value = false;
+  }
+}
 
 async function handleScanSourceQr() {
   if (scanningQr.value) return;
@@ -122,6 +231,34 @@ interface StoreItem {
   isOfficial: boolean;
 }
 
+type StoreCategoryGroupKey = 'audio' | 'lyrics' | 'utility' | 'account';
+
+interface StoreCategorySection {
+  key: string;
+  title: string;
+  showHeader: boolean;
+  items: StoreItem[];
+}
+
+const STORE_CATEGORY_GROUPS: ReadonlyArray<{
+  key: StoreCategoryGroupKey;
+  title: string;
+}> = [
+  { key: 'audio', title: '音源引擎' },
+  { key: 'lyrics', title: '歌词与视觉' },
+  { key: 'utility', title: '听歌工具' },
+  { key: 'account', title: '账号与服务' },
+];
+
+function resolveStoreCategoryGroup(rawCategory?: string): StoreCategoryGroupKey {
+  const key = String(rawCategory || '').trim().toLowerCase();
+  if (key === 'audio' || key === 'source') return 'audio';
+  if (key === 'lyrics' || key === 'visual' || key === 'ui') return 'lyrics';
+  if (key === 'tool' || key === 'utility' || !key) return 'utility';
+  if (key === 'account' || key === 'other') return 'account';
+  return 'account';
+}
+
 const isIosPlatform = computed(() => isIosUiMode());
 const thirdPartyRegistries = computed(() => plugins.registries.filter((r) => !isDefaultRegistryEntry(r)));
 
@@ -166,7 +303,43 @@ const featuredCatalog = computed<StoreItem[]>(() => {
 
 const storeCatalog = computed<StoreItem[]>(() => {
   if (selectedCategory.value === 'all') return allStoreItems.value;
-  return allStoreItems.value.filter((item) => (item.manifest.category || 'utility') === selectedCategory.value);
+  const targetGroup = resolveStoreCategoryGroup(selectedCategory.value);
+  return allStoreItems.value.filter(
+    (item) => resolveStoreCategoryGroup(item.manifest.category) === targetGroup,
+  );
+});
+
+const groupedStoreSections = computed<StoreCategorySection[]>(() => {
+  const buckets: Record<StoreCategoryGroupKey, StoreItem[]> = {
+    audio: [],
+    lyrics: [],
+    utility: [],
+    account: [],
+  };
+  for (const item of storeCatalog.value) {
+    buckets[resolveStoreCategoryGroup(item.manifest.category)].push(item);
+  }
+  return STORE_CATEGORY_GROUPS
+    .map((group) => ({
+      key: group.key,
+      title: group.title,
+      showHeader: true,
+      items: buckets[group.key],
+    }))
+    .filter((section) => section.items.length > 0);
+});
+
+const displayStoreSections = computed<StoreCategorySection[]>(() => {
+  if (selectedCategory.value === 'all') return groupedStoreSections.value;
+  if (!storeCatalog.value.length) return [];
+  return [
+    {
+      key: selectedCategory.value,
+      title: '',
+      showHeader: false,
+      items: storeCatalog.value,
+    },
+  ];
 });
 
 function syncInitialTab() {
@@ -197,6 +370,9 @@ function switchSubTab(next: HubSubTab) {
   echoSystem.haptic('selection');
   activeSubTab.value = next;
   if (next === 'store') {
+    batchMode.value = false;
+    selectedBatchIds.value = [];
+    batchConfirmUninstall.value = false;
     void plugins.syncRegistriesIfStale();
   }
 }
@@ -326,42 +502,17 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
 
 <template>
   <div class="space-y-4" data-plugin-hub>
-    <!-- Ultra-Clean App Store Top Bar -->
+    <!-- Ultra-Clean App Store Top Bar (Draggable Liquid Glass Pill) -->
     <div class="flex items-center gap-2">
-      <div class="flex-1 min-w-0 rounded-full bg-[var(--bg-card)] p-1 grid grid-cols-2 shadow-xs">
-        <button
-          type="button"
-          class="h-8.5 rounded-full text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 transition-colors"
-          :class="
-            activeSubTab === 'installed'
-              ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
-              : 'bg-transparent text-[var(--text-secondary)]'
-          "
-          @click="switchSubTab('installed')"
-        >
-          <span>{{ t('plugins.tabInstalled') }}</span>
-          <span v-if="plugins.installed.length" class="text-[11px] tabular-nums opacity-85">
-            {{ plugins.installed.length }}
-          </span>
-          <span
-            v-if="plugins.availableUpdatesCount > 0"
-            class="w-1.5 h-1.5 rounded-full bg-[#ff3b30] shrink-0"
-          />
-        </button>
-
-        <button
-          type="button"
-          class="h-8.5 rounded-full text-[13px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 transition-colors"
-          :class="
-            activeSubTab === 'store'
-              ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
-              : 'bg-transparent text-[var(--text-secondary)]'
-          "
-          @click="switchSubTab('store')"
-        >
-          <span>{{ t('plugins.tabStore') }}</span>
-        </button>
-      </div>
+      <SegmentedControl
+        :model-value="activeSubTab"
+        :options="hubTabOptions"
+        variant="pill"
+        size="md"
+        class="flex-1 min-w-0"
+        data-plugin-hub-tab-control
+        @update:model-value="(v) => switchSubTab(v as HubSubTab)"
+      />
 
       <button
         type="button"
@@ -390,6 +541,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             : 'bg-[var(--bg-card)] text-[var(--text-primary)]'
         "
         :aria-label="t('plugins.hubSettings')"
+        data-plugin-hub-settings-btn
         @click="echoSystem.haptic('selection'); showMenuPanel = !showMenuPanel"
       >
         <Icon :icon="showMenuPanel ? iconX : iconSettings" class="w-4.5 h-4.5" />
@@ -414,252 +566,298 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
       </button>
     </div>
 
-    <!-- Top Settings Drawer Card: Consumer Mode shows ONLY Developer Mode + Check Updates; Dev Mode unlocks Sources & Safe Mode -->
-    <section
-      v-if="showMenuPanel"
-      class="rounded-[22px] bg-[var(--bg-card)] p-4 shadow-xs space-y-3.5"
-      data-plugin-sources-panel
-    >
-      <label class="flex items-center justify-between gap-3 cursor-pointer" data-dev-mode-toggle>
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
-            <Icon :icon="iconCode" class="w-4.5 h-4.5" />
-          </div>
-          <div class="min-w-0">
-            <div class="text-[14px] font-semibold text-[var(--text-primary)]">{{ t('plugins.devMode') }}</div>
-            <div class="text-[11.5px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.devModeSub') }}</div>
-          </div>
-        </div>
-        <input
-          :checked="plugins.developerMode"
-          type="checkbox"
-          class="ios-switch shrink-0"
-          @change="echoSystem.haptic('selection'); plugins.setDeveloperMode(!plugins.developerMode)"
-        />
-      </label>
-
-      <!-- 1-Tap Local Offline Plugin Bundle Importer (.melune / legacy .json) -->
-      <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
-            <Icon :icon="iconFileImport" class="w-4.5 h-4.5" />
-          </div>
-          <div class="min-w-0">
-            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地插件包</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">支持 .melune 单包/合集（兼容旧版 .json，也可在微信中直接用弥音打开）</div>
-          </div>
-        </div>
-        <input
-          ref="localBundleInputRef"
-          type="file"
-          class="hidden"
-          @change="handleLocalBundleFileChange"
-        />
-        <button
-          type="button"
-          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
-          :disabled="importingBundle"
-          data-mobile-import-local-plugin
-          @click="triggerLocalBundlePick"
-        >
-          {{ importingBundle ? '导入中…' : '选择文件' }}
-        </button>
-      </div>
-
-      <!-- LAN Phone QR Transfer (Car / TV / Mobile zero-typing import for long URLs & .melune/.js files) -->
-      <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
-            <Icon :icon="iconQrcode" class="w-4.5 h-4.5" />
-          </div>
-          <div class="min-w-0">
-            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">手机扫码传源 / 传文件</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">车机免手打长链接：同 Wi-Fi 手机扫码直传插件源、脚本 URL 或 .melune 包</div>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
-          data-open-lan-transfer-btn
-          @click="openLanQuickTransfer"
-        >
-          弹出二维码
-        </button>
-      </div>
-
-      <!-- 1-Tap Export All Installed Plugins Backup (.melune-pack.json) -->
-      <div v-if="plugins.installed.length > 0" class="pt-3 am-hairline-t flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
-            <Icon :icon="iconFileExport" class="w-4.5 h-4.5" />
-          </div>
-          <div class="min-w-0">
-            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">备份全部已装插件</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">打包导出当前 {{ plugins.installed.length }} 款扩展，换机可离线恢复</div>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
-          :disabled="exportingAll"
-          data-mobile-export-all-plugins
-          @click="handleExportAllBundles"
-        >
-          {{ exportingAll ? '导出中…' : '导出备份' }}
-        </button>
-      </div>
-
-      <!-- Plugin Developer Guide Quick Entry -->
-      <div class="pt-3 am-hairline-t flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
-            <Icon :icon="iconCode" class="w-4.5 h-4.5" />
-          </div>
-          <div class="min-w-0">
-            <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">开发插件</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug">查看 melune-ext/v1 文档与 5 分钟起手模板</div>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
-          data-mobile-plugin-dev-link
-          @click="openPluginDevGuide"
-        >
-          查看文档
-        </button>
-      </div>
-
-      <!-- Multi-Source Custom Plugin Registries (Directly Accessible to All Users!) -->
-      <div class="pt-3 am-hairline-t space-y-3" data-multi-source-manager>
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[12.5px] font-semibold text-[var(--text-secondary)]">{{ t('plugins.manageSources') }}</span>
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              class="h-7 px-2.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[11px] font-semibold border-0 inline-flex items-center gap-1 am-tap"
-              :disabled="scanningQr"
-              data-scan-source-qr-btn
-              @click="handleScanSourceQr"
-            >
-              <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
-              <span>{{ scanningQr ? '识别中…' : '扫码添源' }}</span>
-            </button>
-            <span class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]">
-              melune-ext/v1
-            </span>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <input
-            v-model="sourceInput"
-            type="text"
-            :placeholder="t('plugins.sourcePlaceholder')"
-            class="flex-1 min-w-0 h-9.5 rounded-full bg-[var(--bg-subtle)] px-3.5 text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
-            data-mobile-add-source-input
-            @keydown.enter="handleImportSource"
-          />
-          <button
-            type="button"
-            class="h-9.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
-            :disabled="adding || !sourceInput.trim()"
-            data-mobile-add-source-submit
-            @click="handleImportSource"
-          >
-            {{ adding ? '…' : t('plugins.addSource') }}
-          </button>
-        </div>
-
-        <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0" data-third-party-plugin-disclaimer>
-          免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均由对应开发者独立维护，与弥音及作者无关，请仅添加可信源。
-        </p>
-
+    <!-- Dedicated iOS 26 Adaptive Crystal Bottom Sheet: 扩展管理与源 (3 Clean Grouped Cards) -->
+    <Teleport to="body">
+      <Transition name="lg-modal" appear>
         <div
-          v-if="plugins.registries.length"
-          class="rounded-2xl bg-[var(--bg-subtle)]/50 divide-y divide-[var(--hairline)] overflow-hidden"
+          v-if="showMenuPanel"
+          class="fixed inset-0 z-[94] flex flex-col justify-end lg-scrim"
+          data-plugin-manage-sheet
+          @click="showMenuPanel = false"
         >
-          <div
-            v-for="reg in plugins.registries"
-            :key="reg.url"
-            class="px-3.5 py-2.5 flex items-center justify-between gap-2"
-          >
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</span>
-                <span
-                  class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
-                  :class="
-                    isDefaultRegistryEntry(reg)
-                      ? 'bg-[var(--accent)]/14 am-accent-text'
-                      : 'bg-[#ff9500]/14 text-[#b45309] dark:text-[#fbbf24]'
-                  "
+          <div class="lg-sheet-slide" @click.stop>
+            <div
+              class="lg-sheet-panel lg-sheet-wide w-full h-[82vh] max-h-[82vh] rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden"
+              data-plugin-sources-panel
+            >
+              <div class="pt-2.5 pb-1 flex justify-center shrink-0">
+                <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55" />
+              </div>
+
+              <div class="flex items-center justify-between px-5 pt-0.5 pb-3 am-hairline-b shrink-0">
+                <div>
+                  <h3 class="text-[18px] font-bold tracking-tight text-[var(--text-primary)] m-0">
+                    扩展管理与源
+                  </h3>
+                  <p class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 mb-0">
+                    管理订阅源、离线包备份与安全选项
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="w-8.5 h-8.5 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap shrink-0"
+                  :aria-label="t('common.close')"
+                  @click="showMenuPanel = false"
                 >
-                  {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
-                </span>
+                  <Icon :icon="iconX" class="w-4.5 h-4.5" />
+                </button>
               </div>
-              <div class="text-[11px] text-[var(--text-tertiary)] truncate">
-                {{ reg.plugins.length }} 款 · {{ reg.id }}
+
+              <div class="flex-1 min-h-0 overflow-y-auto am-scroll px-4 pt-4 pb-[calc(max(var(--safe-bottom),var(--ime-height))+24px)] space-y-4">
+                <!-- Card 1: 已订阅扩展源 -->
+                <section class="space-y-1.5" data-multi-source-manager>
+                  <div class="flex items-center justify-between px-2">
+                    <span class="text-[12px] font-bold tracking-wide text-[var(--text-secondary)]">
+                      {{ t('plugins.manageSources') }} ({{ plugins.registries.length }})
+                    </span>
+                    <button
+                      type="button"
+                      class="h-7 px-2.5 rounded-full bg-[var(--bg-card)] text-[var(--text-primary)] text-[11px] font-semibold border-0 inline-flex items-center gap-1 shadow-2xs am-tap"
+                      :disabled="scanningQr"
+                      data-scan-source-qr-btn
+                      @click="handleScanSourceQr"
+                    >
+                      <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
+                      <span>{{ scanningQr ? '识别中…' : '扫码添源' }}</span>
+                    </button>
+                  </div>
+
+                  <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] p-3.5 shadow-xs space-y-3">
+                    <div class="flex items-center gap-2">
+                      <input
+                        v-model="sourceInput"
+                        type="text"
+                        :placeholder="t('plugins.sourcePlaceholder')"
+                        class="flex-1 min-w-0 h-9.5 rounded-full bg-[var(--bg-subtle)] px-3.5 text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
+                        data-mobile-add-source-input
+                        @keydown.enter="handleImportSource"
+                      />
+                      <button
+                        type="button"
+                        class="h-9.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12.5px] font-semibold border-0 shrink-0 am-tap"
+                        :disabled="adding || !sourceInput.trim()"
+                        data-mobile-add-source-submit
+                        @click="handleImportSource"
+                      >
+                        {{ adding ? '…' : t('plugins.addSource') }}
+                      </button>
+                    </div>
+
+                    <div
+                      v-if="plugins.registries.length"
+                      class="rounded-[16px] bg-[var(--bg-subtle)]/55 divide-y divide-[var(--hairline)] overflow-hidden"
+                    >
+                      <div
+                        v-for="reg in plugins.registries"
+                        :key="reg.url"
+                        class="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</span>
+                            <span
+                              class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
+                              :class="isDefaultRegistryEntry(reg) ? 'pt-tone-info' : 'pt-tone-warning'"
+                            >
+                              {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
+                            </span>
+                          </div>
+                          <div class="text-[11px] text-[var(--text-tertiary)] truncate">
+                            {{ reg.plugins.length }} 款 · {{ reg.id }}
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap"
+                            :disabled="plugins.syncingRegistryUrl === reg.url"
+                            @click="handleRefreshRegistry(reg.url)"
+                          >
+                            <Icon
+                              :icon="iconRefresh"
+                              class="w-3.5 h-3.5"
+                              :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
+                            @click="plugins.copyShareLink(reg.url)"
+                          >
+                            <Icon :icon="iconShare" class="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[#ff3b30] am-tap"
+                            @click="echoSystem.haptic('light'); plugins.removeRegistry(reg.url)"
+                          >
+                            <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      v-if="!plugins.hasDefaultRegistry"
+                      type="button"
+                      class="w-full h-9.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
+                      @click="handleRestoreDefault"
+                    >
+                      <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text" />
+                      <span>{{ t('plugins.restoreDefaultSource') }} ({{ DEFAULT_PLUGIN_REGISTRY_REPO }})</span>
+                    </button>
+
+                    <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0" data-third-party-plugin-disclaimer>
+                      免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均由对应开发者独立维护，与弥音及作者无关，请仅添加可信源。
+                    </p>
+                  </div>
+                </section>
+
+                <!-- Card 2: 本地离线包与扫码传输 -->
+                <section class="space-y-1.5">
+                  <div class="px-2 text-[12px] font-bold tracking-wide text-[var(--text-secondary)]">
+                    本地离线包与扫码传输
+                  </div>
+                  <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] divide-y divide-[var(--hairline)] shadow-xs overflow-hidden">
+                    <div class="px-4 py-3 flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+                          <Icon :icon="iconFileImport" class="w-4.5 h-4.5" />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地插件包</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">支持 .melune 单包/合集与兼容 .json</div>
+                        </div>
+                      </div>
+                      <input
+                        ref="localBundleInputRef"
+                        type="file"
+                        class="hidden"
+                        @change="handleLocalBundleFileChange"
+                      />
+                      <button
+                        type="button"
+                        class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+                        :disabled="importingBundle"
+                        data-mobile-import-local-plugin
+                        @click="triggerLocalBundlePick"
+                      >
+                        {{ importingBundle ? '导入中…' : '选择文件' }}
+                      </button>
+                    </div>
+
+                    <div class="px-4 py-3 flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+                          <Icon :icon="iconQrcode" class="w-4.5 h-4.5" />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">手机扫码传源 / 传文件</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">同 Wi-Fi 零输入直传扩展源或 .melune 包</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+                        data-open-lan-transfer-btn
+                        @click="showMenuPanel = false; openLanQuickTransfer()"
+                      >
+                        弹出二维码
+                      </button>
+                    </div>
+
+                    <div v-if="plugins.installed.length > 0" class="px-4 py-3 flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+                          <Icon :icon="iconFileExport" class="w-4.5 h-4.5" />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">备份全部已装插件</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">打包导出 {{ plugins.installed.length }} 款扩展 (.melune)</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+                        :disabled="exportingAll"
+                        data-mobile-export-all-plugins
+                        @click="handleExportAllBundles"
+                      >
+                        {{ exportingAll ? '导出中…' : '导出备份' }}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Card 3: 开发者与安全选项 -->
+                <section class="space-y-1.5">
+                  <div class="px-2 text-[12px] font-bold tracking-wide text-[var(--text-secondary)]">
+                    开发者与安全选项
+                  </div>
+                  <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] divide-y divide-[var(--hairline)] shadow-xs overflow-hidden">
+                    <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-dev-mode-toggle>
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+                          <Icon :icon="iconCode" class="w-4.5 h-4.5" />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">{{ t('plugins.devMode') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.devModeSub') }}</div>
+                        </div>
+                      </div>
+                      <input
+                        :checked="plugins.developerMode"
+                        type="checkbox"
+                        class="ios-switch shrink-0"
+                        @change="echoSystem.haptic('selection'); plugins.setDeveloperMode(!plugins.developerMode)"
+                      />
+                    </label>
+
+                    <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center text-[#ff9500] shrink-0">
+                          <Icon :icon="iconShieldCheck" class="w-4.5 h-4.5" />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">{{ t('plugins.safeMode') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.safeModeSub') }}</div>
+                        </div>
+                      </div>
+                      <input
+                        :checked="plugins.safeMode"
+                        type="checkbox"
+                        class="ios-switch shrink-0"
+                        @change="echoSystem.haptic('selection'); plugins.setSafeMode(!plugins.safeMode)"
+                      />
+                    </label>
+
+                    <div class="px-4 py-3 flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center am-accent-text shrink-0">
+                          <Icon :icon="iconSparkles" class="w-4.5 h-4.5" />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">开发插件</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">查看 melune-ext/v1 协议与起手模板</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="h-8.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 shrink-0 am-tap"
+                        data-mobile-plugin-dev-link
+                        @click="openPluginDevGuide"
+                      >
+                        查看文档
+                      </button>
+                    </div>
+                  </div>
+                </section>
               </div>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-primary)] am-tap"
-                :disabled="plugins.syncingRegistryUrl === reg.url"
-                @click="handleRefreshRegistry(reg.url)"
-              >
-                <Icon
-                  :icon="iconRefresh"
-                  class="w-3.5 h-3.5"
-                  :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
-                />
-              </button>
-              <button
-                type="button"
-                class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
-                @click="plugins.copyShareLink(reg.url)"
-              >
-                <Icon :icon="iconShare" class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                class="w-8 h-8 rounded-full bg-[var(--bg-card)] border-0 flex items-center justify-center text-[#ff3b30] am-tap"
-                @click="echoSystem.haptic('light'); plugins.removeRegistry(reg.url)"
-              >
-                <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
-              </button>
             </div>
           </div>
         </div>
-
-        <button
-          v-if="!plugins.hasDefaultRegistry"
-          type="button"
-          class="w-full h-9.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold border-0 inline-flex items-center justify-center gap-1.5 am-tap"
-          @click="handleRestoreDefault"
-        >
-          <Icon :icon="iconDownload" class="w-4 h-4 am-accent-text" />
-          <span>{{ t('plugins.restoreDefaultSource') }} ({{ DEFAULT_PLUGIN_REGISTRY_REPO }})</span>
-        </button>
-      </div>
-
-      <!-- Developer-Only Safe Mode -->
-      <template v-if="plugins.developerMode">
-        <label class="pt-3 am-hairline-t flex items-center justify-between gap-3 cursor-pointer">
-          <div class="min-w-0 flex-1">
-            <div class="text-[13.5px] font-medium text-[var(--text-primary)]">{{ t('plugins.safeMode') }}</div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">{{ t('plugins.safeModeSub') }}</div>
-          </div>
-          <input
-            :checked="plugins.safeMode"
-            type="checkbox"
-            class="ios-switch shrink-0"
-            @change="echoSystem.haptic('selection'); plugins.setSafeMode(!plugins.safeMode)"
-          />
-        </label>
-      </template>
-    </section>
+      </Transition>
+    </Teleport>
 
     <!-- ==================== TAB A: 已安装 ==================== -->
     <template v-if="activeSubTab === 'installed'">
@@ -687,90 +885,204 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </button>
       </div>
 
-      <section v-if="plugins.installed.length" class="space-y-2">
-        <div class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
-          <div
-            v-for="item in plugins.installed"
-            :key="item.manifest.id"
-            class="px-4 py-3.5 flex items-center gap-3.5 cursor-pointer active:bg-[var(--bg-subtle)]/45 transition-colors"
-            @click="echoSystem.haptic('light'); plugins.openPlugin(item.manifest.id)"
+      <section v-if="plugins.installed.length" class="space-y-3.5">
+        <!-- Installed Summary + Batch Multi-Select Toggle -->
+        <div class="flex items-center justify-between gap-2 px-1">
+          <span class="text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums">
+            已安装 {{ plugins.installed.length }} 款 · 运行中 {{ plugins.enabledCount }} 款
+          </span>
+          <button
+            type="button"
+            class="h-7.5 px-3 rounded-full text-[12px] font-semibold border-0 am-tap"
+            :class="
+              batchMode
+                ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                : 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs'
+            "
+            data-mobile-plugin-batch-toggle
+            @click="toggleBatchMode"
           >
-            <!-- Unified Gradient Icon (Chromium 80+ safe inline gradient + solid fallback) -->
+            {{ batchMode ? '完成' : '批量管理' }}
+          </button>
+        </div>
+
+        <!-- Unified 4-Category Grouped Installed Cards -->
+        <div
+          v-for="section in groupedInstalledSections"
+          :key="`inst-${section.key}`"
+          class="space-y-1.5"
+          :data-installed-category-group="section.key"
+        >
+          <div class="flex items-center justify-between gap-2 px-2">
+            <span class="text-[12px] font-semibold tracking-wide text-[var(--text-secondary)]">
+              {{ section.title }}
+            </span>
+            <span class="text-[11px] font-medium text-[var(--text-tertiary)] tabular-nums">
+              {{ section.items.length }}
+            </span>
+          </div>
+
+          <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
             <div
-              class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
-              :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
+              v-for="item in section.items"
+              :key="item.manifest.id"
+              class="px-3.5 py-3 flex items-center gap-3 cursor-pointer active:bg-[var(--bg-subtle)]/45 transition-colors"
+              @click="
+                batchMode
+                  ? toggleBatchSelect(item.manifest.id)
+                  : (echoSystem.haptic('light'), plugins.openPlugin(item.manifest.id))
+              "
             >
-              <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
-            </div>
+              <!-- Batch Selection Check Circle -->
+              <span
+                v-if="batchMode"
+                class="w-5.5 h-5.5 rounded-full flex items-center justify-center shrink-0 transition-colors"
+                :class="
+                  selectedBatchIds.includes(item.manifest.id)
+                    ? 'am-accent-bg text-[var(--accent-fg)]'
+                    : 'border-2 border-[var(--text-tertiary)]/55 bg-transparent'
+                "
+              >
+                <Icon v-if="selectedBatchIds.includes(item.manifest.id)" :icon="iconCheck" class="w-3.5 h-3.5" />
+              </span>
 
-            <!-- Spacious 2-Row Info: Crisp 4-Char Short Name (never truncated!) + Live Badge -->
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="text-[15.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                  {{ item.manifest.name }}
-                </span>
-                <span
-                  v-if="plugins.developerMode"
-                  class="text-[11px] text-[var(--text-tertiary)] shrink-0 tabular-nums"
-                >
-                  v{{ item.manifest.version }}
-                </span>
+              <!-- Unified Gradient Icon -->
+              <div
+                class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
+                :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
+              >
+                <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
               </div>
 
-              <div class="mt-1 flex items-center gap-1.5 min-w-0">
-                <span
-                  v-if="plugins.getStatus(item.manifest.id).lastError"
-                  class="text-[12px] text-[#d93025] truncate inline-flex items-center gap-1"
-                >
-                  <Icon :icon="iconAlertTriangle" class="w-3.5 h-3.5 shrink-0" />
-                  <span class="truncate">{{ plugins.getStatus(item.manifest.id).lastError }}</span>
-                </span>
-                <span
-                  v-else-if="item.enabled && !plugins.safeMode && plugins.getBadge(item.manifest.id)"
-                  class="px-2 py-0.5 rounded-full text-[11px] font-semibold truncate max-w-full"
-                  :class="badgeClass(plugins.getBadge(item.manifest.id)?.tone)"
-                >
-                  {{ plugins.getBadge(item.manifest.id)?.text }}
-                </span>
-                <span v-else class="text-[12px] text-[var(--text-secondary)] truncate">
-                  {{ fallbackSubtitle(item.manifest.id, item.enabled) }}
-                </span>
-              </div>
-            </div>
+              <!-- Spacious 2-Row Info -->
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[15px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+                    {{ item.manifest.name }}
+                  </span>
+                  <span
+                    v-if="plugins.developerMode"
+                    class="text-[11px] text-[var(--text-tertiary)] shrink-0 tabular-nums"
+                  >
+                    v{{ item.manifest.version }}
+                  </span>
+                </div>
 
-            <!-- Right: Independent Update Pill OR Global Native Switch + Chevron -->
-            <div class="flex items-center gap-2 shrink-0" @click.stop>
-              <button
-                v-if="plugins.getAvailableUpdate(item.manifest.id)"
-                type="button"
-                class="h-8 px-3 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 am-tap"
-                @click="handleQuickUpdate(item.manifest.id)"
-              >
-                {{ t('plugins.btnUpdate') }}
-              </button>
-              <input
-                v-else
-                :checked="item.enabled && !plugins.safeMode"
-                :disabled="plugins.safeMode"
-                type="checkbox"
-                class="ios-switch"
-                @change="echoSystem.haptic('selection'); plugins.togglePluginEnabled(item.manifest.id)"
-              />
-              <button
-                type="button"
-                class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-0 inline-flex items-center justify-center shrink-0 am-tap"
-                aria-label="管理插件"
-                data-plugin-hub-manage-btn
-                @click="echoSystem.haptic('light'); plugins.openPluginManage(item.manifest.id, false)"
-              >
-                <Icon :icon="iconDots" class="w-4 h-4" />
-              </button>
-              <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] pointer-events-none" />
+                <div class="mt-1 flex items-center gap-1.5 min-w-0">
+                  <span
+                    v-if="plugins.getStatus(item.manifest.id).lastError"
+                    class="text-[12px] text-[#d93025] truncate inline-flex items-center gap-1"
+                  >
+                    <Icon :icon="iconAlertTriangle" class="w-3.5 h-3.5 shrink-0" />
+                    <span class="truncate">{{ plugins.getStatus(item.manifest.id).lastError }}</span>
+                  </span>
+                  <span
+                    v-else-if="item.enabled && !plugins.safeMode && plugins.getBadge(item.manifest.id)"
+                    class="px-2 py-0.5 rounded-full text-[11px] font-semibold truncate max-w-full"
+                    :class="badgeClass(plugins.getBadge(item.manifest.id)?.tone)"
+                  >
+                    {{ plugins.getBadge(item.manifest.id)?.text }}
+                  </span>
+                  <span v-else class="text-[12px] text-[var(--text-secondary)] truncate">
+                    {{ fallbackSubtitle(item.manifest.id, item.enabled) }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- Simplified Right Controls (hidden in batch mode) -->
+              <div v-if="!batchMode" class="flex items-center gap-2 shrink-0" @click.stop>
+                <button
+                  v-if="plugins.getAvailableUpdate(item.manifest.id)"
+                  type="button"
+                  class="h-8 px-3 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 am-tap"
+                  @click="handleQuickUpdate(item.manifest.id)"
+                >
+                  {{ t('plugins.btnUpdate') }}
+                </button>
+                <input
+                  v-else
+                  :checked="item.enabled && !plugins.safeMode"
+                  :disabled="plugins.safeMode"
+                  type="checkbox"
+                  class="ios-switch"
+                  @change="echoSystem.haptic('selection'); plugins.togglePluginEnabled(item.manifest.id)"
+                />
+                <button
+                  type="button"
+                  class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-0 inline-flex items-center justify-center shrink-0 am-tap"
+                  aria-label="管理插件"
+                  data-plugin-hub-manage-btn
+                  @click="echoSystem.haptic('light'); plugins.openPluginManage(item.manifest.id, false)"
+                >
+                  <Icon :icon="iconDots" class="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
+        <!-- Sticky Floating Batch Action Crystal Bar -->
+        <div
+          v-if="batchMode"
+          class="sticky bottom-2 z-20 rounded-[22px] lg-surface p-3 shadow-lg space-y-2.5"
+          data-mobile-plugin-batch-bar
+        >
+          <div class="flex items-center justify-between gap-2 px-1">
+            <button
+              type="button"
+              class="text-[12.5px] font-semibold am-accent-text bg-transparent border-0 p-0 am-tap"
+              data-mobile-plugin-batch-select-all
+              @click="toggleBatchSelectAll"
+            >
+              {{ allInstalledSelected ? '取消全选' : '全选全部' }}
+            </button>
+            <span class="text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums">
+              已选 {{ selectedBatchIds.length }} / {{ plugins.installed.length }} 款
+            </span>
+          </div>
+          <div class="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              class="h-8.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 disabled:opacity-40 am-tap"
+              :disabled="!selectedBatchIds.length || batchBusy"
+              data-mobile-batch-enable-btn
+              @click="handleBatchSetEnabled(true)"
+            >
+              启用
+            </button>
+            <button
+              type="button"
+              class="h-8.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 disabled:opacity-40 am-tap"
+              :disabled="!selectedBatchIds.length || batchBusy"
+              data-mobile-batch-disable-btn
+              @click="handleBatchSetEnabled(false)"
+            >
+              停用
+            </button>
+            <button
+              type="button"
+              class="h-8.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[12px] font-semibold border-0 disabled:opacity-40 am-tap"
+              :disabled="!selectedBatchIds.length || batchBusy"
+              data-mobile-batch-export-btn
+              @click="handleBatchExport"
+            >
+              导出
+            </button>
+            <button
+              type="button"
+              class="h-8.5 rounded-full text-[12px] font-semibold border-0 disabled:opacity-40 am-tap"
+              :class="batchConfirmUninstall ? 'bg-[#ff3b30] text-white' : 'bg-[#ff3b30]/14 text-[#ff3b30]'"
+              :disabled="!selectedBatchIds.length || batchBusy"
+              data-mobile-batch-uninstall-btn
+              @click="handleBatchUninstall"
+            >
+              {{ batchConfirmUninstall ? '确认卸载' : '卸载' }}
+            </button>
+          </div>
+        </div>
+
         <button
+          v-if="!batchMode"
           type="button"
           class="w-full h-10 rounded-[16px] bg-[var(--bg-card)] border-0 shadow-xs px-4 flex items-center justify-between text-[12.5px] font-semibold text-[var(--text-secondary)] am-row-press"
           :disabled="exportingAll"
@@ -844,8 +1156,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               </button>
             </div>
 
-            <div class="mt-3">
-              <div class="text-[17px] font-bold tracking-tight leading-tight text-white">
+            <div class="mt-3 min-w-0">
+              <div class="text-[17px] font-bold tracking-tight leading-tight text-white truncate">
                 {{ item.manifest.name }}
               </div>
               <p class="text-[12px] text-white/85 mt-1 m-0 line-clamp-2 leading-snug">
@@ -856,27 +1168,34 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </div>
       </section>
 
-      <!-- Multi-Source Store Quick Bar & Source Filter Pills -->
-      <div class="am-hscroll flex items-center gap-2 pb-0.5" data-mobile-store-sources-bar>
-        <button
-          type="button"
-          class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
-          data-store-quick-add-source-btn
-          @click="echoSystem.haptic('selection'); showMenuPanel = true"
+      <!-- Store Management Compact 2-Column Action Bar + Separated Source Filter Rail -->
+      <div class="space-y-2" data-mobile-store-sources-bar>
+        <div class="grid grid-cols-2 gap-2" data-store-quick-actions-bar>
+          <button
+            type="button"
+            class="h-9.5 px-3 rounded-[14px] text-[12.5px] font-semibold border border-[var(--hairline)] min-w-0 inline-flex items-center justify-center gap-1.5 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+            data-store-quick-add-source-btn
+            @click="echoSystem.haptic('selection'); showMenuPanel = true"
+          >
+            <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+            <span class="truncate">添加扩展源</span>
+          </button>
+          <button
+            type="button"
+            class="h-9.5 px-3 rounded-[14px] text-[12.5px] font-semibold border border-[var(--hairline)] min-w-0 inline-flex items-center justify-center gap-1.5 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+            data-store-quick-lan-transfer-btn
+            @click="openLanQuickTransfer"
+          >
+            <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text shrink-0" />
+            <span class="truncate">扫码传源/文件</span>
+          </button>
+        </div>
+
+        <div
+          v-if="thirdPartyRegistries.length > 0"
+          class="am-hscroll flex items-center gap-1.5 pb-0.5"
+          data-mobile-store-source-filter
         >
-          <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text" />
-          <span>添加扩展源</span>
-        </button>
-        <button
-          type="button"
-          class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 inline-flex items-center gap-1 am-tap bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
-          data-store-quick-lan-transfer-btn
-          @click="openLanQuickTransfer"
-        >
-          <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
-          <span>扫码传源/文件</span>
-        </button>
-        <template v-if="thirdPartyRegistries.length > 0">
           <button
             type="button"
             class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
@@ -905,7 +1224,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             v-for="reg in thirdPartyRegistries"
             :key="`src-pill-${reg.url}`"
             type="button"
-            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap transition-colors"
+            class="h-8 px-3 rounded-full text-[12px] font-semibold border-0 shrink-0 max-w-[164px] truncate am-tap transition-colors"
             :class="
               selectedRegistryUrl === reg.url
                 ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
@@ -915,7 +1234,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           >
             {{ reg.name }}
           </button>
-        </template>
+        </div>
       </div>
 
       <!-- Horizontal Category Pills -->
@@ -967,72 +1286,99 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         </button>
       </div>
 
-      <!-- Curated Store List -->
+      <!-- Curated Apple Inset Grouped Store List -->
       <div
-        v-else-if="storeCatalog.length"
-        class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs"
+        v-else-if="displayStoreSections.length"
+        class="space-y-4"
+        data-mobile-store-grouped-list
       >
-        <div
-          v-for="item in storeCatalog"
-          :key="item.manifest.id"
-          class="px-4 py-3.5 flex items-center gap-3.5"
+        <section
+          v-for="section in displayStoreSections"
+          :key="section.key"
+          class="space-y-1.5"
+          :data-store-category-group="section.key"
         >
-          <div
-            class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
-            :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
-          >
-            <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
+          <div v-if="section.showHeader" class="flex items-center justify-between gap-2 px-2">
+            <span class="text-[12px] font-semibold tracking-wide text-[var(--text-secondary)]">
+              {{ section.title }}
+            </span>
+            <span class="text-[11px] font-medium text-[var(--text-tertiary)] tabular-nums">
+              {{ section.items.length }}
+            </span>
           </div>
 
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[15.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                {{ item.manifest.name }}
-              </span>
-              <span
-                class="px-1.5 py-[1px] rounded-full text-[9.5px] font-bold shrink-0"
+          <div class="rounded-[22px] bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+            <div
+              v-for="item in section.items"
+              :key="item.manifest.id"
+              class="px-3.5 py-3.5 flex items-center gap-3"
+              data-mobile-store-item
+            >
+              <div
+                class="w-11 h-11 rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
+                :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
+              >
+                <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-5.5 h-5.5" />
+              </div>
+
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[15px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+                    {{ item.manifest.name }}
+                  </span>
+                  <span
+                    class="px-1.5 py-[1px] rounded-full text-[9.5px] font-bold shrink-0 leading-tight"
+                    :class="
+                      item.isOfficial
+                        ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                        : 'pt-tone-warning'
+                    "
+                    data-store-item-origin-badge
+                  >
+                    {{ item.isOfficial ? '官方' : '第三方' }}
+                  </span>
+                  <span
+                    v-if="plugins.developerMode"
+                    class="text-[10.5px] text-[var(--text-tertiary)] shrink-0 tabular-nums"
+                  >
+                    v{{ item.manifest.version }}
+                  </span>
+                </div>
+                <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0 line-clamp-2 leading-snug">
+                  {{ item.manifest.tagline || item.manifest.description }}
+                </p>
+                <div
+                  v-if="!item.isOfficial && item.registryName"
+                  class="mt-1 text-[10.5px] text-[var(--text-tertiary)] truncate leading-tight"
+                  data-store-item-registry-meta
+                >
+                  来源 · {{ item.registryName }}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="h-8.5 px-3.5 rounded-full text-[12.5px] font-semibold border-0 shrink-0 whitespace-nowrap am-tap"
                 :class="
-                  item.isOfficial
-                    ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                    : 'bg-[#ff9500]/14 text-[#b45309] dark:text-[#fbbf24]'
+                  plugins.getAvailableUpdate(item.manifest.id)
+                    ? 'bg-[#ff9500] text-white'
+                    : plugins.getInstalledPlugin(item.manifest.id)
+                      ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                      : 'am-accent-bg text-[var(--accent-fg)]'
                 "
-                data-store-item-origin-badge
+                @click="handleStoreAction(item)"
               >
-                {{ item.isOfficial ? '官方' : `第三方 · ${item.registryName}` }}
-              </span>
-              <span
-                v-if="plugins.developerMode"
-                class="text-[11px] text-[var(--text-tertiary)] shrink-0 tabular-nums"
-              >
-                v{{ item.manifest.version }}
-              </span>
+                {{
+                  plugins.getAvailableUpdate(item.manifest.id)
+                    ? t('plugins.btnUpdate')
+                    : plugins.getInstalledPlugin(item.manifest.id)
+                      ? t('plugins.btnOpen')
+                      : t('plugins.btnGet')
+                }}
+              </button>
             </div>
-            <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0 line-clamp-2 leading-snug">
-              {{ item.manifest.tagline || item.manifest.description }}
-            </p>
           </div>
-
-          <button
-            type="button"
-            class="h-8.5 px-4 rounded-full text-[12.5px] font-semibold border-0 shrink-0 am-tap"
-            :class="
-              plugins.getAvailableUpdate(item.manifest.id)
-                ? 'bg-[#ff9500] text-white'
-                : plugins.getInstalledPlugin(item.manifest.id)
-                  ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                  : 'am-accent-bg text-[var(--accent-fg)]'
-            "
-            @click="handleStoreAction(item)"
-          >
-            {{
-              plugins.getAvailableUpdate(item.manifest.id)
-                ? t('plugins.btnUpdate')
-                : plugins.getInstalledPlugin(item.manifest.id)
-                  ? t('plugins.btnOpen')
-                  : t('plugins.btnGet')
-            }}
-          </button>
-        </div>
+        </section>
       </div>
 
       <!-- Empty Store -->

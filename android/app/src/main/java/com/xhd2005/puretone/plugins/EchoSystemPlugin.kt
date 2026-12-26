@@ -2692,63 +2692,97 @@ class EchoSystemPlugin : Plugin() {
             var lastError = "所有更新线路均暂不可达，请稍后重试或点击浏览器下载"
 
             try {
-                // 3.2s parallel range probe race: automatically picks the fastest healthy mirror (or GitHub Direct on VPN)
+                // 3.8s parallel 192 KB real throughput probe race: ranks healthy mirrors by highest throughputBps (tie-break by lowest latency)
                 val orderedCandidates = if (candidateList.size > 1 && !updateDownloadCancelled.get()) {
                     notifyUpdateProgress(0L, expectedSizeBytes, 1, false, "正在测速优选最快线路…", null, 0L, false)
-                    val probePool = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, candidateList.size))
+                    val probeTargetBytes = 196_608L // 192 KB (bytes=0-196607)
+                    val probeClient = apkProbeHttpClient.newBuilder()
+                        .connectTimeout(2800L, TimeUnit.MILLISECONDS)
+                        .readTimeout(3500L, TimeUnit.MILLISECONDS)
+                        .callTimeout(3800L, TimeUnit.MILLISECONDS)
+                        .build()
+                    val probePool = java.util.concurrent.Executors.newFixedThreadPool(minOf(8, candidateList.size))
                     val futures = candidateList.map { pair ->
-                        probePool.submit<Triple<Pair<String, String>, Boolean, Long>> {
+                        probePool.submit<Triple<Pair<String, String>, Long, Long>> {
                             val t0 = android.os.SystemClock.elapsedRealtime()
-                            val ok = try {
+                            var throughputBps = 0L
+                            try {
                                 val probeReq = Request.Builder()
                                     .url(pair.first)
-                                    .header("Range", "bytes=0-1023")
+                                    .header("Range", "bytes=0-196607")
                                     .header("User-Agent", "MELUNE-Android/${BuildConfig.VERSION_NAME}")
                                     .header("Accept-Encoding", "identity")
                                     .build()
-                                apkProbeHttpClient.newCall(probeReq).execute().use { res ->
-                                    if (!res.isSuccessful && res.code != 206) {
-                                        false
-                                    } else {
+                                val probeCall = probeClient.newCall(probeReq)
+                                probeCall.execute().use { res ->
+                                    if (res.isSuccessful || res.code == 206) {
                                         val ct = res.header("Content-Type").orEmpty().lowercase()
-                                        if (ct.contains("text/html")) {
-                                            false
-                                        } else {
-                                            val body = res.body ?: return@use false
-                                            val head = ByteArray(4)
-                                            var got = 0
-                                            body.byteStream().use { ins ->
-                                                while (got < 4) {
-                                                    val n = ins.read(head, got, 4 - got)
-                                                    if (n <= 0) break
-                                                    got += n
+                                        if (!ct.contains("text/html")) {
+                                            val body = res.body
+                                            if (body != null) {
+                                                val head = ByteArray(4)
+                                                var headGot = 0
+                                                val buf = ByteArray(16 * 1024)
+                                                var totalRead = 0L
+                                                var headerValid = false
+                                                body.byteStream().use { ins ->
+                                                    while (totalRead < probeTargetBytes && !updateDownloadCancelled.get()) {
+                                                        if (android.os.SystemClock.elapsedRealtime() - t0 >= 3600L) break
+                                                        val toRead = (probeTargetBytes - totalRead)
+                                                            .coerceAtMost(buf.size.toLong())
+                                                            .toInt()
+                                                        val n = ins.read(buf, 0, toRead)
+                                                        if (n <= 0) break
+                                                        if (headGot < 4) {
+                                                            val copyLen = minOf(n, 4 - headGot)
+                                                            System.arraycopy(buf, 0, head, headGot, copyLen)
+                                                            headGot += copyLen
+                                                            if (headGot == 4) {
+                                                                headerValid = isValidApkHeader(head)
+                                                                if (!headerValid) break
+                                                            }
+                                                        }
+                                                        totalRead += n
+                                                    }
+                                                    if (headerValid && totalRead >= 4L) {
+                                                        val elapsedMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+                                                        throughputBps = ((totalRead * 1000L) / elapsedMs).coerceAtLeast(1L)
+                                                    }
+                                                    if (res.code != 206) {
+                                                        probeCall.cancel()
+                                                    }
                                                 }
                                             }
-                                            got == 4 && isValidApkHeader(head)
                                         }
                                     }
                                 }
                             } catch (_: Exception) {
-                                false
+                                // Keep throughputBps if already computed prior to cancelling a non-206 stream
                             }
-                            Triple(pair, ok, android.os.SystemClock.elapsedRealtime() - t0)
+                            val latencyMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+                            Triple(pair, throughputBps, latencyMs)
                         }
                     }
                     probePool.shutdown()
-                    val fast = mutableListOf<Pair<Long, Pair<String, String>>>()
-                    val slow = mutableListOf<Pair<String, String>>()
+                    val healthy = mutableListOf<Triple<Pair<String, String>, Long, Long>>()
+                    val unhealthy = mutableListOf<Pair<String, String>>()
+                    val overallDeadline = android.os.SystemClock.elapsedRealtime() + 3900L
                     for ((i, f) in futures.withIndex()) {
+                        val waitMs = (overallDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(50L)
                         val res = try {
-                            f.get(3400L, TimeUnit.MILLISECONDS)
+                            f.get(waitMs, TimeUnit.MILLISECONDS)
                         } catch (_: Exception) {
                             f.cancel(true)
-                            Triple(candidateList[i], false, 99999L)
+                            Triple(candidateList[i], 0L, 99999L)
                         }
-                        if (res.second) fast.add(res.third to res.first) else slow.add(res.first)
+                        if (res.second > 0L) healthy.add(res) else unhealthy.add(res.first)
                     }
                     probePool.shutdownNow()
-                    fast.sortBy { it.first }
-                    fast.map { it.second } + slow
+                    healthy.sortWith(
+                        compareByDescending<Triple<Pair<String, String>, Long, Long>> { it.second }
+                            .thenBy { it.third },
+                    )
+                    healthy.map { it.first } + unhealthy
                 } else {
                     candidateList
                 }
@@ -2818,11 +2852,14 @@ class EchoSystemPlugin : Plugin() {
                                             liveSpeedBps = (windowBytes * 1000L) / winElapsed.coerceAtLeast(1L)
                                             windowStart = now
                                             windowBytes = 0L
-                                            if (now - startedAt >= 3000L) {
-                                                if (liveSpeedBps < 30L * 1024L) {
+                                            if (now - startedAt >= 3000L && idx + 1 < orderedCandidates.size) {
+                                                if (liveSpeedBps < 25L * 1024L) {
                                                     lowSpeedStreak += 1
                                                     if (lowSpeedStreak >= 3) {
-                                                        lastError = "$nodeLabel 速度过慢（<30KB/s），正在切换更快线路"
+                                                        val switchMsg = "$nodeLabel 速度过慢，正在切换更快线路…"
+                                                        lastError = switchMsg
+                                                        notifyUpdateProgress(downloaded, total, 4, false, switchMsg, null, liveSpeedBps, false)
+                                                        httpCall.cancel()
                                                         return@use false
                                                     }
                                                 } else {

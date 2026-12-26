@@ -1,3 +1,117 @@
+<script lang="ts">
+const MIST_LRU_MAX = 12;
+const MIST_PASS1_SIZE = 32;
+const MIST_PASS2_SIZE = 96;
+
+const coverMistLru = new Map<string, string>();
+const coverMistInflight = new Map<string, Promise<string | null>>();
+
+function readCoverMistCache(url: string): string | undefined {
+  const hit = coverMistLru.get(url);
+  if (hit !== undefined) {
+    coverMistLru.delete(url);
+    coverMistLru.set(url, hit);
+  }
+  return hit;
+}
+
+function writeCoverMistCache(url: string, dataUrl: string) {
+  if (coverMistLru.has(url)) coverMistLru.delete(url);
+  coverMistLru.set(url, dataUrl);
+  while (coverMistLru.size > MIST_LRU_MAX) {
+    const oldest = coverMistLru.keys().next().value;
+    if (oldest === undefined) break;
+    coverMistLru.delete(oldest);
+  }
+}
+
+/**
+ * Generates a deeply pre-blurred 96x96 atmospheric mist texture from album art via two soft
+ * offscreen canvas passes (zero per-frame GPU blur!). Gracefully returns null if CORS blocks
+ * canvas readback or in headless environments.
+ */
+function buildBlurredCoverMistDataUrl(url: string): Promise<string | null> {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+
+  const cached = readCoverMistCache(cleanUrl);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = coverMistInflight.get(cleanUrl);
+  if (pending) return pending;
+
+  const task = new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+
+    img.onload = () => {
+      try {
+        const c1 = document.createElement('canvas');
+        c1.width = MIST_PASS1_SIZE;
+        c1.height = MIST_PASS1_SIZE;
+        const ctx1 = c1.getContext('2d');
+        if (!ctx1) {
+          resolve(null);
+          return;
+        }
+        ctx1.imageSmoothingEnabled = true;
+        ctx1.imageSmoothingQuality = 'high';
+        if (typeof ctx1.filter === 'string') {
+          ctx1.filter = 'blur(3px) saturate(1.62) brightness(1.04)';
+        }
+        ctx1.drawImage(img, 0, 0, MIST_PASS1_SIZE, MIST_PASS1_SIZE);
+
+        const c2 = document.createElement('canvas');
+        c2.width = MIST_PASS2_SIZE;
+        c2.height = MIST_PASS2_SIZE;
+        const ctx2 = c2.getContext('2d');
+        if (!ctx2) {
+          resolve(null);
+          return;
+        }
+        ctx2.imageSmoothingEnabled = true;
+        ctx2.imageSmoothingQuality = 'high';
+        const hasCanvasFilter = typeof ctx2.filter === 'string';
+        if (hasCanvasFilter) {
+          ctx2.filter = 'blur(12px) saturate(1.38)';
+          ctx2.drawImage(c1, -8, -8, MIST_PASS2_SIZE + 16, MIST_PASS2_SIZE + 16);
+        } else {
+          // Soft multi-tap fallback when ctx.filter is unavailable
+          ctx2.globalAlpha = 1;
+          ctx2.drawImage(c1, -6, -6, MIST_PASS2_SIZE + 12, MIST_PASS2_SIZE + 12);
+          ctx2.globalAlpha = 0.28;
+          ctx2.drawImage(c1, -12, -6, MIST_PASS2_SIZE + 18, MIST_PASS2_SIZE + 12);
+          ctx2.drawImage(c1, 0, -12, MIST_PASS2_SIZE + 12, MIST_PASS2_SIZE + 18);
+          ctx2.globalAlpha = 1;
+        }
+
+        const dataUrl = c2.toDataURL('image/jpeg', 0.74);
+        if (dataUrl && dataUrl.startsWith('data:image/')) {
+          writeCoverMistCache(cleanUrl, dataUrl);
+          resolve(dataUrl);
+          return;
+        }
+        resolve(null);
+      } catch {
+        // CORS taint or canvas readback unavailable -> gracefully fall back to fluid orbs only
+        resolve(null);
+      }
+    };
+
+    img.onerror = () => resolve(null);
+    img.src = cleanUrl;
+  }).finally(() => {
+    coverMistInflight.delete(cleanUrl);
+  });
+
+  coverMistInflight.set(cleanUrl, task);
+  return task;
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { CoverPalette } from '@/types/music';
@@ -17,16 +131,22 @@ const props = withDefaults(
     audioReactive?: boolean;
     tiltX?: number;
     tiltY?: number;
+    coverUrl?: string;
+    mistIntensity?: 'normal' | 'lyrics';
   }>(),
   {
     audioReactive: true,
     tiltX: 0,
     tiltY: 0,
+    coverUrl: '',
+    mistIntensity: 'normal',
   },
 );
 
 const player = usePlayerStore();
 const settings = useSettingsStore();
+
+const isLyricsMist = computed(() => props.mistIntensity === 'lyrics');
 
 const targetColors = computed<FluidQuad>(() => {
   if (Array.isArray(props.colors) && props.colors.length === 4) {
@@ -60,6 +180,61 @@ const layerAColors = ref<FluidQuad>([...targetColors.value] as FluidQuad);
 const layerBColors = ref<FluidQuad>([...targetColors.value] as FluidQuad);
 const activeSlot = ref<'a' | 'b'>('a');
 let swapRaf = 0;
+
+// Dual-buffer crossfading pre-blurred cover mist (A / B) synchronized with coverUrl
+const mistLayerAUrl = ref('');
+const mistLayerBUrl = ref('');
+const activeMistSlot = ref<'a' | 'b'>('a');
+let mistSwapRaf = 0;
+let mistReqSeq = 0;
+
+function commitMistUrl(nextDataUrl: string) {
+  const currentVisible = activeMistSlot.value === 'a' ? mistLayerAUrl.value : mistLayerBUrl.value;
+  if (nextDataUrl === currentVisible) return;
+
+  if (mistSwapRaf) cancelAnimationFrame(mistSwapRaf);
+
+  const flip = (target: 'a' | 'b') => {
+    if (typeof requestAnimationFrame === 'function') {
+      mistSwapRaf = requestAnimationFrame(() => {
+        mistSwapRaf = 0;
+        activeMistSlot.value = target;
+      });
+    } else {
+      activeMistSlot.value = target;
+    }
+  };
+
+  if (activeMistSlot.value === 'a') {
+    mistLayerBUrl.value = nextDataUrl;
+    flip('b');
+  } else {
+    mistLayerAUrl.value = nextDataUrl;
+    flip('a');
+  }
+}
+
+watch(
+  () => [props.coverUrl, useStaticLayer.value] as const,
+  ([nextUrl, isStatic]) => {
+    const seq = ++mistReqSeq;
+    const clean = String(nextUrl || '').trim();
+    if (!clean || isStatic) {
+      commitMistUrl('');
+      return;
+    }
+    const cached = readCoverMistCache(clean);
+    if (cached) {
+      commitMistUrl(cached);
+      return;
+    }
+    void buildBlurredCoverMistDataUrl(clean).then((dataUrl) => {
+      if (seq !== mistReqSeq || useStaticLayer.value) return;
+      commitMistUrl(dataUrl || '');
+    });
+  },
+  { immediate: true },
+);
 
 // Coda FluidBackgroundMotion-inspired two-pole audio envelope (fast attack, smooth settle)
 // Drives gentle optical breathing on the background orbs; settles cleanly to rest when paused (0% idle GPU).
@@ -189,17 +364,33 @@ onMounted(() => document.addEventListener('visibilitychange', onVisibility));
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibility);
   if (swapRaf) cancelAnimationFrame(swapRaf);
+  if (mistSwapRaf) cancelAnimationFrame(mistSwapRaf);
   if (audioRaf) cancelAnimationFrame(audioRaf);
 });
 </script>
 
 <template>
   <!-- Ultra-lightweight single-layer static mesh for landscape 3D/Studio & Desktop Low-GPU mode (saves ~340MB GPU tiles!) -->
-  <div v-if="useStaticLayer" class="fluid-static-bg" :style="staticBgStyle" aria-hidden="true" data-fluid-static>
-    <div class="fluid-scrim" />
+  <div
+    v-if="useStaticLayer"
+    class="fluid-static-bg"
+    :class="{ 'is-lyrics-mist': isLyricsMist }"
+    :style="staticBgStyle"
+    aria-hidden="true"
+    data-fluid-static
+    :data-fluid-mist-intensity="props.mistIntensity"
+  >
+    <div class="fluid-scrim" :class="{ 'is-lyrics-mist': isLyricsMist }" />
   </div>
 
-  <div v-else class="fluid-bg" :class="{ paused: !active || !docVisible }" aria-hidden="true" data-fluid-audio-reactive>
+  <div
+    v-else
+    class="fluid-bg"
+    :class="{ paused: !active || !docVisible, 'is-lyrics-mist': isLyricsMist }"
+    aria-hidden="true"
+    data-fluid-audio-reactive
+    :data-fluid-mist-intensity="props.mistIntensity"
+  >
     <div class="fluid-motion-stage" :style="motionWrapStyle">
       <!-- Buffer Layer A -->
       <div class="fluid-layer" :class="{ 'is-front': activeSlot === 'a' }">
@@ -248,9 +439,23 @@ onUnmounted(() => {
           :style="{ background: `radial-gradient(circle at center, ${layerBColors[3]} 0%, transparent 66%)` }"
         />
       </div>
+
+      <!-- Dual-Buffer Deep Pre-Blurred Cover Mist (96x96 cached dataURL, zero per-frame GPU blur!) -->
+      <div class="fluid-mist-wrap" :class="{ 'is-lyrics-mist': isLyricsMist }" data-fluid-cover-mist>
+        <div
+          class="fluid-mist-layer"
+          :class="{ 'is-front': activeMistSlot === 'a' && Boolean(mistLayerAUrl) }"
+          :style="mistLayerAUrl ? { backgroundImage: `url(${mistLayerAUrl})` } : undefined"
+        />
+        <div
+          class="fluid-mist-layer"
+          :class="{ 'is-front': activeMistSlot === 'b' && Boolean(mistLayerBUrl) }"
+          :style="mistLayerBUrl ? { backgroundImage: `url(${mistLayerBUrl})` } : undefined"
+        />
+      </div>
     </div>
 
-    <div class="fluid-scrim" />
+    <div class="fluid-scrim" :class="{ 'is-lyrics-mist': isLyricsMist }" />
   </div>
 </template>
 
@@ -312,6 +517,40 @@ onUnmounted(() => {
   left: 0;
 }
 
+.fluid-mist-wrap {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0.56;
+  transition: opacity 520ms ease;
+}
+
+.fluid-mist-wrap.is-lyrics-mist {
+  opacity: 0.78;
+}
+
+.fluid-mist-layer {
+  position: absolute;
+  top: -8%;
+  right: -8%;
+  bottom: -8%;
+  left: -8%;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 820ms ease;
+  backface-visibility: hidden;
+}
+
+.fluid-mist-layer.is-front {
+  opacity: 1;
+}
+
 /* Soft GPU-only radial glow orbs: ZERO live filter:blur(56px) stalls while maintaining dreamy depth! */
 .orb {
   position: absolute;
@@ -319,6 +558,11 @@ onUnmounted(() => {
   opacity: 0.78;
   will-change: transform;
   backface-visibility: hidden;
+  transition: opacity 480ms ease;
+}
+
+.fluid-bg.is-lyrics-mist .orb {
+  opacity: 0.84;
 }
 
 .orb-1 {
@@ -359,13 +603,25 @@ onUnmounted(() => {
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 3;
+  z-index: 4;
   background: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0.24) 0%,
     rgba(0, 0, 0, 0.14) 45%,
     rgba(0, 0, 0, 0.38) 100%
   );
+  transition: background 420ms ease;
+}
+
+.fluid-scrim.is-lyrics-mist {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(8, 10, 18, 0.14) 0%, rgba(6, 8, 16, 0.34) 100%),
+    linear-gradient(
+      180deg,
+      rgba(8, 10, 18, 0.24) 0%,
+      rgba(8, 10, 18, 0.16) 44%,
+      rgba(6, 8, 14, 0.38) 100%
+    );
 }
 
 /* Keep GPU layers intact while paused so opening sheets over NowPlaying never triggers a texture-teardown flash */

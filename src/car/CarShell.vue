@@ -56,6 +56,7 @@ import PureToneMark from '@/components/PureToneMark.vue';
 import MeluneBrandAboutCard from '@/components/MeluneBrandAboutCard.vue';
 import PluginHubTab from '@/components/PluginHubTab.vue';
 import PluginPanelRenderer from '@/components/PluginPanelRenderer.vue';
+import { filterLyricCreditLines } from '@/utils/lyricCreditFilter';
 import './car-cockpit.css';
 
 type CarTabId =
@@ -320,8 +321,12 @@ const climaxBandStyle = computed(() => {
   return { left: `${left}%`, width: `${width}%` };
 });
 
+const carDisplayedLyrics = computed(() =>
+  filterLyricCreditLines(player.lyrics.lines, settings.filterLyricCredits),
+);
+
 const activeLyricIndex = computed(() => {
-  const lines = player.lyrics.lines;
+  const lines = carDisplayedLyrics.value;
   if (!lines.length) return -1;
   const t = nowMs.value + 80;
   let ans = 0;
@@ -333,7 +338,7 @@ const activeLyricIndex = computed(() => {
 });
 
 const currentLyricText = computed(() => {
-  const lines = player.lyrics.lines;
+  const lines = carDisplayedLyrics.value;
   if (!lines.length) return song.value ? '轻点查看歌词' : '从右侧挑选音乐即刻启程';
   return (lines[activeLyricIndex.value] || lines[0])?.text || '';
 });
@@ -1717,18 +1722,22 @@ onUnmounted(() => {
             :class="{ 'is-large-lyrics': carLyricsLarge }"
             data-car-lyrics-scroll
           >
-            <div v-if="!player.lyrics.lines.length" class="py-20 flex flex-col items-center justify-center gap-2 opacity-60">
+            <div v-if="!carDisplayedLyrics.length" class="py-20 flex flex-col items-center justify-center gap-2 opacity-60">
               <Icon :icon="iconMusic" class="w-12 h-12 opacity-45" />
               <div class="text-[18px] font-semibold">纯音乐或正在获取逐字歌词…</div>
             </div>
-            <div v-else class="py-6">
+            <div v-else class="py-10">
               <button
-                v-for="(line, idx) in player.lyrics.lines"
+                v-for="(line, idx) in carDisplayedLyrics"
                 :key="`${line.startMs}_${idx}`"
                 :data-car-lyric-idx="idx"
                 type="button"
                 class="car-inline-lyric-row"
-                :class="{ 'is-active': idx === activeLyricIndex }"
+                :class="{
+                  'is-active': idx === activeLyricIndex,
+                  'is-near': Math.abs(idx - activeLyricIndex) === 1,
+                  'is-far': activeLyricIndex >= 0 && Math.abs(idx - activeLyricIndex) >= 2,
+                }"
                 @click="player.seek(line.startMs)"
               >
                 <div v-if="idx === activeLyricIndex && line.words?.length">

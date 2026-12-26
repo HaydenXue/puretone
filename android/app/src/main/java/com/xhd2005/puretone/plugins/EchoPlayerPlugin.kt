@@ -1217,8 +1217,9 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         )
     }
 
-    override fun onMediaCommand(command: String, positionMs: Long?) {
+    override fun onMediaCommand(command: String, positionMs: Long?, trackSeq: Int?) {
         val data = JSObject().put("command", command)
+        if (trackSeq != null) data.put("trackSeq", trackSeq)
         if (positionMs != null) data.put("positionMs", positionMs)
         notifyListeners("mediaCommand", data)
     }

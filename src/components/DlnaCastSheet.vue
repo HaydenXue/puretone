@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconCast from '@iconify/icons-tabler/cast';
 import iconX from '@iconify/icons-tabler/x';
@@ -25,7 +25,8 @@ const busyDeviceId = ref('');
 const disconnecting = ref(false);
 const manualIp = ref('');
 const manualError = ref('');
-const volumeUi = ref(0);
+const volumeDraft = ref<number | null>(null);
+const volumeUi = computed(() => volumeDraft.value ?? player.castVolume);
 
 const bodyScrollRef = ref<HTMLElement | null>(null);
 const dragSheet = useDraggableSheet({
@@ -35,7 +36,6 @@ const dragSheet = useDraggableSheet({
   },
 });
 
-const isCasting = computed(() => player.isCasting && Boolean(player.castTarget));
 const castDevice = computed(() => player.castTarget);
 const castPhaseLabel = computed(() => {
   switch (player.castPhase) {
@@ -60,10 +60,9 @@ const castDotClass = computed(() =>
       ? 'bg-[#38bdf8] animate-pulse'
       : 'bg-[#ff9500]',
 );
-let volumeTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function runSearch(unicastTargets: string[] = []) {
-  if (searching.value || player.isCasting) return;
+  if (searching.value || player.isCasting || busyDeviceId.value) return;
   if (unicastTargets.length > 0) devices.value = [];
   searching.value = true;
   searchError.value = '';
@@ -73,11 +72,8 @@ async function runSearch(unicastTargets: string[] = []) {
       unicastTargets,
     });
     if (res.errorMessage) searchError.value = res.errorMessage;
-    if (res.devices?.length) {
-      const merged = new Map(devices.value.map((d) => [d.id, d]));
-      for (const device of res.devices) merged.set(device.id, device);
-      devices.value = Array.from(merged.values());
-    }
+    // Native search replaces its device registry. Old entries are no longer selectable.
+    devices.value = res.devices || [];
   } finally {
     searching.value = false;
     hasSearched.value = true;
@@ -85,10 +81,10 @@ async function runSearch(unicastTargets: string[] = []) {
 }
 
 async function discoverManual() {
-  if (searching.value || player.isCasting) return;
+  if (searching.value || player.isCasting || busyDeviceId.value) return;
   const target = normalizeUnicastTarget(manualIp.value);
   if (!target) {
-    manualError.value = '请输入正确的设备 IP（例如 192.168.1.50）';
+    manualError.value = '请输入设备在局域网中的 IPv4 地址';
     return;
   }
   manualError.value = '';
@@ -119,24 +115,12 @@ async function handleDisconnect() {
   }
 }
 
-function onVolumeInput(event: Event) {
-  const value = Math.max(0, Math.min(100, Number((event.target as HTMLInputElement).value) || 0));
-  volumeUi.value = value;
-  if (volumeTimer) clearTimeout(volumeTimer);
-  volumeTimer = setTimeout(() => {
-    volumeTimer = null;
-    void player.setCastVolume(value);
-  }, 180);
-}
-
+// Show the draft while dragging. Commit once on release, with no delayed write
+// that could leak into a later cast session.
 function onVolumeCommit(event: Event) {
-  const value = Math.max(0, Math.min(100, Number((event.target as HTMLInputElement).value) || 0));
-  volumeUi.value = value;
-  if (volumeTimer) {
-    clearTimeout(volumeTimer);
-    volumeTimer = null;
-  }
-  void player.setCastVolume(value);
+  const volume = Number((event.target as HTMLInputElement).value);
+  volumeDraft.value = null;
+  if (volume !== player.castVolume) void player.setCastVolume(volume);
 }
 
 function closeSheet() {
@@ -144,36 +128,13 @@ function closeSheet() {
 }
 
 watch(
-  () => player.castVolume,
-  (value) => {
-    if (volumeTimer) return;
-    if (typeof value === 'number' && value >= 0) volumeUi.value = value;
+  () => player.castTarget?.id,
+  (deviceId) => {
+    volumeDraft.value = null;
+    if (!deviceId && ui.castSheetOpen && !busyDeviceId.value) void runSearch();
   },
   { immediate: true },
 );
-
-watch(
-  () => player.isCasting,
-  (now, before) => {
-    if (before && !now && ui.castSheetOpen && (player.castPhase === 'idle' || player.castPhase === 'error')) {
-      devices.value = [];
-      hasSearched.value = false;
-      void runSearch();
-    }
-  },
-);
-
-onMounted(() => {
-  if (player.isCasting) return;
-  void runSearch();
-});
-
-onUnmounted(() => {
-  if (volumeTimer) {
-    clearTimeout(volumeTimer);
-    volumeTimer = null;
-  }
-});
 </script>
 
 <template>
@@ -187,7 +148,7 @@ onUnmounted(() => {
       <div class="lg-sheet-slide items-center" @click.stop>
         <div
           :ref="dragSheet.setSheetEl"
-          class="lg-sheet-panel lg-sheet-wide w-full h-[72vh] max-h-[72vh] rounded-t-[28px] shadow-2xl overflow-hidden flex flex-col"
+          class="lg-sheet-panel lg-sheet-wide w-full max-h-[72vh] rounded-t-[28px] shadow-2xl overflow-hidden flex flex-col"
           :style="dragSheet.sheetStyle.value"
         >
           <div
@@ -212,16 +173,12 @@ onUnmounted(() => {
                   投放至设备
                 </h2>
                 <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate flex items-center gap-1.5">
-                  <template v-if="isCasting && castDevice">
-                    <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="castDotClass" />
-                    <span class="truncate">{{ castPhaseLabel }} · {{ castDevice.name }}</span>
-                  </template>
-                  <template v-else-if="searching">
+                  <template v-if="searching">
                     <span class="w-1.5 h-1.5 rounded-full bg-[#38bdf8] animate-pulse shrink-0" />
                     <span class="truncate">正在搜索同一局域网设备…</span>
                   </template>
                   <template v-else>
-                    <span class="truncate">DLNA / UPnP 音频投放 · 同一 Wi-Fi 直连</span>
+                    <span class="truncate">DLNA / UPnP 局域网音频投放</span>
                   </template>
                 </div>
               </div>
@@ -238,9 +195,9 @@ onUnmounted(() => {
 
           <!-- Active casting control panel -->
           <div
-            v-if="isCasting && castDevice"
+            v-if="castDevice"
             ref="bodyScrollRef"
-            class="flex-1 min-h-0 am-scroll px-4 pt-4 pb-6 flex flex-col gap-4"
+            class="min-h-0 am-scroll px-4 pt-4 pb-6 flex flex-col gap-4"
             data-dlna-cast-active
           >
             <div
@@ -257,15 +214,15 @@ onUnmounted(() => {
                 <div class="min-w-0 flex-1">
                   <div class="text-[16px] font-bold text-[var(--text-primary)] truncate">{{ castDevice.name }}</div>
                   <div class="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
-                    {{ castDevice.address || '局域网设备' }} · {{ castPhaseLabel }}
+                    {{ castDevice.address || '局域网设备' }}
                   </div>
                 </div>
                 <span
                   class="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 inline-flex items-center gap-1.5"
-                  style="background: var(--tone-success-bg); color: var(--tone-success-fg);"
+                  style="background: var(--bg-subtle); color: var(--text-primary);"
                 >
                   <span class="w-1.5 h-1.5 rounded-full" :class="castDotClass" />
-                  投放中
+                  {{ castPhaseLabel }}
                 </span>
               </div>
 
@@ -276,7 +233,7 @@ onUnmounted(() => {
                     <span>设备音量</span>
                   </div>
                   <span class="text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                    {{ volumeUi }}%
+                    {{ volumeUi < 0 ? '未知' : volumeUi + '%' }}
                   </span>
                 </div>
                 <input
@@ -285,10 +242,12 @@ onUnmounted(() => {
                   max="100"
                   step="1"
                   class="dlna-volume-range w-full"
-                  :value="volumeUi"
+                  :value="Math.max(0, volumeUi)"
+                  :disabled="disconnecting || player.castPhase === 'connecting'"
                   aria-label="设备音量"
                   data-dlna-cast-volume
-                  @input="onVolumeInput"
+                  @input="volumeDraft = Number(($event.target as HTMLInputElement).value)"
+                  @pointercancel="volumeDraft = null"
                   @change="onVolumeCommit"
                 />
               </div>
@@ -307,7 +266,7 @@ onUnmounted(() => {
             </div>
 
             <div class="text-[11.5px] leading-relaxed text-[var(--text-tertiary)] px-1">
-              投放期间手机仅发送控制指令，本机 DSP / EQ / 空间音效 / 响度均衡已旁路不生效；进度、歌词与队列自动连播随远端同步，断开后自动恢复本机播放进度。当前版本仅支持在线直链音频（MP3 / AAC / M4A / FLAC）。
+              断开后将回到本机，保留当前曲目、播放进度和暂停状态。
             </div>
           </div>
 
@@ -315,7 +274,7 @@ onUnmounted(() => {
           <div
             v-else
             ref="bodyScrollRef"
-            class="flex-1 min-h-0 am-scroll px-4 pt-3 pb-6 flex flex-col gap-3"
+            class="min-h-0 am-scroll px-4 pt-3 pb-6 flex flex-col gap-3"
             data-dlna-cast-search
           >
             <div class="flex items-center justify-between gap-2">
@@ -377,7 +336,7 @@ onUnmounted(() => {
 
             <div
               v-else-if="searching || !hasSearched"
-              class="flex-1 min-h-[150px] flex flex-col items-center justify-center gap-2.5 text-center px-4"
+              class="min-h-[150px] flex flex-col items-center justify-center gap-2.5 text-center px-4"
             >
               <Icon :icon="iconRefresh" class="w-7 h-7 animate-spin text-[var(--text-tertiary)]" />
               <div class="text-[13px] text-[var(--text-secondary)]">正在搜索同一局域网内的 DLNA 设备…</div>
@@ -386,7 +345,7 @@ onUnmounted(() => {
 
             <div
               v-else
-              class="flex-1 min-h-[150px] flex flex-col items-center justify-center gap-2 text-center px-4"
+              class="min-h-[150px] flex flex-col items-center justify-center gap-2 text-center px-4"
             >
               <div
                 class="w-12 h-12 rounded-full flex items-center justify-center"
@@ -396,7 +355,7 @@ onUnmounted(() => {
               </div>
               <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">未发现可用设备</div>
               <div class="text-[11.5px] leading-relaxed text-[var(--text-tertiary)]">
-                请确认音箱 / 电视已开机并支持 DLNA，且路由器未开启 AP 隔离；也可在下方通过设备 IP 单播发现。
+                请确认设备已开机、支持 DLNA，并与手机连接到同一局域网。
               </div>
             </div>
 
@@ -409,8 +368,11 @@ onUnmounted(() => {
               {{ searchError }}
             </div>
 
+            <p class="m-0 px-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+              设备会收到音频链接和曲目信息，请仅选择受信任的设备。
+            </p>
             <div
-              class="rounded-[18px] p-3.5 border mt-auto"
+              class="rounded-[18px] p-3.5 border"
               style="background: var(--bg-card); border-color: var(--hairline);"
             >
               <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">找不到设备？</div>
@@ -423,7 +385,8 @@ onUnmounted(() => {
                   type="text"
                   inputmode="decimal"
                   autocomplete="off"
-                  placeholder="例如 192.168.1.50"
+                  aria-label="设备 IPv4 地址"
+                  placeholder="设备的 IPv4 地址"
                   class="flex-1 min-w-0 h-10 rounded-[12px] px-3 text-[13px] border bg-transparent outline-none"
                   style="color: var(--text-primary); border-color: var(--hairline);"
                   data-dlna-manual-ip
@@ -433,11 +396,11 @@ onUnmounted(() => {
                   type="button"
                   class="h-10 px-3.5 rounded-[12px] border-0 text-[12.5px] font-semibold shrink-0 am-tap disabled:opacity-50"
                   style="background: var(--accent); color: var(--accent-fg);"
-                  :disabled="searching"
+                  :disabled="searching || !!busyDeviceId"
                   data-dlna-manual-search
                   @click="discoverManual"
                 >
-                  单播发现
+                  按 IP 搜索
                 </button>
               </div>
               <div v-if="manualError" class="text-[11.5px] mt-1.5" style="color: var(--tone-danger-fg);">

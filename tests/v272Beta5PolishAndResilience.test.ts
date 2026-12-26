@@ -49,20 +49,20 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
     expect(sheet.sheetStyle.value.transform).toBeUndefined();
     expect(sheet.sheetStyle.value.transition).toBeUndefined();
 
-    // 2. SegmentedControl uses flat left calc (zero translate3d layer promotion/demotion flicker)
+    // 2. SegmentedControl & AccountVipSheet use unified 120fps draggable liquid glass droplet
     const segSrc = read('src/components/SegmentedControl.vue');
-    expect(segSrc).toContain('left: leftExpr');
-    expect(segSrc).not.toContain('translate3d(');
+    expect(segSrc).toContain('useLiquidGlassDragSlider');
+    expect(segSrc).toContain('data-liquid-drag-slider');
 
     const css = read('src/styles/apple-music.css');
     expect(css).toContain('--seg-thumb-bg:');
     expect(css).toContain('contain: layout paint style;');
     expect(css).toContain('isolation: isolate;');
-    expect(css).toContain('transition: left 220ms');
+    expect(css).toContain('var(--spring-pop)');
 
     const accountSheetSrc = read('src/components/AccountVipSheet.vue');
-    expect(accountSheetSrc).toContain('tabThumbStyle');
-    expect(accountSheetSrc).not.toContain('translate3d(${activeTabIndex * 100}%');
+    expect(accountSheetSrc).toContain('<SegmentedControl');
+    expect(accountSheetSrc).toContain('data-account-sheet-tabs');
   });
 
   it('compiles all modified v2.7.2-beta.5 SFCs cleanly with zero forbidden CSS & preserves visual/test contracts', () => {
@@ -338,11 +338,11 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
     expect(appVue).toContain('consumePendingReturnToHub');
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.7-beta.8');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 100');
-    expect(gradle).toContain('versionName "2.8.7-beta.8"');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
 
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.5');
     expect(notes).toContain('SegmentedControl.vue');

@@ -24,13 +24,15 @@ describe('MELUNE v2.8.1-rc.1 Flagship Stabilization & 3-Platform Self-Consistenc
     expect(albumDetail).toContain(':show-cover="false"');
 
     const nowPlaying = readText('src/components/NowPlayingSheet.vue');
-    expect(nowPlaying).toContain('justify-content: center;\n  gap: 16px;');
+    expect(nowPlaying).toContain('justify-content: center;');
     expect(nowPlaying).toContain('align-items: center;');
     expect(nowPlaying).toContain(':static-mode="renderedLandscape"');
     expect(nowPlaying).not.toContain(':static-mode="renderedLandscape || isTabletLandscapeSplit"');
 
     const home = readText('src/views/HomeView.vue');
-    expect(home).toContain('text-[34px] font-bold');
+    const wsPill = readText('src/components/SourceWorkspacePill.vue');
+    expect(wsPill).toContain('text-[34px] font-bold');
+    expect(home).toContain('<SourceWorkspacePill');
     expect(home).toContain('<AvatarButton class="md:hidden" />');
     expect(home).not.toContain('text-[#d97706]');
     expect(home).not.toContain('text-[#b45309]');

@@ -9,6 +9,10 @@ const router = createRouter({
       redirect: '/home',
     },
     {
+      path: '/desktop',
+      redirect: '/home',
+    },
+    {
       path: '/home',
       name: 'home',
       component: HomeView,

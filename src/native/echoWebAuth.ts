@@ -31,9 +31,22 @@ const ALLOWED_WEB_AUTH_SUFFIXES = [
   'douyin.com',
   'iesdouyin.com',
   'bytedance.com',
+  'snssdk.com',
+  'byteimg.com',
   '163.com',
   'qq.com',
   'gtimg.cn',
+  'bilibili.com',
+  'bilivideo.com',
+  'hdslb.com',
+  'kuwo.cn',
+  'migu.cn',
+  'cmvideo.cn',
+  'youtube.com',
+  'google.com',
+  'gstatic.com',
+  'googleusercontent.com',
+  'spotify.com',
 ];
 
 export function isAllowedWebAuthUrl(rawUrl: string): boolean {

@@ -11,11 +11,11 @@ import iconPlayerTrackNextFilled from '@iconify/icons-tabler/player-track-next-f
 import iconHeart from '@iconify/icons-tabler/heart';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
+import iconMessageCircle from '@iconify/icons-tabler/message-circle';
 import iconBadgeCc from '@iconify/icons-tabler/badge-cc';
-import iconLanguage from '@iconify/icons-tabler/language';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
-import iconPhoto from '@iconify/icons-tabler/photo';
 import { useDecodedCover } from '@/composables/useDecodedCover';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
@@ -23,9 +23,8 @@ import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import FluidCoverBackground from '@/components/FluidCoverBackground.vue';
 import KrcLyricsView from '@/components/KrcLyricsView.vue';
+import InlineStageComments from '@/components/InlineStageComments.vue';
 import LyricAppearancePopover from '@/components/LyricAppearancePopover.vue';
-import AudioSignalChainSheet from '@/components/AudioSignalChainSheet.vue';
-import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import DesktopAudioFxPopover from './components/DesktopAudioFxPopover.vue';
 import DesktopSpectrumVisualizer from './components/DesktopSpectrumVisualizer.vue';
 import { isMacDesktopRuntime } from '@/platform/runtime';
@@ -48,53 +47,24 @@ const { displayedCoverUrl } = useDecodedCover(() => player.currentSong?.coverUrl
 const hudVisible = ref(true);
 const stageAudioFxOpen = ref(false);
 const stageLyricAppearanceOpen = ref(false);
-const stageSignalChainOpen = ref(false);
+const stageCommentsOpen = ref(false);
 const stageRootRef = ref<HTMLElement | null>(null);
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-const stageParallaxActive = computed(
-  () =>
-    desktop.immersiveOpen &&
-    settings.gravity3dParallax &&
-    settings.liquidGlassPreset !== 'off' &&
-    desktop.immersiveMode === 'studio',
-);
-const stageParallax = useGravityParallax({
-  active: () => stageParallaxActive.value,
-  strength: () => settings.gravity3dStrength,
-  containerRef: stageRootRef,
-});
-
+// Desktop immersive cover stays flat & rock-steady (zero mouse-tracking 3D tilt)
 const stageCoverTiltStyle = computed(() => {
-  const gx = stageParallaxActive.value ? stageParallax.tiltX.value : 0;
-  const gy = stageParallaxActive.value ? stageParallax.tiltY.value : 0;
-  const rx = (-gy * 7.5).toFixed(2);
-  const ry = (gx * 9.5).toFixed(2);
-  const scale = player.isPlaying ? 1 : 0.93;
+  const scale = player.isPlaying ? 1 : 0.96;
   return {
-    transform: `perspective(980px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${scale})`,
-    boxShadow: `0 32px 84px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 46px color-mix(in srgb, var(--stage-accent) 30%, transparent)`,
+    transform: `scale(${scale})`,
+    boxShadow: player.isPlaying
+      ? '0 34px 88px rgba(0, 0, 0, 0.58), 0 12px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 52px color-mix(in srgb, var(--stage-accent) 34%, transparent)'
+      : '0 14px 34px rgba(0, 0, 0, 0.42), 0 4px 12px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
   };
 });
 
-const stageCoverGlintStyle = computed(() => {
-  const gx = stageParallaxActive.value ? stageParallax.tiltX.value : 0;
-  const gy = stageParallaxActive.value ? stageParallax.tiltY.value : 0;
-  const glint = computeSpecularGlintParams(gx, gy);
-  return {
-    background: `linear-gradient(${glint.angleDeg.toFixed(1)}deg, rgba(255,255,255,0) 24%, rgba(255,255,255,${glint.intensity.toFixed(3)}) ${glint.offsetPct.toFixed(1)}%, rgba(255,255,255,0) 78%)`,
-    opacity: stageParallaxActive.value ? '1' : '0',
-  };
-});
-
-const stageSignalChainLabel = computed(() => {
-  const spec = player.activeAudioSpec;
-  if (spec?.codec) {
-    const khz = spec.sampleRate ? ` · ${(spec.sampleRate / 1000).toFixed(1).replace(/\.0$/, '')}kHz` : '';
-    return `${spec.codec.toUpperCase()}${khz}`;
-  }
-  return (player.activeStreamQuality || t('signalChain.title')).toUpperCase();
-});
+const stageCoverGlintStyle = computed(() => ({
+  opacity: '0',
+}));
 
 // 60fps interpolated timeline + full pointer drag scrubbing
 const scrubbing = ref(false);
@@ -117,12 +87,38 @@ function wakeHud() {
   hudVisible.value = true;
   clearIdleTimer();
   if (!desktop.immersiveOpen) return;
-  if (stageLyricAppearanceOpen.value || stageAudioFxOpen.value || stageSignalChainOpen.value) return;
+  if (stageLyricAppearanceOpen.value || stageAudioFxOpen.value) return;
   idleTimer = setTimeout(() => {
-    if (!stageLyricAppearanceOpen.value && !stageAudioFxOpen.value && !stageSignalChainOpen.value) {
+    if (!stageLyricAppearanceOpen.value && !stageAudioFxOpen.value) {
       hudVisible.value = false;
     }
   }, 3000);
+}
+
+function onCenteredLyricsUserScroll(direction: 'up' | 'down') {
+  if (direction === 'up') {
+    if (!stageLyricAppearanceOpen.value && !stageAudioFxOpen.value) {
+      clearIdleTimer();
+      hudVisible.value = false;
+    }
+    return;
+  }
+  wakeHud();
+}
+
+function onCenteredLyricsTapBlank() {
+  if (stageLyricAppearanceOpen.value || stageAudioFxOpen.value) {
+    stageLyricAppearanceOpen.value = false;
+    stageAudioFxOpen.value = false;
+    wakeHud();
+    return;
+  }
+  if (hudVisible.value) {
+    clearIdleTimer();
+    hudVisible.value = false;
+  } else {
+    wakeHud();
+  }
 }
 
 const durationMs = computed(() => Math.max(0, player.durationMs || (player.currentSong?.duration || 0) * 1000));
@@ -194,8 +190,9 @@ watch(
 function onStageEscapeCapture(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !desktop.immersiveOpen) return;
   if (ui.lyricPosterSong) return; // Let DesktopShell/ui.closeTopOverlay close the higher z-[145] Lyric Poster first!
-  if (stageAudioFxOpen.value) {
+  if (stageAudioFxOpen.value || stageLyricAppearanceOpen.value) {
     stageAudioFxOpen.value = false;
+    stageLyricAppearanceOpen.value = false;
     e.stopImmediatePropagation();
     e.preventDefault();
   }
@@ -228,33 +225,6 @@ const stageModes = computed<Array<{ id: DesktopImmersiveMode; label: string }>>(
   { id: 'centered', label: t('desktop.stage.modeCentered') },
   { id: 'vinyl', label: '黑胶舞台' },
 ]);
-
-const currentTrackOffsetKey = computed(() => {
-  const s = player.currentSong;
-  return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
-});
-
-const currentLyricOffsetMs = computed(() =>
-  currentTrackOffsetKey.value ? settings.getLyricOffset(currentTrackOffsetKey.value) : 0,
-);
-
-const currentLyricOffsetLabel = computed(() => {
-  const sec = currentLyricOffsetMs.value / 1000;
-  if (Math.abs(sec) < 0.01) return '0.0s';
-  return `${sec > 0 ? '+' : ''}${sec.toFixed(1)}s`;
-});
-
-function nudgeLyricOffset(deltaMs: number) {
-  if (!currentTrackOffsetKey.value) return;
-  const next = settings.adjustLyricOffset(currentTrackOffsetKey.value, deltaMs);
-  ui.showToast(`歌词偏移已调整为 ${next >= 0 ? '+' : ''}${(next / 1000).toFixed(1)}s`);
-}
-
-function resetCurrentLyricOffset() {
-  if (!currentTrackOffsetKey.value) return;
-  settings.resetLyricOffset(currentTrackOffsetKey.value);
-  ui.showToast('已重置本曲歌词偏移');
-}
 
 const stageCoverSlotRef = ref<HTMLElement | null>(null);
 const stageMetaSlotRef = ref<HTMLElement | null>(null);
@@ -352,16 +322,16 @@ function onStageEnter(el: Element, done: () => void) {
       ),
     );
 
-    // 2. Gentle artwork bloom settle (0.90 -> 1.0)
+    // 2. Seamless zero-scale cover opacity settle (no ugly zoom bounce on fullscreen open!)
     const coverEl = stageCoverSlotRef.value;
     if (coverEl && typeof coverEl.animate === 'function') {
       pushAnim(
         coverEl.animate(
           [
-            { transform: 'scale(0.9)', opacity: 0.35 },
-            { transform: 'scale(1)', opacity: 1 },
+            { opacity: 0.72 },
+            { opacity: 1 },
           ],
-          { duration: 450, delay: 45, easing: STAGE_ENTER_EASING, fill: 'both' },
+          { duration: 280, easing: 'ease-out', fill: 'both' },
         ),
       );
     }
@@ -449,10 +419,10 @@ function onStageLeave(el: Element, done: () => void) {
     pushAnim(
       coverEl.animate(
         [
-          { transform: 'scale(1)', opacity: 1 },
-          { transform: 'scale(0.92)', opacity: 0.72 },
+          { opacity: 1 },
+          { opacity: 0.85 },
         ],
-        { duration: 260, easing: STAGE_LEAVE_EASING, fill: 'both' },
+        { duration: 200, easing: 'ease-out', fill: 'both' },
       ),
     );
   }
@@ -473,12 +443,6 @@ function onStageLeave(el: Element, done: () => void) {
     cancelStageAnimations();
     done();
   });
-}
-
-function openLyricPoster() {
-  if (!player.currentSong) return;
-  stageAudioFxOpen.value = false;
-  ui.lyricPosterSong = player.currentSong;
 }
 
 const progressRatio = computed(() => {
@@ -596,10 +560,12 @@ function openStageSongContextMenu(e: MouseEvent) {
       <FluidCoverBackground
         :colors="player.palette.fluidColors"
         :palette="player.palette"
+        :cover-url="displayedCoverUrl"
+        mist-intensity="lyrics"
         :active="desktop.immersiveOpen || leavingStage"
         :static-mode="!stageContentReady"
-        :tilt-x="stageParallax.tiltX.value"
-        :tilt-y="stageParallax.tiltY.value"
+        :tilt-x="0"
+        :tilt-y="0"
       />
 
       <!-- Top Floating Liquid Glass HUD (auto-fades after 3s idle) -->
@@ -641,74 +607,102 @@ function openStageSongContextMenu(e: MouseEvent) {
         </div>
 
         <div class="flex items-center gap-2">
-          <!-- Audio Signal Chain Pill -->
           <button
-            v-if="player.currentSong"
             type="button"
-            class="h-9 px-3 rounded-full border border-white/16 bg-white/10 hover:bg-white/18 backdrop-blur-xl inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-white/92 cursor-pointer transition-all dt-spring-press"
-            :title="t('signalChain.title')"
-            data-stage-signal-chain-btn
-            @click.stop="
-              stageSignalChainOpen = true;
-              stageLyricAppearanceOpen = false;
-              stageAudioFxOpen = false;
-              wakeHud();
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press text-[12.5px] font-bold"
+            :class="
+              settings.showTranslation
+                ? 'border-white/38 bg-white text-[#10131e] shadow-sm'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/76'
             "
+            :title="t('desktop.settings.showTrans')"
+            data-stage-translation-btn
+            @click="settings.showTranslation = !settings.showTranslation"
           >
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-            <span class="tabular-nums">{{ stageSignalChainLabel }}</span>
+            译
           </button>
 
-          <!-- Single-Track Lyric Offset Fine-Tuner Pill (-0.5s / 0.0s / +0.5s) -->
-          <div
-            v-if="player.currentSong"
-            class="h-9 px-1.5 rounded-full border border-white/16 bg-white/10 backdrop-blur-xl inline-flex items-center gap-0.5 text-[11px] font-semibold text-white/90"
-            title="单曲歌词时间轴微调（点击中间重置）"
-            data-stage-lyric-offset-pill
+          <button
+            v-if="player.lyrics.hasRomanization"
+            type="button"
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press text-[12.5px] font-bold"
+            :class="
+              settings.showRomanization
+                ? 'border-white/38 bg-white text-[#10131e] shadow-sm'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/76'
+            "
+            title="音译 / 罗马音"
+            data-stage-romanization-btn
+            @click="settings.showRomanization = !settings.showRomanization"
           >
-            <button
-              type="button"
-              class="h-6.5 px-2 rounded-full border-0 bg-transparent hover:bg-white/16 text-white/85 cursor-pointer tabular-nums"
-              @click.stop="nudgeLyricOffset(-500)"
-            >
-              −0.5s
-            </button>
-            <button
-              type="button"
-              class="h-6.5 px-1.5 rounded-full border-0 bg-transparent hover:bg-white/14 cursor-pointer tabular-nums min-w-[38px] text-center"
-              :class="currentLyricOffsetMs !== 0 ? 'text-[#ffd60a] font-bold' : 'text-white/65'"
-              @click.stop="resetCurrentLyricOffset"
-            >
-              {{ currentLyricOffsetLabel }}
-            </button>
-            <button
-              type="button"
-              class="h-6.5 px-2 rounded-full border-0 bg-transparent hover:bg-white/16 text-white/85 cursor-pointer tabular-nums"
-              @click.stop="nudgeLyricOffset(500)"
-            >
-              +0.5s
-            </button>
-          </div>
+            音
+          </button>
+
+          <button
+            v-if="desktop.immersiveMode === 'studio' && player.currentSong"
+            type="button"
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press"
+            :class="
+              stageCommentsOpen
+                ? 'border-white/38 bg-white text-[#10131e] shadow-sm'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/82'
+            "
+            title="同背景歌曲评论"
+            data-stage-comments-btn
+            @click="stageCommentsOpen = !stageCommentsOpen; wakeHud()"
+          >
+            <Icon :icon="iconMessageCircle" class="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors"
+            :class="
+              desktop.desktopLyricsState.visible
+                ? 'border-white/32 bg-white/24 text-white'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/76'
+            "
+            :title="t('desktop.dock.floatingLyrics')"
+            @click="desktop.toggleDesktopLyrics()"
+          >
+            <Icon :icon="iconBadgeCc" class="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors"
+            :class="
+              stageAudioFxOpen
+                ? 'border-white/35 bg-white/24 text-white'
+                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/76'
+            "
+            :title="t('desktop.dock.audioFx')"
+            @mousedown.stop
+            @click.stop="stageAudioFxOpen = !stageAudioFxOpen"
+          >
+            <Icon :icon="iconAdjustments" class="w-4 h-4" />
+          </button>
 
           <div class="relative">
             <button
               v-if="player.currentSong"
               type="button"
-              class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press text-[12px] font-bold tracking-tight"
+              class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-all dt-spring-press"
               :class="
                 stageLyricAppearanceOpen
-                  ? 'border-white/35 bg-white/24 text-white'
-                  : 'border-white/16 bg-white/10 hover:bg-white/18 text-white'
+                  ? 'border-white/38 bg-white text-[#10131e] shadow-sm'
+                  : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/88'
               "
-              title="歌词外观（字号 / 字体 / 配色 / 行距 / 对齐）"
+              title="歌词工具（时间轴微调 / 歌词源 / 歌词海报 / 排版样式）"
               data-lyric-appearance-btn
+              @mousedown.stop
               @click.stop="
                 stageLyricAppearanceOpen = !stageLyricAppearanceOpen;
                 stageAudioFxOpen = false;
                 wakeHud();
               "
             >
-              Aa
+              <Icon :icon="iconAdjustmentsHorizontal" class="w-4 h-4" />
             </button>
             <div class="absolute right-0 top-[46px] z-[40]">
               <LyricAppearancePopover
@@ -719,71 +713,6 @@ function openStageSongContextMenu(e: MouseEvent) {
             </div>
           </div>
 
-          <button
-            v-if="player.currentSong"
-            type="button"
-            class="w-9 h-9 rounded-full border border-white/16 bg-white/10 hover:bg-white/18 backdrop-blur-xl text-white flex items-center justify-center cursor-pointer transition-all dt-spring-press"
-            :title="t('desktop.stage.lyricPoster')"
-            data-stage-lyric-poster-btn
-            @click.stop="stageLyricAppearanceOpen = false; openLyricPoster()"
-          >
-            <Icon :icon="iconPhoto" class="w-4 h-4" />
-          </button>
-          <button
-            v-if="player.lyrics.hasRomanization"
-            type="button"
-            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors text-[12px] font-bold"
-            :class="
-              settings.showRomanization
-                ? 'border-white/30 bg-white/22 text-white'
-                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/70'
-            "
-            title="音译 / 罗马音"
-            data-stage-romanization-btn
-            @click="settings.showRomanization = !settings.showRomanization"
-          >
-            音
-          </button>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors"
-            :class="
-              settings.showTranslation
-                ? 'border-white/30 bg-white/22 text-white'
-                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/70'
-            "
-            :title="t('desktop.settings.showTrans')"
-            @click="settings.showTranslation = !settings.showTranslation"
-          >
-            <Icon :icon="iconLanguage" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors"
-            :class="
-              desktop.desktopLyricsState.visible
-                ? 'border-white/30 bg-white/22 text-white'
-                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white/70'
-            "
-            :title="t('desktop.dock.floatingLyrics')"
-            @click="desktop.toggleDesktopLyrics()"
-          >
-            <Icon :icon="iconBadgeCc" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-full border backdrop-blur-xl flex items-center justify-center cursor-pointer transition-colors"
-            :class="
-              stageAudioFxOpen
-                ? 'border-white/35 bg-white/24 text-white'
-                : 'border-white/16 bg-white/10 hover:bg-white/18 text-white'
-            "
-            :title="t('desktop.dock.audioFx')"
-            @mousedown.stop
-            @click.stop="stageAudioFxOpen = !stageAudioFxOpen"
-          >
-            <Icon :icon="iconAdjustments" class="w-4 h-4" />
-          </button>
           <button
             type="button"
             class="w-9 h-9 rounded-full border border-white/16 bg-white/10 hover:bg-white/18 backdrop-blur-xl text-white flex items-center justify-center cursor-pointer transition-colors"
@@ -823,7 +752,7 @@ function openStageSongContextMenu(e: MouseEvent) {
             />
             <div
               ref="stageCoverSlotRef"
-              class="relative z-10 w-[310px] h-[310px] xl:w-[376px] xl:h-[376px] rounded-[28px] overflow-hidden border border-white/20 bg-white/8 transition-transform duration-300 ease-out will-change-transform"
+              class="dt-stage-cover-card relative z-10 w-[310px] h-[310px] xl:w-[376px] xl:h-[376px] rounded-[28px] overflow-hidden border border-white/20 bg-white/8 will-change-transform"
               :style="stageCoverTiltStyle"
             >
               <img v-if="displayedCoverUrl" :src="displayedCoverUrl" alt="" class="w-full h-full object-cover" />
@@ -971,11 +900,20 @@ function openStageSongContextMenu(e: MouseEvent) {
           </div>
 
           <div ref="stageLyricsColRef" class="col-span-7 h-full py-4 min-h-0">
-            <KrcLyricsView
-              v-if="stageContentReady"
-              :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio'"
-              theme="dark"
-            />
+            <Transition name="am-fade" mode="out-in">
+              <InlineStageComments
+                v-if="stageContentReady && stageCommentsOpen"
+                key="dt-stage-comments"
+                :song="player.currentSong"
+                :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio' && stageCommentsOpen"
+              />
+              <KrcLyricsView
+                v-else-if="stageContentReady"
+                key="dt-stage-lyrics"
+                :active="desktop.immersiveOpen && desktop.immersiveMode === 'studio' && !stageCommentsOpen"
+                theme="dark"
+              />
+            </Transition>
           </div>
         </div>
 
@@ -1175,6 +1113,8 @@ function openStageSongContextMenu(e: MouseEvent) {
               :active="desktop.immersiveOpen && desktop.immersiveMode === 'centered'"
               :centered="true"
               theme="dark"
+              @user-scroll="onCenteredLyricsUserScroll"
+              @tap-blank="onCenteredLyricsTapBlank"
             />
           </div>
 
@@ -1241,16 +1181,16 @@ function openStageSongContextMenu(e: MouseEvent) {
           </div>
         </div>
       </div>
-
-      <AudioSignalChainSheet
-        :open="stageSignalChainOpen"
-        @close="stageSignalChainOpen = false; wakeHud()"
-      />
     </div>
   </Transition>
 </template>
 
 <style scoped>
+.dt-stage-cover-card {
+  transition:
+    transform 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 440ms cubic-bezier(0.32, 0.72, 0, 1);
+}
 .dt-vinyl-disc {
   background:
     radial-gradient(circle at center, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 32%, transparent 33%),

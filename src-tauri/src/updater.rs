@@ -183,11 +183,59 @@ fn build_updater_client(proxy_url: Option<&str>, connect_secs: u64, read_secs: u
     b.build().ok()
 }
 
-#[derive(Clone)]
+pub const PROBE_RANGE_TARGET_BYTES: usize = 192 * 1024;
+pub const PROBE_RANGE_HEADER: &str = "bytes=0-196607";
+pub const STALL_SPEED_THRESHOLD_BPS: u64 = 25 * 1024;
+pub const STALL_CONSECUTIVE_WINDOWS: u32 = 3;
+
+#[derive(Debug, Clone)]
 pub struct RacedUpdateRoute {
     url: String,
     label: String,
     use_proxy: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteProbeMetric {
+    pub throughput_bps: u64,
+    pub latency_ms: u64,
+    pub bytes_read: usize,
+}
+
+pub fn compute_probe_throughput_bps(bytes_read: usize, elapsed_ms: u64) -> u64 {
+    if bytes_read == 0 {
+        return 0;
+    }
+    let ms = elapsed_ms.max(1) as u128;
+    (((bytes_read as u128) * 1000) / ms).max(1) as u64
+}
+
+/// Ranks healthy routes primarily by real measured throughput (highest bytes/sec first),
+/// tie-breaking by lowest latency, and appends failed/unprobed routes in fallback order.
+pub fn rank_routes_by_probe_metrics(
+    initial_routes: &[RacedUpdateRoute],
+    probe_results: Vec<(usize, Option<RouteProbeMetric>)>,
+) -> Vec<RacedUpdateRoute> {
+    let mut ranked_healthy: Vec<(RouteProbeMetric, RacedUpdateRoute)> = Vec::new();
+    let mut ranked_fallback: Vec<RacedUpdateRoute> = Vec::new();
+    for (idx, metric_opt) in probe_results {
+        if let Some(route) = initial_routes.get(idx).cloned() {
+            if let Some(metric) = metric_opt.filter(|m| m.throughput_bps > 0) {
+                ranked_healthy.push((metric, route));
+            } else {
+                ranked_fallback.push(route);
+            }
+        }
+    }
+    ranked_healthy.sort_by(|(a, _), (b, _)| {
+        b.throughput_bps
+            .cmp(&a.throughput_bps)
+            .then_with(|| a.latency_ms.cmp(&b.latency_ms))
+    });
+    let mut ordered_routes: Vec<RacedUpdateRoute> =
+        ranked_healthy.into_iter().map(|(_, r)| r).collect();
+    ordered_routes.extend(ranked_fallback);
+    ordered_routes
 }
 
 pub fn build_raced_route_plan(
@@ -656,7 +704,7 @@ pub async fn echo_sys_download_desktop_update(
         },
     );
 
-    // 3.2s parallel range probe race so proxy users immediately hit GitHub Direct and direct users hit the fastest mirror
+    // 3.8s parallel 192 KB real throughput probe race: ranks healthy routes primarily by highest bytes/sec
     let probe_futs = initial_routes.iter().enumerate().map(|(idx, route)| {
         let client = if route.use_proxy {
             proxy_client.clone().unwrap_or_else(|| direct_client.clone())
@@ -666,11 +714,13 @@ pub async fn echo_sys_download_desktop_update(
         let url = route.url.clone();
         async move {
             let t0 = Instant::now();
+            let deadline = t0 + Duration::from_millis(3800);
             let req = client
                 .get(&url)
-                .header("Range", "bytes=0-1023")
-                .header("User-Agent", "MELUNE-Desktop-Updater/2.8");
-            let ok_latency = match tokio::time::timeout(Duration::from_millis(3200), req.send()).await {
+                .header("Range", PROBE_RANGE_HEADER)
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", "MELUNE-Desktop-Updater/2.9");
+            let metric_opt = match tokio::time::timeout(Duration::from_millis(3000), req.send()).await {
                 Ok(Ok(resp)) if resp.status().is_success() || resp.status().as_u16() == 206 => {
                     let ct = resp
                         .headers()
@@ -681,15 +731,44 @@ pub async fn echo_sys_download_desktop_update(
                     if ct.contains("text/html") {
                         None
                     } else {
-                        match tokio::time::timeout(Duration::from_millis(1200), resp.bytes()).await {
-                            Ok(Ok(b)) if b.len() >= 16 => Some(t0.elapsed().as_millis() as u64),
-                            _ => None,
+                        let mut stream = resp.bytes_stream();
+                        let mut total_read: usize = 0;
+                        while total_read < PROBE_RANGE_TARGET_BYTES {
+                            let rem = deadline.saturating_duration_since(Instant::now());
+                            if rem.is_zero() {
+                                break;
+                            }
+                            match tokio::time::timeout(rem, stream.next()).await {
+                                Ok(Some(Ok(chunk))) => {
+                                    let take = chunk
+                                        .len()
+                                        .min(PROBE_RANGE_TARGET_BYTES - total_read);
+                                    total_read += take;
+                                    if total_read >= PROBE_RANGE_TARGET_BYTES {
+                                        break;
+                                    }
+                                }
+                                Ok(None) => break,
+                                _ => break,
+                            }
+                        }
+                        if total_read >= 16 {
+                            let elapsed_ms = t0.elapsed().as_millis().max(1) as u64;
+                            let throughput_bps =
+                                compute_probe_throughput_bps(total_read, elapsed_ms);
+                            Some(RouteProbeMetric {
+                                throughput_bps,
+                                latency_ms: elapsed_ms,
+                                bytes_read: total_read,
+                            })
+                        } else {
+                            None
                         }
                     }
                 }
                 _ => None,
             };
-            (idx, ok_latency)
+            (idx, metric_opt)
         }
     });
 
@@ -708,25 +787,12 @@ pub async fn echo_sys_download_desktop_update(
         res = join_all(probe_futs) => res,
     };
 
-    let mut ranked_fast: Vec<(u64, RacedUpdateRoute)> = Vec::new();
-    let mut ranked_fallback: Vec<RacedUpdateRoute> = Vec::new();
-    for (idx, lat_opt) in probe_results {
-        if let Some(route) = initial_routes.get(idx).cloned() {
-            if let Some(ms) = lat_opt {
-                ranked_fast.push((ms, route));
-            } else {
-                ranked_fallback.push(route);
-            }
-        }
-    }
-    ranked_fast.sort_by_key(|(ms, _)| *ms);
-    let mut ordered_routes: Vec<RacedUpdateRoute> =
-        ranked_fast.into_iter().map(|(_, r)| r).collect();
-    ordered_routes.extend(ranked_fallback);
+    let ordered_routes = rank_routes_by_probe_metrics(&initial_routes, probe_results);
 
     let mut last_error = String::from("所有更新线路均暂不可用，请检查网络或点击浏览器下载");
 
-    for route in &ordered_routes {
+    for (route_idx, route) in ordered_routes.iter().enumerate() {
+        let has_alt_routes = route_idx + 1 < ordered_routes.len();
         if token.is_cancelled() {
             let _ = fs::remove_file(&part_path);
             updater.clear_active_token();
@@ -905,18 +971,46 @@ pub async fn echo_sys_download_desktop_update(
                     downloaded = downloaded.saturating_add(len);
                     window_bytes = window_bytes.saturating_add(len);
 
-                    // Rolling 2-second low-speed watchdog: abort if < 30 KB/s for 6 consecutive seconds after 3s warmup
+                    // Rolling 2-second low-speed watchdog: abort if < 25 KB/s for 6 consecutive seconds (3 windows)
+                    // after 3s warmup, only when alternate routes remain.
                     let win_elapsed = window_start.elapsed().as_secs_f64();
                     if win_elapsed >= 2.0 {
                         let win_speed = (window_bytes as f64 / win_elapsed) as u64;
                         live_speed_bps = win_speed;
                         window_start = Instant::now();
                         window_bytes = 0;
-                        if started_at.elapsed() >= Duration::from_secs(3) {
-                            if win_speed < 30 * 1024 {
+                        if started_at.elapsed() >= Duration::from_secs(3) && has_alt_routes {
+                            if win_speed < STALL_SPEED_THRESHOLD_BPS {
                                 low_speed_streak_windows += 1;
-                                if low_speed_streak_windows >= 3 {
-                                    last_error = format!("{} 速度过慢（<30KB/s），正在切换更快线路...", route.label);
+                                if low_speed_streak_windows >= STALL_CONSECUTIVE_WINDOWS {
+                                    let switch_msg = format!(
+                                        "{} 速度过慢，正在切换更快线路…",
+                                        route.label
+                                    );
+                                    last_error = switch_msg.clone();
+                                    let percent = if total_bytes > 0 {
+                                        ((downloaded as f64 / total_bytes as f64) * 100.0)
+                                            .clamp(0.0, 99.5)
+                                            as f32
+                                    } else {
+                                        2.0
+                                    };
+                                    let _ = app.emit(
+                                        "echo-system://desktop-update-progress",
+                                        DesktopUpdateProgressEvent {
+                                            stage: "downloading".to_string(),
+                                            version: options.version.clone(),
+                                            downloaded_bytes: downloaded,
+                                            total_bytes,
+                                            percent,
+                                            speed_bytes_per_sec: win_speed,
+                                            active_mirror_label: route.label.clone(),
+                                            file_path: None,
+                                            sha256: None,
+                                            verified: false,
+                                            message: Some(switch_msg),
+                                        },
+                                    );
                                     failed_stream = true;
                                     break;
                                 }
@@ -1302,5 +1396,72 @@ mod tests {
         let after_skip = build_raced_route_plan(&cands, true, &["GitHub 直连 · 系统代理".into()]);
         assert!(after_skip.iter().all(|r| r.label != "GitHub 直连 · 系统代理"));
         assert_eq!(after_skip[0].label, "国内加速 · gh-proxy");
+    }
+
+    #[test]
+    fn throughput_ranking_prefers_higher_bandwidth_and_tiebreaks_by_latency() {
+        assert_eq!(PROBE_RANGE_HEADER, "bytes=0-196607");
+        assert_eq!(PROBE_RANGE_TARGET_BYTES, 192 * 1024);
+        assert_eq!(STALL_SPEED_THRESHOLD_BPS, 25 * 1024);
+        assert_eq!(compute_probe_throughput_bps(196_608, 200), 983_040);
+        assert_eq!(compute_probe_throughput_bps(0, 100), 0);
+
+        let routes = vec![
+            RacedUpdateRoute {
+                url: "https://low-ttfb-slow-bw.example/app.exe".into(),
+                label: "SlowBW".into(),
+                use_proxy: false,
+            },
+            RacedUpdateRoute {
+                url: "https://high-bw-slower-lat.example/app.exe".into(),
+                label: "HighBW-SlowLat".into(),
+                use_proxy: false,
+            },
+            RacedUpdateRoute {
+                url: "https://high-bw-fast-lat.example/app.exe".into(),
+                label: "HighBW-FastLat".into(),
+                use_proxy: false,
+            },
+            RacedUpdateRoute {
+                url: "https://dead-mirror.example/app.exe".into(),
+                label: "DeadMirror".into(),
+                use_proxy: false,
+            },
+        ];
+
+        let metrics = vec![
+            (
+                0,
+                Some(RouteProbeMetric {
+                    throughput_bps: 180_000,
+                    latency_ms: 60,
+                    bytes_read: 16_384,
+                }),
+            ),
+            (
+                1,
+                Some(RouteProbeMetric {
+                    throughput_bps: 1_200_000,
+                    latency_ms: 190,
+                    bytes_read: PROBE_RANGE_TARGET_BYTES,
+                }),
+            ),
+            (
+                2,
+                Some(RouteProbeMetric {
+                    throughput_bps: 1_200_000,
+                    latency_ms: 110,
+                    bytes_read: PROBE_RANGE_TARGET_BYTES,
+                }),
+            ),
+            (3, None),
+        ];
+
+        let ranked = rank_routes_by_probe_metrics(&routes, metrics);
+        let labels: Vec<&str> = ranked.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["HighBW-FastLat", "HighBW-SlowLat", "SlowBW", "DeadMirror"]
+        );
     }
 }

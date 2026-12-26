@@ -17,9 +17,4 @@ internal object SsdpHeaders {
         }
         return headers
     }
-
-    fun extract(message: String, headerName: String): String? {
-        val regex = "$headerName:\\s*(.+)".toRegex(RegexOption.IGNORE_CASE)
-        return regex.find(message)?.groupValues?.get(1)?.trim()
-    }
 }

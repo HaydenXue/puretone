@@ -29,6 +29,7 @@ import PureToneMark from '@/components/PureToneMark.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
 import { useEdgeSwipeBack } from '@/composables/useEdgeSwipeBack';
 import { useOpticalGlassLens } from '@/composables/useOpticalGlassLens';
+import { useLiquidGlassDragSlider } from '@/composables/useLiquidGlassDragSlider';
 
 const route = useRoute();
 const router = useRouter();
@@ -201,6 +202,22 @@ const activeTabIndex = computed(() => {
   return idx >= 0 ? idx : 0;
 });
 
+const tabDragSlider = useLiquidGlassDragSlider({
+  trackRef: tabbarRef,
+  count: () => tabs.value.length,
+  activeIndex: () => activeTabIndex.value,
+  insetPx: () => 4,
+  onSelectIndex: (idx) => {
+    const target = tabs.value[idx];
+    if (target) goTab(target.path);
+  },
+});
+
+function handleTabClick(path: string) {
+  if (tabDragSlider.shouldSuppressClick()) return;
+  goTab(path);
+}
+
 function goTab(path: string) {
   echoSystem.haptic('selection');
   ui.reopenNowPlayingAfterArtistBack = false;
@@ -364,28 +381,43 @@ function openAccountSection(section: 'plugins' | 'settings') {
         >
           <nav
             ref="tabbarRef"
-            class="lg-tabbar lg-capsule lg-optical-lens"
+            class="lg-tabbar lg-capsule lg-optical-lens touch-pan-y select-none"
+            :class="{ 'is-dragging': tabDragSlider.isDragging.value }"
             :style="{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }"
             aria-label="Main Navigation"
+            data-liquid-drag-tabbar
+            @pointerdown="tabDragSlider.onPointerDown"
+            @pointermove="tabDragSlider.onPointerMove"
+            @pointerup="tabDragSlider.onPointerUp"
+            @pointercancel="tabDragSlider.onPointerCancel"
           >
-            <!-- Animated Sliding Liquid Glass Lens Indicator -->
+            <!-- Animated & Draggable Liquid Glass Lens Droplet -->
             <div
               class="lg-tab-indicator"
+              :class="{ 'is-dragging': tabDragSlider.isDragging.value }"
               :style="{
                 width: `calc((100% - 8px) / ${tabs.length})`,
-                transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+                ...tabDragSlider.dropletTransformStyle.value,
               }"
             >
-              <div ref="tabDropletRef" class="lg-tab-indicator-inner lg-optical-droplet" />
+              <div
+                ref="tabDropletRef"
+                class="lg-tab-indicator-inner lg-optical-droplet"
+                :class="{ 'is-dragging': tabDragSlider.isDragging.value }"
+              />
             </div>
 
             <button
-              v-for="tab in tabs"
+              v-for="(tab, tabIdx) in tabs"
               :key="tab.id"
               type="button"
               class="tab-btn"
-              :class="activeTab === tab.id ? 'am-accent-text is-active' : 'text-[var(--text-secondary)]'"
-              @click="goTab(tab.path)"
+              :class="
+                tabDragSlider.effectiveHighlightIndex.value === tabIdx
+                  ? 'am-accent-text is-active'
+                  : 'text-[var(--text-secondary)]'
+              "
+              @click="handleTabClick(tab.path)"
             >
               <Icon :icon="tab.icon" class="w-[22px] h-[22px] transition-transform duration-200" />
               <span class="text-[10px] font-semibold mt-0.5 tracking-tight">{{ tab.label }}</span>
@@ -522,7 +554,11 @@ function openAccountSection(section: 'plugins' | 'settings') {
   width: calc((100% - 8px) / 3);
   padding: 1px;
   pointer-events: none;
-  transition: transform 360ms var(--spring-pop);
+  transition: left 280ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1));
+}
+
+.lg-tab-indicator.is-dragging {
+  will-change: transform;
 }
 
 .lg-tab-indicator-inner {
@@ -532,6 +568,23 @@ function openAccountSection(section: 'plugins' | 'settings') {
   background: var(--lg-active-pill);
   border: 0.5px solid var(--lg-active-pill-border, rgba(255, 255, 255, 0.3));
   box-shadow: var(--lg-active-pill-shadow);
+  transition: box-shadow 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+
+.lg-tab-indicator-inner.is-dragging {
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 8px 24px rgba(15, 23, 42, 0.18),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(120, 175, 255, 0.28);
+}
+
+.dark .lg-tab-indicator-inner.is-dragging {
+  border-color: rgba(255, 255, 255, 0.44);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.54),
+    inset 0 1.5px 0 rgba(220, 240, 255, 0.50),
+    inset 0 -1px 0 rgba(255, 195, 224, 0.22);
 }
 
 .tab-btn {
@@ -545,6 +598,7 @@ function openAccountSection(section: 'plugins' | 'settings') {
   border: 0;
   border-radius: 999px;
   padding: 2px 0;
+  text-shadow: var(--lg-text-halo, none);
   transition: color 220ms ease, transform 200ms var(--spring-pop);
 }
 

@@ -26,6 +26,7 @@ import iconPhoto from '@iconify/icons-tabler/photo';
 import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconAdjustmentsHorizontal from '@iconify/icons-tabler/adjustments-horizontal';
 import iconMicrophone2 from '@iconify/icons-tabler/microphone-2';
 import iconWand from '@iconify/icons-tabler/wand';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
@@ -34,8 +35,6 @@ import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconCast from '@iconify/icons-tabler/cast';
-import type { SongClimaxRange } from '@/types/music';
-import { kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
 import {
   computeCoverCarouselLayout,
@@ -71,8 +70,8 @@ import { dlnaCast } from '@/native/dlnaCast';
 import { echoSystem } from '@/native/echoSystem';
 import FluidCoverBackground from './FluidCoverBackground.vue';
 import KrcLyricsView from './KrcLyricsView.vue';
+import InlineStageComments from './InlineStageComments.vue';
 import LyricAppearancePopover from './LyricAppearancePopover.vue';
-import AudioSignalChainSheet from './AudioSignalChainSheet.vue';
 import { computeSpecularGlintParams, useGravityParallax } from '@/composables/useGravityParallax';
 import { useGlassSpotlight } from '@/composables/useGlassSpotlight';
 const LandscapeStudioStage = defineAsyncComponent(() => import('./LandscapeStudioStage.vue'));
@@ -86,11 +85,20 @@ const network = useNetworkStore();
 const connect = useConnectStore();
 const dlnaSupported = ref(false);
 
+const showLyricsComments = ref(false);
+
+function toggleLyricsCommentsView() {
+  echoSystem.haptic('selection');
+  ui.lyricAppearanceOpen = false;
+  showLyricsComments.value = !showLyricsComments.value;
+}
+
 watch(
   () => [ui.nowPlayingOpen, ui.nowPlayingMode],
   ([open, mode]) => {
     if (!open || mode !== 'lyrics') {
       ui.lyricAppearanceOpen = false;
+      showLyricsComments.value = false;
     }
   },
 );
@@ -111,6 +119,7 @@ function handleAutoLandscapeOrientation() {
   }
 }
 onMounted(() => {
+  ensureUnityMobileVolume();
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     autoLandMedia = window.matchMedia('(orientation: landscape)');
     autoLandMedia.addEventListener?.('change', handleAutoLandscapeOrientation);
@@ -403,7 +412,6 @@ onMounted(() => {
 // Track active landscape sub-mode / opacity so opaque plugin stages pause hidden FluidCoverBackground (saves GPU!)
 const activeLandscapeMode = ref<'studio' | 'mosaic' | 'coverflow' | 'clock'>('studio');
 const activeLandscapeOpaque = ref(false);
-const signalChainOpen = ref(false);
 const npControlsSpotlightRef = ref<HTMLElement | null>(null);
 const stageHostRef = ref<HTMLElement | null>(null);
 
@@ -982,7 +990,7 @@ function clearRingDirectStyles() {
 function paintRingDirect(tx: number) {
   const assign = getRingSlotAssignment(centerSlotId.value);
   const stride = getPortraitStride();
-  const baseScale = player.isPlaying ? 1 : 0.84;
+  const baseScale = player.isPlaying ? 1 : 0.85;
   const layout = computeCoverCarouselLayout(tx, stride, baseScale);
 
   const applyOne = (id: RingSlotId, transform: string, opacity: number, zIndex: number) => {
@@ -1039,6 +1047,10 @@ function applyRingIdleTransforms(disableTransition = false) {
     isPlaying: player.isPlaying,
     swipeX: 0,
   });
+  const idleCoverTransform =
+    ui.nowPlayingMode === 'cover' && !player.isPlaying
+      ? 'translate3d(0, 0, 0) scale3d(0.85, 0.85, 1)'
+      : centerTf.transform;
   const freezeNow = disableTransition || !artworkReadyForTransition.value || ringPostCommitFreeze.value;
 
   for (const id of RING_SLOT_IDS) {
@@ -1047,7 +1059,7 @@ function applyRingIdleTransforms(disableTransition = false) {
     if (id === assign.center) {
       el.style.display = '';
       el.style.transition = freezeNow ? 'none' : '';
-      el.style.transform = centerTf.transform;
+      el.style.transform = idleCoverTransform;
       el.style.opacity = '1';
       el.style.visibility = 'visible';
       el.style.zIndex = '24';
@@ -1056,7 +1068,7 @@ function applyRingIdleTransforms(disableTransition = false) {
       const offX = id === assign.prev ? -stride : stride;
       el.style.transition = 'none';
       el.style.display = 'none';
-      el.style.transform = `perspective(1000px) translate3d(${offX.toFixed(2)}px, 0, 0) scale3d(0.84, 0.84, 1)`;
+      el.style.transform = `perspective(1000px) translate3d(${offX.toFixed(2)}px, 0, 0) scale3d(0.85, 0.85, 1)`;
       el.style.opacity = '0';
       el.style.visibility = 'hidden';
       el.style.zIndex = '22';
@@ -1345,6 +1357,30 @@ const scrubbing = ref(false);
 const scrubRatio = ref(0);
 let activeScrubPointerId: number | null = null;
 
+// Mobile NowPlaying uses hardware volume keys; keep software playback gain at 1.0 unity gain
+function ensureUnityMobileVolume() {
+  if (typeof echoPlayer?.setVolume === 'function') {
+    void Promise.resolve(echoPlayer.setVolume(1)).catch(() => {});
+  }
+}
+
+const whisperAudioBadgeLabel = computed(() => {
+  if (player.isCasting) return t('audio.sheetTitle');
+  const sp = player.activeAudioSpec;
+  if (sp?.codec) {
+    const codec = String(sp.codec).toUpperCase();
+    if ((sp.bitDepth || 0) >= 24 || (sp.sampleRate || 0) >= 88200) {
+      return `母带 · ${codec}`;
+    }
+    if (codec === 'FLAC' || codec === 'ALAC' || codec === 'WAV') {
+      return `无损 · ${codec}`;
+    }
+    if (player.sourceTag) return player.sourceTag;
+    return codec;
+  }
+  return player.sourceTag || t('audio.sheetTitle');
+});
+
 // Lyrics 3s Auto-Immersive HUD state
 const lyricsHudVisible = ref(true);
 let lyricsHideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1381,10 +1417,16 @@ function revealLyricsHud(autoHide = true) {
   else clearLyricsHideTimer();
 }
 
-function onLyricsUserScroll() {
-  if (!isLandscape.value && ui.nowPlayingMode === 'lyrics') {
-    revealLyricsHud(true);
+function onLyricsUserScroll(direction: 'up' | 'down' = 'down') {
+  if (isLandscape.value || ui.nowPlayingMode !== 'lyrics') return;
+  if (direction === 'up') {
+    if (lyricsHudVisible.value) {
+      lyricsHudVisible.value = false;
+    }
+    clearLyricsHideTimer();
+    return;
   }
+  revealLyricsHud(true);
 }
 
 function onLyricsTapBlank() {
@@ -1437,6 +1479,7 @@ watch(
     if (open && hasSong) {
       artworkReadyForTransition.value = false;
       syncIdleSlotUrls();
+      ensureUnityMobileVolume();
       await nextTick();
       if (!isLandscape.value) {
         measureArtworkSlots();
@@ -1817,13 +1860,37 @@ const fluidBgActive = computed(
   () =>
     ui.nowPlayingOpen &&
     !isLandscape.value &&
-    ui.nowPlayingMode !== 'lyrics' &&
+    settings.liquidGlassPreset !== 'off' &&
+    !settings.desktopLowGpuMode &&
     !hasBlockingOverlaySheet.value,
 );
 
 function openAudioEffectSheet() {
   echoSystem.haptic('light');
   ui.audioEffectSheetOpen = true;
+}
+
+function handleFooterConnectAction() {
+  echoSystem.haptic('light');
+  if (plugins.hasDeviceConnectCapability) {
+    ui.openConnectSheet();
+    return;
+  }
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios' && echoPlayer.presentAirPlayPicker) {
+    void echoPlayer.presentAirPlayPicker();
+    return;
+  }
+  ui.audioEffectSheetOpen = true;
+}
+
+function toggleLyricsAppearanceDrawer() {
+  echoSystem.haptic('selection');
+  ui.lyricAppearanceOpen = !ui.lyricAppearanceOpen;
+  if (ui.lyricAppearanceOpen) {
+    clearLyricsHideTimer();
+  } else {
+    scheduleLyricsAutoHide();
+  }
 }
 
 function pluginFooterIconFor(iconName: string) {
@@ -1886,6 +1953,8 @@ onUnmounted(() => {
       <FluidCoverBackground
         :active="fluidBgActive && !(renderedLandscape && activeLandscapeOpaque)"
         :colors="player.palette.fluidColors"
+        :cover-url="player.currentSong?.coverUrl"
+        :mist-intensity="ui.nowPlayingMode === 'lyrics' ? 'lyrics' : 'normal'"
         :static-mode="renderedLandscape"
         :tilt-x="npTiltX"
         :tilt-y="npTiltY"
@@ -1918,16 +1987,6 @@ onUnmounted(() => {
           @touchend.passive="onHandleTouchEnd"
         >
           <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasPortraitCoverWall && plugins.isPlayerShortcutVisible('melune-folia')"
-            type="button"
-            class="np-portrait-wall-trigger np-glass-chip am-tap"
-            aria-label="竖版封面视界"
-            data-open-portrait-wall-btn
-            @click.stop="ui.openPortraitCoverWall('queue')"
-          >
-            <Icon :icon="iconLayoutGrid" class="w-4 h-4 text-white/92" />
-          </button>
-          <button
             v-if="player.sleepTimerBadge && ui.nowPlayingMode === 'cover'"
             type="button"
             data-np-sleep-pill
@@ -1938,16 +1997,6 @@ onUnmounted(() => {
             <span class="tabular-nums">{{ player.sleepTimerBadge }}</span>
           </button>
           <div v-else class="np-handle" />
-          <button
-            v-if="ui.nowPlayingMode === 'cover' && plugins.hasLandscapeCapability && plugins.isPlayerShortcutVisible('melune-folia')"
-            type="button"
-            class="np-landscape-trigger np-glass-chip am-tap"
-            :aria-label="t('np.enterLandscape')"
-            data-enter-landscape-btn
-            @click.stop="enterLandscapeMode"
-          >
-            <Icon :icon="iconDeviceMobileRotated" class="w-4 h-4 text-white/92" />
-          </button>
         </div>
 
         <div ref="stageHostRef" class="np-stage-host" data-ring-carousel>
@@ -2029,9 +2078,72 @@ onUnmounted(() => {
               </div>
             </button>
 
-            <!-- Ultra-Clean Apple Music Lyrics Header: ONLY Favorite + More (gives song title 75%+ width!) -->
-            <div class="np-mini-actions flex items-center gap-2 shrink-0" data-np-minimal-mini-actions>
+            <!-- Coda-Style Frameless Minimal Floating Mini Header -->
+            <div
+              class="np-mini-actions flex items-center shrink-0"
+              :class="ui.nowPlayingMode === 'lyrics' ? 'gap-1' : 'gap-2'"
+              data-np-minimal-mini-actions
+            >
+              <template v-if="ui.nowPlayingMode === 'lyrics'">
+                <button
+                  v-if="player.lyrics.hasTranslation && !showLyricsComments"
+                  type="button"
+                  class="np-bare-icon-btn am-tap text-[13px] font-bold"
+                  :class="settings.showTranslation ? 'text-white' : 'text-white/48'"
+                  aria-label="切换歌词翻译"
+                  data-np-mini-trans-btn
+                  @click.stop="settings.showTranslation = !settings.showTranslation; echoSystem.haptic('selection')"
+                >
+                  译
+                </button>
+                <button
+                  v-if="player.lyrics.hasRomanization && !showLyricsComments"
+                  type="button"
+                  class="np-bare-icon-btn am-tap text-[13px] font-bold"
+                  :class="settings.showRomanization ? 'text-white' : 'text-white/48'"
+                  aria-label="切换歌词音译或罗马音"
+                  data-np-mini-roma-btn
+                  @click.stop="settings.showRomanization = !settings.showRomanization; echoSystem.haptic('selection')"
+                >
+                  音
+                </button>
+                <button
+                  type="button"
+                  class="np-bare-icon-btn am-tap"
+                  :class="showLyricsComments ? 'text-white is-active-bare' : 'text-white/76'"
+                  aria-label="切换歌曲评论"
+                  data-np-mini-comments-btn
+                  @click.stop="toggleLyricsCommentsView"
+                >
+                  <Icon :icon="iconMessageCircle" class="w-[19px] h-[19px]" />
+                </button>
+                <button
+                  v-if="!showLyricsComments"
+                  type="button"
+                  class="np-bare-icon-btn am-tap"
+                  :class="ui.lyricAppearanceOpen ? 'text-white is-active-bare' : 'text-white/76'"
+                  aria-label="歌词工具与样式"
+                  data-np-mini-lyric-tools-btn
+                  @click.stop="toggleLyricsAppearanceDrawer"
+                >
+                  <Icon :icon="iconAdjustmentsHorizontal" class="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  type="button"
+                  class="np-bare-icon-btn am-tap"
+                  aria-label="收藏到我喜欢"
+                  data-np-mini-fav-btn
+                  @click.stop="handleFavoriteButtonClick"
+                >
+                  <Icon
+                    :icon="player.isCurrentFavorite ? iconHeartFilled : iconHeart"
+                    class="w-[19px] h-[19px] transition-transform duration-200"
+                    :class="player.isCurrentFavorite ? 'text-[#ff375f] scale-108' : 'text-white/82'"
+                  />
+                </button>
+              </template>
               <button
+                v-else
                 type="button"
                 class="np-circle-btn np-glass-chip am-tap"
                 aria-label="收藏到我喜欢"
@@ -2046,12 +2158,13 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                class="np-circle-btn np-glass-chip am-tap"
+                class="am-tap"
+                :class="ui.nowPlayingMode === 'lyrics' ? 'np-bare-icon-btn text-white/84' : 'np-circle-btn np-glass-chip'"
                 aria-label="更多选项与歌词工具"
                 data-np-mini-more-btn
                 @click="ui.lyricAppearanceOpen = false; ui.openSongActions(player.currentSong)"
               >
-                <Icon :icon="iconDots" class="w-5 h-5" />
+                <Icon :icon="iconDots" :class="ui.nowPlayingMode === 'lyrics' ? 'w-[19px] h-[19px]' : 'w-5 h-5'" />
               </button>
             </div>
           </div>
@@ -2125,33 +2238,19 @@ onUnmounted(() => {
 
             <div class="np-meta-row">
               <div class="min-w-0 flex-1 pr-3">
-                <h1 class="text-[22px] font-bold text-white truncate tracking-tight leading-snug">
+                <h1 class="text-[22px] font-bold text-white truncate tracking-tight leading-snug m-0">
                   {{ player.currentSong.title }}
                 </h1>
                 <button
                   type="button"
-                  class="mt-0.5 max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[16px] text-white/70 active:text-white transition-colors text-left"
+                  class="mt-0.5 max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[16px] font-medium text-white/70 active:text-white transition-colors text-left"
                   @click.stop="openCurrentArtist"
                 >
                   <span class="truncate">{{ player.currentSong.artist }}</span>
-                  <Icon :icon="iconChevronRight" class="w-4 h-4 opacity-60 shrink-0" />
+                  <Icon :icon="iconChevronRight" class="w-4 h-4 opacity-55 shrink-0" />
                 </button>
               </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  data-portrait-playmode-btn
-                  class="np-circle-btn np-glass-chip am-tap"
-                  :class="player.playMode !== 'sequence' ? 'am-accent-text' : 'text-white/90'"
-                  :aria-label="playModeLabel"
-                  @click.stop="handlePortraitCyclePlayMode"
-                >
-                  <Icon
-                    :icon="playModeIcon"
-                    class="w-[19px] h-[19px] transition-transform duration-200"
-                    :class="player.playMode !== 'sequence' ? 'scale-105' : ''"
-                  />
-                </button>
+              <div class="flex items-center gap-2.5 shrink-0">
                 <button
                   type="button"
                   class="np-circle-btn np-glass-chip am-tap"
@@ -2179,21 +2278,35 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS (with clean bottom fade mask above controls!) -->
+          <!-- PERSISTENT LAYER 2: 120HZ CANVAS ZERO-FLICKER LYRICS & CODA INLINE COMMENTS OVER SAME FLUID MIST -->
           <div
             class="np-pane np-pane-detail np-pane-lyrics"
             :class="{
               'is-active': ui.nowPlayingMode === 'lyrics',
-              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen,
+              'is-immersive': isLyricsImmersive && !ui.lyricAppearanceOpen && !showLyricsComments,
               'is-appearance-open': ui.lyricAppearanceOpen,
             }"
           >
-            <KrcLyricsView
-              :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
-              @user-scroll="ui.lyricAppearanceOpen = false; onLyricsUserScroll()"
-              @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
-              @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
-            />
+            <Transition name="am-fade" mode="out-in">
+              <div
+                v-if="showLyricsComments"
+                key="inline-comments"
+                class="h-full w-full px-5 pt-2 pb-2 flex flex-col min-h-0"
+              >
+                <InlineStageComments
+                  :song="player.currentSong"
+                  :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && showLyricsComments"
+                />
+              </div>
+              <KrcLyricsView
+                v-else
+                key="canvas-lyrics"
+                :active="ui.nowPlayingOpen && !isLandscape && ui.nowPlayingMode === 'lyrics' && !hasBlockingOverlaySheet"
+                @user-scroll="(dir) => { ui.lyricAppearanceOpen = false; onLyricsUserScroll(dir); }"
+                @tap-blank="ui.lyricAppearanceOpen ? (ui.lyricAppearanceOpen = false) : onLyricsTapBlank()"
+                @line-seek="ui.lyricAppearanceOpen = false; scheduleLyricsAutoHide()"
+              />
+            </Transition>
           </div>
           <!-- Mobile Bottom Half-Sheet Live-Preview Lyric Appearance Drawer -->
           <LyricAppearancePopover
@@ -2365,25 +2478,15 @@ onUnmounted(() => {
               class="flex items-center justify-between text-[11px] font-medium tabular-nums mt-0.5 transition-colors gap-2"
               :class="scrubbing ? 'text-white' : 'text-white/58'"
             >
-              <span>{{ fmtTime(displayElapsedMs) }}</span>
+              <span class="shrink-0">{{ fmtTime(displayElapsedMs) }}</span>
               <div class="flex items-center justify-center gap-1.5 min-w-0">
                 <button
                   type="button"
-                  class="px-2.5 py-0.5 rounded-[7px] bg-white/15 text-white/92 text-[10.5px] font-semibold tracking-wide border-0 inline-flex items-center gap-1 truncate am-tap"
+                  class="np-audio-badge border-0 inline-flex items-center justify-center truncate am-tap"
                   data-np-audio-pill
                   @click.stop="openAudioEffectSheet"
                 >
-                  <Icon :icon="iconAdjustments" class="w-3 h-3 shrink-0 opacity-85" />
-                  <span class="truncate">{{ player.sourceTag || t('audio.sheetTitle') }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="px-2 py-0.5 rounded-[7px] bg-white/12 text-white/86 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 shrink-0 am-tap"
-                  data-np-signal-chain-btn
-                  :aria-label="t('signalChain.title')"
-                  @click.stop="signalChainOpen = true"
-                >
-                  <span>链路</span>
+                  <span class="truncate">{{ whisperAudioBadgeLabel }}</span>
                 </button>
                 <span
                   v-if="
@@ -2391,7 +2494,7 @@ onUnmounted(() => {
                     player.songEffectSwitching ||
                     (plugins.hasKaraokeCapability && (plugins.karaokeState?.enabled || plugins.karaokeState?.switching))
                   "
-                  class="px-2 py-0.5 rounded-[6px] bg-white/22 text-white text-[10px] font-semibold tracking-wide inline-flex items-center gap-0.5 shrink-0 pointer-events-none select-none"
+                  class="px-2 py-0.5 rounded-[6px] bg-white/18 text-white/90 text-[10px] font-semibold tracking-wide inline-flex items-center gap-0.5 shrink-0 pointer-events-none select-none"
                   data-karaoke-status-pill
                 >
                   <Icon :icon="iconMicrophone2" class="w-2.5 h-2.5 shrink-0" />
@@ -2406,17 +2509,8 @@ onUnmounted(() => {
                     }}
                   </span>
                 </span>
-                <button
-                  v-if="showChorusJump"
-                  type="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-white/18 text-white/95 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0"
-                  @click.stop="jumpToChorus"
-                >
-                  <Icon :icon="iconSparkles" class="w-2.5 h-2.5" />
-                  <span>{{ t('np.chorusJump') }}</span>
-                </button>
               </div>
-              <span>-{{ fmtTime(displayRemainingMs) }}</span>
+              <span class="shrink-0">-{{ fmtTime(displayRemainingMs) }}</span>
             </div>
           </div>
 
@@ -2453,7 +2547,7 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Clean Monochrome Footer Tools + Plugin Footer Actions (max 2) -->
+          <!-- Lyrics, available output controls and queue -->
           <div class="np-footer-bar">
             <button
               type="button"
@@ -2463,15 +2557,6 @@ onUnmounted(() => {
               @click="toggleMode('lyrics')"
             >
               <Icon :icon="iconMessageQuote" class="w-6 h-6" />
-            </button>
-
-            <button
-              type="button"
-              class="np-tool-btn am-tap"
-              :aria-label="t('np.comments')"
-              @click="ui.openSongComments(player.currentSong, 'comments')"
-            >
-              <Icon :icon="iconMessageCircle" class="w-6 h-6" />
             </button>
 
             <button
@@ -2491,13 +2576,12 @@ onUnmounted(() => {
             </button>
 
             <button
-              v-if="plugins.hasDeviceConnectCapability"
               type="button"
               class="np-tool-btn relative am-tap"
               :class="{ 'is-on': ui.connectSheetOpen, 'text-white': connect.hasLivePeers && !ui.connectSheetOpen }"
-              aria-label="弥音接力"
+              :aria-label="plugins.hasDeviceConnectCapability ? '弥音接力' : t('audio.sheetTitle')"
               data-np-connect-btn
-              @click="ui.openConnectSheet()"
+              @click="handleFooterConnectAction"
             >
               <Icon :icon="iconDevices" class="w-6 h-6" />
               <span
@@ -2574,7 +2658,7 @@ onUnmounted(() => {
             <div class="np-tablet-left">
               <!-- Intrinsic 1:1 Cover Artwork (Chromium 80+ safe padding-top square, zero aspect-ratio) -->
               <div class="np-tablet-art-shell" @click="onTabletCoverTap">
-                <div class="np-tablet-art-box">
+                <div class="np-tablet-art-box" :class="{ 'is-paused-depth': !player.isPlaying }">
                   <img
                     v-if="displayedCoverUrl"
                     :src="displayedCoverUrl"
@@ -2964,7 +3048,6 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <AudioSignalChainSheet :open="signalChainOpen" @close="signalChainOpen = false" />
     </div>
   </Transition>
 </template>
@@ -3079,6 +3162,18 @@ onUnmounted(() => {
   border: 0.5px solid var(--lg-fluid-btn-border);
 }
 
+.np-glass-chip-active {
+  background: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.np-glass-chip-lit {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.96);
+  color: #101420;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
 .np-stage-host {
   position: relative;
   flex: 1;
@@ -3100,7 +3195,10 @@ onUnmounted(() => {
   overflow: hidden;
   background: rgba(255, 255, 255, 0.08);
   transform-origin: center center;
-  box-shadow: 0 24px 58px rgba(0, 0, 0, 0.48), 0 8px 20px rgba(0, 0, 0, 0.28);
+  box-shadow:
+    0 28px 68px rgba(0, 0, 0, 0.54),
+    0 10px 26px rgba(0, 0, 0, 0.32),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14);
   transition: none;
   will-change: transform, opacity;
   backface-visibility: hidden;
@@ -3109,9 +3207,9 @@ onUnmounted(() => {
 
 .np-shared-artwork.is-center-slot:not(.is-ring-locked) {
   transition:
-    transform 390ms var(--spring-ease),
+    transform 440ms var(--spring-ease),
     opacity 220ms ease,
-    box-shadow 360ms var(--spring-ease);
+    box-shadow 440ms var(--spring-ease);
 }
 
 .np-shared-artwork.is-ring-locked,
@@ -3120,7 +3218,10 @@ onUnmounted(() => {
 }
 
 .np-shared-artwork.is-paused-depth {
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.18);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
 .np-mini-header {
@@ -3132,8 +3233,8 @@ onUnmounted(() => {
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 24px 8px;
+  gap: 10px;
+  padding: 6px 20px 8px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -3227,7 +3328,7 @@ onUnmounted(() => {
 
 .np-pane-lyrics {
   padding-top: 68px;
-  padding-bottom: calc(var(--safe-bottom) + 210px);
+  padding-bottom: calc(var(--safe-bottom) + 198px);
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0px,
@@ -3250,11 +3351,11 @@ onUnmounted(() => {
 }
 
 .np-pane-lyrics.is-appearance-open {
-  padding-bottom: calc(var(--safe-bottom) + 46vh);
+  padding-bottom: calc(var(--safe-bottom) + 34vh);
 }
 
 .np-pane-queue {
-  padding-bottom: calc(var(--safe-bottom) + 196px);
+  padding-bottom: calc(var(--safe-bottom) + 188px);
 }
 
 .np-pane.is-active {
@@ -3273,8 +3374,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 16px;
-  padding: 8px 28px calc(var(--safe-bottom) + 202px);
+  gap: 18px;
+  padding: 8px 28px calc(var(--safe-bottom) + 196px);
 }
 
 .np-artwork-wrap {
@@ -3391,6 +3492,36 @@ onUnmounted(() => {
   justify-content: center;
 }
 
+.np-mini-circle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.np-bare-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms var(--spring-ease);
+}
+
+.np-bare-icon-btn.is-active-bare {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
 .np-controls {
   position: absolute;
   left: 0;
@@ -3461,11 +3592,24 @@ onUnmounted(() => {
   border-radius: 999px;
 }
 
+.np-audio-badge {
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  max-width: 168px;
+}
+
 .np-transport {
   display: flex;
   align-items: center;
   justify-content: space-evenly;
-  margin: 10px 0 12px;
+  margin: 12px 0 10px;
 }
 
 .np-skip-btn,
@@ -3639,7 +3783,22 @@ onUnmounted(() => {
   border-radius: 22px;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.44), 0 6px 16px rgba(0, 0, 0, 0.26);
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.48),
+    0 8px 20px rgba(0, 0, 0, 0.28),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  transform: scale3d(1, 1, 1);
+  transition:
+    transform 440ms var(--spring-ease),
+    box-shadow 440ms var(--spring-ease);
+}
+
+.np-tablet-art-box.is-paused-depth {
+  transform: scale3d(0.85, 0.85, 1);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
 .np-tablet-right {

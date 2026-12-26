@@ -1,83 +1,22 @@
 package com.yinnho.upnpcast.internal.util
 
-import com.yinnho.upnpcast.CastOptions
-
-/**
- * DIDL-Lite metadata construction for AVTransport SetAVTransportURI
- *
- * [CastOptions.metadata] is sent verbatim when provided. Otherwise the
- * metadata is generated, honoring the mimeType/upnpClass overrides and
- * attaching the subtitle resource when [CastOptions.subtitleUri] is set
- * (the Samsung `sec:SubtitleUri` extension is included as well).
- */
+/** DIDL-Lite for direct audio. The caller has already selected the stream MIME. */
 internal object MetadataBuilder {
+    fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;")
+        .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 
-    private fun escapeXmlBasic(text: String): String {
-        return text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-    }
-
-    private fun escapeXmlContent(text: String): String {
-        return escapeXmlBasic(text)
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
-    }
-
-    private fun escapeXmlUrl(url: String): String = escapeXmlBasic(url)
-
-    fun detectMimeType(url: String): String {
-        val clean = url.substringBefore('#').substringBefore('?')
-        val ext = clean.substringAfterLast('/').substringAfterLast('.', "").lowercase()
-        return when (ext) {
-            "mp3" -> "audio/mpeg"
-            "flac" -> "audio/flac"
-            "m4a", "aac" -> "audio/mp4"
-            "ogg", "oga" -> "audio/ogg"
-            "wav" -> "audio/wav"
-            "mkv" -> "video/x-matroska"
-            "m3u8" -> "application/vnd.apple.mpegurl"
-            "mp4", "m4v", "mov" -> "video/mp4"
-            else -> "video/mp4"
-        }
-    }
-
-    fun build(
-        title: String,
-        episodeLabel: String = "",
-        mediaUrl: String = "",
-        options: CastOptions = CastOptions()
-    ): String {
-        options.metadata?.let { return it }
-
-        val displayTitle = if (episodeLabel.isNotEmpty()) "$title - $episodeLabel" else title
-        val safeDisplayTitle = escapeXmlContent(displayTitle)
-        val safeMediaUrl = escapeXmlUrl(mediaUrl)
-
-        val mediaType = options.mimeType ?: detectMimeType(mediaUrl)
-
-        val upnpClass = options.upnpClass ?: if (mediaType.startsWith("video") || mediaType.contains("mpegurl")) {
-            "object.item.videoItem"
-        } else {
-            "object.item.audioItem.musicTrack"
-        }
-
-        val safeSubtitleUri = options.subtitleUri?.let { escapeXmlUrl(it) }
-        val subtitleRes = safeSubtitleUri
-            ?.let { "\n        <res protocolInfo=\"http-get:*:${options.subtitleMimeType}:*\">$it</res>" }
-            ?: ""
-        val subtitleElement = safeSubtitleUri
-            ?.let { "\n        <sec:SubtitleUri>$it</sec:SubtitleUri>" }
-            ?: ""
-        val secNamespace = if (safeSubtitleUri != null) " xmlns:sec=\"http://www.samsung.com/sec/\"" else ""
-
-        return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"$secNamespace>
-    <item id="1" parentID="0" restricted="1">
-        <dc:title>$safeDisplayTitle</dc:title>
-        <upnp:class>$upnpClass</upnp:class>$subtitleElement
-        <res protocolInfo="http-get:*:$mediaType:*">$safeMediaUrl</res>$subtitleRes
-    </item>
-</DIDL-Lite>"""
+    fun build(title: String, mediaUrl: String, mimeType: String): String {
+        val name = escape(title)
+        val url = escape(mediaUrl)
+        val mime = escape(mimeType)
+        return """
+            <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+                <item id="1" parentID="0" restricted="1">
+                    <dc:title>$name</dc:title>
+                    <upnp:class>object.item.audioItem.musicTrack</upnp:class>
+                    <res protocolInfo="http-get:*:$mime:*">$url</res>
+                </item>
+            </DIDL-Lite>
+        """.trimIndent()
     }
 }

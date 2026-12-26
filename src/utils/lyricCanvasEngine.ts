@@ -511,8 +511,9 @@ export interface CanvasRenderParams {
 }
 
 /**
- * Coda KaraokeLyricLine-inspired long-tone emphasis for sustained karaoke syllables (>= 650ms):
- * gently lifts the active sustained word by up to -2.2px and adds a soft luminous halo.
+ * Subtle long-tone luminous glow envelope for sustained karaoke syllables (>= 650ms).
+ * Vertical displacement is strictly 0px (`liftPx: 0`) so characters are always rendered at
+ * one exact pixel position — physically preventing double-image vertical ghosting.
  */
 export function computeWordLongToneLiftAndGlow(
   token: Pick<CanvasLyricToken, 'startMs' | 'durationMs'>,
@@ -523,12 +524,11 @@ export function computeWordLongToneLiftAndGlow(
   const elapsed = nowMs - token.startMs;
   if (elapsed <= 0 || elapsed >= dur + 220) return { liftPx: 0, glowAlpha: 0 };
   const p = Math.max(0, Math.min(1, elapsed / dur));
-  // Smooth bell envelope that rises through the sustained note and gently settles right after
   const sustainWave = elapsed <= dur ? Math.sin(Math.min(1, p) * Math.PI) : Math.max(0, 1 - (elapsed - dur) / 220) * 0.25;
   const strength = Math.min(1, (dur - 500) / 900);
   return {
-    liftPx: Number((-2.2 * sustainWave * strength).toFixed(2)),
-    glowAlpha: Number((0.58 * sustainWave * strength).toFixed(3)),
+    liftPx: 0,
+    glowAlpha: Number((0.42 * sustainWave * strength).toFixed(3)),
   };
 }
 
@@ -557,8 +557,9 @@ export function computeCascadeLineOffsetPx(
 }
 
 /**
- * Coda-inspired progressive depth-of-field blur (px) by line distance from activeIndex.
- * Snaps cleanly to 0px while user is manually scrolling or hovering a line so inspection stays razor-sharp.
+ * Coda-inspired silky progressive depth-of-field blur (px) by line distance from activeIndex.
+ * Active line is strictly 0px razor-sharp; inactive lines gently melt into the luminous fluid
+ * cover mist, and snap cleanly to 0px whenever the user manually scrolls or hovers.
  */
 export function computeLineDepthBlurPx(
   index: number,
@@ -569,9 +570,9 @@ export function computeLineDepthBlurPx(
   if (userScrolling || isHovered || activeIndex < 0) return 0;
   const dist = Math.abs(index - activeIndex);
   if (dist === 0) return 0;
-  if (dist === 1) return 0.55;
-  if (dist === 2) return 1.3;
-  return 2.15;
+  if (dist === 1) return 1.1;
+  if (dist === 2) return 2.3;
+  return 3.5;
 }
 
 function formatLyricTimestamp(ms: number): string {
@@ -706,45 +707,71 @@ export function renderLyricCanvas(params: CanvasRenderParams): void {
         ctx.fillText(row.text, row.x, screenY + row.y);
       }
 
-      // Pass 2: Pure crisp left-to-right clipped sweep per wrapped row + Coda long-tone lift & glow
-      const enableLongTone = params.longToneEmphasis !== false;
+      // Pass 2: Pure crisp left-to-right clipped sweep per wrapped row — zero extra text pass so every
+      // glyph renders at ONE exact pixel position (100% physically impossible to vertically ghost).
+      const enableLongTone = params.longToneEmphasis !== false && !isLight;
       ctx.fillStyle = `rgba(${activeInkRgb}, ${Math.min(1, baseAlpha).toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         const sweepW = computeRowKaraokeSweepWidth(row, nowMs);
         if (sweepW <= 0.25) continue;
+
+        let rowGlowAlpha = 0;
+        if (enableLongTone) {
+          for (let ti = 0; ti < row.tokens.length; ti += 1) {
+            const tok = row.tokens[ti];
+            if (tok.durationMs < 650) continue;
+            const lt = computeWordLongToneLiftAndGlow(tok, nowMs);
+            if (lt.glowAlpha > rowGlowAlpha) rowGlowAlpha = lt.glowAlpha;
+          }
+        }
+
+        const hasGlow = rowGlowAlpha > 0.02;
         if (sweepW >= row.width - 0.25) {
+          ctx.save();
+          if (hasGlow) {
+            ctx.shadowColor = `rgba(${activeInkRgb}, ${(rowGlowAlpha * 0.85).toFixed(3)})`;
+            ctx.shadowBlur = 10;
+          } else if (!isLight) {
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+            ctx.shadowBlur = 8;
+          }
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
           ctx.fillText(row.text, row.x, screenY + row.y);
+          ctx.restore();
         } else {
           ctx.save();
           ctx.beginPath();
           ctx.rect(row.x - 1, screenY + row.y - 4, sweepW + 1, row.lineHeight + 8);
           ctx.clip();
+          if (hasGlow) {
+            ctx.shadowColor = `rgba(${activeInkRgb}, ${(rowGlowAlpha * 0.85).toFixed(3)})`;
+            ctx.shadowBlur = 10;
+          } else if (!isLight) {
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.22)';
+            ctx.shadowBlur = 7;
+          }
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
           ctx.fillText(row.text, row.x, screenY + row.y);
           ctx.restore();
         }
-        // Subtle luminous lift halo on currently sustained long-tone words (>= 650ms)
-        if (enableLongTone && !isLight) {
-          for (let ti = 0; ti < row.tokens.length; ti += 1) {
-            const tok = row.tokens[ti];
-            if (tok.durationMs < 650) continue;
-            const lt = computeWordLongToneLiftAndGlow(tok, nowMs);
-            if (lt.glowAlpha <= 0.02) continue;
-            ctx.save();
-            ctx.shadowColor = `rgba(${activeInkRgb}, ${lt.glowAlpha.toFixed(3)})`;
-            ctx.shadowBlur = 12;
-            ctx.fillStyle = `rgba(${activeInkRgb}, ${Math.min(1, 0.72 + lt.glowAlpha * 0.45).toFixed(3)})`;
-            ctx.fillText(tok.text, tok.x, screenY + row.y + lt.liftPx);
-            ctx.restore();
-          }
-        }
       }
     } else {
+      ctx.save();
+      if (isActive && !isLight) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+      }
       ctx.fillStyle = `rgba(${isActive ? activeInkRgb : inkRgb}, ${baseAlpha.toFixed(3)})`;
       for (let r = 0; r < line.mainRows.length; r += 1) {
         const row = line.mainRows[r];
         ctx.fillText(row.text, row.x, screenY + row.y);
       }
+      ctx.restore();
     }
 
     const mainHeightPx = Math.max(metrics.mainLineHeight, line.mainRows.length * metrics.mainLineHeight);

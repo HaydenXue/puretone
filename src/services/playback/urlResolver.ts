@@ -67,8 +67,110 @@ export function isLanNasAudioUri(url?: string | null): boolean {
   );
 }
 
+export function isDirectLiveStreamSong(song?: Partial<Song> | null): boolean {
+  if (!song) return false;
+  const clean = String(song.resolvedUrl || '').trim();
+  if (!/^https?:\/\//i.test(clean)) return false;
+  if (song.isLiveStream === true) return true;
+  if (song.sourcePluginId === 'melune-radio-ambience') return true;
+  if (/^radio:/i.test(String(song.id || '').trim())) return true;
+  return false;
+}
+
 export function isDirectAudioUri(url?: string | null): boolean {
   return isLocalAudioUri(url) || isLanNasAudioUri(url);
+}
+
+const FALLBACK_NOISE_RE = /(?:伴奏|纯音乐|消音|卡拉\s*ok|ktv|instrumental|off\s*vocal|backing\s*track|karaoke|翻唱|cover|dj版|dj\s*remix|串烧)/i;
+
+function normalizeMatchText(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\u3000\s]+/g, ' ')
+    .replace(/[（(][^）)]*[）)]/g, ' ')
+    .replace(/[·•\-_/／,，&、!！?？'"“”‘’【】[\]]+/g, ' ')
+    .trim();
+}
+
+export function scoreCrossSourceCatalogMatch(target: Song, cand: Song): number {
+  const tRaw = String(target.title || '').trim();
+  const cRaw = String(cand.title || '').trim();
+  if (!tRaw || !cRaw || !cand.hash) return 0;
+
+  // Reject accompany / cover / DJ variants unless explicitly requested
+  if (!FALLBACK_NOISE_RE.test(tRaw) && FALLBACK_NOISE_RE.test(cRaw)) {
+    return 0;
+  }
+
+  const tNorm = normalizeMatchText(tRaw);
+  const cNorm = normalizeMatchText(cRaw);
+  if (!tNorm || !cNorm) return 0;
+
+  let titleScore = 0;
+  if (tNorm === cNorm || tRaw.toLowerCase() === cRaw.toLowerCase()) {
+    titleScore = 0.62;
+  } else if (cNorm.includes(tNorm) || tNorm.includes(cNorm)) {
+    const ratio = Math.min(tNorm.length, cNorm.length) / Math.max(1, Math.max(tNorm.length, cNorm.length));
+    titleScore = 0.36 + ratio * 0.22;
+  } else {
+    return 0;
+  }
+
+  const targetArtists = String(target.artist || '')
+    .toLowerCase()
+    .split(/[/／、,&，]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 1);
+  const candArtist = String(cand.artist || '').toLowerCase();
+  let artistScore = 0;
+  if (targetArtists.length > 0 && candArtist) {
+    const matched = targetArtists.some((a) => candArtist.includes(a) || a.includes(candArtist));
+    artistScore = matched ? 0.28 : 0;
+  } else {
+    artistScore = 0.1;
+  }
+
+  let durScore = 0.05;
+  const tDur = Number(target.duration || 0);
+  const cDur = Number(cand.duration || 0);
+  if (tDur >= 30 && cDur >= 30) {
+    const diff = Math.abs(tDur - cDur);
+    if (diff <= 4) durScore = 0.14;
+    else if (diff <= 12) durScore = 0.08;
+    else if (diff >= 35) durScore = -0.22;
+  }
+
+  // Prefer matching Live vs Studio version when explicitly marked in title
+  const wantLive = /\blive\b|现场/i.test(tRaw);
+  const isLive = /\blive\b|现场/i.test(cRaw);
+  const versionAdjust = wantLive === isLive ? 0.04 : -0.06;
+
+  return Math.max(0, titleScore + artistScore + durScore + versionAdjust);
+}
+
+async function findBestKuGouCatalogMatch(song: Song): Promise<Song | null> {
+  const title = String(song.title || '').trim();
+  if (!title) return null;
+  const primaryArtist = String(song.artist || '')
+    .split(/[/／、,&，]+/)[0]
+    ?.trim();
+  const query = primaryArtist ? `${title} ${primaryArtist}` : title;
+  try {
+    const res = await kugouApi.searchSongs(query, 1, 8);
+    const list = Array.isArray(res?.songs) ? res.songs : [];
+    let best: Song | null = null;
+    let bestScore = 0;
+    for (const cand of list) {
+      const sc = scoreCrossSourceCatalogMatch(song, cand);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = cand;
+      }
+    }
+    return best && bestScore >= 0.58 ? best : null;
+  } catch {
+    return null;
+  }
 }
 
 export function classifyAudioSourceBucket(sourceTag?: string, isUnblocked?: boolean): string {
@@ -569,6 +671,21 @@ export async function resolvePlayableStream(
     };
   }
 
+  // 0-live. Direct HTTP live radio / ambience stream fast-path (e.g. melune-radio-ambience)
+  if (isDirectLiveStreamSong(song)) {
+    const liveQuality: AudioQuality = song.resolvedQuality || '320';
+    return {
+      url: song.resolvedUrl!.trim(),
+      quality: liveQuality,
+      sourceTag: String(song.sourceTag || '').trim() || '开源电台 · 直播',
+      headers: song.resolvedHeaders || { 'User-Agent': 'MELUNE-Radio/1.1', 'Icy-MetaData': '1' },
+      isUnblocked: true,
+      cacheKey: undefined,
+      availableQualities: [liveQuality],
+      qualityCapReason: '24 小时实时网络直播流',
+    };
+  }
+
   const hasPluginResolver = pluginRuntime.hasAudioResolvers();
   const enablePluginFallback = options.enableUnblock !== false && hasPluginResolver;
   const forcePluginFallback = Boolean(options.forceUnblock) && hasPluginResolver;
@@ -689,9 +806,12 @@ export async function resolvePlayableStream(
   const postKugouPlugins = rawPriority.filter((pid) => pid && pid !== 'kugou');
 
   // 0c. Origin-First: tracks played directly from a music-source search tab or plugin page
-  // try their originating plugin's direct stream resolver FIRST before falling back globally.
+  // try their originating plugin's direct stream resolver FIRST before falling back cleanly.
+  const LX_ADAPTER_ID = 'melune-lx-source-adapter';
   const originPluginId = String(song.sourcePluginId || '').trim();
+  const attemptedPluginIds: string[] = [];
   if (!forcePluginFallback && originPluginId && pluginRuntime.hasAudioResolver(originPluginId)) {
+    attemptedPluginIds.push(originPluginId);
     const originResolved = await pluginRuntime.resolveFallbackAudio(song, preferredQuality, {
       onlyPluginId: originPluginId,
     });
@@ -708,11 +828,40 @@ export async function resolvePlayableStream(
     }
   }
 
+  // 0c-lx. Cross-source relay for external workspace tracks (e.g. QQ / NetEase track where origin had no full stream):
+  // Immediately relay to user's LX Custom Source Adapter FIRST (before falling back to Built-in KuGou & other sources).
+  const isExternalOriginTrack =
+    !song.hash && (Boolean(originPluginId) || /^(?:ncm|qqm|qishui|omni|kw|mg)_/i.test(String(song.id || '')));
+  if (
+    !forcePluginFallback &&
+    enablePluginFallback &&
+    isExternalOriginTrack &&
+    !attemptedPluginIds.includes(LX_ADAPTER_ID) &&
+    pluginRuntime.hasAudioResolver(LX_ADAPTER_ID)
+  ) {
+    attemptedPluginIds.push(LX_ADAPTER_ID);
+    const lxResolved = await pluginRuntime.resolveFallbackAudio(song, preferredQuality, {
+      onlyPluginId: LX_ADAPTER_ID,
+    });
+    if (lxResolved) {
+      const res: ResolvedStream = {
+        ...lxResolved,
+        isUnblocked: true,
+        cacheKey: buildAudioCacheKey(song, lxResolved.quality, lxResolved.sourceTag, true),
+        availableQualities: qualitiesUpTo(lxResolved.quality),
+        qualityCapReason: `已由自定义音源「${lxResolved.sourceTag || '洛雪扩展'}」接力播放 · ${formatQualityShortName(lxResolved.quality)}`,
+      };
+      setCachedResolvedStream(song, preferredQuality, res);
+      return res;
+    }
+  }
+
   // 0d. Free-Order Priority: if user explicitly moved external music source(s) ABOVE KuGou,
   // try those promoted source plugins in exact user order BEFORE KuGou catalog.
   if (!forcePluginFallback && enablePluginFallback && preKugouPlugins.length > 0) {
     for (const pid of preKugouPlugins) {
-      if (pid === originPluginId || !pluginRuntime.hasAudioResolver(pid)) continue;
+      if (attemptedPluginIds.includes(pid) || !pluginRuntime.hasAudioResolver(pid)) continue;
+      attemptedPluginIds.push(pid);
       const preResolved = await pluginRuntime.resolveFallbackAudio(song, preferredQuality, {
         onlyPluginId: pid,
       });
@@ -733,21 +882,41 @@ export async function resolvePlayableStream(
   // 1. Official KuGou catalog resolution
   // Never blindly skip official probes on `song.isGray` — KuGou Concept Edition allows
   // favorited no-copyright tracks to unlock natively via `ppage_id=356753938`!
+  // For external workspace tracks without a KuGou hash (e.g. QQ / NetEase), auto-match KuGou
+  // by title + artist + duration so any song playable in the built-in library ALSO plays seamlessly!
   let fallbackTrial: ResolvedStream | null = null;
   const skipOfficialRetries = forcePluginFallback;
+  let effectiveSongForKuGou: Song = song;
+  let matchedExternalToKuGou = false;
 
-  if (song.hash && !skipOfficialRetries) {
+  if (!effectiveSongForKuGou.hash && !skipOfficialRetries && effectiveSongForKuGou.title?.trim()) {
+    const kgHit = await findBestKuGouCatalogMatch(effectiveSongForKuGou);
+    if (kgHit && kgHit.hash) {
+      effectiveSongForKuGou = {
+        ...effectiveSongForKuGou,
+        hash: kgHit.hash,
+        hash320: kgHit.hash320,
+        hashFlac: kgHit.hashFlac,
+        hashHigh: kgHit.hashHigh,
+        albumId: kgHit.albumId || effectiveSongForKuGou.albumId,
+        mixSongId: kgHit.mixSongId || effectiveSongForKuGou.mixSongId,
+      };
+      matchedExternalToKuGou = true;
+    }
+  }
+
+  if (effectiveSongForKuGou.hash && !skipOfficialRetries) {
     let hashes: ExtractedQualityHashes = {
-      high: cleanHash(song.hashHigh),
-      flac: cleanHash(song.hashFlac),
-      mp3320: cleanHash(song.hash320),
-      mp3128: cleanHash(song.hash),
+      high: cleanHash(effectiveSongForKuGou.hashHigh),
+      flac: cleanHash(effectiveSongForKuGou.hashFlac),
+      mp3320: cleanHash(effectiveSongForKuGou.hash320),
+      mp3128: cleanHash(effectiveSongForKuGou.hash),
     };
 
     let privResolved = false;
-    let catalogHash = song.hash;
+    let catalogHash = effectiveSongForKuGou.hash;
     try {
-      const priv = await kugouApi.getSongPrivilegeLite(catalogHash, song.albumId);
+      const priv = await kugouApi.getSongPrivilegeLite(catalogHash, effectiveSongForKuGou.albumId);
       if (priv?.body) {
         const firstRec = Array.isArray(priv.body?.data) ? priv.body.data[0] : priv.body?.data;
         const goods = Array.isArray(firstRec?.relate_goods) ? firstRec.relate_goods : [];
@@ -755,30 +924,39 @@ export async function resolvePlayableStream(
         if (Number(firstRec?._errno) === 6 && goods.length === 0) {
           try {
             const probeRes = await kugouApi.getSongUrl(catalogHash, '', {
-              albumId: song.albumId,
-              albumAudioId: song.mixSongId,
+              albumId: effectiveSongForKuGou.albumId,
+              albumAudioId: effectiveSongForKuGou.mixSongId,
             });
             const probeUrls = extractUrlsFromPayload(probeRes?.body);
             const recoveredHash = cleanHash(probeRes?.body?.hash ?? probeRes?.body?.data?.hash);
             if (recoveredHash && recoveredHash.toLowerCase() !== catalogHash.toLowerCase()) {
               catalogHash = recoveredHash;
-              const refreshedPriv = await kugouApi.getSongPrivilegeLite(catalogHash, song.albumId);
+              const refreshedPriv = await kugouApi.getSongPrivilegeLite(catalogHash, effectiveSongForKuGou.albumId);
               if (refreshedPriv?.body) {
-                hashes = extractQualityHashesFromPrivilege(refreshedPriv.body, { ...song, hash: catalogHash });
+                hashes = extractQualityHashesFromPrivilege(refreshedPriv.body, {
+                  ...effectiveSongForKuGou,
+                  hash: catalogHash,
+                });
                 privResolved = true;
               }
             } else if (
               preferredQuality === '128' &&
               probeUrls.length > 0 &&
-              !isTrialSnippet(probeRes?.body, song.duration, '128', probeUrls[0])
+              !isTrialSnippet(probeRes?.body, effectiveSongForKuGou.duration, '128', probeUrls[0])
             ) {
-              const verified = formatVerifiedQualityTag(probeRes?.body, '128', probeUrls[0], song.duration);
+              const verified = formatVerifiedQualityTag(
+                probeRes?.body,
+                '128',
+                probeUrls[0],
+                effectiveSongForKuGou.duration,
+              );
+              const tag = matchedExternalToKuGou ? `内置酷狗 · ${verified.sourceTag}` : verified.sourceTag;
               const recoveredStream: ResolvedStream = {
                 url: probeUrls[0],
                 quality: verified.quality,
-                sourceTag: verified.sourceTag,
-                isUnblocked: false,
-                cacheKey: buildAudioCacheKey(song, verified.quality, verified.sourceTag, false),
+                sourceTag: tag,
+                isUnblocked: matchedExternalToKuGou,
+                cacheKey: buildAudioCacheKey(song, verified.quality, tag, matchedExternalToKuGou),
                 availableQualities: [verified.quality],
               };
               setCachedResolvedStream(song, preferredQuality, recoveredStream);
@@ -789,7 +967,7 @@ export async function resolvePlayableStream(
           }
         }
         if (!privResolved) {
-          hashes = extractQualityHashesFromPrivilege(priv.body, { ...song, hash: catalogHash });
+          hashes = extractQualityHashesFromPrivilege(priv.body, { ...effectiveSongForKuGou, hash: catalogHash });
           privResolved = true;
         }
       }
@@ -836,7 +1014,7 @@ export async function resolvePlayableStream(
     pushAttempt(catalogHash, '', '128', false);
     pushAttempt(catalogHash, '128', '128', true);
 
-    const urlMetaOpts = { albumId: song.albumId, albumAudioId: song.mixSongId };
+    const urlMetaOpts = { albumId: effectiveSongForKuGou.albumId, albumAudioId: effectiveSongForKuGou.mixSongId };
     const desiredRank = QUALITY_TIER_RANK[preferredQuality] || 1;
     let bestOfficial: ResolvedStream | null = null;
     const probedTiers = new Set<AudioQuality>();
@@ -854,13 +1032,21 @@ export async function resolvePlayableStream(
         return !probedTiers.has(q);
       });
       let capReason: string | undefined;
-      if (winRank < desiredRank) {
+      if (matchedExternalToKuGou) {
+        capReason = `原平台受限 · 已自动由弥音内置曲库接力（${formatQualityShortName(winner.quality)}）`;
+      } else if (winRank < desiredRank) {
         capReason = sawBuyReject
           ? `该曲高音质需 VIP / 单曲权限 · 当前账号最高可播 ${formatQualityShortName(winner.quality)}`
           : `当前曲目实测最高下发 ${formatQualityShortName(winner.quality)}`;
       }
+      const finalTag =
+        matchedExternalToKuGou && !winner.sourceTag.startsWith('内置酷狗')
+          ? `内置酷狗 · ${winner.sourceTag}`
+          : winner.sourceTag;
       return {
         ...winner,
+        sourceTag: finalTag,
+        isUnblocked: matchedExternalToKuGou || winner.isUnblocked,
         availableQualities: honestAvail.length ? honestAvail : [winner.quality],
         qualityCapReason: capReason,
       };
@@ -870,7 +1056,9 @@ export async function resolvePlayableStream(
       probedTiers.add(attempt.label);
       try {
         const res = attempt.useNew
-          ? await kugouApi.getSongUrlNew(attempt.hash, attempt.quality, { albumAudioId: song.mixSongId })
+          ? await kugouApi.getSongUrlNew(attempt.hash, attempt.quality, {
+              albumAudioId: effectiveSongForKuGou.mixSongId,
+            })
           : await kugouApi.getSongUrl(attempt.hash, attempt.quality, urlMetaOpts);
         const chosenUrl = attempt.useNew
           ? pickPrivUrlForQuality(res?.body, attempt.label)
@@ -883,8 +1071,8 @@ export async function resolvePlayableStream(
           continue;
         }
 
-        const verified = formatVerifiedQualityTag(res?.body, attempt.label, chosenUrl, song.duration);
-        const trial = isTrialSnippet(res?.body, song.duration, verified.quality, chosenUrl);
+        const verified = formatVerifiedQualityTag(res?.body, attempt.label, chosenUrl, effectiveSongForKuGou.duration);
+        const trial = isTrialSnippet(res?.body, effectiveSongForKuGou.duration, verified.quality, chosenUrl);
         const effectiveAvail = availableQualities?.length
           ? Array.from(new Set<AudioQuality>([...availableQualities, verified.quality]))
           : undefined;
@@ -892,8 +1080,8 @@ export async function resolvePlayableStream(
           url: chosenUrl,
           quality: verified.quality,
           sourceTag: verified.sourceTag,
-          isUnblocked: false,
-          cacheKey: trial ? undefined : buildAudioCacheKey(song, verified.quality, verified.sourceTag, false),
+          isUnblocked: matchedExternalToKuGou,
+          cacheKey: trial ? undefined : buildAudioCacheKey(song, verified.quality, verified.sourceTag, matchedExternalToKuGou),
           availableQualities: effectiveAvail,
         };
         if (trial) {
@@ -935,24 +1123,30 @@ export async function resolvePlayableStream(
     // Must execute BEFORE external unblock plugins and BEFORE 30s trial snippets.
     try {
       const favUnlockRes = await kugouApi.getSongUrl(catalogHash, '', {
-        albumId: song.albumId,
-        albumAudioId: song.mixSongId,
+        albumId: effectiveSongForKuGou.albumId,
+        albumAudioId: effectiveSongForKuGou.mixSongId,
         ppageId: '356753938',
       });
       const favUrl = extractUrlsFromPayload(favUnlockRes?.body)[0] || '';
-      if (favUrl && !isTrialSnippet(favUnlockRes?.body, song.duration, '128', favUrl)) {
-        const verified = formatVerifiedQualityTag(favUnlockRes?.body, '128', favUrl, song.duration);
-        const tag = song.isGray ? `官方收藏解锁 · ${verified.sourceTag}` : verified.sourceTag;
+      if (favUrl && !isTrialSnippet(favUnlockRes?.body, effectiveSongForKuGou.duration, '128', favUrl)) {
+        const verified = formatVerifiedQualityTag(favUnlockRes?.body, '128', favUrl, effectiveSongForKuGou.duration);
+        const tag = matchedExternalToKuGou
+          ? `内置酷狗 · ${verified.sourceTag}`
+          : song.isGray
+            ? `官方收藏解锁 · ${verified.sourceTag}`
+            : verified.sourceTag;
         const unlocked: ResolvedStream = {
           url: favUrl,
           quality: verified.quality,
           sourceTag: tag,
-          isUnblocked: false,
-          cacheKey: buildAudioCacheKey(song, verified.quality, tag, false),
+          isUnblocked: matchedExternalToKuGou,
+          cacheKey: buildAudioCacheKey(song, verified.quality, tag, matchedExternalToKuGou),
           availableQualities: qualitiesUpTo(verified.quality),
-          qualityCapReason: song.isGray
-            ? `官方收藏解锁通道 · 当前最高 ${formatQualityShortName(verified.quality)}`
-            : undefined,
+          qualityCapReason: matchedExternalToKuGou
+            ? `原平台受限 · 已自动由弥音内置曲库接力（${formatQualityShortName(verified.quality)}）`
+            : song.isGray
+              ? `官方收藏解锁通道 · 当前最高 ${formatQualityShortName(verified.quality)}`
+              : undefined,
         };
         setCachedResolvedStream(song, preferredQuality, unlocked);
         return unlocked;
@@ -962,12 +1156,18 @@ export async function resolvePlayableStream(
     }
   }
 
-  // 2. Pluggable external audio.resolver extension hook (follows user's priority order!)
+  // 2. Pluggable external audio.resolver extension hook (prioritizes user's LX Custom Source ahead of generic fallback!)
   const isExternalPluginTrack =
-    !song.hash && (Boolean(originPluginId) || /^(?:ncm|qqm|qishui)_/i.test(String(song.id || '')));
+    !song.hash && (Boolean(originPluginId) || /^(?:ncm|qqm|qishui|omni|kw|mg)_/i.test(String(song.id || '')));
   if (enablePluginFallback || forcePluginFallback || (isExternalPluginTrack && hasPluginResolver)) {
+    const orderedPostPlugins = postKugouPlugins.length
+      ? postKugouPlugins
+      : pluginRuntime.hasAudioResolver(LX_ADAPTER_ID)
+        ? [LX_ADAPTER_ID]
+        : undefined;
     const resolvedExt = await pluginRuntime.resolveFallbackAudio(song, preferredQuality, {
-      priorityOrder: postKugouPlugins.length ? postKugouPlugins : undefined,
+      priorityOrder: orderedPostPlugins,
+      excludePluginIds: forcePluginFallback ? undefined : attemptedPluginIds,
     });
     if (resolvedExt) {
       const res: ResolvedStream = {

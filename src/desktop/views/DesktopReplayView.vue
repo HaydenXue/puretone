@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconUserPlus from '@iconify/icons-tabler/user-plus';
 import iconRefresh from '@iconify/icons-tabler/refresh';
@@ -14,18 +14,36 @@ import iconDevices from '@iconify/icons-tabler/devices';
 import type { AccountProfile } from '@/stores/accounts';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
+import { usePluginsStore } from '@/stores/plugins';
 import { useStatsStore, type SongPlayStat } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import ListeningStatsChart from '@/components/ListeningStatsChart.vue';
 import LoginDevicesSheet from '@/components/LoginDevicesSheet.vue';
+import SourceWorkspacePill from '@/components/SourceWorkspacePill.vue';
 
 const accounts = useAccountsStore();
 const player = usePlayerStore();
+const plugins = usePluginsStore();
 const stats = useStatsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 const loginDevicesOpen = ref(false);
+
+onMounted(() => {
+  if (plugins.activeWorkspace) {
+    void plugins.refreshActiveWorkspace(false);
+  }
+});
+
+watch(
+  () => plugins.activeWorkspaceKey,
+  (key) => {
+    if (key !== 'builtin') {
+      void plugins.refreshActiveWorkspace(false);
+    }
+  },
+);
 
 const active = computed(() => accounts.activeAccount);
 
@@ -161,6 +179,7 @@ async function onRefreshProfile() {
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
+          <SourceWorkspacePill align="right" />
           <button
             v-if="active"
             type="button"
@@ -193,8 +212,132 @@ async function onRefreshProfile() {
         </div>
       </header>
 
+      <!-- Active Source Workspace Profile Banner (when switched to a plugin workspace) -->
+      <section
+        v-if="plugins.activeWorkspace"
+        class="relative overflow-hidden rounded-[20px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)]"
+        data-desktop-workspace-profile-hero
+      >
+        <div
+          class="p-6 flex flex-wrap items-center justify-between gap-5 relative z-10"
+        >
+          <div class="flex items-center gap-4 min-w-0">
+            <div
+              class="w-[68px] h-[68px] rounded-full overflow-hidden shrink-0 ring-2 ring-[var(--dt-panel-border)] bg-[var(--bg-subtle)] shadow-sm flex items-center justify-center"
+              :style="
+                !plugins.workspaceProfile?.avatar && plugins.activeWorkspace.accentColor
+                  ? { backgroundColor: plugins.activeWorkspace.accentColor }
+                  : undefined
+              "
+            >
+              <img
+                v-if="plugins.workspaceProfile?.avatar"
+                :src="plugins.workspaceProfile.avatar"
+                alt=""
+                class="w-full h-full object-cover"
+              />
+              <span v-else class="text-2xl font-bold text-white">
+                {{ (plugins.workspaceProfile?.nickname || plugins.activeWorkspace.label).slice(0, 1) }}
+              </span>
+            </div>
+
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-[21px] font-bold tracking-tight text-[var(--text-primary)] truncate m-0">
+                  {{ plugins.workspaceProfile?.nickname || plugins.activeWorkspace.label }}
+                </h2>
+                <span
+                  v-if="plugins.workspaceProfile?.badge || plugins.activeWorkspace.badge"
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-white"
+                  :style="{ backgroundColor: plugins.activeWorkspace.accentColor || 'var(--accent)' }"
+                >
+                  {{ plugins.workspaceProfile?.badge || plugins.activeWorkspace.badge }}
+                </span>
+              </div>
+              <div class="text-[12.5px] text-[var(--text-secondary)] truncate">
+                {{ plugins.workspaceProfile?.subtitle || `${plugins.activeWorkspace.pluginName} 工作区档案` }}
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              class="dt-ghost-btn !rounded-full"
+              :disabled="plugins.workspaceLoading"
+              @click="plugins.refreshActiveWorkspace(true)"
+            >
+              <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.workspaceLoading }" />
+              <span>刷新</span>
+            </button>
+            <button
+              v-if="plugins.workspaceProfile?.secondaryAction"
+              type="button"
+              class="dt-ghost-btn !rounded-full"
+              @click="
+                plugins.dispatchActiveWorkspaceAction(
+                  plugins.workspaceProfile.secondaryAction.action,
+                  plugins.workspaceProfile.secondaryAction.payload,
+                )
+              "
+            >
+              {{ plugins.workspaceProfile.secondaryAction.label }}
+            </button>
+            <button
+              v-if="plugins.workspaceProfile?.primaryAction"
+              type="button"
+              class="dt-spring-press h-8.5 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer"
+              @click="
+                plugins.dispatchActiveWorkspaceAction(
+                  plugins.workspaceProfile.primaryAction.action,
+                  plugins.workspaceProfile.primaryAction.payload,
+                )
+              "
+            >
+              {{ plugins.workspaceProfile.primaryAction.label }}
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="plugins.workspaceProfile?.metrics?.length"
+          class="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] border-t border-[var(--dt-hairline)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--dt-hairline)]"
+        >
+          <div v-for="m in plugins.workspaceProfile.metrics" :key="m.label" class="px-6 py-3.5">
+            <div class="text-[11px] font-medium text-[var(--text-tertiary)]">{{ m.label }}</div>
+            <div class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] mt-0.5 tabular-nums">
+              {{ m.value }}
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="plugins.workspaceProfile?.playlists?.length"
+          class="px-6 py-4 border-t border-[var(--dt-hairline)] space-y-2.5"
+        >
+          <div class="text-[12px] font-semibold text-[var(--text-secondary)]">该工作区云端歌单</div>
+          <div class="flex gap-3 overflow-x-auto pb-1 dt-scroll">
+            <button
+              v-for="pl in plugins.workspaceProfile.playlists.slice(0, 12)"
+              :key="pl.id"
+              type="button"
+              class="w-[132px] shrink-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
+              @click="plugins.dispatchActiveWorkspaceAction(pl.action, pl.payload)"
+            >
+              <div class="w-[132px] h-[132px] rounded-[14px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] flex items-center justify-center">
+                <img v-if="pl.coverUrl" :src="pl.coverUrl" alt="" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform" />
+                <Icon v-else :icon="iconMusic" class="w-7 h-7 text-[var(--text-tertiary)]" />
+              </div>
+              <div class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate mt-1.5">{{ pl.title }}</div>
+              <div v-if="pl.subtitle" class="text-[11px] text-[var(--text-secondary)] truncate">{{ pl.subtitle }}</div>
+            </button>
+          </div>
+        </div>
+      </section>
+
       <!-- Apple ID Minimalist Editorial Profile Banner (Zero Gaudy Colored Boxes!) -->
       <section
+        v-else
         class="relative overflow-hidden rounded-[16px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)]"
         data-replay-identity-hero
       >

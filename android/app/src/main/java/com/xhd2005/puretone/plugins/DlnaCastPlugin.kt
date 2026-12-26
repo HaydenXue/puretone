@@ -16,6 +16,8 @@ import com.xhd2005.puretone.player.DlnaCastState
 import com.xhd2005.puretone.player.DlnaDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -79,6 +81,9 @@ class DlnaCastPlugin : Plugin() {
         put("errorCode", state.errorCode)
         put("errorMessage", state.errorMessage)
         put("trackSeq", state.trackSeq)
+        put("songId", state.songId)
+        put("reloadLocal", state.reloadLocal)
+        state.resumeLocal?.let { put("resumeLocal", it) }
         put("device", state.device?.let { deviceToJs(it) } ?: JSONObject.NULL)
     }
 
@@ -181,7 +186,12 @@ class DlnaCastPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun cast(call: PluginCall) {
+    fun cast(call: PluginCall) = submitTrack(call, switching = false)
+
+    @PluginMethod
+    fun switchTrack(call: PluginCall) = submitTrack(call, switching = true)
+
+    private fun submitTrack(call: PluginCall, switching: Boolean) {
         val ctrl = ensureController()
         if (!ctrl.isSupported()) {
             unsupportedResolve(call)
@@ -210,11 +220,16 @@ class DlnaCastPlugin : Plugin() {
             mimeTypeHint = call.getString("mimeType")?.trim().orEmpty(),
             headers = parseHeaders(call.getObject("headers")),
             isTrial = call.getBoolean("isTrial", false) ?: false,
+            songId = call.getString("songId").orEmpty(),
             trackSeq = call.getInt("trackSeq") ?: 0,
         )
         pluginScope.launch {
             try {
-                val result = ctrl.cast(request)
+                // An accepted renderer mutation must finish even if the WebView
+                // is recreated midway through SetAVTransportURI + Play.
+                val result = withContext(NonCancellable) {
+                    if (switching) ctrl.switchTrack(request) else ctrl.cast(request)
+                }
                 call.resolve(castResultToJs(result))
             } catch (e: Exception) {
                 call.resolve(
@@ -222,53 +237,6 @@ class DlnaCastPlugin : Plugin() {
                         .put("ok", false)
                         .put("errorCode", "CAST_FAILED")
                         .put("errorMessage", e.message ?: "投放失败"),
-                )
-            }
-        }
-    }
-
-    @PluginMethod
-    fun switchTrack(call: PluginCall) {
-        val ctrl = ensureController()
-        if (!ctrl.isSupported()) {
-            unsupportedResolve(call)
-            return
-        }
-        val device = parseDevice(call.getObject("device"))
-        val url = call.getString("url")?.trim().orEmpty()
-        val title = call.getString("title")?.trim().orEmpty()
-        if (device == null || url.isEmpty() || title.isEmpty()) {
-            call.resolve(
-                JSObject()
-                    .put("ok", false)
-                    .put("errorCode", "INVALID_REQUEST")
-                    .put("errorMessage", "投放参数不完整"),
-            )
-            return
-        }
-        val request = DlnaCastRequest(
-            device = device,
-            url = url,
-            title = title,
-            artist = call.getString("artist")?.trim().orEmpty(),
-            album = call.getString("album")?.trim().orEmpty(),
-            coverUrl = call.getString("coverUrl")?.trim().orEmpty(),
-            durationMs = call.getDouble("durationMs")?.toLong() ?: 0L,
-            mimeTypeHint = call.getString("mimeType")?.trim().orEmpty(),
-            headers = parseHeaders(call.getObject("headers")),
-            isTrial = call.getBoolean("isTrial", false) ?: false,
-            trackSeq = call.getInt("trackSeq") ?: 0,
-        )
-        pluginScope.launch {
-            try {
-                val result = ctrl.switchTrack(request)
-                call.resolve(castResultToJs(result))
-            } catch (e: Exception) {
-                call.resolve(
-                    JSObject()
-                        .put("ok", false)
-                        .put("errorCode", "CAST_FAILED")
-                        .put("errorMessage", e.message ?: "切换投放曲目失败"),
                 )
             }
         }
@@ -336,6 +304,7 @@ class DlnaCastPlugin : Plugin() {
             call.resolve(
                 JSObject()
                     .put("ok", ok)
+                    .put("errorMessage", if (ok) "" else "音量调节失败，请检查设备")
                     .put("state", stateToJs(ctrl.currentState)),
             )
         }
@@ -350,13 +319,15 @@ class DlnaCastPlugin : Plugin() {
         }
         pluginScope.launch {
             val ok = try {
-                ctrl.disconnect()
+                ctrl.disconnect(call.getBoolean("resumeLocal"))
             } catch (_: Exception) {
                 false
             }
             call.resolve(
                 JSObject()
-                    .put("ok", true)
+                    .put("ok", ok)
+                    .put("errorCode", if (ok) "" else "DISCONNECT_FAILED")
+                    .put("errorMessage", if (ok) "" else "断开投放失败，请重试")
                     .put("state", stateToJs(ctrl.currentState)),
             )
         }

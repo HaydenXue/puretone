@@ -58,7 +58,7 @@
   --dt-panel-shadow: 0 8px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --dt-window-bg: #07080b;
   --dt-canvas-bg: rgba(17, 19, 25, 0.86);
-  --dt-canvas-solid: #16171c;
+  --dt-canvas-solid: #101218;
   --dt-sidebar-bg: rgba(20, 22, 30, 0.72);
   --dt-inspector-bg: rgba(20, 22, 30, 0.76);
   --dt-dock-bg: var(--lg-capsule-bg, rgba(24, 26, 34, 0.88));
@@ -282,24 +282,32 @@ html.dark[data-liquid-glass="liquid"] {
   --dt-dock-bg: rgba(26, 29, 40, 0.72);
 }
 
+/* macOS 26 Tahoe Layered Crystal Glass Hierarchy:
+   - Floating Dock / Popovers: 30-38% ultra-clear crystal refraction
+   - Sidebars & Right Inspector: 42-50% translucent mist letting cover aura glow through
+   - Main Reading Canvas: 76-82% airy clean surface for effortless long reading */
 html[data-liquid-glass="crystal"] {
-  --lg-blur: 32px;
+  --lg-blur: 28px;
   --lg-sat: 235%;
-  --dt-ambient-opacity: 0.28;
-  --dt-panel-bg: rgba(255, 255, 255, 0.76);
-  --dt-sidebar-bg: rgba(255, 255, 255, 0.56);
-  --dt-inspector-bg: rgba(255, 255, 255, 0.62);
-  --dt-dock-bg: rgba(255, 255, 255, 0.62);
+  --dt-ambient-opacity: 0.34;
+  --dt-panel-bg: rgba(255, 255, 255, 0.78);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.44);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.48);
+  --dt-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.54) 0%, rgba(244, 249, 255, 0.42) 52%, rgba(255, 255, 255, 0.48) 100%);
+  --dt-glass-popover-bg: rgba(252, 253, 255, 0.74);
   --dt-glass-card-bg: rgba(255, 255, 255, 0.54);
+  --dt-panel-border: rgba(255, 255, 255, 0.72);
 }
 
 html.dark[data-liquid-glass="crystal"] {
-  --dt-ambient-opacity: 0.38;
-  --dt-panel-bg: rgba(15, 17, 24, 0.72);
-  --dt-sidebar-bg: rgba(18, 20, 30, 0.56);
-  --dt-inspector-bg: rgba(18, 20, 30, 0.60);
-  --dt-dock-bg: rgba(24, 27, 40, 0.58);
-  --dt-glass-card-bg: rgba(255, 255, 255, 0.072);
+  --dt-ambient-opacity: 0.42;
+  --dt-panel-bg: rgba(15, 17, 24, 0.78);
+  --dt-sidebar-bg: rgba(18, 21, 32, 0.44);
+  --dt-inspector-bg: rgba(18, 21, 32, 0.48);
+  --dt-dock-bg: linear-gradient(180deg, rgba(38, 44, 66, 0.52) 0%, rgba(18, 21, 34, 0.40) 52%, rgba(28, 33, 50, 0.46) 100%);
+  --dt-glass-popover-bg: rgba(20, 24, 36, 0.72);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.068);
+  --dt-panel-border: rgba(255, 255, 255, 0.14);
 }
 
 /* Apple Music subtle dynamic top ambient wash inside rounded canvas views */
@@ -1226,16 +1234,28 @@ body.is-lyrics-overlay-window #app {
   overflow: hidden !important;
 }
 
-/* Liquid Glass Off = Ultra Low-GPU Power Saver Mode (Issue #37)
+/* Liquid Glass Off = Ultra Low-GPU Power Saver Mode (Issue #37 / #101)
    Disables ALL backdrop-filter blurs, SVG refraction filters, and continuous ambient GPU animations */
 .dt-low-gpu .dt-sidebar,
 .dt-low-gpu .dt-player-dock,
 .dt-low-gpu .dt-dock-glass,
 .dt-low-gpu .dt-inspector,
+.dt-low-gpu .dt-inspector-panel,
+.dt-low-gpu .dt-floating-panel,
+.dt-low-gpu .dt-stage-surface,
+.dt-low-gpu .dt-canvas-panel,
 .dt-low-gpu .dt-popover,
 .dt-low-gpu .dt-liquid-card,
 .dt-low-gpu .dt-glass-card,
-.dt-low-gpu .dt-settings-rail {
+.dt-low-gpu .dt-glass-pill-control,
+.dt-low-gpu .dt-liquid-pill,
+.dt-low-gpu .dt-editorial-hero,
+.dt-low-gpu .dt-settings-group,
+.dt-low-gpu .dt-settings-rail,
+.dt-low-gpu .dt-glass-card button,
+.dt-low-gpu .dt-liquid-card button,
+.dt-low-gpu .dt-card-lift button,
+.dt-low-gpu [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -1246,6 +1266,11 @@ body.is-lyrics-overlay-window #app {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   animation: none !important;
+}
+
+.dt-low-gpu .dt-dock-cover-aura.is-playing {
+  animation: none !important;
+  opacity: 0.12 !important;
 }
 
 .dt-low-gpu .dt-ambient-top-glow,

@@ -15,7 +15,7 @@ export const DEFAULT_IOS_ALTSTORE_SOURCE_URL = `https://cdn.jsdelivr.net/gh/${AP
 export const APP_AUTHOR = 'HaydenXue';
 export const APP_QQ_CHAT_GROUP = '1136216873';
 export const APP_QQ_NOTICE_GROUP = '1140527028';
-export const FALLBACK_APP_VERSION = '2.8.7-beta.8';
+export const FALLBACK_APP_VERSION = '2.9.0-beta.2';
 
 const LAST_CHECK_KEY = 'update.lastCheckAt.v1';
 const SKIPPED_VERSION_KEY = 'update.skippedVersion.v1';
@@ -38,11 +38,23 @@ export interface MirrorNode {
 }
 
 export const BUILTIN_CHINA_MIRRORS: readonly MirrorNode[] = [
-  { id: 'ghfast', label: '国内加速 · ghfast', prefix: 'https://ghfast.top/' },
-  { id: 'ghproxy', label: '国内加速 · gh-proxy', prefix: 'https://gh-proxy.com/' },
-  { id: 'akams', label: '国内加速 · akams', prefix: 'https://github.akams.cn/' },
-  { id: 'ghproxynet', label: '国内加速 · ghproxy', prefix: 'https://ghproxy.net/' },
+  { id: 'ghproxy-org', label: '国内加速 · gh-proxy', prefix: 'https://gh-proxy.org/' },
+  { id: 'ghproxy-cdn', label: '国内加速 · CDN 节点', prefix: 'https://cdn.gh-proxy.org/' },
+  { id: 'ghproxy-hk', label: '国内加速 · 香港节点', prefix: 'https://hk.gh-proxy.org/' },
+  { id: 'ghproxy-edgeone', label: '国内加速 · EdgeOne', prefix: 'https://edgeone.gh-proxy.org/' },
+  { id: 'ghproxy-com', label: '国内加速 · gh-proxy 备用', prefix: 'https://gh-proxy.com/' },
+  { id: 'llkk', label: '国内加速 · llkk', prefix: 'https://gh.llkk.cc/' },
+  { id: 'wgetla', label: '国内加速 · wget.la', prefix: 'https://wget.la/' },
 ] as const;
+
+export interface UpdateMirrorProbeResult {
+  id: string;
+  label: string;
+  prefix: string;
+  ok: boolean;
+  latencyMs: number;
+  status?: number;
+}
 
 const JSDELIVR_STABLE_MANIFEST_NODES: readonly UpdateDownloadCandidate[] = [
   { label: 'CDN · fastly', url: `https://fastly.jsdelivr.net/gh/${APP_REPO}@updates/latest.json` },
@@ -703,6 +715,145 @@ export function shouldPromptAutoUpdate(
   return !skipped || skipped !== latest;
 }
 
+const UPDATE_RACE_BATCH_SIZE = 4;
+
+/**
+ * Bounded concurrent race over a small batch of endpoints (Chrome 61+ compatible, no Promise.any).
+ * Resolves immediately on the first non-null result while safely absorbing failures/timeouts.
+ */
+async function raceEndpointBatch<T, R>(
+  batch: readonly T[],
+  worker: (item: T) => Promise<R | null>,
+): Promise<R | null> {
+  if (batch.length === 0) return null;
+  return new Promise<R | null>((resolve) => {
+    let settled = false;
+    let remaining = batch.length;
+    const onMiss = () => {
+      remaining -= 1;
+      if (!settled && remaining <= 0) {
+        settled = true;
+        resolve(null);
+      }
+    };
+    for (const item of batch) {
+      Promise.resolve()
+        .then(() => worker(item))
+        .then((result) => {
+          if (!settled && result !== null) {
+            settled = true;
+            resolve(result);
+          } else {
+            onMiss();
+          }
+        })
+        .catch(() => {
+          onMiss();
+        });
+    }
+  });
+}
+
+export async function probeUpdateMirrorsLatency(
+  options: { customMirror?: string; timeoutMs?: number } = {},
+): Promise<UpdateMirrorProbeResult[]> {
+  const timeoutMs = Math.max(800, Number(options.timeoutMs) || 4500);
+  const targetRawUrl = UPDATES_RAW_BETA_MANIFEST_URL;
+  const targets: Array<{ id: string; label: string; prefix: string; url: string }> = [];
+
+  const customPrefix = normalizeMirrorPrefix(options.customMirror);
+  if (customPrefix) {
+    targets.push({
+      id: 'custom',
+      label: '自定义加速节点',
+      prefix: customPrefix,
+      url: wrapWithMirrorPrefix(customPrefix, targetRawUrl),
+    });
+  }
+
+  for (const m of BUILTIN_CHINA_MIRRORS) {
+    targets.push({
+      id: m.id,
+      label: m.label,
+      prefix: m.prefix,
+      url: wrapWithMirrorPrefix(m.prefix, targetRawUrl),
+    });
+  }
+
+  targets.push({
+    id: 'jsdelivr',
+    label: 'CDN · jsDelivr',
+    prefix: 'https://fastly.jsdelivr.net/',
+    url: `https://fastly.jsdelivr.net/gh/${APP_REPO}@updates/beta.json`,
+  });
+
+  targets.push({
+    id: 'github-raw',
+    label: 'GitHub Raw 直连',
+    prefix: 'https://raw.githubusercontent.com/',
+    url: targetRawUrl,
+  });
+
+  const results = await Promise.all(
+    targets.map(async (target): Promise<UpdateMirrorProbeResult> => {
+      const t0 = Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const res = await Promise.race([
+          nativeHttpRequest({
+            method: 'GET',
+            url: target.url,
+            headers: {
+              Accept: 'application/json',
+              'Cache-Control': 'no-cache',
+            },
+            connectTimeoutMs: timeoutMs,
+            readTimeoutMs: timeoutMs,
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('probe timeout')), timeoutMs + 200);
+          }),
+        ]);
+        const latencyMs = Math.max(1, Date.now() - t0);
+        let ok = false;
+        if (res.status >= 200 && res.status < 300 && res.body) {
+          try {
+            const parsed = JSON.parse(res.body);
+            ok = Boolean(parsed && typeof parsed === 'object');
+          } catch {
+            ok = false;
+          }
+        }
+        return {
+          id: target.id,
+          label: target.label,
+          prefix: target.prefix,
+          ok,
+          latencyMs,
+          status: res.status,
+        };
+      } catch {
+        return {
+          id: target.id,
+          label: target.label,
+          prefix: target.prefix,
+          ok: false,
+          latencyMs: Math.max(1, Date.now() - t0),
+        };
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    }),
+  );
+
+  results.sort((a, b) => {
+    if (a.ok !== b.ok) return a.ok ? -1 : 1;
+    return a.latencyMs - b.latencyMs;
+  });
+
+  return results;
+}
+
 export async function checkForAppUpdate(
   options: {
     silent?: boolean;
@@ -733,35 +884,41 @@ export async function checkForAppUpdate(
   let resolvedInfo: ReleaseUpdateInfo | null = null;
   let lastStatus = 0;
 
-  for (const ep of endpoints) {
+  const userAgent =
+    platform === 'macos'
+      ? `MELUNE-macOS/${currentVersion}`
+      : platform === 'ios'
+        ? `MELUNE-iOS/${currentVersion}`
+        : platform === 'desktop'
+          ? `MELUNE-Desktop/${currentVersion}`
+          : `MELUNE-Android/${currentVersion}`;
+
+  const evaluateEndpoint = async (
+    ep: { url: string; label: string; kind: 'manifest' | 'github-api' | 'github-releases-list' },
+  ): Promise<ReleaseUpdateInfo | null> => {
     try {
       const res = await nativeHttpRequest({
         method: 'GET',
         url: ep.url,
         headers: {
           Accept: ep.kind === 'manifest' ? 'application/json' : 'application/vnd.github+json',
-          'User-Agent':
-            platform === 'macos'
-              ? `MELUNE-macOS/${currentVersion}`
-              : platform === 'ios'
-                ? `MELUNE-iOS/${currentVersion}`
-                : platform === 'desktop'
-                  ? `MELUNE-Desktop/${currentVersion}`
-                  : `MELUNE-Android/${currentVersion}`,
+          'User-Agent': userAgent,
           'Cache-Control': 'no-cache',
         },
         connectTimeoutMs: 4500,
         readTimeoutMs: 6000,
       });
 
-      lastStatus = res.status;
+      if (res.status > 0) {
+        lastStatus = res.status;
+      }
       if (res.status < 200 || res.status >= 300 || !res.body) {
-        continue;
+        return null;
       }
 
       if (ep.kind === 'manifest') {
         const manifest = parseLatestManifestJson(res.body, platform, { preferredArch: preferredMacArch });
-        if (!manifest) continue;
+        if (!manifest) return null;
         const latestVersion = manifest.version;
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
         const rawDownloadUrl = manifest.githubDownloadUrl || '';
@@ -793,7 +950,7 @@ export async function checkForAppUpdate(
               : platform === 'desktop'
                 ? `MELUNE-v${latestVersion}-x64-setup.exe`
                 : `MELUNE-v${latestVersion}-release.apk`;
-        resolvedInfo = {
+        return {
           latestVersion,
           currentVersion,
           hasUpdate,
@@ -817,7 +974,6 @@ export async function checkForAppUpdate(
           altstoreSourceUrl:
             manifest.altstoreSourceUrl || (platform === 'ios' ? DEFAULT_IOS_ALTSTORE_SOURCE_URL : undefined),
         };
-        break;
       } else if (platform === 'android') {
         const parsed = JSON.parse(res.body);
         const data =
@@ -828,7 +984,7 @@ export async function checkForAppUpdate(
                   compareSemver(String(b.tag_name || ''), String(a.tag_name || '')),
                 )[0]
             : parsed;
-        if (!data || typeof data !== 'object') continue;
+        if (!data || typeof data !== 'object') return null;
         const tagName = String(data?.tag_name || data?.name || currentVersion).trim();
         const latestVersion = tagName.replace(/^v/i, '');
         const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
@@ -839,7 +995,7 @@ export async function checkForAppUpdate(
           requireSha256ForMirrors: true,
         });
         const isPre = Boolean(data?.prerelease || isPrereleaseVersion(latestVersion));
-        resolvedInfo = {
+        return {
           latestVersion,
           currentVersion,
           hasUpdate,
@@ -857,11 +1013,31 @@ export async function checkForAppUpdate(
           downloadCandidates,
           checkedVia: ep.label,
         };
-        break;
       }
     } catch {
       // Automatically fail over to next Mainland mirror / CDN / direct endpoint
     }
+    return null;
+  };
+
+  // Keep primary channel manifests ahead of fallback endpoints so beta channel never races against stable fallback
+  const primaryEndpoints = endpoints.filter((ep) => ep.kind === 'manifest' && !ep.label.includes('稳定兜底'));
+  const betaListEndpoints = endpoints.filter((ep) => ep.kind === 'github-releases-list');
+  const fallbackEndpoints = endpoints.filter(
+    (ep) => !primaryEndpoints.includes(ep) && !betaListEndpoints.includes(ep),
+  );
+  const tiers = [primaryEndpoints, betaListEndpoints, fallbackEndpoints].filter((tier) => tier.length > 0);
+
+  for (const tier of tiers) {
+    for (let i = 0; i < tier.length; i += UPDATE_RACE_BATCH_SIZE) {
+      const batch = tier.slice(i, i + UPDATE_RACE_BATCH_SIZE);
+      const hit = await raceEndpointBatch(batch, evaluateEndpoint);
+      if (hit) {
+        resolvedInfo = hit;
+        break;
+      }
+    }
+    if (resolvedInfo) break;
   }
 
   if (!resolvedInfo) {

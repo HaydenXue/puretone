@@ -170,6 +170,8 @@ export interface PluginResolvedAudio {
   headers?: Record<string, string>;
   sourcePlatform?: string;
   externalId?: string;
+  /** True when the upstream platform returned only a short VIP preview clip */
+  isTrial?: boolean;
 }
 
 export interface MeluneAudioResolverProvider {
@@ -206,7 +208,7 @@ export interface MeluneLandscapeStageOptions {
   portraitDefaultTab?: 'playlists' | 'albums' | 'artists' | 'queue';
   coverFlowScale?: 'compact' | 'standard' | 'large';
   coverFlowSpread?: 'compact' | 'wide';
-  coverFlowStyle?: 'aurora' | 'minimal';
+  coverFlowStyle?: 'coda' | 'aurora' | 'minimal';
   mosaicDensity?: 'auto' | 'compact' | 'spacious';
   showVinyl?: boolean;
   clockStyle?: 'standby' | 'vinyl-desk' | 'minimal';
@@ -214,6 +216,8 @@ export interface MeluneLandscapeStageOptions {
   honeycombScale?: 'compact' | 'standard' | 'large';
   gravityParallax?: boolean;
   gravityStrength?: 'subtle' | 'normal' | 'vivid';
+  gravityScroll?: boolean;
+  gravityScrollSensitivity?: 'gentle' | 'normal' | 'brisk';
 }
 
 export interface MeluneLandscapeStagePreset {
@@ -767,6 +771,7 @@ export interface MelunePluginContext {
     openPortraitCoverWall?: (tab?: 'playlists' | 'albums' | 'artists' | 'queue') => void;
     openPlaylist?: (playlistId: string) => void;
     openSelfPanel?: () => void;
+    openPanel?: (pluginId?: string) => void;
     openHostWorkbench?: (target: 'downloads' | 'connect' | 'listen-together') => void;
     getPlayerShortcutVisible?: () => boolean;
     setPlayerShortcutVisible?: (visible: boolean) => void;
@@ -883,6 +888,7 @@ export interface MelunePluginContext {
   readonly log: (level: PluginLogLevel, message: string) => void;
   readonly registerAudioResolver: (provider: MeluneAudioResolverProvider) => void;
   readonly registerSearchProvider?: (provider: MeluneSearchProvider) => void;
+  readonly registerSourceWorkspaceProvider?: (provider: MeluneSourceWorkspaceProvider) => void;
   readonly registerAudioEffect?: (handler: MeluneAudioEffectHandler) => void;
   readonly registerLyricFilter: (filter: MeluneLyricFilter) => void;
   readonly registerLyricStyle: (preset: MeluneLyricStylePreset) => void;
@@ -902,6 +908,67 @@ export interface MeluneSearchProvider {
   label: string;
   badge?: string;
   search: (query: string, page?: number, pageSize?: number) => Promise<{ songs: Song[]; total?: number }>;
+}
+
+export interface MeluneSourceWorkspaceDescriptor {
+  id: string;
+  label: string;
+  shortLabel?: string;
+  badge?: string;
+  accentColor?: string;
+  icon?: string;
+}
+
+export interface MeluneSourceWorkspaceShelfItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  coverUrl?: string;
+  badge?: string;
+  placeholderColor?: string;
+  action: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface MeluneSourceWorkspaceShelf {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout?: 'grid' | 'row';
+  items: MeluneSourceWorkspaceShelfItem[];
+}
+
+export interface MeluneSourceWorkspaceHomeFeed {
+  title?: string;
+  subtitle?: string;
+  greeting?: string;
+  accentColor?: string;
+  shelves: MeluneSourceWorkspaceShelf[];
+  tracks?: Song[];
+  tracksTitle?: string;
+  emptyHint?: string;
+  loginAction?: { label: string; action: string; payload?: Record<string, unknown> };
+  refreshAction?: { label?: string; action: string; payload?: Record<string, unknown> };
+}
+
+export interface MeluneSourceWorkspaceProfile {
+  loggedIn: boolean;
+  nickname: string;
+  avatar?: string;
+  subtitle?: string;
+  badge?: string;
+  accentColor?: string;
+  metrics?: Array<{ label: string; value: string }>;
+  primaryAction?: { label: string; action: string; payload?: Record<string, unknown> };
+  secondaryAction?: { label: string; action: string; payload?: Record<string, unknown> };
+  playlists?: MeluneSourceWorkspaceShelfItem[];
+}
+
+export interface MeluneSourceWorkspaceProvider {
+  listWorkspaces: () => MeluneSourceWorkspaceDescriptor[] | Promise<MeluneSourceWorkspaceDescriptor[]>;
+  getHomeFeed: (workspaceId: string, options?: { force?: boolean }) => Promise<MeluneSourceWorkspaceHomeFeed>;
+  getProfile: (workspaceId: string) => Promise<MeluneSourceWorkspaceProfile>;
+  onAction?: (workspaceId: string, action: string, payload?: Record<string, unknown>) => Promise<void> | void;
 }
 
 export interface MeluneListenTogetherStatusSnapshot {

@@ -21,6 +21,7 @@ import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconMenu2 from '@iconify/icons-tabler/menu-2';
 import iconArrowUpCircle from '@iconify/icons-tabler/arrow-up-circle';
 import iconShare from '@iconify/icons-tabler/share-2';
+import iconSettings from '@iconify/icons-tabler/settings';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import { echoSystem } from '@/native/echoSystem';
 import { isDefaultRegistryEntry, usePluginsStore } from '@/stores/plugins';
@@ -55,6 +56,10 @@ const selectedSourceUrl = ref<string>('all');
 const listCollapsed = ref(false);
 const inspectorMode = ref<InspectorMode>('panel');
 const addRepoOpen = ref(false);
+const batchMode = ref(false);
+const selectedBatchIds = ref<string[]>([]);
+const batchConfirmUninstall = ref(false);
+const batchBusy = ref(false);
 const repoUrlInput = ref('');
 const addingRepo = ref(false);
 const localBundleInputRef = ref<HTMLInputElement | null>(null);
@@ -64,6 +69,139 @@ const exportingAll = ref(false);
 
 const visibleInstalled = computed(() => getDesktopVisibleInstalledPlugins(plugins.installed));
 const visibleStore = computed(() => getDesktopVisibleRegistryPlugins(plugins.registries, selectedSourceUrl.value));
+
+type DesktopStoreCategoryGroupKey = 'audio' | 'lyrics' | 'utility' | 'account';
+
+const DESKTOP_STORE_CATEGORY_GROUPS: ReadonlyArray<{
+  key: DesktopStoreCategoryGroupKey;
+  title: string;
+}> = [
+  { key: 'audio', title: '音源引擎' },
+  { key: 'lyrics', title: '歌词与视觉' },
+  { key: 'utility', title: '听歌工具' },
+  { key: 'account', title: '账号与服务' },
+];
+
+function resolveDesktopStoreCategoryGroup(rawCategory?: string): DesktopStoreCategoryGroupKey {
+  const key = String(rawCategory || '').trim().toLowerCase();
+  if (key === 'audio' || key === 'source') return 'audio';
+  if (key === 'lyrics' || key === 'visual' || key === 'ui') return 'lyrics';
+  if (key === 'tool' || key === 'utility' || !key) return 'utility';
+  if (key === 'account' || key === 'other') return 'account';
+  return 'account';
+}
+
+const groupedDesktopInstalledSections = computed(() => {
+  const buckets: Record<DesktopStoreCategoryGroupKey, typeof visibleInstalled.value> = {
+    audio: [],
+    lyrics: [],
+    utility: [],
+    account: [],
+  };
+  for (const item of visibleInstalled.value) {
+    buckets[resolveDesktopStoreCategoryGroup(item.manifest.category)].push(item);
+  }
+  return DESKTOP_STORE_CATEGORY_GROUPS
+    .map((group) => ({
+      key: group.key,
+      title: group.title,
+      items: buckets[group.key],
+    }))
+    .filter((section) => section.items.length > 0);
+});
+
+const allDesktopInstalledSelected = computed(
+  () => visibleInstalled.value.length > 0 && selectedBatchIds.value.length === visibleInstalled.value.length,
+);
+
+function toggleDesktopBatchMode() {
+  batchMode.value = !batchMode.value;
+  selectedBatchIds.value = [];
+  batchConfirmUninstall.value = false;
+}
+
+function toggleDesktopBatchSelect(pluginId: string) {
+  batchConfirmUninstall.value = false;
+  if (selectedBatchIds.value.includes(pluginId)) {
+    selectedBatchIds.value = selectedBatchIds.value.filter((id) => id !== pluginId);
+  } else {
+    selectedBatchIds.value = [...selectedBatchIds.value, pluginId];
+  }
+}
+
+function toggleDesktopBatchSelectAll() {
+  batchConfirmUninstall.value = false;
+  if (allDesktopInstalledSelected.value) {
+    selectedBatchIds.value = [];
+  } else {
+    selectedBatchIds.value = visibleInstalled.value.map((p) => p.manifest.id);
+  }
+}
+
+async function handleDesktopBatchSetEnabled(enabled: boolean) {
+  if (!selectedBatchIds.value.length || batchBusy.value) return;
+  batchBusy.value = true;
+  batchConfirmUninstall.value = false;
+  try {
+    const count = await plugins.batchSetPluginsEnabled(selectedBatchIds.value, enabled);
+    ui.showToast(count > 0 ? `已批量${enabled ? '启用' : '停用'} ${count} 款扩展` : '所选扩展已是目标状态');
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+async function handleDesktopBatchExport() {
+  if (!selectedBatchIds.value.length || batchBusy.value) return;
+  batchBusy.value = true;
+  batchConfirmUninstall.value = false;
+  try {
+    await plugins.exportAllInstalledPlugins([...selectedBatchIds.value]);
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+async function handleDesktopBatchUninstall() {
+  if (!selectedBatchIds.value.length || batchBusy.value) return;
+  if (!batchConfirmUninstall.value) {
+    batchConfirmUninstall.value = true;
+    return;
+  }
+  batchBusy.value = true;
+  try {
+    const count = await plugins.batchUninstallPlugins(selectedBatchIds.value);
+    selectedBatchIds.value = [];
+    batchConfirmUninstall.value = false;
+    if (!visibleInstalled.value.some((p) => p.manifest.id === selectedPluginId.value)) {
+      selectedPluginId.value = visibleInstalled.value[0]?.manifest.id || '';
+    }
+    if (!visibleInstalled.value.length) batchMode.value = false;
+    ui.showToast(`已批量卸载 ${count} 款扩展`);
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+const groupedDesktopStoreSections = computed<
+  Array<{ key: DesktopStoreCategoryGroupKey; title: string; items: DesktopRegistryPluginEntry[] }>
+>(() => {
+  const buckets: Record<DesktopStoreCategoryGroupKey, DesktopRegistryPluginEntry[]> = {
+    audio: [],
+    lyrics: [],
+    utility: [],
+    account: [],
+  };
+  for (const entry of visibleStore.value) {
+    buckets[resolveDesktopStoreCategoryGroup(entry.manifest.category)].push(entry);
+  }
+  return DESKTOP_STORE_CATEGORY_GROUPS
+    .map((group) => ({
+      key: group.key,
+      title: group.title,
+      items: buckets[group.key],
+    }))
+    .filter((section) => section.items.length > 0);
+});
 const thirdPartyRegistries = computed(() => plugins.registries.filter((r) => !isDefaultRegistryEntry(r)));
 const hiddenMobileCount = computed(() => getDesktopHiddenMobileCount(plugins.registries));
 const desktopUpdates = computed(() => getDesktopAvailableUpdates(plugins.installed, plugins.getAvailableUpdate));
@@ -148,6 +286,9 @@ watch(
 watch(activeTab, (tab) => {
   if (tab === 'store') {
     listCollapsed.value = false;
+    batchMode.value = false;
+    selectedBatchIds.value = [];
+    batchConfirmUninstall.value = false;
   }
 });
 
@@ -159,7 +300,8 @@ watch(
         selectedPluginId.value = visibleInstalled.value[0].manifest.id;
       }
     } else if (!selectedStoreEntry.value && visibleStore.value.length) {
-      selectedPluginId.value = visibleStore.value[0].manifest.id;
+      selectedPluginId.value =
+        groupedDesktopStoreSections.value[0]?.items[0]?.manifest.id || visibleStore.value[0].manifest.id;
     }
   },
   { immediate: true },
@@ -302,7 +444,7 @@ onMounted(() => {
             </p>
           </div>
 
-          <div class="flex items-center flex-wrap gap-1.5 min-w-0 max-w-full">
+          <div class="flex items-center flex-wrap gap-2 min-w-0 max-w-full">
             <button
               v-if="activeTab === 'installed' && visibleInstalled.length > 0"
               type="button"
@@ -320,16 +462,6 @@ onMounted(() => {
               @update:model-value="(val) => (activeTab = val as HubTab)"
             />
 
-            <button
-              type="button"
-              class="dt-ghost-btn"
-              data-desktop-manage-sources-btn
-              @click="addRepoOpen = !addRepoOpen"
-            >
-              <Icon :icon="iconPlus" class="w-4 h-4" />
-              <span>扩展源 ({{ plugins.registries.length }})</span>
-            </button>
-
             <input
               ref="localBundleInputRef"
               type="file"
@@ -337,28 +469,6 @@ onMounted(() => {
               class="hidden"
               @change="handleLocalBundleFileChange"
             />
-            <button
-              type="button"
-              class="dt-ghost-btn"
-              :disabled="importingBundle"
-              data-desktop-import-local-plugin
-              @click="triggerLocalBundlePick"
-            >
-              <Icon :icon="iconFileImport" class="w-4 h-4" />
-              <span>{{ importingBundle ? '导入中…' : '导入本地包' }}</span>
-            </button>
-
-            <button
-              v-if="visibleInstalled.length > 0"
-              type="button"
-              class="dt-ghost-btn"
-              :disabled="exportingAll"
-              data-desktop-export-all-plugins
-              @click="handleExportAll"
-            >
-              <Icon :icon="iconFileExport" class="w-4 h-4" />
-              <span>{{ exportingAll ? '导出中…' : '导出全部' }}</span>
-            </button>
 
             <button
               v-if="desktopUpdatesCount > 0"
@@ -369,141 +479,255 @@ onMounted(() => {
               @click="handleUpdateAllDesktopPlugins"
             >
               <Icon :icon="iconArrowUpCircle" class="w-4 h-4" :class="{ 'animate-pulse': plugins.updatingAll }" />
-              <span>{{ plugins.updatingAll ? '正在热更新…' : `一键更新全部 (${desktopUpdatesCount})` }}</span>
+              <span>{{ plugins.updatingAll ? '正在热更新…' : `一键更新 (${desktopUpdatesCount})` }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="dt-ghost-btn"
+              :class="addRepoOpen ? '!bg-[var(--dt-selected-row)] !am-accent-text' : ''"
+              data-desktop-manage-sources-btn
+              @click="addRepoOpen = !addRepoOpen"
+            >
+              <Icon :icon="iconSettings" class="w-4 h-4" />
+              <span>管理与源 ({{ plugins.registries.length }})</span>
+              <span v-if="plugins.safeMode" class="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
             </button>
 
             <button type="button" class="dt-ghost-btn" :disabled="plugins.busy" @click="handleRefresh">
               <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.busy }" />
               <span>{{ t('desktop.ext.refresh') }}</span>
             </button>
-
-            <button
-              type="button"
-              class="dt-ghost-btn"
-              title="查看 5 分钟插件开发指南与起手模板"
-              data-desktop-plugin-dev-link
-              @click="openPluginDevGuide"
-            >
-              <Icon :icon="iconExternalLink" class="w-4 h-4" />
-              <span>开发插件</span>
-            </button>
-
-            <button
-              type="button"
-              class="dt-ghost-btn"
-              :class="plugins.safeMode ? '!text-amber-500' : ''"
-              @click="plugins.setSafeMode(!plugins.safeMode)"
-            >
-              <Icon :icon="iconShieldCheck" class="w-4 h-4" />
-              <span>{{ plugins.safeMode ? t('desktop.ext.safeModeOn') : t('desktop.ext.safeMode') }}</span>
-            </button>
           </div>
         </header>
 
-        <!-- Multi-Source Custom Registry Manager Drawer -->
-        <div
-          v-if="addRepoOpen"
-          class="py-3.5 border-b border-[var(--dt-hairline)] space-y-3"
-          data-desktop-multi-source-panel
-        >
-          <form class="flex items-center gap-2" @submit.prevent="submitAddRegistry">
-            <input
-              v-model="repoUrlInput"
-              type="text"
-              :placeholder="t('desktop.ext.addSourcePlaceholder')"
-              class="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
-              data-desktop-add-source-input
-            />
-            <button
-              type="submit"
-              :disabled="addingRepo || !repoUrlInput.trim()"
-              class="h-8.5 px-4 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer disabled:opacity-45"
-              data-desktop-add-source-confirm
-            >
-              {{ addingRepo ? '同步中…' : t('desktop.ext.addConfirm') }}
-            </button>
-            <button type="button" class="dt-ghost-btn !px-2" @click="addRepoOpen = false">
-              <Icon :icon="iconX" class="w-4 h-4" />
-            </button>
-          </form>
-
-          <div
-            v-if="plugins.registries.length"
-            class="grid grid-cols-1 md:grid-cols-2 gap-2"
-            data-desktop-registry-list
-          >
+        <!-- Dedicated macOS 26 Tahoe Crystal Modal: 扩展管理与源 -->
+        <Teleport to="body">
+          <Transition name="lg-modal" appear>
             <div
-              v-for="reg in plugins.registries"
-              :key="reg.url"
-              class="px-3 py-2 rounded-xl bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] flex items-center justify-between gap-2.5"
+              v-if="addRepoOpen"
+              class="fixed inset-0 z-[105] flex items-center justify-center p-6 lg-scrim"
+              data-desktop-plugin-manage-modal
+              @click="addRepoOpen = false"
             >
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <span class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</span>
-                  <span
-                    class="px-1.5 py-[1px] rounded text-[9.5px] font-bold shrink-0"
-                    :class="
-                      isDefaultRegistryEntry(reg)
-                        ? 'bg-[var(--accent)]/14 am-accent-text'
-                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                    "
+              <div
+                class="lg-sheet-panel w-full max-w-[660px] max-h-[82vh] rounded-[24px] flex flex-col overflow-hidden shadow-2xl"
+                data-desktop-multi-source-panel
+                @click.stop
+              >
+                <div class="px-6 py-4 border-b border-[var(--dt-hairline)] flex items-center justify-between gap-3 shrink-0">
+                  <div>
+                    <h2 class="text-[17px] font-bold text-[var(--text-primary)] m-0">扩展管理与源</h2>
+                    <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 mb-0">
+                      管理订阅源、导入导出 .melune 离线包与安全模式
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="w-8 h-8 rounded-full border-0 bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                    @click="addRepoOpen = false"
                   >
-                    {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
-                  </span>
+                    <Icon :icon="iconX" class="w-4 h-4" />
+                  </button>
                 </div>
-                <div class="text-[11px] text-[var(--text-tertiary)] truncate">
-                  {{ reg.plugins.length }} 款扩展 · {{ reg.id }}
+
+                <div class="flex-1 overflow-y-auto dt-scroll p-6 space-y-5">
+                  <!-- Section 1: 订阅扩展源 -->
+                  <section class="space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        已订阅扩展源 ({{ plugins.registries.length }})
+                      </span>
+                      <button
+                        v-if="!plugins.hasDefaultRegistry"
+                        type="button"
+                        class="dt-ghost-btn !h-7 !text-[11.5px]"
+                        @click="handleRestoreDefaultRegistry"
+                      >
+                        恢复官方扩展源
+                      </button>
+                    </div>
+
+                    <form class="flex items-center gap-2" @submit.prevent="submitAddRegistry">
+                      <input
+                        v-model="repoUrlInput"
+                        type="text"
+                        :placeholder="t('desktop.ext.addSourcePlaceholder')"
+                        class="flex-1 min-w-0 h-9 px-3.5 rounded-full bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
+                        data-desktop-add-source-input
+                      />
+                      <button
+                        type="submit"
+                        :disabled="addingRepo || !repoUrlInput.trim()"
+                        class="h-9 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
+                        data-desktop-add-source-confirm
+                      >
+                        {{ addingRepo ? '同步中…' : t('desktop.ext.addConfirm') }}
+                      </button>
+                    </form>
+
+                    <div
+                      v-if="plugins.registries.length"
+                      class="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                      data-desktop-registry-list
+                    >
+                      <div
+                        v-for="reg in plugins.registries"
+                        :key="reg.url"
+                        class="px-3.5 py-2.5 rounded-[14px] bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] flex items-center justify-between gap-2.5"
+                      >
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{{ reg.name }}</span>
+                            <span
+                              class="px-1.5 py-[1px] rounded text-[9.5px] font-bold shrink-0"
+                              :class="isDefaultRegistryEntry(reg) ? 'pt-tone-info' : 'pt-tone-warning'"
+                            >
+                              {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
+                            </span>
+                          </div>
+                          <div class="text-[11px] text-[var(--text-tertiary)] truncate">
+                            {{ reg.plugins.length }} 款扩展 · {{ reg.id }}
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                            title="刷新该扩展源"
+                            :disabled="plugins.syncingRegistryUrl === reg.url"
+                            @click="handleRefreshRegistry(reg.url)"
+                          >
+                            <Icon
+                              :icon="iconRefresh"
+                              class="w-3.5 h-3.5"
+                              :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                            title="复制一键订阅链接 (melune://)"
+                            @click="plugins.copyShareLink(reg.url)"
+                          >
+                            <Icon :icon="iconShare" class="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            v-if="!isDefaultRegistryEntry(reg)"
+                            type="button"
+                            class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-red-500/12 text-red-500 flex items-center justify-center cursor-pointer"
+                            title="移除此第三方源"
+                            @click="handleRemoveRegistry(reg.url)"
+                          >
+                            <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p class="text-[11px] text-[var(--text-tertiary)] m-0 leading-relaxed" data-third-party-plugin-disclaimer>
+                      免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件源及其中扩展均由各自作者独立维护，与弥音及作者无关。支持输入 owner/repo 或 HTTPS 源地址。
+                    </p>
+                  </section>
+
+                  <!-- Section 2: 离线插件包与备份 -->
+                  <section class="space-y-2 pt-3 border-t border-[var(--dt-hairline)]">
+                    <div class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      离线插件包 (.melune)
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        class="p-3 rounded-[14px] bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] border border-[var(--dt-hairline)] flex items-center gap-3 text-left cursor-pointer transition-colors"
+                        :disabled="importingBundle"
+                        data-desktop-import-local-plugin
+                        @click="triggerLocalBundlePick"
+                      >
+                        <span class="w-9 h-9 rounded-[11px] bg-[var(--accent)]/14 am-accent-text flex items-center justify-center shrink-0">
+                          <Icon :icon="iconFileImport" class="w-4.5 h-4.5" />
+                        </span>
+                        <div class="min-w-0">
+                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                            {{ importingBundle ? '正在导入…' : '导入本地插件包' }}
+                          </div>
+                          <div class="text-[11px] text-[var(--text-secondary)] truncate">
+                            支持 .melune 单包/合集
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        class="p-3 rounded-[14px] bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] border border-[var(--dt-hairline)] flex items-center gap-3 text-left cursor-pointer transition-colors disabled:opacity-45"
+                        :disabled="exportingAll || !visibleInstalled.length"
+                        data-desktop-export-all-plugins
+                        @click="handleExportAll"
+                      >
+                        <span class="w-9 h-9 rounded-[11px] bg-[var(--accent)]/14 am-accent-text flex items-center justify-center shrink-0">
+                          <Icon :icon="iconFileExport" class="w-4.5 h-4.5" />
+                        </span>
+                        <div class="min-w-0">
+                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                            {{ exportingAll ? '正在导出…' : `导出全部 (${visibleInstalled.length})` }}
+                          </div>
+                          <div class="text-[11px] text-[var(--text-secondary)] truncate">
+                            打包离线备份，换机直导
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </section>
+
+                  <!-- Section 3: 安全与开发者选项 -->
+                  <section class="space-y-2 pt-3 border-t border-[var(--dt-hairline)]">
+                    <div class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      安全与开发者
+                    </div>
+                    <div class="rounded-[14px] bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] divide-y divide-[var(--dt-hairline)]">
+                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <Icon :icon="iconShieldCheck" class="w-4.5 h-4.5 text-amber-500 shrink-0" />
+                          <div class="min-w-0">
+                            <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                              {{ plugins.safeMode ? t('desktop.ext.safeModeOn') : t('desktop.ext.safeMode') }}
+                            </div>
+                            <div class="text-[11px] text-[var(--text-secondary)] truncate">
+                              临时暂停全部已装扩展运行以排查异常
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          class="dt-switch shrink-0"
+                          :class="plugins.safeMode ? 'is-on' : ''"
+                          @click="plugins.setSafeMode(!plugins.safeMode)"
+                        >
+                          <span class="dt-switch-thumb" />
+                        </button>
+                      </div>
+
+                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">melune-ext/v1 插件开发文档</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] truncate">5 分钟起手模板与开放能力接口参考</div>
+                        </div>
+                        <button
+                          type="button"
+                          class="dt-ghost-btn !h-8 !text-[12px] shrink-0"
+                          data-desktop-plugin-dev-link
+                          @click="openPluginDevGuide"
+                        >
+                          <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
+                          <span>查看文档</span>
+                        </button>
+                      </div>
+                    </div>
+                  </section>
                 </div>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-                  title="刷新该扩展源"
-                  :disabled="plugins.syncingRegistryUrl === reg.url"
-                  @click="handleRefreshRegistry(reg.url)"
-                >
-                  <Icon
-                    :icon="iconRefresh"
-                    class="w-3.5 h-3.5"
-                    :class="{ 'animate-spin': plugins.syncingRegistryUrl === reg.url }"
-                  />
-                </button>
-                <button
-                  type="button"
-                  class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-                  title="复制一键订阅链接 (melune://)"
-                  @click="plugins.copyShareLink(reg.url)"
-                >
-                  <Icon :icon="iconShare" class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  v-if="!isDefaultRegistryEntry(reg)"
-                  type="button"
-                  class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-red-500/12 text-red-500 flex items-center justify-center cursor-pointer"
-                  title="移除此第三方源"
-                  @click="handleRemoveRegistry(reg.url)"
-                >
-                  <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
-                </button>
               </div>
             </div>
-          </div>
-
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <p class="text-[11px] text-[var(--text-tertiary)] m-0 leading-relaxed" data-third-party-plugin-disclaimer>
-              免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件源及其中扩展均由各自作者独立维护，与弥音及作者无关。支持输入 owner/repo 或 HTTPS 源地址。
-            </p>
-            <button
-              v-if="!plugins.hasDefaultRegistry"
-              type="button"
-              class="dt-ghost-btn !h-7 !text-[11px]"
-              @click="handleRestoreDefaultRegistry"
-            >
-              恢复官方扩展源
-            </button>
-          </div>
-        </div>
+          </Transition>
+        </Teleport>
       </div>
     </div>
 
@@ -515,7 +739,7 @@ onMounted(() => {
         class="w-[300px] xl:w-[336px] shrink-0 h-full overflow-y-auto dt-scroll pr-3 border-r border-[var(--dt-hairline)] space-y-1.5"
         data-desktop-ext-list
       >
-        <!-- Installed Desktop Extensions -->
+        <!-- Installed Desktop Extensions (Unified 4 Categories + Batch Management) -->
         <template v-if="activeTab === 'installed'">
           <div
             v-if="!visibleInstalled.length"
@@ -535,71 +759,186 @@ onMounted(() => {
             </button>
           </div>
 
-          <div
-            v-for="item in visibleInstalled"
-            :key="item.manifest.id"
-            class="p-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors"
-            :class="
-              selectedPluginId === item.manifest.id
-                ? 'dt-nav-active'
-                : 'hover:bg-[var(--dt-hover-row)]'
-            "
-            data-desktop-ext-item
-            @click="selectedPluginId = item.manifest.id"
-          >
-            <span
-              class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white shrink-0"
-              :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
-            >
-              <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-4.5 h-4.5" />
-            </span>
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                  {{ item.manifest.name }}
-                </span>
-                <span
-                  v-if="plugins.getAvailableUpdate(item.manifest.id)"
-                  class="px-1.5 py-[1px] rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[9.5px] font-bold shrink-0"
-                  data-desktop-ext-item-update-badge
+          <template v-else>
+            <div class="flex items-center justify-between gap-2 px-1 pb-2 mb-1 border-b border-[var(--dt-hairline)]">
+              <span class="text-[11.5px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                已安装 {{ visibleInstalled.length }} 款
+              </span>
+              <button
+                type="button"
+                class="h-6.5 px-2.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer transition-colors"
+                :class="
+                  batchMode
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-primary)] hover:bg-[var(--dt-hover-row)]'
+                "
+                data-desktop-plugin-batch-toggle
+                @click="toggleDesktopBatchMode"
+              >
+                {{ batchMode ? '完成' : '批量管理' }}
+              </button>
+            </div>
+
+            <div class="space-y-3 pb-16" data-desktop-installed-grouped-list>
+              <div
+                v-for="group in groupedDesktopInstalledSections"
+                :key="`dt-inst-${group.key}`"
+                class="space-y-1"
+                :data-desktop-installed-category-group="group.key"
+              >
+                <div class="px-2 pt-1 pb-0.5 flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-semibold tracking-wider text-[var(--text-tertiary)]">
+                    {{ group.title }}
+                  </span>
+                  <span class="text-[10.5px] font-medium text-[var(--text-tertiary)] tabular-nums opacity-80">
+                    {{ group.items.length }}
+                  </span>
+                </div>
+
+                <div
+                  v-for="item in group.items"
+                  :key="item.manifest.id"
+                  class="p-2.5 rounded-xl flex items-center gap-2.5 cursor-pointer transition-colors"
+                  :class="
+                    batchMode && selectedBatchIds.includes(item.manifest.id)
+                      ? 'bg-[var(--dt-selected-row)]'
+                      : selectedPluginId === item.manifest.id && !batchMode
+                        ? 'dt-nav-active'
+                        : 'hover:bg-[var(--dt-hover-row)]'
+                  "
+                  data-desktop-ext-item
+                  @click="batchMode ? toggleDesktopBatchSelect(item.manifest.id) : (selectedPluginId = item.manifest.id)"
                 >
-                  {{
-                    plugins.getAvailableUpdate(item.manifest.id)?.isHotfixSameVersion
-                      ? '热修'
-                      : `v${plugins.getAvailableUpdate(item.manifest.id)?.manifest.version}`
-                  }}
-                </span>
-              </div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">
-                v{{ item.manifest.version }} · {{ item.manifest.tagline || item.manifest.description }}
+                  <span
+                    v-if="batchMode"
+                    class="w-4.5 h-4.5 rounded-full flex items-center justify-center shrink-0 transition-colors"
+                    :class="
+                      selectedBatchIds.includes(item.manifest.id)
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'border-[1.5px] border-[var(--text-tertiary)]/55 bg-transparent'
+                    "
+                  >
+                    <Icon v-if="selectedBatchIds.includes(item.manifest.id)" :icon="iconCheck" class="w-3 h-3" />
+                  </span>
+
+                  <span
+                    class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white shrink-0"
+                    :style="pluginVisualSurfaceStyle(resolvePluginVisual(item.manifest))"
+                  >
+                    <Icon :icon="resolvePluginVisual(item.manifest).icon" class="w-4.5 h-4.5" />
+                  </span>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                        {{ item.manifest.name }}
+                      </span>
+                      <span
+                        v-if="plugins.getAvailableUpdate(item.manifest.id)"
+                        class="px-1.5 py-[1px] rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[9.5px] font-bold shrink-0"
+                        data-desktop-ext-item-update-badge
+                      >
+                        {{
+                          plugins.getAvailableUpdate(item.manifest.id)?.isHotfixSameVersion
+                            ? '热修'
+                            : `v${plugins.getAvailableUpdate(item.manifest.id)?.manifest.version}`
+                        }}
+                      </span>
+                    </div>
+                    <div class="text-[11px] text-[var(--text-secondary)] truncate">
+                      v{{ item.manifest.version }} · {{ item.manifest.tagline || item.manifest.description }}
+                    </div>
+                  </div>
+                  <template v-if="!batchMode">
+                    <button
+                      type="button"
+                      class="w-7 h-7 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                      :class="
+                        settings.isDesktopPluginPinnedToSidebar(item.manifest)
+                          ? 'bg-[var(--dt-selected-row)] am-accent-text'
+                          : 'bg-transparent text-[var(--text-tertiary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
+                      "
+                      :title="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? '从侧边栏取消固定' : '固定到侧边栏'"
+                      data-desktop-ext-pin-btn
+                      @click.stop="settings.toggleDesktopPluginSidebarPin(item.manifest)"
+                    >
+                      <Icon
+                        :icon="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? iconPin : iconPinnedOff"
+                        class="w-3.5 h-3.5"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      class="dt-switch shrink-0"
+                      :class="item.enabled ? 'is-on' : ''"
+                      @click.stop="plugins.togglePluginEnabled(item.manifest.id)"
+                    >
+                      <span class="dt-switch-thumb" />
+                    </button>
+                  </template>
+                </div>
               </div>
             </div>
-            <button
-              type="button"
-              class="w-7 h-7 rounded-full border-0 flex items-center justify-center cursor-pointer transition-colors shrink-0"
-              :class="
-                settings.isDesktopPluginPinnedToSidebar(item.manifest)
-                  ? 'bg-[var(--dt-selected-row)] am-accent-text'
-                  : 'bg-transparent text-[var(--text-tertiary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
-              "
-              :title="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? '从侧边栏取消固定' : '固定到侧边栏'"
-              data-desktop-ext-pin-btn
-              @click.stop="settings.toggleDesktopPluginSidebarPin(item.manifest)"
+
+            <!-- Sticky Desktop Batch Toolbar -->
+            <div
+              v-if="batchMode"
+              class="sticky bottom-1 z-20 rounded-[16px] lg-surface p-2.5 shadow-xl space-y-2"
+              data-desktop-plugin-batch-bar
             >
-              <Icon
-                :icon="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? iconPin : iconPinnedOff"
-                class="w-3.5 h-3.5"
-              />
-            </button>
-            <button
-              type="button"
-              class="dt-switch shrink-0"
-              :class="item.enabled ? 'is-on' : ''"
-              @click.stop="plugins.togglePluginEnabled(item.manifest.id)"
-            >
-              <span class="dt-switch-thumb" />
-            </button>
-          </div>
+              <div class="flex items-center justify-between px-1 text-[11.5px]">
+                <button
+                  type="button"
+                  class="font-semibold am-accent-text bg-transparent border-0 p-0 cursor-pointer"
+                  data-desktop-plugin-batch-select-all
+                  @click="toggleDesktopBatchSelectAll"
+                >
+                  {{ allDesktopInstalledSelected ? '取消全选' : '全选' }}
+                </button>
+                <span class="text-[var(--text-secondary)] font-semibold tabular-nums">
+                  已选 {{ selectedBatchIds.length }} / {{ visibleInstalled.length }}
+                </span>
+              </div>
+              <div class="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  class="h-7.5 rounded-full bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] text-[11px] font-semibold border-0 cursor-pointer disabled:opacity-40"
+                  :disabled="!selectedBatchIds.length || batchBusy"
+                  data-desktop-batch-enable-btn
+                  @click="handleDesktopBatchSetEnabled(true)"
+                >
+                  启用
+                </button>
+                <button
+                  type="button"
+                  class="h-7.5 rounded-full bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] text-[11px] font-semibold border-0 cursor-pointer disabled:opacity-40"
+                  :disabled="!selectedBatchIds.length || batchBusy"
+                  data-desktop-batch-disable-btn
+                  @click="handleDesktopBatchSetEnabled(false)"
+                >
+                  停用
+                </button>
+                <button
+                  type="button"
+                  class="h-7.5 rounded-full bg-[var(--dt-glass-pill-bg)] hover:bg-[var(--dt-hover-row)] text-[var(--text-primary)] text-[11px] font-semibold border-0 cursor-pointer disabled:opacity-40"
+                  :disabled="!selectedBatchIds.length || batchBusy"
+                  data-desktop-batch-export-btn
+                  @click="handleDesktopBatchExport"
+                >
+                  导出
+                </button>
+                <button
+                  type="button"
+                  class="h-7.5 rounded-full text-[11px] font-semibold border-0 cursor-pointer disabled:opacity-40"
+                  :class="batchConfirmUninstall ? 'bg-red-500 text-white' : 'bg-red-500/14 text-red-500'"
+                  :disabled="!selectedBatchIds.length || batchBusy"
+                  data-desktop-batch-uninstall-btn
+                  @click="handleDesktopBatchUninstall"
+                >
+                  {{ batchConfirmUninstall ? '确认' : '卸载' }}
+                </button>
+              </div>
+            </div>
+          </template>
         </template>
 
         <!-- Filtered Desktop-Compatible Store -->
@@ -664,78 +1003,103 @@ onMounted(() => {
             </button>
           </div>
 
-          <div
-            v-for="entry in visibleStore"
-            :key="entry.manifest.id"
-            class="p-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors"
-            :class="
-              selectedPluginId === entry.manifest.id
-                ? 'bg-[var(--dt-selected-row)]'
-                : 'hover:bg-[var(--dt-hover-row)]'
-            "
-            data-desktop-store-item
-            @click="selectedPluginId = entry.manifest.id"
-          >
-            <span
-              class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white shrink-0"
-              :style="pluginVisualSurfaceStyle(resolvePluginVisual(entry.manifest))"
+          <div v-else class="space-y-3" data-desktop-store-grouped-list>
+            <div
+              v-for="group in groupedDesktopStoreSections"
+              :key="group.key"
+              class="space-y-1"
+              :data-desktop-store-category-group="group.key"
             >
-              <Icon :icon="resolvePluginVisual(entry.manifest).icon" class="w-4.5 h-4.5" />
-            </span>
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                  {{ entry.manifest.name }}
+              <div class="px-2 pt-1 pb-0.5 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold tracking-wider text-[var(--text-tertiary)]">
+                  {{ group.title }}
                 </span>
-                <span
-                  class="px-1.5 py-[1px] rounded text-[9.5px] font-semibold shrink-0"
-                  :class="
-                    entry.isOfficial
-                      ? getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
-                        ? 'bg-[var(--accent)]/14 am-accent-text'
-                        : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-tertiary)]'
-                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                  "
-                  data-desktop-ext-scope-badge
-                >
-                  {{
-                    !entry.isOfficial
-                      ? '第三方源'
-                      : getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
-                        ? t('desktop.ext.scopeDesktopOnly')
-                        : t('desktop.ext.scopeCrossPlatform')
-                  }}
+                <span class="text-[10.5px] font-medium text-[var(--text-tertiary)] tabular-nums opacity-80">
+                  {{ group.items.length }}
                 </span>
               </div>
-              <div class="text-[11px] text-[var(--text-secondary)] truncate">
-                {{ entry.manifest.tagline || entry.manifest.description }}
+
+              <div
+                v-for="entry in group.items"
+                :key="entry.manifest.id"
+                class="p-2.5 rounded-xl flex items-center gap-2.5 cursor-pointer transition-colors"
+                :class="
+                  selectedPluginId === entry.manifest.id
+                    ? 'bg-[var(--dt-selected-row)]'
+                    : 'hover:bg-[var(--dt-hover-row)]'
+                "
+                data-desktop-store-item
+                @click="selectedPluginId = entry.manifest.id"
+              >
+                <span
+                  class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white shrink-0 shadow-2xs"
+                  :style="pluginVisualSurfaceStyle(resolvePluginVisual(entry.manifest))"
+                >
+                  <Icon :icon="resolvePluginVisual(entry.manifest).icon" class="w-4.5 h-4.5" />
+                </span>
+                <div class="flex-1 min-w-0 overflow-hidden">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="text-[13px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+                      {{ entry.manifest.name }}
+                    </span>
+                    <span
+                      class="px-1.5 py-[1px] rounded text-[9.5px] font-semibold shrink-0 max-w-[68px] truncate leading-tight"
+                      :class="
+                        entry.isOfficial
+                          ? getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
+                            ? 'pt-tone-info'
+                            : 'bg-[var(--dt-glass-pill-bg)] text-[var(--text-tertiary)]'
+                          : 'pt-tone-warning'
+                      "
+                      data-desktop-ext-scope-badge
+                    >
+                      {{
+                        !entry.isOfficial
+                          ? '第三方'
+                          : getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
+                            ? t('desktop.ext.scopeDesktopOnly')
+                            : t('desktop.ext.scopeCrossPlatform')
+                      }}
+                    </span>
+                  </div>
+                  <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{ entry.manifest.tagline || entry.manifest.description }}
+                  </div>
+                  <div
+                    v-if="!entry.isOfficial && entry.registryName"
+                    class="text-[10px] text-[var(--text-tertiary)] truncate mt-0.5 leading-tight"
+                    data-desktop-store-item-registry-meta
+                  >
+                    来源 · {{ entry.registryName }}
+                  </div>
+                </div>
+                <button
+                  v-if="plugins.getAvailableUpdate(entry.manifest.id)"
+                  type="button"
+                  class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1"
+                  :disabled="plugins.installingId === entry.manifest.id"
+                  data-desktop-store-update-btn
+                  @click.stop="handleUpdateSingle(entry.manifest.id)"
+                >
+                  <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ plugins.installingId === entry.manifest.id ? '更新中…' : `更新 v${entry.manifest.version}` }}</span>
+                </button>
+                <span
+                  v-else-if="isInstalledId(entry.manifest.id)"
+                  class="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] shrink-0 whitespace-nowrap"
+                >
+                  {{ t('desktop.ext.installedBadge') }}
+                </span>
+                <button
+                  v-else
+                  type="button"
+                  class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                  @click.stop="plugins.requestInstallReview(entry.manifest, entry.registryUrl, entry.registryName)"
+                >
+                  {{ t('desktop.ext.install') }}
+                </button>
               </div>
             </div>
-            <button
-              v-if="plugins.getAvailableUpdate(entry.manifest.id)"
-              type="button"
-              class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer shrink-0 inline-flex items-center gap-1"
-              :disabled="plugins.installingId === entry.manifest.id"
-              data-desktop-store-update-btn
-              @click.stop="handleUpdateSingle(entry.manifest.id)"
-            >
-              <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5" />
-              <span>{{ plugins.installingId === entry.manifest.id ? '更新中…' : `更新 v${entry.manifest.version}` }}</span>
-            </button>
-            <span
-              v-else-if="isInstalledId(entry.manifest.id)"
-              class="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--dt-glass-pill-bg)] text-[var(--text-secondary)] shrink-0"
-            >
-              {{ t('desktop.ext.installedBadge') }}
-            </span>
-            <button
-              v-else
-              type="button"
-              class="h-7 px-2.5 rounded-lg border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold cursor-pointer shrink-0"
-              @click.stop="plugins.requestInstallReview(entry.manifest, entry.registryUrl, entry.registryName)"
-            >
-              {{ t('desktop.ext.install') }}
-            </button>
           </div>
         </template>
       </aside>
@@ -907,12 +1271,18 @@ onMounted(() => {
               >
                 <Icon :icon="resolvePluginVisual(selectedStoreEntry.manifest).icon" class="w-6 h-6" />
               </span>
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <h2 class="text-[19px] font-bold text-[var(--text-primary)] m-0 truncate">
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="flex items-center gap-2 min-w-0">
+                  <h2 class="text-[19px] font-bold text-[var(--text-primary)] m-0 truncate min-w-0">
                     {{ selectedStoreEntry.manifest.name }}
                   </h2>
-                  <span class="text-[11.5px] font-mono text-[var(--text-tertiary)]">
+                  <span
+                    class="px-1.5 py-[1px] rounded text-[10px] font-bold shrink-0"
+                    :class="selectedStoreEntry.isOfficial ? 'pt-tone-info' : 'pt-tone-warning'"
+                  >
+                    {{ selectedStoreEntry.isOfficial ? '官方' : '第三方' }}
+                  </span>
+                  <span class="text-[11.5px] font-mono text-[var(--text-tertiary)] shrink-0">
                     v{{ selectedStoreEntry.manifest.version }}
                   </span>
                 </div>

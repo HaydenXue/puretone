@@ -1,7 +1,11 @@
 import { Buffer } from 'buffer';
 import cryptoShim from '@/polyfills/nodeCryptoShim';
 import { nativeHttpRequest } from '@/native/echoHttp';
-import { BUILTIN_CHINA_MIRRORS, wrapWithMirrorPrefix } from '@/services/update/updateService';
+import {
+  BUILTIN_CHINA_MIRRORS,
+  normalizeMirrorPrefix,
+  wrapWithMirrorPrefix,
+} from '@/services/update/updateService';
 import {
   ALL_MELUNE_PERMISSIONS,
   MELUNE_EXT_PROTOCOL,
@@ -147,6 +151,29 @@ export function validateRegistryIndex(raw: unknown): MeluneRegistryIndex {
   };
 }
 
+const REGISTRY_RACE_BATCH_SIZE = 4;
+
+let registryNetworkConfig: { mirrorMode: 'auto' | 'direct'; customMirror: string } = {
+  mirrorMode: 'auto',
+  customMirror: '',
+};
+
+export function setRegistryNetworkConfig(cfg: { mirrorMode?: 'auto' | 'direct'; customMirror?: string }): void {
+  if (cfg.mirrorMode === 'auto' || cfg.mirrorMode === 'direct') {
+    registryNetworkConfig.mirrorMode = cfg.mirrorMode;
+  }
+  if (typeof cfg.customMirror === 'string') {
+    registryNetworkConfig.customMirror = normalizeMirrorPrefix(cfg.customMirror);
+  }
+}
+
+export function getRegistryNetworkConfig(): { mirrorMode: 'auto' | 'direct'; customMirror: string } {
+  return {
+    mirrorMode: registryNetworkConfig.mirrorMode,
+    customMirror: registryNetworkConfig.customMirror,
+  };
+}
+
 function appendCacheBuster(url: string, bustToken?: string): string {
   if (!bustToken) return url;
   return `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(bustToken)}`;
@@ -159,12 +186,16 @@ function appendCacheBuster(url: string, bustToken?: string): string {
  */
 export function buildMirroredHttpsCandidates(
   url: string,
-  options: { bustCache?: boolean } = {},
+  options: { bustCache?: boolean; mirrorMode?: 'auto' | 'direct'; customMirror?: string } = {},
 ): Array<{ label: string; url: string }> {
   const clean = String(url || '').trim();
   if (!/^https:\/\//i.test(clean)) return [];
 
   const bust = options.bustCache ? String(Date.now()) : '';
+  const mode = options.mirrorMode ?? registryNetworkConfig.mirrorMode;
+  const customPrefix = normalizeMirrorPrefix(
+    options.customMirror !== undefined ? options.customMirror : registryNetworkConfig.customMirror,
+  );
   const list: Array<{ label: string; url: string }> = [];
   const seen = new Set<string>();
   const push = (label: string, u: string) => {
@@ -177,17 +208,72 @@ export function buildMirroredHttpsCandidates(
   if (rawGh) {
     const [, owner, repo, branch, filePath] = rawGh;
     const freshRaw = appendCacheBuster(clean, bust);
-    for (const mirror of BUILTIN_CHINA_MIRRORS.slice(0, 2)) {
-      push(mirror.label, wrapWithMirrorPrefix(mirror.prefix, freshRaw));
+    if (customPrefix) {
+      push('自定义加速节点', wrapWithMirrorPrefix(customPrefix, freshRaw));
+    }
+    if (mode !== 'direct') {
+      for (const mirror of BUILTIN_CHINA_MIRRORS.slice(0, 4)) {
+        push(mirror.label, wrapWithMirrorPrefix(mirror.prefix, freshRaw));
+      }
     }
     push('GitHub Raw', freshRaw);
-    push('CDN · fastly', `https://fastly.jsdelivr.net/gh/${owner}/${repo}@${branch}/${filePath}`);
-    push('CDN · jsDelivr', `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${branch}/${filePath}`);
+    if (mode !== 'direct') {
+      push('CDN · fastly', `https://fastly.jsdelivr.net/gh/${owner}/${repo}@${branch}/${filePath}`);
+      push('CDN · jsDelivr', `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${branch}/${filePath}`);
+      push('CDN · gcore', `https://gcore.jsdelivr.net/gh/${owner}/${repo}@${branch}/${filePath}`);
+    }
     return list;
   }
 
-  push('HTTPS Direct', appendCacheBuster(clean, bust));
+  const isGithubHost = /^https:\/\/(?:github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i.test(
+    clean,
+  );
+  const freshDirect = appendCacheBuster(clean, bust);
+  if (isGithubHost) {
+    if (customPrefix) {
+      push('自定义加速节点', wrapWithMirrorPrefix(customPrefix, freshDirect));
+    }
+    if (mode !== 'direct') {
+      for (const mirror of BUILTIN_CHINA_MIRRORS.slice(0, 4)) {
+        push(mirror.label, wrapWithMirrorPrefix(mirror.prefix, freshDirect));
+      }
+    }
+  }
+  push('HTTPS Direct', freshDirect);
   return list;
+}
+
+async function raceRegistryBatch<T, R>(
+  batch: readonly T[],
+  worker: (item: T) => Promise<R | null>,
+): Promise<R | null> {
+  if (batch.length === 0) return null;
+  return new Promise<R | null>((resolve) => {
+    let settled = false;
+    let remaining = batch.length;
+    const onMiss = () => {
+      remaining -= 1;
+      if (!settled && remaining <= 0) {
+        settled = true;
+        resolve(null);
+      }
+    };
+    for (const item of batch) {
+      Promise.resolve()
+        .then(() => worker(item))
+        .then((result) => {
+          if (!settled && result !== null) {
+            settled = true;
+            resolve(result);
+          } else {
+            onMiss();
+          }
+        })
+        .catch(() => {
+          onMiss();
+        });
+    }
+  });
 }
 
 async function fetchUtf8WithMirrors(
@@ -200,7 +286,8 @@ async function fetchUtf8WithMirrors(
     throw new Error('仅支持 HTTPS 插件源地址');
   }
   let lastErr = '网络不可达';
-  for (const cand of candidates) {
+
+  const tryCandidate = async (cand: { label: string; url: string }): Promise<{ body: string; via: string } | null> => {
     try {
       const res = await nativeHttpRequest({
         method: 'GET',
@@ -219,6 +306,15 @@ async function fetchUtf8WithMirrors(
       lastErr = `${cand.label} HTTP ${res.status}`;
     } catch (err: any) {
       lastErr = `${cand.label}: ${err?.message || '连接超时'}`;
+    }
+    return null;
+  };
+
+  for (let i = 0; i < candidates.length; i += REGISTRY_RACE_BATCH_SIZE) {
+    const batch = candidates.slice(i, i + REGISTRY_RACE_BATCH_SIZE);
+    const hit = await raceRegistryBatch(batch, tryCandidate);
+    if (hit) {
+      return hit;
     }
   }
   throw new Error(`无法拉取资源（${lastErr}）`);

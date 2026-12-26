@@ -155,7 +155,7 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
     const manifestRaw = JSON.parse(fs.readFileSync(path.join(foliaDir, 'melune-plugin.json'), 'utf8'));
     const code = fs.readFileSync(path.join(foliaDir, 'index.js'), 'utf8');
     const manifest = validatePluginManifest({ ...manifestRaw, sha256: computeUtf8Sha256Hex(code) });
-    expect(manifest.version).toBe('3.4.0');
+    expect(manifest.version).toBe('3.5.0');
 
     pluginRuntime.setHostBridge({
       getAppVersion: () => '2.7.0-beta.3',
@@ -242,11 +242,16 @@ describe('v2.6.4-beta.2 Canvas 1:1 Fix, Portrait 3-Tab Navigation, Kinetic Folia
 
     const nowPlaying = readRepo('src/components/NowPlayingSheet.vue');
     const metaIdx = nowPlaying.indexOf('class="np-meta-row"');
-    const playModeIdx = nowPlaying.indexOf('data-portrait-playmode-btn', metaIdx);
-    const favIdx = nowPlaying.indexOf('aria-label="收藏到我喜欢"', metaIdx);
+    const queuePaneIdx = nowPlaying.indexOf('np-pane-queue', metaIdx);
+    const metaSection = nowPlaying.slice(metaIdx, queuePaneIdx);
+    const favIdx = metaSection.indexOf('aria-label="收藏到我喜欢"');
+    const moreIdx = metaSection.indexOf('aria-label="更多选项"');
+    const queuePlayModeIdx = nowPlaying.indexOf('@click="player.cyclePlayMode()"', queuePaneIdx);
     expect(metaIdx).toBeGreaterThan(-1);
-    expect(playModeIdx).toBeGreaterThan(metaIdx);
-    expect(favIdx).toBeGreaterThan(playModeIdx);
+    expect(metaSection).not.toContain('data-portrait-playmode-btn');
+    expect(favIdx).toBeGreaterThan(-1);
+    expect(moreIdx).toBeGreaterThan(favIdx);
+    expect(queuePlayModeIdx).toBeGreaterThan(queuePaneIdx);
 
     const i18nKeys = [
       'settings.transitionMode.rhythm',

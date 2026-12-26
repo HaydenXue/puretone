@@ -5,38 +5,27 @@ package com.yinnho.upnpcast.internal.util
  */
 internal object SoapXml {
 
-    fun extractValue(response: String, tagName: String): String? {
-        return try {
-            val pattern = "<$tagName>(.*?)</$tagName>".toRegex()
-            pattern.find(response)?.groupValues?.get(1)
-        } catch (e: Exception) {
-            null
-        }
+    private val fault = Regex("""<(?:[\w.-]+:)?Fault(?:[\s/>])""")
+
+    fun isFault(response: String) = fault.containsMatchIn(response)
+
+    private val values = listOf(
+        "CurrentTransportState", "RelTime", "AbsTime", "TrackDuration", "CurrentVolume",
+    ).associateWith { name ->
+        Regex("""<(?:[\w.-]+:)?$name(?:\s[^>]*)?>\s*([^<]*?)\s*</(?:[\w.-]+:)?$name\s*>""")
     }
 
-    /**
-     * Parse GetPositionInfo response into (currentMs, totalMs); missing
-     * fields default to 0
-     */
+    fun extractValue(response: String, tagName: String): String? =
+        values[tagName]?.find(response)?.groupValues?.get(1)?.trim()
+
     fun parsePositionInfo(response: String): Pair<Long, Long>? {
-        return try {
-            val currentTime = extractValue(response, "RelTime")?.let { UpnpTime.parseToMs(it) } ?: 0L
-            val totalTime = extractValue(response, "TrackDuration")?.let { UpnpTime.parseToMs(it) } ?: 0L
-            Pair(currentTime, totalTime)
-        } catch (e: Exception) {
-            null
-        }
+        val current = extractValue(response, "RelTime")?.let(UpnpTime::parseToMs)
+            ?: extractValue(response, "AbsTime")?.let(UpnpTime::parseToMs)
+            ?: return null
+        val duration = extractValue(response, "TrackDuration")?.let(UpnpTime::parseToMs) ?: 0L
+        return current to duration
     }
 
     fun parseVolume(response: String): Int? =
         extractValue(response, "CurrentVolume")?.toIntOrNull()
-
-    fun parseMute(response: String): Boolean? =
-        extractValue(response, "CurrentMute")?.let { value ->
-            when (value) {
-                "1", "true", "True" -> true
-                "0", "false", "False" -> false
-                else -> null
-            }
-        }
 }

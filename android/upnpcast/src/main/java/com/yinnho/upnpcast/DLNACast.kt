@@ -1,198 +1,78 @@
 package com.yinnho.upnpcast
 
 import android.content.Context
-import com.yinnho.upnpcast.internal.UPnPException
-import com.yinnho.upnpcast.internal.core.CoreManager
-import com.yinnho.upnpcast.internal.localcast.LocalCastManager
+import android.net.wifi.WifiManager
+import com.yinnho.upnpcast.internal.discovery.RemoteDevice
+import com.yinnho.upnpcast.internal.discovery.SsdpDeviceDiscovery
+import com.yinnho.upnpcast.internal.media.DlnaMediaController
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
-/**
- * Modern UPnP/DLNA casting interface (pure coroutine version)
- * Architecture: DLNACast -> CoreManager -> DlnaMediaController
- *
- * The engine ([CoreManager]) is created by [init] and replaced atomically;
- * before [init] (or after [cleanup]) queries return neutral defaults and
- * [castLocalFile] throws.
- */
-object DLNACast {
+/** Direct audio casting. The app serializes mutations and owns the polling lifecycle. */
+class DLNACast(context: Context) {
+    private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val discovery = SsdpDeviceDiscovery()
+    private var devices: Map<String, RemoteDevice> = emptyMap()
+    @Volatile private var current: DlnaMediaController? = null
 
-    @Volatile
-    private var engine: CoreManager? = null
+    data class Device(val id: String, val name: String, val address: String, val isTV: Boolean)
+    enum class PlaybackState { PLAYING, PAUSED, STOPPED, BUFFERING, IDLE }
+    data class Progress(val positionMs: Long, val durationMs: Long, val state: PlaybackState)
 
-    data class Device(
-        val id: String,
-        val name: String,
-        val address: String,
-        val isTV: Boolean
-    )
-
-    enum class PlaybackState {
-        IDLE, PLAYING, PAUSED, STOPPED, BUFFERING, ERROR
+    suspend fun search(timeoutMs: Long, unicastTargets: List<String>): List<Device> {
+        // Discovery may replace a device's service paths even at the same address.
+        release()
+        val lock = if (unicastTargets.isEmpty()) wifi?.createMulticastLock("UPnPCast") else null
+        lock?.acquire()
+        try {
+            devices = discovery.search(timeoutMs, unicastTargets).associateBy { it.id }
+            return devices.values.map { device ->
+                val isTV = listOf(device.model, device.displayName).any {
+                    it.contains("TV", ignoreCase = true) || it.contains("电视")
+                }
+                Device(device.id, device.displayName, device.address, isTV)
+            }.sortedBy { it.name }
+        } finally {
+            if (lock?.isHeld == true) lock.release()
+        }
     }
 
-    enum class MediaAction(val value: String) {
-        PLAY("play"),
-        PAUSE("pause"),
-        STOP("stop"),
-        VOLUME("volume"),
-        MUTE("mute"),
-        SEEK("seek")
+    suspend fun castToDevice(id: String, url: String, title: String, mimeType: String): Boolean {
+        val device = devices[id] ?: return false
+        val controller = DlnaMediaController(device)
+        if (!controller.playMediaDirect(url, title, mimeType)) return false
+        current = controller
+        return true
     }
 
-    data class State(
-        val isConnected: Boolean,
-        val currentDevice: Device?,
-        val playbackState: PlaybackState,
-        val volume: Int = -1,
-        val isMuted: Boolean = false
-    ) {
-        val isPlaying: Boolean get() = playbackState == PlaybackState.PLAYING
-        val isPaused: Boolean get() = playbackState == PlaybackState.PAUSED
-        val isIdle: Boolean get() = playbackState == PlaybackState.IDLE
+    suspend fun play() = current?.play() == true
+    suspend fun pause() = current?.pause() == true
+    suspend fun stop() = current?.stop() == true
+    suspend fun seek(positionMs: Long) = current?.seek(positionMs) == true
+    suspend fun setVolume(volume: Int) = current?.setVolume(volume) == true
+    suspend fun getVolumeLevel() = current?.getVolume()
+
+    /** Keep position and state from the same poll, including a renderer that clears time at EOF. */
+    suspend fun getRendererProgress(): Progress? = coroutineScope {
+        val controller = current ?: return@coroutineScope null
+        val position = async { controller.getPositionInfo() }
+        val state = when (controller.getTransportInfo()) {
+            "PLAYING" -> PlaybackState.PLAYING
+            "PAUSED_PLAYBACK" -> PlaybackState.PAUSED
+            "TRANSITIONING" -> PlaybackState.BUFFERING
+            "STOPPED" -> PlaybackState.STOPPED
+            "NO_MEDIA_PRESENT" -> PlaybackState.IDLE
+            else -> return@coroutineScope null
+        }
+        val times = position.await() ?: when (state) {
+            PlaybackState.STOPPED, PlaybackState.IDLE, PlaybackState.BUFFERING -> 0L to 0L
+            else -> return@coroutineScope null
+        }
+        Progress(times.first, times.second, state)
     }
 
-    data class LocalVideo(
-        val id: String,
-        val title: String,
-        val path: String,
-        val duration: String,
-        val size: String,
-        val durationMs: Long
-    )
-
-    /**
-     * Generic media control method
-     */
-    suspend fun control(action: MediaAction, value: Any? = null): Boolean =
-        engine?.controlMedia(action.value, value) ?: false
-
-    /**
-     * Convenient control methods
-     */
-    suspend fun play(): Boolean = control(MediaAction.PLAY)
-    suspend fun pause(): Boolean = control(MediaAction.PAUSE)
-    suspend fun stop(): Boolean = control(MediaAction.STOP)
-    suspend fun setVolume(volume: Int): Boolean = control(MediaAction.VOLUME, volume)
-    suspend fun setMute(mute: Boolean): Boolean = control(MediaAction.MUTE, mute)
-    suspend fun seek(positionMs: Long): Boolean = control(MediaAction.SEEK, positionMs)
-
-    /**
-     * Search for DLNA devices
-     *
-     * Returns the complete list of devices found within [timeout]; does not
-     * resolve early when the first device appears.
-     */
-    suspend fun search(timeout: Long = 5000): List<Device> =
-        engine?.search(timeout) ?: emptyList()
-
-    /**
-     * Cast media to best available device
-     */
-    suspend fun cast(url: String, title: String? = null, options: CastOptions = CastOptions()): Boolean =
-        engine?.cast(url, title, options) ?: false
-
-    /**
-     * Cast media to specific device
-     */
-    suspend fun castToDevice(
-        device: Device,
-        url: String,
-        title: String? = null,
-        options: CastOptions = CastOptions()
-    ): Boolean =
-        engine?.castToDevice(device, url, title, options) ?: false
-
-    /**
-     * Get current playback progress
-     */
-    suspend fun getProgress(): Pair<Long, Long>? = engine?.getProgress()
-
-    /**
-     * Query the live playback state from the connected device
-     * (GetTransportInfo; reflects pause/stop on the device side)
-     */
-    suspend fun getPlaybackState(): PlaybackState = engine?.getPlaybackState() ?: PlaybackState.IDLE
-
-    /**
-     * Get volume information
-     */
-    suspend fun getVolume(): Pair<Int?, Boolean?>? = engine?.getVolume()
-
-    /**
-     * Scan local videos on device
-     */
-    suspend fun scanLocalVideos(context: Context): List<LocalVideo> =
-        LocalCastManager.scanLocalVideos(context)
-
-    /**
-     * Cast local file to device
-     *
-     * @throws UPnPException.FileError the file does not exist or cannot be read
-     * @throws UPnPException.NetworkError the local file server could not be started
-     * @throws UPnPException.DeviceError the device was not found or rejected the cast
-     * @throws UPnPException.UnknownError the library is not initialized
-     */
-    suspend fun castLocalFile(
-        filePath: String,
-        device: Device,
-        title: String? = null,
-        options: CastOptions = CastOptions()
-    ) {
-        val core = engine ?: throw UPnPException.UnknownError("DLNACast is not initialized")
-        core.castLocalFile(filePath, device, title, options)
-    }
-
-    /**
-     * Get real-time progress (force refresh cache)
-     */
-    suspend fun getProgressRealtime(): Pair<Long, Long>? = engine?.getProgressRealtime()
-
-    /**
-     * Refresh volume cache
-     */
-    suspend fun refreshVolumeCache(): Boolean = engine?.refreshVolumeCache() ?: false
-
-    /**
-     * Refresh progress cache
-     */
-    suspend fun refreshProgressCache(): Boolean = engine?.refreshProgressCache() ?: false
-
-    /**
-     * Add unicast M-SEARCH targets ("ip" or "ip:port") for networks where
-     * SSDP multicast is filtered (e.g. AP isolation).
-     */
-    fun setUnicastSearchTargets(targets: List<String>) {
-        engine?.setUnicastSearchTargets(targets)
-    }
-
-    /**
-     * Initialize DLNA service; replaces any previous engine
-     */
-    fun init(context: Context) {
-        cleanup()
-        engine = CoreManager(context.applicationContext)
-    }
-
-    /**
-     * Get current casting state
-     */
-    fun getState(): State = engine?.getCurrentState() ?: State(
-        isConnected = false,
-        currentDevice = null,
-        playbackState = PlaybackState.IDLE
-    )
-
-    /**
-     * Clear progress cache (call when switching media)
-     */
-    fun clearProgressCache() {
-        engine?.clearProgressCache()
-    }
-
-    /**
-     * Clean up all resources
-     */
-    fun cleanup() {
-        engine?.shutdown()
-        engine = null
+    fun release() {
+        current = null
+        devices = emptyMap()
     }
 }

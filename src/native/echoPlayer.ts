@@ -84,6 +84,7 @@ export interface MediaCommandEvent {
     | 'castAutoNext'
     | `playIndex:${number}`;
   positionMs?: number;
+  trackSeq?: number;
 }
 
 export interface TrackAutoAdvancedEvent {

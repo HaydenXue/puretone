@@ -726,17 +726,17 @@ export const echoSystem = {
       return tauriSystemBridge.getLaunchFlags().catch(() => ({
         openNowPlaying: false,
         pendingDeepLink: '',
-        versionName: '2.8.7-beta.8',
-        versionCode: 98,
+        versionName: '2.9.0-beta.2',
+        versionCode: 103,
       }));
     }
     if (Capacitor.isNativePlatform()) {
       return EchoSystemNative.getLaunchFlags();
     }
     if (isDesktopUiMode()) {
-      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.8', versionCode: 98 };
+      return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.9.0-beta.2', versionCode: 103 };
     }
-    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.8.7-beta.8', versionCode: 98 };
+    return { openNowPlaying: false, pendingDeepLink: '', versionName: '2.9.0-beta.2', versionCode: 103 };
   },
 
   async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {

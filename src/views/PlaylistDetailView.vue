@@ -124,7 +124,15 @@ const isOwner = computed(() => {
   return Boolean(listId.value);
 });
 const collectedEntry = computed(() => playlistsStore.isCollected(id.value));
-const canCollect = computed(() => !isOwner.value && Boolean(id.value));
+// Issue #91: Collected albums (collectionSource === 2) match KuGou official / PC behavior:
+// never expose an in-detail collect/uncollect icon; manage solely from the library card menu.
+const isCollectedAlbum = computed(
+  () =>
+    storePlaylist.value?.collectionSource === 2 ||
+    stickyCollectionSource.value === 2 ||
+    String(route.query.collectionSource || '') === '2',
+);
+const canCollect = computed(() => !isOwner.value && !isCollectedAlbum.value && Boolean(id.value));
 const cacheKey = computed(() => id.value || listId.value);
 
 const songs = ref<Song[]>([]);

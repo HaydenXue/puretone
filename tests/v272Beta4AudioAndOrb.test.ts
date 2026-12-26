@@ -244,7 +244,7 @@ describe('MELUNE v2.7.2-beta.4 Honest Quality Truth, Built-in Song Effects, 4-Ta
     const registryPath = path.resolve(process.cwd(), '../melune-plugins/melune-registry.json');
     if (fs.existsSync(registryPath)) {
       const reg = validateRegistryIndex(JSON.parse(fs.readFileSync(registryPath, 'utf8')));
-      expect(reg.plugins).toHaveLength(9);
+      expect(reg.plugins).toHaveLength(11);
       expect(reg.plugins.some((p) => p.id === 'melune-karaoke')).toBe(false);
       expect(reg.plugins.some((p) => p.id === 'melune-audio-match' && p.version === '2.0.1')).toBe(true);
     }
@@ -286,11 +286,11 @@ describe('MELUNE v2.7.2-beta.4 Honest Quality Truth, Built-in Song Effects, 4-Ta
     }
 
     const pkg = JSON.parse(read('package.json')) as { version: string };
-    expect(pkg.version).toBe('2.8.7-beta.8');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 100');
-    expect(gradle).toContain('versionName "2.8.7-beta.8"');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
     const notes = extractVersionChangelog(read('CHANGELOG.md'), '2.7.2-beta.4');
     expect(notes).toContain('AudioMatchOrbManager.kt');
     expect(notes).toContain('melune-audio-match@2.0.0');

@@ -5,18 +5,25 @@ import iconAdjustments from '@iconify/icons-tabler/adjustments';
 import iconBrandGithub from '@iconify/icons-tabler/brand-github';
 import iconCheck from '@iconify/icons-tabler/check';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
+import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconCopy from '@iconify/icons-tabler/copy';
+import iconDatabase from '@iconify/icons-tabler/database';
 import iconDownload from '@iconify/icons-tabler/download';
 import iconEye from '@iconify/icons-tabler/eye';
 import iconFileText from '@iconify/icons-tabler/file-text';
+import iconInfoCircle from '@iconify/icons-tabler/info-circle';
 import iconListNumbers from '@iconify/icons-tabler/list-numbers';
 import iconLockOpen from '@iconify/icons-tabler/lock-open';
+import iconMusic from '@iconify/icons-tabler/music';
+import iconPalette from '@iconify/icons-tabler/palette';
 import iconRefresh from '@iconify/icons-tabler/refresh';
+import iconSearch from '@iconify/icons-tabler/search';
 import iconShieldCheck from '@iconify/icons-tabler/shield-check';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import iconSun from '@iconify/icons-tabler/sun';
 import iconWorld from '@iconify/icons-tabler/world';
+import iconX from '@iconify/icons-tabler/x';
 import {
   useSettingsStore,
   type AccentThemeMode,
@@ -30,6 +37,7 @@ import {
   type LyricFontSize,
   type LyricRenderMode,
   type UpdateChannel,
+  type UpdateMirrorMode,
 } from '@/stores/settings';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
@@ -45,6 +53,8 @@ import {
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
   getCurrentAppVersion,
+  probeUpdateMirrorsLatency,
+  type UpdateMirrorProbeResult,
 } from '@/services/update/updateService';
 import { extractVersionChangelog } from '@/utils/changelogParser';
 import changelogMd from '../../CHANGELOG.md?raw';
@@ -68,8 +78,14 @@ const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
+type SettingsCategoryId = 'appearance' | 'audio' | 'lyrics' | 'system' | 'updates' | 'about';
+
+const activeCategory = ref<SettingsCategoryId>('appearance');
+const searchQuery = ref('');
 const showSourcesPanel = ref(false);
 const showCurrentChangelog = ref(false);
+const probingMirrors = ref(false);
+const mirrorProbeResults = ref<UpdateMirrorProbeResult[]>([]);
 const notifGranted = ref(true);
 const batteryUnrestricted = ref(true);
 const lockScreenPermGranted = ref(true);
@@ -206,6 +222,147 @@ const releaseChannelOptions = computed<Array<{ id: UpdateChannel; label: string 
   { id: 'stable', label: t('update.releaseStable') },
   { id: 'beta', label: t('update.releaseBeta') },
 ]);
+
+const mirrorModeOptions: ReadonlyArray<{ id: UpdateMirrorMode; label: string }> = [
+  { id: 'auto', label: '智能国内加速' },
+  { id: 'direct', label: 'GitHub 直连' },
+];
+
+const directoryItems = computed<
+  Array<{
+    id: SettingsCategoryId;
+    group: 'primary' | 'secondary';
+    title: string;
+    shortTitle: string;
+    subtitle: string;
+    badge: string;
+    icon: any;
+    toneClass: string;
+    hasDot?: boolean;
+    keywords: string;
+  }>
+>(() => [
+  {
+    id: 'appearance',
+    group: 'primary',
+    title: '外观与液态玻璃',
+    shortTitle: '外观玻璃',
+    subtitle: '深浅主题、强调色、通透折射与 3D 重力感应',
+    badge: `${appearanceOptions.value.find((o) => o.id === settings.appearance)?.label || ''} · ${activeGlassPresetLabel.value}`,
+    icon: iconPalette,
+    toneClass: 'st-tone-pink',
+    keywords: '外观 主题 深色 浅色 跟随系统 强调色 液态玻璃 毛玻璃 3D 视差 重力 省电 theme dark light glass',
+  },
+  {
+    id: 'audio',
+    group: 'primary',
+    title: '音频与音源',
+    shortTitle: '音频音源',
+    subtitle: '无损音质、EQ 音效、独占直通与多音源排序',
+    badge: audioEntryBadge.value,
+    icon: iconAdjustments,
+    toneClass: 'st-tone-audio-grad',
+    keywords: '音质 音效 EQ 均衡器 空间 音源 优先级 FLAC Hi-Res USB DAC 独占 audio quality source',
+  },
+  {
+    id: 'lyrics',
+    group: 'primary',
+    title: '歌词与播放体验',
+    shortTitle: '歌词播放',
+    subtitle: '逐字卡拉OK、景深虚化、声明过滤、悬浮歌词与锁屏',
+    badge: `${settings.lyricRenderMode === 'line' ? '逐行' : '逐字'} · ${settings.desktopLyricsEnabled ? '悬浮已开' : '常亮设置'}`,
+    icon: iconMusic,
+    toneClass: 'st-tone-amber',
+    keywords: '歌词 逐字 翻译 罗马音 景深 虚化 过滤 声明 悬浮 桌面歌词 画中画 锁屏 灵动岛 原子岛 蓝牙 车载 横屏 常亮 lyrics',
+  },
+  {
+    id: 'system',
+    group: 'primary',
+    title: '存储、保活与通用',
+    shortTitle: '存储系统',
+    subtitle: '缓存上限、后台白名单、设备形态与多语言',
+    badge: `${cacheUsedLabel.value} / ${cacheLimitLabel.value}`,
+    icon: iconDatabase,
+    toneClass: 'st-tone-blue',
+    keywords: '缓存 清理 存储 保活 电池 通知 权限 焦点 车机 电视 形态 震动 触感 语言 cache storage language',
+  },
+  {
+    id: 'updates',
+    group: 'secondary',
+    title: '更新与国内加速',
+    shortTitle: '更新加速',
+    subtitle: '检查新版、测试通道、国内镜像测速与自定义节点',
+    badge: ui.availableUpdateVersion ? `新版 v${ui.availableUpdateVersion}` : `v${appVersion.value}`,
+    icon: iconDownload,
+    toneClass: 'st-tone-emerald',
+    hasDot: Boolean(ui.availableUpdateVersion),
+    keywords: '更新 升级 测试版 正式版 国内 加速 镜像 测速 节点 代理 GFW update mirror beta stable',
+  },
+  {
+    id: 'about',
+    group: 'secondary',
+    title: '关于弥音与开源共建',
+    shortTitle: '关于弥音',
+    subtitle: '官方交流群、开源仓库、免责声明与诊断信息',
+    badge: 'GPL-3.0',
+    icon: iconInfoCircle,
+    toneClass: 'st-tone-indigo',
+    keywords: '关于 弥音 作者 群 QQ 交流 通知 GitHub 贡献 开源 免责 诊断 about melune',
+  },
+]);
+
+const normalizedSettingsSearch = computed(() => searchQuery.value.trim().toLowerCase());
+
+const filteredDirectoryItems = computed(() => {
+  const q = normalizedSettingsSearch.value;
+  if (!q) return directoryItems.value;
+  return directoryItems.value.filter(
+    (item) =>
+      item.title.toLowerCase().includes(q) ||
+      item.shortTitle.toLowerCase().includes(q) ||
+      item.subtitle.toLowerCase().includes(q) ||
+      item.keywords.toLowerCase().includes(q),
+  );
+});
+
+const activeCategoryMeta = computed(
+  () => directoryItems.value.find((item) => item.id === activeCategory.value) || directoryItems.value[0],
+);
+
+function selectCategory(id: SettingsCategoryId) {
+  if (activeCategory.value === id && !searchQuery.value) return;
+  echoSystem.haptic('selection');
+  searchQuery.value = '';
+  activeCategory.value = id;
+}
+
+function showCategorySection(id: SettingsCategoryId): boolean {
+  if (normalizedSettingsSearch.value) {
+    return filteredDirectoryItems.value.some((item) => item.id === id);
+  }
+  return activeCategory.value === id;
+}
+
+async function handleProbeMirrors() {
+  if (probingMirrors.value) return;
+  echoSystem.haptic('light');
+  probingMirrors.value = true;
+  try {
+    mirrorProbeResults.value = await probeUpdateMirrorsLatency({
+      customMirror: settings.customUpdateMirror,
+      timeoutMs: 4200,
+    });
+    const okCount = mirrorProbeResults.value.filter((r) => r.ok).length;
+    const fastest = mirrorProbeResults.value.find((r) => r.ok);
+    if (fastest) {
+      ui.showToast(`测速完成：${okCount} 个节点可用，最快 ${fastest.label} (${fastest.latencyMs}ms)`, 3000);
+    } else {
+      ui.showToast('暂未探测到可用节点，请检查网络或配置自定义镜像', 3200);
+    }
+  } finally {
+    probingMirrors.value = false;
+  }
+}
 
 const desktopLyricsColorOptions = computed<Array<{ id: DesktopLyricsColorPreset; label: string }>>(() => [
   { id: 'dynamic', label: t('settings.desktopLyricsColorDynamic') },
@@ -441,8 +598,8 @@ async function handleCheckUpdate() {
     const res = await checkForAppUpdate({
       silent: false,
       currentVersion: appVersion.value,
-      mirrorMode: 'auto',
-      customMirror: '',
+      mirrorMode: settings.updateMirrorMode,
+      customMirror: settings.customUpdateMirror,
       channel: settings.updateChannel,
     });
     if (res && res.hasUpdate) {
@@ -497,33 +654,75 @@ async function handleCopyDiagnostics() {
 </script>
 
 <template>
-  <!-- Ultra-Clean Single-Page Flat Apple Settings (4 Focused Groups, Zero Nested Subpages) -->
-  <div class="space-y-4 pb-6" data-settings-flat-page>
-    <!-- ==================== GROUP 1: 外观与音质 ==================== -->
-    <section class="space-y-1.5" data-settings-group="appearance">
-      <div class="st-group-head">
-        <span class="st-group-title">外观与音质</span>
-      </div>
+  <!-- Unified Apple × Coda Preferences: Compact Search + Horizontal Category Pills + Direct Single-Page Cards -->
+  <div class="space-y-3.5 pb-6" data-settings-flat-page data-settings-unified-pills>
+    <!-- Compact Crystal Search Field -->
+    <div class="st-search-bar px-3.5 h-10 rounded-full bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center gap-2">
+      <Icon :icon="iconSearch" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+      <input
+        v-model="searchQuery"
+        type="text"
+        placeholder="搜索设置项（主题、液态玻璃、歌词、国内加速…）"
+        class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+        data-mobile-settings-search-input
+      />
+      <button
+        v-if="searchQuery"
+        type="button"
+        class="w-5 h-5 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap"
+        @click="searchQuery = ''"
+      >
+        <Icon :icon="iconX" class="w-3 h-3" />
+      </button>
+    </div>
 
-      <div class="st-card divide-y divide-[var(--hairline)]">
-        <!-- Direct Audio Quality & Effects Entry -->
-        <button
-          type="button"
-          class="st-dir-row am-row-press"
-          data-settings-audio-entry
-          @click="openAudioEffectSheet"
-        >
-          <span class="st-badge st-tone-audio-grad">
-            <Icon :icon="iconAdjustments" class="w-4 h-4 text-white" />
-          </span>
-          <span class="text-[14.5px] font-medium text-[var(--text-primary)] truncate flex-1 text-left">
-            {{ t('settings.audioEffectEntryTitle') }}
-          </span>
-          <span class="text-[12px] font-medium text-[var(--text-secondary)] truncate max-w-[136px] shrink-0">
-            {{ audioEntryBadge }}
-          </span>
-          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-        </button>
+    <!-- Horizontal Scrollable Category Pills (1-Tap Direct Access, Zero Subpage Maze!) -->
+    <div class="am-hscroll flex items-center gap-2 -mx-4 px-4 py-0.5" data-settings-category-pills>
+      <button
+        v-for="item in directoryItems"
+        :key="item.id"
+        type="button"
+        class="st-cat-pill am-tap shrink-0"
+        :class="!normalizedSettingsSearch && activeCategory === item.id ? 'is-active' : ''"
+        :data-settings-cat-pill="item.id"
+        @click="selectCategory(item.id)"
+      >
+        <span class="st-cat-pill-icon" :class="item.toneClass">
+          <Icon :icon="item.icon" class="w-3 h-3 text-white" />
+        </span>
+        <span class="whitespace-nowrap">{{ item.shortTitle }}</span>
+        <span v-if="item.hasDot" class="w-1.5 h-1.5 rounded-full bg-[#ff3b30] shrink-0" />
+      </button>
+    </div>
+
+    <!-- Active Category Contextual Caption (when not searching) -->
+    <div v-if="!normalizedSettingsSearch && activeCategoryMeta" class="px-1 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="text-[15px] font-bold tracking-tight text-[var(--text-primary)] truncate">
+          {{ activeCategoryMeta.title }}
+        </div>
+        <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+          {{ activeCategoryMeta.subtitle }}
+        </div>
+      </div>
+      <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] shrink-0 max-w-[132px] truncate">
+        {{ activeCategoryMeta.badge }}
+      </span>
+    </div>
+
+    <!-- Empty Search Notice -->
+    <div
+      v-if="normalizedSettingsSearch && !filteredDirectoryItems.length"
+      class="st-card px-5 py-8 text-center text-[13px] text-[var(--text-secondary)]"
+    >
+      未找到与「{{ searchQuery }}」相关的设置项
+    </div>
+
+    <Transition name="st-pane-fade" mode="out-in">
+      <div :key="normalizedSettingsSearch ? `search:${normalizedSettingsSearch}` : activeCategory" class="space-y-3.5">
+      <!-- ==================== CATEGORY 1: 外观与液态玻璃 ==================== -->
+      <section v-if="showCategorySection('appearance')" class="space-y-1.5" data-settings-group="appearance">
+        <div class="st-card divide-y divide-[var(--hairline)]">
 
         <!-- Visual 3-Card Theme Picker -->
         <div class="px-4 py-3.5 space-y-2.5" data-appearance-cards>
@@ -665,14 +864,27 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== GROUP 2: 播放、音源与歌词 ==================== -->
-    <section class="space-y-1.5" data-settings-group="playback">
-      <div class="st-group-head">
-        <span class="st-group-title">播放、音源与歌词</span>
-      </div>
-
+    <!-- ==================== CATEGORY 2: 音频与音源 ==================== -->
+    <section v-if="showCategorySection('audio')" class="space-y-3" data-settings-group="audio">
       <div class="st-card divide-y divide-[var(--hairline)]">
-        <!-- Multi-Source Audio Priority (Inline Collapsible — zero subpage jump) -->
+        <button
+          type="button"
+          class="st-dir-row am-row-press"
+          data-settings-audio-entry
+          @click="openAudioEffectSheet"
+        >
+          <span class="st-badge st-tone-audio-grad">
+            <Icon :icon="iconAdjustments" class="w-4 h-4 text-white" />
+          </span>
+          <span class="text-[14.5px] font-medium text-[var(--text-primary)] truncate flex-1 text-left">
+            {{ t('settings.audioEffectEntryTitle') }}
+          </span>
+          <span class="text-[12px] font-medium text-[var(--text-secondary)] truncate max-w-[136px] shrink-0">
+            {{ audioEntryBadge }}
+          </span>
+          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+        </button>
+
         <div data-settings-sources-fold>
           <button
             type="button"
@@ -680,7 +892,7 @@ async function handleCopyDiagnostics() {
             @click="echoSystem.haptic('selection'); showSourcesPanel = !showSourcesPanel"
           >
             <span class="st-badge st-tone-blue">
-              <Icon :icon="iconListNumbers" class="w-4 h-4" />
+              <Icon :icon="iconListNumbers" class="w-4 h-4 text-white" />
             </span>
             <span class="text-[14.5px] font-medium text-[var(--text-primary)] truncate flex-1 text-left">
               多音源优先级
@@ -701,6 +913,28 @@ async function handleCopyDiagnostics() {
           </SmoothCollapse>
         </div>
 
+        <button
+          v-if="isIos"
+          type="button"
+          class="w-full px-4 py-3 bg-transparent border-0 flex items-center justify-between gap-2.5 text-left am-row-press"
+          data-ios-airplay-btn
+          @click="echoSystem.haptic('selection'); echoPlayer.presentAirPlayPicker()"
+        >
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] truncate">AirPlay 2 隔空投屏与音频设备</div>
+            <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+              切换 HomePod / AirPods / 蓝牙音响输出
+            </div>
+          </div>
+          <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== CATEGORY 3: 歌词与播放体验 ==================== -->
+    <section v-if="showCategorySection('lyrics')" class="space-y-1.5" data-settings-group="playback">
+      <div class="st-card divide-y divide-[var(--hairline)]">
+
         <!-- Lyric Render Mode & Font Size -->
         <div class="px-4 py-3.5 space-y-2.5" data-lyric-render-mode-setting>
           <div class="flex items-center justify-between gap-2">
@@ -716,6 +950,28 @@ async function handleCopyDiagnostics() {
             </div>
           </div>
         </div>
+
+        <!-- Auto Filter Lyric Credit / Metadata Lines (Coda parity) -->
+        <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-filter-lyric-credits-setting>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">自动过滤制作人/版权声明行</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+              自动净化作词、作曲、母带师、发行公司等非正文行，只留纯粹歌词
+            </div>
+          </div>
+          <input v-model="settings.filterLyricCredits" type="checkbox" class="ios-switch shrink-0" />
+        </label>
+
+        <!-- Progressive Depth Blur Toggle -->
+        <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-lyric-depth-blur-setting>
+          <div class="min-w-0">
+            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">歌词渐进景深虚化</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+              非当前行歌词随距离柔和虚化融入彩雾背景，滑动查阅时自动恢复清晰
+            </div>
+          </div>
+          <input v-model="settings.lyricDepthBlur" type="checkbox" class="ios-switch shrink-0" />
+        </label>
 
         <!-- Single Clean Tap-to-Seek Lyric Switch (with built-in bottom guard & post-scroll shield) -->
         <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-lyric-seek-toggle>
@@ -869,12 +1125,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== GROUP 3: 存储、保活与通用 ==================== -->
-    <section class="space-y-1.5" data-settings-group="system">
-      <div class="st-group-head">
-        <span class="st-group-title">存储、保活与通用</span>
-      </div>
-
+    <!-- ==================== CATEGORY 4: 存储、保活与通用 ==================== -->
+    <section v-if="showCategorySection('system')" class="space-y-1.5" data-settings-group="system">
       <div class="st-card divide-y divide-[var(--hairline)]">
         <!-- Audio Cache Limit & Clear -->
         <div class="px-4 py-3.5 space-y-2.5">
@@ -1036,12 +1288,8 @@ async function handleCopyDiagnostics() {
       </div>
     </section>
 
-    <!-- ==================== GROUP 4: 更新与关于弥音 ==================== -->
-    <section class="space-y-2.5" data-settings-update data-settings-about>
-      <div class="st-group-head">
-        <span class="st-group-title">更新与关于弥音</span>
-      </div>
-
+    <!-- ==================== CATEGORY 5: 更新与国内加速 ==================== -->
+    <section v-if="showCategorySection('updates')" class="space-y-3" data-settings-update>
       <div class="st-card divide-y divide-[var(--hairline)]">
         <!-- Hero Version & One-Tap Update Check -->
         <div class="px-4 py-3.5 space-y-2.5">
@@ -1122,6 +1370,84 @@ async function handleCopyDiagnostics() {
         </div>
       </div>
 
+      <!-- China Zero-VPN Acceleration & Live Node Speed Probe Card -->
+      <div class="st-card divide-y divide-[var(--hairline)]" data-mobile-update-mirror-card>
+        <div class="px-4 py-3.5 space-y-2">
+          <div>
+            <div class="text-[14px] font-semibold text-[var(--text-primary)]">国内更新与插件源加速</div>
+            <div class="text-[11px] text-[var(--text-secondary)] mt-0.5">
+              内置 7 条高可用国内镜像并发竞速，免梯子流畅检查与下载更新
+            </div>
+          </div>
+          <SegmentedControl v-model="settings.updateMirrorMode" :options="mirrorModeOptions" />
+        </div>
+
+        <div class="px-4 py-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[13px] font-semibold text-[var(--text-primary)]">自定义镜像前缀（可选）</span>
+            <button
+              v-if="settings.customUpdateMirror"
+              type="button"
+              class="text-[11px] font-semibold am-accent-text bg-transparent border-0 p-0 am-tap"
+              @click="settings.customUpdateMirror = ''"
+            >
+              清空
+            </button>
+          </div>
+          <input
+            v-model.trim="settings.customUpdateMirror"
+            type="url"
+            placeholder="例如 https://gh-proxy.org/ （留空自动竞速）"
+            class="w-full h-9.5 px-3.5 rounded-full bg-[var(--bg-subtle)] text-[12.5px] text-[var(--text-primary)] border-0 outline-none"
+            data-mobile-custom-mirror-input
+          />
+        </div>
+
+        <div class="px-4 py-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">一键测速全部节点</div>
+              <div class="text-[11px] text-[var(--text-secondary)]">实时检测各国内加速节点与 CDN 响应延迟</div>
+            </div>
+            <button
+              type="button"
+              class="h-8.5 px-3.5 rounded-full am-accent-bg text-[var(--accent-fg)] text-[12px] font-semibold border-0 inline-flex items-center gap-1.5 shrink-0 am-tap"
+              :disabled="probingMirrors"
+              data-mobile-probe-mirrors-btn
+              @click="handleProbeMirrors"
+            >
+              <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': probingMirrors }" />
+              <span>{{ probingMirrors ? '测速中…' : '立即测速' }}</span>
+            </button>
+          </div>
+
+          <div v-if="mirrorProbeResults.length" class="space-y-1.5 pt-1" data-mobile-mirror-probe-results>
+            <div
+              v-for="node in mirrorProbeResults"
+              :key="node.id"
+              class="px-3 py-2 rounded-[12px] bg-[var(--bg-subtle)]/75 flex items-center justify-between gap-2 text-[12px]"
+            >
+              <div class="flex items-center gap-2 min-w-0">
+                <span
+                  class="w-2 h-2 rounded-full shrink-0"
+                  :class="node.ok ? 'bg-[#34c759]' : 'bg-[#ff3b30]'"
+                />
+                <span class="font-medium text-[var(--text-primary)] truncate">{{ node.label }}</span>
+              </div>
+              <span
+                class="font-mono font-semibold tabular-nums shrink-0 text-[11.5px]"
+                :class="node.ok ? 'text-[#2fb350]' : 'text-[#ff3b30]'"
+              >
+                {{ node.ok ? `${node.latencyMs} ms` : '超时' }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== CATEGORY 6: 关于弥音与开源共建 ==================== -->
+    <section v-if="showCategorySection('about')" class="space-y-2.5" data-settings-about>
       <!-- Compact MELUNE Brand & Author Card -->
       <div class="st-card divide-y divide-[var(--hairline)]" data-about-author-card>
         <div class="px-4 py-3.5 space-y-2.5">
@@ -1268,10 +1594,73 @@ async function handleCopyDiagnostics() {
         </button>
       </div>
     </section>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
+.st-search-bar {
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.035);
+}
+
+.dark .st-search-bar {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
+}
+
+.st-cat-pill {
+  height: 36px;
+  padding: 0 13px 0 7px;
+  border-radius: 999px;
+  border: 0.5px solid var(--hairline);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6.5px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease, box-shadow 200ms ease, transform 200ms var(--spring-coda);
+}
+
+.st-cat-pill.is-active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(var(--accent-rgb, 52, 86, 190), 0.26);
+}
+
+.st-cat-pill-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-cat-pill.is-active .st-cat-pill-icon {
+  background: rgba(255, 255, 255, 0.22) !important;
+  box-shadow: none;
+}
+
+.st-pane-fade-enter-active {
+  transition: opacity 200ms ease, transform 240ms var(--spring-coda, cubic-bezier(0.22, 1.08, 0.36, 1));
+}
+.st-pane-fade-leave-active {
+  transition: opacity 120ms ease, transform 130ms ease;
+}
+.st-pane-fade-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+}
+.st-pane-fade-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
 .st-group-head {
   display: flex;
   align-items: center;
@@ -1323,8 +1712,28 @@ async function handleCopyDiagnostics() {
 }
 
 .st-tone-blue {
-  background: rgba(52, 120, 246, 0.14);
-  color: #3478f6;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #fff;
+}
+
+.st-tone-pink {
+  background: linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);
+  color: #fff;
+}
+
+.st-tone-amber {
+  background: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%);
+  color: #fff;
+}
+
+.st-tone-emerald {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #fff;
+}
+
+.st-tone-indigo {
+  background: linear-gradient(135deg, #3456be 0%, #6366f1 100%);
+  color: #fff;
 }
 
 .st-tone-audio-grad {

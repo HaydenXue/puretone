@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { formatLyricLineForCopy } from '@/services/playback/multiLyricSources';
 import { advanceMonotonicLyricTime, findActiveLyricIndex } from '@/utils/lyricClock';
+import { filterLyricCreditLines } from '@/utils/lyricCreditFilter';
 import {
   computeDesiredScrollY,
   hitTestLyricLine,
@@ -31,7 +32,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  userScroll: [];
+  userScroll: [direction: 'up' | 'down'];
   tapBlank: [];
   lineSeek: [];
 }>();
@@ -40,6 +41,10 @@ const player = usePlayerStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const { t } = useI18n();
+
+const displayedLines = computed(() =>
+  filterLyricCreditLines(player.lyrics.lines, settings.filterLyricCredits),
+);
 
 // Issue #85: Long-press (mobile) / Right-click (desktop) lyric line copy & action menu
 const lineMenu = ref<{
@@ -82,7 +87,7 @@ function openLineMenuAt(clientX: number, clientY: number) {
   const localY = clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 16);
   if (!hit) return;
-  const line = player.lyrics.lines[hit.index];
+  const line = displayedLines.value[hit.index];
   if (!line || !line.text?.trim()) return;
   echoSystem.haptic('medium');
   const menuW = 208;
@@ -103,7 +108,7 @@ function openLineMenuAt(clientX: number, clientY: number) {
 }
 
 async function copySelectedLyricLine(includeBilingual: boolean) {
-  const line = player.lyrics.lines[lineMenu.value.index];
+  const line = displayedLines.value[lineMenu.value.index];
   closeLineMenu();
   if (!line) return;
   const text = formatLyricLineForCopy(line, includeBilingual);
@@ -218,8 +223,11 @@ let springVelocity = 0;
 let inertiaVelocity = 0; // px/sec after touch release
 let alphasConverging = false;
 
+const LOW_GPU_LYRIC_DRAW_INTERVAL_MS = 100;
 let rafId = 0;
+let lowGpuRafTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRafNow = 0;
+let lastCanvasDrawAt = 0;
 let scrollResumeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
@@ -229,6 +237,8 @@ let touchStartX = 0;
 let lastTouchY = 0;
 let lastTouchTime = 0;
 let didScrollGesture = false;
+let lastEmittedScrollDir: 'up' | 'down' | null = null;
+let scrollDirAnchorY = 0;
 
 // Measure cache to avoid redundant ctx.measureText calls during relayout
 const measureCache = new Map<string, number>();
@@ -282,7 +292,7 @@ function rebuildLayout(snapToActive = false) {
   }
   if (!ctx2d) return;
 
-  const lines = player.lyrics.lines;
+  const lines = displayedLines.value;
   docLayout = layoutLyricLines(
     lines,
     {
@@ -367,6 +377,7 @@ function drawNow() {
           ? player.palette?.accentLight || '#3456be'
           : player.palette?.accentDark || '#7daeff';
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  lastCanvasDrawAt = nowPerf;
   const transitionElapsed = lineTransitionAt > 0 ? nowPerf - lineTransitionAt : 9999;
   renderLyricCanvas({
     ctx: ctx2d,
@@ -417,7 +428,7 @@ function scrollToActive(smooth = true) {
 function syncClock(forceSnap = false): boolean {
   const rawMs = getRawShiftedTimeMs();
   displayTimeMs = forceSnap ? rawMs : advanceMonotonicLyricTime(displayTimeMs, rawMs, player.isPlaying);
-  const nextIdx = findActiveLyricIndex(player.lyrics.lines, displayTimeMs, 90);
+  const nextIdx = findActiveLyricIndex(displayedLines.value, displayTimeMs, 90);
   if (nextIdx !== activeIndex) {
     lineTransitionDir = nextIdx > activeIndex ? 1 : -1;
     lineTransitionAt = forceSnap ? 0 : typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -430,7 +441,8 @@ function syncClock(forceSnap = false): boolean {
 }
 
 function stepPhysics(dtSec: number) {
-  const dt = Math.max(0.001, Math.min(0.05, dtSec));
+  const maxDt = settings.liquidGlassPreset === 'off' ? 0.12 : 0.05;
+  const dt = Math.max(0.001, Math.min(maxDt, dtSec));
 
   if (springActive && !userScrolling && !isTouching) {
     const x = scrollY - springTargetY;
@@ -476,9 +488,9 @@ function stepPhysics(dtSec: number) {
 }
 
 function needsRaf(): boolean {
-  if (!props.active || !player.lyrics.lines.length) return false;
+  if (!props.active || !displayedLines.value.length) return false;
   const activeLineHasWords =
-    activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
+    activeIndex >= 0 && Boolean(displayedLines.value[activeIndex]?.words?.length);
   const mode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && mode === 'karaoke' && activeLineHasWords;
   return (
@@ -495,10 +507,34 @@ function stopRaf() {
     cancelAnimationFrame(rafId);
     rafId = 0;
   }
+  if (lowGpuRafTimer !== null) {
+    clearTimeout(lowGpuRafTimer);
+    lowGpuRafTimer = null;
+  }
   lastRafNow = 0;
 }
 
+function scheduleNextRaf() {
+  if (!needsRaf()) {
+    stopRaf();
+    return;
+  }
+  if (settings.liquidGlassPreset === 'off') {
+    if (lowGpuRafTimer === null) {
+      lowGpuRafTimer = setTimeout(() => {
+        lowGpuRafTimer = null;
+        if (!rafId && needsRaf()) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }, LOW_GPU_LYRIC_DRAW_INTERVAL_MS);
+    }
+    return;
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
 function tick(now: number) {
+  rafId = 0;
   if (!needsRaf()) {
     stopRaf();
     return;
@@ -512,28 +548,27 @@ function tick(now: number) {
   }
   const wasMoving = springActive || Math.abs(inertiaVelocity) > 12 || alphasConverging;
   stepPhysics(dtSec);
-  const activeHasWords = activeIndex >= 0 && Boolean(player.lyrics.lines[activeIndex]?.words?.length);
+  const activeHasWords = activeIndex >= 0 && Boolean(displayedLines.value[activeIndex]?.words?.length);
   const curMode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && curMode === 'karaoke' && activeHasWords;
-  if (
+  const shouldDraw =
     needsLiveKaraoke ||
     lineChanged ||
     wasMoving ||
     springActive ||
-    alphasConverging
-  ) {
-    drawNow();
+    alphasConverging;
+  if (shouldDraw) {
+    const isLowGpu = settings.liquidGlassPreset === 'off';
+    if (!isLowGpu || lineChanged || lastCanvasDrawAt === 0 || now - lastCanvasDrawAt >= LOW_GPU_LYRIC_DRAW_INTERVAL_MS - 12) {
+      drawNow();
+    }
   }
 
-  if (needsRaf()) {
-    rafId = requestAnimationFrame(tick);
-  } else {
-    stopRaf();
-  }
+  scheduleNextRaf();
 }
 
 function ensureRafRunning() {
-  if (rafId || !needsRaf()) return;
+  if (rafId || lowGpuRafTimer !== null || !needsRaf()) return;
   lastRafNow = typeof performance !== 'undefined' ? performance.now() : 0;
   rafId = requestAnimationFrame(tick);
 }
@@ -584,6 +619,8 @@ function onTouchStart(e: TouchEvent) {
   touchStartY = t0.clientY;
   touchStartX = t0.clientX;
   lastTouchY = t0.clientY;
+  scrollDirAnchorY = t0.clientY;
+  lastEmittedScrollDir = null;
   lastTouchTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   didScrollGesture = false;
   const startClientX = t0.clientX;
@@ -608,10 +645,34 @@ function onTouchMove(e: TouchEvent) {
     didScrollGesture = true;
     userScrolling = true;
     alphasConverging = true;
-    emit('userScroll');
+    const initialDir: 'up' | 'down' = dyTotal < 0 ? 'up' : 'down';
+    lastEmittedScrollDir = initialDir;
+    scrollDirAnchorY = t0.clientY;
+    emit('userScroll', initialDir);
     scheduleAutoResume();
   }
   if (!didScrollGesture) return;
+
+  // Detect mid-gesture swipe direction reversal (with 14px hysteresis so finger jitter never flickers HUD)
+  if (lastEmittedScrollDir === 'up') {
+    if (t0.clientY < scrollDirAnchorY) {
+      scrollDirAnchorY = t0.clientY;
+    } else if (t0.clientY - scrollDirAnchorY > 14) {
+      lastEmittedScrollDir = 'down';
+      scrollDirAnchorY = t0.clientY;
+      emit('userScroll', 'down');
+      scheduleAutoResume();
+    }
+  } else if (lastEmittedScrollDir === 'down') {
+    if (t0.clientY > scrollDirAnchorY) {
+      scrollDirAnchorY = t0.clientY;
+    } else if (scrollDirAnchorY - t0.clientY > 14) {
+      lastEmittedScrollDir = 'up';
+      scrollDirAnchorY = t0.clientY;
+      emit('userScroll', 'up');
+      scheduleAutoResume();
+    }
+  }
 
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const dtMs = Math.max(4, now - lastTouchTime);
@@ -652,12 +713,15 @@ function onTouchEnd(e: TouchEvent) {
 
   if (didScrollGesture) {
     didScrollGesture = false;
+    lastEmittedScrollDir = null;
     lastScrollGestureEndAt = Date.now();
     inertiaVelocity = Math.max(-2400, Math.min(2400, inertiaVelocity));
     scheduleAutoResume();
     ensureRafRunning();
     return;
   }
+
+  lastEmittedScrollDir = null;
 
   // Crisp Tap: honor lyric seek toggle & 350ms post-scroll anti-accidental-tap shield
   const t0 = e.changedTouches[0];
@@ -672,6 +736,7 @@ function onTouchCancel() {
   clearLongPressTimer();
   isTouching = false;
   didScrollGesture = false;
+  lastEmittedScrollDir = null;
   scrollY = clampScrollY(scrollY);
   inertiaVelocity = 0;
   drawNow();
@@ -694,8 +759,8 @@ function onCanvasMouseMove(e: MouseEvent) {
   const localY = e.clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
   const nextHover = hit ? hit.index : -1;
-  if (hit && player.lyrics.lines[hit.index]) {
-    const lineMs = Math.max(0, player.lyrics.lines[hit.index].startMs - lyricOffsetMs.value);
+  if (hit && displayedLines.value[hit.index]) {
+    const lineMs = Math.max(0, displayedLines.value[hit.index].startMs - lyricOffsetMs.value);
     const centerY = hit.y - scrollY + Math.min(hit.height * 0.5, 20);
     hoverPreview.value = {
       visible: centerY > 24 && centerY < viewportH - 24,
@@ -772,7 +837,7 @@ function handlePointTap(clientY: number) {
     emit('tapBlank');
     return;
   }
-  const line = player.lyrics.lines[hit.index];
+  const line = displayedLines.value[hit.index];
   if (!line) {
     emit('tapBlank');
     return;
@@ -781,11 +846,11 @@ function handlePointTap(clientY: number) {
 }
 
 function onWheel(e: WheelEvent) {
-  if (!docLayout) return;
+  if (!docLayout || e.deltaY === 0) return;
   cancelMotion();
   userScrolling = true;
   alphasConverging = true;
-  emit('userScroll');
+  emit('userScroll', e.deltaY > 0 ? 'up' : 'down');
   scrollY = clampScrollY(scrollY + e.deltaY * 0.85);
   scheduleAutoResume();
   drawNow();
@@ -844,13 +909,14 @@ watch(lyricOffsetMs, () => {
 
 watch(
   () => [
-    player.lyrics.lines,
+    displayedLines.value,
     settings.lyricFontSize,
     settings.lyricFontFamily,
     settings.lyricHighlightColor,
     settings.lyricLineSpacing,
     settings.lyricAlign,
     settings.lyricDepthBlur,
+    settings.filterLyricCredits,
     settings.desktopLowGpuMode,
     settings.showTranslation,
     settings.showRomanization,
@@ -870,6 +936,18 @@ watch(
         drawNow();
       }
     });
+  },
+);
+
+watch(
+  () => settings.liquidGlassPreset,
+  () => {
+    lastCanvasDrawAt = 0;
+    if (props.active) {
+      stopRaf();
+      drawNow();
+      ensureRafRunning();
+    }
   },
 );
 
@@ -923,7 +1001,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-else-if="!player.lyrics.lines.length" class="krc-empty" @click="emit('tapBlank')">
+    <div v-else-if="!displayedLines.length" class="krc-empty" @click="emit('tapBlank')">
       <p
         class="text-[20px] font-bold tracking-tight"
         :class="props.theme === 'light' ? 'text-[var(--text-primary)]/80' : 'text-white/78'"
@@ -939,7 +1017,7 @@ onUnmounted(() => {
     </div>
 
     <canvas
-      v-show="!player.lyricsLoading && player.lyrics.lines.length > 0"
+      v-show="!player.lyricsLoading && displayedLines.length > 0"
       ref="canvasRef"
       class="krc-canvas"
       @touchstart.passive="onTouchStart"

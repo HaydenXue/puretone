@@ -198,7 +198,7 @@ describe('MELUNE v2.8.6 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Curated P
     expect(stats).toContain('whitespace-nowrap');
     expect(stats).toContain('right-11');
     expect(stats).toContain('left-0 px-1.5');
-    expect(stats).toContain('累计 {{ stats.totalPlays }}');
+    expect(stats).toContain('累计 {{ scopedStats.totalPlays }}');
   });
 
   it('6. Compiles all touched v2.8.6 Vue SFCs cleanly & verifies version bump to 2.8.6 (versionCode 98)', () => {
@@ -213,7 +213,7 @@ describe('MELUNE v2.8.6 — Issue #63 Zoom Scrollbar, CSS Var Guard, 6 Curated P
       assertCleanSfc(sfc);
     }
 
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
     expect(readRel('CHANGELOG.md')).toContain('## v2.8.6');
     expect(readRel('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.8.6');
   });

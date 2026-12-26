@@ -72,9 +72,12 @@ useGlassSpotlight(dockCapsuleRef, {
 const volumeDragging = ref(false);
 const volumeHovered = ref(false);
 
-// 60fps interpolated timeline clock + zero-layout GPU scaleX bar + background hidden pause
+// 60fps interpolated timeline clock + zero-layout GPU scaleX bar + background hidden pause (4fps in Low-GPU mode)
 const smoothTimeMs = ref(player.currentTimeMs);
+const LOW_GPU_CLOCK_INTERVAL_MS = 250;
 let rafId: number | null = null;
+let lowGpuClockTimer: ReturnType<typeof setTimeout> | null = null;
+let lastClockTickAt = 0;
 let postSeekLockUntil = 0;
 let postSeekTargetMs = 0;
 
@@ -92,19 +95,42 @@ function syncClockNow() {
   smoothTimeMs.value = maxMs > 0 ? Math.max(0, Math.min(maxMs, interp)) : Math.max(0, interp);
 }
 
-function tickClock() {
-  rafId = null;
+function scheduleNextClockTick() {
+  if (!player.isPlaying || player.isBuffering) return;
   if (typeof document !== 'undefined' && document.hidden) return;
-  if (!scrubbing.value) {
-    syncClockNow();
+  if (settings.liquidGlassPreset === 'off') {
+    if (lowGpuClockTimer === null) {
+      lowGpuClockTimer = setTimeout(() => {
+        lowGpuClockTimer = null;
+        if (rafId === null) {
+          rafId = requestAnimationFrame(tickClock);
+        }
+      }, LOW_GPU_CLOCK_INTERVAL_MS);
+    }
+    return;
   }
-  if (player.isPlaying && !player.isBuffering) {
+  if (rafId === null) {
     rafId = requestAnimationFrame(tickClock);
   }
 }
 
+function tickClock(now?: number) {
+  rafId = null;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const ts = typeof now === 'number' ? now : performance.now();
+  const isLowGpu = settings.liquidGlassPreset === 'off';
+  if (!scrubbing.value) {
+    if (!isLowGpu || lastClockTickAt === 0 || ts - lastClockTickAt >= LOW_GPU_CLOCK_INTERVAL_MS - 16) {
+      lastClockTickAt = ts;
+      syncClockNow();
+    }
+  }
+  scheduleNextClockTick();
+}
+
 function startClockLoop() {
-  if (rafId !== null) return;
+  if (rafId !== null || lowGpuClockTimer !== null) return;
+  lastClockTickAt = 0;
   rafId = requestAnimationFrame(tickClock);
 }
 
@@ -112,6 +138,10 @@ function stopClockLoop() {
   if (rafId !== null) {
     cancelAnimationFrame(rafId);
     rafId = null;
+  }
+  if (lowGpuClockTimer !== null) {
+    clearTimeout(lowGpuClockTimer);
+    lowGpuClockTimer = null;
   }
 }
 
@@ -138,11 +168,29 @@ watch(
 );
 
 watch(
+  () => settings.liquidGlassPreset,
+  () => {
+    stopClockLoop();
+    lastClockTickAt = 0;
+    syncClockNow();
+    if (player.isPlaying && !player.isBuffering && (typeof document === 'undefined' || !document.hidden)) {
+      startClockLoop();
+    }
+  },
+);
+
+watch(
   () => player.currentTimeMs,
   () => {
-    if (!scrubbing.value) {
-      syncClockNow();
+    if (scrubbing.value) return;
+    if (settings.liquidGlassPreset === 'off' && player.isPlaying && !player.isBuffering) {
+      const now = performance.now();
+      if (lastClockTickAt > 0 && now - lastClockTickAt < LOW_GPU_CLOCK_INTERVAL_MS - 16 && now >= postSeekLockUntil) {
+        return;
+      }
+      lastClockTickAt = now;
     }
+    syncClockNow();
   },
 );
 
@@ -150,6 +198,7 @@ watch(
   () => player.currentSong?.hash || player.currentSong?.id || '',
   () => {
     postSeekLockUntil = 0;
+    lastClockTickAt = 0;
     smoothTimeMs.value = player.currentTimeMs;
   },
 );
@@ -294,6 +343,7 @@ function onScrubUp(e: PointerEvent) {
     const targetMs = Math.round(finalRatio * durationMs.value);
     postSeekTargetMs = targetMs;
     postSeekLockUntil = performance.now() + 360;
+    lastClockTickAt = 0;
     smoothTimeMs.value = targetMs;
     void player.seek(targetMs);
   }
@@ -729,10 +779,15 @@ onUnmounted(() => {
             />
 
             <div
-              class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[var(--text-primary)] shadow transition-opacity pointer-events-none z-[2]"
-              :class="scrubbing ? 'opacity-100 scale-110' : 'opacity-0 group-hover:opacity-100'"
-              :style="{ left: `${(progressRatio * 100).toFixed(3)}%` }"
-            />
+              class="absolute inset-0 pointer-events-none z-[2] will-change-transform"
+              :style="{ transform: `translateX(${(progressRatio * 100).toFixed(3)}%)` }"
+              data-dock-scrubber-thumb-track
+            >
+              <div
+                class="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[var(--text-primary)] shadow transition-opacity"
+                :class="scrubbing ? 'opacity-100 scale-110' : 'opacity-0 group-hover:opacity-100'"
+              />
+            </div>
 
             <div
               v-if="hoverRatio !== null && durationMs > 0"

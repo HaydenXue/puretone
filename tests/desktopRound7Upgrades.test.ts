@@ -88,7 +88,7 @@ describe('MELUNE Desktop Round 7 Fixes, Circular Icon & New Capabilities', () =>
     expect(stageSrc).not.toContain("'mosaic'");
     expect(stageSrc).not.toContain("'coverflow'");
     expect(stageSrc).toContain('DesktopSpectrumVisualizer');
-    expect(stageSrc).toContain('data-stage-lyric-poster-btn');
+    expect(stageSrc).toContain('LyricAppearancePopover');
     expect(stageSrc).toContain('translate3d(0, 100%, 0)');
 
     // Mobile FoliaCanvasMosaicStage remains intact for Android

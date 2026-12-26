@@ -23,6 +23,17 @@ const ALLOWED_HOST_SUFFIXES: &[&str] = &[
     "163.com",
     "qq.com",
     "gtimg.cn",
+    "bilibili.com",
+    "bilivideo.com",
+    "hdslb.com",
+    "kuwo.cn",
+    "migu.cn",
+    "cmvideo.cn",
+    "youtube.com",
+    "google.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "spotify.com",
 ];
 
 #[derive(Debug, Deserialize)]

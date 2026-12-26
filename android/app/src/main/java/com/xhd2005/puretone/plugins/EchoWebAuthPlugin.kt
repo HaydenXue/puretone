@@ -20,6 +20,8 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.webkit.CookieManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -65,6 +67,17 @@ class EchoWebAuthPlugin : Plugin() {
             "163.com",
             "qq.com",
             "gtimg.cn",
+            "bilibili.com",
+            "bilivideo.com",
+            "hdslb.com",
+            "kuwo.cn",
+            "migu.cn",
+            "cmvideo.cn",
+            "youtube.com",
+            "google.com",
+            "gstatic.com",
+            "googleusercontent.com",
+            "spotify.com",
         )
 
         private val INVALID_COOKIE_VALUES = setOf("", "null", "undefined", "deleted", "none")
@@ -238,13 +251,26 @@ class EchoWebAuthPlugin : Plugin() {
             )
         }
 
-        // Top toolbar
+        val fallbackStatusBarPx = run {
+            val resId = act.resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) act.resources.getDimensionPixelSize(resId) else dp(28)
+        }
+
+        // Top toolbar with dynamic status-bar & display-cutout safe-area clearance (Android 15 edge-to-edge / OriginOS)
         val toolbar = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(barSurface)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(12), fallbackStatusBarPx + dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val safeTop = if (sysBars.top > 0) sysBars.top else fallbackStatusBarPx
+            toolbar.setPadding(dp(12), safeTop + dp(10), dp(12), dp(10))
+            root.setPadding(0, 0, 0, navBars.bottom)
+            insets
         }
 
         val closeBtn = TextView(act).apply {

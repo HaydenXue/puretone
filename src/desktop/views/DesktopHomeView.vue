@@ -2,11 +2,14 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
+import iconArrowsSort from '@iconify/icons-tabler/arrows-sort';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
 import iconHistory from '@iconify/icons-tabler/history';
+import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
+import iconPlus from '@iconify/icons-tabler/plus';
 import iconRadio from '@iconify/icons-tabler/radio';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
@@ -29,11 +32,14 @@ import {
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlayerStore } from '@/stores/player';
 import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
 import { resolveSeasonalMoment } from '@/utils/seasonalMoments';
 import PlaylistCover from '@/components/PlaylistCover.vue';
+import AmbientHorizonGlow from '@/components/AmbientHorizonGlow.vue';
+import SourceWorkspacePill from '@/components/SourceWorkspacePill.vue';
 import { useDesktopStore } from '../desktopState';
 import DesktopCoverCard from '../components/DesktopCoverCard.vue';
 import DesktopHorizontalShelf from '../components/DesktopHorizontalShelf.vue';
@@ -45,6 +51,7 @@ const router = useRouter();
 const accounts = useAccountsStore();
 const player = usePlayerStore();
 const playlistsStore = usePlaylistsStore();
+const plugins = usePluginsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const desktop = useDesktopStore();
@@ -55,10 +62,33 @@ const rankCharts = ref<RankChartSummary[]>([]);
 const newSongs = ref<Song[]>([]);
 const topPlaylists = ref<PlaylistSummary[]>([]);
 const followNewSongs = ref<Song[]>([]);
-const playlists = computed(() => [
-  ...playlistsStore.localCustomSummaries,
-  ...playlistsStore.playlists,
-]);
+const localPlaylists = computed(() => playlistsStore.localCustomSummaries);
+const playlists = computed(() => playlistsStore.playlists);
+const creatingLocalOpen = ref(false);
+const newLocalName = ref('');
+
+const LOCAL_SORT_LABELS: Record<'updated' | 'created' | 'name' | 'tracks', string> = {
+  updated: '最近更新',
+  created: '创建时间',
+  name: '歌单名',
+  tracks: '曲目数',
+};
+
+function cycleLocalPlaylistSort() {
+  const order: Array<'updated' | 'created' | 'name' | 'tracks'> = ['updated', 'created', 'name', 'tracks'];
+  const idx = order.indexOf(playlistsStore.localPlaylistSortMode);
+  playlistsStore.localPlaylistSortMode = order[(idx + 1) % order.length];
+  ui.showToast(`本地歌单排序：${LOCAL_SORT_LABELS[playlistsStore.localPlaylistSortMode]}`);
+}
+
+async function submitQuickLocalPlaylist() {
+  const clean = newLocalName.value.trim();
+  if (!clean) return;
+  await playlistsStore.createPlaylist({ name: clean, localOnly: true });
+  newLocalName.value = '';
+  creatingLocalOpen.value = false;
+  ui.showToast(`已创建本地全源歌单「${clean}」`);
+}
 const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
@@ -314,8 +344,21 @@ async function loadHomeData(force = false) {
   }
 }
 
-onMounted(() => void loadHomeData());
+onMounted(() => {
+  void loadHomeData();
+  if (plugins.activeWorkspace) {
+    void plugins.refreshActiveWorkspace(false);
+  }
+});
 watch(() => accounts.activeAccount?.userid, () => void loadHomeData());
+watch(
+  () => plugins.activeWorkspaceKey,
+  (key) => {
+    if (key !== 'builtin') {
+      void plugins.refreshActiveWorkspace(false);
+    }
+  },
+);
 watch(
   () => network.lastRecoveredAt,
   (ts) => {
@@ -329,22 +372,27 @@ watch(
 
 <template>
   <div class="h-full overflow-y-auto overflow-x-hidden dt-scroll px-7 pt-6 pb-28 select-none relative" data-desktop-home-view>
-    <div class="dt-ambient-top-glow" aria-hidden="true" />
+    <AmbientHorizonGlow :accent-override="plugins.activeWorkspace?.accentColor || ''" />
     <div class="dt-stage-container relative z-10 min-w-0">
-      <!-- Apple Music Editorial Greeting Header -->
+      <!-- Apple Music Editorial Greeting Header (Title-Integrated Workspace Switcher) -->
       <header class="flex items-end justify-between gap-4 pb-4 border-b border-[var(--hairline)]">
         <div class="min-w-0">
           <div class="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--text-tertiary)] mb-1">
-            {{ todayLabel }} · MELUNE
+            {{ plugins.activeWorkspace ? `${plugins.activeWorkspace.label} · WORKSPACE` : `${todayLabel} · MELUNE` }}
           </div>
-          <h1 class="dt-apple-title truncate">
-            {{ greetingText }}
+          <h1 class="m-0 min-w-0">
+            <SourceWorkspacePill
+              variant="title"
+              :title-text="plugins.activeWorkspace ? (plugins.workspaceHomeFeed?.greeting || plugins.activeWorkspace.label) : greetingText"
+              title-class="dt-apple-title truncate"
+              align="left"
+            />
           </h1>
         </div>
 
         <div class="flex items-center gap-2 shrink-0 pb-0.5">
           <button
-            v-if="!accounts.isLoggedIn"
+            v-if="!plugins.activeWorkspace && !accounts.isLoggedIn"
             type="button"
             class="h-8 px-3.5 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-108 active:scale-[0.985] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all duration-120 shadow-xs"
             @click="ui.loginModalOpen = true"
@@ -357,14 +405,149 @@ watch(
             type="button"
             class="w-8 h-8 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors duration-120"
             :title="t('desktop.home.refresh')"
-            :disabled="refreshing"
-            @click="loadHomeData(true)"
+            :disabled="refreshing || plugins.workspaceLoading"
+            @click="plugins.activeWorkspace ? plugins.refreshActiveWorkspace(true) : loadHomeData(true)"
           >
-            <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': refreshing }" />
+            <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': refreshing || plugins.workspaceLoading }" />
           </button>
         </div>
       </header>
 
+      <!-- ==================== ACTIVE PLUGIN SOURCE WORKSPACE HOME ==================== -->
+      <template v-if="plugins.activeWorkspace">
+        <section class="mt-6 space-y-8" data-desktop-workspace-home>
+          <div class="rounded-[20px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="min-w-0">
+              <div class="text-[16px] font-bold text-[var(--text-primary)] truncate">
+                {{ plugins.workspaceHomeFeed?.title || plugins.activeWorkspace.label }}
+              </div>
+              <div class="text-[12.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                {{ plugins.workspaceHomeFeed?.subtitle || '由已安装扩展提供的专属数据源主页，随时可在右上角切回默认曲库' }}
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                v-if="plugins.workspaceHomeFeed?.loginAction"
+                type="button"
+                class="dt-spring-press h-8.5 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer"
+                @click="
+                  plugins.dispatchActiveWorkspaceAction(
+                    plugins.workspaceHomeFeed.loginAction.action,
+                    plugins.workspaceHomeFeed.loginAction.payload,
+                  )
+                "
+              >
+                {{ plugins.workspaceHomeFeed.loginAction.label }}
+              </button>
+              <button
+                type="button"
+                class="dt-ghost-btn !rounded-full"
+                :disabled="plugins.workspaceLoading"
+                @click="plugins.refreshActiveWorkspace(true)"
+              >
+                <Icon :icon="iconRefresh" class="w-4 h-4" :class="{ 'animate-spin': plugins.workspaceLoading }" />
+                <span>刷新工作区</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="plugins.workspaceLoading && !plugins.workspaceHomeFeed?.shelves?.length" class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div v-for="i in 4" :key="i" class="aspect-square rounded-[18px] dt-skeleton-shimmer" />
+          </div>
+
+          <template v-else-if="plugins.workspaceHomeFeed">
+            <div
+              v-for="shelf in plugins.workspaceHomeFeed.shelves"
+              :key="shelf.id"
+              class="space-y-3.5"
+            >
+              <div class="flex items-baseline justify-between gap-2">
+                <h2 class="dt-apple-section-title">{{ shelf.title }}</h2>
+                <span v-if="shelf.subtitle" class="text-[12px] text-[var(--text-tertiary)]">{{ shelf.subtitle }}</span>
+              </div>
+
+              <div class="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-4">
+                <button
+                  v-for="item in shelf.items"
+                  :key="item.id"
+                  type="button"
+                  class="group text-left bg-transparent border-0 p-0 cursor-pointer min-w-0"
+                  @click="plugins.dispatchActiveWorkspaceAction(item.action, item.payload)"
+                >
+                  <div
+                    class="relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] shadow-xs flex items-center justify-center"
+                    :style="!item.coverUrl && item.placeholderColor ? { backgroundColor: item.placeholderColor } : undefined"
+                  >
+                    <img
+                      v-if="item.coverUrl"
+                      :src="item.coverUrl"
+                      alt=""
+                      referrerpolicy="no-referrer"
+                      class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                    />
+                    <Icon v-else :icon="iconMusic" class="w-8 h-8 text-white/80" />
+                    <span
+                      v-if="item.badge"
+                      class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold backdrop-blur-sm"
+                    >
+                      {{ item.badge }}
+                    </span>
+                  </div>
+                  <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate mt-2 group-hover:am-accent-text transition-colors">
+                    {{ item.title }}
+                  </div>
+                  <div v-if="item.subtitle" class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {{ item.subtitle }}
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <section v-if="plugins.workspaceHomeFeed.tracks?.length" class="space-y-3.5">
+              <div class="flex items-center justify-between">
+                <h2 class="dt-apple-section-title">{{ plugins.workspaceHomeFeed.tracksTitle || '精选曲目' }}</h2>
+                <button
+                  type="button"
+                  class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                  @click="player.playQueue(plugins.workspaceHomeFeed.tracks!, 0)"
+                >
+                  <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3 am-accent-text" />
+                  <span>{{ t('desktop.hero.playAll') }}</span>
+                </button>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-1">
+                <div
+                  v-for="(song, idx) in plugins.workspaceHomeFeed.tracks.slice(0, 16)"
+                  :key="song.id || idx"
+                  class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors"
+                  @click="player.playQueue(plugins.workspaceHomeFeed.tracks!, idx)"
+                >
+                  <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">
+                    <DesktopSmartImage :src="song.coverUrl" :alt="song.title" />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">{{ song.title }}</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">{{ song.artist }}</div>
+                  </div>
+                  <span class="text-[11.5px] tabular-nums text-[var(--text-tertiary)] shrink-0 pr-1">
+                    {{ formatDuration(song.duration) }}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <div
+              v-else-if="!plugins.workspaceHomeFeed.shelves?.length"
+              class="rounded-[18px] bg-[var(--dt-glass-card-bg)] border border-[var(--dt-panel-border)] px-6 py-10 text-center text-[13px] text-[var(--text-secondary)]"
+            >
+              {{ plugins.workspaceHomeFeed.emptyHint || '暂无内容，点击右上角刷新试试' }}
+            </div>
+          </template>
+        </section>
+      </template>
+
+      <!-- ==================== DEFAULT BUILT-IN DESKTOP HOME ==================== -->
+      <template v-else>
       <!-- 1. Apple Music Top Picks for You — Full-Bleed Magazine Editorial Posters -->
       <section class="mt-6" data-desktop-home-editorial-picks>
         <div class="flex items-center justify-between mb-3.5">
@@ -869,6 +1052,76 @@ watch(
             </span>
           </div>
         </div>
+      </section>
+      </template>
+
+      <!-- Standalone Local Multi-Source Playlists Shelf (Issue #97 — always visible when created, with Sort & Quick Create) -->
+      <section v-if="localPlaylists.length || creatingLocalOpen" class="mt-9" data-desktop-home-local-playlists>
+        <div class="flex items-center justify-between gap-3 mb-3.5">
+          <button
+            type="button"
+            class="dt-apple-section-title inline-flex items-center gap-1 bg-transparent border-0 p-0 hover:am-accent-text cursor-pointer transition-colors"
+            @click="router.push('/library')"
+          >
+            <span>本地多源歌单</span>
+            <Icon :icon="iconChevronRight" class="w-4.5 h-4.5 text-[var(--text-tertiary)]" />
+          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              v-if="localPlaylists.length > 1"
+              type="button"
+              class="dt-ghost-btn !h-7.5 !px-3 !rounded-full !text-[12px]"
+              data-desktop-home-local-sort-btn
+              @click="cycleLocalPlaylistSort"
+            >
+              <Icon :icon="iconArrowsSort" class="w-3.5 h-3.5" />
+              <span>{{ LOCAL_SORT_LABELS[playlistsStore.localPlaylistSortMode] }}</span>
+            </button>
+            <button
+              type="button"
+              class="dt-ghost-btn !h-7.5 !px-3 !rounded-full !text-[12px]"
+              data-desktop-home-local-create-btn
+              @click="creatingLocalOpen = !creatingLocalOpen"
+            >
+              <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text" />
+              <span>新建本地歌单</span>
+            </button>
+          </div>
+        </div>
+
+        <form
+          v-if="creatingLocalOpen"
+          class="mb-4 flex items-center gap-2 max-w-md"
+          @submit.prevent="submitQuickLocalPlaylist"
+        >
+          <input
+            v-model="newLocalName"
+            type="text"
+            maxlength="40"
+            placeholder="输入新的本地全源歌单名称…"
+            class="flex-1 min-w-0 h-8.5 px-3.5 rounded-full bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12.5px] text-[var(--text-primary)] outline-none"
+          />
+          <button
+            type="submit"
+            class="h-8.5 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer disabled:opacity-45"
+            :disabled="!newLocalName.trim()"
+          >
+            创建
+          </button>
+        </form>
+
+        <DesktopHorizontalShelf :title="''">
+          <div v-for="pl in localPlaylists" :key="`dt-local-${pl.id}`" class="w-[172px] shrink-0">
+            <DesktopCoverCard
+              :title="pl.name"
+              :subtitle="`本地全源 · ${t('common.totalSongs', { count: pl.trackCount })}`"
+              :playlist-key="getPlaylistCacheKey(pl)"
+              :cover-url="pl.coverUrl"
+              @open="openPlaylist(pl)"
+              @play="quickPlayPlaylist(pl)"
+            />
+          </div>
+        </DesktopHorizontalShelf>
       </section>
     </div>
   </div>

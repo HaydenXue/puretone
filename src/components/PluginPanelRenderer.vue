@@ -20,6 +20,7 @@ import type { MelunePanelBlock, MelunePanelSection, MelunePanelView } from '@/se
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopUiMode } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui';
+import SegmentedControl from './SegmentedControl.vue';
 
 const props = defineProps<{
   pluginId: string;
@@ -83,6 +84,7 @@ function isChromeFreeSection(sec: MelunePanelSection): boolean {
         b.type === 'filter-chips' ||
         b.type === 'search-bar' ||
         b.type === 'track-list' ||
+        b.type === 'action-list' ||
         b.type === 'media-grid' ||
         b.type === 'button-row' ||
         b.type === 'progress' ||
@@ -116,8 +118,15 @@ function resolveHeroBannerClass(tone?: string): string {
 function resolveTrackBadgeClass(tone?: string): string {
   if (tone === 'success') return 'pt-tone-success';
   if (tone === 'warning') return 'pt-tone-warning';
-  if (tone === 'accent') return 'bg-[var(--accent)]/14 am-accent-text';
-  return 'bg-[var(--bg-card)] text-[var(--text-secondary)]';
+  if (tone === 'accent') return 'pr-pill-accent';
+  return 'pr-pill-source';
+}
+
+function resolveActionBadgeClass(tone?: string): string {
+  if (tone === 'success') return 'pt-tone-success';
+  if (tone === 'warning') return 'pt-tone-warning';
+  if (tone === 'accent') return 'pr-pill-accent';
+  return 'pr-pill-source';
 }
 
 async function clearSearchBar(id: string, clearAction?: string, fallbackAction?: string) {
@@ -286,24 +295,18 @@ onUnmounted(() => {
           "
         >
           <template v-for="(blk, bi) in sec.blocks" :key="`${si}-${bi}`">
-            <!-- Segmented Pill Switcher -->
+            <!-- Segmented Pill Switcher (Upgraded to 120fps Draggable Liquid Glass SegmentedControl) -->
             <div
               v-if="blk.type === 'segmented'"
-              class="pr-segmented"
               data-plugin-segmented
             >
-              <button
-                v-for="opt in blk.options"
-                :key="opt.id"
-                type="button"
-                class="pr-seg-item am-tap"
-                :class="{ 'is-active': blk.value === opt.id }"
-                :disabled="Boolean(actingKey)"
-                @click="blk.value !== opt.id && runAction(blk.action, { id: blk.id, value: opt.id }, `seg:${blk.id}:${opt.id}`)"
-              >
-                <span class="truncate">{{ opt.label }}</span>
-                <span v-if="opt.badge" class="pr-seg-badge tabular-nums">{{ opt.badge }}</span>
-              </button>
+              <SegmentedControl
+                :model-value="blk.value"
+                :options="blk.options.map((o) => ({ id: o.id, label: o.badge ? `${o.label} ${o.badge}` : o.label }))"
+                variant="pill"
+                size="md"
+                @change="(val) => blk.value !== String(val) && runAction(blk.action, { id: blk.id, value: String(val) }, `seg:${blk.id}:${String(val)}`)"
+              />
             </div>
 
             <!-- Compact Tool Header OR Apple Music Editorial Playlist Hero (when coverUrl / backAction present) -->
@@ -443,7 +446,7 @@ onUnmounted(() => {
             <!-- Compact Apple Profile / Status Ribbon (hero-banner with compact: true) -->
             <div
               v-else-if="blk.type === 'hero-banner' && blk.compact"
-              class="rounded-[18px] px-3.5 py-2.5 shadow-2xs flex items-center justify-between gap-3"
+              class="rounded-[20px] px-3.5 py-2.5 flex items-center justify-between gap-3"
               :class="resolveHeroBannerClass(blk.tone)"
               data-plugin-profile-ribbon
             >
@@ -459,7 +462,7 @@ onUnmounted(() => {
                     <span class="text-[13.5px] font-bold text-[var(--text-primary)] truncate">{{ blk.title }}</span>
                     <span
                       v-if="blk.badge"
-                      class="px-2 py-0.5 rounded-full bg-[var(--bg-card)]/90 text-[10px] font-bold am-accent-text shrink-0"
+                      class="pr-hero-badge px-2 py-0.5 rounded-full text-[10px] font-bold am-accent-text shrink-0"
                     >
                       {{ blk.badge }}
                     </span>
@@ -473,7 +476,7 @@ onUnmounted(() => {
                 <button
                   v-if="blk.secondaryAction"
                   type="button"
-                  class="h-8 px-2.5 rounded-full bg-[var(--bg-card)]/85 text-[var(--text-secondary)] text-[11.5px] font-semibold border border-[var(--hairline)] cursor-pointer am-tap"
+                  class="pr-hero-sec-btn h-8 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer am-tap"
                   :disabled="blk.secondaryAction.disabled || (Boolean(actingKey) && !blk.secondaryAction.allowWhileBusy)"
                   @click="runAction(blk.secondaryAction.action, blk.secondaryAction.payload, 'hero-secondary', Boolean(blk.secondaryAction.allowWhileBusy))"
                 >
@@ -494,7 +497,7 @@ onUnmounted(() => {
             <!-- Stylized Liquid Glass Hero Banner -->
             <div
               v-else-if="blk.type === 'hero-banner'"
-              class="rounded-[22px] p-4 shadow-xs space-y-3.5"
+              class="rounded-[22px] p-4 space-y-3.5"
               :class="resolveHeroBannerClass(blk.tone)"
               data-plugin-hero-banner
             >
@@ -507,7 +510,7 @@ onUnmounted(() => {
                     <img :src="blk.avatarUrl" :alt="blk.title" referrerpolicy="no-referrer" class="w-full h-full object-cover" />
                   </div>
                   <div class="min-w-0 flex-1">
-                    <div class="text-[17px] font-bold tracking-tight text-[var(--text-primary)] leading-snug">
+                    <div class="text-[17.5px] font-bold tracking-tight text-[var(--text-primary)] leading-snug">
                       {{ blk.title }}
                     </div>
                     <div v-if="blk.subtitle" class="text-[12px] text-[var(--text-secondary)] mt-1 leading-relaxed">
@@ -517,7 +520,7 @@ onUnmounted(() => {
                 </div>
                 <span
                   v-if="blk.badge"
-                  class="px-2.5 py-1 rounded-full bg-[var(--bg-card)]/85 text-[11px] font-bold am-accent-text shrink-0 shadow-2xs"
+                  class="pr-hero-badge px-2.5 py-1 rounded-full text-[10.5px] font-bold am-accent-text shrink-0"
                 >
                   {{ blk.badge }}
                 </span>
@@ -531,7 +534,7 @@ onUnmounted(() => {
                 <div
                   v-for="(st, sti) in blk.stats"
                   :key="sti"
-                  class="rounded-2xl bg-[var(--bg-card)]/70 px-3 py-2 min-w-0"
+                  class="pr-hero-stat rounded-2xl px-3 py-2 min-w-0"
                 >
                   <div class="text-[10.5px] text-[var(--text-secondary)] truncate">{{ st.label }}</div>
                   <div class="text-[14px] font-bold text-[var(--text-primary)] truncate tabular-nums mt-0.5">
@@ -544,7 +547,7 @@ onUnmounted(() => {
                 <button
                   v-if="blk.primaryAction"
                   type="button"
-                  class="flex-1 min-w-0 h-10 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs am-tap"
+                  class="flex-1 min-w-0 h-10 px-4 rounded-full am-accent-bg text-[var(--accent-fg)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer am-tap"
                   :disabled="blk.primaryAction.disabled || (Boolean(actingKey) && !blk.primaryAction.allowWhileBusy)"
                   @click="runAction(blk.primaryAction.action, blk.primaryAction.payload, 'hero-primary', Boolean(blk.primaryAction.allowWhileBusy))"
                 >
@@ -558,7 +561,7 @@ onUnmounted(() => {
                 <button
                   v-if="blk.secondaryAction"
                   type="button"
-                  class="h-10 px-4 rounded-full bg-[var(--bg-card)]/85 text-[var(--text-primary)] text-[13px] font-semibold border-0 flex items-center justify-center gap-1.5 shrink-0 am-tap"
+                  class="pr-hero-sec-btn h-10 px-4 rounded-full text-[13px] font-semibold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer am-tap"
                   :disabled="blk.secondaryAction.disabled || (Boolean(actingKey) && !blk.secondaryAction.allowWhileBusy)"
                   @click="runAction(blk.secondaryAction.action, blk.secondaryAction.payload, 'hero-secondary', Boolean(blk.secondaryAction.allowWhileBusy))"
                 >
@@ -624,7 +627,7 @@ onUnmounted(() => {
 
             <!-- Artwork Media Grid (Albums / Artists / Folders) -->
             <div v-else-if="blk.type === 'media-grid'" class="space-y-2.5" data-plugin-media-grid>
-              <div v-if="blk.title" class="text-[12px] font-semibold text-[var(--text-secondary)]">
+              <div v-if="blk.title" class="text-[12.5px] font-semibold tracking-tight text-[var(--text-secondary)] px-0.5">
                 {{ blk.title }}
               </div>
               <div
@@ -635,7 +638,7 @@ onUnmounted(() => {
               </div>
               <div
                 v-else
-                class="grid gap-3"
+                class="grid gap-3.5"
                 :class="
                   isDesktop && props.fullPage
                     ? blk.columns === 3
@@ -650,12 +653,12 @@ onUnmounted(() => {
                   v-for="(item, mi) in blk.items"
                   :key="item.id || mi"
                   type="button"
-                  class="pr-media-card group text-left bg-transparent border-0 p-0 min-w-0 am-tap cursor-pointer"
+                  class="pr-media-card group text-left bg-transparent border-0 p-0 min-w-0 cursor-pointer"
                   @click="runAction(item.action, item.payload, `media:${item.id || mi}`)"
                 >
                   <div
-                    class="pr-square-box overflow-hidden bg-[var(--bg-subtle)] pr-cover-frame shadow-xs"
-                    :class="blk.circle ? 'rounded-full' : 'rounded-[16px]'"
+                    class="pr-square-box pr-media-art overflow-hidden bg-[var(--bg-subtle)]"
+                    :class="blk.circle ? 'rounded-full' : 'rounded-[14px]'"
                   >
                     <div class="pr-square-inner flex items-center justify-center">
                       <img
@@ -668,11 +671,16 @@ onUnmounted(() => {
                       />
                       <div
                         v-else
-                        class="w-full h-full flex items-center justify-center text-white/90 font-bold text-[20px]"
+                        class="w-full h-full flex items-center justify-center text-white/95 font-bold text-[22px] tracking-tight"
                         :style="{ background: item.placeholderColor || 'linear-gradient(135deg, #3456be, #6366f1)' }"
                       >
                         {{ (item.title || 'M').slice(0, 1).toUpperCase() }}
                       </div>
+                      <span
+                        v-if="!blk.circle && item.badge"
+                        class="pr-media-scrim"
+                        aria-hidden="true"
+                      />
                       <span
                         v-if="item.badge && !blk.circle"
                         class="pr-media-badge"
@@ -688,18 +696,19 @@ onUnmounted(() => {
                       </span>
                     </div>
                   </div>
-                  <div
-                    class="mt-1.5 text-[12.5px] font-semibold text-[var(--text-primary)] truncate"
-                    :class="blk.circle ? 'text-center' : ''"
-                  >
-                    {{ item.title }}
-                  </div>
-                  <div
-                    v-if="item.subtitle"
-                    class="text-[11px] text-[var(--text-secondary)] truncate"
-                    :class="blk.circle ? 'text-center' : ''"
-                  >
-                    {{ item.subtitle }}
+                  <div class="mt-2 px-0.5 min-w-0 space-y-0.5" :class="blk.circle ? 'text-center' : ''">
+                    <div
+                      class="text-[12.5px] font-semibold text-[var(--text-primary)] leading-[1.3]"
+                      :class="item.subtitle ? 'truncate' : 'line-clamp-2'"
+                    >
+                      {{ item.title }}
+                    </div>
+                    <div
+                      v-if="item.subtitle"
+                      class="text-[11px] text-[var(--text-secondary)] truncate leading-snug"
+                    >
+                      {{ item.subtitle }}
+                    </div>
                   </div>
                 </button>
               </div>
@@ -1110,7 +1119,7 @@ onUnmounted(() => {
 
             <!-- Native Track List Block (MELUNE Liquid Glass Song Rows) -->
             <div v-else-if="blk.type === 'track-list'" class="space-y-2" data-plugin-track-list>
-              <div v-if="blk.title" class="text-[12px] font-medium text-[var(--text-secondary)]">
+              <div v-if="blk.title" class="text-[12px] font-semibold tracking-tight text-[var(--text-secondary)] px-0.5">
                 {{ blk.title }}
               </div>
               <div
@@ -1121,17 +1130,18 @@ onUnmounted(() => {
               </div>
               <div
                 v-else
-                class="rounded-2xl bg-[var(--bg-subtle)]/40 divide-y divide-[var(--hairline)] overflow-hidden"
+                class="overflow-hidden"
+                :class="isChromeFreeSection(sec) ? 'pr-inset-list-standalone' : 'pr-inset-list-nested'"
               >
                 <div
                   v-for="(item, ti) in blk.items"
                   :key="item.id || ti"
-                  class="px-3 py-2 flex items-center gap-2.5"
-                  :class="item.active ? 'bg-[var(--bg-subtle)]/80' : ''"
+                  class="pr-track-row px-3 py-2.5 flex items-center gap-2.5"
+                  :class="{ 'is-active': item.active }"
                 >
                   <button
                     type="button"
-                    class="flex-1 min-w-0 flex items-center gap-2.5 bg-transparent border-0 p-0 text-left am-tap cursor-pointer"
+                    class="flex-1 min-w-0 flex items-center gap-3 bg-transparent border-0 p-0 text-left am-tap cursor-pointer"
                     @click="runAction(item.action, item.payload, `track:${item.id || ti}`)"
                   >
                     <span
@@ -1152,7 +1162,7 @@ onUnmounted(() => {
                     >
                       {{ item.rank }}
                     </span>
-                    <div class="w-10.5 h-10.5 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] pr-cover-frame shrink-0 flex items-center justify-center relative">
+                    <div class="w-11 h-11 rounded-[10px] overflow-hidden bg-[var(--bg-subtle)] pr-track-cover shrink-0 flex items-center justify-center relative">
                       <img
                         v-if="item.coverUrl"
                         :src="item.coverUrl"
@@ -1164,19 +1174,19 @@ onUnmounted(() => {
                       <Icon v-else :icon="iconMusic" class="w-5 h-5 text-[var(--text-tertiary)]" />
                       <span
                         v-if="item.active"
-                        class="absolute inset-0 bg-black/38 flex items-center justify-center text-white"
+                        class="pr-track-playing-scrim absolute inset-0 flex items-center justify-center text-white"
                       >
                         <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
                       </span>
                     </div>
-                    <div class="min-w-0 flex-1">
+                    <div class="min-w-0 flex-1 overflow-hidden">
                       <div
                         class="text-[13.5px] font-semibold truncate leading-snug"
                         :class="item.active ? 'am-accent-text' : 'text-[var(--text-primary)]'"
                       >
                         {{ item.title }}
                       </div>
-                      <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                      <div class="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 leading-snug">
                         {{ item.artist }}{{ item.album ? ` · ${item.album}` : '' }}
                       </div>
                     </div>
@@ -1184,28 +1194,28 @@ onUnmounted(() => {
                   <div class="flex items-center gap-1.5 shrink-0">
                     <span
                       v-if="item.badge"
-                      class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                      class="px-2 py-[2px] rounded-full text-[10px] font-semibold leading-tight shrink-0"
                       :class="resolveTrackBadgeClass(item.badgeTone)"
                     >
                       {{ item.badge }}
                     </span>
                     <span
                       v-if="item.durationText"
-                      class="text-[11px] text-[var(--text-tertiary)] tabular-nums"
+                      class="text-[11px] text-[var(--text-tertiary)] tabular-nums shrink-0"
                     >
                       {{ item.durationText }}
                     </span>
                     <button
                       v-if="item.secondaryAction"
                       type="button"
-                      class="h-7 px-2.5 rounded-full bg-[var(--bg-card)] text-[var(--text-primary)] text-[11px] font-semibold border-0 inline-flex items-center gap-1 shrink-0 am-tap"
+                      class="pr-row-btn-secondary h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer am-tap"
                       :disabled="Boolean(actingKey)"
                       @click.stop="runAction(item.secondaryAction.action, item.secondaryAction.payload, `track-sub:${item.id || ti}`)"
                     >
                       <Icon
                         v-if="item.secondaryAction.icon"
                         :icon="resolveSecondaryIcon(item.secondaryAction.icon)"
-                        class="w-3 h-3"
+                        class="w-3 h-3 shrink-0"
                       />
                       <span>{{ item.secondaryAction.label }}</span>
                     </button>
@@ -1249,41 +1259,36 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <!-- Action List Block (clean action cards with title, subtitle, badge & optional secondary action) -->
+            <!-- Action List Block (Authentic iOS/macOS Inset Grouped Rows) -->
             <div v-else-if="blk.type === 'action-list'" class="space-y-2" data-plugin-action-list>
-              <div v-if="blk.title" class="text-[12px] font-medium text-[var(--text-secondary)]">
+              <div v-if="blk.title" class="text-[12px] font-semibold tracking-tight text-[var(--text-secondary)] px-0.5">
                 {{ blk.title }}
               </div>
-              <div class="rounded-2xl bg-[var(--bg-subtle)]/45 divide-y divide-[var(--hairline)] overflow-hidden">
+              <div
+                class="overflow-hidden"
+                :class="isChromeFreeSection(sec) ? 'pr-inset-list-standalone' : 'pr-inset-list-nested'"
+              >
                 <div
                   v-for="(item, ai) in blk.items"
                   :key="item.id || ai"
-                  class="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                  class="pr-action-row px-3.5 py-3 flex items-center justify-between gap-3"
                 >
-                  <div class="min-w-0 flex-1">
+                  <div class="min-w-0 flex-1 overflow-hidden">
                     <div class="flex items-center gap-1.5 min-w-0">
-                      <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate leading-snug">
+                      <span class="text-[13.5px] font-semibold text-[var(--text-primary)] truncate min-w-0 leading-snug">
                         {{ item.title }}
                       </span>
                       <span
                         v-if="item.badge"
-                        class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
-                        :class="
-                          item.badgeTone === 'success'
-                            ? 'pt-tone-success'
-                            : item.badgeTone === 'warning'
-                              ? 'pt-tone-warning'
-                              : item.badgeTone === 'accent'
-                                ? 'am-accent-soft-bg am-accent-text'
-                                : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
-                        "
+                        class="px-2 py-[2px] rounded-full text-[10px] font-semibold leading-tight shrink-0"
+                        :class="resolveActionBadgeClass(item.badgeTone)"
                       >
                         {{ item.badge }}
                       </span>
                     </div>
                     <div
                       v-if="item.subtitle || item.sub"
-                      class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-snug"
+                      class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-snug line-clamp-2"
                     >
                       {{ item.subtitle || item.sub }}
                     </div>
@@ -1292,7 +1297,7 @@ onUnmounted(() => {
                     <button
                       v-if="item.secondaryAction"
                       type="button"
-                      class="h-8 px-3 rounded-full bg-[var(--bg-card)] text-[var(--text-primary)] text-[11.5px] font-semibold border-0 shrink-0 am-tap"
+                      class="pr-row-btn-secondary h-7.5 px-2.5 rounded-full text-[11.5px] font-semibold shrink-0 whitespace-nowrap cursor-pointer am-tap"
                       :disabled="item.disabled || Boolean(actingKey)"
                       @click="
                         runAction(
@@ -1311,13 +1316,13 @@ onUnmounted(() => {
                     <button
                       v-if="item.action"
                       type="button"
-                      class="h-8 px-3.5 rounded-full text-[12px] font-semibold border-0 shrink-0 am-tap"
+                      class="h-7.5 px-3 rounded-full text-[11.5px] font-semibold shrink-0 whitespace-nowrap cursor-pointer am-tap"
                       :class="
                         item.variant === 'danger'
-                          ? 'bg-[#ff3b30]/12 text-[#ff3b30]'
+                          ? 'pt-tone-danger border-0'
                           : item.variant === 'secondary'
-                            ? 'bg-[var(--bg-card)] text-[var(--text-primary)]'
-                            : 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                            ? 'pr-row-btn-secondary'
+                            : 'am-accent-bg text-[var(--accent-fg)] border-0 shadow-2xs'
                       "
                       :disabled="item.disabled || Boolean(actingKey)"
                       @click="runAction(item.action, item.payload, `act:${item.id || ai}`)"
@@ -1606,27 +1611,150 @@ onUnmounted(() => {
 }
 
 .pr-banner {
-  border: 1px solid rgba(128, 128, 148, 0.14);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 8px 24px rgba(15, 23, 42, 0.06),
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    inset 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+}
+
+.pr-banner::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.pr-banner > * {
+  position: relative;
+  z-index: 1;
+}
+
+.dark .pr-banner {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.17),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.24);
+}
+
+.dark .pr-banner::before {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(255, 255, 255, 0.02) 36%,
+    rgba(0, 0, 0, 0) 100%
+  );
 }
 
 .pr-banner-accent {
-  background: linear-gradient(135deg, rgba(250, 36, 60, 0.14), rgba(255, 107, 74, 0.06));
+  background:
+    radial-gradient(circle at 88% 12%, rgba(255, 107, 74, 0.16), transparent 54%),
+    linear-gradient(145deg, rgba(250, 36, 60, 0.14) 0%, rgba(255, 107, 74, 0.07) 52%, rgba(255, 255, 255, 0.84) 100%);
+}
+
+.dark .pr-banner-accent {
+  background:
+    radial-gradient(circle at 88% 12%, rgba(255, 107, 74, 0.22), transparent 54%),
+    linear-gradient(145deg, rgba(225, 29, 72, 0.28) 0%, rgba(127, 29, 29, 0.18) 54%, rgba(24, 25, 34, 0.90) 100%);
 }
 
 .pr-banner-indigo {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(236, 72, 153, 0.08));
+  background:
+    radial-gradient(circle at 88% 14%, rgba(236, 72, 153, 0.15), transparent 54%),
+    linear-gradient(145deg, rgba(99, 102, 241, 0.17) 0%, rgba(129, 140, 248, 0.08) 54%, rgba(255, 255, 255, 0.84) 100%);
+}
+
+.dark .pr-banner-indigo {
+  background:
+    radial-gradient(circle at 88% 14%, rgba(236, 72, 153, 0.22), transparent 54%),
+    linear-gradient(145deg, rgba(79, 70, 229, 0.30) 0%, rgba(49, 46, 129, 0.22) 56%, rgba(22, 24, 34, 0.92) 100%);
 }
 
 .pr-banner-emerald {
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(52, 199, 89, 0.06));
+  background:
+    radial-gradient(circle at 88% 14%, rgba(52, 199, 89, 0.16), transparent 54%),
+    linear-gradient(145deg, rgba(16, 185, 129, 0.16) 0%, rgba(52, 199, 89, 0.07) 54%, rgba(255, 255, 255, 0.84) 100%);
+}
+
+.dark .pr-banner-emerald {
+  background:
+    radial-gradient(circle at 88% 14%, rgba(52, 199, 89, 0.20), transparent 54%),
+    linear-gradient(145deg, rgba(16, 185, 129, 0.26) 0%, rgba(6, 78, 59, 0.20) 56%, rgba(20, 25, 32, 0.92) 100%);
 }
 
 .pr-banner-rose {
-  background: linear-gradient(135deg, rgba(244, 63, 94, 0.16), rgba(251, 146, 60, 0.08));
+  background:
+    radial-gradient(circle at 88% 14%, rgba(251, 146, 60, 0.16), transparent 54%),
+    linear-gradient(145deg, rgba(244, 63, 94, 0.16) 0%, rgba(251, 146, 60, 0.08) 54%, rgba(255, 255, 255, 0.84) 100%);
+}
+
+.dark .pr-banner-rose {
+  background:
+    radial-gradient(circle at 88% 14%, rgba(251, 146, 60, 0.20), transparent 54%),
+    linear-gradient(145deg, rgba(225, 29, 72, 0.28) 0%, rgba(136, 19, 55, 0.20) 56%, rgba(24, 24, 34, 0.92) 100%);
 }
 
 .pr-banner-teal {
-  background: linear-gradient(135deg, rgba(0, 201, 167, 0.16), rgba(14, 165, 233, 0.08));
+  background:
+    radial-gradient(circle at 88% 14%, rgba(14, 165, 233, 0.16), transparent 54%),
+    linear-gradient(145deg, rgba(0, 201, 167, 0.16) 0%, rgba(14, 165, 233, 0.08) 54%, rgba(255, 255, 255, 0.84) 100%);
+}
+
+.dark .pr-banner-teal {
+  background:
+    radial-gradient(circle at 88% 14%, rgba(14, 165, 233, 0.22), transparent 54%),
+    linear-gradient(145deg, rgba(13, 148, 136, 0.28) 0%, rgba(15, 76, 117, 0.22) 56%, rgba(20, 24, 34, 0.92) 100%);
+}
+
+.pr-hero-badge {
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.dark .pr-hero-badge {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.pr-hero-stat {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.dark .pr-hero-stat {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.pr-hero-sec-btn {
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--text-primary);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.dark .pr-hero-sec-btn {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text-primary);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }
 
 .pr-cover-frame {
@@ -1638,8 +1766,78 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+.pr-media-card {
+  display: flex;
+  flex-direction: column;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+.pr-media-card:hover {
+  transform: translateY(-2px);
+}
+
+.pr-media-card:active {
+  transform: scale(0.965);
+  opacity: 0.88;
+}
+
+.pr-media-art {
+  box-shadow:
+    0 6px 18px rgba(15, 23, 42, 0.10),
+    0 1px 3px rgba(15, 23, 42, 0.06);
+  transition: box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pr-media-art::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.pr-media-card:hover .pr-media-art {
+  box-shadow:
+    0 12px 26px rgba(15, 23, 42, 0.16),
+    0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.dark .pr-media-art {
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.42),
+    0 1px 4px rgba(0, 0, 0, 0.26);
+}
+
+.dark .pr-media-art::after {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.dark .pr-media-card:hover .pr-media-art {
+  box-shadow:
+    0 14px 30px rgba(0, 0, 0, 0.54),
+    0 3px 8px rgba(0, 0, 0, 0.32);
+}
+
+.pr-media-scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44%;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(10, 12, 20, 0.42) 100%);
+}
+
 .pr-media-img {
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pr-media-card:hover .pr-media-img {
@@ -1650,10 +1848,12 @@ onUnmounted(() => {
   position: absolute;
   left: 7px;
   bottom: 7px;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 999px;
-  background: rgba(16, 18, 24, 0.68);
+  background: rgba(16, 18, 24, 0.72);
+  border: 0.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   color: #ffffff;
@@ -1661,14 +1861,135 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transform: scale(0.9);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transform: scale(0.88);
+  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pr-media-card:hover .pr-media-play-pill,
 .pr-media-card:focus-visible .pr-media-play-pill {
   opacity: 1;
   transform: scale(1);
+}
+
+.pr-inset-list-standalone {
+  border-radius: var(--ml-radius-card, 22px);
+  background: var(--bg-card);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  box-shadow:
+    0 2px 12px rgba(15, 23, 42, 0.045),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.dark .pr-inset-list-standalone {
+  border-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.pr-inset-list-nested {
+  border-radius: 16px;
+  background: rgba(118, 118, 128, 0.065);
+  border: 1px solid rgba(15, 23, 42, 0.055);
+}
+
+.dark .pr-inset-list-nested {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.075);
+}
+
+.pr-action-row,
+.pr-track-row {
+  position: relative;
+  transition: background-color 140ms ease;
+}
+
+.pr-action-row:hover,
+.pr-track-row:hover {
+  background-color: rgba(15, 23, 42, 0.028);
+}
+
+.dark .pr-action-row:hover,
+.dark .pr-track-row:hover {
+  background-color: rgba(255, 255, 255, 0.038);
+}
+
+.pr-action-row + .pr-action-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+.pr-track-row + .pr-track-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 64px;
+  right: 0;
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+.pr-track-row.is-active {
+  background-color: rgba(var(--accent-rgb), 0.085);
+}
+
+.dark .pr-track-row.is-active {
+  background-color: rgba(var(--accent-rgb), 0.14);
+}
+
+.pr-track-cover {
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.09);
+}
+
+.dark .pr-track-cover {
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34);
+}
+
+.pr-track-playing-scrim {
+  background: rgba(10, 12, 20, 0.44);
+}
+
+.pr-pill-accent {
+  background: rgba(var(--accent-rgb), 0.13);
+  color: var(--accent);
+}
+
+.dark .pr-pill-accent {
+  background: rgba(var(--accent-rgb), 0.22);
+  color: var(--accent);
+}
+
+.pr-pill-source {
+  background: rgba(118, 118, 128, 0.11);
+  border: 0.5px solid rgba(118, 118, 128, 0.16);
+  color: var(--text-secondary);
+}
+
+.dark .pr-pill-source {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--text-secondary);
+}
+
+.pr-row-btn-secondary {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.dark .pr-row-btn-secondary {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+  border-color: rgba(255, 255, 255, 0.10);
 }
 
 .pr-chip-rail {
@@ -1707,14 +2028,18 @@ onUnmounted(() => {
 
 .pr-media-badge {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: 7px;
+  bottom: 7px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(10, 12, 20, 0.72);
+  background: rgba(12, 14, 22, 0.72);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .pr-stepper {

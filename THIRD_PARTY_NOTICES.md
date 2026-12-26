@@ -45,7 +45,6 @@ This project incorporates and builds upon the following open-source libraries, f
 | AndroidX Concurrent Futures (`androidx.concurrent:concurrent-futures`) | `1.2.0` | Apache-2.0 | https://github.com/androidx/androidx |
 | JUnit 4 (`junit:junit`) | `4.13.2` | EPL-1.0 | https://github.com/junit-team/junit4 |
 | UPnPCast (vendored patched Android library module `android/upnpcast`, based on `yinnho/UPnPCast` `v1.3.0`) | `1.3.0` | MIT | https://github.com/yinnho/UPnPCast |
-| NanoHTTPD (`org.nanohttpd:nanohttpd`, used by UPnPCast local file server) | `2.3.1` | BSD-3-Clause | https://github.com/NanoHttpd/nanohttpd |
 
 ---
 

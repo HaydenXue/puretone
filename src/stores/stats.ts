@@ -39,6 +39,25 @@ export interface PeerListeningShard {
   updatedAt: number;
 }
 
+export interface SourceScopedStatsBucket {
+  key: string;
+  label?: string;
+  totalSeconds: number;
+  totalPlays: number;
+  daily: Record<string, StatBucket>;
+  songs: Record<string, SongPlayStat>;
+  artists: Record<string, number>;
+}
+
+export interface SourceDistributionItem {
+  key: string;
+  label: string;
+  seconds: number;
+  plays: number;
+  percent: number;
+  color: string;
+}
+
 export interface PersistedListeningStatsV2 {
   version: 2;
   todayDate: string;
@@ -53,6 +72,29 @@ export interface PersistedListeningStatsV2 {
   artists: Record<string, number>;
   own?: OwnListeningStatsBucket;
   peerShards?: Record<string, PeerListeningShard>;
+  bySource?: Record<string, SourceScopedStatsBucket>;
+}
+
+const SOURCE_SCOPE_COLORS = ['#3456be', '#e11d48', '#10b981', '#0ea5e9', '#8b5cf6', '#f59e0b'];
+
+export function resolveSongSourceScopes(song?: Song | null): string[] {
+  if (!song) return ['builtin'];
+  const pluginId = String(song.sourcePluginId || '').trim();
+  if (!pluginId) return ['builtin'];
+  const subRaw =
+    String(song.sourcePlatform || '').trim() ||
+    String((song.extra as Record<string, unknown> | undefined)?.omniPlatform || '').trim() ||
+    String((song.extra as Record<string, unknown> | undefined)?.platform || '').trim();
+  const scopes = [pluginId];
+  if (subRaw && subRaw !== pluginId) {
+    scopes.push(`${pluginId}:${subRaw.toLowerCase()}`);
+  }
+  return scopes;
+}
+
+export function resolvePrimarySourceScope(song?: Song | null): string {
+  const scopes = resolveSongSourceScopes(song);
+  return scopes[scopes.length - 1] || 'builtin';
 }
 
 export interface DayChartPoint {
@@ -241,6 +283,23 @@ export const useStatsStore = defineStore('stats', () => {
   const ownSongs = ref<Record<string, SongPlayStat>>({});
   const ownArtists = ref<Record<string, number>>({});
   const peerShards = ref<Record<string, PeerListeningShard>>({});
+  const bySource = ref<Record<string, SourceScopedStatsBucket>>({});
+
+  function ensureSourceBucket(scopeKey: string): SourceScopedStatsBucket {
+    const clean = String(scopeKey || 'builtin').trim() || 'builtin';
+    const existing = bySource.value[clean];
+    if (existing) return existing;
+    const created: SourceScopedStatsBucket = {
+      key: clean,
+      totalSeconds: 0,
+      totalPlays: 0,
+      daily: {},
+      songs: {},
+      artists: {},
+    };
+    bySource.value = { ...bySource.value, [clean]: created };
+    return created;
+  }
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -420,6 +479,20 @@ export const useStatsStore = defineStore('stats', () => {
         artists: { ...ownArtists.value },
       },
       peerShards: { ...peerShards.value },
+      bySource: Object.fromEntries(
+        Object.entries(bySource.value).map(([k, bucket]) => [
+          k,
+          {
+            key: k,
+            label: bucket.label,
+            totalSeconds: Math.max(0, Number(bucket.totalSeconds) || 0),
+            totalPlays: Math.max(0, Number(bucket.totalPlays) || 0),
+            daily: pruneDailyBuckets({ ...(bucket.daily || {}) }, 35),
+            songs: trimSongMap(bucket.songs || {}, 80),
+            artists: { ...(bucket.artists || {}) },
+          },
+        ]),
+      ),
     };
   }
 
@@ -481,6 +554,22 @@ export const useStatsStore = defineStore('stats', () => {
       hourly.value = raw.hourlyDate === today ? normalizeHourly(raw.hourly) : createEmptyHourlyBuckets();
       recomputeAggregatedFromShards();
     }
+    const importedBySource: Record<string, SourceScopedStatsBucket> = {};
+    if (raw.bySource && typeof raw.bySource === 'object') {
+      for (const [k, b] of Object.entries(raw.bySource)) {
+        if (!k || !b || typeof b !== 'object') continue;
+        importedBySource[k] = {
+          key: k,
+          label: typeof b.label === 'string' ? b.label : undefined,
+          totalSeconds: Math.max(0, Number(b.totalSeconds) || 0),
+          totalPlays: Math.max(0, Number(b.totalPlays) || 0),
+          daily: pruneDailyBuckets(b.daily && typeof b.daily === 'object' ? { ...b.daily } : {}, 35),
+          songs: b.songs && typeof b.songs === 'object' ? { ...b.songs } : {},
+          artists: b.artists && typeof b.artists === 'object' ? { ...b.artists } : {},
+        };
+      }
+    }
+    bySource.value = importedBySource;
     await echoSystem.kvSetJson(STATS_KEY_V2, exportSnapshot());
   }
 
@@ -535,11 +624,47 @@ export const useStatsStore = defineStore('stats', () => {
     if (primaryArtist && primaryArtist !== '未知歌手') {
       ownArtists.value[primaryArtist] = (ownArtists.value[primaryArtist] || 0) + 1;
     }
+
+    // Record into source-scoped buckets (supports both plugin-level and sub-platform workspace stats)
+    const scopes = resolveSongSourceScopes(song);
+    const nextBySource = { ...bySource.value };
+    for (const sc of scopes) {
+      const prevBucket = nextBySource[sc] || ensureSourceBucket(sc);
+      const prevDay = prevBucket.daily[today] || { seconds: 0, plays: 0 };
+      const prevSong = prevBucket.songs[key];
+      const nextSongs = {
+        ...prevBucket.songs,
+        [key]: {
+          key,
+          title: song.title,
+          artist: song.artist,
+          coverUrl: song.coverUrl || prevSong?.coverUrl || '',
+          count: (prevSong?.count || 0) + 1,
+          lastPlayedAt: Date.now(),
+        },
+      };
+      const nextArtists = { ...prevBucket.artists };
+      if (primaryArtist && primaryArtist !== '未知歌手') {
+        nextArtists[primaryArtist] = (nextArtists[primaryArtist] || 0) + 1;
+      }
+      nextBySource[sc] = {
+        ...prevBucket,
+        totalPlays: prevBucket.totalPlays + 1,
+        daily: {
+          ...prevBucket.daily,
+          [today]: { seconds: prevDay.seconds, plays: prevDay.plays + 1 },
+        },
+        songs: nextSongs,
+        artists: nextArtists,
+      };
+    }
+    bySource.value = nextBySource;
+
     recomputeAggregatedFromShards();
     schedulePersist();
   }
 
-  function addListeningDeltaSec(deltaSec: number) {
+  function addListeningDeltaSec(deltaSec: number, activeSong?: Song | null) {
     if (!Number.isFinite(deltaSec) || deltaSec <= 0 || deltaSec > 15) return;
     ensureTodayFresh();
     const today = todayDate.value;
@@ -556,8 +681,142 @@ export const useStatsStore = defineStore('stats', () => {
     nextHours[h] = { seconds: nextHours[h].seconds + deltaSec, plays: nextHours[h].plays };
     hourly.value = nextHours;
 
+    const scopes = resolveSongSourceScopes(activeSong);
+    const nextBySource = { ...bySource.value };
+    for (const sc of scopes) {
+      const prevBucket = nextBySource[sc] || ensureSourceBucket(sc);
+      const prevDay = prevBucket.daily[today] || { seconds: 0, plays: 0 };
+      nextBySource[sc] = {
+        ...prevBucket,
+        totalSeconds: prevBucket.totalSeconds + deltaSec,
+        daily: {
+          ...prevBucket.daily,
+          [today]: { seconds: prevDay.seconds + deltaSec, plays: prevDay.plays },
+        },
+      };
+    }
+    bySource.value = nextBySource;
+
     recomputeAggregatedFromShards();
     schedulePersist();
+  }
+
+  function getScopedStats(scope: string = 'all'): {
+    scope: string;
+    todaySeconds: number;
+    todayPlays: number;
+    totalSeconds: number;
+    totalPlays: number;
+    daily: Record<string, StatBucket>;
+    topSongs: SongPlayStat[];
+    topArtist: { name: string; count: number } | null;
+  } {
+    const clean = String(scope || 'all').trim() || 'all';
+    if (clean === 'all') {
+      return {
+        scope: 'all',
+        todaySeconds: todaySeconds.value,
+        todayPlays: todayPlays.value,
+        totalSeconds: totalSeconds.value,
+        totalPlays: totalPlays.value,
+        daily: daily.value,
+        topSongs: topSongs.value,
+        topArtist: topArtist.value,
+      };
+    }
+    const today = formatLocalDate();
+    // Exact match first (e.g. 'builtin' or 'pluginId:sub'), then fallback to pluginId root when workspaceId is 'omni'
+    let bucket = bySource.value[clean];
+    if (!bucket && clean.includes(':')) {
+      const [pluginId, sub] = clean.split(':');
+      if (sub === 'omni' || !sub) {
+        bucket = bySource.value[pluginId];
+      }
+    }
+    if (!bucket && clean === 'builtin' && Object.keys(bySource.value).length === 0) {
+      // Legacy pre-v2.9 archive without source tags defaults gracefully to builtin
+      return {
+        scope: 'builtin',
+        todaySeconds: todaySeconds.value,
+        todayPlays: todayPlays.value,
+        totalSeconds: totalSeconds.value,
+        totalPlays: totalPlays.value,
+        daily: daily.value,
+        topSongs: topSongs.value,
+        topArtist: topArtist.value,
+      };
+    }
+    if (!bucket) {
+      return {
+        scope: clean,
+        todaySeconds: 0,
+        todayPlays: 0,
+        totalSeconds: 0,
+        totalPlays: 0,
+        daily: {},
+        topSongs: [],
+        topArtist: null,
+      };
+    }
+    const sortedSongs = Object.values(bucket.songs || {})
+      .sort((a, b) => b.count - a.count || b.lastPlayedAt - a.lastPlayedAt)
+      .slice(0, 5);
+    let bestArtist = '';
+    let bestCount = 0;
+    for (const [name, count] of Object.entries(bucket.artists || {})) {
+      if (count > bestCount) {
+        bestArtist = name;
+        bestCount = count;
+      }
+    }
+    return {
+      scope: clean,
+      todaySeconds: bucket.daily[today]?.seconds ?? 0,
+      todayPlays: bucket.daily[today]?.plays ?? 0,
+      totalSeconds: bucket.totalSeconds,
+      totalPlays: bucket.totalPlays,
+      daily: bucket.daily,
+      topSongs: sortedSongs,
+      topArtist: bestArtist ? { name: bestArtist, count: bestCount } : null,
+    };
+  }
+
+  function getSourceDistribution(labelResolver?: (key: string) => { label: string; color?: string }): SourceDistributionItem[] {
+    // Only count leaf source scopes so sub-platform buckets don't double-count with parent plugin bucket
+    const entries = Object.values(bySource.value).filter((b) => {
+      if (b.totalSeconds <= 0 && b.totalPlays <= 0) return false;
+      if (b.key === 'builtin') return true;
+      const hasChildren = Object.keys(bySource.value).some((other) => other.startsWith(`${b.key}:`));
+      return !hasChildren;
+    });
+    if (!entries.length && (totalSeconds.value > 0 || totalPlays.value > 0)) {
+      return [
+        {
+          key: 'builtin',
+          label: '默认曲库',
+          seconds: totalSeconds.value,
+          plays: totalPlays.value,
+          percent: 100,
+          color: SOURCE_SCOPE_COLORS[0],
+        },
+      ];
+    }
+    const sumWeight = entries.reduce((acc, b) => acc + (b.totalSeconds > 0 ? b.totalSeconds : b.totalPlays * 180), 0);
+    if (sumWeight <= 0) return [];
+    return entries
+      .sort((a, b) => (b.totalSeconds || b.totalPlays * 180) - (a.totalSeconds || a.totalPlays * 180))
+      .map((b, idx) => {
+        const resolved = labelResolver?.(b.key);
+        const weight = b.totalSeconds > 0 ? b.totalSeconds : b.totalPlays * 180;
+        return {
+          key: b.key,
+          label: resolved?.label || (b.key === 'builtin' ? '默认曲库' : b.key.split(':').pop() || b.key),
+          seconds: b.totalSeconds,
+          plays: b.totalPlays,
+          percent: Math.max(4, Math.round((weight / sumWeight) * 100)),
+          color: resolved?.color || SOURCE_SCOPE_COLORS[idx % SOURCE_SCOPE_COLORS.length],
+        };
+      });
   }
 
   const todayMinutes = computed(() => Math.round(todaySeconds.value / 60));
@@ -608,6 +867,9 @@ export const useStatsStore = defineStore('stats', () => {
     topSongs,
     topArtist,
     peerShards,
+    bySource,
+    getScopedStats,
+    getSourceDistribution,
     hydrate,
     recordSongPlay,
     addListeningDeltaSec,

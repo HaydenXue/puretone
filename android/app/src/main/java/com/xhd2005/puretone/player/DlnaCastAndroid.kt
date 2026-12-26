@@ -2,8 +2,8 @@ package com.xhd2005.puretone.player
 
 import android.content.Context
 import android.os.Build
-import com.yinnho.upnpcast.CastOptions
 import com.yinnho.upnpcast.DLNACast
+import com.yinnho.upnpcast.LanHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -11,99 +11,34 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 internal class UpnpCastTransport(context: Context) : DlnaTransport {
-    private val appContext = context.applicationContext
+    private val client = DLNACast(context)
 
-    @Volatile
-    private var initialized = false
+    override suspend fun search(timeoutMs: Long, unicastTargets: List<String>) =
+        client.search(timeoutMs, unicastTargets).map { DlnaDevice(it.id, it.name, it.address, it.isTV) }
 
-    private fun ensureInitialized() {
-        if (!initialized) {
-            DLNACast.init(appContext)
-            initialized = true
-        }
-    }
+    override suspend fun connectAndPlay(device: DlnaDevice, url: String, title: String, mimeType: String) =
+        client.castToDevice(device.id, url, title, mimeType)
 
-    override suspend fun search(timeoutMs: Long, unicastTargets: List<String>): List<DlnaDevice> =
-        withContext(Dispatchers.IO) {
-            ensureInitialized()
-            DLNACast.setUnicastSearchTargets(unicastTargets)
-            DLNACast.search(timeoutMs).map { device ->
-                DlnaDevice(
-                    id = device.id,
-                    name = device.name,
-                    address = device.address,
-                    isTv = device.isTV,
-                )
-            }
-        }
-
-    override suspend fun connectAndPlay(
-        device: DlnaDevice,
-        url: String,
-        title: String,
-        mimeType: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        ensureInitialized()
-        val options = CastOptions(
-            mimeType = mimeType,
-            upnpClass = "object.item.audioItem.musicTrack",
-        )
-        DLNACast.castToDevice(
-            device = DLNACast.Device(device.id, device.name, device.address, device.isTv),
-            url = url,
-            title = title,
-            options = options,
-        )
-    }
-
-    override suspend fun play(): Boolean = withContext(Dispatchers.IO) { DLNACast.play() }
-
-    override suspend fun pause(): Boolean = withContext(Dispatchers.IO) { DLNACast.pause() }
-
-    override suspend fun stop(): Boolean = withContext(Dispatchers.IO) { DLNACast.stop() }
-
-    override suspend fun seek(positionMs: Long): Boolean = withContext(Dispatchers.IO) {
-        val ok = DLNACast.seek(positionMs.coerceAtLeast(0L))
-        if (ok) {
-            // Drop interpolated cache and fetch fresh position so the progress bar never jumps back.
-            DLNACast.clearProgressCache()
-            DLNACast.getProgressRealtime()
-        }
-        ok
-    }
-
-    override suspend fun setVolume(volume: Int): Boolean = withContext(Dispatchers.IO) {
-        DLNACast.setVolume(volume.coerceIn(0, 100))
-    }
+    override suspend fun play() = client.play()
+    override suspend fun pause() = client.pause()
+    override suspend fun stop() = client.stop()
+    override suspend fun seek(positionMs: Long) = client.seek(positionMs)
+    override suspend fun setVolume(volume: Int) = client.setVolume(volume)
 
     override suspend fun fetchProgress(): DlnaProgress? = withContext(Dispatchers.IO) {
-        // Always read fresh position + transport state from the renderer: the
-        // interpolated cache can stay at an old position when EOF/pause/switch
-        // happens between polls, which breaks progress sync and near-end detection.
-        val pair = DLNACast.getProgressRealtime() ?: return@withContext null
-        val state = when (DLNACast.getState().playbackState) {
+        val progress = client.getRendererProgress() ?: return@withContext null
+        val state = when (progress.state) {
             DLNACast.PlaybackState.PLAYING -> DlnaTransportState.PLAYING
             DLNACast.PlaybackState.PAUSED -> DlnaTransportState.PAUSED
             DLNACast.PlaybackState.STOPPED -> DlnaTransportState.STOPPED
             DLNACast.PlaybackState.BUFFERING -> DlnaTransportState.BUFFERING
-            DLNACast.PlaybackState.IDLE, DLNACast.PlaybackState.ERROR -> DlnaTransportState.IDLE
+            DLNACast.PlaybackState.IDLE -> DlnaTransportState.IDLE
         }
-        DlnaProgress(positionMs = pair.first, durationMs = pair.second, state = state)
+        DlnaProgress(positionMs = progress.positionMs, durationMs = progress.durationMs, state = state)
     }
 
-    override suspend fun fetchVolume(): Int? = withContext(Dispatchers.IO) {
-        DLNACast.getVolume()?.first
-    }
-
-    override fun release() {
-        if (initialized) {
-            initialized = false
-            try {
-                DLNACast.cleanup()
-            } catch (_: Exception) {
-            }
-        }
-    }
+    override suspend fun fetchVolume(): Int? = client.getVolumeLevel()
+    override fun release() = client.release()
 }
 
 internal class OkHttpStreamProbe(
@@ -123,7 +58,8 @@ internal class OkHttpStreamProbe(
                 .header("Accept", "*/*")
                 .header("User-Agent", "MELUNE-DLNA-Probe/1.0")
                 .build()
-            client.newCall(request).execute().use { response ->
+            val call = if (LanHttp.isLan(request.url)) LanHttp.newCall(client, request) else client.newCall(request)
+            call.execute().use { response ->
                 val body = response.body
                 val contentRange = response.header("Content-Range").orEmpty()
                 val totalBytes = parseTotalBytes(contentRange)
@@ -135,9 +71,8 @@ internal class OkHttpStreamProbe(
                 val acceptsRanges = response.code == 206 ||
                     response.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
                 val code = response.code
-                body?.close()
                 StreamProbeResult(
-                    reachable = code in 200..299,
+                    reachable = (code == 200 || code == 206) && body != null && body.contentLength() != 0L,
                     statusCode = code,
                     contentType = contentType,
                     totalBytes = totalBytes,
@@ -193,6 +128,7 @@ object DlnaCastRuntime {
             transport = transport,
             prober = prober,
             supported = supported,
+            canReuseLocalTrack = { EchoPlaybackService.activeService?.hasLocalTrack(it) == true },
         )
     }
 

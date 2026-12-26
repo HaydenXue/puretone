@@ -13,6 +13,7 @@ import iconMusic from '@iconify/icons-tabler/music';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
 import { usePlayerStore } from '@/stores/player';
+import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
 import { usePluginsStore } from '@/stores/plugins';
@@ -21,6 +22,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { useOpticalGlassLens } from '@/composables/useOpticalGlassLens';
 
 const player = usePlayerStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const plugins = usePluginsStore();
@@ -82,6 +84,15 @@ let swipeResetTimer: ReturnType<typeof setTimeout> | null = null;
 const trackTransitionKey = computed(() => player.currentSong?.id || player.currentSong?.hash || '');
 const playIconKey = computed(() =>
   player.playbackStalledReason ? 'retry' : player.isPlaying ? 'pause' : 'play',
+);
+
+const swipeHintDir = computed<'prev' | 'next' | ''>(() => {
+  if (!isSwiping.value || Math.abs(dragX.value) < 10) return '';
+  return dragX.value < 0 ? 'next' : 'prev';
+});
+
+const showWaveGlow = computed(
+  () => player.isPlaying && settings.liquidGlassPreset !== 'off' && !settings.desktopLowGpuMode,
 );
 
 const pillTransformStyle = computed(() => {
@@ -163,10 +174,22 @@ function onTouchCancel() {
     @touchcancel.passive="onTouchCancel"
   >
     <div class="mini-ambient-glow" aria-hidden="true" />
+    <div
+      v-if="swipeHintDir"
+      class="mini-swipe-cue"
+      :class="swipeHintDir === 'next' ? 'is-next' : 'is-prev'"
+      aria-hidden="true"
+      data-mini-swipe-cue
+    >
+      <Icon
+        :icon="swipeHintDir === 'next' ? iconPlayerTrackNextFilled : iconPlayerTrackPrevFilled"
+        class="w-3.5 h-3.5"
+      />
+    </div>
 
     <Transition name="mini-track" mode="out-in">
       <div :key="trackTransitionKey" class="mini-track-body">
-        <div class="mini-cover">
+        <div class="mini-cover relative">
           <img
             v-if="player.currentSong.coverUrl"
             :src="player.currentSong.coverUrl"
@@ -176,6 +199,16 @@ function onTouchCancel() {
           <div v-else class="w-full h-full flex items-center justify-center bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
             <Icon :icon="iconMusic" class="w-5 h-5" />
           </div>
+          <span
+            v-if="showWaveGlow"
+            class="mini-wave-badge"
+            aria-hidden="true"
+            data-mini-wave-glow
+          >
+            <i class="mini-wave-bar b1" />
+            <i class="mini-wave-bar b2" />
+            <i class="mini-wave-bar b3" />
+          </span>
         </div>
 
         <div class="flex-1 min-w-0 pr-1">
@@ -406,5 +439,73 @@ function onTouchCancel() {
   opacity: 0.72;
   border-radius: 999px;
   transition: width 260ms linear;
+}
+
+.mini-swipe-cue {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+.mini-swipe-cue.is-next {
+  right: 8px;
+}
+
+.mini-swipe-cue.is-prev {
+  left: 8px;
+}
+
+.mini-wave-badge {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: rgba(12, 14, 22, 0.62);
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  padding-bottom: 3px;
+  pointer-events: none;
+}
+
+.mini-wave-bar {
+  display: block;
+  width: 2px;
+  border-radius: 999px;
+  background: #ffffff;
+  height: 4px;
+  animation: mini-eq-pulse 920ms ease-in-out infinite;
+}
+
+.mini-wave-bar.b2 {
+  animation-delay: 180ms;
+}
+
+.mini-wave-bar.b3 {
+  animation-delay: 360ms;
+}
+
+@keyframes mini-eq-pulse {
+  0%, 100% {
+    height: 3.5px;
+    opacity: 0.68;
+  }
+  50% {
+    height: 8.5px;
+    opacity: 1;
+  }
 }
 </style>

@@ -43,6 +43,7 @@ import {
   type DesktopFontPreset,
   type DesktopLyricsColorPreset,
   type LiquidGlassPreset,
+  type UpdateMirrorMode,
 } from '@/stores/settings';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
@@ -64,8 +65,10 @@ import {
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
   getCurrentAppVersion,
+  probeUpdateMirrorsLatency,
   resolveUpdatePlatform,
   type ReleaseUpdateInfo,
+  type UpdateMirrorProbeResult,
 } from '@/services/update/updateService';
 import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
 import AudioSourcePriorityCard from '@/components/AudioSourcePriorityCard.vue';
@@ -190,6 +193,28 @@ const cleaningSnapshot = ref(false);
 const checkingUpdate = ref(false);
 const updateResult = ref<ReleaseUpdateInfo | null>(null);
 const updateCheckedNotice = ref('');
+const probingMirrors = ref(false);
+const mirrorProbeResults = ref<UpdateMirrorProbeResult[]>([]);
+
+async function onProbeDesktopMirrors() {
+  if (probingMirrors.value) return;
+  probingMirrors.value = true;
+  try {
+    mirrorProbeResults.value = await probeUpdateMirrorsLatency({
+      customMirror: settings.customUpdateMirror,
+      timeoutMs: 4200,
+    });
+    const okCount = mirrorProbeResults.value.filter((r) => r.ok).length;
+    const fastest = mirrorProbeResults.value.find((r) => r.ok);
+    if (fastest) {
+      ui.showToast(`节点测速完成：${okCount} 个可用，最快 ${fastest.label} (${fastest.latencyMs}ms)`, 3000);
+    } else {
+      ui.showToast('未探测到可用加速节点，请检查网络或配置自定义镜像', 3200);
+    }
+  } finally {
+    probingMirrors.value = false;
+  }
+}
 
 // Backup Center state
 const exportingBackup = ref(false);
@@ -1739,6 +1764,25 @@ function bandHeightPct(db: number): number {
                 </button>
               </div>
 
+              <div class="dt-settings-row" data-dt-filter-lyric-credits-setting>
+                <div>
+                  <div class="text-[13.5px] font-medium text-[var(--text-primary)]">自动过滤歌词制作人声明行</div>
+                  <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                    过滤词曲、混音、母带师、发行公司等非正文行，只留纯粹歌词（参考 Coda）
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="settings.filterLyricCredits"
+                  class="dt-switch"
+                  :class="settings.filterLyricCredits ? 'is-on' : ''"
+                  @click="settings.filterLyricCredits = !settings.filterLyricCredits"
+                >
+                  <span class="dt-switch-thumb" />
+                </button>
+              </div>
+
               <div class="dt-settings-row" data-dt-default-playlist-sort-setting>
                 <div>
                   <div class="text-[13.5px] font-medium text-[var(--text-primary)]">歌单默认排序</div>
@@ -2154,6 +2198,76 @@ function bandHeightPct(db: number): number {
                   >
                     <span class="dt-switch-thumb" />
                   </button>
+                </div>
+
+                <!-- China Zero-VPN Acceleration Mode & Custom Mirror + Live Node Speed Probe -->
+                <div class="dt-settings-row" data-desktop-update-mirror-card>
+                  <div>
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">国内更新与插件源加速</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      默认并发竞速 7 条国内可用加速节点，免梯子流畅检查并拉取安装包与插件源
+                    </div>
+                  </div>
+                  <DesktopSegmentedGlider
+                    :model-value="settings.updateMirrorMode"
+                    :options="[
+                      { id: 'auto', label: '智能国内加速' },
+                      { id: 'direct', label: 'GitHub 直连' },
+                    ]"
+                    @update:model-value="(val) => (settings.updateMirrorMode = val as UpdateMirrorMode)"
+                  />
+                </div>
+
+                <div class="dt-settings-row flex-wrap gap-3">
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[13.5px] font-medium text-[var(--text-primary)]">自定义加速镜像前缀（可选）</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                      支持自建或任意 HTTPS 反代前缀，如 https://gh-proxy.org/
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 w-full sm:w-auto sm:min-w-[360px]">
+                    <input
+                      v-model.trim="settings.customUpdateMirror"
+                      type="url"
+                      placeholder="留空则使用内置智能竞速节点"
+                      class="flex-1 min-w-0 h-8.5 px-3 rounded-full bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] focus:border-[var(--accent)] text-[12px] text-[var(--text-primary)] outline-none"
+                      data-desktop-custom-mirror-input
+                    />
+                    <button
+                      type="button"
+                      class="dt-ghost-btn !h-8.5 !px-3.5 !rounded-full !text-[12px] shrink-0"
+                      :disabled="probingMirrors"
+                      data-desktop-probe-mirrors-btn
+                      @click="onProbeDesktopMirrors"
+                    >
+                      <Icon :icon="iconRefresh" class="w-3.5 h-3.5" :class="{ 'animate-spin': probingMirrors }" />
+                      <span>{{ probingMirrors ? '测速中…' : '一键测速节点' }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="mirrorProbeResults.length" class="px-5 py-3.5 border-t border-[var(--dt-hairline)]" data-desktop-mirror-probe-results>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    <div
+                      v-for="node in mirrorProbeResults"
+                      :key="node.id"
+                      class="px-3 py-2 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--dt-hairline)] flex items-center justify-between gap-2 text-[12px]"
+                    >
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span
+                          class="w-2 h-2 rounded-full shrink-0"
+                          :class="node.ok ? 'bg-emerald-500' : 'bg-rose-500'"
+                        />
+                        <span class="font-medium text-[var(--text-primary)] truncate">{{ node.label }}</span>
+                      </div>
+                      <span
+                        class="font-mono font-semibold tabular-nums text-[11px] shrink-0"
+                        :class="node.ok ? 'text-emerald-500' : 'text-rose-500'"
+                      >
+                        {{ node.ok ? `${node.latencyMs} ms` : '超时' }}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="dt-settings-row text-[12px] text-[var(--text-secondary)]">

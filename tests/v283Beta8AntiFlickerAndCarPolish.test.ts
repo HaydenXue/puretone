@@ -116,8 +116,8 @@ describe('v2.8.3-beta.8 — Smart Form-Factor Escape Pill, Android Zero-Flicker 
     const css = readApp('src/styles/apple-music.css');
     const sheetPanelMatch = css.match(/\.lg-sheet-panel\s*\{[^}]*\}/);
     expect(sheetPanelMatch).not.toBeNull();
-    expect(sheetPanelMatch![0]).toContain('transform: translate3d(0, 0, 0)');
     expect(sheetPanelMatch![0]).toContain('backface-visibility: hidden');
+    expect(sheetPanelMatch![0]).not.toContain('backdrop-filter');
 
     const paneMatch = css.match(/\.pt-pane\s*\{[^}]*\}/);
     expect(paneMatch).not.toBeNull();
@@ -174,12 +174,12 @@ describe('v2.8.3-beta.8 — Smart Form-Factor Escape Pill, Android Zero-Flicker 
     const gradle = readApp('android/app/build.gradle');
     const cargo = readApp('src-tauri/Cargo.toml');
     const changelog = readApp('CHANGELOG.md');
-    expect(pkg.version).toBe('2.8.7-beta.8');
-    expect(tauri.version).toBe('2.8.7-beta.8');
-    expect(FALLBACK_APP_VERSION).toBe('2.8.7-beta.8');
-    expect(gradle).toContain('versionCode 100');
-    expect(gradle).toContain('versionName "2.8.7-beta.8"');
-    expect(cargo).toContain('version = "2.8.7-beta.8"');
+    expect(pkg.version).toBe('2.9.0-beta.2');
+    expect(tauri.version).toBe('2.9.0-beta.2');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.2');
+    expect(gradle).toContain('versionCode 103');
+    expect(gradle).toContain('versionName "2.9.0-beta.2"');
+    expect(cargo).toContain('version = "2.9.0-beta.2"');
     expect(changelog).toContain('## v2.8.3-beta.8');
   });
 });

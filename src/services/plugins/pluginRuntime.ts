@@ -46,6 +46,10 @@ import type {
   MelunePluginContext,
   MelunePluginDefinition,
   MeluneSearchProvider,
+  MeluneSourceWorkspaceDescriptor,
+  MeluneSourceWorkspaceHomeFeed,
+  MeluneSourceWorkspaceProfile,
+  MeluneSourceWorkspaceProvider,
   MeluneVocalRemovalConfig,
   PluginAccountSummary,
   PluginLogEntry,
@@ -284,6 +288,7 @@ interface LoadedPluginEntry {
   definition: MelunePluginDefinition;
   audioResolvers: MeluneAudioResolverProvider[];
   searchProviders: MeluneSearchProvider[];
+  sourceWorkspaceProvider: MeluneSourceWorkspaceProvider | null;
   lyricFilters: MeluneLyricFilter[];
   landscapeStages: MeluneLandscapeStagePreset[];
   lyricStyles: MeluneLyricStylePreset[];
@@ -437,6 +442,7 @@ class MelunePluginRuntime {
       definition: { setup: () => {} },
       audioResolvers: [],
       searchProviders: [],
+      sourceWorkspaceProvider: null,
       lyricFilters: [],
       landscapeStages: [],
       lyricStyles: [],
@@ -805,6 +811,10 @@ class MelunePluginRuntime {
           this.assertPermission(id, granted, 'ui.panel');
           this.host.openPluginPanel?.(id);
         },
+        openPanel: () => {
+          this.assertPermission(id, granted, 'ui.panel');
+          this.host.openPluginPanel?.(id);
+        },
         openHostWorkbench: (target: 'downloads' | 'connect' | 'listen-together') => {
           if (target === 'connect') {
             this.assertPermission(id, granted, 'device.connect');
@@ -1138,6 +1148,18 @@ class MelunePluginRuntime {
           this.emitStatusChange();
         }
       },
+      registerSourceWorkspaceProvider: (provider: MeluneSourceWorkspaceProvider) => {
+        this.assertPermission(id, granted, 'ui.panel');
+        if (
+          provider &&
+          typeof provider.listWorkspaces === 'function' &&
+          typeof provider.getHomeFeed === 'function' &&
+          typeof provider.getProfile === 'function'
+        ) {
+          entry.sourceWorkspaceProvider = provider;
+          this.emitStatusChange();
+        }
+      },
       registerAudioEffect: (handler: MeluneAudioEffectHandler) => {
         this.assertPermission(id, granted, 'audio.dsp');
         if (handler && typeof handler.getState === 'function' && typeof handler.setMode === 'function') {
@@ -1279,6 +1301,7 @@ class MelunePluginRuntime {
       definition: { setup: () => {} },
       audioResolvers: [],
       searchProviders: [],
+      sourceWorkspaceProvider: null,
       lyricFilters: [],
       landscapeStages: [],
       lyricStyles: [],
@@ -1461,6 +1484,119 @@ class MelunePluginRuntime {
       }
     }
     return list;
+  }
+
+  async listSourceWorkspaces(): Promise<
+    Array<
+      MeluneSourceWorkspaceDescriptor & {
+        key: string;
+        pluginId: string;
+        pluginName: string;
+      }
+    >
+  > {
+    if (this.safeMode) return [];
+    const out: Array<
+      MeluneSourceWorkspaceDescriptor & {
+        key: string;
+        pluginId: string;
+        pluginName: string;
+      }
+    > = [];
+    for (const entry of this.loaded.values()) {
+      if (entry.lastError || !entry.sourceWorkspaceProvider) continue;
+      try {
+        const raw = await entry.sourceWorkspaceProvider.listWorkspaces();
+        if (!Array.isArray(raw)) continue;
+        for (const ws of raw) {
+          const wsId = String(ws?.id || '').trim();
+          const wsLabel = String(ws?.label || '').trim();
+          if (!wsId || !wsLabel) continue;
+          out.push({
+            id: wsId,
+            key: `${entry.id}:${wsId}`,
+            pluginId: entry.id,
+            pluginName: entry.installed.manifest.name || entry.id,
+            label: wsLabel,
+            shortLabel: ws.shortLabel ? String(ws.shortLabel).trim() : wsLabel,
+            badge: ws.badge ? String(ws.badge).trim() : undefined,
+            accentColor: ws.accentColor ? String(ws.accentColor).trim() : undefined,
+            icon: ws.icon ? String(ws.icon).trim() : undefined,
+          });
+        }
+      } catch (err: any) {
+        this.appendLog(entry.id, 'warn', `读取工作区列表失败: ${err?.message || '未知错误'}`);
+      }
+    }
+    return out;
+  }
+
+  async getSourceWorkspaceHomeFeed(
+    pluginId: string,
+    workspaceId: string,
+    options?: { force?: boolean },
+  ): Promise<MeluneSourceWorkspaceHomeFeed | null> {
+    if (this.safeMode) return null;
+    const entry = this.loaded.get(pluginId);
+    if (!entry || entry.lastError || !entry.sourceWorkspaceProvider) return null;
+    try {
+      const feed = await entry.sourceWorkspaceProvider.getHomeFeed(workspaceId, options);
+      if (!feed || typeof feed !== 'object') return null;
+      const taggedTracks = Array.isArray(feed.tracks)
+        ? feed.tracks.map((s) => ({
+            ...s,
+            sourcePluginId: s.sourcePluginId || pluginId,
+            sourcePlatform: s.sourcePlatform || (workspaceId !== 'omni' ? workspaceId : undefined),
+          }))
+        : undefined;
+      return {
+        ...feed,
+        shelves: Array.isArray(feed.shelves) ? feed.shelves : [],
+        tracks: taggedTracks,
+      };
+    } catch (err: any) {
+      this.appendLog(pluginId, 'error', `拉取工作区主页失败(${workspaceId}): ${err?.message || '未知错误'}`);
+      return null;
+    }
+  }
+
+  async getSourceWorkspaceProfile(
+    pluginId: string,
+    workspaceId: string,
+  ): Promise<MeluneSourceWorkspaceProfile | null> {
+    if (this.safeMode) return null;
+    const entry = this.loaded.get(pluginId);
+    if (!entry || entry.lastError || !entry.sourceWorkspaceProvider) return null;
+    try {
+      const prof = await entry.sourceWorkspaceProvider.getProfile(workspaceId);
+      return prof && typeof prof === 'object' ? prof : null;
+    } catch (err: any) {
+      this.appendLog(pluginId, 'error', `拉取工作区资料失败(${workspaceId}): ${err?.message || '未知错误'}`);
+      return null;
+    }
+  }
+
+  async dispatchSourceWorkspaceAction(
+    pluginId: string,
+    workspaceId: string,
+    action: string,
+    payload?: Record<string, unknown>,
+  ): Promise<void> {
+    if (this.safeMode) return;
+    const entry = this.loaded.get(pluginId);
+    if (!entry || entry.lastError || !entry.sourceWorkspaceProvider) return;
+    try {
+      if (typeof entry.sourceWorkspaceProvider.onAction === 'function') {
+        await entry.sourceWorkspaceProvider.onAction(workspaceId, action, payload);
+      } else if (entry.panelProvider) {
+        await entry.panelProvider.onAction(action, payload);
+      }
+      this.emitPanelUpdate(pluginId);
+    } catch (err: any) {
+      const msg = err?.message || '工作区操作失败';
+      this.appendLog(pluginId, 'error', `工作区操作失败(${action}): ${msg}`);
+      this.host.showToast(msg);
+    }
   }
 
   async searchViaProvider(
@@ -1696,17 +1832,26 @@ class MelunePluginRuntime {
   async resolveFallbackAudio(
     song: Song,
     quality: AudioQuality,
-    options?: { priorityOrder?: string[]; onlyPluginId?: string },
+    options?: { priorityOrder?: string[]; onlyPluginId?: string; excludePluginIds?: string[] },
   ): Promise<PluginResolvedAudio | null> {
-    const resolvers = options?.onlyPluginId
-      ? (this.loaded.get(options.onlyPluginId)?.lastError
-          ? []
-          : this.loaded.get(options.onlyPluginId)?.audioResolvers || [])
-      : this.getActiveAudioResolvers(options?.priorityOrder);
+    const excluded = new Set((options?.excludePluginIds || []).filter(Boolean));
+    let resolvers: MeluneAudioResolverProvider[];
+    if (options?.onlyPluginId) {
+      const entry = this.loaded.get(options.onlyPluginId);
+      resolvers = !entry || entry.lastError || excluded.has(entry.id) ? [] : entry.audioResolvers;
+    } else {
+      resolvers = [];
+      for (const entry of this.getOrderedAudioResolverEntries(options?.priorityOrder)) {
+        if (excluded.has(entry.id)) continue;
+        resolvers.push(...entry.audioResolvers);
+      }
+    }
     for (const resolver of resolvers) {
       try {
         const res = await resolver.resolveFallback(song, quality);
-        if (res?.url && /^https?:\/\//i.test(res.url)) return res;
+        if (res?.url && /^https?:\/\//i.test(res.url) && !res.isTrial && res.sourceTag !== '试听片段') {
+          return res;
+        }
       } catch {
         // isolate resolver errors
       }

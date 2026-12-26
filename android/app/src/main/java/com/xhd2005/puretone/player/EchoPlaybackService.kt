@@ -169,7 +169,7 @@ interface PlayerBridgeListener {
     fun onTimeUpdate(currentTimeMs: Long, durationMs: Long, isPlaying: Boolean, trackSeq: Int)
     fun onStateChange(isPlaying: Boolean, isBuffering: Boolean, ended: Boolean, trackSeq: Int)
     fun onError(code: String, message: String, trackSeq: Int)
-    fun onMediaCommand(command: String, positionMs: Long?)
+    fun onMediaCommand(command: String, positionMs: Long?, trackSeq: Int? = null)
     fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int)
     fun onPlaybackRecoveryNeeded(
         reason: String,
@@ -792,72 +792,42 @@ class EchoPlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun getPlaybackParameters(): PlaybackParameters =
+            if (castModeActive) PlaybackParameters.DEFAULT else super.getPlaybackParameters()
+
+        override fun getContentPosition(): Long = castSnapshot()?.positionMs ?: super.getContentPosition()
+
         override fun play() {
-            if (castModeActive) {
-                dlnaCastController?.let { controller ->
-                    serviceScope.launch {
-                        try {
-                            controller.play()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                return
-            }
-            super.play()
+            if (!routeToCast { it.play() }) super.play()
         }
 
         override fun pause() {
-            if (castModeActive) {
-                dlnaCastController?.let { controller ->
-                    serviceScope.launch {
-                        try {
-                            controller.pause()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                return
-            }
-            super.pause()
+            if (!routeToCast { it.pause() }) super.pause()
+        }
+
+        override fun stop() {
+            if (!routeToCast { it.disconnect(resumeLocal = false) }) super.stop()
         }
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
-            if (castModeActive) {
-                if (playWhenReady) play() else pause()
-                return
-            }
-            super.setPlayWhenReady(playWhenReady)
+            if (!castModeActive) super.setPlayWhenReady(playWhenReady)
+            else if (playWhenReady) play() else pause()
         }
 
         override fun seekTo(positionMs: Long) {
-            if (castModeActive) {
-                dlnaCastController?.let { controller ->
-                    serviceScope.launch {
-                        try {
-                            controller.seek(positionMs)
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                return
-            }
-            super.seekTo(positionMs)
+            if (!routeToCast { it.seek(positionMs) }) super.seekTo(positionMs)
         }
 
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
-            if (castModeActive) {
-                dlnaCastController?.let { controller ->
-                    serviceScope.launch {
-                        try {
-                            controller.seek(positionMs)
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                return
-            }
-            super.seekTo(mediaItemIndex, positionMs)
+            if (!routeToCast { it.seek(positionMs) }) super.seekTo(mediaItemIndex, positionMs)
+        }
+
+        override fun seekBack() {
+            if (!routeToCast { it.seek(it.currentState.positionMs - seekBackIncrement) }) super.seekBack()
+        }
+
+        override fun seekForward() {
+            if (!routeToCast { it.seek(it.currentState.positionMs + seekForwardIncrement) }) super.seekForward()
         }
 
         override fun isCurrentMediaItemSeekable(): Boolean {
@@ -880,6 +850,7 @@ class EchoPlaybackService : MediaLibraryService() {
 
         override fun getAvailableCommands(): Player.Commands {
             return super.getAvailableCommands().buildUpon()
+                .apply { if (castModeActive) remove(Player.COMMAND_SET_SPEED_AND_PITCH) }
                 .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                 .add(Player.COMMAND_SEEK_TO_NEXT)
                 .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -891,6 +862,7 @@ class EchoPlaybackService : MediaLibraryService() {
         }
 
         override fun isCommandAvailable(command: Int): Boolean {
+            if (castModeActive && command == Player.COMMAND_SET_SPEED_AND_PITCH) return false
             return when (command) {
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_NEXT,
@@ -971,13 +943,17 @@ class EchoPlaybackService : MediaLibraryService() {
     private var castModeActive: Boolean = false
     private var castSavedPositionMs: Long = 0L
     private var castSavedWasPlaying: Boolean = false
-    private var castStartedTrackSeq: Int = 0
-    private var castDidSwitchTrack: Boolean = false
-    private var castLastPositionMs: Long = 0L
     private var lastCastPhase: DlnaPhase? = null
-    private var lastCastMetadataKey: String = ""
     private var lastCastPositionDispatchedMs: Long = -1L
     private var castNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Enter the controller mutex in UI command order. The transport itself runs on IO. */
+    private fun routeToCast(command: suspend (DlnaCastController) -> Boolean): Boolean {
+        val controller = dlnaCastController ?: return false
+        if (!castModeActive && !controller.isCasting) return false
+        serviceScope.launch(Dispatchers.Main.immediate) { command(controller) }
+        return true
+    }
 
     private val dlnaCastListener = object : DlnaCastController.Listener {
         override fun onStateChanged(state: DlnaCastState) {
@@ -990,8 +966,16 @@ class EchoPlaybackService : MediaLibraryService() {
 
         override fun onNearEnd(state: DlnaCastState) {
             mainHandler.post {
-                if (castModeActive && (state.trackSeq <= 0 || state.trackSeq == currentTrackSeq)) {
-                    bridgeListener?.onMediaCommand("castAutoNext", null)
+                if (castModeActive && dlnaCastController?.isCasting == true &&
+                    (state.trackSeq <= 0 || state.trackSeq == currentTrackSeq)) {
+                    if (sleepTimerMode == "track") {
+                        sleepTimerMode = "off"
+                        bridgeListener?.onSleepTimerEnded("track")
+                        routeToCast { it.disconnect(resumeLocal = false) }
+                    } else {
+                        MainActivity.ensureWebViewAwakeForPlayback()
+                        bridgeListener?.onMediaCommand("castAutoNext", null, state.trackSeq)
+                    }
                 }
             }
         }
@@ -1017,7 +1001,7 @@ class EchoPlaybackService : MediaLibraryService() {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onLost(network: Network) {
                     mainHandler.postDelayed({
-                        if (!castModeActive && dlnaCastController?.isCasting != true) return@postDelayed
+                        if (castNetworkCallback !== this || !castModeActive) return@postDelayed
                         val active = cm.activeNetwork
                         val caps = active?.let { cm.getNetworkCapabilities(it) }
                         val lanAvailable = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
@@ -1028,12 +1012,7 @@ class EchoPlaybackService : MediaLibraryService() {
                                 "DLNA_CAST_NETWORK_LOST",
                                 "seq=$currentTrackSeq",
                             )
-                            serviceScope.launch {
-                                try {
-                                    dlnaCastController?.abortForNetworkLoss()
-                                } catch (_: Exception) {
-                                }
-                            }
+                            routeToCast { it.abortForNetworkLoss() }
                         }
                     }, 1200L)
                 }
@@ -1056,16 +1035,12 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private fun syncCastMetadata(state: DlnaCastState): Boolean {
         if (!state.casting || state.title.isBlank()) return false
-        val key = "${state.trackSeq}|${state.title}|${state.artist}|${state.album}|${state.coverUrl}|${state.durationMs}"
-        if (key == lastCastMetadataKey) return false
-        lastCastMetadataKey = key
-        val changed = currentMetadata?.let { meta ->
-            meta.title != state.title ||
-                meta.artist != state.artist ||
-                (state.trackSeq > 0 && state.trackSeq != currentTrackSeq)
-        } ?: true
-        if (state.trackSeq > 0) currentTrackSeq = state.trackSeq
-        if (!changed) return false
+        val previous = currentMetadata
+        val changedTrack = state.trackSeq != currentTrackSeq ||
+            previous?.title != state.title || previous.artist != state.artist ||
+            previous.album != state.album || previous.coverUrl.orEmpty() != state.coverUrl
+        if (!changedTrack && previous?.durationMs == state.durationMs) return false
+        currentTrackSeq = state.trackSeq
         currentMetadata = TrackMetadataPayload(
             title = state.title,
             artist = state.artist,
@@ -1074,6 +1049,8 @@ class EchoPlaybackService : MediaLibraryService() {
             durationMs = state.durationMs,
         )
         if (state.durationMs > 0L) lastKnownStreamDurationMs = state.durationMs
+        // A renderer can refine the duration after starting. Keep the lyrics and artwork.
+        if (!changedTrack) return true
         currentLiveLyric = ""
         desktopLyricCurrent = ""
         desktopLyricNext = ""
@@ -1103,7 +1080,7 @@ class EchoPlaybackService : MediaLibraryService() {
         serviceScope.launch {
             val artwork = loadAndCacheArtworkSync(hdUrl) ?: return@launch
             mainHandler.post {
-                if (!castModeActive || expectedSeq != currentTrackSeq) return@post
+                if (!castModeActive || expectedSeq != currentTrackSeq || currentMetadata?.coverUrl != coverUrl) return@post
                 currentArtworkBytes = artwork.bytes
                 currentArtworkBitmap = artwork.bitmap
                 currentAccentColor = artwork.accentColor
@@ -1113,17 +1090,23 @@ class EchoPlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun enterDlnaCastMode(state: DlnaCastState) {
+    internal fun hasLocalTrack(request: DlnaCastRequest): Boolean {
+        if (!isPlayerReady() || request.trackSeq <= 0 || currentTrackSeq != request.trackSeq) return false
+        val active = queuedTracks.firstOrNull() ?: return false
+        return active.songId == request.songId && exoPlayer.currentMediaItem?.mediaId == active.mediaId
+    }
+
+    private fun enterDlnaCastMode() {
         if (castModeActive) return
         castModeActive = true
-        lastCastMetadataKey = ""
         lastCastPositionDispatchedMs = -1L
         castSavedWasPlaying = isPlayerReady() && exoPlayer.isPlaying
         castSavedPositionMs = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-        castStartedTrackSeq = state.trackSeq.takeIf { it > 0 } ?: currentTrackSeq
-        castDidSwitchTrack = false
-        castLastPositionMs = castSavedPositionMs
         cancelFade()
+        cleanupFadingOutDeck()
+        briefFocusRecoverRunnable?.let { mainHandler.removeCallbacks(it) }
+        briefFocusRecoverRunnable = null
+        cancelDelayedLockRelease()
         cancelRetry()
         cancelRecoveryFallback()
         cancelEofAutonomousFallback()
@@ -1152,23 +1135,16 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private fun exitDlnaCastMode(state: DlnaCastState) {
-        val switchedTrack = castDidSwitchTrack
-        val remotePhase = lastCastPhase
-        val resumeLocal = when (remotePhase) {
-            DlnaPhase.PLAYING, DlnaPhase.BUFFERING -> true
-            DlnaPhase.PAUSED, DlnaPhase.STOPPED -> false
-            else -> castSavedWasPlaying
-        }
-        val savedPos = castLastPositionMs.coerceAtLeast(0L)
+        // The controller owns the committed position, song and playback phase.
+        // An initial connection failure is the only exit without a remote snapshot.
+        val switchedTrack = state.reloadLocal
+        val resumeLocal = state.resumeLocal ?: castSavedWasPlaying
+        val savedPos = if (state.resumeLocal != null) state.positionMs else castSavedPositionMs
         castModeActive = false
         lastCastPhase = null
-        lastCastMetadataKey = ""
         lastCastPositionDispatchedMs = -1L
         castSavedWasPlaying = false
         castSavedPositionMs = 0L
-        castStartedTrackSeq = 0
-        castDidSwitchTrack = false
-        castLastPositionMs = 0L
         unregisterCastNetworkMonitor()
         applyCastDspBypass(false)
         if (switchedTrack) {
@@ -1186,7 +1162,7 @@ class EchoPlaybackService : MediaLibraryService() {
             }
             forceRefreshNotification()
         } else {
-            if (isPlayerReady() && savedPos > 0L) {
+            if (isPlayerReady() && exoPlayer.currentMediaItem != null) {
                 try {
                     exoPlayer.seekTo(savedPos)
                 } catch (_: Exception) {
@@ -1198,11 +1174,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 releaseContinuousPlaybackLocks()
                 if (isPlayerReady()) {
                     bridgeListener?.onStateChange(false, false, false, currentTrackSeq)
-                    if (savedPos > 0L) {
-                        val endDurationMs = lastKnownStreamDurationMs.takeIf { it > 0L }
-                            ?: (currentMetadata?.durationMs ?: 0L)
-                        bridgeListener?.onTimeUpdate(savedPos, endDurationMs, false, currentTrackSeq)
-                    }
+                    val endDurationMs = lastKnownStreamDurationMs.takeIf { it > 0L }
+                        ?: (currentMetadata?.durationMs ?: 0L)
+                    bridgeListener?.onTimeUpdate(savedPos, endDurationMs, false, currentTrackSeq)
                 }
                 forceRefreshNotification()
             }
@@ -1219,20 +1193,18 @@ class EchoPlaybackService : MediaLibraryService() {
         // Ignore lagging notifications from an older track so currentTrackSeq and
         // metadata never regress after a switch (otherwise timeUpdate events carry
         // the wrong trackSeq and the UI progress/lyrics freeze forever).
-        if (state.casting && state.trackSeq > 0 && currentTrackSeq > 0 && state.trackSeq < currentTrackSeq) {
+        if (castModeActive && state.casting && state.phase != DlnaPhase.CONNECTING &&
+            lastCastPhase != DlnaPhase.CONNECTING && state.trackSeq < currentTrackSeq) {
             return
         }
         if (state.casting && !castModeActive) {
-            enterDlnaCastMode(state)
+            enterDlnaCastMode()
         }
         if (!state.casting) {
             if (castModeActive) exitDlnaCastMode(state)
             return
         }
-        val metadataChanged = syncCastMetadata(state)
-        if (state.trackSeq > 0 && state.trackSeq != castStartedTrackSeq) {
-            castDidSwitchTrack = true
-        }
+        val metadataChanged = state.phase != DlnaPhase.CONNECTING && syncCastMetadata(state)
         val previousPhase = lastCastPhase
         lastCastPhase = state.phase
         if (previousPhase != state.phase) {
@@ -1256,7 +1228,6 @@ class EchoPlaybackService : MediaLibraryService() {
         val seq = progress.trackSeq.takeIf { it > 0 } ?: currentTrackSeq
         val playing = progress.state == DlnaTransportState.PLAYING
         lastPlayingPositionMs = progress.positionMs
-        castLastPositionMs = progress.positionMs.coerceAtLeast(0L)
         if (progress.durationMs > 0L) {
             lastKnownStreamDurationMs = progress.durationMs
         }
@@ -2847,6 +2818,10 @@ class EchoPlaybackService : MediaLibraryService() {
 
     private fun playCatalogIndexFromExternalController(targetIndex: Int) {
         if (targetIndex < 0) return
+        if (castModeActive) {
+            bridgeListener?.onMediaCommand("playIndex:$targetIndex", null)
+            return
+        }
         val existingQueued = queuedTracks.firstOrNull { it.queueIndex == targetIndex && it.url.isNotBlank() }
         if (existingQueued != null && !isQueuedEntryStale(existingQueued.resolvedAtMs, System.currentTimeMillis())) {
             commitNativeDirectEntry(existingQueued, queuedTracks.filter { it !== existingQueued })
@@ -4910,6 +4885,7 @@ class EchoPlaybackService : MediaLibraryService() {
         mixSongId: Long = 0L,
     ) {
         mainHandler.post {
+            if (castModeActive) return@post
             if (!isPlayerReady()) return@post
             val cleanVariantId = variantId.trim()
             resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
@@ -5068,6 +5044,7 @@ class EchoPlaybackService : MediaLibraryService() {
         mixSongId: Long = 0L,
     ) {
         mainHandler.post {
+            if (castModeActive) return@post
             val cleanVariantId = variantId.trim()
             if (!isPlayerReady() || !autoPlay || transitionMode == "off" ||
                 !activeDeck.player.isPlaying || activeDeck.player.currentMediaItem == null
@@ -5224,7 +5201,7 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private fun applyUpcomingQueuePlan() {
-        if (!isPlayerReady() || queuedTracks.isEmpty()) return
+        if (castModeActive || !isPlayerReady() || queuedTracks.isEmpty()) return
         val upcoming = queuedTracks.drop(1)
         val curIdx = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
         val useDualDeck = isDualDeckOverlapMode() &&
@@ -5285,6 +5262,7 @@ class EchoPlaybackService : MediaLibraryService() {
 
     fun syncUpcomingTracks(entries: List<QueuedTrackEntry>) {
         mainHandler.post {
+            if (castModeActive) return@post
             if (!isPlayerReady() || exoPlayer.mediaItemCount == 0) return@post
             val head = queuedTracks.firstOrNull()
             queuedTracks.clear()
@@ -5376,18 +5354,7 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     fun play() = mainHandler.post {
-        if (castModeActive) {
-            val controller = dlnaCastController
-            if (controller != null) {
-                serviceScope.launch {
-                    try {
-                        controller.play()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-            return@post
-        }
+        if (routeToCast { it.play() }) return@post
         if (!isPlayerReady()) return@post
         requestServiceAudioFocus()
         acquireContinuousPlaybackLocks()
@@ -5404,18 +5371,7 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     fun pause() = mainHandler.post {
-        if (castModeActive) {
-            val controller = dlnaCastController
-            if (controller != null) {
-                serviceScope.launch {
-                    try {
-                        controller.pause()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-            return@post
-        }
+        if (routeToCast { it.pause() }) return@post
         if (!isPlayerReady()) return@post
         pausedByTransientFocusLoss = false
         cancelEofAutonomousFallback()
@@ -5532,7 +5488,9 @@ class EchoPlaybackService : MediaLibraryService() {
         sleepTimerMode = "off"
         sleepDeadlineElapsedMs = 0L
         PlaybackFlightRecorder.record(applicationContext, "SLEEP_TIMER_DUE", "force=$forceCheck,seq=$currentTrackSeq")
-        if (isPlayerReady() && (exoPlayer.isPlaying || exoPlayer.playWhenReady)) {
+        if (castModeActive) {
+            pause()
+        } else if (isPlayerReady() && (exoPlayer.isPlaying || exoPlayer.playWhenReady)) {
             fadeOutAndPause(3000L)
         }
         bridgeListener?.onSleepTimerEnded("countdown")
@@ -5540,6 +5498,10 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     fun fadeOutAndPause(durationMs: Long) = mainHandler.post {
+        if (castModeActive) {
+            pause()
+            return@post
+        }
         if (!isPlayerReady()) return@post
         cancelEofAutonomousFallback()
         briefFocusRecoverRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -5566,15 +5528,7 @@ class EchoPlaybackService : MediaLibraryService() {
         if (castModeActive || dlnaCastController?.isCasting == true) {
             castSavedWasPlaying = false
             castSavedPositionMs = 0L
-            val controller = dlnaCastController
-            if (controller != null) {
-                serviceScope.launch {
-                    try {
-                        controller.disconnect()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
+            routeToCast { it.disconnect(resumeLocal = false) }
         }
         cancelFade()
         cancelRetry()
@@ -5750,18 +5704,7 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     fun seekTo(positionMs: Long) = mainHandler.post {
-        if (castModeActive) {
-            val controller = dlnaCastController
-            if (controller != null) {
-                serviceScope.launch {
-                    try {
-                        controller.seek(positionMs)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-            return@post
-        }
+        if (routeToCast { it.seek(positionMs) }) return@post
         if (!isPlayerReady()) return@post
         val safePos = positionMs.coerceAtLeast(0L)
         lastPlayingPositionMs = safePos
@@ -6492,6 +6435,10 @@ class EchoPlaybackService : MediaLibraryService() {
 
     fun handleWidgetTogglePlay() {
         mainHandler.post {
+            if (castModeActive) {
+                if (isCastPlaying()) pause() else play()
+                return@post
+            }
             if (!isPlayerReady() || exoPlayer.currentMediaItem == null) {
                 bridgeListener?.onMediaCommand("play", null)
                 return@post
@@ -6814,9 +6761,9 @@ class EchoPlaybackService : MediaLibraryService() {
         } else {
             0L
         }
-        val activeEntry = queuedTracks.firstOrNull()
+        val activeEntry = queuedTracks.firstOrNull().takeIf { castState == null }
         val curQueueIdx = activeEntry?.queueIndex?.takeIf { it >= 0 } ?: nativeQueueCursor
-        val curSongId = activeEntry?.songId.orEmpty().ifBlank {
+        val curSongId = (castState?.songId ?: activeEntry?.songId).orEmpty().ifBlank {
             nativeQueueCatalog.getOrNull(curQueueIdx)?.id.orEmpty()
         }
         return mapOf(
@@ -6825,7 +6772,7 @@ class EchoPlaybackService : MediaLibraryService() {
             "currentTimeMs" to pos,
             "durationMs" to dur,
             "volume" to targetVolume.toDouble(),
-            "speed" to (if (isPlayerReady()) exoPlayer.playbackParameters.speed.toDouble() else 1.0),
+            "speed" to (if (castState == null && isPlayerReady()) exoPlayer.playbackParameters.speed.toDouble() else 1.0),
             "repeatOne" to (if (isPlayerReady()) exoPlayer.repeatMode == Player.REPEAT_MODE_ONE else false),
             "trackSeq" to currentTrackSeq,
             "currentQueueIndex" to curQueueIdx,
