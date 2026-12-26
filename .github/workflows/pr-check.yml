@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout PR code
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -68,6 +70,27 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Setup pnpm
+        if: steps.changed.outputs.run == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        if: steps.changed.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Prepare Capacitor Android projects
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          # Unit tests need the native plugins but do not bundle web assets.
+          mkdir -p android/app/src/main/assets/public
+          pnpm exec cap update android
+
       - name: Setup Java 21 (Temurin)
         if: steps.changed.outputs.run == 'true'
         uses: actions/setup-java@v4
@@ -80,4 +103,4 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:testMobileDebugUnitTest --no-daemon
+          ./gradlew :app:testMobileDebugUnitTest :upnpcast:testDebugUnitTest --no-daemon
