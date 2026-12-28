@@ -6,6 +6,7 @@ import { getOpticalProfile } from '@/utils/liquidGlassLens';
 import { computeLiquidGlassVars } from '@/utils/liquidGlassTheme';
 import { FALLBACK_APP_VERSION } from '@/services/update/updateService';
 import { detectSyncNativeEdition } from '@/platform/runtime';
+import { zhCN } from '@/i18n/messages';
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
@@ -161,7 +162,9 @@ describe('MELUNE v2.9.0-beta.4 Hardening & Real-Device Polish Suite (9 Pillars)'
 
   it('Pillar 8: Honest Android 14+ USB DAC copy (#111) & full TV overhaul (dark splash, sync Frame-0 edition, stop-on-exit, D-Pad keyboard, 32/64-bit badge)', () => {
     const audioPanel = read('src/components/AudioEngineSettingsPanel.vue');
-    expect(audioPanel).toContain('USB DAC 位完美直通 (Android 14+)');
+    expect(audioPanel).toContain('settings.audioEngine.exclusiveTitleAndroid');
+    expect(audioPanel).not.toContain('USB DAC 位完美直通 (Android 14+)');
+    expect(zhCN['settings.audioEngine.exclusiveTitleAndroid']).toBe('USB DAC 位完美直通 (Android 14+)');
 
     const tvStyles = read('android/app/src/tv/res/values/styles.xml');
     expect(tvStyles).toContain('#080B14');

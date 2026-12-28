@@ -66,27 +66,29 @@ const activeNetworkQualityHint = computed(() => {
 });
 
 const exclusiveTitle = computed(() => {
-  if (isMacDesktopRuntime()) return 'CoreAudio 独占模式 (Hog Mode)';
-  if (isDesktopRuntime()) return 'WASAPI 音频独占 / USB DAC 直通';
-  return 'USB DAC 位完美直通 (Android 14+)';
+  if (isMacDesktopRuntime()) return t('settings.audioEngine.exclusiveTitleMac');
+  if (isDesktopRuntime()) return t('settings.audioEngine.exclusiveTitleWindows');
+  return t('settings.audioEngine.exclusiveTitleAndroid');
 });
 
 const exclusiveSubtitle = computed(() => {
-  if (isMacDesktopRuntime()) return '绕过系统混音器，自动按原曲采样率驱动 DAC 并旁路内置 DSP';
-  if (isDesktopRuntime()) return '绕过 Windows 系统混音与重采样，硬件原率直出（自动旁路 EQ / 音效）';
-  return '调用系统原生 BIT_PERFECT 接口绕过重采样并旁路内置 DSP（无需弹系统 USB 权限框，也不静音其他应用；若 ROM 未开放位完美将回落定向直通）';
+  if (isMacDesktopRuntime()) return t('settings.audioEngine.exclusiveSubtitleMac');
+  if (isDesktopRuntime()) return t('settings.audioEngine.exclusiveSubtitleWindows');
+  return t('settings.audioEngine.exclusiveSubtitleAndroid');
 });
 
 const exclusiveModeBadge = computed(() => {
   const st = player.exclusiveAudioStatus;
-  if (!settings.exclusiveAudioMode) return '已关闭';
+  if (!settings.exclusiveAudioMode) return t('settings.audioEngine.exclusiveBadgeOff');
   if (st.active) {
-    if (st.mode === 'wasapi-exclusive') return 'WASAPI 独占';
-    if (st.mode === 'coreaudio-hog') return 'CoreAudio 独占';
-    if (st.mode === 'android-bit-perfect') return '系统 Bit-Perfect';
-    if (st.mode === 'android-usb-direct') return 'USB 定向直通';
+    if (st.mode === 'wasapi-exclusive') return t('settings.audioEngine.exclusiveBadgeWasapi');
+    if (st.mode === 'coreaudio-hog') return t('settings.audioEngine.exclusiveBadgeCoreAudio');
+    if (st.mode === 'android-bit-perfect') return t('settings.audioEngine.exclusiveBadgeBitPerfect');
+    if (st.mode === 'android-usb-direct') return t('settings.audioEngine.exclusiveBadgeUsbDirect');
   }
-  return st.isUsbDevice ? '协商中' : '等待外设';
+  return st.isUsbDevice
+    ? t('settings.audioEngine.exclusiveBadgeNegotiating')
+    : t('settings.audioEngine.exclusiveBadgeWaiting');
 });
 
 const exclusiveSignalPathText = computed(() => {
@@ -96,11 +98,11 @@ const exclusiveSignalPathText = computed(() => {
   if (spec?.codec) srcParts.push(spec.codec);
   if (spec?.sampleRate) srcParts.push(`${(spec.sampleRate / 1000).toFixed(spec.sampleRate % 1000 === 0 ? 0 : 1)}kHz`);
   if (spec?.bitDepth) srcParts.push(`${spec.bitDepth}-bit`);
-  const srcLabel = srcParts.length ? srcParts.join(' · ') : '原曲源码';
+  const srcLabel = srcParts.length ? srcParts.join(' · ') : t('settings.audioEngine.signalSourceFallback');
 
   const outSr = st.sampleRate > 0 ? `${(st.sampleRate / 1000).toFixed(st.sampleRate % 1000 === 0 ? 0 : 1)}kHz` : '48kHz';
   const outBits = st.bitDepth > 0 ? `${st.bitDepth}-bit` : '24-bit';
-  const dev = st.deviceName || (st.isUsbDevice ? 'USB DAC' : '默认输出');
+  const dev = st.deviceName || (st.isUsbDevice ? 'USB DAC' : t('settings.audioEngine.outputDefault'));
   return `${srcLabel} → ${dev} (${outSr} / ${outBits})`;
 });
 
