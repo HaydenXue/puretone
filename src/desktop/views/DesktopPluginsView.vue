@@ -27,7 +27,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { isDefaultRegistryEntry, usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
-import { useI18n } from '@/i18n';
+import { useI18n, type I18nKey } from '@/i18n';
 import PluginPanelRenderer from '@/components/PluginPanelRenderer.vue';
 import DesktopSegmentedGlider from '../components/DesktopSegmentedGlider.vue';
 import {
@@ -74,12 +74,12 @@ type DesktopStoreCategoryGroupKey = 'audio' | 'lyrics' | 'utility' | 'account';
 
 const DESKTOP_STORE_CATEGORY_GROUPS: ReadonlyArray<{
   key: DesktopStoreCategoryGroupKey;
-  title: string;
+  titleKey: I18nKey;
 }> = [
-  { key: 'audio', title: '音源引擎' },
-  { key: 'lyrics', title: '歌词与视觉' },
-  { key: 'utility', title: '听歌工具' },
-  { key: 'account', title: '账号与服务' },
+  { key: 'audio', titleKey: 'desktop.ext.catAudio' },
+  { key: 'lyrics', titleKey: 'desktop.ext.catLyrics' },
+  { key: 'utility', titleKey: 'desktop.ext.catUtility' },
+  { key: 'account', titleKey: 'desktop.ext.catAccount' },
 ];
 
 function resolveDesktopStoreCategoryGroup(rawCategory?: string): DesktopStoreCategoryGroupKey {
@@ -104,7 +104,7 @@ const groupedDesktopInstalledSections = computed(() => {
   return DESKTOP_STORE_CATEGORY_GROUPS
     .map((group) => ({
       key: group.key,
-      title: group.title,
+      title: t(group.titleKey),
       items: buckets[group.key],
     }))
     .filter((section) => section.items.length > 0);
@@ -144,7 +144,11 @@ async function handleDesktopBatchSetEnabled(enabled: boolean) {
   batchConfirmUninstall.value = false;
   try {
     const count = await plugins.batchSetPluginsEnabled(selectedBatchIds.value, enabled);
-    ui.showToast(count > 0 ? `已批量${enabled ? '启用' : '停用'} ${count} 款扩展` : '所选扩展已是目标状态');
+    ui.showToast(
+      count > 0
+        ? t(enabled ? 'desktop.ext.batchEnabledToast' : 'desktop.ext.batchDisabledToast', { count })
+        : t('desktop.ext.batchNoChange'),
+    );
   } finally {
     batchBusy.value = false;
   }
@@ -176,7 +180,7 @@ async function handleDesktopBatchUninstall() {
       selectedPluginId.value = visibleInstalled.value[0]?.manifest.id || '';
     }
     if (!visibleInstalled.value.length) batchMode.value = false;
-    ui.showToast(`已批量卸载 ${count} 款扩展`);
+    ui.showToast(t('desktop.ext.batchUninstalledToast', { count }));
   } finally {
     batchBusy.value = false;
   }
@@ -197,7 +201,7 @@ const groupedDesktopStoreSections = computed<
   return DESKTOP_STORE_CATEGORY_GROUPS
     .map((group) => ({
       key: group.key,
-      title: group.title,
+      title: t(group.titleKey),
       items: buckets[group.key],
     }))
     .filter((section) => section.items.length > 0);
@@ -330,9 +334,9 @@ function isInstalledId(id: string): boolean {
 async function handleRefresh() {
   await plugins.refreshAllRegistries().catch(() => {});
   if (desktopUpdatesCount.value > 0) {
-    ui.showToast(`发现 ${desktopUpdatesCount.value} 款扩展插件可无损热更新`, 3200);
+    ui.showToast(t('desktop.ext.updatesFoundToast', { count: desktopUpdatesCount.value }), 3200);
   } else {
-    ui.showToast('扩展源已刷新，当前全部为最新版本');
+    ui.showToast(t('desktop.ext.allUpToDateToast'));
   }
 }
 
@@ -351,9 +355,9 @@ async function handleCheckSingleUpdate(pluginId: string) {
   if (plugins.checkingSinglePluginId === pluginId) return;
   const res = await plugins.checkSinglePluginUpdate(pluginId);
   if (res.hasUpdate && res.update) {
-    ui.showToast(`发现新版本 v${res.update.manifest.version}，点击「更新」即可无损升级`, 3200);
+    ui.showToast(t('desktop.ext.newVersionToast', { version: res.update.manifest.version }), 3200);
   } else {
-    ui.showToast(`当前已是最新版本 (v${res.latestVersion || '最新'})`);
+    ui.showToast(t('desktop.ext.alreadyLatestToast', { version: res.latestVersion || t('desktop.ext.latestFallback') }));
   }
 }
 
@@ -366,7 +370,7 @@ async function submitAddRegistry() {
     repoUrlInput.value = '';
     activeTab.value = 'store';
     selectedSourceUrl.value = saved.url;
-    ui.showToast(`已订阅扩展源「${saved.name}」（${saved.plugins.length} 款）`, 3200);
+    ui.showToast(t('desktop.ext.subscribedToast', { name: saved.name, count: saved.plugins.length }), 3200);
   } catch (err: any) {
     ui.showToast(err?.message || t('playlist.actionFailed'));
   } finally {
@@ -377,9 +381,9 @@ async function submitAddRegistry() {
 async function handleRefreshRegistry(url: string) {
   try {
     const saved = await plugins.addOrRefreshRegistry(url);
-    ui.showToast(`已同步「${saved.name}」`);
+    ui.showToast(t('desktop.ext.syncedToast', { name: saved.name }));
   } catch (err: any) {
-    ui.showToast(err?.message || '同步失败', 3000);
+    ui.showToast(err?.message || t('desktop.ext.syncFailed'), 3000);
   }
 }
 
@@ -388,15 +392,15 @@ async function handleRemoveRegistry(url: string) {
     selectedSourceUrl.value = 'all';
   }
   await plugins.removeRegistry(url);
-  ui.showToast('已移除扩展源');
+  ui.showToast(t('desktop.ext.registryRemovedToast'));
 }
 
 async function handleRestoreDefaultRegistry() {
   try {
     await ensureDesktopRegistryLoaded(plugins);
-    ui.showToast('已恢复官方扩展源');
+    ui.showToast(t('desktop.ext.officialRestoredToast'));
   } catch (err: any) {
-    ui.showToast(err?.message || '恢复官方源失败');
+    ui.showToast(err?.message || t('desktop.ext.restoreOfficialFailed'));
   }
 }
 
@@ -463,7 +467,7 @@ onMounted(() => {
               @click="listCollapsed = !listCollapsed"
             >
               <Icon :icon="listCollapsed ? iconMenu2 : iconChevronLeft" class="w-4 h-4" />
-              <span>{{ listCollapsed ? '展开列表' : '收起列表' }}</span>
+              <span>{{ listCollapsed ? t('desktop.ext.expandList') : t('desktop.ext.collapseList') }}</span>
             </button>
 
             <DesktopSegmentedGlider
@@ -489,7 +493,7 @@ onMounted(() => {
               @click="handleUpdateAllDesktopPlugins"
             >
               <Icon :icon="iconArrowUpCircle" class="w-4 h-4" :class="{ 'animate-pulse': plugins.updatingAll }" />
-              <span>{{ plugins.updatingAll ? '正在热更新…' : `一键更新 (${desktopUpdatesCount})` }}</span>
+              <span>{{ plugins.updatingAll ? t('desktop.ext.hotUpdating') : t('desktop.ext.updateAllCount', { count: desktopUpdatesCount }) }}</span>
             </button>
 
             <button
@@ -500,7 +504,7 @@ onMounted(() => {
               @click="addRepoOpen = !addRepoOpen"
             >
               <Icon :icon="iconSettings" class="w-4 h-4" />
-              <span>管理与源 ({{ plugins.registries.length }})</span>
+              <span>{{ t('desktop.ext.manageSourcesCount', { count: plugins.registries.length }) }}</span>
               <span v-if="plugins.safeMode" class="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
             </button>
 
@@ -527,9 +531,9 @@ onMounted(() => {
               >
                 <div class="px-6 py-4 border-b border-[var(--dt-hairline)] flex items-center justify-between gap-3 shrink-0">
                   <div>
-                    <h2 class="text-[17px] font-bold text-[var(--text-primary)] m-0">扩展管理与源</h2>
+                    <h2 class="text-[17px] font-bold text-[var(--text-primary)] m-0">{{ t('desktop.ext.manageTitle') }}</h2>
                     <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 mb-0">
-                      管理订阅源、导入导出 .melune 离线包与安全模式
+                      {{ t('desktop.ext.manageSubtitle') }}
                     </p>
                   </div>
                   <button
@@ -546,7 +550,7 @@ onMounted(() => {
                   <section class="space-y-3">
                     <div class="flex items-center justify-between">
                       <span class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        已订阅扩展源 ({{ plugins.registries.length }})
+                        {{ t('desktop.ext.subscribedRegistries', { count: plugins.registries.length }) }}
                       </span>
                       <button
                         v-if="!plugins.hasDefaultRegistry"
@@ -554,7 +558,7 @@ onMounted(() => {
                         class="dt-ghost-btn !h-7 !text-[11.5px]"
                         @click="handleRestoreDefaultRegistry"
                       >
-                        恢复官方扩展源
+                        {{ t('desktop.ext.restoreOfficial') }}
                       </button>
                     </div>
 
@@ -572,7 +576,7 @@ onMounted(() => {
                         class="h-9 px-4 rounded-full border-0 bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
                         data-desktop-add-source-confirm
                       >
-                        {{ addingRepo ? '同步中…' : t('desktop.ext.addConfirm') }}
+                        {{ addingRepo ? t('desktop.ext.syncing') : t('desktop.ext.addConfirm') }}
                       </button>
                     </form>
 
@@ -593,18 +597,18 @@ onMounted(() => {
                               class="px-1.5 py-[1px] rounded text-[9.5px] font-bold shrink-0"
                               :class="isDefaultRegistryEntry(reg) ? 'pt-tone-info' : 'pt-tone-warning'"
                             >
-                              {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
+                              {{ isDefaultRegistryEntry(reg) ? t('desktop.ext.badgeOfficial') : t('desktop.ext.badgeThirdParty') }}
                             </span>
                           </div>
                           <div class="text-[11px] text-[var(--text-tertiary)] truncate">
-                            {{ reg.plugins.length }} 款扩展 · {{ reg.id }}
+                            {{ t('desktop.ext.registryPluginCount', { count: reg.plugins.length }) }} · {{ reg.id }}
                           </div>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-                            title="刷新该扩展源"
+                            :title="t('desktop.ext.refreshRegistry')"
                             :disabled="plugins.syncingRegistryUrl === reg.url"
                             @click="handleRefreshRegistry(reg.url)"
                           >
@@ -617,7 +621,7 @@ onMounted(() => {
                           <button
                             type="button"
                             class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-                            title="复制一键订阅链接 (melune://)"
+                            :title="t('desktop.ext.copySubscribeLink')"
                             @click="plugins.copyShareLink(reg.url)"
                           >
                             <Icon :icon="iconShare" class="w-3.5 h-3.5" />
@@ -626,7 +630,7 @@ onMounted(() => {
                             v-if="!isDefaultRegistryEntry(reg)"
                             type="button"
                             class="w-7 h-7 rounded-lg border-0 bg-transparent hover:bg-red-500/12 text-red-500 flex items-center justify-center cursor-pointer"
-                            title="移除此第三方源"
+                            :title="t('desktop.ext.removeRegistry')"
                             @click="handleRemoveRegistry(reg.url)"
                           >
                             <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
@@ -636,14 +640,14 @@ onMounted(() => {
                     </div>
 
                     <p class="text-[11px] text-[var(--text-tertiary)] m-0 leading-relaxed" data-third-party-plugin-disclaimer>
-                      免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件源及其中扩展均由各自作者独立维护，与弥音及作者无关。支持输入 owner/repo 或 HTTPS 源地址。
+                      {{ t('desktop.ext.registryDisclaimer') }}
                     </p>
                   </section>
 
                   <!-- Section 2: 离线插件包与备份 -->
                   <section class="space-y-2 pt-3 border-t border-[var(--dt-hairline)]">
                     <div class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                      离线插件包 (.melune)
+                      {{ t('desktop.ext.offlineBundles') }}
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <button
@@ -658,10 +662,10 @@ onMounted(() => {
                         </span>
                         <div class="min-w-0">
                           <div class="text-[13px] font-semibold text-[var(--text-primary)]">
-                            {{ importingBundle ? '正在导入…' : '导入本地插件包' }}
+                            {{ importingBundle ? t('desktop.ext.importing') : t('desktop.ext.importLocalBundle') }}
                           </div>
                           <div class="text-[11px] text-[var(--text-secondary)] truncate">
-                            支持 .melune 单包/合集
+                            {{ t('desktop.ext.importBundleHint') }}
                           </div>
                         </div>
                       </button>
@@ -678,10 +682,10 @@ onMounted(() => {
                         </span>
                         <div class="min-w-0">
                           <div class="text-[13px] font-semibold text-[var(--text-primary)]">
-                            {{ exportingAll ? '正在导出…' : `导出全部 (${visibleInstalled.length})` }}
+                            {{ exportingAll ? t('desktop.ext.exporting') : t('desktop.ext.exportAllCount', { count: visibleInstalled.length }) }}
                           </div>
                           <div class="text-[11px] text-[var(--text-secondary)] truncate">
-                            打包离线备份，换机直导
+                            {{ t('desktop.ext.exportAllHint') }}
                           </div>
                         </div>
                       </button>
@@ -691,7 +695,7 @@ onMounted(() => {
                   <!-- Section 3: 安全与开发者选项 -->
                   <section class="space-y-2 pt-3 border-t border-[var(--dt-hairline)]">
                     <div class="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                      安全与开发者
+                      {{ t('desktop.ext.securityDevTitle') }}
                     </div>
                     <div class="rounded-[14px] bg-[var(--dt-glass-pill-bg)] border border-[var(--dt-hairline)] divide-y divide-[var(--dt-hairline)]">
                       <div class="px-3.5 py-2.5 flex items-center justify-between gap-3">
@@ -702,7 +706,7 @@ onMounted(() => {
                               {{ plugins.safeMode ? t('desktop.ext.safeModeOn') : t('desktop.ext.safeMode') }}
                             </div>
                             <div class="text-[11px] text-[var(--text-secondary)] truncate">
-                              临时暂停全部已装扩展运行以排查异常
+                              {{ t('desktop.ext.safeModeHint') }}
                             </div>
                           </div>
                         </div>
@@ -718,8 +722,8 @@ onMounted(() => {
 
                       <div class="px-3.5 py-2.5 flex items-center justify-between gap-3">
                         <div class="min-w-0">
-                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">melune-ext/v1 插件开发文档</div>
-                          <div class="text-[11px] text-[var(--text-secondary)] truncate">5 分钟起手模板与开放能力接口参考</div>
+                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">{{ t('desktop.ext.devDocsTitle') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] truncate">{{ t('desktop.ext.devDocsSubtitle') }}</div>
                         </div>
                         <button
                           type="button"
@@ -728,7 +732,7 @@ onMounted(() => {
                           @click="openPluginDevGuide"
                         >
                           <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
-                          <span>查看文档</span>
+                          <span>{{ t('desktop.ext.viewDocs') }}</span>
                         </button>
                       </div>
                     </div>
@@ -772,7 +776,7 @@ onMounted(() => {
           <template v-else>
             <div class="flex items-center justify-between gap-2 px-1 pb-2 mb-1 border-b border-[var(--dt-hairline)]">
               <span class="text-[11.5px] font-semibold text-[var(--text-secondary)] tabular-nums">
-                已安装 {{ visibleInstalled.length }} 款
+                {{ t('desktop.ext.installedCount', { count: visibleInstalled.length }) }}
               </span>
               <button
                 type="button"
@@ -785,7 +789,7 @@ onMounted(() => {
                 data-desktop-plugin-batch-toggle
                 @click="toggleDesktopBatchMode"
               >
-                {{ batchMode ? '完成' : '批量管理' }}
+                {{ batchMode ? t('common.done') : t('desktop.ext.batchManage') }}
               </button>
             </div>
 
@@ -849,7 +853,7 @@ onMounted(() => {
                       >
                         {{
                           plugins.getAvailableUpdate(item.manifest.id)?.isHotfixSameVersion
-                            ? '热修'
+                            ? t('desktop.ext.hotfixBadge')
                             : `v${plugins.getAvailableUpdate(item.manifest.id)?.manifest.version}`
                         }}
                       </span>
@@ -867,7 +871,7 @@ onMounted(() => {
                           ? 'bg-[var(--dt-selected-row)] am-accent-text'
                           : 'bg-transparent text-[var(--text-tertiary)] hover:bg-[var(--dt-hover-row)] hover:text-[var(--text-primary)]'
                       "
-                      :title="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? '从侧边栏取消固定' : '固定到侧边栏'"
+                      :title="settings.isDesktopPluginPinnedToSidebar(item.manifest) ? t('desktop.ext.unpinFromSidebar') : t('desktop.ext.pinToSidebar')"
                       data-desktop-ext-pin-btn
                       @click.stop="settings.toggleDesktopPluginSidebarPin(item.manifest)"
                     >
@@ -902,10 +906,10 @@ onMounted(() => {
                   data-desktop-plugin-batch-select-all
                   @click="toggleDesktopBatchSelectAll"
                 >
-                  {{ allDesktopInstalledSelected ? '取消全选' : '全选' }}
+                  {{ allDesktopInstalledSelected ? t('desktop.ext.deselectAll') : t('desktop.ext.selectAll') }}
                 </button>
                 <span class="text-[var(--text-secondary)] font-semibold tabular-nums">
-                  已选 {{ selectedBatchIds.length }} / {{ visibleInstalled.length }}
+                  {{ t('desktop.ext.selectedCount', { selected: selectedBatchIds.length, total: visibleInstalled.length }) }}
                 </span>
               </div>
               <div class="grid grid-cols-4 gap-1">
@@ -916,7 +920,7 @@ onMounted(() => {
                   data-desktop-batch-enable-btn
                   @click="handleDesktopBatchSetEnabled(true)"
                 >
-                  启用
+                  {{ t('desktop.ext.enable') }}
                 </button>
                 <button
                   type="button"
@@ -925,7 +929,7 @@ onMounted(() => {
                   data-desktop-batch-disable-btn
                   @click="handleDesktopBatchSetEnabled(false)"
                 >
-                  停用
+                  {{ t('desktop.ext.disable') }}
                 </button>
                 <button
                   type="button"
@@ -934,7 +938,7 @@ onMounted(() => {
                   data-desktop-batch-export-btn
                   @click="handleDesktopBatchExport"
                 >
-                  导出
+                  {{ t('desktop.ext.export') }}
                 </button>
                 <button
                   type="button"
@@ -944,7 +948,7 @@ onMounted(() => {
                   data-desktop-batch-uninstall-btn
                   @click="handleDesktopBatchUninstall"
                 >
-                  {{ batchConfirmUninstall ? '确认' : '卸载' }}
+                  {{ batchConfirmUninstall ? t('desktop.ext.confirm') : t('desktop.ext.uninstall') }}
                 </button>
               </div>
             </div>
@@ -968,7 +972,7 @@ onMounted(() => {
               "
               @click="selectedSourceUrl = 'all'"
             >
-              全部源
+              {{ t('desktop.ext.allSources') }}
             </button>
             <button
               type="button"
@@ -980,7 +984,7 @@ onMounted(() => {
               "
               @click="selectedSourceUrl = 'official'"
             >
-              官方精选
+              {{ t('desktop.ext.officialPicks') }}
             </button>
             <button
               v-for="reg in thirdPartyRegistries"
@@ -1065,7 +1069,7 @@ onMounted(() => {
                     >
                       {{
                         !entry.isOfficial
-                          ? '第三方'
+                          ? t('desktop.ext.badgeThirdParty')
                           : getDesktopPluginPlatformScope(entry.manifest) === 'desktop-only'
                             ? t('desktop.ext.scopeDesktopOnly')
                             : t('desktop.ext.scopeCrossPlatform')
@@ -1080,7 +1084,7 @@ onMounted(() => {
                     class="text-[10px] text-[var(--text-tertiary)] truncate mt-0.5 leading-tight"
                     data-desktop-store-item-registry-meta
                   >
-                    来源 · {{ entry.registryName }}
+                    {{ t('desktop.ext.sourceFrom', { name: entry.registryName }) }}
                   </div>
                 </div>
                 <button
@@ -1092,7 +1096,7 @@ onMounted(() => {
                   @click.stop="handleUpdateSingle(entry.manifest.id)"
                 >
                   <Icon :icon="iconArrowUpCircle" class="w-3.5 h-3.5 shrink-0" />
-                  <span>{{ plugins.installingId === entry.manifest.id ? '更新中…' : `更新 v${entry.manifest.version}` }}</span>
+                  <span>{{ plugins.installingId === entry.manifest.id ? t('desktop.ext.updating') : t('desktop.ext.updateVersionShort', { version: entry.manifest.version }) }}</span>
                 </button>
                 <span
                   v-else-if="isInstalledId(entry.manifest.id)"
@@ -1154,10 +1158,10 @@ onMounted(() => {
                 <span>
                   {{
                     plugins.installingId === selectedInstalled.manifest.id
-                      ? '正在热更新…'
+                      ? t('desktop.ext.hotUpdating')
                       : selectedInstalledUpdate.isHotfixSameVersion
-                        ? '应用热修复'
-                        : `更新至 v${selectedInstalledUpdate.manifest.version}`
+                        ? t('desktop.ext.applyHotfix')
+                        : t('desktop.ext.updateToVersion', { version: selectedInstalledUpdate.manifest.version })
                   }}
                 </span>
               </button>
@@ -1169,7 +1173,7 @@ onMounted(() => {
                 @click="router.push(selectedWorkbenchRoute)"
               >
                 <Icon :icon="iconExternalLink" class="w-3.5 h-3.5" />
-                <span>打开独立工作台</span>
+                <span>{{ t('desktop.ext.openWorkbench') }}</span>
               </button>
               <button
                 type="button"
@@ -1178,7 +1182,7 @@ onMounted(() => {
                 @click="settings.toggleDesktopPluginSidebarPin(selectedInstalled.manifest)"
               >
                 <Icon :icon="iconPin" class="w-4 h-4" />
-                <span>{{ settings.isDesktopPluginPinnedToSidebar(selectedInstalled.manifest) ? '已固定侧边栏' : '固定到侧边栏' }}</span>
+                <span>{{ settings.isDesktopPluginPinnedToSidebar(selectedInstalled.manifest) ? t('desktop.ext.pinnedToSidebar') : t('desktop.ext.pinToSidebar') }}</span>
               </button>
               <button
                 v-if="canShowLivePanel"
@@ -1211,7 +1215,7 @@ onMounted(() => {
                   class="w-4 h-4"
                   :class="{ 'animate-spin': plugins.checkingSinglePluginId === selectedInstalled.manifest.id }"
                 />
-                <span>{{ plugins.checkingSinglePluginId === selectedInstalled.manifest.id ? '检查中…' : '检查更新' }}</span>
+                <span>{{ plugins.checkingSinglePluginId === selectedInstalled.manifest.id ? t('desktop.ext.checking') : t('desktop.ext.checkUpdate') }}</span>
               </button>
               <button
                 type="button"
@@ -1221,7 +1225,7 @@ onMounted(() => {
                 @click="handleExportSingle(selectedInstalled.manifest.id)"
               >
                 <Icon :icon="iconFileExport" class="w-4 h-4" />
-                <span>{{ exportingSingle ? '导出中…' : '导出离线包' }}</span>
+                <span>{{ exportingSingle ? t('desktop.ext.exportingShort') : t('desktop.ext.exportBundle') }}</span>
               </button>
               <button
                 type="button"
@@ -1290,7 +1294,7 @@ onMounted(() => {
                     class="px-1.5 py-[1px] rounded text-[10px] font-bold shrink-0"
                     :class="selectedStoreEntry.isOfficial ? 'pt-tone-info' : 'pt-tone-warning'"
                   >
-                    {{ selectedStoreEntry.isOfficial ? '官方' : '第三方' }}
+                    {{ selectedStoreEntry.isOfficial ? t('desktop.ext.badgeOfficial') : t('desktop.ext.badgeThirdParty') }}
                   </span>
                   <span class="text-[11.5px] font-mono text-[var(--text-tertiary)] shrink-0">
                     v{{ selectedStoreEntry.manifest.version }}
@@ -1314,8 +1318,8 @@ onMounted(() => {
               <span>
                 {{
                   plugins.installingId === selectedStoreEntry.manifest.id
-                    ? '正在热更新…'
-                    : `更新至 v${selectedStoreUpdate.manifest.version}`
+                    ? t('desktop.ext.hotUpdating')
+                    : t('desktop.ext.updateToVersion', { version: selectedStoreUpdate.manifest.version })
                 }}
               </span>
             </button>
