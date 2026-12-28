@@ -319,6 +319,13 @@
       <sub>2 commits</sub>
     </td>
     <td align="center" valign="top" width="118">
+      <a href="https://github.com/CandiceLuo123">
+        <img src="https://avatars.githubusercontent.com/u/275019566?v=4&s=128" width="60" height="60" alt="@CandiceLuo123" /><br />
+        <sub><b>@CandiceLuo123</b></sub>
+      </a><br />
+      <sub>1 commit</sub>
+    </td>
+    <td align="center" valign="top" width="118">
       <a href="https://github.com/kestrenuke">
         <img src="https://avatars.githubusercontent.com/u/373158973?v=4&s=128" width="60" height="60" alt="@kestrenuke" /><br />
         <sub><b>@kestrenuke</b></sub>
