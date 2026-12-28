@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Cleartext is required for LAN-only DLNA SOAP control (renderer IPs are user-network specific),
-         local DLNA streaming and the same-Wi-Fi MELUNE Connect relay. Public APIs still use HTTPS. -->
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <!-- Only the DLNA client maps this reserved name to a validated private IPv4
+         literal. No system DNS lookup, proxy, or redirects are used for this route. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">dlna.invalid</domain>
+    </domain-config>
 
     <!-- Scoped cleartext allowlist for upstream media CDNs that still return HTTP streams/covers -->
     <domain-config cleartextTrafficPermitted="true">

@@ -1,191 +1,75 @@
 package com.yinnho.upnpcast.internal.discovery
 
-import android.util.Log
+import com.yinnho.upnpcast.LanHttp
 import com.yinnho.upnpcast.internal.core.UpnpHttp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.w3c.dom.Element
+import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
 
-/**
- * UPnP device description parser
- */
-internal class DeviceDescriptionParser {
-    companion object {
-        private const val TAG = "DeviceDescriptionParser"
-        private const val CONNECT_TIMEOUT = 5000
-        private const val READ_TIMEOUT = 10000
-        private const val CACHE_MAX_SIZE = 50
-        
-        private val SERVICE_PATTERN = "<service>(.*?)</service>".toRegex(setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        
-        private val deviceCache = object : LinkedHashMap<String, DeviceInfo>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DeviceInfo>?): Boolean {
-                return size > CACHE_MAX_SIZE
-            }
+/** Resolve only services belonging to the responding LAN device, including relative control URLs. */
+internal object DeviceDescriptionParser {
+    private val serviceType = Regex("""urn:schemas-upnp-org:service:(AVTransport|RenderingControl):[1-9][0-9]*""")
+
+    fun location(raw: String, sender: String): HttpUrl? =
+        raw.toHttpUrlOrNull()?.takeIf { it.host == sender && LanHttp.isLan(it) && it.hasNoCredentials() }
+
+    private fun HttpUrl.hasNoCredentials() = username.isEmpty() && password.isEmpty()
+
+    suspend fun fetch(location: HttpUrl): RemoteDevice? {
+        val xml = UpnpHttp.get(location.toString()) ?: return null
+        return parse(location, xml)
+    }
+
+    private fun Element.children(name: String): List<Element> {
+        val result = mutableListOf<Element>()
+        val nodes = childNodes
+        for (i in 0 until nodes.length) {
+            val child = nodes.item(i) as? Element ?: continue
+            if (child.localName.equals(name, ignoreCase = true)) result.add(child)
         }
+        return result
     }
-    
-    data class DeviceInfo(
-        val friendlyName: String,
-        val manufacturer: String,
-        val modelName: String,
-        val deviceType: String,
-        val services: List<ServiceInfo> = emptyList()
-    )
-    
-    /**
-     * Parse device description from location URL
-     */
-    suspend fun parseDeviceDescription(locationUrl: String): DeviceInfo? {
-        return withContext(Dispatchers.IO) {
-            try {
-                val cachedInfo = synchronized(deviceCache) {
-                    deviceCache[locationUrl]
-                }
-                
-                if (cachedInfo != null) {
-                    return@withContext cachedInfo
-                }
-                
-                val xmlContent = downloadXmlContent(locationUrl)
-                if (xmlContent.isEmpty()) {
-                    return@withContext null
-                }
-                
-                val deviceInfo = parseXmlContent(xmlContent)
-                
-                if (deviceInfo != null) {
-                    synchronized(deviceCache) {
-                        deviceCache[locationUrl] = deviceInfo
-                    }
-                }
-                
-                deviceInfo
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to parse device description: $locationUrl", e)
-                null
-            }
+
+    private fun Element.value(name: String) = children(name).firstOrNull()?.textContent?.trim().orEmpty()
+
+    fun parse(location: HttpUrl, xml: String): RemoteDevice? {
+        if (!LanHttp.isLan(location) || !location.hasNoCredentials() || xml.contains("<!DOCTYPE", true)) return null
+        val root = try {
+            DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                isExpandEntityReferences = false
+            }.newDocumentBuilder().parse(InputSource(StringReader(xml.trim()))).documentElement
+        } catch (_: Exception) {
+            return null
         }
-    }
-    
-    /**
-     * Download XML content
-     */
-    private suspend fun downloadXmlContent(locationUrl: String): String {
-        return UpnpHttp.get(
-            url = locationUrl,
-            connectTimeoutMs = CONNECT_TIMEOUT,
-            readTimeoutMs = READ_TIMEOUT,
-            maxRetries = 3
-        ) ?: ""
-    }
-    
-    /**
-     * Parse XML content
-     */
-    private fun parseXmlContent(xmlContent: String): DeviceInfo? {
-        try {
-            val friendlyName = extractXmlValue(xmlContent, "friendlyName") ?: "DLNA Device"
-            val manufacturer = extractXmlValue(xmlContent, "manufacturer") ?: "Unknown"
-            val modelName = extractXmlValue(xmlContent, "modelName") ?: "Unknown Model"
-            val deviceType = extractXmlValue(xmlContent, "deviceType") ?: "Unknown"
-            
-            val services = parseServices(xmlContent)
-            
-            return DeviceInfo(
-                friendlyName = friendlyName.trim(),
-                manufacturer = manufacturer.trim(),
-                modelName = modelName.trim(),
-                deviceType = deviceType.trim(),
-                services = services
+        val base = root.value("URLBase").takeIf { it.isNotBlank() }?.let { location.resolve(it) } ?: location
+        if (base.host != location.host || !base.hasNoCredentials()) return null
+        val devices = root.getElementsByTagNameNS("*", "device")
+        for (i in 0 until devices.length) {
+            val device = devices.item(i) as? Element ?: continue
+            if (device.value("deviceType").contains(":MediaServer:")) continue
+            val services = device.children("serviceList").flatMap { it.children("service") }.mapNotNull { service ->
+                val type = service.value("serviceType")
+                // The advertised type will be used as the SOAP XML namespace and action header.
+                if (!serviceType.matches(type)) return@mapNotNull null
+                val path = service.value("controlURL").ifBlank { return@mapNotNull null }
+                val endpoint = base.resolve(path) ?: return@mapNotNull null
+                if (endpoint.host != location.host || !endpoint.hasNoCredentials()) return@mapNotNull null
+                ServiceInfo(type, endpoint.toString())
+            }
+            // ssdp:all and rootdevice also return routers and media servers.
+            if (services.none { it.serviceType.contains(":AVTransport:") }) continue
+            return RemoteDevice(
+                id = location.toString(),
+                displayName = device.value("friendlyName").ifBlank { "DLNA Device" },
+                address = location.host,
+                model = device.value("modelName"),
+                services = services,
             )
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to parse XML content", e)
-            return null
         }
+        return null
     }
-    
-    /**
-     * Parse service list
-     */
-    private fun parseServices(xmlContent: String): List<ServiceInfo> {
-        val services = mutableListOf<ServiceInfo>()
-        
-        try {
-            val serviceMatches = SERVICE_PATTERN.findAll(xmlContent)
-            
-            for (serviceMatch in serviceMatches) {
-                val serviceXml = serviceMatch.groupValues[1]
-                
-                val serviceType = extractXmlValue(serviceXml, "serviceType") ?: continue
-                val serviceId = extractXmlValue(serviceXml, "serviceId") ?: ""
-                val controlURL = extractXmlValue(serviceXml, "controlURL") ?: ""
-                val eventSubURL = extractXmlValue(serviceXml, "eventSubURL") ?: ""
-                val descriptorURL = extractXmlValue(serviceXml, "SCPDURL") ?: ""
-                
-                if (serviceType.contains("AVTransport", ignoreCase = true) ||
-                    serviceType.contains("RenderingControl", ignoreCase = true) ||
-                    serviceType.contains("ConnectionManager", ignoreCase = true)) {
-                    
-                    services.add(ServiceInfo(
-                        serviceType = serviceType,
-                        serviceId = serviceId,
-                        controlURL = controlURL,
-                        eventSubURL = eventSubURL,
-                        descriptorURL = descriptorURL
-                    ))
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to parse service list", e)
-        }
-        
-        return services
-    }
-    
-    /**
-     * Extract XML tag value
-     */
-    private fun extractXmlValue(xmlContent: String, tagName: String): String? {
-        try {
-            val startTag = "<$tagName"
-            val endTag = "</$tagName>"
-            
-            val startIndex = xmlContent.indexOf(startTag, ignoreCase = true)
-            if (startIndex == -1) return null
-            
-            val tagEndIndex = xmlContent.indexOf('>', startIndex)
-            if (tagEndIndex == -1) return null
-            
-            val endIndex = xmlContent.indexOf(endTag, tagEndIndex, ignoreCase = true)
-            if (endIndex == -1) return null
-            
-            val content = xmlContent.substring(tagEndIndex + 1, endIndex).trim()
-            return if (content.isNotBlank()) content else null
-            
-        } catch (e: Exception) {
-            return null
-        }
-    }
-    
-    /**
-     * Create enhanced RemoteDevice
-     */
-    fun createEnhancedDevice(
-        id: String,
-        address: String,
-        locationUrl: String,
-        deviceInfo: DeviceInfo?
-    ): RemoteDevice {
-        val info = deviceInfo ?: DeviceInfo("DLNA Device", "Unknown", "Unknown Model", "Unknown")
-
-        return RemoteDevice(
-            id = id,
-            displayName = info.friendlyName,
-            manufacturer = info.manufacturer,
-            address = address,
-            model = info.modelName,
-            locationUrl = locationUrl,
-            services = info.services
-        )
-    }
-} 
+}

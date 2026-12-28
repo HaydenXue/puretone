@@ -1,103 +1,57 @@
 package com.yinnho.upnpcast.internal.core
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import com.yinnho.upnpcast.LanHttp
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
-/**
- * Shared HTTP execution for UPnP traffic (device description retrieval and
- * SOAP control requests), so timeouts, headers and connection handling stay
- * consistent across the library
- */
+/** Only renderer descriptions and SOAP requests use this LAN-only client. */
 internal object UpnpHttp {
+    private const val MAX_XML_BYTES = 512L * 1024
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
 
-    private const val USER_AGENT = "UPnPCast/1.0"
+    suspend fun get(url: String): String? = execute(Request.Builder().url(url))
 
-    /**
-     * GET a resource body; returns null on failure. Retries transient
-     * failures (non-200 or IO error) up to [maxRetries] times with a linear
-     * backoff of [retryDelayMs] * attempt.
-     */
-    suspend fun get(
-        url: String,
-        connectTimeoutMs: Int = 5000,
-        readTimeoutMs: Int = 10000,
-        maxRetries: Int = 1,
-        retryDelayMs: Long = 1000L
-    ): String? = withContext(Dispatchers.IO) {
-        repeat(maxRetries) { attempt ->
-            val attemptNumber = attempt + 1
-            var connection: HttpURLConnection? = null
-            try {
-                connection = URL(url).openConnection() as HttpURLConnection
-                connection.connectTimeout = connectTimeoutMs
-                connection.readTimeout = readTimeoutMs
-                connection.requestMethod = "GET"
-                connection.setRequestProperty("User-Agent", USER_AGENT)
+    suspend fun postSoap(url: String, soapAction: String, body: String): String? =
+        execute(Request.Builder().url(url)
+            .header("SOAPAction", "\"$soapAction\"")
+            .post(soapEnvelope(body).toRequestBody("text/xml; charset=utf-8".toMediaType())))
 
-                if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                    BufferedReader(InputStreamReader(connection.inputStream, "UTF-8")).use { reader ->
-                        return@withContext reader.readText()
+    private suspend fun execute(builder: Request.Builder): String? = suspendCancellableCoroutine { result ->
+        val request = builder.header("User-Agent", "UPnPCast/1.0").build()
+        val call = LanHttp.newCall(client, request)
+        // A completed scan must not keep sockets or description slots busy on the next scan.
+        result.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = result.resume(null)
+
+            override fun onResponse(call: Call, response: Response) {
+                val xml = try {
+                    response.use {
+                        val body = it.body ?: return@use null
+                        if (it.code != 200 || body.contentLength() > MAX_XML_BYTES ||
+                            body.source().request(MAX_XML_BYTES + 1)) return@use null
+                        body.string()
                     }
+                } catch (_: IOException) {
+                    null
                 }
-            } catch (e: Exception) {
-                // Fall through to retry
-            } finally {
-                connection?.disconnect()
+                result.resume(xml)
             }
-            if (attemptNumber < maxRetries) {
-                delay(retryDelayMs * attemptNumber)
-            }
-        }
-        null
-    }
-
-    /**
-     * POST a SOAP envelope with the given action header; returns the
-     * response body on HTTP 200, null otherwise.
-     */
-    suspend fun postSoap(
-        url: String,
-        soapAction: String,
-        body: String,
-        connectTimeoutMs: Int = 3000,
-        readTimeoutMs: Int = 5000
-    ): String? = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
-        try {
-            connection = URL(url).openConnection() as HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.setRequestProperty("Content-Type", "text/xml; charset=utf-8")
-            connection.setRequestProperty("SOAPAction", "\"$soapAction\"")
-            connection.setRequestProperty("User-Agent", USER_AGENT)
-            connection.doOutput = true
-            connection.connectTimeout = connectTimeoutMs
-            connection.readTimeout = readTimeoutMs
-
-            connection.outputStream.use { outputStream ->
-                OutputStreamWriter(outputStream, "UTF-8").use { writer ->
-                    writer.write(soapEnvelope(body))
-                    writer.flush()
-                }
-            }
-
-            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader(InputStreamReader(connection.inputStream, "UTF-8")).use { reader ->
-                    reader.readText()
-                }
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
+        })
     }
 
     fun soapEnvelope(body: String): String = """

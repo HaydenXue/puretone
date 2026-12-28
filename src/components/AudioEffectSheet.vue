@@ -155,7 +155,6 @@ function selectSpatialSubTab(id: SpatialSubTab) {
 }
 
 async function onSelectSongEffect(id: SongEffectId) {
-  if (player.isCasting) return;
   // Always allow immediate preemption so weak-network switches can be superseded or reverted to 原声 immediately
   await player.applySongEffect(id);
 }
@@ -166,7 +165,6 @@ function onCancelSongEffectSwitch() {
 }
 
 async function handleResetAllAudio() {
-  if (player.isCasting) return;
   await player.resetAllAudioEffects();
   showCustomEqSliders.value = false;
 }
@@ -492,10 +490,11 @@ const dragSheet = useDraggableSheet({
 });
 
 watch(
-  () => ui.audioEffectSheetOpen,
-  (open) => {
+  () => [ui.audioEffectSheetOpen, player.isCasting] as const,
+  ([open, casting]) => {
     if (open) {
       dragSheet.reset();
+      if (casting) return;
       showAllBrands.value = false;
       if (settings.eqPreset === 'custom') {
         showCustomEqSliders.value = true;
@@ -521,7 +520,7 @@ watch([activeTab, spatialSubTab], ([tab, sub]) => {
 watch(
   () => network.lastRecoveredAt,
   (ts) => {
-    if (!ts || !ui.audioEffectSheetOpen) return;
+    if (!ts || !ui.audioEffectSheetOpen || player.isCasting) return;
     if (artistError.value) void loadArtistEffects(true);
     if (headphoneError.value) void loadHeadphonePlaza(true);
     if (marketError.value) void loadMarketEffects(true);
@@ -540,6 +539,7 @@ watch(
         <div
           :ref="dragSheet.setSheetEl"
           class="lg-sheet-panel w-full h-[78vh] max-h-[78vh] flex flex-col overflow-hidden rounded-t-[28px] px-4 pt-2.5 pb-[calc(var(--safe-bottom)+14px)]"
+          :class="{ 'aes-cast-locked': player.isCasting }"
           :style="dragSheet.sheetStyle.value"
           data-audio-effect-sheet
         >
@@ -554,24 +554,23 @@ watch(
             >
               <div class="w-10 h-1 rounded-full bg-[var(--text-tertiary)] opacity-45 mb-2" />
               <div class="w-full flex items-center justify-between gap-2 px-0.5">
-                <div class="flex items-center gap-2 min-w-0 flex-1">
+                <div class="flex items-center gap-2 min-w-0">
                   <Icon :icon="iconAdjustments" class="w-5 h-5 am-accent-text shrink-0" />
-                  <h3 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0 min-w-0">
+                  <h3 class="text-[17px] font-bold text-[var(--text-primary)] leading-tight truncate m-0">
                     {{ t('audio.sheetTitle') }}
                   </h3>
                   <span
                     v-if="player.sourceTag"
-                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text shrink-0 whitespace-nowrap"
+                    class="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-semibold am-accent-text truncate max-w-[34%]"
                   >
                     {{ player.sourceTag }}
                   </span>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <button
-                    v-if="hasAnyAudioEffectActive"
+                    v-if="hasAnyAudioEffectActive && !player.isCasting"
                     type="button"
-                    class="h-7.5 px-2.5 rounded-full aes-active-pill text-[11px] font-semibold border-0 am-tap disabled:opacity-40"
-                    :disabled="player.isCasting"
+                    class="h-7.5 px-2.5 rounded-full aes-active-pill text-[11px] font-semibold border-0 am-tap"
                     data-audio-reset-all-btn
                     @touchstart.stop
                     @click="handleResetAllAudio"
@@ -594,6 +593,7 @@ watch(
             <!-- Aligned Standalone Quality Card Strip (honest per-track ceiling + real Media3 spec) -->
             <div
               class="rounded-[16px] bg-[var(--bg-card)] px-3 py-2 shadow-xs space-y-1.5"
+              v-if="!player.isCasting"
               data-audio-quality-strip
             >
               <div class="flex items-center gap-2.5">
@@ -637,15 +637,26 @@ watch(
 
             <div
               v-if="player.isCasting"
-              class="rounded-[14px] px-3 py-2 text-[11.5px] leading-relaxed shadow-xs"
-              style="background: var(--tone-info-bg); color: var(--tone-info-fg);"
+              class="rounded-[16px] px-4 py-3 bg-[var(--bg-card)] shadow-xs"
               data-audio-cast-bypass
             >
-              正在投放至 {{ player.castTarget?.name }}：投放模式下本机 DSP / EQ / 空间音效 / 响度均衡已旁路，不会作用于音箱播放；断开投放后自动恢复。
+              <p class="m-0 text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                正在投放至 {{ player.castTarget?.name }}
+              </p>
+              <p class="mt-1 mb-3 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                设备直接播放音源，音质和音效由设备控制。断开投放后将恢复本机设置。
+              </p>
+              <button
+                type="button"
+                class="w-full h-10 rounded-[12px] bg-[var(--bg-subtle)] am-accent-text text-[14px] font-semibold border-0 am-tap"
+                @click="openDlnaFromAudioSheet"
+              >
+                管理投放
+              </button>
             </div>
 
             <!-- Apple-Style Underline Text Tab Bar (zero dual-grey-bar clash, isolated paint = zero flicker) -->
-            <div class="aes-underline-tabs am-hairline-b" role="tablist" data-audio-effect-tabs>
+            <div v-else class="aes-underline-tabs am-hairline-b" role="tablist" data-audio-effect-tabs>
               <button
                 v-for="tab in tabOptions"
                 :key="tab.id"
@@ -665,7 +676,7 @@ watch(
           </div>
 
           <!-- Persistent 4-Pane Apple Parallax Stage (ZERO unmount, ZERO flicker, preserved scroll per tab!) -->
-          <div class="pt-pane-stage aes-body-stage" :class="{ 'aes-cast-locked': player.isCasting }">
+          <div v-if="!player.isCasting" class="pt-pane-stage aes-body-stage">
             <!-- ==================== PANE 0: BUILT-IN SONG EFFECTS ==================== -->
             <div
               class="pt-pane am-scroll px-0.5 pb-4 space-y-3"
@@ -771,11 +782,7 @@ watch(
                       局域网 DLNA 音频投放
                     </div>
                     <div class="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                      {{
-                        player.isCasting && player.castTarget
-                          ? `正在投放至 ${player.castTarget.name}`
-                          : '投射至第三方智能音箱或电视（与弥音接力互补）'
-                      }}
+                      投射至第三方智能音箱或电视（与弥音接力互补）
                     </div>
                   </div>
                 </div>
@@ -1574,8 +1581,7 @@ watch(
 }
 
 .aes-cast-locked {
-  opacity: 0.45;
-  filter: saturate(0.55);
-  pointer-events: none;
+  height: auto;
+  overflow-y: auto;
 }
 </style>

@@ -1562,6 +1562,7 @@ function ensureUnityMobileVolume() {
 }
 
 const whisperAudioBadgeLabel = computed(() => {
+  if (player.isCasting) return t('audio.sheetTitle');
   const sp = player.activeAudioSpec;
   if (sp?.codec) {
     const codec = String(sp.codec).toUpperCase();

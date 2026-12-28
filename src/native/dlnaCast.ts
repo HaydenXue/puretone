@@ -31,6 +31,9 @@ export interface DlnaCastState {
   isTrial: boolean;
   errorCode: string;
   errorMessage: string;
+  reloadLocal?: boolean;
+  resumeLocal?: boolean;
+  songId?: string;
   trackSeq?: number;
 }
 
@@ -45,6 +48,7 @@ export interface DlnaCastRequest {
   mimeType?: string;
   headers?: Record<string, string>;
   isTrial?: boolean;
+  songId?: string;
   trackSeq?: number;
 }
 
@@ -73,7 +77,7 @@ export interface DlnaCastPluginInterface {
     volume?: number;
   }): Promise<DlnaCastResult>;
   setVolume(options: { volume: number }): Promise<DlnaCastResult>;
-  disconnect(): Promise<DlnaCastResult>;
+  disconnect(options?: { resumeLocal?: boolean }): Promise<DlnaCastResult>;
   addListener(
     eventName: 'castState',
     listener: (event: { state: DlnaCastState }) => void,
@@ -121,7 +125,7 @@ export function guessCastMimeType(url: string, quality?: string | null): string 
   const dot = segment.lastIndexOf('.');
   const ext = dot >= 0 ? segment.slice(dot + 1).toLowerCase() : '';
   if (ext) {
-    if (CAST_EXT_MIME[ext]) return CAST_EXT_MIME[ext];
+    if (Object.prototype.hasOwnProperty.call(CAST_EXT_MIME, ext)) return CAST_EXT_MIME[ext];
     if (CAST_UNSUPPORTED_EXT.has(ext)) return '';
   }
   if (quality === 'flac' || quality === 'high') return 'audio/flac';
@@ -138,22 +142,32 @@ export function normalizeUnicastTarget(raw: string): string {
   const clean = String(raw || '').trim();
   if (!clean) return '';
   const withoutScheme = clean.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-  if (!/^[0-9a-zA-Z.\-]+(?::\d{1,5})?$/.test(withoutScheme)) return '';
-  if (withoutScheme.includes(':')) {
-    const [host, port] = withoutScheme.split(':');
-    const parsedPort = Number(port);
-    if (!host || !Number.isInteger(parsedPort) || parsedPort <= 0 || parsedPort > 65535) return '';
-    return `${host}:${parsedPort}`;
-  }
-  return `${withoutScheme}:1900`;
+  const match = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(withoutScheme);
+  if (!match) return '';
+  const parts = match[1].split('.');
+  if (parts.some((part) => Number(part) > 255 || String(Number(part)) !== part)) return '';
+  const [a, b] = parts.map(Number);
+  const lan = a === 10 || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 169 && b === 254);
+  const port = Number(match[2] || 1900);
+  if (!lan || port <= 0 || port > 65535) return '';
+  return match[1] + ':' + port;
 }
 
-function fallbackUnsupported(): DlnaCastResult {
-  return {
-    ok: false,
-    errorCode: 'UNSUPPORTED_PLATFORM',
-    errorMessage: '仅 Android 端支持 DLNA 投放',
-  };
+async function runCastCommand(
+  send: () => Promise<DlnaCastResult>,
+  errorCode: string,
+  message: string,
+): Promise<DlnaCastResult> {
+  if (!isAndroidNative()) {
+    return { ok: false, errorCode: 'UNSUPPORTED_PLATFORM', errorMessage: '仅 Android 端支持 DLNA 投放' };
+  }
+  try {
+    const result = await send();
+    return { ...result, ok: Boolean(result?.ok) };
+  } catch (err) {
+    return { ok: false, errorCode, errorMessage: err instanceof Error ? err.message : message };
+  }
 }
 
 export const dlnaCast = {
@@ -194,78 +208,25 @@ export const dlnaCast = {
     }
   },
 
-  async cast(request: DlnaCastRequest): Promise<DlnaCastResult> {
-    if (!isAndroidNative()) return fallbackUnsupported();
-    try {
-      const res = await DlnaCastNative.cast(request);
-      return {
-        ok: Boolean(res?.ok),
-        state: res?.state,
-        errorCode: res?.errorCode || '',
-        errorMessage: res?.errorMessage || '',
-      };
-    } catch (err: any) {
-      return { ok: false, errorCode: 'CAST_FAILED', errorMessage: err?.message || '投放失败' };
-    }
+  cast(request: DlnaCastRequest) {
+    return runCastCommand(() => DlnaCastNative.cast(request), 'CAST_FAILED', '投放失败');
   },
 
-  async switchTrack(request: DlnaCastRequest): Promise<DlnaCastResult> {
-    if (!isAndroidNative()) return fallbackUnsupported();
-    try {
-      const res = await DlnaCastNative.switchTrack(request);
-      return {
-        ok: Boolean(res?.ok),
-        state: res?.state,
-        errorCode: res?.errorCode || '',
-        errorMessage: res?.errorMessage || '',
-      };
-    } catch (err: any) {
-      return { ok: false, errorCode: 'CAST_FAILED', errorMessage: err?.message || '切换投放曲目失败' };
-    }
+  switchTrack(request: DlnaCastRequest) {
+    return runCastCommand(() => DlnaCastNative.switchTrack(request), 'CAST_FAILED', '切换投放曲目失败');
   },
 
-  async control(options: {
-    action: 'play' | 'pause' | 'seek' | 'volume';
-    positionMs?: number;
-    volume?: number;
-  }): Promise<DlnaCastResult> {
-    if (!isAndroidNative()) return fallbackUnsupported();
-    try {
-      const res = await DlnaCastNative.control(options);
-      return {
-        ok: Boolean(res?.ok),
-        state: res?.state,
-        errorCode: res?.errorCode || '',
-        errorMessage: res?.errorMessage || '',
-      };
-    } catch (err: any) {
-      return { ok: false, errorCode: 'CONTROL_FAILED', errorMessage: err?.message || '控制失败' };
-    }
+  control(options: Parameters<DlnaCastPluginInterface['control']>[0]) {
+    return runCastCommand(() => DlnaCastNative.control(options), 'CONTROL_FAILED', '控制失败');
   },
 
-  async setVolume(volume: number): Promise<DlnaCastResult> {
-    if (!isAndroidNative()) return fallbackUnsupported();
-    try {
-      const res = await DlnaCastNative.setVolume({ volume: Math.max(0, Math.min(100, Math.round(volume))) });
-      return {
-        ok: Boolean(res?.ok),
-        state: res?.state,
-        errorCode: res?.errorCode || '',
-        errorMessage: res?.errorMessage || '',
-      };
-    } catch (err: any) {
-      return { ok: false, errorCode: 'CONTROL_FAILED', errorMessage: err?.message || '音量调节失败' };
-    }
+  setVolume(volume: number) {
+    const level = Math.max(0, Math.min(100, Math.round(volume)));
+    return runCastCommand(() => DlnaCastNative.setVolume({ volume: level }), 'CONTROL_FAILED', '音量调节失败');
   },
 
-  async disconnect(): Promise<DlnaCastResult> {
-    if (!isAndroidNative()) return fallbackUnsupported();
-    try {
-      const res = await DlnaCastNative.disconnect();
-      return { ok: Boolean(res?.ok), state: res?.state };
-    } catch (err: any) {
-      return { ok: false, errorCode: 'DISCONNECT_FAILED', errorMessage: err?.message || '断开投放失败' };
-    }
+  disconnect(resumeLocal?: boolean) {
+    return runCastCommand(() => DlnaCastNative.disconnect({ resumeLocal }), 'DISCONNECT_FAILED', '断开投放失败');
   },
 
   async addListener(
