@@ -88,7 +88,17 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
     expect(mobileHub).toContain("item.isOfficial ? '官方' : '第三方'");
     for (const label of ['音源引擎', '歌词与视觉', '听歌工具', '账号与服务']) {
       expect(mobileHub).toContain(label);
-      expect(desktopPlugins).toContain(label);
+    }
+    // The desktop view reads its category titles from the i18n catalog.
+    const messages = readText('src/i18n/messages.ts');
+    for (const [key, label] of [
+      ['desktop.ext.catAudio', '音源引擎'],
+      ['desktop.ext.catLyrics', '歌词与视觉'],
+      ['desktop.ext.catUtility', '听歌工具'],
+      ['desktop.ext.catAccount', '账号与服务'],
+    ]) {
+      expect(desktopPlugins).toContain(`'${key}'`);
+      expect(messages).toContain(`'${key}': '${label}'`);
     }
 
     // Desktop store: 4-category grouping + bounded badge + secondary registry meta
