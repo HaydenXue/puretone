@@ -48,6 +48,11 @@ export interface OpticalProfile {
   preBlur: number;
   /** Specular rim brightness multiplier. */
   rimIntensity: number;
+  /**
+   * FlClash / iOS 27 dual-channel optical clarity blend (0 = pure bokeh, 0.26 = 26% crisp + 74% haze).
+   * Lets luminous color bands shine crisply through curved edges without bleeding sharp text in wide docks.
+   */
+  sharpMix?: number;
 }
 
 const GLASS_IOR = 1.5;
@@ -204,22 +209,22 @@ export function getOpticalProfile(
       : { bevelRatio: 0.38, maxBevelPx: 20, strength: 0, dispersion: 0, preBlur: 0, rimIntensity: 0.88 };
   }
   if (variant === 'dock') {
-    // Wide 780px Desktop Dock (v2.9.0-beta.4 Round 2): TRUE `0kzh/glisse` SVG-internal Gaussian bokeh
-    // (`feGaussianBlur stdDeviation=7` INSIDE <filter> BEFORE feDisplacementMap) so WebView2 NEVER drops
-    // the blur while preserving genuine curved water-droplet edge refraction + subtle RGB prism dispersion!
+    // Wide 780px Desktop Dock: TRUE SVG-internal Gaussian bokeh + subtle 8% iOS 27 clarity lift
+    // (keeps scrolled list text buttery smooth with zero overlap while giving crystalline bevel depth!)
     return isCrystal
-      ? { bevelRatio: 0.45, maxBevelPx: 28, strength: 2.35, dispersion: 0.92, preBlur: 7.0, rimIntensity: 1.12 }
-      : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.55, dispersion: 0.62, preBlur: 9.0, rimIntensity: 0.92 };
+      ? { bevelRatio: 0.45, maxBevelPx: 28, strength: 2.35, dispersion: 0.92, preBlur: 7.2, rimIntensity: 1.14, sharpMix: 0.08 }
+      : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.55, dispersion: 0.62, preBlur: 9.0, rimIntensity: 0.92, sharpMix: 0 };
   }
   if (variant === 'pill') {
+    // Mobile MiniPlayer pill: FlClash / iOS 27 26% crisp + 74% 4.0px bokeh blend before Snell refraction
     return isCrystal
-      ? { bevelRatio: 0.46, maxBevelPx: 28, strength: 2.25, dispersion: 0.94, preBlur: 2.4, rimIntensity: 1.10 }
-      : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.50, dispersion: 0.62, preBlur: 5.0, rimIntensity: 0.90 };
+      ? { bevelRatio: 0.46, maxBevelPx: 28, strength: 2.30, dispersion: 0.94, preBlur: 4.0, rimIntensity: 1.12, sharpMix: 0.26 }
+      : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.50, dispersion: 0.62, preBlur: 5.2, rimIntensity: 0.90, sharpMix: 0.12 };
   }
-  // 'capsule' (mobile floating tab bar) — true crystal water-droplet bevel refraction with SVG-internal softening
+  // 'capsule' (mobile floating tab bar) — iOS 27 26% crisp + 74% 4.0px bokeh dual-channel water-droplet refraction
   return isCrystal
-    ? { bevelRatio: 0.46, maxBevelPx: 28, strength: 2.25, dispersion: 0.94, preBlur: 2.4, rimIntensity: 1.10 }
-    : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.50, dispersion: 0.62, preBlur: 5.0, rimIntensity: 0.90 };
+    ? { bevelRatio: 0.46, maxBevelPx: 28, strength: 2.30, dispersion: 0.94, preBlur: 4.0, rimIntensity: 1.12, sharpMix: 0.26 }
+    : { bevelRatio: 0.38, maxBevelPx: 24, strength: 1.50, dispersion: 0.62, preBlur: 5.2, rimIntensity: 0.90, sharpMix: 0.12 };
 }
 
 function hash01(n: number): number {
@@ -550,6 +555,7 @@ export function buildGlisseSvgFilterElement(
 
   // Pre-displacement Gaussian bokeh INSIDE the SVG <filter> (NEVER outer CSS `blur() url(#...)` which
   // Windows WebView2 & Chromium drop!): softens scrolled rows into Apple bokeh BEFORE Snell bevel bending.
+  // Optional FlClash / iOS 27 dual-channel blend mixes `sharpMix` crisp source + `(1 - sharpMix)` bokeh!
   let sourceName = 'SourceGraphic';
   if (profile.preBlur > 0.05) {
     const blur = document.createElementNS(SVG_NS, 'feGaussianBlur');
@@ -559,6 +565,21 @@ export function buildGlisseSvgFilterElement(
     blur.setAttribute('result', 'softened');
     filter.appendChild(blur);
     sourceName = 'softened';
+
+    const sharpMix = Math.max(0, Math.min(0.45, profile.sharpMix ?? 0));
+    if (sharpMix > 0.01) {
+      const mix = document.createElementNS(SVG_NS, 'feComposite');
+      mix.setAttribute('in', 'SourceGraphic');
+      mix.setAttribute('in2', 'softened');
+      mix.setAttribute('operator', 'arithmetic');
+      mix.setAttribute('k1', '0');
+      mix.setAttribute('k2', sharpMix.toFixed(3));
+      mix.setAttribute('k3', (1 - sharpMix).toFixed(3));
+      mix.setAttribute('k4', '0');
+      mix.setAttribute('result', 'glassMix');
+      filter.appendChild(mix);
+      sourceName = 'glassMix';
+    }
   }
 
   // Horizontal displacement map (`across`) with forced A = 0.5 neutral baseline

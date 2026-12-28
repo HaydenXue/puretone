@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -131,7 +132,7 @@ watch(albumId, () => void loadAlbum());
         <button
           type="button"
           class="flex items-center gap-0.5 text-[15.5px] font-medium am-accent-text bg-transparent border-0 p-1 am-tap shrink-0"
-          @click="router.back()"
+          @click="safeRouterBack(router, '/')"
         >
           <Icon :icon="iconChevronLeft" class="w-6 h-6" />
           <span>{{ t('common.back') }}</span>

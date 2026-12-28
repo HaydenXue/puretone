@@ -95,14 +95,24 @@ const formattedOffset = computed(() => {
 });
 
 const inspectorLyricToolsOpen = ref(false);
+const visitedInspectorTabs = ref<Record<DesktopInspectorTab, boolean>>({
+  lyrics: true,
+  queue: false,
+  comments: false,
+  similar: false,
+});
 
 watch(
   () => [desktop.inspectorOpen, desktop.inspectorTab] as const,
   ([open, tab]) => {
+    if (open && tab) {
+      visitedInspectorTabs.value[tab] = true;
+    }
     if (!open || tab !== 'lyrics') {
       inspectorLyricToolsOpen.value = false;
     }
   },
+  { immediate: true },
 );
 
 const showInspectorLyricsMist = computed(
@@ -782,9 +792,10 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Tab 1: Live Synced Lyrics (Clean bottom space since Dock stays inside Center Stage!) -->
+      <!-- Tab 1: Live Synced Lyrics (Persistent v-show -> zero teardown flash when switching tabs!) -->
       <div
-        v-if="desktop.inspectorTab === 'lyrics'"
+        v-if="visitedInspectorTabs.lyrics"
+        v-show="desktop.inspectorTab === 'lyrics'"
         class="flex-1 min-h-0 flex flex-col relative"
         data-desktop-inspector-lyrics
         @mousedown="inspectorLyricToolsOpen = false"
@@ -924,8 +935,12 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Tab 2: Virtualized Pointer-Draggable Up Next Queue -->
-      <div v-else-if="desktop.inspectorTab === 'queue'" class="flex-1 min-h-0 flex flex-col">
+      <!-- Tab 2: Virtualized Pointer-Draggable Up Next Queue (Persistent v-show) -->
+      <div
+        v-if="visitedInspectorTabs.queue"
+        v-show="desktop.inspectorTab === 'queue'"
+        class="flex-1 min-h-0 flex flex-col"
+      >
         <div class="px-3 pt-2.5 pb-2 space-y-2 border-b border-[var(--hairline)] shrink-0">
           <div class="flex items-center justify-between text-[11.5px] text-[var(--text-tertiary)]">
             <span class="font-semibold tabular-nums">
@@ -1087,8 +1102,12 @@ onUnmounted(() => {
         </Teleport>
       </div>
 
-      <!-- Tab 3: Live Song Comments (Auto-Resolve mixSongId + Hot/Newest + Inline Replies) -->
-      <div v-else-if="desktop.inspectorTab === 'comments'" class="flex-1 min-h-0 flex flex-col">
+      <!-- Tab 3: Live Song Comments (Persistent v-show) -->
+      <div
+        v-if="visitedInspectorTabs.comments"
+        v-show="desktop.inspectorTab === 'comments'"
+        class="flex-1 min-h-0 flex flex-col"
+      >
         <div class="px-3.5 py-2.5 flex items-center justify-between border-b border-[var(--hairline)] shrink-0">
           <div class="dt-seg-group inline-flex p-0.5 rounded-full">
             <button
@@ -1360,8 +1379,13 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Tab 4: Full-Height Spacious Similar Songs Discovery -->
-      <div v-else class="flex-1 min-h-0 flex flex-col" data-inspector-similar-tab>
+      <!-- Tab 4: Full-Height Spacious Similar Songs Discovery (Persistent v-show) -->
+      <div
+        v-if="visitedInspectorTabs.similar"
+        v-show="desktop.inspectorTab === 'similar'"
+        class="flex-1 min-h-0 flex flex-col"
+        data-inspector-similar-tab
+      >
         <div
           v-if="similarSeed"
           class="px-3.5 py-3 border-b border-[var(--hairline)] space-y-2.5 shrink-0"

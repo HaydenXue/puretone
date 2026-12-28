@@ -15,7 +15,7 @@ export const DEFAULT_IOS_ALTSTORE_SOURCE_URL = `https://cdn.jsdelivr.net/gh/${AP
 export const APP_AUTHOR = 'HaydenXue';
 export const APP_QQ_CHAT_GROUP = '1136216873';
 export const APP_QQ_NOTICE_GROUP = '1140527028';
-export const FALLBACK_APP_VERSION = '2.9.0-beta.4';
+export const FALLBACK_APP_VERSION = '2.9.0';
 export const APP_CHINA_MIRROR_RELEASES_URL = `https://gh-proxy.org/${APP_RELEASES_URL}`;
 
 const LAST_CHECK_KEY = 'update.lastCheckAt.v1';

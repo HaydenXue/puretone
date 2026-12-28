@@ -111,7 +111,7 @@ describe('MELUNE v2.8.0 Final 8-Pillar Master Overhaul', () => {
 
   it('Pillar 6: ships PC Apple springs, 4-tier responsive scaling, and macOS 26 Tahoe Liquid Glass presets', () => {
     const glassCss = read('src/desktop/desktop-glass.css');
-    expect(glassCss).toContain('@keyframes dtRouteEnter');
+    expect(glassCss).toContain('.dt-route-enter');
     expect(glassCss).toContain('.dt-icon-morph-enter-active');
     expect(glassCss).toContain('html[data-liquid-glass="crystal"]');
     expect(glassCss).toContain('@media (max-height: 700px)');

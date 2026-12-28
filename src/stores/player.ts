@@ -2462,21 +2462,34 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   let activeLyricSourceKey = '';
+  let lyricLoadSeq = 0;
+  let loadedLyricsTrackKey = '';
 
   async function loadLyrics(song: Song, options?: FetchLyricsOptions & { lyricSourceOverride?: LyricSourceId }) {
     const scopeKey = `${options?.resolvedSourcePlatform || ''}:${options?.resolvedExternalId || ''}`;
     const trackKey = song.hash ? song.hash.toLowerCase() : song.id;
     const preferredSrc = (options?.lyricSourceOverride || settingsStore.getLyricSourcePref(trackKey) || 'auto') as LyricSourceId;
+    const loadId = ++lyricLoadSeq;
     activeLyricSourceKey = scopeKey;
-    lyricsLoading.value = true;
-    lyrics.value = { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };
+    const isSameTrackSoftReload =
+      loadedLyricsTrackKey === trackKey &&
+      lyrics.value.lines.length > 0 &&
+      !options?.lyricSourceOverride;
+    if (!isSameTrackSoftReload) {
+      lyricsLoading.value = true;
+      lyrics.value = { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };
+      loadedLyricsTrackKey = trackKey;
+    }
     const reqSeq = trackSeq;
     try {
       if (preferredSrc !== 'auto') {
         const res = await fetchLyricsWithSourceOverride(song, preferredSrc);
-        if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) {
-          lyrics.value = res.lyrics;
-          activeLyricSource.value = res.actualSource;
+        if (reqSeq === trackSeq && loadId === lyricLoadSeq) {
+          if (!isSameTrackSoftReload || res.lyrics.lines.length >= 2) {
+            lyrics.value = res.lyrics;
+            activeLyricSource.value = res.actualSource;
+            loadedLyricsTrackKey = trackKey;
+          }
         }
       } else {
         let parsed = await fetchLyricsForSong(song, options);
@@ -2488,13 +2501,16 @@ export const usePlayerStore = defineStore('player', () => {
             actual = fallback.actualSource;
           }
         }
-        if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) {
-          lyrics.value = parsed;
-          activeLyricSource.value = actual;
+        if (reqSeq === trackSeq && loadId === lyricLoadSeq) {
+          if (!isSameTrackSoftReload || (parsed && parsed.lines.length >= 2)) {
+            lyrics.value = parsed;
+            activeLyricSource.value = actual;
+            loadedLyricsTrackKey = trackKey;
+          }
         }
       }
     } finally {
-      if (reqSeq === trackSeq && activeLyricSourceKey === scopeKey) lyricsLoading.value = false;
+      if (reqSeq === trackSeq && loadId === lyricLoadSeq) lyricsLoading.value = false;
     }
   }
 

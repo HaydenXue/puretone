@@ -236,7 +236,7 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
       }
     }
 
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -244,14 +244,14 @@ describe('MELUNE v2.9.0-beta.2 — Coda Gallery, Gravity Scroll, Cross-Source Re
     const pbx = readText('ios/App/App.xcodeproj/project.pbxproj');
     const echoSys = readText('src/native/echoSystem.ts');
 
-    expect(pkg.version).toBe('2.9.0-beta.4');
-    expect(tauri.version).toBe('2.9.0-beta.4');
-    expect(cargo).toContain('version = "2.9.0-beta.4"');
-    expect(gradle).toContain('versionCode 105');
-    expect(gradle).toContain('versionName "2.9.0-beta.4"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 105;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.4;');
-    expect(echoSys).toContain("versionName: '2.9.0-beta.4'");
+    expect(pkg.version).toBe('2.9.0');
+    expect(tauri.version).toBe('2.9.0');
+    expect(cargo).toContain('version = "2.9.0"');
+    expect(gradle).toContain('versionCode 107');
+    expect(gradle).toContain('versionName "2.9.0"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 107;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0;');
+    expect(echoSys).toContain("versionName: '2.9.0'");
     expect(readText('CHANGELOG.md')).toContain('## v2.9.0-beta.2');
     expect(readText('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.9.0-beta.2');
   });

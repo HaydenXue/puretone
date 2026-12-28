@@ -127,7 +127,7 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
 
     const css = read('src/styles/apple-music.css');
     expect(css).toContain('--spring-ease: cubic-bezier(0.32, 0.72, 0, 1)');
-    expect(css).toContain('translate3d(-28%, 0, 0)');
+    expect(css).toContain('translate3d(-18%, 0, 0)');
 
     const np = read('src/components/NowPlayingSheet.vue');
     expect(np).toContain('is-paused-depth');
@@ -246,10 +246,10 @@ describe('MELUNE v2.7.4-beta.1 — 5-Pillar Architecture & Guardrails', () => {
     // Version alignment check
     const pkg = JSON.parse(read('package.json'));
     const gradle = read('android/app/build.gradle');
-    expect(pkg.version).toBe('2.9.0-beta.4');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
-    expect(gradle).toContain('versionCode 105');
-    expect(gradle).toContain('versionName "2.9.0-beta.4"');
+    expect(pkg.version).toBe('2.9.0');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
+    expect(gradle).toContain('versionCode 107');
+    expect(gradle).toContain('versionName "2.9.0"');
   });
 
   it('compiles all modified/new Vue SFCs cleanly with zero Chromium 80+ CSS or v-html regressions', () => {

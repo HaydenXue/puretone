@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
@@ -147,7 +148,7 @@ onUnmounted(() => {
           type="button"
           class="w-7.5 h-7.5 rounded-full border-0 bg-transparent hover:bg-[var(--dt-hover-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer transition-colors"
           :title="t('desktop.titlebar.back')"
-          @click="router.back()"
+          @click="safeRouterBack(router, '/home')"
         >
           <Icon :icon="iconChevronLeft" class="w-4 h-4" />
         </button>

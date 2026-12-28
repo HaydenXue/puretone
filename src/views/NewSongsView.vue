@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconArrowsShuffle from '@iconify/icons-tabler/arrows-shuffle';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
@@ -73,7 +74,7 @@ watch(
         <button
           type="button"
           class="flex items-center gap-0.5 text-[16px] font-medium am-accent-text bg-transparent border-0 p-1 am-tap shrink-0"
-          @click="router.back()"
+          @click="safeRouterBack(router, '/')"
         >
           <Icon :icon="iconChevronLeft" class="w-6 h-6" />
           <span>{{ t('common.back') }}</span>

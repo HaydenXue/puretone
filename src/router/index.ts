@@ -1,19 +1,13 @@
 import { createMemoryHistory, createRouter, createWebHashHistory } from 'vue-router';
 import HomeView from '@/views/HomeView.vue';
+import { installAppRouteTracker } from '@/utils/navigation';
 
 const router = createRouter({
   history: typeof window !== 'undefined' ? createWebHashHistory() : createMemoryHistory(),
   routes: [
     {
       path: '/',
-      redirect: '/home',
-    },
-    {
-      path: '/desktop',
-      redirect: '/home',
-    },
-    {
-      path: '/home',
+      alias: ['/home', '/desktop'],
       name: 'home',
       component: HomeView,
       meta: { tab: 'home', depth: 0, title: 'Home' },
@@ -158,5 +152,7 @@ const router = createRouter({
     },
   ],
 });
+
+installAppRouteTracker(router);
 
 export default router;

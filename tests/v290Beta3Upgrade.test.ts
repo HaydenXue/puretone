@@ -85,7 +85,7 @@ describe('MELUNE v2.9.0-beta.4 Core Upgrades & Regressions', () => {
   });
 
   it('keeps TV & Mobile dual-APK OTA matching strictly isolated (#109)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
     expect(BUILTIN_CHINA_MIRRORS[0].prefix).toBe('https://gh-proxy.org/');
     expect(BUILTIN_CHINA_MIRRORS.some((m) => m.prefix.includes('gh-proxy.org'))).toBe(true);
 

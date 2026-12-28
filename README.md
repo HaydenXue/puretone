@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="弥音 · MELUNE v2.8.6 七块屏，同一个播放器（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机/TV）" />
+    <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="弥音 · MELUNE v2.9.0 七块屏，同一个播放器（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机 · 独立 Android TV）" />
   </a>
 </p>
 
@@ -16,10 +16,10 @@
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>官方网站</strong></a> ·
-  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><strong>下载 Android（全形态 APK）</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>下载 Windows PC</strong></a> ·
-  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><strong>下载 macOS</strong></a> ·
-  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><strong>下载 iOS / iPadOS</strong></a> ·
+  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.9.0"><strong>下载 Android（手机 / 平板 / 车机 &amp; 独立 TV APK）</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.9.0"><strong>下载 Windows PC</strong></a> ·
+  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.9.0"><strong>下载 macOS</strong></a> ·
+  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.9.0"><strong>下载 iOS / iPadOS</strong></a> ·
   📖 <a href="docs/IOS_INSTALL_GUIDE.md"><strong>iOS 自签与 macOS 保姆级教程</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">官方插件源</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">社区讨论</a> ·
@@ -28,10 +28,10 @@
 
 <p align="center">
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><img src="https://img.shields.io/badge/Android-v2.8.6-3456be?logo=android" alt="Android v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><img src="https://img.shields.io/badge/Windows-v2.8.6-3456be?logo=windows" alt="Windows Desktop v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><img src="https://img.shields.io/badge/macOS-v2.8.6-0f172a?logo=apple" alt="macOS v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6-0f172a?logo=apple" alt="iOS & iPadOS v2.8.6 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.9.0"><img src="https://img.shields.io/badge/Android-v2.9.0-3456be?logo=android" alt="Android v2.9.0 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.9.0"><img src="https://img.shields.io/badge/Windows-v2.9.0-3456be?logo=windows" alt="Windows Desktop v2.9.0 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.9.0"><img src="https://img.shields.io/badge/macOS-v2.9.0-0f172a?logo=apple" alt="macOS v2.9.0 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.9.0"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.9.0-0f172a?logo=apple" alt="iOS & iPadOS v2.9.0 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?branch=main&label=Desktop%20CI" alt="Desktop CI" /></a>
   <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
@@ -39,12 +39,12 @@
 </p>
 
 > [!TIP]
-> ### 🎉 `v2.8.6` 七块屏全平台正式版现已发布（2.85万+ 下载 · 350+ Stars · GPL-3.0 开源免费）
+> ### 🎉 `v2.9.0` 七块屏全平台正式版现已发布（GPL-3.0 开源免费 · 纯端侧零广告）
 >
-> - 📱 **Android 手机 / 平板 / 车机 / TV（32 + 64 位通用 APK）**：[下载 `v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6)（Android 14+ USB DAC 位精确直通、vivo 原子岛 / ColorOS 流体云 / HyperOS 4 超级岛分级实时歌词、VPN 网络自愈、冷启动状态栏锁定、纯画布 120Hz 3D 封面与 6 款高定歌词海报）
-> - 💻 **Windows PC（NSIS 安装包 / 绿色便携版）**：[下载 `desktop-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6)（WASAPI 硬件独占直通、托盘左键最小化呼出、缩放滚动条贴边、`.melune` 离线插件包双击/拖入直装、底栏原生一起听胶囊与代理感知竞速更新）
-> - 🍎 **macOS（Apple Silicon M 系列 + Intel 双架构 DMG）**：[下载 `macos-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6)（CoreAudio Hog Mode 独占输出、顶部状态栏实时歌词、`.melune` 文件关联；首次打开如遇提示请在终端执行 `xattr -cr /Applications/MELUNE.app`）
-> - 📲 **iOS & iPadOS（iPhone & iPad 15.0+ 通用 IPA）**：[下载 `ios-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6) · [**📖 小白保姆级自签全攻略**](docs/IOS_INSTALL_GUIDE.md) · [**🌐 Safari 一键安装中心**](docs/ios-install.html) · **官方软件源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
+> - 📱 **Android 手机 / 平板 / 车机（`MELUNE-v2.9.0-release.apk`）& 纯净独立 Android TV 版（`MELUNE-v2.9.0-TV.apk`，32/64 位纯 DEX 通用）**：[下载 `v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/v2.9.0)（纯 GPU 合成 DOM 逐字歌词彻底根治消失、双通道真水滴折射液态玻璃、0ms 零闪烁切页与冷启动返回根治、竖屏副歌/封面墙/长按存图、Apple Studio 3D 重力画廊、DLNA 投放、以及内置弥音接力与遥控直达音效的独立 TV 版）
+> - 💻 **Windows PC（NSIS 安装包 / 绿色便携版）**：[下载 `desktop-v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.9.0)（macOS Tahoe 双通道水滴底栏防透字、右侧检查器脱卡零闪烁 4 标签常驻、后台挂机 CPU `< 0.5%`、中文名「弥音」统一、异步外链防卡死与 WASAPI 硬件独占直通）
+> - 🍎 **macOS（Apple Silicon M 系列 + Intel 双架构 DMG）**：[下载 `macos-v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.9.0)（CoreAudio Hog Mode 独占输出、顶部状态栏实时歌词、纯 GPU 合成 DOM 逐字歌词与 `.melune` 文件关联；首次打开如遇提示请在终端执行 `xattr -cr /Applications/MELUNE.app`）
+> - 📲 **iOS & iPadOS（iPhone & iPad 15.0+ 通用 IPA）**：[下载 `ios-v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.9.0) · [**📖 小白保姆级自签全攻略**](docs/IOS_INSTALL_GUIDE.md) · [**🌐 Safari 一键安装中心**](docs/ios-install.html) · **官方软件源**：`https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
 >
 > <sub>💬 **官方 QQ 交流群**：`1136216873`（问题反馈 / 插件交流 / 自签互助） · **官方信息通知群**：`1140527028`（仅发版与重要公告）</sub>
 

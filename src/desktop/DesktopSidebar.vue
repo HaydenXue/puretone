@@ -273,6 +273,7 @@ async function refreshPlaylistsFromCloud() {
 }
 
 function isRouteActive(path: string): boolean {
+  if (path === '/home' && (route.path === '/' || route.path === '/desktop')) return true;
   return route.path === path;
 }
 

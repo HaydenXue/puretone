@@ -46,6 +46,7 @@ import { importDroppedAudioFiles } from './localAudioHelper';
 import { ensureDesktopRegistryLoaded } from './desktopPlugins';
 import { isSupportedPluginBundleFileName } from '@/services/plugins/registryClient';
 import { ensureDesktopLiquidGlassSvgFilter } from '@/utils/liquidGlassLens';
+import { safeRouterBack } from '@/utils/navigation';
 import './desktop-glass.css';
 
 const route = useRoute();
@@ -318,7 +319,7 @@ useDesktopShortcuts({
       desktop.closeInspector();
     }
   },
-  onHistoryBack: () => router.back(),
+  onHistoryBack: () => { safeRouterBack(router, '/home'); },
   onHistoryForward: () => router.forward(),
 });
 
@@ -828,10 +829,18 @@ watch(
   },
 );
 
+function onDesktopVisibilityChange() {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('is-app-hidden', Boolean(document.hidden));
+  }
+}
+
 onMounted(async () => {
   if (typeof document !== 'undefined') {
     document.body.classList.add('is-desktop-mode');
     document.body.classList.toggle('is-macos-desktop', isMacDesktopRuntime());
+    document.addEventListener('visibilitychange', onDesktopVisibilityChange);
+    onDesktopVisibilityChange();
     ensureDesktopLiquidGlassSvgFilter();
   }
   if (typeof window !== 'undefined') {
@@ -968,6 +977,8 @@ onUnmounted(() => {
   }
   stopDesktopLyricsBroadcast();
   if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onDesktopVisibilityChange);
+    document.documentElement.classList.remove('is-app-hidden');
     document.body.classList.remove('is-desktop-mode');
     (document.documentElement.style as unknown as Record<string, string>).zoom = '';
   }

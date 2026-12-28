@@ -190,8 +190,8 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
       expect(src, `Chromium 80+ forbidden CSS in ${rel}`).not.toMatch(/oklch\(|oklab\(|color-mix\(|:global\(\.dark\)/);
     }
 
-    // 4-platform version alignment: 2.8.7-beta.9 / versionCode 105
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
+    // 4-platform version alignment: 2.8.7-beta.9 / versionCode 107
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
     const pkg = JSON.parse(readText('package.json'));
     const tauri = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargo = readText('src-tauri/Cargo.toml');
@@ -202,16 +202,16 @@ describe('MELUNE v2.8.7-beta.9 — Apple Music iOS 26 Overhaul, Store Zero-Overl
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.9.0-beta.4');
-    expect(tauri.version).toBe('2.9.0-beta.4');
-    expect(cargo).toContain('version = "2.9.0-beta.4"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.4"');
-    expect(gradle).toContain('versionCode 105');
-    expect(gradle).toContain('versionName "2.9.0-beta.4"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 105;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.4;');
-    expect(echoSys).toContain("versionName: '2.9.0-beta.4'");
-    expect(echoSys).toContain('versionCode: 105');
+    expect(pkg.version).toBe('2.9.0');
+    expect(tauri.version).toBe('2.9.0');
+    expect(cargo).toContain('version = "2.9.0"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0"');
+    expect(gradle).toContain('versionCode 107');
+    expect(gradle).toContain('versionName "2.9.0"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 107;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0;');
+    expect(echoSys).toContain("versionName: '2.9.0'");
+    expect(echoSys).toContain('versionCode: 107');
     expect(changelog).toContain('## v2.8.7-beta.9');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.9');
   });

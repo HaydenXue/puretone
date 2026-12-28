@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
@@ -239,7 +240,7 @@ async function syncWebDavNow() {
           type="button"
           class="w-9 h-9 rounded-full border-0 bg-transparent flex items-center justify-center text-[var(--text-primary)] am-tap shrink-0"
           aria-label="返回"
-          @click="router.back()"
+          @click="safeRouterBack(router, '/')"
         >
           <Icon :icon="iconChevronLeft" class="w-5.5 h-5.5" />
         </button>

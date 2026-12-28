@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconCloud from '@iconify/icons-tabler/cloud';
@@ -272,7 +273,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="flex items-center gap-0.5 text-[16px] font-medium am-accent-text bg-transparent border-0 p-1 am-tap shrink-0"
-          @click="batchMode ? toggleBatchMode(false) : router.back()"
+          @click="batchMode ? toggleBatchMode(false) : safeRouterBack(router, '/')"
         >
           <Icon v-if="!batchMode" :icon="iconChevronLeft" class="w-6 h-6" />
           <span>{{ batchMode ? '取消' : t('common.back') }}</span>

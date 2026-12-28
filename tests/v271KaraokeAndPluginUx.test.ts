@@ -270,7 +270,7 @@ describe('v2.7.1-beta.1 Real-Time Karaoke DSP & Unified Plugin UX', () => {
 
     const pluginPage = read('src/views/PluginPageView.vue');
     expect(pluginPage).toContain('data-plugin-page-back-btn');
-    expect(pluginPage).toContain("router.replace('/library')");
+    expect(pluginPage).toContain("safeRouterBack(router, isDesktop.value ? '/desktop/plugins' : '/library')");
     expect(pluginPage).not.toContain('<h1');
 
     const detailSheet = read('src/components/PluginDetailSheet.vue');

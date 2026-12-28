@@ -17,12 +17,12 @@ describe('v2.8.4-beta.1 — Low-Android 32-Bit Compat, Car 2.5K/BYD/Inline Lyric
 
     const buildGradle = readApp('android/app/build.gradle');
     expect(buildGradle).toContain("'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'");
-    expect(buildGradle).toContain('versionCode 105');
-    expect(buildGradle).toContain('versionName "2.9.0-beta.4"');
+    expect(buildGradle).toContain('versionCode 107');
+    expect(buildGradle).toContain('versionName "2.9.0"');
 
     const pkg = JSON.parse(readApp('package.json'));
-    expect(pkg.version).toBe('2.9.0-beta.4');
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
+    expect(pkg.version).toBe('2.9.0');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
     expect(pkg.devDependencies['@vitejs/plugin-legacy']).toBeTruthy();
 
     const viteCfg = readApp('vite.config.ts');

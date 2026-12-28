@@ -461,6 +461,29 @@ function onGlobalClick(e: MouseEvent) {
   }
 }
 
+const dockPressGlow = ref(false);
+let dockGlowTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onDockPointerDown(e: PointerEvent) {
+  const el = dockCapsuleRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const xPct = Math.max(3, Math.min(97, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+  const yPct = Math.max(10, Math.min(90, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+  el.style.setProperty('--press-x', `${xPct.toFixed(1)}%`);
+  el.style.setProperty('--press-y', `${yPct.toFixed(1)}%`);
+  dockPressGlow.value = true;
+  if (dockGlowTimer) clearTimeout(dockGlowTimer);
+}
+
+function onDockPointerRelease() {
+  if (dockGlowTimer) clearTimeout(dockGlowTimer);
+  dockGlowTimer = setTimeout(() => {
+    dockGlowTimer = null;
+    dockPressGlow.value = false;
+  }, 180);
+}
+
 onMounted(() => {
   document.addEventListener('mousedown', onGlobalClick);
   document.addEventListener('visibilitychange', onDockVisibilityChange);
@@ -468,6 +491,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopClockLoop();
+  if (dockGlowTimer) clearTimeout(dockGlowTimer);
   document.removeEventListener('mousedown', onGlobalClick);
   document.removeEventListener('visibilitychange', onDockVisibilityChange);
 });
@@ -550,9 +574,14 @@ onUnmounted(() => {
     <div
       ref="dockCapsuleRef"
       class="dt-player-dock dt-dock-shell lg-spotlight-surface relative w-full h-[70px] rounded-[18px] select-none"
+      :class="{ 'is-press-glow': dockPressGlow }"
       data-desktop-floating-dock-capsule
+      @pointerdown="onDockPointerDown"
+      @pointerup="onDockPointerRelease"
+      @pointercancel="onDockPointerRelease"
       @contextmenu.prevent.stop="onDockContextMenu"
     >
+      <div class="dt-dock-press-glow" aria-hidden="true" />
       <!-- Left: Artwork (click -> Immersive Stage) with Cover Breathing Aura + Track Info + Heart + Honest Quality Badge -->
       <div class="min-w-0 flex items-center gap-3">
         <div class="relative shrink-0">

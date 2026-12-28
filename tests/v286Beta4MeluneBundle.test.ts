@@ -184,7 +184,7 @@ describe('MELUNE v2.8.6 — .melune Custom Extension, Sanitized Offline Exports,
   });
 
   it('5. Aligns all 4-platform version metadata & changelogs to 2.8.6 (versionCode 98)', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
     const pkg = JSON.parse(readText('package.json'));
     const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
     const cargoToml = readText('src-tauri/Cargo.toml');
@@ -193,13 +193,13 @@ describe('MELUNE v2.8.6 — .melune Custom Extension, Sanitized Offline Exports,
     const clMobile = readText('CHANGELOG.md');
     const clDesktop = readText('CHANGELOG-DESKTOP.md');
 
-    expect(pkg.version).toBe('2.9.0-beta.4');
-    expect(tauriConf.version).toBe('2.9.0-beta.4');
-    expect(cargoToml).toContain('version = "2.9.0-beta.4"');
-    expect(gradle).toContain('versionCode 105');
-    expect(gradle).toContain('versionName "2.9.0-beta.4"');
-    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 105;');
-    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0-beta.4;');
+    expect(pkg.version).toBe('2.9.0');
+    expect(tauriConf.version).toBe('2.9.0');
+    expect(cargoToml).toContain('version = "2.9.0"');
+    expect(gradle).toContain('versionCode 107');
+    expect(gradle).toContain('versionName "2.9.0"');
+    expect(iosPbx).toContain('CURRENT_PROJECT_VERSION = 107;');
+    expect(iosPbx).toContain('MARKETING_VERSION = 2.9.0;');
     expect(clMobile).toContain('## v2.8.6');
     expect(clDesktop).toContain('## desktop-v2.8.6');
   });

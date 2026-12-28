@@ -30,6 +30,7 @@ import PlaylistCover from '@/components/PlaylistCover.vue';
 import { useEdgeSwipeBack } from '@/composables/useEdgeSwipeBack';
 import { useOpticalGlassLens } from '@/composables/useOpticalGlassLens';
 import { useLiquidGlassDragSlider } from '@/composables/useLiquidGlassDragSlider';
+import { consumeForcedPopTransition, safeRouterBack } from '@/utils/navigation';
 
 const route = useRoute();
 const router = useRouter();
@@ -47,15 +48,35 @@ const tabDropletRef = ref<HTMLElement | null>(null);
 useOpticalGlassLens(tabbarRef, 'capsule');
 useOpticalGlassLens(tabDropletRef, 'droplet');
 const activeTab = computed(() => String(route.meta?.tab || 'home'));
-const transitionName = ref<'ios-push' | 'ios-pop' | 'ios-tab' | 'ios-instant'>('ios-tab');
+const transitionName = ref<'ios-push' | 'ios-pop' | 'ios-tab' | 'ios-instant'>('ios-instant');
+const isRouteTransitioning = ref(false);
+let routeTransitionTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressNextPopTransition = false;
+
+function onRouteTransitionStart() {
+  if (transitionName.value === 'ios-instant') return;
+  isRouteTransitioning.value = true;
+  if (routeTransitionTimer) clearTimeout(routeTransitionTimer);
+  routeTransitionTimer = setTimeout(() => {
+    routeTransitionTimer = null;
+    isRouteTransitioning.value = false;
+  }, 300);
+}
+
+function onRouteTransitionEnd() {
+  if (routeTransitionTimer) {
+    clearTimeout(routeTransitionTimer);
+    routeTransitionTimer = null;
+  }
+  isRouteTransitioning.value = false;
+}
 
 const { onEdgeTouchStart, onEdgeTouchMove, onEdgeTouchEnd, onEdgeTouchCancel } = useEdgeSwipeBack({
   containerRef: mainViewportRef,
   canGoBack: () => Number(route.meta?.depth ?? 0) > 0 && !ui.nowPlayingOpen,
   onCommitBack: () => {
     suppressNextPopTransition = true;
-    router.back();
+    safeRouterBack(router, '/');
   },
 });
 
@@ -63,6 +84,7 @@ const removeBeforeEach = router.beforeEach((to, from) => {
   if (to.fullPath !== from.fullPath && ui.batchDockActive) {
     ui.setBatchDock(false);
   }
+  const forcedPop = consumeForcedPopTransition();
   if (suppressNextPopTransition) {
     suppressNextPopTransition = false;
     transitionName.value = 'ios-instant';
@@ -70,12 +92,12 @@ const removeBeforeEach = router.beforeEach((to, from) => {
   }
   const toDepth = Number(to.meta?.depth ?? 0);
   const fromDepth = Number(from.meta?.depth ?? 0);
-  if (toDepth > fromDepth) {
-    transitionName.value = 'ios-push';
-  } else if (toDepth < fromDepth) {
+  if (forcedPop || toDepth < fromDepth) {
     transitionName.value = 'ios-pop';
+  } else if (toDepth > fromDepth) {
+    transitionName.value = 'ios-push';
   } else {
-    // Apple Music native instant top-level TabBar switch (eliminates Issue #112 tab flicker/jank!)
+    // Apple Music native 0ms instant top-level TabBar switch (eliminates Issue #112 tab flicker/jank!)
     transitionName.value = 'ios-instant';
   }
 });
@@ -150,6 +172,8 @@ onMounted(() => {
 onUnmounted(() => {
   removeBeforeEach();
   removeAfterEach();
+  if (routeTransitionTimer) clearTimeout(routeTransitionTimer);
+  if (tabGlowTimer) clearTimeout(tabGlowTimer);
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onTabletHardwareKeydown);
   }
@@ -214,6 +238,33 @@ const tabDragSlider = useLiquidGlassDragSlider({
   },
 });
 
+const tabBarPressGlow = ref(false);
+let tabGlowTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onTabBarPointerDown(e: PointerEvent) {
+  const el = tabbarRef.value;
+  if (el) {
+    const rect = el.getBoundingClientRect();
+    const xPct = Math.max(4, Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+    const yPct = Math.max(10, Math.min(90, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+    el.style.setProperty('--press-x', `${xPct.toFixed(1)}%`);
+    el.style.setProperty('--press-y', `${yPct.toFixed(1)}%`);
+    tabBarPressGlow.value = true;
+    if (tabGlowTimer) clearTimeout(tabGlowTimer);
+  }
+  tabDragSlider.onPointerDown(e);
+}
+
+function onTabBarPointerRelease(e: PointerEvent, cancelled = false) {
+  if (cancelled) tabDragSlider.onPointerCancel(e);
+  else tabDragSlider.onPointerUp(e);
+  if (tabGlowTimer) clearTimeout(tabGlowTimer);
+  tabGlowTimer = setTimeout(() => {
+    tabGlowTimer = null;
+    tabBarPressGlow.value = false;
+  }, 190);
+}
+
 function handleTabClick(path: string) {
   if (tabDragSlider.shouldSuppressClick()) return;
   goTab(path);
@@ -222,7 +273,8 @@ function handleTabClick(path: string) {
 function goTab(path: string) {
   echoSystem.haptic('selection');
   ui.reopenNowPlayingAfterArtistBack = false;
-  if (route.path !== path) void router.push(path);
+  const targetHome = path === '/home' && (route.path === '/' || route.path === '/home');
+  if (!targetHome && route.path !== path) void router.push(path);
 }
 
 function openAccountSection(section: 'plugins' | 'settings') {
@@ -233,7 +285,7 @@ function openAccountSection(section: 'plugins' | 'settings') {
 
 <template>
   <div class="shell-stage">
-    <div class="shell-root">
+    <div class="shell-root" :class="{ 'is-route-transitioning': isRouteTransitioning }">
       <!-- Tablet / Landscape iPadOS-style Liquid Glass Sidebar (>= 768px) -->
       <aside class="tablet-sidebar am-glass hidden md:flex flex-col" data-tablet-sidebar>
         <div class="pt-[calc(var(--safe-top)+18px)] px-4 pb-4 flex items-center justify-between">
@@ -357,7 +409,13 @@ function openAccountSection(section: 'plugins' | 'settings') {
         @touchcancel.passive="onEdgeTouchCancel"
       >
         <router-view v-slot="{ Component, route: currentRoute }">
-          <Transition :name="transitionName">
+          <Transition
+            :name="transitionName"
+            @before-enter="onRouteTransitionStart"
+            @after-enter="onRouteTransitionEnd"
+            @enter-cancelled="onRouteTransitionEnd"
+            @after-leave="onRouteTransitionEnd"
+          >
             <KeepAlive include="HomeView,LibraryView,SearchView">
               <component :is="Component" :key="currentRoute.meta?.depth ? currentRoute.fullPath : String(currentRoute.name)" class="page-layer" />
             </KeepAlive>
@@ -383,15 +441,17 @@ function openAccountSection(section: 'plugins' | 'settings') {
           <nav
             ref="tabbarRef"
             class="lg-tabbar lg-capsule lg-optical-lens touch-pan-y select-none"
-            :class="{ 'is-dragging': tabDragSlider.isDragging.value }"
+            :class="{ 'is-dragging': tabDragSlider.isDragging.value, 'is-press-glow': tabBarPressGlow }"
             :style="{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }"
             aria-label="Main Navigation"
             data-liquid-drag-tabbar
-            @pointerdown="tabDragSlider.onPointerDown"
+            @pointerdown="onTabBarPointerDown"
             @pointermove="tabDragSlider.onPointerMove"
-            @pointerup="tabDragSlider.onPointerUp"
-            @pointercancel="tabDragSlider.onPointerCancel"
+            @pointerup="onTabBarPointerRelease($event, false)"
+            @pointercancel="onTabBarPointerRelease($event, true)"
           >
+            <!-- FlClash-inspired LiquidGlass fingertip press illumination (zero idle GPU cost) -->
+            <div class="lg-press-glow" aria-hidden="true" />
             <!-- Animated & Draggable Liquid Glass Lens Droplet -->
             <div
               class="lg-tab-indicator"
@@ -571,17 +631,53 @@ function openAccountSection(section: 'plugins' | 'settings') {
 }
 
 .lg-tab-indicator-inner.is-dragging {
-  border-color: rgba(255, 255, 255, 0.52);
+  transform: scale(1.06, 1.09);
+  border-color: rgba(255, 255, 255, 0.56);
   box-shadow:
-    0 6px 20px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    0 8px 24px rgba(15, 23, 42, 0.16),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92);
 }
 
 .dark .lg-tab-indicator-inner.is-dragging {
-  border-color: rgba(255, 255, 255, 0.26);
+  transform: scale(1.06, 1.09);
+  border-color: rgba(255, 255, 255, 0.30);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    0 10px 26px rgba(0, 0, 0, 0.48),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.32);
+}
+
+.lg-tabbar.is-dragging .tab-btn.is-active svg {
+  transform: scale(1.12);
+}
+
+.lg-press-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  background: radial-gradient(
+    circle 72px at var(--press-x, 50%) var(--press-y, 50%),
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.08) 52%,
+    transparent 100%
+  );
+  transition: opacity 220ms ease-out;
+}
+
+.dark .lg-press-glow {
+  background: radial-gradient(
+    circle 76px at var(--press-x, 50%) var(--press-y, 50%),
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(190, 220, 255, 0.06) 52%,
+    transparent 100%
+  );
+}
+
+.lg-tabbar.is-press-glow .lg-press-glow {
+  opacity: 1;
+  transition: opacity 65ms ease-out;
 }
 
 .tab-btn {

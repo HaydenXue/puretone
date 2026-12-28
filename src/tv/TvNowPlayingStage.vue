@@ -2,7 +2,6 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconAdjustments from '@iconify/icons-tabler/adjustments-horizontal';
-import iconArrowLeft from '@iconify/icons-tabler/arrow-left';
 import iconBolt from '@iconify/icons-tabler/bolt';
 import iconClock from '@iconify/icons-tabler/clock';
 import iconDevices from '@iconify/icons-tabler/devices';
@@ -206,6 +205,23 @@ function handleRemoteKey(rawKey: string, originalEvent?: KeyboardEvent): boolean
     return false;
   }
 
+  // Issue #114: TV remote Menu key (`KEYCODE_MENU` -> `ContextMenu`) opens/toggles Audio Quality & FX drawer directly!
+  if (rawKey === 'ContextMenu' || rawKey === 'Menu') {
+    originalEvent?.preventDefault();
+    if (quickDrawerOpen.value) {
+      quickDrawerOpen.value = false;
+      armControlsAutoHide();
+    } else {
+      controlsVisible.value = true;
+      quickDrawerOpen.value = true;
+      clearControlsHideTimer();
+      void nextTick(() => {
+        emit('focus-controls', '[data-tv-ktv-quick-drawer] [data-tv-focusable], [data-tv-ktv-quick-btn]');
+      });
+    }
+    return true;
+  }
+
   // When controls bar / drawer / queue is visible, let useSpatialNav navigate buttons & keep auto-hide fresh
   if (!isImmersiveDirectRemoteActive()) {
     if (controlsVisible.value) {
@@ -218,14 +234,21 @@ function handleRemoteKey(rawKey: string, originalEvent?: KeyboardEvent): boolean
   // - OK / Enter: Play/Pause immediately with center HUD
   // - Short Left / Right: Prev / Next track
   // - Long-press Left / Right (>=380ms): Seek -/+10s continuously with HUD
-  // - Up / Down: Wake & focus bottom control & favorite dock
+  // - Up: Wake & jump directly to top Audio Quality & FX button (Issue #114)
+  // - Down: Wake & focus bottom playback & favorite dock
   if (isConfirmKey(rawKey, originalEvent?.keyCode)) {
     originalEvent?.preventDefault();
     triggerDirectPlayPause();
     return true;
   }
 
-  if (rawKey === 'ArrowUp' || rawKey === 'ArrowDown') {
+  if (rawKey === 'ArrowUp') {
+    originalEvent?.preventDefault();
+    showStageControls('[data-tv-ktv-quick-btn]');
+    return true;
+  }
+
+  if (rawKey === 'ArrowDown') {
     originalEvent?.preventDefault();
     showStageControls('[data-tv-stage-play-btn]');
     return true;
@@ -700,17 +723,7 @@ onUnmounted(() => {
         data-tv-stage-topbar
       >
         <div class="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            class="tv-dock-btn tv-focusable"
-            data-tv-focusable
-            data-tv-autofocus
-            @click="emit('close')"
-          >
-            <Icon :icon="iconArrowLeft" class="w-4.5 h-4.5" />
-            <span>返回主页</span>
-          </button>
-
+          <!-- Issue #114: Removed redundant "返回主页" button (TV remote Back key exits natively!) -->
           <div class="flex items-center gap-2 min-w-0">
             <PureToneMark :size="24" class="rounded-[7px] shrink-0" />
             <span v-if="player.isPlaying" class="tv-eq-wave" aria-hidden="true">
@@ -741,6 +754,7 @@ onUnmounted(() => {
             class="tv-dock-btn tv-focusable"
             :class="{ '!bg-white !text-[#090a0f]': quickDrawerOpen }"
             data-tv-focusable
+            data-tv-autofocus
             data-tv-ktv-quick-btn
             @click="quickDrawerOpen = !quickDrawerOpen"
           >
@@ -980,7 +994,7 @@ onUnmounted(() => {
             data-tv-stage-remote-hint
             @click="showStageControls('[data-tv-stage-play-btn]')"
           >
-            确定 播放/暂停 · 左右 切歌 · 长按左右 快进/退 · 上下键 控制与收藏
+            确定 播放/暂停 · 左右 切歌 · 上键/菜单 音质音效 · 下键 控制与收藏
           </div>
         </div>
 

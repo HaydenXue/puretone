@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconDots from '@iconify/icons-tabler/dots';
@@ -39,13 +40,7 @@ watch(
 
 function handleBack() {
   echoSystem.haptic('light');
-  if (typeof window !== 'undefined' && window.history.length > 1) {
-    router.back();
-  } else if (isDesktop.value) {
-    void router.replace('/desktop/plugins');
-  } else {
-    void router.replace('/library');
-  }
+  safeRouterBack(router, isDesktop.value ? '/desktop/plugins' : '/library');
 }
 
 function openManageSheet() {

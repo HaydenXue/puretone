@@ -300,16 +300,16 @@ describe('MELUNE v2.8.7-beta.6 — Plugin Local Playlists, FM Auto-Refill, Queue
     const changelog = readText('CHANGELOG.md');
     const desktopChangelog = readText('CHANGELOG-DESKTOP.md');
 
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
-    expect(pkg.version).toBe('2.9.0-beta.4');
-    expect(tauri.version).toBe('2.9.0-beta.4');
-    expect(cargo).toContain('version = "2.9.0-beta.4"');
-    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.4"');
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
+    expect(pkg.version).toBe('2.9.0');
+    expect(tauri.version).toBe('2.9.0');
+    expect(cargo).toContain('version = "2.9.0"');
+    expect(cargoLock).toContain('name = "melune-desktop"\nversion = "2.9.0"');
     expect(libRs).toContain('version_code: 98');
-    expect(gradle).toContain('versionCode 105');
-    expect(gradle).toContain('versionName "2.9.0-beta.4"');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 105;');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.4;');
+    expect(gradle).toContain('versionCode 107');
+    expect(gradle).toContain('versionName "2.9.0"');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 107;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0;');
     expect(changelog).toContain('## v2.8.7-beta.6');
     expect(desktopChangelog).toContain('## desktop-v2.8.7-beta.6');
   });

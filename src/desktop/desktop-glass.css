@@ -209,14 +209,16 @@ body.is-desktop-mode *::-webkit-scrollbar-corner,
   backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
 }
 
+/* Main Reading Canvas & Right Inspector:
+ * Omit full-height backdrop-filter blur(28px) so Windows WebView2 never re-blurs the entire
+ * 120Hz lyrics column / scrolling song table on every frame (fixes Issue #113 stutter & lowers #105 CPU!).
+ * True optical refraction stays focused on Floating Dock, Sidebar & Popovers like macOS Apple Music. */
 .dt-stage-surface,
 .dt-canvas-panel {
   background: var(--dt-panel-bg);
   border: 1px solid var(--dt-panel-border);
   border-radius: var(--dt-radius-panel);
   box-shadow: var(--dt-panel-shadow);
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.85)) saturate(var(--lg-sat, 185%));
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.85)) saturate(var(--lg-sat, 185%));
 }
 
 .dt-inspector-panel {
@@ -224,8 +226,6 @@ body.is-desktop-mode *::-webkit-scrollbar-corner,
   border: 1px solid var(--dt-panel-border);
   border-radius: var(--dt-radius-panel);
   box-shadow: var(--dt-glass-specular), var(--dt-panel-shadow);
-  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
-  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
 }
 
 /* 4-Tier macOS 26 Tahoe Liquid Glass Preset Material Response */
@@ -292,9 +292,9 @@ html[data-liquid-glass="crystal"] {
   --lg-blur: 28px;
   --lg-sat: 235%;
   --dt-ambient-opacity: 0.34;
-  --dt-panel-bg: rgba(255, 255, 255, 0.78);
+  --dt-panel-bg: rgba(255, 255, 255, 0.90);
   --dt-sidebar-bg: rgba(255, 255, 255, 0.44);
-  --dt-inspector-bg: rgba(255, 255, 255, 0.48);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.88);
   --dt-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.54) 0%, rgba(244, 249, 255, 0.42) 52%, rgba(255, 255, 255, 0.48) 100%);
   --dt-glass-popover-bg: rgba(252, 253, 255, 0.74);
   --dt-glass-card-bg: rgba(255, 255, 255, 0.54);
@@ -303,9 +303,9 @@ html[data-liquid-glass="crystal"] {
 
 html.dark[data-liquid-glass="crystal"] {
   --dt-ambient-opacity: 0.42;
-  --dt-panel-bg: rgba(15, 17, 24, 0.78);
+  --dt-panel-bg: rgba(15, 17, 24, 0.92);
   --dt-sidebar-bg: rgba(18, 21, 32, 0.44);
-  --dt-inspector-bg: rgba(18, 21, 32, 0.48);
+  --dt-inspector-bg: rgba(18, 21, 30, 0.90);
   --dt-dock-bg: linear-gradient(180deg, rgba(38, 44, 66, 0.52) 0%, rgba(18, 21, 34, 0.40) 52%, rgba(28, 33, 50, 0.46) 100%);
   --dt-glass-popover-bg: rgba(20, 24, 36, 0.72);
   --dt-glass-card-bg: rgba(255, 255, 255, 0.068);
@@ -392,6 +392,37 @@ html.dark[data-liquid-glass="crystal"] {
   overflow: visible;
 }
 
+/* FlClash-inspired LiquidGlass fingertip press illumination on Desktop Dock (zero idle GPU cost) */
+.dt-dock-press-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background: radial-gradient(
+    circle 96px at var(--press-x, 50%) var(--press-y, 50%),
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.06) 52%,
+    transparent 100%
+  );
+  transition: opacity 220ms ease-out;
+}
+
+.dark .dt-dock-press-glow {
+  background: radial-gradient(
+    circle 104px at var(--press-x, 50%) var(--press-y, 50%),
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(170, 210, 255, 0.05) 54%,
+    transparent 100%
+  );
+}
+
+.dt-player-dock.is-press-glow .dt-dock-press-glow {
+  opacity: 1;
+  transition: opacity 65ms ease-out;
+}
+
 /* macOS 26 Tahoe True Water-Droplet Optical Crystal Dock (`0kzh/glisse` SVG-Internal Bokeh + Snell Refraction).
  * <feGaussianBlur stdDeviation="7"> executes INSIDE the SVG <filter> BEFORE <feDisplacementMap>, giving
  * genuine curved water-droplet edge refraction + RGB prism catchlight with buttery blurred backdrop & zero sharp text bleed! */
@@ -451,7 +482,7 @@ html.dark[data-liquid-glass="crystal"] {
     var(--lg-rim-image, none);
 }
 
-.dt-player-dock > * {
+.dt-player-dock > :not(.dt-dock-press-glow) {
   position: relative;
   z-index: 1;
 }
@@ -954,20 +985,9 @@ html.dark[data-liquid-glass="crystal"] {
   transform: translate3d(20px, 0, 0) scale(0.985);
 }
 
-/* Non-blocking Apple macOS 150ms route entrance micro-spring */
-@keyframes dtRouteEnter {
-  0% {
-    opacity: 0.01;
-    transform: translate3d(0, 6px, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
+/* Apple Music macOS 0ms zero-flash instant route switch (eliminates 1-frame empty opacity: 0.01 dip!) */
 .dt-route-enter {
-  animation: dtRouteEnter 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: none;
 }
 
 /* Dock track switch micro-slide & play/pause icon morph */

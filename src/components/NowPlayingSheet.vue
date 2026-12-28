@@ -35,6 +35,8 @@ import iconGripVertical from '@iconify/icons-tabler/grip-vertical';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconCast from '@iconify/icons-tabler/cast';
+import iconDownload from '@iconify/icons-tabler/download';
+import { nativeHttpRequest } from '@/native/echoHttp';
 import type { SongClimaxRange } from '@/types/music';
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
@@ -1028,6 +1030,113 @@ function syncIdleSlotUrls(preferCurrentSongCover = false) {
 const dragOffsetY = ref(0);
 const isDraggingSheet = ref(false);
 const heartBurst = ref(false);
+const coverPreviewOpen = ref(false);
+const savingCoverImage = ref(false);
+let coverLongPressTimer: ReturnType<typeof setTimeout> | null = null;
+let suppressNextCoverTap = false;
+
+function clearCoverLongPressTimer() {
+  if (coverLongPressTimer) {
+    clearTimeout(coverLongPressTimer);
+    coverLongPressTimer = null;
+  }
+}
+
+async function fetchCoverAsDataUrl(rawUrl: string): Promise<string | null> {
+  const url = String(rawUrl || '').trim();
+  if (!url) return null;
+  if (url.startsWith('data:image/')) return url;
+  // 1. Native HTTP binary fetch avoids WebView CORS tainting on CDN artwork
+  try {
+    const nativeRes = await nativeHttpRequest({
+      url,
+      method: 'GET',
+      responseType: 'base64',
+      callTimeoutMs: 12000,
+    });
+    if (nativeRes.status >= 200 && nativeRes.status < 300 && nativeRes.body) {
+      if (typeof nativeRes.body === 'string' && nativeRes.body.length > 64) {
+        const mime =
+          String(nativeRes.headers?.['content-type'] || nativeRes.headers?.['Content-Type'] || 'image/jpeg').split(';')[0] ||
+          'image/jpeg';
+        return nativeRes.body.startsWith('data:') ? nativeRes.body : `data:${mime};base64,${nativeRes.body}`;
+      }
+    }
+  } catch {
+    // fallback to browser fetch / canvas below
+  }
+  try {
+    const resp = await fetch(url);
+    if (resp.ok) {
+      const blob = await resp.blob();
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    }
+  } catch {
+    // fallback to canvas draw
+  }
+  return await new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 800;
+        canvas.height = img.naturalHeight || 800;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.drawImage(img, 0, 0);
+        resolve(canvas.toDataURL('image/jpeg', 0.95));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+async function savePreviewCoverToGallery() {
+  const song = player.currentSong;
+  const url = displayedCoverUrl.value || song?.coverUrl || '';
+  if (!url || savingCoverImage.value) return;
+  savingCoverImage.value = true;
+  try {
+    const hiResUrl = url.replace(/\/\{size\}\//g, '/800/').replace(/\/(150|240|400)\//g, '/800/');
+    const dataUrl = (await fetchCoverAsDataUrl(hiResUrl)) || (await fetchCoverAsDataUrl(url));
+    if (!dataUrl) {
+      ui.showToast('获取高清封面失败，请检查网络连接', 2400);
+      return;
+    }
+    const safeName = String(song?.title || 'MELUNE_Cover')
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .slice(0, 40);
+    const ok = await echoSystem.saveImageToGallery(dataUrl, `${safeName}_${Date.now()}.jpg`);
+    if (ok) {
+      echoSystem.haptic('success');
+      ui.showToast('高清封面已保存到相册');
+      coverPreviewOpen.value = false;
+    } else {
+      ui.showToast('保存失败，请检查存储/相册权限', 2600);
+    }
+  } finally {
+    savingCoverImage.value = false;
+  }
+}
+
+watch(
+  () => ui.nowPlayingOpen,
+  (open) => {
+    if (!open) {
+      clearCoverLongPressTimer();
+      coverPreviewOpen.value = false;
+    }
+  },
+);
 
 // Non-reactive 120Hz gesture & spring state (ZERO Vue reactivity overhead while swiping!)
 let ringSwipeActive = false;
@@ -1820,9 +1929,21 @@ function onCoverTouchStart(e: TouchEvent) {
   ringDragX = 0;
   ringVelocity = 0;
   coverGestureAxis = 'none';
+  suppressNextCoverTap = false;
+  clearCoverLongPressTimer();
+  if (player.currentSong && (displayedCoverUrl.value || player.currentSong.coverUrl)) {
+    coverLongPressTimer = setTimeout(() => {
+      coverLongPressTimer = null;
+      if (coverGestureAxis !== 'none' || isDraggingSheet.value || ringSwipeActive) return;
+      suppressNextCoverTap = true;
+      echoSystem.haptic('medium');
+      coverPreviewOpen.value = true;
+    }, 450);
+  }
 }
 
 function onCoverTouchCancel() {
+  clearCoverLongPressTimer();
   isDraggingSheet.value = false;
   dragOffsetY.value = 0;
   if (coverGestureAxis === 'x' || ringSwipeActive) {
@@ -1842,6 +1963,9 @@ function onCoverTouchMove(e: TouchEvent) {
   const dy = touch.clientY - coverTouchStartY;
 
   if (coverGestureAxis === 'none') {
+    if (Math.hypot(dx, dy) > 8) {
+      clearCoverLongPressTimer();
+    }
     if (Math.abs(dx) > 9 || Math.abs(dy) > 9) {
       coverGestureAxis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
       if (coverGestureAxis === 'x') {
@@ -1870,6 +1994,12 @@ function onCoverTouchMove(e: TouchEvent) {
 }
 
 function onCoverTouchEnd(e: TouchEvent) {
+  clearCoverLongPressTimer();
+  if (suppressNextCoverTap) {
+    suppressNextCoverTap = false;
+    coverGestureAxis = 'none';
+    return;
+  }
   if (isLandscape.value || ui.nowPlayingMode !== 'cover') return;
   const touch = e.changedTouches[0];
   const dx = (touch?.clientX ?? coverTouchStartX) - coverTouchStartX;
@@ -1977,6 +2107,7 @@ const hasBlockingOverlaySheet = computed(() =>
       ui.loginModalOpen ||
       ui.artistPickerCandidates ||
       ui.portraitCoverWallOpen ||
+      coverPreviewOpen.value ||
       plugins.activePanelPluginId,
   ),
 );
@@ -2068,6 +2199,7 @@ function handleFavoriteButtonClick() {
 }
 
 onUnmounted(() => {
+  clearCoverLongPressTimer();
   if (heartPopTimer) {
     clearTimeout(heartPopTimer);
     heartPopTimer = null;
@@ -2119,6 +2251,18 @@ onUnmounted(() => {
           @touchmove.passive="onHandleTouchMove"
           @touchend.passive="onHandleTouchEnd"
         >
+          <!-- Left minimalist Portrait Cover Wall entry (Restored — Issue #117, symmetric with right landscape button!) -->
+          <button
+            v-if="ui.nowPlayingMode === 'cover' && plugins.hasPortraitCoverWall"
+            type="button"
+            class="np-portrait-wall-trigger np-glass-chip border-0 am-tap"
+            aria-label="进入竖版封面视界"
+            data-np-portrait-wall-btn
+            @click.stop="ui.openPortraitCoverWall('queue')"
+          >
+            <Icon :icon="iconLayoutGrid" class="w-[17px] h-[17px]" />
+          </button>
+
           <button
             v-if="player.sleepTimerBadge && ui.nowPlayingMode === 'cover'"
             type="button"
@@ -2161,6 +2305,7 @@ onUnmounted(() => {
                 'is-paused-depth': slotId === centerSlotId && !player.isPlaying,
               }"
               @click="onSharedArtworkClick(slotId)"
+              @contextmenu.prevent
               @touchstart.passive="onCoverTouchStart"
               @touchmove.passive="onCoverTouchMove"
               @touchend.passive="onCoverTouchEnd"
@@ -2610,6 +2755,16 @@ onUnmounted(() => {
                   @click.stop="openAudioEffectSheet"
                 >
                   <span class="truncate">{{ whisperAudioBadgeLabel }}</span>
+                </button>
+                <button
+                  v-if="showChorusJump"
+                  type="button"
+                  class="px-2 py-0.5 rounded-[6px] bg-white/18 text-white/95 text-[10px] font-semibold tracking-wide border-0 inline-flex items-center gap-0.5 am-tap shrink-0"
+                  data-np-chorus-jump-btn
+                  @click.stop="jumpToChorus"
+                >
+                  <Icon :icon="iconSparkles" class="w-2.5 h-2.5 shrink-0" />
+                  <span>{{ t('np.chorusJump') }}</span>
                 </button>
                 <span
                   v-if="
@@ -3177,6 +3332,57 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+      <!-- Issue #117: Portrait Cover Long-Press High-Res Artwork Lightbox & Save to Gallery -->
+      <Teleport to="body">
+        <Transition name="lg-dialog" appear>
+          <div
+            v-if="coverPreviewOpen && player.currentSong"
+            class="fixed inset-0 z-[260] bg-black/84 flex flex-col items-center justify-center p-6 select-none"
+            data-np-cover-preview-modal
+            @click="coverPreviewOpen = false"
+          >
+            <div class="w-full max-w-[340px] flex flex-col items-center gap-5" @click.stop>
+              <div class="w-full aspect-square rounded-[24px] overflow-hidden shadow-2xl border border-white/18 bg-white/8">
+                <img
+                  v-if="displayedCoverUrl || player.currentSong.coverUrl"
+                  :src="displayedCoverUrl || player.currentSong.coverUrl"
+                  alt=""
+                  class="w-full h-full object-cover"
+                />
+              </div>
+
+              <div class="text-center space-y-1 max-w-full px-2">
+                <div class="text-[18px] font-bold text-white truncate">{{ player.currentSong.title }}</div>
+                <div class="text-[13.5px] text-white/68 truncate">
+                  {{ player.currentSong.artist }}
+                  <span v-if="player.currentSong.album"> · {{ player.currentSong.album }}</span>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-3 w-full">
+                <button
+                  type="button"
+                  class="flex-1 h-11 rounded-full bg-white text-[#101420] text-[14px] font-bold border-0 inline-flex items-center justify-center gap-1.5 shadow-lg am-tap disabled:opacity-60"
+                  :disabled="savingCoverImage"
+                  data-np-save-cover-btn
+                  @click="savePreviewCoverToGallery"
+                >
+                  <Icon :icon="iconDownload" class="w-4.5 h-4.5" />
+                  <span>{{ savingCoverImage ? '正在保存…' : '保存高清封面' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="w-11 h-11 rounded-full bg-white/14 border border-white/18 text-white flex items-center justify-center am-tap shrink-0"
+                  aria-label="关闭封面预览"
+                  @click="coverPreviewOpen = false"
+                >
+                  <Icon :icon="iconX" class="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </Transition>
+      </Teleport>
     </div>
   </Transition>
 </template>
@@ -3332,6 +3538,16 @@ onUnmounted(() => {
   will-change: transform, opacity;
   backface-visibility: hidden;
   cursor: pointer;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.np-shared-artwork img {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
 }
 
 .np-shared-artwork.is-center-slot:not(.is-ring-locked) {

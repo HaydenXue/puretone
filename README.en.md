@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://melune.eu.cc/">
-    <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="MELUNE v2.8.6 Seven Screens, One Player (Windows · macOS · iOS / iPadOS · Android Phone / Tablet / Car / TV)" />
+    <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="MELUNE v2.9.0 Seven Screens, One Player (Windows · macOS · iOS / iPadOS · Android Phone / Tablet / Car & Standalone Android TV)" />
   </a>
 </p>
 
@@ -16,10 +16,10 @@
 
 <p align="center">
   🌐 <a href="https://melune.eu.cc/"><strong>Website</strong></a> ·
-  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><strong>Android (Universal APK)</strong></a> ·
-  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><strong>Windows PC</strong></a> ·
-  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><strong>macOS</strong></a> ·
-  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><strong>iOS / iPadOS</strong></a> ·
+  📱 <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.9.0"><strong>Android (Mobile + Standalone TV APK)</strong></a> ·
+  💻 <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.9.0"><strong>Windows PC</strong></a> ·
+  🍎 <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.9.0"><strong>macOS</strong></a> ·
+  📲 <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.9.0"><strong>iOS / iPadOS</strong></a> ·
   📖 <a href="docs/IOS_INSTALL_GUIDE.md"><strong>iOS Sideload &amp; macOS Guide</strong></a> ·
   🧩 <a href="https://github.com/HaydenXue/melune-plugins">Plugins Registry</a> ·
   💬 <a href="https://github.com/HaydenXue/puretone/discussions">Discussions</a> ·
@@ -28,10 +28,10 @@
 
 <p align="center">
   <a href="https://github.com/HaydenXue/puretone/stargazers"><img src="https://img.shields.io/github/stars/HaydenXue/puretone?style=flat&logo=github&color=f59e0b&label=Stars" alt="GitHub Stars" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.8.6"><img src="https://img.shields.io/badge/Android-v2.8.6-3456be?logo=android" alt="Android v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6"><img src="https://img.shields.io/badge/Windows-v2.8.6-3456be?logo=windows" alt="Windows Desktop v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6"><img src="https://img.shields.io/badge/macOS-v2.8.6-0f172a?logo=apple" alt="macOS v2.8.6 Release" /></a>
-  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.8.6-0f172a?logo=apple" alt="iOS & iPadOS v2.8.6 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/v2.9.0"><img src="https://img.shields.io/badge/Android-v2.9.0-3456be?logo=android" alt="Android v2.9.0 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.9.0"><img src="https://img.shields.io/badge/Windows-v2.9.0-3456be?logo=windows" alt="Windows Desktop v2.9.0 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/macos-v2.9.0"><img src="https://img.shields.io/badge/macOS-v2.9.0-0f172a?logo=apple" alt="macOS v2.9.0 Release" /></a>
+  <a href="https://github.com/HaydenXue/puretone/releases/tag/ios-v2.9.0"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-v2.9.0-0f172a?logo=apple" alt="iOS & iPadOS v2.9.0 Release" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/android-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/android-build.yml?branch=main&label=Android%20CI" alt="Android CI" /></a>
   <a href="https://github.com/HaydenXue/puretone/actions/workflows/desktop-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HaydenXue/puretone/desktop-build.yml?branch=main&label=Desktop%20CI" alt="Desktop CI" /></a>
   <img src="https://img.shields.io/badge/Screens-7%20Platforms-brightgreen" alt="7 Platforms" />
@@ -39,12 +39,12 @@
 </p>
 
 > [!TIP]
-> ### 🎉 `v2.8.6` Formal 7-Screen Release (28.5K+ Downloads · 350+ Stars · GPL-3.0 Free Forever)
+> ### 🎉 `v2.9.0` Formal 7-Screen Release (GPL-3.0 Open Source · Pure On-Device)
 >
-> - 📱 **Android Universal APK (Phone · Tablet · Car Cockpit · Android TV)**: [Download `v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/v2.8.6) — Android 14+ USB DAC bit-perfect output, zero-root tiered OEM Live Island lyrics (OriginOS / ColorOS / HyperOS 4 / Flyme), VPN-resilient networking, 120Hz single-canvas 3D CoverFlow & 6 curated lyric posters.
-> - 💻 **Windows PC (NSIS / Portable)**: [Download `desktop-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.8.6) — Native Rust WASAPI Exclusive mode, taskbar tray restore, scale-accurate floating scrollbars, `.melune` double-click/drag install, bottom-bar Listen Together pill & proxy-aware racing updater.
-> - 🍎 **macOS (Apple Silicon + Intel DMG)**: [Download `macos-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.8.6) — CoreAudio Hog Mode, menu-bar live lyrics & `.melune` file association (run `xattr -cr /Applications/MELUNE.app` on first launch if Gatekeeper prompts).
-> - 📲 **iOS & iPadOS 15.0+ Universal IPA**: [Download `ios-v2.8.6`](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.8.6) · [📖 Complete Sideloading Guide](docs/IOS_INSTALL_GUIDE.md) · [🌐 One-Tap Install Center](docs/ios-install.html) · **AltStore / SideStore Source**: `https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
+> - 📱 **Android Mobile/Tablet/Car (`MELUNE-v2.9.0-release.apk`) & Standalone Pure-DEX Android TV (`MELUNE-v2.9.0-TV.apk`, 32/64-bit)**: [Download `v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/v2.9.0) — Pure GPU Compositor DOM word-by-word lyrics (zero disappearing), dual-channel water-droplet Liquid Glass, 0ms zero-flicker navigation & cold-start Back fix, portrait Chorus Jump / Cover Wall / long-press artwork save, DLNA casting & zero-plugin TV Edition with built-in Connect.
+> - 💻 **Windows PC (NSIS / Portable)**: [Download `desktop-v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/desktop-v2.9.0) — Dual-channel water-droplet Tahoe floating dock, zero-blur right inspector with persistent 4 tabs, `< 0.5%` background idle CPU, async non-blocking external links & WASAPI Exclusive mode.
+> - 🍎 **macOS (Apple Silicon + Intel DMG)**: [Download `macos-v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/macos-v2.9.0) — CoreAudio Hog Mode, menu-bar live lyrics, Pure GPU DOM lyrics & `.melune` file association (run `xattr -cr /Applications/MELUNE.app` on first launch if Gatekeeper prompts).
+> - 📲 **iOS & iPadOS 15.0+ Universal IPA**: [Download `ios-v2.9.0`](https://github.com/HaydenXue/puretone/releases/tag/ios-v2.9.0) · [📖 Complete Sideloading Guide](docs/IOS_INSTALL_GUIDE.md) · [🌐 One-Tap Install Center](docs/ios-install.html) · **AltStore / SideStore Source**: `https://cdn.jsdelivr.net/gh/HaydenXue/puretone@updates/altstore-source.json`
 
 ---
 

@@ -6,6 +6,7 @@ import iconX from '@iconify/icons-tabler/x';
 import iconDevices from '@iconify/icons-tabler/devices';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import { echoSystem, type IncomingPluginBundlePayload } from '@/native/echoSystem';
+import { isRootAppRoute, safeRouterBack } from '@/utils/navigation';
 import {
   detectSyncNativeEdition,
   isDesktopUiMode,
@@ -819,6 +820,9 @@ watch(
 );
 
 function handleMobileConnectVisibility() {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('is-app-hidden', Boolean(document.hidden));
+  }
   if (desktopMode.value || !onlineServicesStarted) return;
   if (document.hidden || !plugins.hasDeviceConnectCapability) {
     connect.stopMobileAutoSynergy();
@@ -971,12 +975,11 @@ onMounted(async () => {
     }
     if (ui.closeTopOverlay()) return;
     if (ui.dispatchShellBack()) return;
-    const isRootTab = ['/home', '/library', '/search'].includes(router.currentRoute.value.path);
-    if (!isRootTab && window.history.length > 1) {
-      router.back();
-    } else {
-      void echoSystem.moveToBackground();
+    const isRootTab = isRootAppRoute(router.currentRoute.value.path);
+    if (!isRootTab && safeRouterBack(router, '/')) {
+      return;
     }
+    void echoSystem.moveToBackground();
   });
 
   await echoSystem.onOpenNowPlayingIntent(() => {

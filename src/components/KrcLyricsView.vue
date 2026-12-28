@@ -9,12 +9,18 @@ import { formatLyricLineForCopy } from '@/services/playback/multiLyricSources';
 import { advanceMonotonicLyricTime, findActiveLyricIndex } from '@/utils/lyricClock';
 import { filterLyricCreditLines } from '@/utils/lyricCreditFilter';
 import {
+  computeCascadeLineOffsetPx,
   computeDesiredScrollY,
+  computeEdgeFadeAlpha,
+  computeWordLongToneLiftAndGlow,
+  getTargetLineAlpha,
   hitTestLyricLine,
-  layoutLyricLines,
-  renderLyricCanvas,
+  resolveCanvasLyricMetrics,
+  resolveLyricFontStack,
+  resolveLyricHighlightRgb,
   stepLineAlphas,
   type CanvasLyricDocumentLayout,
+  type CanvasLyricLineLayout,
 } from '@/utils/lyricCanvasEngine';
 
 const props = withDefaults(
@@ -81,9 +87,9 @@ function closeLineMenu() {
 }
 
 function openLineMenuAt(clientX: number, clientY: number) {
-  const canvas = canvasRef.value;
-  if (!canvas || !docLayout) return;
-  const rect = canvas.getBoundingClientRect();
+  const host = viewportRef.value;
+  if (!host || !docLayout) return;
+  const rect = host.getBoundingClientRect();
   const localY = clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 16);
   if (!hit) return;
@@ -157,6 +163,10 @@ const effectiveRenderMode = computed<LyricRenderMode>(() =>
   settings.lyricRenderMode === 'line' ? 'line' : 'karaoke',
 );
 
+const effectiveCentered = computed(() =>
+  settings.lyricAlign === 'center' ? true : settings.lyricAlign === 'left' ? false : Boolean(props.centered),
+);
+
 const currentTrackOffsetKey = computed(() => {
   const s = player.currentSong;
   return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
@@ -167,18 +177,84 @@ function getRawShiftedTimeMs(): number {
   return Math.max(0, player.getInterpolatedTimeMs() + lyricOffsetMs.value);
 }
 
+// Pure GPU Compositor DOM Engine Refs (zero <canvas> -> physically immune to Android Skia FBO eviction!)
 const viewportRef = ref<HTMLElement | null>(null);
-const canvasRef = ref<HTMLCanvasElement | null>(null);
-const canvasGen = ref(0);
+const trackRef = ref<HTMLElement | null>(null);
+const measuredViewportH = ref(640);
 
-// Zero-DOM-diff Canvas Engine State
-let ctx2d: CanvasRenderingContext2D | null = null;
-let edgeMaskGradient: CanvasGradient | null = null;
+const lyricMetrics = computed(() =>
+  resolveCanvasLyricMetrics({
+    fontSize: settings.lyricFontSize,
+    fontFamily: settings.lyricFontFamily,
+    lineSpacing: settings.lyricLineSpacing,
+    compact: props.compact,
+    centered: props.centered,
+    viewportHeight: measuredViewportH.value,
+    renderMode: effectiveRenderMode.value,
+  }),
+);
+
+const accentHex = computed(() =>
+  settings.accentMode === 'classic-red'
+    ? '#fa2d48'
+    : settings.accentMode === 'apple-red'
+      ? '#6b96ff'
+      : props.theme === 'light'
+        ? player.palette?.accentLight || '#3456be'
+        : player.palette?.accentDark || '#7daeff',
+);
+
+const activeInkRgb = computed(() =>
+  resolveLyricHighlightRgb(settings.lyricHighlightColor, props.theme, accentHex.value),
+);
+
+const trackStyleVars = computed(() => {
+  const m = lyricMetrics.value;
+  const isLight = props.theme === 'light';
+  const inkRgb = isLight ? '15, 23, 42' : '255, 255, 255';
+  const transRgb = isLight ? '51, 65, 85' : '255, 255, 255';
+  return {
+    '--krc-font-family': resolveLyricFontStack(settings.lyricFontFamily),
+    '--krc-main-size': `${m.mainFontSize}px`,
+    '--krc-main-lh': `${m.mainLineHeight}px`,
+    '--krc-roma-size': `${m.romaFontSize}px`,
+    '--krc-roma-lh': `${m.romaLineHeight}px`,
+    '--krc-roma-gap': `${m.romaGap}px`,
+    '--krc-trans-size': `${m.transFontSize}px`,
+    '--krc-trans-lh': `${m.transLineHeight}px`,
+    '--krc-trans-gap': `${m.transGap}px`,
+    '--krc-line-gap': `${m.lineGap}px`,
+    '--krc-pad-x': `${m.padX}px`,
+    '--krc-pad-top': `${m.topPadding}px`,
+    '--krc-pad-bottom': `${m.bottomPadding}px`,
+    '--krc-ink': `rgb(${inkRgb})`,
+    '--krc-unsung': `rgba(${inkRgb}, ${isLight ? '0.32' : '0.36'})`,
+    '--krc-hi': `rgb(${activeInkRgb.value})`,
+    '--krc-trans-ink': `rgb(${transRgb})`,
+  } as Record<string, string>;
+});
+
+const trackRenderKey = computed(() => {
+  const lines = displayedLines.value;
+  const first = lines[0]?.text || '';
+  const last = lines[lines.length - 1]?.text || '';
+  return `${currentTrackOffsetKey.value}|${lines.length}|${first.slice(0, 16)}|${last.slice(0, 16)}|${effectiveRenderMode.value}`;
+});
+
+// Zero-Vue-Diff Direct-DOM Compositor State
 let viewportW = 0;
 let viewportH = 0;
-let dpr = 1;
 let docLayout: CanvasLyricDocumentLayout | null = null;
 let lineAlphas = new Float32Array(0);
+let lineEls: HTMLElement[] = [];
+let wordLitElsByLine: HTMLElement[][] = [];
+let lastLineOpacity = new Float32Array(0);
+let lastLineCascade = new Float32Array(0);
+let lastWordClipRight = new Float32Array(0);
+let lastWordGlowOn: Uint8Array = new Uint8Array(0);
+let paintedActiveIndex = -2;
+let paintedHoverIndex = -2;
+let lastPaintedTrackY = Number.NaN;
 
 let activeIndex = -1;
 let hoverIndex = -1;
@@ -211,6 +287,7 @@ function clearHoverPreview() {
     drawNow();
   }
 }
+
 let displayTimeMs = -1;
 let userScrolling = false;
 let isTouching = false;
@@ -228,7 +305,7 @@ const LOW_GPU_LYRIC_DRAW_INTERVAL_MS = 100;
 let rafId = 0;
 let lowGpuRafTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRafNow = 0;
-let lastCanvasDrawAt = 0;
+let lastDomDrawAt = 0;
 let scrollResumeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
@@ -240,20 +317,6 @@ let lastTouchTime = 0;
 let didScrollGesture = false;
 let lastEmittedScrollDir: 'up' | 'down' | null = null;
 let scrollDirAnchorY = 0;
-
-// Measure cache to avoid redundant ctx.measureText calls during relayout
-const measureCache = new Map<string, number>();
-function measureTextWidth(text: string, font: string): number {
-  const key = `${font}|${text}`;
-  const cached = measureCache.get(key);
-  if (cached !== undefined) return cached;
-  if (!ctx2d) return text.length * 14;
-  if (ctx2d.font !== font) ctx2d.font = font;
-  const w = ctx2d.measureText(text).width;
-  if (measureCache.size > 4000) measureCache.clear();
-  measureCache.set(key, w);
-  return w;
-}
 
 function getMaxScrollY(): number {
   if (!docLayout) return 0;
@@ -275,91 +338,88 @@ function sanitizeScrollState() {
   if (!Number.isFinite(inertiaVelocity)) inertiaVelocity = 0;
 }
 
-function recoverCanvasSurface(forceRebuildDom = false) {
-  sanitizeScrollState();
-  ctx2d = null;
-  if (forceRebuildDom) {
-    viewportW = 0;
-    viewportH = 0;
-    docLayout = null;
-    canvasGen.value += 1;
-  }
-  void nextTick(() => {
-    syncCanvasResolution(true);
-    drawNow();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        syncCanvasResolution(false);
-        drawNow();
-        ensureRafRunning();
-      });
-    }
-  });
-}
-
-function onCanvasContextLost(e: Event) {
-  e.preventDefault();
-  recoverCanvasSurface(true);
-}
-
-function onDocumentVisibilityChange() {
-  if (typeof document !== 'undefined' && !document.hidden && props.active) {
-    recoverCanvasSurface(true);
-  }
-}
-
 function cancelMotion() {
   springActive = false;
   springVelocity = 0;
   inertiaVelocity = 0;
 }
 
-function rebuildEdgeMask() {
-  // Edge vertical feathering is computed purely per-line via computeEdgeFadeAlpha() inside renderLyricCanvas():
-  // zero per-frame destination-in SaveLayer and zero CSS FBO mask -> locked 120Hz & immune to Android Skia blank-canvas bug.
-  edgeMaskGradient = null;
+function resetWordSweepsForLine(idx: number) {
+  const wordEls = wordLitElsByLine[idx];
+  if (!wordEls || !wordEls.length) return;
+  for (let i = 0; i < wordEls.length; i += 1) {
+    const el = wordEls[i];
+    el.style.setProperty('--kr', '100%');
+    el.style.textShadow = '';
+  }
 }
 
-function rebuildLayout(snapToActive = false) {
-  if (!canvasRef.value || viewportW < 40 || viewportH < 40) {
+function collectDomLinesAndMeasure(snapToActive = false) {
+  const host = viewportRef.value;
+  const track = trackRef.value;
+  const lines = displayedLines.value;
+  if (!host || !track || !lines.length) {
     docLayout = null;
+    lineEls = [];
+    wordLitElsByLine = [];
     return;
   }
-  if (!ctx2d) {
-    ctx2d = canvasRef.value.getContext('2d', { alpha: true });
-  }
-  if (!ctx2d) return;
 
-  const lines = displayedLines.value;
-  docLayout = layoutLyricLines(
-    lines,
-    {
-      viewportWidth: viewportW,
-      viewportHeight: viewportH,
-      fontSize: settings.lyricFontSize,
-      fontFamily: settings.lyricFontFamily,
-      lineSpacing: settings.lyricLineSpacing,
-      align: settings.lyricAlign,
-      showTranslation: settings.showTranslation,
-      showRomanization: settings.showRomanization,
-      compact: props.compact,
-      centered: props.centered,
-      renderMode: effectiveRenderMode.value,
-    },
-    measureTextWidth,
+  const rect = host.getBoundingClientRect();
+  const nextW = Math.round(rect.width);
+  const nextH = Math.round(rect.height);
+  if (nextW < 20 || nextH < 20) return;
+
+  viewportW = nextW;
+  viewportH = nextH;
+  if (Math.abs(measuredViewportH.value - nextH) > 4) {
+    measuredViewportH.value = nextH;
+  }
+
+  const nodes = Array.from(track.querySelectorAll<HTMLElement>('[data-krc-line-idx]'));
+  lineEls = nodes;
+  wordLitElsByLine = nodes.map((el) => Array.from(el.querySelectorAll<HTMLElement>('.krc-word-lit')));
+
+  const metrics = lyricMetrics.value;
+  const laidOut: CanvasLyricLineLayout[] = [];
+  for (let i = 0; i < nodes.length && i < lines.length; i += 1) {
+    const el = nodes[i];
+    const y = el.offsetTop;
+    const height = Math.max(metrics.mainLineHeight, el.offsetHeight || metrics.mainLineHeight);
+    laidOut.push({
+      index: i,
+      startMs: lines[i].startMs,
+      y,
+      height,
+      centerY: y + height * 0.5,
+      mainRows: [],
+      romaRows: [],
+      transRows: [],
+      hasWords: Boolean(lines[i].words && lines[i].words!.length > 0),
+      duetRight: false,
+    });
+  }
+
+  const totalHeight = Math.max(
+    track.scrollHeight || 0,
+    laidOut.length > 0 ? laidOut[laidOut.length - 1].y + laidOut[laidOut.length - 1].height + metrics.bottomPadding : viewportH,
   );
+
+  docLayout = {
+    lines: laidOut,
+    totalHeight,
+    metrics,
+  };
 
   if (lineAlphas.length !== lines.length) {
     lineAlphas = new Float32Array(lines.length);
   }
+  if (lastLineOpacity.length !== lines.length) {
+    lastLineOpacity = new Float32Array(lines.length).fill(-1);
+    lastLineCascade = new Float32Array(lines.length).fill(Number.NaN);
+  }
   if (lineAlphas.length > 0 && (snapToActive || !player.isPlaying)) {
-    stepLineAlphas(
-      lineAlphas,
-      activeIndex,
-      userScrolling,
-      0.016,
-      true,
-    );
+    stepLineAlphas(lineAlphas, activeIndex, userScrolling, 0.016, true);
   }
 
   if (snapToActive && !userScrolling) {
@@ -369,93 +429,153 @@ function rebuildLayout(snapToActive = false) {
   } else {
     scrollY = clampScrollY(scrollY);
   }
-}
 
-function syncCanvasResolution(forceSnap = false) {
-  const host = viewportRef.value;
-  const canvas = canvasRef.value;
-  if (!host || !canvas) return;
-
-  const rect = host.getBoundingClientRect();
-  const nextW = Math.round(rect.width);
-  const nextH = Math.round(rect.height);
-  if (nextW < 20 || nextH < 20) return;
-
-  const nextDpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
-  const expectedW = Math.round(nextW * nextDpr);
-  const expectedH = Math.round(nextH * nextDpr);
-  const changed =
-    nextW !== viewportW ||
-    nextH !== viewportH ||
-    nextDpr !== dpr ||
-    canvas.width !== expectedW ||
-    canvas.height !== expectedH ||
-    !ctx2d;
-  if (!changed && docLayout) return;
-
-  viewportW = nextW;
-  viewportH = nextH;
-  dpr = nextDpr;
-
-  canvas.width = expectedW;
-  canvas.height = expectedH;
-  canvas.style.width = `${viewportW}px`;
-  canvas.style.height = `${viewportH}px`;
-
-  ctx2d = canvas.getContext('2d', { alpha: true });
-  if (ctx2d) {
-    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  rebuildEdgeMask();
-  rebuildLayout(forceSnap || !userScrolling);
-  drawNow();
+  // Force clean visual sync after layout measurement
+  paintedActiveIndex = -2;
+  paintedHoverIndex = -2;
+  lastPaintedTrackY = Number.NaN;
+  lastLineOpacity.fill(-1);
+  lastLineCascade.fill(Number.NaN);
 }
 
 function drawNow() {
-  const canvas = canvasRef.value;
-  if (!canvas || viewportW < 20 || viewportH < 20) return;
-  if (canvas.width < 20 || canvas.height < 20) {
-    syncCanvasResolution(true);
-    return;
+  const track = trackRef.value;
+  if (!track || !docLayout || viewportW < 20 || viewportH < 20) return;
+  if (lineEls.length !== docLayout.lines.length) {
+    collectDomLinesAndMeasure(!userScrolling);
+    if (!docLayout || !lineEls.length) return;
   }
-  if (!ctx2d) {
-    ctx2d = canvas.getContext('2d', { alpha: true });
-  }
-  if (!ctx2d || !docLayout) return;
+
   sanitizeScrollState();
-  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const accentHex =
-    settings.accentMode === 'classic-red'
-      ? '#fa2d48'
-      : settings.accentMode === 'apple-red'
-        ? '#6b96ff'
-        : props.theme === 'light'
-          ? player.palette?.accentLight || '#3456be'
-          : player.palette?.accentDark || '#7daeff';
+  const safeScrollY = Number.isFinite(scrollY) ? scrollY : 0;
+  const roundedY = Math.round(safeScrollY * 100) / 100;
+  if (roundedY !== lastPaintedTrackY) {
+    track.style.transform = `translate3d(0, ${(-roundedY).toFixed(2)}px, 0)`;
+    lastPaintedTrackY = roundedY;
+  }
+
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  lastCanvasDrawAt = nowPerf;
+  lastDomDrawAt = nowPerf;
   const transitionElapsed = lineTransitionAt > 0 ? nowPerf - lineTransitionAt : 9999;
-  renderLyricCanvas({
-    ctx: ctx2d,
-    doc: docLayout,
-    viewportWidth: viewportW,
-    viewportHeight: viewportH,
-    scrollY,
-    activeIndex,
-    hoverIndex,
-    theme: props.theme,
-    userScrolling,
-    nowMs: Math.max(0, displayTimeMs),
-    alphas: lineAlphas,
-    renderMode: effectiveRenderMode.value,
-    highlightColor: settings.lyricHighlightColor,
-    accentHex,
-    edgeMaskGradient,
-    depthBlur: settings.lyricDepthBlur && !settings.desktopLowGpuMode,
-    lineTransitionElapsedMs: settings.desktopLowGpuMode ? 9999 : transitionElapsed,
-    lineTransitionDir,
-    longToneEmphasis: !settings.desktopLowGpuMode,
-  });
+  const isLight = props.theme === 'light';
+  const mode = effectiveRenderMode.value;
+
+  // Toggle active / hover classes strictly on change (0 unnecessary classList churn!)
+  if (paintedActiveIndex !== activeIndex) {
+    if (paintedActiveIndex >= 0 && lineEls[paintedActiveIndex]) {
+      lineEls[paintedActiveIndex].classList.remove('is-active');
+      resetWordSweepsForLine(paintedActiveIndex);
+    }
+    if (activeIndex >= 0 && lineEls[activeIndex]) {
+      lineEls[activeIndex].classList.add('is-active');
+      const wordCount = wordLitElsByLine[activeIndex]?.length || 0;
+      lastWordClipRight = new Float32Array(wordCount).fill(-1);
+      lastWordGlowOn = new Uint8Array(wordCount);
+    }
+    paintedActiveIndex = activeIndex;
+  }
+
+  if (paintedHoverIndex !== hoverIndex) {
+    if (paintedHoverIndex >= 0 && lineEls[paintedHoverIndex]) {
+      lineEls[paintedHoverIndex].classList.remove('is-hovered');
+    }
+    if (hoverIndex >= 0 && lineEls[hoverIndex]) {
+      lineEls[hoverIndex].classList.add('is-hovered');
+    }
+    paintedHoverIndex = hoverIndex;
+  }
+
+  const cullTop = safeScrollY - 140;
+  const cullBottom = safeScrollY + viewportH + 140;
+  const lines = docLayout.lines;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const el = lineEls[i];
+    if (!el) continue;
+
+    if (line.y + line.height < cullTop || line.y > cullBottom) {
+      if (lastLineOpacity[i] !== 0) {
+        el.style.opacity = '0';
+        lastLineOpacity[i] = 0;
+      }
+      if (lastLineCascade[i] !== 0) {
+        el.style.transform = '';
+        lastLineCascade[i] = 0;
+      }
+      continue;
+    }
+
+    const cascadeY =
+      !userScrolling && !settings.desktopLowGpuMode && transitionElapsed <= 560
+        ? computeCascadeLineOffsetPx(i, activeIndex, transitionElapsed, lineTransitionDir || 1)
+        : 0;
+    const screenY = line.y - safeScrollY + cascadeY;
+    const isActive = i === activeIndex;
+    const isHovered = i === hoverIndex;
+    const rawEdge = computeEdgeFadeAlpha(screenY, line.height, viewportH);
+    const edgeFade = isActive ? Math.max(0.35, rawEdge) : rawEdge;
+    const rawAlpha = i < lineAlphas.length ? lineAlphas[i] : getTargetLineAlpha(i, activeIndex, userScrolling);
+    const baseAlpha =
+      (isHovered ? Math.max(rawAlpha, 0.88) : isLight ? Math.max(0.28, rawAlpha) : rawAlpha) * edgeFade;
+    const qAlpha = Math.round(Math.max(0, Math.min(1, baseAlpha)) * 1000) / 1000;
+
+    if (Math.abs(qAlpha - lastLineOpacity[i]) >= 0.004) {
+      el.style.opacity = qAlpha <= 0.01 ? '0' : qAlpha.toFixed(3);
+      lastLineOpacity[i] = qAlpha;
+    }
+
+    const qCascade = Math.round(cascadeY * 10) / 10;
+    if (qCascade !== lastLineCascade[i]) {
+      el.style.transform = Math.abs(qCascade) >= 0.15 ? `translate3d(0, ${qCascade.toFixed(1)}px, 0)` : '';
+      lastLineCascade[i] = qCascade;
+    }
+  }
+
+  // Single-Line GPU Vector Karaoke Sweep (updates ONLY the 1 active singing syllable per frame!)
+  if (mode === 'karaoke' && activeIndex >= 0 && activeIndex < displayedLines.value.length) {
+    const activeLine = displayedLines.value[activeIndex];
+    const words = activeLine?.words;
+    const wordEls = wordLitElsByLine[activeIndex];
+    if (words?.length && wordEls?.length) {
+      const nowMs = Math.max(0, displayTimeMs);
+      const enableLongTone = !settings.desktopLowGpuMode && !isLight;
+      const hiRgb = activeInkRgb.value;
+      const len = Math.min(words.length, wordEls.length);
+      if (lastWordClipRight.length !== len) {
+        lastWordClipRight = new Float32Array(len).fill(-1);
+        lastWordGlowOn = new Uint8Array(len);
+      }
+      for (let wi = 0; wi < len; wi += 1) {
+        const w = words[wi];
+        const dur = Math.max(1, w.durationMs || 0);
+        let rightPct = 100;
+        if (nowMs >= w.startMs + dur) {
+          rightPct = 0;
+        } else if (nowMs > w.startMs) {
+          const prog = Math.max(0, Math.min(1, (nowMs - w.startMs) / dur));
+          rightPct = Math.round((1 - prog) * 1000) / 10;
+        }
+        if (lastWordClipRight[wi] !== rightPct) {
+          wordEls[wi].style.setProperty('--kr', rightPct <= 0 ? '0%' : rightPct >= 100 ? '100%' : `${rightPct.toFixed(1)}%`);
+          lastWordClipRight[wi] = rightPct;
+        }
+        if (enableLongTone && dur >= 650) {
+          const lt = computeWordLongToneLiftAndGlow(w, nowMs);
+          if (lt.glowAlpha > 0.02) {
+            wordEls[wi].style.textShadow = `0 0 11px rgba(${hiRgb}, ${(lt.glowAlpha * 0.85).toFixed(3)})`;
+            lastWordGlowOn[wi] = 1;
+          } else if (lastWordGlowOn[wi]) {
+            wordEls[wi].style.textShadow = '';
+            lastWordGlowOn[wi] = 0;
+          }
+        } else if (lastWordGlowOn[wi]) {
+          wordEls[wi].style.textShadow = '';
+          lastWordGlowOn[wi] = 0;
+        }
+      }
+    }
+  }
 }
 
 function scrollToActive(smooth = true) {
@@ -533,20 +653,20 @@ function stepPhysics(dtSec: number) {
   }
 
   if (lineAlphas.length) {
-    alphasConverging = stepLineAlphas(
-      lineAlphas,
-      activeIndex,
-      userScrolling,
-      dt,
-      false,
-    );
+    alphasConverging = stepLineAlphas(lineAlphas, activeIndex, userScrolling, dt, false);
   } else {
     alphasConverging = false;
   }
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.hidden);
+}
+
 function needsRaf(): boolean {
-  if (!props.active || !displayedLines.value.length) return false;
+  if (!props.active || !displayedLines.value.length || isDocumentHidden()) return false;
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const cascadeActive = !userScrolling && !settings.desktopLowGpuMode && lineTransitionAt > 0 && nowPerf - lineTransitionAt < 580;
   const activeLineHasWords =
     activeIndex >= 0 && Boolean(displayedLines.value[activeIndex]?.words?.length);
   const mode = effectiveRenderMode.value;
@@ -556,7 +676,8 @@ function needsRaf(): boolean {
     player.isPlaying ||
     springActive ||
     Math.abs(inertiaVelocity) > 12 ||
-    alphasConverging
+    alphasConverging ||
+    cascadeActive
   );
 }
 
@@ -604,20 +725,16 @@ function tick(now: number) {
   if (player.isPlaying) {
     lineChanged = syncClock(false);
   }
-  const wasMoving = springActive || Math.abs(inertiaVelocity) > 12 || alphasConverging;
+  const cascadeActive = !userScrolling && !settings.desktopLowGpuMode && lineTransitionAt > 0 && now - lineTransitionAt < 580;
+  const wasMoving = springActive || Math.abs(inertiaVelocity) > 12 || alphasConverging || cascadeActive;
   stepPhysics(dtSec);
   const activeHasWords = activeIndex >= 0 && Boolean(displayedLines.value[activeIndex]?.words?.length);
   const curMode = effectiveRenderMode.value;
   const needsLiveKaraoke = player.isPlaying && curMode === 'karaoke' && activeHasWords;
-  const shouldDraw =
-    needsLiveKaraoke ||
-    lineChanged ||
-    wasMoving ||
-    springActive ||
-    alphasConverging;
+  const shouldDraw = needsLiveKaraoke || lineChanged || wasMoving || springActive || alphasConverging;
   if (shouldDraw) {
     const isLowGpu = settings.liquidGlassPreset === 'off';
-    if (!isLowGpu || lineChanged || lastCanvasDrawAt === 0 || now - lastCanvasDrawAt >= LOW_GPU_LYRIC_DRAW_INTERVAL_MS - 12) {
+    if (!isLowGpu || lineChanged || lastDomDrawAt === 0 || now - lastDomDrawAt >= LOW_GPU_LYRIC_DRAW_INTERVAL_MS - 12) {
       drawNow();
     }
   }
@@ -641,12 +758,8 @@ function snapToActiveNow() {
   cancelMotion();
   displayTimeMs = -1;
   syncClock(true);
-  // Always re-acquire 2D context on re-entry in case Android WebView evicted the GPU surface while inactive
-  if (canvasRef.value) {
-    ctx2d = canvasRef.value.getContext('2d', { alpha: true });
-  }
   void nextTick(() => {
-    syncCanvasResolution(true);
+    collectDomLinesAndMeasure(true);
     if (lineAlphas.length) {
       stepLineAlphas(lineAlphas, activeIndex, false, 0.016, true);
     }
@@ -654,7 +767,7 @@ function snapToActiveNow() {
     drawNow();
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
-        syncCanvasResolution(false);
+        collectDomLinesAndMeasure(true);
         drawNow();
         ensureRafRunning();
       });
@@ -662,6 +775,16 @@ function snapToActiveNow() {
       ensureRafRunning();
     }
   });
+}
+
+function onDocumentVisibilityChange() {
+  if (isDocumentHidden()) {
+    stopRaf();
+    return;
+  }
+  if (props.active) {
+    snapToActiveNow();
+  }
 }
 
 function scheduleAutoResume() {
@@ -724,7 +847,6 @@ function onTouchMove(e: TouchEvent) {
   }
   if (!didScrollGesture) return;
 
-  // Detect mid-gesture swipe direction reversal (with 14px hysteresis so finger jitter never flickers HUD)
   if (lastEmittedScrollDir === 'up') {
     if (t0.clientY < scrollDirAnchorY) {
       scrollDirAnchorY = t0.clientY;
@@ -794,9 +916,8 @@ function onTouchEnd(e: TouchEvent) {
 
   lastEmittedScrollDir = null;
 
-  // Crisp Tap: honor lyric seek toggle & 350ms post-scroll anti-accidental-tap shield
   const t0 = e.changedTouches[0];
-  if (!t0 || !canvasRef.value || !docLayout) {
+  if (!t0 || !viewportRef.value || !docLayout) {
     emit('tapBlank');
     return;
   }
@@ -814,7 +935,6 @@ function onTouchCancel() {
 }
 
 function onCanvasClick(e: MouseEvent) {
-  // Ignore synthetic click synthesized right after touchEnd; never block mouse clicks on Windows touch laptops!
   if (Date.now() - lastTouchEndAt < 450) return;
   handlePointTap(e.clientY);
 }
@@ -824,9 +944,9 @@ function onCanvasMouseMove(e: MouseEvent) {
     clearHoverPreview();
     return;
   }
-  const canvas = canvasRef.value;
-  if (!canvas || !docLayout) return;
-  const rect = canvas.getBoundingClientRect();
+  const host = viewportRef.value;
+  if (!host || !docLayout) return;
+  const rect = host.getBoundingClientRect();
   const localY = e.clientY - rect.top;
   const hit = hitTestLyricLine(docLayout, localY + scrollY, 10);
   const nextHover = hit ? hit.index : -1;
@@ -887,18 +1007,16 @@ function handlePointTap(clientY: number) {
     emit('tapBlank');
     return;
   }
-  // 350ms post-scroll shield prevents accidental jump right after flicking lyrics
   if (Date.now() - lastScrollGestureEndAt < 350) {
     return;
   }
-  const canvas = canvasRef.value;
-  if (!canvas || !docLayout) {
+  const host = viewportRef.value;
+  if (!host || !docLayout) {
     emit('tapBlank');
     return;
   }
-  const rect = canvas.getBoundingClientRect();
+  const rect = host.getBoundingClientRect();
   const localY = clientY - rect.top;
-  // Bottom 28px safe guard strip prevents accidental lyric seek when reaching for progress bar / audio quality pill
   if (rect.height > 120 && localY > rect.height - 28) {
     return;
   }
@@ -934,7 +1052,7 @@ watch(
     if (isActive) {
       syncClock(!player.isPlaying);
       void nextTick(() => {
-        syncCanvasResolution(false);
+        collectDomLinesAndMeasure(false);
         drawNow();
         ensureRafRunning();
       });
@@ -997,11 +1115,10 @@ watch(
     props.theme,
   ],
   () => {
-    measureCache.clear();
     cancelMotion();
     displayTimeMs = -1;
     void nextTick(() => {
-      rebuildLayout(true);
+      collectDomLinesAndMeasure(true);
       if (props.active) {
         snapToActiveNow();
         drawNow();
@@ -1013,7 +1130,7 @@ watch(
 watch(
   () => settings.liquidGlassPreset,
   () => {
-    lastCanvasDrawAt = 0;
+    lastDomDrawAt = 0;
     if (props.active) {
       stopRaf();
       drawNow();
@@ -1034,10 +1151,10 @@ watch(
   (loading) => {
     if (!loading && props.active) {
       void nextTick(() => {
-        syncCanvasResolution(true);
+        collectDomLinesAndMeasure(true);
         drawNow();
         requestAnimationFrame(() => {
-          syncCanvasResolution(false);
+          collectDomLinesAndMeasure(true);
           drawNow();
           ensureRafRunning();
         });
@@ -1065,7 +1182,8 @@ onMounted(() => {
   if (typeof ResizeObserver !== 'undefined' && viewportRef.value) {
     resizeObserver = new ResizeObserver(() => {
       if (props.active) {
-        syncCanvasResolution(false);
+        collectDomLinesAndMeasure(!userScrolling);
+        drawNow();
       }
     });
     resizeObserver.observe(viewportRef.value);
@@ -1087,15 +1205,33 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- Hardware 2D Canvas 120Hz Zero-Flicker Lyric Viewport -->
-  <div ref="viewportRef" class="krc-viewport" data-canvas-lyrics>
-    <div v-if="player.lyricsLoading" class="krc-empty">
+  <!-- Pure GPU Compositor DOM 120Hz Zero-Disappearance Lyric Viewport -->
+  <div
+    ref="viewportRef"
+    class="krc-viewport"
+    :class="[
+      props.theme === 'light' ? 'is-theme-light' : 'is-theme-dark',
+      effectiveCentered ? 'is-centered' : 'is-left',
+    ]"
+    data-canvas-lyrics
+    data-gpu-dom-lyrics
+    @touchstart.passive="onTouchStart"
+    @touchmove.passive="onTouchMove"
+    @touchend.passive="onTouchEnd"
+    @touchcancel.passive="onTouchCancel"
+    @wheel.passive="onWheel"
+    @mousemove="onCanvasMouseMove"
+    @mouseleave="onCanvasMouseLeave"
+    @click="onCanvasClick"
+    @contextmenu="onCanvasContextMenu"
+  >
+    <div v-if="player.lyricsLoading && !displayedLines.length" class="krc-empty">
       <div class="krc-dots">
         <span /><span /><span />
       </div>
     </div>
 
-    <div v-else-if="!displayedLines.length" class="krc-empty" @click="emit('tapBlank')">
+    <div v-else-if="!displayedLines.length" class="krc-empty" @click.stop="emit('tapBlank')">
       <p
         class="text-[20px] font-bold tracking-tight"
         :class="props.theme === 'light' ? 'text-[var(--text-primary)]/80' : 'text-white/78'"
@@ -1110,22 +1246,49 @@ onUnmounted(() => {
       </p>
     </div>
 
-    <canvas
-      :key="canvasGen"
-      v-show="!player.lyricsLoading && displayedLines.length > 0"
-      ref="canvasRef"
-      class="krc-canvas"
-      @contextlost="onCanvasContextLost"
-      @touchstart.passive="onTouchStart"
-      @touchmove.passive="onTouchMove"
-      @touchend.passive="onTouchEnd"
-      @touchcancel.passive="onTouchCancel"
-      @wheel.passive="onWheel"
-      @mousemove="onCanvasMouseMove"
-      @mouseleave="onCanvasMouseLeave"
-      @click="onCanvasClick"
-      @contextmenu="onCanvasContextMenu"
-    />
+    <div
+      v-else
+      :key="trackRenderKey"
+      ref="trackRef"
+      class="krc-dom-track"
+      :style="trackStyleVars"
+    >
+      <div
+        v-for="(line, idx) in displayedLines"
+        :key="`${idx}_${line.startMs}`"
+        :data-krc-line-idx="idx"
+        class="krc-line"
+      >
+        <div
+          v-if="effectiveRenderMode === 'karaoke' && line.words?.length"
+          class="krc-main krc-main-karaoke"
+        >
+          <span
+            v-for="(w, wi) in line.words"
+            :key="wi"
+            class="krc-word"
+          >
+            <span class="krc-word-base">{{ w.text }}</span>
+            <span class="krc-word-lit" aria-hidden="true">{{ w.text }}</span>
+          </span>
+        </div>
+        <div v-else class="krc-main krc-main-plain">{{ line.text }}</div>
+
+        <div
+          v-if="settings.showRomanization !== false && line.romanization?.trim()"
+          class="krc-roma"
+        >
+          {{ line.romanization.trim() }}
+        </div>
+
+        <div
+          v-if="settings.showTranslation && line.translation?.trim()"
+          class="krc-trans"
+        >
+          {{ line.translation.trim() }}
+        </div>
+      </div>
+    </div>
 
     <!-- Issue #85: Long-press / Right-click Single & Bilingual Lyric Copy Menu -->
     <Teleport to="body">
@@ -1205,14 +1368,126 @@ onUnmounted(() => {
   height: 100%;
   overflow: hidden;
   user-select: none;
-}
-
-.krc-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
   touch-action: none;
   cursor: pointer;
+}
+
+.krc-dom-track {
+  position: relative;
+  width: 100%;
+  padding-top: var(--krc-pad-top, 180px);
+  padding-bottom: var(--krc-pad-bottom, 260px);
+  padding-left: var(--krc-pad-x, 24px);
+  padding-right: var(--krc-pad-x, 24px);
+  font-family: var(--krc-font-family);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.krc-line {
+  position: relative;
+  border-radius: 12px;
+  padding: 7px 10px;
+  margin-left: -10px;
+  margin-right: -10px;
+  margin-bottom: var(--krc-line-gap, 24px);
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.krc-viewport.is-centered .krc-line {
+  text-align: center;
+}
+
+.krc-viewport.is-theme-dark .krc-line.is-hovered {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+.krc-viewport.is-theme-light .krc-line.is-hovered {
+  background-color: rgba(15, 23, 42, 0.055);
+}
+
+.krc-main {
+  font-size: var(--krc-main-size, 24px);
+  line-height: var(--krc-main-lh, 32px);
+  font-weight: 700;
+  color: var(--krc-ink);
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.krc-line.is-active .krc-main-plain {
+  color: var(--krc-hi);
+}
+
+.krc-main-karaoke {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+}
+
+.krc-viewport.is-centered .krc-main-karaoke {
+  justify-content: center;
+}
+
+.krc-word {
+  position: relative;
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+
+.krc-word-base {
+  color: var(--krc-ink);
+}
+
+.krc-line.is-active .krc-word-base {
+  color: var(--krc-unsung);
+}
+
+.krc-word-lit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  color: var(--krc-hi);
+  pointer-events: none;
+  opacity: 0;
+  white-space: pre-wrap;
+  clip-path: inset(0 var(--kr, 100%) 0 0);
+}
+
+.krc-line.is-active .krc-word-lit {
+  opacity: 1;
+}
+
+.krc-roma {
+  margin-top: var(--krc-roma-gap, 4px);
+  font-size: var(--krc-roma-size, 12.5px);
+  line-height: var(--krc-roma-lh, 17px);
+  font-weight: 500;
+  color: var(--krc-trans-ink);
+  opacity: 0.62;
+  word-break: break-word;
+}
+
+.krc-line.is-active .krc-roma {
+  opacity: 0.72;
+}
+
+.krc-trans {
+  margin-top: var(--krc-trans-gap, 6px);
+  font-size: var(--krc-trans-size, 14px);
+  line-height: var(--krc-trans-lh, 20px);
+  font-weight: 500;
+  color: var(--krc-trans-ink);
+  opacity: 0.76;
+  word-break: break-word;
+}
+
+.krc-line.is-active .krc-trans {
+  opacity: 0.84;
 }
 
 .krc-empty {

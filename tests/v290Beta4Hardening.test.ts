@@ -113,14 +113,15 @@ describe('MELUNE v2.9.0-beta.4 Hardening & Real-Device Polish Suite (9 Pillars)'
     expect(homeSrc).toContain('homeQuickPanelPlugins');
   });
 
-  it('Pillar 5: 120Hz bulletproof self-healing lyrics Canvas (zero CSS mask-image, per-line smoothstep fade, visibilitychange/contextlost recovery, NaN guard)', () => {
+  it('Pillar 5: 120Hz bulletproof Pure GPU DOM lyrics engine (zero <canvas>, zero CSS mask-image, per-line smoothstep fade, visibilitychange pause, NaN guard)', () => {
     const krcSrc = read('src/components/KrcLyricsView.vue');
+    const krcTpl = krcSrc.slice(krcSrc.indexOf('<template>'), krcSrc.lastIndexOf('</template>'));
     expect(krcSrc).toContain('SPRING_OMEGA = 7.2');
-    expect(krcSrc).toContain('window.devicePixelRatio || 1 : 1, 2');
+    expect(krcSrc).toContain('data-gpu-dom-lyrics');
+    expect(krcSrc).toContain('data-canvas-lyrics');
+    expect(krcTpl).not.toContain('<canvas');
     expect(krcSrc).not.toContain('mask-image');
-    expect(krcSrc).toContain('edgeMaskGradient = null');
-    expect(krcSrc).toContain('canvasGen');
-    expect(krcSrc).toContain('onCanvasContextLost');
+    expect(krcSrc).toContain('computeEdgeFadeAlpha');
     expect(krcSrc).toContain('onDocumentVisibilityChange');
     expect(krcSrc).toContain('sanitizeScrollState');
     expect(krcSrc).not.toContain('createLinearGradient');
@@ -188,18 +189,18 @@ describe('MELUNE v2.9.0-beta.4 Hardening & Real-Device Polish Suite (9 Pillars)'
     expect(tvShell).toContain('void player.togglePlay(false)');
   });
 
-  it('Pillar 9: All version metadata aligned to 2.9.0-beta.4 (versionCode 105) & all touched SFCs compile cleanly with zero private repo leaks', () => {
-    expect(FALLBACK_APP_VERSION).toBe('2.9.0-beta.4');
-    expect(JSON.parse(read('package.json')).version).toBe('2.9.0-beta.4');
-    expect(JSON.parse(read('src-tauri/tauri.conf.json')).version).toBe('2.9.0-beta.4');
-    expect(read('src-tauri/Cargo.toml')).toContain('version = "2.9.0-beta.4"');
-    expect(read('src-tauri/Cargo.lock')).toContain('name = "melune-desktop"\nversion = "2.9.0-beta.4"');
+  it('Pillar 9: All version metadata aligned to 2.9.0-beta.5 (versionCode 107) & all touched SFCs compile cleanly with zero private repo leaks', () => {
+    expect(FALLBACK_APP_VERSION).toBe('2.9.0');
+    expect(JSON.parse(read('package.json')).version).toBe('2.9.0');
+    expect(JSON.parse(read('src-tauri/tauri.conf.json')).version).toBe('2.9.0');
+    expect(read('src-tauri/Cargo.toml')).toContain('version = "2.9.0"');
+    expect(read('src-tauri/Cargo.lock')).toContain('name = "melune-desktop"\nversion = "2.9.0"');
     const gradle = read('android/app/build.gradle');
-    expect(gradle).toContain('versionCode 105');
-    expect(gradle).toContain('versionName "2.9.0-beta.4"');
+    expect(gradle).toContain('versionCode 107');
+    expect(gradle).toContain('versionName "2.9.0"');
     const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
-    expect(pbx).toContain('MARKETING_VERSION = 2.9.0-beta.4;');
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 105;');
+    expect(pbx).toContain('MARKETING_VERSION = 2.9.0;');
+    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 107;');
     expect(read('CHANGELOG.md')).toContain('## v2.9.0-beta.4');
     expect(read('CHANGELOG-DESKTOP.md')).toContain('## desktop-v2.9.0-beta.4');
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { safeRouterBack } from '@/utils/navigation';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconSearch from '@iconify/icons-tabler/search';
@@ -111,7 +112,7 @@ watch(
         <button
           type="button"
           class="h-9 px-2 rounded-full bg-transparent border-0 inline-flex items-center gap-0.5 am-accent-text text-[15px] font-medium am-tap shrink-0"
-          @click="router.back()"
+          @click="safeRouterBack(router, '/')"
         >
           <Icon :icon="iconChevronLeft" class="w-5 h-5" />
           <span>资料库</span>

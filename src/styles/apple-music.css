@@ -453,6 +453,19 @@ textarea::placeholder {
   box-shadow: var(--lg-refract-shadow, var(--lg-specular), var(--lg-outer-ring, 0 0 0 0.5px rgba(15, 23, 42, 0.12)), var(--pill-shadow));
 }
 
+/* Pause SVG displacement readback during active 240ms full-screen route push/pop (FlClash deferred-cost rule) */
+.is-route-transitioning .lg-optical-lens[data-optical-lens="1"] {
+  -webkit-backdrop-filter: blur(16px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(185%);
+}
+
+/* Global off-screen animation freeze (FlClash TickerMode equivalent -> near-0% background CPU!) */
+html.is-app-hidden *,
+html.is-app-hidden *::before,
+html.is-app-hidden *::after {
+  animation-play-state: paused !important;
+}
+
 .lg-optical-lens[data-optical-lens="1"]::after {
   content: "";
   position: absolute;
@@ -950,22 +963,21 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   transform: translate3d(0, -6px, 0);
 }
 
-/* iOS 26 Directional Page Transitions (Push right-in / Pop parallax-out / Crisp Tab micro-lift) */
+/* iOS 26 Crisp 240ms GPU Push/Pop (zero full-screen box-shadow overdraw, zero opacity dip, 0.5px edge divider) */
 .ios-push-enter-active,
 .ios-push-leave-active,
 .ios-pop-enter-active,
 .ios-pop-leave-active {
   position: absolute !important;
   inset: 0;
-  transition:
-    transform 380ms var(--spring-ease),
-    opacity 380ms ease;
+  transition: transform 240ms cubic-bezier(0.28, 0.84, 0.36, 1);
   backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .ios-push-enter-active {
   z-index: 6;
-  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.16);
+  border-left: 0.5px solid var(--hairline);
 }
 .ios-push-leave-active {
   z-index: 4;
@@ -974,8 +986,7 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   transform: translate3d(100%, 0, 0);
 }
 .ios-push-leave-to {
-  transform: translate3d(-28%, 0, 0);
-  opacity: 0.86;
+  transform: translate3d(-18%, 0, 0);
 }
 
 .ios-pop-enter-active {
@@ -983,25 +994,33 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
 }
 .ios-pop-leave-active {
   z-index: 6;
-  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.16);
+  border-left: 0.5px solid var(--hairline);
 }
 .ios-pop-enter-from {
-  transform: translate3d(-28%, 0, 0);
-  opacity: 0.86;
+  transform: translate3d(-18%, 0, 0);
 }
 .ios-pop-leave-to {
   transform: translate3d(100%, 0, 0);
 }
 
-.ios-instant-enter-active,
+/* True 0ms Apple Music UITabBar instant switch (ZERO 90ms dip-to-canvas opacity flash!) */
+.ios-instant-enter-active {
+  position: absolute !important;
+  inset: 0;
+  z-index: 4;
+  transition: none !important;
+  opacity: 1 !important;
+}
 .ios-instant-leave-active {
   position: absolute !important;
   inset: 0;
-  transition: opacity 90ms ease;
+  z-index: 1;
+  display: none !important;
+  transition: none !important;
 }
 .ios-instant-enter-from,
 .ios-instant-leave-to {
-  opacity: 0;
+  opacity: 1 !important;
 }
 
 /* Constant-Opaque Root Tab Transition: outgoing page stays solid 1.00 underneath while incoming page lifts smoothly on top (ZERO background flash!) */
@@ -1061,7 +1080,16 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
-  transition: transform 240ms var(--spring-ease);
+  transition: transform 240ms var(--spring-ease), background-color 140ms ease, box-shadow 140ms ease;
+}
+/* FlClash / iOS 26 Switch transient clear droplet lens while pressed */
+.ios-switch:active:not(:disabled)::after {
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24), inset 0 1px 1.5px rgba(255, 255, 255, 0.96);
+  transform: scale(1.16, 0.94);
+}
+.ios-switch:checked:active:not(:disabled)::after {
+  transform: translateX(20px) scale(1.16, 0.94);
 }
 .ios-switch:checked {
   background: #34c759;
