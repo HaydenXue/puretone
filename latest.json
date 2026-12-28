@@ -1,14 +1,18 @@
 {
-  "version": "2.8.6",
-  "tag": "v2.8.6",
+  "version": "2.9.0",
+  "tag": "v2.9.0",
   "channel": "stable",
   "prerelease": false,
-  "title": "弥音 · MELUNE v2.8.6",
-  "publishedAt": "2026-12-21",
-  "releaseNotes": "### 旗舰音质直通 · 全厂商灵动岛与锁屏歌词 · 「弥音一起听」 · 6 款高定歌词海报 · 七块屏正式版\n\n#### 旗舰音频与硬件直通\n- **三端原生独占 / USB DAC 位精确直通**：Windows WASAPI 独占模式、macOS CoreAudio Hog Mode 与 Android 14+ USB DAC 位精确直通（`MIXER_BEHAVIOR_BIT_PERFECT`）全面就绪，开启后自动旁路软件 DSP 并实时展示真实采样率与位深信号链。\n- **自定义音源脚本高音质满血适配（同步发布「自定音源 v1.0.3」）**：完整补齐标准 LX v2 `_types` 多音质哈希映射、多歌手名规范化与加密流（`ekey`/`.mflac`）自动跳过回落，彻底解决导入第三方 LX 脚本后高音质降级为 128k 的问题。\n\n#### 全厂商灵动岛、原子随身听与锁屏实时歌词\n- **零 Root 智能分级实时歌词（Issue #65）**：ColorOS 流体云、OriginOS 原子岛与 Flyme 继续走原生整段 LRC 滚动协议；HyperOS 4 / MagicOS / One UI 等系统在播放时自动通过平台 `MediaSession` 副标题向超级岛展开卡与锁屏媒体卡推送实时歌词（绝不替换媒体项、进度条零跳动，暂停即刻还原歌手名），同时完整兼容 SuperLyric / HyperLyric 扩展模块。\n- **vivo 原子岛 / 原子随身听满血适配**：完整支持实时进度条、整段 LRC 歌词、红心双向同步、480px 封面以及「当前播放 / 我喜欢 / 本地音乐」三大列表（彻底修复列表副标题显示 `null`）。\n\n#### 一起听、封面视界与创意分享\n- **官方可选插件「弥音一起听 · 众乐房」**：全新封面流光液态玻璃舞台与顶部「灵动岛」轻盈同步胶囊，支持广场发现、房号互通直连（兼容酷狗概念版/EchoMusic 房间）、房主控场、点歌审核与实时弹幕，未安装时主程序零入口保持极简。\n- **纯 GPU 120Hz 单画布 3D 封面流 & 黑胶时钟屏保**：重写 3D CoverFlow 为纯 `<canvas>` 透视渲染零闪屏，同步优化手机端封面矩阵密度、捏合缩放与床头黑胶时钟屏保（支持 60 秒 OLED 防烧屏微移）。\n- **6 款高定歌词海报工坊 & 听歌小票**：精选打磨 **流光玻璃 / 黑胶唱片 / 拍立得 / 电影剧照 / 透明 CD 盒 / 演出票根** 六套零重复模板（支持 `3:4` / `9:16` / `1:1`），搭配可视化微缩卡片选择器与个人中心热敏「听歌小票」。\n- **专属 `.melune` 离线插件包**：插件导出与合集备份统一采用 `.melune` 格式，支持多端文件关联一键打开与安全确认直装，保留兼容旧版 `.json` 备份。\n\n#### 系统稳定性与社区高频修复\n- **修复开关 VPN 后「当前无网络连接」横幅卡死（Issue #66）**：新增 Android 原生 `ConnectivityManager` 监听（显式放行 `TRANSPORT_VPN`），并对 WebView 误报离线加入防抖二次核验及任意 HTTP 响应自动自愈。\n- **修复 HyperOS 4 冷启动状态栏图标颜色异常（Issue #67）**：为浅/深色启动主题补齐 `windowLightStatusBar`，并在闪屏退场、首帧落地、恢复前台与窗口获焦时持续锁定正确状态栏色调。\n- **全量视觉与体验精修**：修复外语歌曲缺失中文翻译、HyperOS 4 歌词页弹出浮层撕裂、选中按钮变黑块、手机端「听歌洞察」顶部挤压重叠、「我喜欢」封面未随最新红心更新、以及本地音乐 6 项排序与内嵌封面统计；关于页内置官方交流群（`1136216873`）与通知群（`1140527028`）。\n\n---",
-  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.8.6",
-  "apkFileName": "MELUNE-v2.8.6-release.apk",
-  "apkSizeBytes": 11112513,
-  "apkSha256": "21ab7823b2cc742773da51440d7afdde1251f9a0bdea601cef95970c9d34acab",
-  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.8.6/MELUNE-v2.8.6-release.apk"
+  "title": "弥音 · MELUNE v2.9.0",
+  "publishedAt": "2026-12-28",
+  "releaseNotes": "### 弥音 v2.9.0 七块屏全平台正式版 · 纯 GPU 合成 DOM 逐字歌词彻底根治消失 · 双通道真水滴液态玻璃 · 全端零闪烁原生切页与冷启动返回根治 · 纯净独立 Android TV 版（32/64 位通用内置接力）· 后台超低功耗与社区生态共建（Issues #84 / #103–#118）\n\n#### 1. 全新纯 GPU 合成层 DOM 逐字歌词引擎（彻底根治歌词偶发永久消失 & 显著降低播放 CPU）\n- **告别 `<canvas>` 离屏 FBO 回收**：全面重构 `KrcLyricsView` 为静态 DOM 行列表 + 单 120Hz `rAF` 驱动 `translate3d` 弹簧滚动 + 当前行双层矢量 `clip-path` 逐字卡拉 OK 扫色，零 `<canvas>`、零 `mask-image`、零重排、零长音重影，物理级杜绝后台/锁屏切回后歌词永久空白只能重启恢复的顽疾，并彻底治愈 PC 侧边栏歌词卡顿（Issue `#113`）与低端机 PPT 掉帧（Issue `#107`）；\n- **非破坏式原子歌词重载锁**：跨源补齐歌词期间绝不先清空现有歌词，仅在新歌词有效且完整时无缝热切换；顶栏常驻 `译 / 音` 快捷开关、新增「自动隐藏词曲/制作人员信息」（默认开启），全屏舞台支持原位浏览与发表评论。\n\n#### 2. iOS 27 / macOS Tahoe 双通道真水滴液态玻璃 & 全端零闪烁动效体系\n- **双通道「锐利通透 + 柔焦 bokeh」Snell 水滴折射**：SVG `<filter>` 内置 `<feGaussianBlur edgeMode=\"duplicate\">` 与 `<feComposite operator=\"arithmetic\">` 双通道混合，手机端呈现水滴滴落屏幕般的通透棱镜折射，PC 端 70px 宽悬浮底栏兼具外缘弯曲折射与柔雾防透底清晰度（Issue `#110`）；\n- **指尖压感光晕与全局后台冻结**：手机底栏滑块与 PC 悬浮底栏新增指尖压感光晕、拖滑抬升放大与系统开关按下透明水滴镜质感；切入后台时全局冻结流光动画（`html.is-app-hidden`），叠加 Rust 音频引擎后台动态降频与暂停闲置频谱 FFT，后台挂机 CPU 降至 `< 0.5%`（Issue `#105`）；\n- **双保险根治冷启动返回失效（Issue `#118`）与 Apple Music 0ms 零闪烁切页（Issue `#112`）**：主页直接挂载于 `/` 路径消除 Chromium WebView 手势前重定向拦截，配合 `safeRouterBack()` 85ms 兜底守护，彻底解决冷启动进入详情页后返回键与侧滑无响应；根底栏与 PC 侧栏真正 0ms 瞬切，手机二级页 240ms 纯 GPU 推拉零闪烁；偏好设置重构为 5 栏等宽零闪烁 GPU 滑块导航，PC 主画布与右侧检查器移除全屏长条模糊并升级 4 标签常驻 `v-show`。\n\n#### 3. 纯净独立 Android TV 专享版（`com.xhd2005.puretone.tv` · 「弥音 TV」）\n- **独立双包 & 32/64 位纯 DEX 通用**：与手机/平板/车机通用包独立并行安装，TV 独立包零 `.so` 纯 DEX 原生兼容 32 位与 64 位 Android 6.0+ 电视盒子；内置深色 `#080B14` 启动页与第 0 帧同步形态识别，退出时同步彻底停止后台播放服务（Issues `#104` / `#106`）；\n- **开箱即用客厅沉浸体验（Issue `#114`）**：原生内置「弥音接力」手机扫码点歌与无线遥控（零插件）、严格适配 5% Overscan 防超屏、内置 10 英尺遥控器 26 字母虚拟键盘与 D-Pad OTA 更新；KTV 歌词大屏去除多余「返回主页」按钮，遥控器菜单键（`KEYCODE_MENU`）与上方向键直达「音质与音效」。\n\n#### 4. 播放页高频体验打磨、双轨防重音与开放插件生态\n- **竖屏播放页高频功能回归（Issue `#117`）与极简去噪**：恢复音质徽标旁「副歌直达」药丸、左上角对称「封面视界」入口与长按高清封面 `450ms` 预览并「保存到系统相册」；3D 封面流升级 Apple Studio 氛围画廊并支持 60Hz 真重力倾斜滚动；评论页去除重复「详情」标签与信号链路卡片；\n- **原生双轨互锁与全端稳定加固**：Android 交叉淡入淡出加入硬互斥闸门根治 MagicOS 11 双歌重叠播放；Windows 外部链接与目录 IPC 全面异步非阻塞化防假死；明确标注 Android 14+ USB DAC 位完美直通（Issue `#111`）、统一 Windows 中文名「弥音」（Issue `#103`）、五端设备精准识别（Issue `#108`）、大陆免梯子 7 节点测活更新加速（Issue `#109`）；\n- **官方插件生态精简升级**：官方仓精选 10 款零冲突核心扩展，升级「自定音源 `v2.0.0`」（LX v2 / MusicFree / 通用 HTTP API、`zlib` 真解压与五级歌词瀑布流）与「扩展可用音源」实时诊断弹窗，支持扩展多选批量管理。\n\n#### 5. 社区贡献合并与诚挚致谢\n- 感谢 **`@heyiWF`**（PR `#102`，Issue `#84`）：贡献 Android 原生局域网 UPnP / DLNA 音频投放能力；\n- 感谢 **`@CandiceLuo123`**（PR `#119`）：完成 `AudioEngineSettingsPanel` USB 独占模式文案简体/繁体/英文全量本地化；\n- 感谢 **`@angting-ai`**（PR `#121`）：完成 PC 桌面端扩展管理中心（`DesktopPluginsView`）全面多语言与繁体中文本地化。\n\n---",
+  "htmlUrl": "https://github.com/HaydenXue/puretone/releases/tag/v2.9.0",
+  "apkFileName": "MELUNE-v2.9.0-release.apk",
+  "apkSizeBytes": 11555915,
+  "apkSha256": "3e02b8f77b5e4b61ccaf34c39a914a1d07ca1c34307e00333a17d75a46bd2675",
+  "githubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.9.0/MELUNE-v2.9.0-release.apk",
+  "tvApkFileName": "MELUNE-v2.9.0-TV.apk",
+  "tvApkSizeBytes": 11555325,
+  "tvApkSha256": "4224c749add20fde908326536ccbe626446d97d22c9a1d9a1e27a7a7a5ad0a66",
+  "tvGithubDownloadUrl": "https://github.com/HaydenXue/puretone/releases/download/v2.9.0/MELUNE-v2.9.0-TV.apk"
 }
