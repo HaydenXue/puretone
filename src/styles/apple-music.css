@@ -625,6 +625,15 @@ html[data-liquid-glass="off"] .lg-sheet-panel {
 .am-hscroll::-webkit-scrollbar {
   display: none;
 }
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
 
 .am-tap {
   transition: transform 210ms var(--spring-pop), opacity 140ms ease;
