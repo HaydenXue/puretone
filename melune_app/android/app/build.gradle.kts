@@ -5,7 +5,7 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val parentKeystorePropsFile = file("../../../melune-v280-wt/android/keystore.properties")
+val parentKeystorePropsFile = file("../../../../melune-v280-wt/android/keystore.properties")
 val ksProps = Properties()
 if (parentKeystorePropsFile.exists()) {
     parentKeystorePropsFile.inputStream().use { ksProps.load(it) }
@@ -13,7 +13,7 @@ if (parentKeystorePropsFile.exists()) {
 val ksPathRaw = ksProps.getProperty("storeFile", "")
 val resolvedKsFile = if (ksPathRaw.isNotBlank()) {
     val f = file(ksPathRaw)
-    if (f.exists()) f else file("../../../melune-v280-wt/android/app/$ksPathRaw")
+    if (f.exists()) f else file("../../../../melune-v280-wt/android/app/$ksPathRaw")
 } else null
 val hasLocalSigning = resolvedKsFile != null && resolvedKsFile.exists() && ksProps.getProperty("storePassword", "").isNotBlank()
 
