@@ -1,0 +1,1895 @@
+/* =============================================================================
+ * MELUNE · HarmonyOS 7.0 沉浸光感（Immersive Light Sense）v2
+ *
+ * v1 的问题（真机暗色截图复盘）：
+ *   1. 胶囊 / 底栏有一圈整圈白色描边，像贴了张白框，廉价；
+ *   2. 玻璃填充偏"奶白/暗块"，身后内容折射不出来，没有通透感；
+ *   3. 选中态是块大白，把外框撑破，边界很脏。
+ *
+ * v2 的光学模型改回真实的玻璃分层：
+ *   折射层（强 blur + 高饱和 + 提亮）→ 染色层（上亮下沉的渐变）
+ *   → 抛光层（只有顶部一道 1px 镜面高光 + 内侧微光，不再整圈描边）
+ *   → 投影层（大范围柔和外阴影，玻璃才有离地感）
+ * ========================================================================== */
+
+html.hos-immersive {
+  /* ---- 材质厚度档位（v16 全线下调：模糊半径是按"面积 × 半径"吃 GPU 的，
+   * 14/20/26/30/34 在真机上滚动时明显掉帧，收到 10/14/18/22/24 观感几乎不变，
+   * 因为通透档真正的玻璃感来自描边与折光，而不是把身后内容糊得更狠。） ---- */
+  --hos-blur-ultra-thin: 10px;
+  --hos-blur-thin: 14px;
+  --hos-blur-regular: 18px;
+  --hos-blur-thick: 22px;
+  --hos-blur-liquid: 24px; /* 只给底部播控条这一层 */
+  --hos-sat: 1.75;
+  --hos-sat-liquid: 1.9;
+  --hos-bright: 1.04;
+
+  /* ---- 染色层：定稿 13%，超过 25% 就发灰像塑料膜 ----
+   * 通透感来自"模糊 + 边缘那一道光"，不来自把玻璃刷白。 */
+  --hos-veil: rgba(255, 255, 255, 0.12);
+  --hos-fill: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.115) 46%,
+    rgba(250, 252, 255, 0.095) 100%
+  );
+  --hos-fill-strong: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.20) 0%,
+    rgba(255, 255, 255, 0.145) 46%,
+    rgba(249, 251, 255, 0.115) 100%
+  );
+
+  /* ---- 抛光层：一道 0.6px 内描边 + 顶部 1px 镜面，不做整圈白框 ---- */
+  --hos-edge:
+    inset 0 0 0 0.6px rgba(255, 255, 255, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+
+  /* ---- 投影层：浅色画布下用冷调低透明度，黑投影会脏 ---- */
+  --hos-shadow:
+    0 18px 40px -18px rgba(18, 28, 62, 0.28),
+    0 2px 8px rgba(18, 28, 62, 0.08);
+
+  /* ---- 材质流光：v2 的 .44 白扫过太抢，压到 .24 ---- */
+  --hos-sheen: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 26%,
+    rgba(255, 255, 255, 0.16) 41%,
+    rgba(255, 255, 255, 0.24) 47%,
+    rgba(255, 255, 255, 0.14) 54%,
+    rgba(255, 255, 255, 0) 76%
+  );
+
+  /* ---- 页面光场 ---- */
+  --hos-canvas: #eaeeF9;
+  --hos-light-1: rgba(96, 136, 255, 0.34);
+  --hos-light-2: rgba(152, 112, 255, 0.26);
+  --hos-light-3: rgba(74, 202, 192, 0.20);
+
+  /* ---- 动效 ---- */
+  --hos-spring: cubic-bezier(0.2, 1.28, 0.34, 1);
+  --hos-press-scale: 0.964;
+
+  /* ---- 画布与卡片：半透明化，让光场透出来 ---- */
+  --bg-canvas: #eaeeF9;
+  --bg-card: rgba(255, 255, 255, 0.70);
+  --bg-grouped: rgba(245, 248, 255, 0.62);
+  --rank-card-bg: rgba(255, 255, 255, 0.78);
+  --rank-card-border: rgba(255, 255, 255, 0.55);
+  --rank-card-shadow:
+    0 12px 28px rgba(24, 38, 84, 0.09),
+    0 0.5px 2px rgba(24, 38, 84, 0.05);
+}
+
+html.hos-immersive.dark {
+  --hos-sat: 1.85;
+  --hos-bright: 1.06;
+
+  /* 暗色玻璃：不是纯黑，而是带一点冷灰的通透烟灰，让封面颜色透上来 */
+  --hos-veil: rgba(10, 12, 18, 0.22);
+  --hos-fill: linear-gradient(
+    180deg,
+    rgba(58, 66, 92, 0.34) 0%,
+    rgba(22, 26, 38, 0.28) 48%,
+    rgba(10, 12, 18, 0.34) 100%
+  );
+  --hos-fill-strong: linear-gradient(
+    180deg,
+    rgba(70, 80, 110, 0.40) 0%,
+    rgba(24, 28, 40, 0.32) 46%,
+    rgba(10, 12, 18, 0.38) 100%
+  );
+
+  --hos-edge:
+    inset 0 0 0 0.6px rgba(255, 255, 255, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+
+  --hos-shadow:
+    0 18px 40px -18px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+
+  --hos-sheen: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 26%,
+    rgba(255, 255, 255, 0.10) 41%,
+    rgba(255, 255, 255, 0.16) 47%,
+    rgba(255, 255, 255, 0.10) 54%,
+    rgba(255, 255, 255, 0) 76%
+  );
+
+  --hos-canvas: #05060a;
+  --hos-light-1: rgba(84, 120, 255, 0.30);
+  --hos-light-2: rgba(150, 108, 255, 0.22);
+  --hos-light-3: rgba(52, 182, 176, 0.16);
+
+  --bg-canvas: #05060a;
+  --bg-card: rgba(26, 29, 42, 0.70);
+  --bg-grouped: rgba(22, 25, 36, 0.58);
+  --rank-card-bg: rgba(28, 31, 44, 0.72);
+  --rank-card-border: rgba(255, 255, 255, 0.09);
+  --rank-card-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.45),
+    0 0.5px 2px rgba(0, 0, 0, 0.30);
+}
+
+/* ---------------------------------------------------------------- 画布与光场
+ * 主题脚本会往 <html> 写内联 background-color（#fff / #000），
+ * 内联优先级高于样式表，所以这里必须 !important 才能换成带光感的画布色。 */
+html.hos-immersive {
+  background-color: var(--hos-canvas) !important;
+}
+
+html.hos-immersive body,
+html.hos-immersive #app {
+  background-color: transparent;
+}
+
+html.hos-immersive body::before {
+  content: '';
+  position: fixed;
+  top: -14vmax;
+  right: -14vmax;
+  bottom: -14vmax;
+  left: -14vmax;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(38vmax 38vmax at 16% 6%, var(--hos-light-1) 0%, transparent 62%),
+    radial-gradient(34vmax 34vmax at 86% 10%, var(--hos-light-2) 0%, transparent 60%),
+    radial-gradient(46vmax 46vmax at 52% 98%, var(--hos-light-3) 0%, transparent 66%);
+  /* v16 性能：原来的 hos-light-drift 让这块全屏光场一直在慢慢动，
+   * 而它恰好是整屏所有 backdrop-filter 的"背景源"—— 光场一动，
+   * 底栏 / 播控条 / 面板每一帧都得重新采样重算一次模糊，等于给每一层玻璃
+   * 都挂了一个永久 60fps 的额外任务，这才是滚动和滑动掉帧的主因。
+   * 现在光场固定不动，玻璃只在内容真的滚动时才重算。 */
+  will-change: auto;
+  contain: layout paint;
+}
+
+html.hos-immersive #app {
+  position: relative;
+  z-index: 1;
+}
+
+/* 各页根容器铺满 --bg-canvas，会盖住光场，置透明让光透出来。
+ * 但吸顶条（sticky-bar / .search-sticky / 带 sticky 的容器）必须保留底色：
+ * 它们是压住滚动内容的，一起刷透明就会出现文字从搜索框、筛选胶囊之间穿过去。 */
+html.hos-immersive [class*='bg-[var(--bg-canvas)]']:not(.sticky):not(.sticky-bar):not(.search-sticky) {
+  background-color: transparent;
+}
+
+html.hos-immersive.np-dark-backdrop body::before {
+  opacity: 0.45;
+}
+
+@keyframes hos-light-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(1.6%, -1.2%, 0) scale(1.04);
+  }
+  100% {
+    transform: translate3d(-1.4%, 1.4%, 0) scale(1.02);
+  }
+}
+
+/* ------------------------------------------------- 悬浮导航 / 胶囊 / 迷你播放器
+ * 关键差异：border-color 透明，视觉边界只靠顶部镜面高光，不再整圈白框。 */
+html.hos-immersive .lg-tabbar,
+html.hos-immersive .lg-capsule,
+html.hos-immersive .lg-miniplayer,
+html.hos-immersive .mini-pill,
+html.hos-immersive .lg-dialog-card {
+  border-color: transparent;
+  background-color: var(--hos-veil);
+  background-image: var(--hos-sheen), var(--hos-fill-strong);
+  background-size: 220% 100%, 100% 100%;
+  background-position: 0% 0, 0 0;
+  background-repeat: no-repeat;
+  -webkit-backdrop-filter: blur(var(--hos-blur-thick)) saturate(var(--hos-sat)) brightness(var(--hos-bright));
+  backdrop-filter: blur(var(--hos-blur-thick)) saturate(var(--hos-sat)) brightness(var(--hos-bright));
+  box-shadow: var(--hos-edge), var(--hos-shadow);
+  /* v16 性能：撤掉 hos-material-flow（背景位移循环）。
+   * 它每帧都要重画一遍渐变，而元素本身带 backdrop-filter，
+   * 重画就等于强制重算模糊 —— 一块常驻玻璃在待机时也吃掉一整帧预算。
+   * 流光改成固定的一道静态斜光，观感几乎不变，成本归零。 */
+  transition:
+    transform 280ms var(--hos-spring),
+    box-shadow 240ms ease,
+    background-color 240ms ease;
+}
+
+/* 底栏比胶囊再实一点，保证图标与文字在花色封面上依然清晰（v3 从 .42 收窄到 .16，
+ * 靠模糊和描边撑可读性，不靠刷白——.42 在真机上是"一块奶白板"） */
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+html.hos-immersive.dark .lg-tabbar {
+  background-color: rgba(9, 11, 17, 0.30);
+}
+
+/* 选中态：一层薄薄的高光块，不再是一整块白 */
+html.hos-immersive .lg-active-pill {
+  background-color: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.72),
+    0 2px 8px rgba(24, 38, 84, 0.10);
+}
+
+html.hos-immersive.dark .lg-active-pill {
+  background-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.22),
+    0 2px 10px rgba(0, 0, 0, 0.30);
+}
+
+html.hos-immersive .lg-capsule:active,
+html.hos-immersive .lg-tabbar:active,
+html.hos-immersive .lg-dialog-card:active {
+  transform: scale(var(--hos-press-scale));
+  box-shadow:
+    var(--hos-edge),
+    inset 0 0 28px rgba(255, 255, 255, 0.22),
+    0 10px 22px rgba(22, 34, 72, 0.14);
+}
+
+/* ============================================================================
+ * 底部播控条 · 第三档「液态玻璃」（2026-12-26 定稿）
+ * ----------------------------------------------------------------------------
+ * 为什么全站只给这一层第三档：
+ *   1. 它常驻、量一块、悬浮在滚动内容之上 —— "玻璃有没有厚度"最容易被看见的地方；
+ *   2. backdrop-filter 每加一层就是一个合成层，第二层第三档就会把首屏预算吃光。
+ * 与第二档的差别只有四件事：模糊更深（34）、饱和更高（190）、底色更薄（10%）、
+ *   描边 .7px 且上下不同亮度（像一片有厚度的曲面边缘，而不是一根亮线），
+ *   外加一道顶部镜面高光——它跟着手指走（见 harmony-glass.ts）。
+ * 折射：--lg-refract-filter 由 useOpticalGlassLens 挂在元素上，
+ *   有值就用真折射（SVG feDisplacementMap），没值退回纯 blur，绝不会变成"没有模糊"。
+ * ========================================================================== */
+html.hos-immersive .mini-pill {
+  background-color: rgba(255, 255, 255, 0.10);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 38%),
+    var(--hos-sheen);
+  background-size:
+    100% 100%,
+    220% 100%;
+  background-position:
+    0 0,
+    -30% 0;
+  background-repeat: no-repeat;
+  border-color: transparent;
+  -webkit-backdrop-filter: var(--lg-refract-filter, blur(var(--hos-blur-liquid)))
+    saturate(var(--hos-sat-liquid)) brightness(1.05);
+  backdrop-filter: var(--lg-refract-filter, blur(var(--hos-blur-liquid)))
+    saturate(var(--hos-sat-liquid)) brightness(1.05);
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+    0 20px 44px -20px rgba(16, 26, 58, 0.42),
+    0 3px 10px rgba(16, 26, 58, 0.12);
+  /* v16：迷你条的流光也停下来（理由同上：背景位移会强制重算 backdrop 模糊） */
+}
+
+html.hos-immersive.dark .mini-pill {
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0) 40%),
+    var(--hos-sheen);
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.40),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    0 20px 44px -20px rgba(0, 0, 0, 0.72),
+    0 3px 10px rgba(0, 0, 0, 0.38);
+}
+
+/* 镜面高光：默认停在左上（iOS 26 的方向性 rim），手指按上去会移过去 */
+html.hos-immersive .mini-pill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    130px 78px at var(--hos-spec-x, 24%) var(--hos-spec-y, 0%),
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.08) 46%,
+    rgba(255, 255, 255, 0) 74%
+  );
+  opacity: var(--hos-spec-o, 1);
+  transition: opacity 260ms ease;
+  /* v16 性能：去掉 mix-blend-mode: screen。混合模式会让 ArkWeb 为这一层
+   * 额外开一次离屏合成；淡淡的一层白色直接用普通叠加就够亮。 */
+}
+
+/* 按下去的时候玻璃"压薄"一点：高光收、投影收，手感才跟得上 */
+html.hos-immersive .mini-pill:active::after {
+  opacity: 0.55;
+}
+
+html.hos-immersive .mini-pill:active {
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, 0.52),
+    inset 0 0 22px rgba(255, 255, 255, 0.18),
+    0 10px 24px -14px rgba(16, 26, 58, 0.36);
+}
+
+/* ------------------------------------------------- 播放页播控 dock（LIQUID） */
+/* 原来播放页底部是"散装按钮"：三个 56px 圆键 + 一排 46×38 工具键，全部透明底，
+ * 落在模糊封面上没有边界，看起来像贴纸。这里把它们收进同一条玻璃 dock：
+ * 参数与 .mini-pill 同源（34 / 190 / .10 / .7px 双层描边），只把镜面高光换成静态的，
+ * 因为播放页本身已经在动（封面 + 流体背景），再叠跟随高光会显脏。 */
+html.hos-immersive .np-dock {
+  position: relative;
+  margin: 6px 0 0;
+  padding: 4px 10px 2px;
+  border-radius: 26px;
+  background-color: rgba(255, 255, 255, 0.10);
+  /* 不叠 --hos-sheen：那道流光在深色背景上会显出一条斜向亮带，dock 面积大、很扎眼 */
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0) 42%);
+  background-repeat: no-repeat;
+  -webkit-backdrop-filter: var(--lg-refract-filter, blur(var(--hos-blur-liquid)))
+    saturate(var(--hos-sat-liquid)) brightness(1.05);
+  backdrop-filter: var(--lg-refract-filter, blur(var(--hos-blur-liquid)))
+    saturate(var(--hos-sat-liquid)) brightness(1.05);
+  /* v17 · 去掉整圈描边（2026-12-28 真机反馈：播控这条"框"不好看）
+   * 原来第一层 inset 0 0 0 0.7px 把整个矩形描了一圈，落在彩色封面上就是一根
+   * 明显的边线。玻璃的厚度感交给顶面折光 / 底面回光 / 内侧泛光 + 落影，
+   * 边界不再有线。页签栏、迷你胶囊不动。 */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+    0 18px 40px -20px rgba(16, 26, 58, 0.42),
+    0 3px 10px rgba(16, 26, 58, 0.12);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+html.hos-immersive.dark .np-dock {
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0) 44%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.40),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    0 18px 40px -20px rgba(0, 0, 0, 0.72),
+    0 3px 10px rgba(0, 0, 0, 0.38);
+}
+
+/* dock 内不再各带上下外边距，改由 dock 的 padding 统一控制节奏 */
+html.hos-immersive .np-dock .np-transport {
+  margin: 0;
+  padding: 2px 0 0;
+}
+
+html.hos-immersive .np-dock .np-footer-bar {
+  min-height: 40px;
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.10);
+}
+
+html.hos-immersive.dark .np-dock .np-footer-bar {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+/* 主键在 dock 里要有个"按钮"的实体感：一圈更亮的玻璃托底，副键仍是裸图标 */
+html.hos-immersive .np-dock .np-play-btn {
+  width: 54px;
+  height: 54px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.56),
+    0 6px 16px -8px rgba(16, 26, 58, 0.45);
+}
+
+html.hos-immersive .np-dock .np-play-btn:active {
+  background: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, 0.62),
+    inset 0 2px 10px rgba(255, 255, 255, 0.20),
+    0 4px 10px -8px rgba(16, 26, 58, 0.40);
+}
+
+/* dock 里工具键的选中态原本是"整块白底 + 黑图标"，在玻璃上太跳，改成薄白玻璃 + 白图标 */
+html.hos-immersive .np-dock .np-tool-btn.is-on {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 0.6px rgba(255, 255, 255, 0.34);
+}
+
+/* ------------------------------------------------------- 弹层 / 面板（REGULAR） */
+html.hos-immersive .lg-sheet-panel {
+  border-top-color: transparent;
+  background-color: var(--hos-veil);
+  background-image: var(--hos-fill);
+  -webkit-backdrop-filter: blur(var(--hos-blur-regular)) saturate(var(--hos-sat)) brightness(var(--hos-bright));
+  backdrop-filter: blur(var(--hos-blur-regular)) saturate(var(--hos-sat)) brightness(var(--hos-bright));
+  box-shadow:
+    0 -1px 0 rgba(255, 255, 255, 0.55) inset,
+    0 -22px 52px rgba(16, 26, 56, 0.22);
+}
+
+html.hos-immersive.dark .lg-sheet-panel {
+  box-shadow:
+    0 -1px 0 rgba(255, 255, 255, 0.10) inset,
+    0 -24px 56px rgba(0, 0, 0, 0.62);
+}
+
+/* ------------------------------------------------------------ 吸顶标题栏（THIN） */
+html.hos-immersive .sticky-glass {
+  background-color: var(--hos-veil);
+  background-image: linear-gradient(180deg, var(--hos-fill-strong) 0%, var(--hos-fill) 100%);
+  -webkit-backdrop-filter: blur(var(--hos-blur-thin)) saturate(var(--hos-sat)) brightness(var(--hos-bright));
+  backdrop-filter: blur(var(--hos-blur-thin)) saturate(var(--hos-sat)) brightness(var(--hos-bright));
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 -0.5px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* ------------------------------------------------------------ 触点光晕 / 弹性 */
+html.hos-immersive .lg-spotlight-surface {
+  transition: transform 300ms var(--hos-spring);
+}
+
+html.hos-immersive .lg-spotlight-surface.lg-spot-pressed {
+  transform: scale(var(--hos-press-scale));
+}
+
+html.hos-immersive .lg-spotlight-surface::before {
+  background: radial-gradient(
+    circle var(--lg-spot-r, 120px) at var(--lg-spot-x, 50%) var(--lg-spot-y, 50%),
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.09) 44%,
+    rgba(255, 255, 255, 0) 78%
+  );
+}
+
+html.hos-immersive .lg-specular-rim {
+  box-shadow:
+    var(--hos-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.66),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.20);
+}
+
+html.hos-immersive .lg-fluid-btn,
+html.hos-immersive .lg-active-pill {
+  transition:
+    transform 240ms var(--hos-spring),
+    box-shadow 220ms ease,
+    background-color 220ms ease;
+}
+
+html.hos-immersive .lg-fluid-btn:active {
+  transform: scale(0.972);
+  box-shadow: inset 0 0 18px rgba(255, 255, 255, 0.26);
+}
+
+/* 内容卡片：只补极轻的镜面边，不改底色，保证文字对比度 */
+html.hos-immersive [class*='rank-card'] {
+  box-shadow:
+    var(--rank-card-shadow, var(--hos-shadow)),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
+}
+
+html.hos-immersive.dark [class*='rank-card'] {
+  box-shadow:
+    var(--rank-card-shadow, var(--hos-shadow)),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.10);
+}
+
+@keyframes hos-material-flow {
+  0% {
+    background-position: -30% 0, 0 0;
+  }
+  100% {
+    background-position: 130% 0, 0 0;
+  }
+}
+
+/* 系统开启"减弱动效"时保持静态材质 */
+@media (prefers-reduced-motion: reduce) {
+  html.hos-immersive .lg-tabbar,
+  html.hos-immersive .lg-capsule,
+  html.hos-immersive .lg-miniplayer,
+  html.hos-immersive .mini-pill,
+  html.hos-immersive .lg-dialog-card,
+  html.hos-immersive body::before {
+    animation: none;
+  }
+
+  /* v15：光感档的折光带也跟着停（系统开了减弱动效就别再漂） */
+  html.hos-immersive.hos-glass-crystal .lg-tabbar::before {
+    animation: none;
+  }
+
+  html.hos-immersive .lg-capsule:active,
+  html.hos-immersive .lg-tabbar:active,
+  html.hos-immersive .lg-spotlight-surface.lg-spot-pressed {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+   返回 / 进入的页面过渡 v3.1（2026-12-25）
+   ----------------------------------------------------------------------------
+   问题：旧版 ios-push / ios-pop 同时动 transform + 两层 opacity（0.86 交叉淡入），
+   全屏玻璃两次合成后中段会“发灰闪一下”，再加 t=0 硬弹出的 -14px/40px 投影，
+   观感就是“一下跳过去、很生硬”。
+   改法：
+   1) 只动 transform，不做交叉淡入 —— 两层都是不透明页面，位移视差本身就是 iOS 语言；
+   2) 投影改成低透明度、且在 active 阶段一开始就存在（不再从无到有突变）；
+   3) 缓动换成减速曲线 cubic-bezier(.36,.5,.1,1)（起步更缓），时长 620ms（返回）/ 660ms（进入）——先把节奏放慢，再谈手感；
+   4) 给层加 contain / will-change，避免整页重排，减少掉帧。
+   ============================================================================ */
+
+html.hos-immersive .ios-push-enter-active,
+html.hos-immersive .ios-push-leave-active,
+html.hos-immersive .ios-pop-enter-active,
+html.hos-immersive .ios-pop-leave-active {
+  position: absolute !important;
+  inset: 0;
+  backface-visibility: hidden;
+  will-change: transform;
+  contain: layout paint style;
+  transition: transform 660ms cubic-bezier(0.36, 0.5, 0.1, 1);
+}
+
+html.hos-immersive .ios-pop-enter-active,
+html.hos-immersive .ios-pop-leave-active {
+  transition-duration: 620ms;
+}
+
+/* 推入：新页从右侧盖上来，旧页后撤 30% 并轻微压暗（用独立遮罩层，不动整层透明度） */
+html.hos-immersive .ios-push-enter-active {
+  z-index: 6;
+  box-shadow: -18px 0 34px rgba(0, 0, 0, 0.1);
+}
+
+html.hos-immersive .ios-push-leave-active {
+  z-index: 4;
+}
+
+html.hos-immersive .ios-push-enter-from {
+  transform: translate3d(100%, 0, 0);
+}
+
+html.hos-immersive .ios-push-leave-to {
+  transform: translate3d(-30%, 0, 0);
+  opacity: 1;
+}
+
+/* 返回：当前页在上层向右滑走，上一页从左侧 30% 处追上来（iOS 经典视差） */
+html.hos-immersive .ios-pop-leave-active {
+  z-index: 6;
+  box-shadow: -18px 0 34px rgba(0, 0, 0, 0.1);
+}
+
+html.hos-immersive .ios-pop-enter-active {
+  z-index: 4;
+}
+
+html.hos-immersive .ios-pop-enter-from {
+  transform: translate3d(-30%, 0, 0);
+  opacity: 1;
+}
+
+html.hos-immersive .ios-pop-leave-to {
+  transform: translate3d(100%, 0, 0);
+}
+
+/* 侧滑返回提交后：不再用 90ms 的硬切，改成“上一页轻轻追上来”的 260ms 收尾 */
+html.hos-immersive .ios-instant-enter-active {
+  position: absolute !important;
+  inset: 0;
+  z-index: 4;
+  backface-visibility: hidden;
+  will-change: transform;
+  contain: layout paint style;
+  transition: transform 420ms cubic-bezier(0.36, 0.5, 0.1, 1);
+}
+
+html.hos-immersive .ios-instant-enter-from {
+  transform: translate3d(-14%, 0, 0);
+}
+
+html.hos-immersive .ios-instant-leave-active {
+  position: absolute !important;
+  inset: 0;
+  z-index: 6;
+  transition: none;
+  opacity: 0;
+}
+
+/* 底部标签切换：抬升幅度收一点、时间拉长到 300ms，避免“啪”地换掉 */
+html.hos-immersive .ios-tab-enter-active,
+html.hos-immersive .ios-tab-leave-active {
+  position: absolute !important;
+  inset: 0;
+  backface-visibility: hidden;
+  contain: layout paint style;
+  transition:
+    opacity 300ms linear,
+    transform 440ms cubic-bezier(0.36, 0.5, 0.1, 1);
+}
+
+html.hos-immersive .ios-tab-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+html.hos-immersive .ios-tab-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -3px, 0);
+}
+
+/* 播放页（全屏 sheet）收起：放慢到 380ms 并统一减速曲线，让它“滑下去”而不是“掉下去” */
+html.hos-immersive .am-sheet-enter-active {
+  transition:
+    transform 600ms cubic-bezier(0.36, 0.5, 0.1, 1),
+    opacity 340ms linear;
+}
+
+html.hos-immersive .am-sheet-leave-active {
+  transition:
+    transform 580ms cubic-bezier(0.36, 0.5, 0.1, 1),
+    opacity 520ms linear;
+}
+
+html.hos-immersive .am-sheet-enter-from,
+html.hos-immersive .am-sheet-leave-to {
+  transform: translate3d(0, 100%, 0);
+  opacity: 1;
+}
+
+/* 弹层（lg-modal）：背景先柔和淡出，面板稍慢滑落，两者不再抢戏 */
+html.hos-immersive .lg-modal-leave-active {
+  transition: opacity 460ms linear;
+}
+
+html.hos-immersive .lg-modal-leave-active > .lg-sheet-slide,
+html.hos-immersive .lg-modal-leave-active > .lg-sheet-panel {
+  transition: transform 580ms cubic-bezier(0.36, 0.5, 0.1, 1);
+}
+
+/* ----------------------------------------------------------------------------
+   过渡期间给"正在动的页面层"补上不透明画布底色。
+   页面本身背景是透明的（靠外层 main 的 --bg-canvas 透出来），两层同时位移时
+   会互相透出内容（返回动画里能看到下一层的标题/胶囊），看起来"花"。
+   只在过渡的 active 阶段补，静止时完全不影响原有观感。
+   ---------------------------------------------------------------------------- */
+html.hos-immersive .ios-push-enter-active,
+html.hos-immersive .ios-push-leave-active,
+html.hos-immersive .ios-pop-enter-active,
+html.hos-immersive .ios-pop-leave-active,
+html.hos-immersive .ios-tab-enter-active,
+html.hos-immersive .ios-tab-leave-active,
+html.hos-immersive .ios-instant-enter-active {
+  background-color: var(--bg-canvas, #0b0d14);
+}
+
+html.hos-immersive .ios-pop-leave-active,
+html.hos-immersive .ios-push-enter-active {
+  /* 顶层页面自带一层极淡的外投影，位移时边缘更"实"，不会像纸片一样糊在背景上。
+   * 2026-12-29：撤掉原来的 inset -1px 0（左边缘 1px 内亮线）——它在屏左缘画出一条竖线，
+   * 切页瞬间就是用户说的那道"分割线"。 */
+  box-shadow: -20px 0 40px rgba(0, 0, 0, 0.12);
+}
+
+/* ============================================================================
+   过渡双层互透修补 v3.4（2026-12-29）
+   ----------------------------------------------------------------------------
+   现象（真机录屏逐帧确认）：主页 ↔ 私人FM 来回时，上层页面的卡片/配色是半透的，
+   下层页面的标题、卡片、列表会直接透上来，两页像叠在一起的重影。
+   排查：位移方向、时长都对，问题不在 transform，而在"两条页面层同时在场"时，
+   上层页面自己那层不透明底没有真正挡住下层 —— ArkWeb 在这两层同时位移时，
+   对带 backdrop-filter 的子树会按整屏 backdrop 取样，并把上层页自己的实心底
+   一起"穿过"去看到下层页。
+   做法（只在位移窗口内生效，静止观感完全不变）：
+     1) 位移层强制不透明画布 + opacity:1（杜绝任何残留淡入造成重影）
+        + isolation 自成 backdrop root，玻璃只取自己这层的内容；
+     2) 位移期间把页面里所有玻璃的 backdrop-filter 关掉，位移结束立刻恢复；
+     3) 位移时长收短（660/620 → 480/460ms），减少两层同屏的总时长。
+   ============================================================================ */
+
+html.hos-immersive .ios-push-enter-active,
+html.hos-immersive .ios-push-leave-active,
+html.hos-immersive .ios-pop-enter-active,
+html.hos-immersive .ios-pop-leave-active {
+  background-color: var(--bg-canvas, #0b0d14) !important;
+  opacity: 1 !important;
+  isolation: isolate;
+  transition-duration: 480ms;
+  transition-timing-function: cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+
+html.hos-immersive .ios-pop-enter-active,
+html.hos-immersive .ios-pop-leave-active {
+  transition-duration: 460ms;
+}
+
+/* 位移窗口内：整页玻璃全部停止实时取样（含 .am-glass / .lg-* / 各页自带玻璃） */
+html.hos-immersive.is-route-moving .page-layer,
+html.hos-immersive.is-route-moving .page-layer *,
+html.hos-immersive .shell-root.is-route-transitioning .page-layer,
+html.hos-immersive .shell-root.is-route-transitioning .page-layer * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ============================================================================
+ * v3.2 播放页（全屏 sheet）切入/收起不再掉帧
+ * 实测（ArkWeb 帧探针）：切入那 0.6s 里原本有 26ms / 50ms 两记空帧，落地后还有一串 33-50ms。
+ * 说明：整屏重内容（流体渐变 + 4 个漂移光斑 + 封面卡 58px 大投影）在这层开始位移时，
+ *      合成层要么中途才提升、要么被裁到层外，栅格化挤进了动画帧里。
+ * 做法：不做"动画期间降级、结束后恢复"那套（恢复瞬间会一次性重栅格化，反而卡一大下），
+ *      改成把这一层**永久**提升为合成层并做绘制隔离，动效与材质全部保留。
+ * ========================================================================== */
+
+html.hos-immersive .np-overlay {
+  will-change: transform;
+  backface-visibility: hidden;
+  contain: layout paint style;
+}
+
+/* 关键：给切入动画挂 60ms 延迟。播放页首次挂载本身有一次 50-90ms 的长任务（整页 DOM + 封面栅格化），
+   它正好压在动画的第一帧上，看起来就是"一开就卡"。延迟 60ms 让这次长任务先在页面还在屏下时跑完，
+   动画再开始 —— 起步那几帧就干净了，用户感知到的只是 60ms 的起手。 */
+html.hos-immersive .np-overlay.am-sheet-enter-active {
+  transition-delay: 60ms;
+}
+/* 真正的主因：流体背景的 .fluid-motion-stage 每帧被 JS 写 transform/opacity（呼吸 + 视差），
+   但它没被提升成合成层 —— 于是每一帧都要把整屏 4 个巨型渐变光斑 + 底渐变 + 遮罩重新栅格化。
+   播放页整体位移时更糟（实测掉到 30fps：帧间隔 17/33ms 交替）。
+   提升为合成层后，逐帧 transform 只走合成器，不碰栅格化；静置画面完全不变。 */
+html.hos-immersive .np-overlay .fluid-motion-stage {
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+/* ============================================================================
+ * v3.3 收起时封面"闪白"防护
+ * 现象：播放页按返回滑下去的过程中，封面会有一瞬变白。
+ * 排查：把收起动画放到 3s 逐帧抓图，封面本体/流体背景都正常，说明不是某一层"变白"，
+ *      而是某个瞬间有图层没赶上合成，露出了底下的白色（light 主题下 document 底色是 #fff，
+ *      而切页时 applyThemeClass(false) 正是把 html 底色刷成浅色的那一刻），或者
+ *      玻璃 chip 的 backdrop-filter 在图层位移时某一帧取不到底。
+ * 处理：不给"白"留任何露底机会 —— 该页面本来就是纯暗色主题，所有可能露底的层都铺暗色底；
+ *      小玻璃 chip 关掉 backdrop-filter（34px 的小圆钮，肉眼看不出差别，但少了一个每帧重采样）。
+ * ========================================================================== */
+
+html.hos-immersive .np-overlay {
+  background-color: #08080c;
+}
+
+html.hos-immersive .np-overlay .np-shared-artwork,
+html.hos-immersive .np-overlay .art-layer {
+  background-color: #101014;
+}
+
+html.hos-immersive .np-overlay .np-glass-chip {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-color: rgba(22, 22, 28, 0.55) !important;
+}
+
+/* ============================================================================
+ * v4 · 通透感增强（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * 真机复盘 v3 的"差"在哪：
+ *   1. 光场太淡（浅色主题几乎是白画布）→ 玻璃身后没有颜色可折，只剩一层灰白，看着像奶白板；
+ *   2. 玻璃底色还偏厚（顶 16% / 兜底 11.5%）→ 颜色被压掉，越看越"塑料膜"；
+ *   3. 只有 0.6px 内描边，浅色底上几乎看不见边界 → 没有"一片玻璃"的轮廓；
+ *   4. 顶部镜面只有 1px 一道，高光带太窄，缺乏玻璃厚度感。
+ * v4 只改四件事：光场更亮更靠下 / 底色更薄 / 描边双层（内亮线 + 外发丝暗线）/ 高光带加厚。
+ * 模糊反而略降（34→32 → 26 一带），因为"看得见身后形状"才是通透，糊成一片只会显脏。
+ * ========================================================================== */
+
+html.hos-immersive {
+  /* v16 性能：厚度档位再收一档（原来 16/24/26/28，现在 14/18/20/22） */
+  --hos-blur-thin: 14px;
+  --hos-blur-regular: 18px;
+  --hos-blur-thick: 20px;
+  --hos-blur-liquid: 22px;
+
+  --hos-sat: 1.52;
+  --hos-sat-liquid: 1.6;
+  --hos-bright: 1.065;
+
+  /* 染色层：整体再薄一档，颜色优先 */
+  --hos-veil: rgba(255, 255, 255, 0.085);
+  --hos-fill: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.20) 0%,
+    rgba(255, 255, 255, 0.062) 42%,
+    rgba(252, 253, 255, 0.10) 100%
+  );
+  --hos-fill-strong: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.185) 0%,
+    rgba(255, 255, 255, 0.085) 44%,
+    rgba(250, 252, 255, 0.125) 100%
+  );
+
+  /* 抛光层：内亮线 0.8px + 顶 1.4px 镜面 + 底 0.6px 反光，再挂一道发丝暗线把轮廓"钉"住 */
+  --hos-edge:
+    inset 0 0 0 0.8px rgba(255, 255, 255, 0.62),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.26),
+    0 0 0 0.5px rgba(20, 32, 70, 0.07);
+
+  --hos-shadow:
+    0 22px 48px -20px rgba(16, 26, 60, 0.34),
+    0 3px 10px rgba(16, 26, 60, 0.10);
+
+  --hos-sheen: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 24%,
+    rgba(255, 255, 255, 0.18) 40%,
+    rgba(255, 255, 255, 0.28) 47%,
+    rgba(255, 255, 255, 0.15) 55%,
+    rgba(255, 255, 255, 0) 78%
+  );
+
+  /* 光场：加亮 + 补两道靠下的光，让常驻底栏/胶囊永远有颜色可折 */
+  --hos-canvas: #e4eaf8;
+  --hos-light-1: rgba(88, 132, 255, 0.46);
+  --hos-light-2: rgba(150, 108, 255, 0.36);
+  --hos-light-3: rgba(64, 206, 196, 0.28);
+  --hos-light-4: rgba(102, 126, 255, 0.34);
+  --hos-light-5: rgba(180, 118, 255, 0.24);
+
+  /* 内容卡片跟着薄一点，光场才能从列表里透出来 */
+  --bg-card: rgba(255, 255, 255, 0.62);
+  --bg-grouped: rgba(245, 248, 255, 0.54);
+  --rank-card-bg: rgba(255, 255, 255, 0.72);
+  --rank-card-border: rgba(255, 255, 255, 0.62);
+  --bg-canvas: #e4eaf8;
+}
+
+html.hos-immersive.dark {
+  --hos-sat: 1.30;
+  --hos-bright: 1.08;
+
+  --hos-veil: rgba(8, 10, 16, 0.16);
+  --hos-fill: linear-gradient(
+    180deg,
+    rgba(64, 72, 100, 0.30) 0%,
+    rgba(20, 24, 36, 0.18) 46%,
+    rgba(10, 12, 18, 0.24) 100%
+  );
+  --hos-fill-strong: linear-gradient(
+    180deg,
+    rgba(76, 86, 118, 0.36) 0%,
+    rgba(22, 26, 38, 0.22) 46%,
+    rgba(10, 12, 18, 0.28) 100%
+  );
+
+  --hos-edge:
+    inset 0 0 0 0.8px rgba(255, 255, 255, 0.26),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.10),
+    0 0 0 0.5px rgba(255, 255, 255, 0.05);
+
+  --hos-shadow:
+    0 22px 48px -20px rgba(0, 0, 0, 0.70),
+    0 3px 10px rgba(0, 0, 0, 0.34);
+
+  --hos-sheen: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 24%,
+    rgba(255, 255, 255, 0.11) 40%,
+    rgba(255, 255, 255, 0.18) 47%,
+    rgba(255, 255, 255, 0.10) 55%,
+    rgba(255, 255, 255, 0) 78%
+  );
+
+  --hos-canvas: #04050a;
+  --hos-light-1: rgba(78, 116, 255, 0.40);
+  --hos-light-2: rgba(146, 104, 255, 0.30);
+  --hos-light-3: rgba(56, 196, 190, 0.22);
+  --hos-light-4: rgba(92, 116, 255, 0.30);
+  --hos-light-5: rgba(168, 108, 255, 0.20);
+
+  --bg-card: rgba(26, 29, 42, 0.58);
+  --bg-grouped: rgba(22, 25, 36, 0.48);
+  --rank-card-bg: rgba(28, 31, 44, 0.62);
+  --bg-canvas: #04050a;
+}
+
+/* 光场重铺：五束光，两束压在屏幕下半，保证底栏/胶囊身后始终有颜色 */
+html.hos-immersive body::before {
+  background-image:
+    radial-gradient(40vmax 40vmax at 14% 4%, var(--hos-light-1) 0%, transparent 64%),
+    radial-gradient(36vmax 36vmax at 88% 8%, var(--hos-light-2) 0%, transparent 62%),
+    radial-gradient(44vmax 44vmax at 50% 44%, var(--hos-light-3) 0%, transparent 68%),
+    radial-gradient(60vmax 34vmax at 78% 96%, var(--hos-light-4) 0%, transparent 68%),
+    radial-gradient(52vmax 30vmax at 16% 92%, var(--hos-light-5) 0%, transparent 66%);
+}
+
+/* 底栏：底色再薄一档，靠模糊 + 双层描边保可读性 */
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(255, 255, 255, 0.11);
+}
+
+html.hos-immersive.dark .lg-tabbar {
+  background-color: rgba(9, 11, 17, 0.22);
+}
+
+/* 液态两件套（迷你条 / 播控 dock）：描边换成 v4 双层，底色压更薄 */
+html.hos-immersive .mini-pill,
+html.hos-immersive .np-dock {
+  box-shadow:
+    inset 0 0 0 0.8px rgba(255, 255, 255, 0.60),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.26),
+    0 0 0 0.5px rgba(20, 32, 70, 0.07),
+    0 22px 48px -20px rgba(16, 26, 60, 0.40),
+    0 3px 10px rgba(16, 26, 60, 0.12);
+}
+
+html.hos-immersive.dark .mini-pill,
+html.hos-immersive.dark .np-dock {
+  box-shadow:
+    inset 0 0 0 0.8px rgba(255, 255, 255, 0.30),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.10),
+    0 0 0 0.5px rgba(255, 255, 255, 0.05),
+    0 22px 48px -20px rgba(0, 0, 0, 0.74),
+    0 3px 10px rgba(0, 0, 0, 0.36);
+}
+
+html.hos-immersive .mini-pill {
+  background-color: rgba(255, 255, 255, 0.10);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0) 40%),
+    var(--hos-sheen);
+}
+
+html.hos-immersive .np-dock {
+  background-color: rgba(255, 255, 255, 0.10);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 44%);
+}
+
+html.hos-immersive.dark .mini-pill {
+  background-color: rgba(255, 255, 255, 0.045);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 42%),
+    var(--hos-sheen);
+}
+
+html.hos-immersive.dark .np-dock {
+  background-color: rgba(255, 255, 255, 0.045);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0) 46%);
+}
+
+/* 迷你条的跟随镜面高光再亮一点，玻璃"抬起一角"的感觉才出来 */
+html.hos-immersive .mini-pill::after {
+  background: radial-gradient(
+    150px 92px at var(--hos-spec-x, 24%) var(--hos-spec-y, 0%),
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.12) 46%,
+    rgba(255, 255, 255, 0) 76%
+  );
+}
+
+/* 选中态薄白块跟着提亮，避免在更透的底栏上"发灰" */
+html.hos-immersive .lg-active-pill {
+  background-color: rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 2px 8px rgba(24, 38, 84, 0.10);
+}
+
+/* ============================================================================
+ * v5 · 冷调乳白玻璃（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * v4 真机复盘：通透是"透"了，但常驻底栏/胶囊正压在「新歌速递」那张满屏高饱和
+ * 封面上，任何"薄白雾 + 大模糊"的配方都会把封面糊成一片红蓝涂抹 —— 越透越脏。
+ * 手机系统上这类浮层之所以干净，是因为它们不是"透明的"，而是"冷白乳玻璃"：
+ * 底色本身就是接近画布的冷白（#eef3fd 一带），所以身后颜色只能渗成淡淡pastel。
+ * v5 只做一件事：给三块常驻玻璃换成冷白乳玻璃底（0.52~0.62 alpha）+ 中等模糊，
+ * 描边/镜面高光沿用 v4 双层，于是"通透"来自边缘与高光，而不是来自颜色的穿透。
+ * ========================================================================== */
+
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(238, 243, 253, 0.60);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.04) 52%, rgba(233, 240, 252, 0.10) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45) brightness(1.05);
+  backdrop-filter: blur(26px) saturate(1.45) brightness(1.05);
+}
+
+html.hos-immersive .mini-pill {
+  background-color: rgba(242, 246, 255, 0.56);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.02) 46%, rgba(236, 242, 253, 0.12) 100%),
+    var(--hos-sheen);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45) brightness(1.06);
+  backdrop-filter: blur(26px) saturate(1.45) brightness(1.06);
+}
+
+html.hos-immersive .np-dock {
+  background-color: rgba(240, 245, 255, 0.54);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.02) 48%, rgba(234, 241, 252, 0.12) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45) brightness(1.06);
+  backdrop-filter: blur(26px) saturate(1.45) brightness(1.06);
+}
+
+/* 半屏播放页与弹窗同款冷白乳玻璃，避免一屏里两种玻璃语言 */
+html.hos-immersive .lg-sheet-panel,
+html.hos-immersive .lg-dialog-card {
+  background-color: rgba(240, 245, 255, 0.62);
+}
+
+html.hos-immersive.dark .lg-tabbar {
+  background-color: rgba(20, 23, 33, 0.58);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.01) 54%, rgba(8, 10, 16, 0.16) 100%);
+}
+
+html.hos-immersive.dark .mini-pill {
+  background-color: rgba(22, 26, 37, 0.56);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.01) 48%, rgba(10, 12, 18, 0.18) 100%),
+    var(--hos-sheen);
+}
+
+html.hos-immersive.dark .np-dock {
+  background-color: rgba(20, 24, 34, 0.54);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.01) 50%, rgba(9, 11, 17, 0.18) 100%);
+}
+
+html.hos-immersive.dark .lg-sheet-panel,
+html.hos-immersive.dark .lg-dialog-card {
+  background-color: rgba(22, 26, 37, 0.66);
+}
+
+/* ============================================================================
+ * v6 · 真玻璃：去色不增白（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * 用户验收：v5 的冷白乳玻璃"太白、太磨砂"，要的是看得见身后、像一片玻璃的通透。
+ * v4 之所以翻车不是"太白"而是"太花"：saturate 1.5~2 把身后大红/洋红封面放大成
+ * 红蓝色块，两块颜色在胶囊边缘混成脏紫。真正的玻璃并不放大颜色，它衰减颜色。
+ * v6 三条：
+ *   1. saturate 降到 0.86~0.90（<1 即"去色"）——身后形状与明暗照旧可见，色相被抽掉，
+ *      于是透出来的是银灰磨光玻璃，而不是彩色涂抹；
+ *   2. 白雾只剩 0.10~0.12（比 v3 还薄），通透感来自去色 + 提亮，而不是加奶；
+ *   3. brightness 1.10~1.12 让玻璃"亮一档"，模拟透光率，同时压住暗部不让它发灰。
+ * ========================================================================== */
+
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(252, 253, 255, 0.10);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.02) 52%, rgba(255, 255, 255, 0.09) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(0.86) brightness(1.12) contrast(1.02);
+  backdrop-filter: blur(22px) saturate(0.86) brightness(1.12) contrast(1.02);
+}
+
+html.hos-immersive .mini-pill {
+  background-color: rgba(252, 253, 255, 0.11);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.02) 48%, rgba(255, 255, 255, 0.10) 100%),
+    var(--hos-sheen);
+  -webkit-backdrop-filter: blur(20px) saturate(0.9) brightness(1.10) contrast(1.02);
+  backdrop-filter: blur(20px) saturate(0.9) brightness(1.10) contrast(1.02);
+}
+
+html.hos-immersive .np-dock {
+  background-color: rgba(252, 253, 255, 0.09);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.02) 50%, rgba(255, 255, 255, 0.09) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(0.88) brightness(1.06) contrast(1.02);
+  backdrop-filter: blur(24px) saturate(0.88) brightness(1.06) contrast(1.02);
+}
+
+/* 半屏播放页：真玻璃，可以看见封面颜色，但同样去色 */
+html.hos-immersive .lg-sheet-panel {
+  background-color: rgba(250, 252, 255, 0.26);
+}
+
+html.hos-immersive .lg-dialog-card {
+  background-color: rgba(250, 252, 255, 0.72);
+}
+
+html.hos-immersive.dark .lg-tabbar {
+  background-color: rgba(255, 255, 255, 0.035);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.01) 54%, rgba(255, 255, 255, 0.04) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(0.9) brightness(1.04);
+  backdrop-filter: blur(22px) saturate(0.9) brightness(1.04);
+}
+
+html.hos-immersive.dark .mini-pill {
+  background-color: rgba(255, 255, 255, 0.045);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.01) 50%, rgba(255, 255, 255, 0.05) 100%),
+    var(--hos-sheen);
+  -webkit-backdrop-filter: blur(20px) saturate(0.92) brightness(1.03);
+  backdrop-filter: blur(20px) saturate(0.92) brightness(1.03);
+}
+
+html.hos-immersive.dark .np-dock {
+  background-color: rgba(255, 255, 255, 0.04);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.01) 52%, rgba(255, 255, 255, 0.04) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(0.9) brightness(1.02);
+  backdrop-filter: blur(24px) saturate(0.9) brightness(1.02);
+}
+
+html.hos-immersive.dark .lg-sheet-panel {
+  background-color: rgba(18, 21, 30, 0.42);
+}
+
+html.hos-immersive.dark .lg-dialog-card {
+  background-color: rgba(22, 26, 37, 0.72);
+}
+
+/* ============================================================================
+ * v7 · 清澈玻璃 + 玻璃颗粒（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * v6 去色后能看见身后的颜色了，但仍是"色块+过渡"。真玻璃之所以像玻璃，
+ * 还有两个东西：① 模糊很浅（能看出身后是封面，不是一片色雾）② 表面有细微颗粒/砂面。
+ * v7：模糊再降一档（22→14/16px）+ 白色只留 0.07~0.09 + saturate ≈0.95
+ *     + 一层 4% 的 SVG 噪声当作砂面颗粒，颜色过渡就不再是"平的脏块"。
+ * ========================================================================== */
+
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(255, 255, 255, 0.07);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.02) 54%, rgba(255, 255, 255, 0.07) 100%),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(14px) saturate(0.95) brightness(1.10) contrast(1.02);
+  backdrop-filter: blur(14px) saturate(0.95) brightness(1.10) contrast(1.02);
+}
+
+html.hos-immersive .mini-pill {
+  background-color: rgba(255, 255, 255, 0.08);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.02) 50%, rgba(255, 255, 255, 0.08) 100%),
+    var(--hos-sheen),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(14px) saturate(0.95) brightness(1.09) contrast(1.02);
+  backdrop-filter: blur(14px) saturate(0.95) brightness(1.09) contrast(1.02);
+}
+
+html.hos-immersive .np-dock {
+  background-color: rgba(255, 255, 255, 0.07);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.02) 52%, rgba(255, 255, 255, 0.07) 100%),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(16px) saturate(0.95) brightness(1.05) contrast(1.02);
+  backdrop-filter: blur(16px) saturate(0.95) brightness(1.05) contrast(1.02);
+}
+
+/* 颗粒贴图：64px 一张，alpha 4%，只负责"砂面"，不参与染色 */
+html.hos-immersive {
+  --hos-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='64' height='64' filter='url(%23n)' opacity='0.05'/></svg>");
+}
+
+/* ============================================================================
+ * v8 · 极限通透（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * 用户明确要"看得见身后的玻璃"，不要奶白磨砂。v8 把白色压到 0.05 一带，
+ * 模糊降到 12px（几乎看清封面的形状与明暗），只留 brightness 提亮 + 双层描边。
+ * ========================================================================== */
+
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(255, 255, 255, 0.05);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.01) 56%, rgba(255, 255, 255, 0.06) 100%),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(12px) saturate(1.02) brightness(1.08) contrast(1.03);
+  backdrop-filter: blur(12px) saturate(1.02) brightness(1.08) contrast(1.03);
+}
+
+html.hos-immersive .mini-pill {
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.01) 50%, rgba(255, 255, 255, 0.07) 100%),
+    var(--hos-sheen),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(12px) saturate(1.02) brightness(1.08) contrast(1.03);
+  backdrop-filter: blur(12px) saturate(1.02) brightness(1.08) contrast(1.03);
+}
+
+html.hos-immersive .np-dock {
+  background-color: rgba(255, 255, 255, 0.05);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.01) 54%, rgba(255, 255, 255, 0.06) 100%),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(14px) saturate(1.02) brightness(1.05) contrast(1.03);
+  backdrop-filter: blur(14px) saturate(1.02) brightness(1.05) contrast(1.03);
+}
+
+/* ============================================================================
+ * v9 · 大胆通透 + 三档通透度（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * 用户要"更大胆的通透"，同时要三档可切换。
+ * 这里把三块常驻玻璃的底色/模糊/饱和/提亮全部抽成变量，三档只改变量：
+ *   通透 clear   —— blur 6px、白 2.5%：几乎就是一片薄玻璃，能认出身后封面
+ *   均衡 balanced —— blur 14px、白 7%：形状还在，颜色被揉开
+ *   奶白 milk    —— blur 26px、白 50%：系统毛玻璃，几乎不透色
+ * 切换方式：<html> 上加 hos-glass-clear / hos-glass-balanced / hos-glass-milk
+ * （由 src/harmony/harmony-glass.ts 读写 localStorage，设置页给按钮）
+ * ========================================================================== */
+
+html.hos-immersive {
+  --g-white: 0.025;
+  --g-blur: 6px;
+  --g-sat: 1;
+  --g-bright: 1.12;
+  --g-grad-top: 0.14;
+  --g-grad-mid: 0.005;
+  --g-grad-bot: 0.05;
+  --g-rim: 0.55;
+}
+
+/* 通透 clear —— 补一档独立规则。
+ * 真机复盘：此前 v9 只把 clear 的数值写成基础规则，v11 又把基础规则改成晶体值，
+ * 于是 hos-glass-clear 没有自己的数值，切"通透"观感等同晶体（四档里的一档是死的）。
+ * 这里显式给出 9px / 3.5%，落在晶体（3px / 1.2%）与均衡（14px / 7%）之间。 */
+html.hos-immersive.hos-glass-clear {
+  --g-white: 0.035;
+  --g-blur: 9px;
+  --g-sat: 1;
+  --g-bright: 1.12;
+  --g-grad-top: 0.16;
+  --g-grad-mid: 0.006;
+  --g-grad-bot: 0.05;
+  --g-rim: 0.56;
+}
+
+html.hos-immersive.hos-glass-balanced {
+  --g-white: 0.07;
+  --g-blur: 14px;
+  --g-sat: 1;
+  --g-bright: 1.08;
+  --g-grad-top: 0.18;
+  --g-grad-mid: 0.01;
+  --g-grad-bot: 0.06;
+  --g-rim: 0.6;
+}
+
+html.hos-immersive.hos-glass-milk {
+  --g-white: 0.5;
+  --g-blur: 26px;
+  --g-sat: 1.4;
+  --g-bright: 1.05;
+  --g-grad-top: 0.26;
+  --g-grad-mid: 0.04;
+  --g-grad-bot: 0.1;
+  --g-rim: 0.68;
+}
+
+html.hos-immersive .lg-tabbar {
+  background-color: rgba(255, 255, 255, var(--g-white));
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 56%, rgba(255, 255, 255, var(--g-grad-bot)) 100%),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+}
+
+html.hos-immersive .mini-pill {
+  background-color: rgba(255, 255, 255, var(--g-white));
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 50%, rgba(255, 255, 255, var(--g-grad-bot)) 100%),
+    var(--hos-sheen),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+}
+
+html.hos-immersive .np-dock {
+  background-color: rgba(255, 255, 255, var(--g-white));
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 54%, rgba(255, 255, 255, var(--g-grad-bot)) 100%),
+    var(--hos-grain);
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+}
+
+/* 半屏播放页与迷你条同档：通透档下也把面板放开，让封面透上来 */
+html.hos-immersive .lg-sheet-panel {
+  background-color: rgba(255, 255, 255, calc(var(--g-white) + 0.04));
+  -webkit-backdrop-filter: blur(calc(var(--g-blur) + 6px)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+  backdrop-filter: blur(calc(var(--g-blur) + 6px)) saturate(var(--g-sat)) brightness(var(--g-bright)) contrast(1.03);
+}
+
+/* 通透档描边略收，避免"一圈白线"压过玻璃本身 */
+html.hos-immersive .lg-tabbar,
+html.hos-immersive .mini-pill,
+html.hos-immersive .np-dock {
+  box-shadow:
+    inset 0 0 0 0.8px rgba(255, 255, 255, var(--g-rim)),
+    inset 0 1.3px 0 rgba(255, 255, 255, calc(var(--g-rim) + 0.16)),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.2),
+    0 0 0 0.5px rgba(20, 32, 70, 0.08),
+    0 20px 44px -20px rgba(16, 26, 60, 0.38),
+    0 3px 10px rgba(16, 26, 60, 0.12);
+}
+
+/* 暗色：同样三档，只是底色不用白，改用提亮 */
+html.hos-immersive.dark {
+  --g-white: 0.02;
+  --g-grad-top: 0.09;
+  --g-grad-mid: 0.005;
+  --g-grad-bot: 0.03;
+  --g-bright: 1.06;
+}
+
+html.hos-immersive.dark.hos-glass-milk {
+  --g-white: 0.42;
+  --g-bright: 1.0;
+}
+
+/* v9 修正：半屏面板是一整页内容，太透会把标题、页签压在糊掉的页面上下不去，
+ * 这里单独把面板底压回 0.74/0.66，通透只留给底栏那三块小玻璃。 */
+html.hos-immersive .lg-sheet-panel {
+  background-color: rgba(247, 250, 255, 0.74);
+  -webkit-backdrop-filter: blur(26px) saturate(1.2) brightness(1.04) contrast(1.02);
+  backdrop-filter: blur(26px) saturate(1.2) brightness(1.04) contrast(1.02);
+}
+
+html.hos-immersive.dark .lg-sheet-panel {
+  background-color: rgba(20, 23, 32, 0.72);
+}
+/* ============================================================================
+ * v10 · 晶体档：真正的透明玻璃（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * 用户要求"像透明玻璃一样的光感"。v9 的通透档还留了 6px 模糊 + 2.5% 白雾，
+ * 本质上仍是"磨砂"。透明玻璃的特征是：几乎不模糊（只轻微），几乎不染色，
+ * 全部的玻璃感来自三件事——边缘的那道亮线、顶部的一道折光、以及一层极淡的提亮。
+ * v10 新增 crystal 档：模糊 3px、白雾 1.2%、提亮 1.15、对比 1.05，描边加到 .6，
+ * 顶部折光带 22%，并且在底栏也挂一道 105° 的流光，作为"玻璃抬手反光"。
+ * ========================================================================== */
+
+html.hos-immersive.hos-glass-crystal {
+  --g-white: 0.012;
+  --g-blur: 3px;
+  --g-sat: 1;
+  --g-bright: 1.15;
+  --g-grad-top: 0.22;
+  --g-grad-mid: 0.004;
+  --g-grad-bot: 0.06;
+  --g-rim: 0.6;
+}
+
+html.hos-immersive.dark.hos-glass-crystal {
+  --g-white: 0.01;
+  --g-bright: 1.07;
+  --g-grad-top: 0.13;
+  --g-grad-mid: 0.004;
+  --g-grad-bot: 0.035;
+  --g-rim: 0.34;
+}
+
+/* 底栏也补一道 105° 流光：晶体档下没有模糊遮掩，靠这道反光"立"起玻璃 */
+html.hos-immersive.hos-glass-crystal .lg-tabbar {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 52%, rgba(255, 255, 255, var(--g-grad-bot)) 100%),
+    var(--hos-sheen),
+    var(--hos-grain);
+}
+
+/* 迷你条与 dock 在晶体档把镜面高光放开一点，边缘折光更明显 */
+html.hos-immersive.hos-glass-crystal .mini-pill::after {
+  background: radial-gradient(
+    170px 104px at var(--hos-spec-x, 22%) var(--hos-spec-y, -4%),
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.14) 44%,
+    rgba(255, 255, 255, 0) 78%
+  );
+}
+
+/* 晶体档描边略收细，避免"一圈白框"变成主角（播控 dock 单独定义，见下方 v17：不描边） */
+html.hos-immersive.hos-glass-crystal .lg-tabbar,
+html.hos-immersive.hos-glass-crystal .mini-pill {
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, var(--g-rim)),
+    inset 0 1.6px 0 rgba(255, 255, 255, calc(var(--g-rim) + 0.2)),
+    inset 0 -0.7px 0 rgba(255, 255, 255, 0.24),
+    0 0 0 0.5px rgba(20, 32, 70, 0.09),
+    0 18px 40px -18px rgba(16, 26, 60, 0.4),
+    0 3px 10px rgba(16, 26, 60, 0.14);
+}
+
+/* ============================================================================
+ * v11 · 把晶体值直接做成默认（2026-12-27）
+ * ----------------------------------------------------------------------------
+ * 真机发现：v10 的 crystal 只在 <html> 挂上 hos-glass-crystal 时才生效，而
+ * class 是在 shim 里加的，initHarmonyGlass() 跑得更早，于是首屏拿到的还是
+ * v9 的 6px 默认值 —— 看起来"没变"。这里干脆把晶体值写进默认档：
+ * 默认即透明玻璃；通透 / 均衡 / 奶白 三档靠 class 覆盖回去。
+ * ========================================================================== */
+
+html.hos-immersive {
+  --g-white: 0.012;
+  --g-blur: 3px;
+  --g-sat: 1;
+  --g-bright: 1.15;
+  --g-grad-top: 0.22;
+  --g-grad-mid: 0.004;
+  --g-grad-bot: 0.06;
+  --g-rim: 0.6;
+}
+
+html.hos-immersive.dark {
+  --g-white: 0.01;
+  --g-bright: 1.07;
+  --g-grad-top: 0.13;
+  --g-grad-mid: 0.004;
+  --g-grad-bot: 0.035;
+  --g-rim: 0.34;
+}
+
+/* 默认档的玻璃反光：底栏也挂 105° 流光，迷你条镜面高光放大 */
+html.hos-immersive:not(.hos-glass-milk) .lg-tabbar {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 52%, rgba(255, 255, 255, var(--g-grad-bot)) 100%),
+    var(--hos-sheen),
+    var(--hos-grain);
+}
+
+html.hos-immersive:not(.hos-glass-milk) .mini-pill::after {
+  background: radial-gradient(
+    170px 104px at var(--hos-spec-x, 22%) var(--hos-spec-y, -4%),
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.14) 44%,
+    rgba(255, 255, 255, 0) 78%
+  );
+}
+
+html.hos-immersive:not(.hos-glass-milk) .lg-tabbar,
+html.hos-immersive:not(.hos-glass-milk) .mini-pill {
+  box-shadow:
+    inset 0 0 0 0.7px rgba(255, 255, 255, var(--g-rim)),
+    inset 0 1.6px 0 rgba(255, 255, 255, calc(var(--g-rim) + 0.2)),
+    inset 0 -0.7px 0 rgba(255, 255, 255, 0.24),
+    0 0 0 0.5px rgba(20, 32, 70, 0.09),
+    0 18px 40px -18px rgba(16, 26, 60, 0.4),
+    0 3px 10px rgba(16, 26, 60, 0.14);
+}
+
+/* v12 · 透明档的两处配套（2026-12-27）
+ * 1) 选中胶囊原本是 0.36 的乳白块，放在全透明底栏里像一块贴纸，降到 0.14 并轻模糊；
+ * 2) 全透明后图标/文字直接压在封面上，给页签加一层白色柔光投影兜住可读性。 */
+html.hos-immersive:not(.hos-glass-milk) .lg-tab-indicator-inner {
+  background-color: rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(4px) brightness(1.08);
+  backdrop-filter: blur(4px) brightness(1.08);
+}
+
+/* v14 · 撤掉页签的发光，改"实色 + 1px 紧阴影"（2026-12-27）
+ *
+ * 真机反馈：主页 / 资料库 / 搜索这一排图标和文字"泛糊"。
+ * 根因不是玻璃，是 v12/v13 给 <button> 挂了 filter: drop-shadow —— ArkWeb 里
+ * 只要元素自身带 filter，就会被提升成独立栅格层再重采样一次，22px 图标和
+ * 10px 字号的文字在这种二次采样下必然发虚；再叠一层白色 text-shadow 等于
+ * 给字形加了一圈雾，越看越糊。
+ *
+ * 现在：filter 全部撤销，颜色本身做对比（浅色主题用深灰、暗色主题用近白），
+ * 只留一层 1px、低透明度的紧贴阴影兜边，字形边缘保持锐利。 */
+html.hos-immersive .lg-tabbar .tab-btn,
+html.hos-immersive .lg-tabbar .tab-btn span,
+html.hos-immersive .lg-tabbar .tab-btn svg {
+  filter: none;
+  text-shadow: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+html.hos-immersive:not(.dark) .lg-tabbar .tab-btn:not(.is-active),
+html.hos-immersive:not(.dark) .lg-tabbar .tab-btn:not(.is-active) span {
+  color: rgba(24, 32, 50, 0.88);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+html.hos-immersive.dark .lg-tabbar .tab-btn:not(.is-active),
+html.hos-immersive.dark .lg-tabbar .tab-btn:not(.is-active) span {
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
+
+/* ============================================================================
+ * v15 · 光感玻璃（面向 HarmonyOS 7.0 玻璃质感的"最大档"）· 2026-12-28
+ * ----------------------------------------------------------------------------
+ * 用户要"玻璃效果最大档做到鸿蒙 7.0 的最大效果，完全呈现通透的光感玻璃"。
+ * v14 之前的晶体档（3px / 白 1.2% / 提亮 1.15）观感是"淡磨砂 + 一圈亮边"，
+ * 缺真玻璃的三件事：
+ *   ① 厚度：真玻璃在自己的边界上会积起一圈更亮的光，并向内衰减十几像素，
+ *      所以边缘像一片有厚度的曲面，而不是一根描过的线；
+ *   ② 面的折光：表面不均匀，有一道方向性高光（手指按上去会跟着走）；
+ *   ③ 不加工颜色：通透的玻璃不提亮也不加饱和，身后封面什么色就透什么色。
+ * 这一档因此把底色压到 3%（暗色 1%）、模糊 2px、饱和 1.0、提亮 1.08，
+ * 玻璃感全部交给"边缘折光 + 方向性镜面高光"这两层；
+ * 播控条同时接回真折射（--lg-refract-filter，见 useOpticalGlassLens）。
+ * 只作用于 hos-glass-crystal 这一档，通透 / 均衡 / 奶白三档的数值一概不动。
+ * ========================================================================== */
+
+html.hos-immersive.hos-glass-crystal {
+  --g-white: 0.03;
+  --g-blur: 2px;
+  --g-sat: 1;
+  --g-bright: 1.08;
+  --g-grad-top: 0.13;
+  --g-grad-mid: 0.003;
+  --g-grad-bot: 0.04;
+  --g-rim: 0.64;
+}
+
+html.hos-immersive.dark.hos-glass-crystal {
+  --g-white: 0.01;
+  --g-bright: 1.03;
+  --g-grad-top: 0.09;
+  --g-grad-mid: 0.002;
+  --g-grad-bot: 0.03;
+  --g-rim: 0.34;
+}
+
+/* 光感档去掉砂面颗粒：颗粒是给 8px 以上模糊"补细节"的，2px 全透明下只会显脏 */
+html.hos-immersive.hos-glass-crystal .lg-tabbar {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 52%, rgba(255, 255, 255, var(--g-grad-bot)) 100%);
+  position: relative;
+  isolation: isolate;
+}
+
+html.hos-immersive.hos-glass-crystal .mini-pill {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 50%, rgba(255, 255, 255, var(--g-grad-bot)) 100%),
+    var(--hos-sheen);
+  background-size:
+    100% 100%,
+    220% 100%;
+  background-position:
+    0 0,
+    -30% 0;
+  background-repeat: no-repeat;
+}
+
+html.hos-immersive.hos-glass-crystal .np-dock {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, var(--g-grad-top)) 0%, rgba(255, 255, 255, var(--g-grad-mid)) 54%, rgba(255, 255, 255, var(--g-grad-bot)) 100%);
+}
+
+/* 播控条：只用 2px 极浅模糊。
+ * v16 性能：这里不再接 --lg-refract-filter —— 真折射是 backdrop-filter + SVG
+ * feDisplacementMap 三通道色散，每一帧都要回读一次帧缓冲再做三次位移，
+ * 在手机上实时拖动就是明确的掉帧源。玻璃感由下面的边缘折光负责。 */
+html.hos-immersive.hos-glass-crystal .mini-pill {
+  -webkit-backdrop-filter: blur(2px) saturate(1.02) brightness(1.06) contrast(1.02);
+  backdrop-filter: blur(2px) saturate(1.02) brightness(1.06) contrast(1.02);
+}
+
+/* ---------------------------------------------------------------- 边缘折光
+ * 六层 inset 叠出"玻璃片"的边界：本体亮边 → 顶面折光 → 底面回光 →
+ * 左右侧壁 → 向内 26px 的厚度泛光 → 底部反弹光；外面再加一道 0.6px 的极细亮线与柔和落影。 */
+html.hos-immersive.hos-glass-crystal .lg-tabbar,
+html.hos-immersive.hos-glass-crystal .mini-pill {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.3),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1.2px 0 rgba(255, 255, 255, 0.26),
+    inset 1.2px 0 0 rgba(255, 255, 255, 0.22),
+    inset -1.2px 0 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 26px -6px rgba(255, 255, 255, 0.34),
+    inset 0 -16px 22px -18px rgba(255, 255, 255, 0.22),
+    0 0 0 0.6px rgba(255, 255, 255, 0.22),
+    0 0 0 0.5px rgba(12, 22, 50, 0.12),
+    0 22px 48px -22px rgba(10, 18, 48, 0.44),
+    0 4px 12px rgba(12, 20, 50, 0.1);
+}
+
+/* v17 · 播控 dock 不描边：整圈 inset 0 0 0 1px + 外面 0 0 0 0.6px / 0.5px 会把矩形
+ * 完整描一圈，落在彩色封面上就是一根显眼的边框线。这里只留顶面折光、底面回光、
+ * 内侧厚度泛光与落影 —— 玻璃片仍有厚度，但不画边。 */
+html.hos-immersive.hos-glass-crystal .np-dock {
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1.2px 0 rgba(255, 255, 255, 0.20),
+    inset 0 0 26px -6px rgba(255, 255, 255, 0.30),
+    inset 0 -16px 22px -18px rgba(255, 255, 255, 0.18),
+    0 22px 48px -22px rgba(10, 18, 48, 0.44),
+    0 4px 12px rgba(12, 20, 50, 0.1);
+}
+
+html.hos-immersive.dark.hos-glass-crystal .lg-tabbar,
+html.hos-immersive.dark.hos-glass-crystal .mini-pill {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1.2px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 26px -8px rgba(255, 255, 255, 0.2),
+    inset 0 -16px 22px -18px rgba(255, 255, 255, 0.12),
+    0 0 0 0.6px rgba(255, 255, 255, 0.1),
+    0 22px 48px -22px rgba(0, 0, 0, 0.74),
+    0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+html.hos-immersive.dark.hos-glass-crystal .np-dock {
+  box-shadow:
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -1.2px 0 rgba(255, 255, 255, 0.10),
+    inset 0 0 26px -8px rgba(255, 255, 255, 0.18),
+    inset 0 -16px 22px -18px rgba(255, 255, 255, 0.09),
+    0 22px 48px -22px rgba(0, 0, 0, 0.74),
+    0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+/* ------------------------------------------------------------ 方向性镜面高光
+ * 底栏补一层跟着手指走的镜面（与 mini-pill 同一个变量，各自写在元素上，
+ * 所以两处高光互不串位）。z-index 1：压在选中胶囊之上、按钮之下。 */
+html.hos-immersive.hos-glass-crystal .lg-tabbar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    200px 118px at var(--hos-spec-x, 24%) var(--hos-spec-y, -8%),
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.1) 44%,
+    rgba(255, 255, 255, 0) 76%
+  );
+  transition: opacity 260ms ease;
+}
+
+html.hos-immersive.hos-glass-crystal .lg-tabbar:active::after {
+  opacity: 0.55;
+}
+
+html.hos-immersive.hos-glass-crystal .mini-pill::after {
+  background: radial-gradient(
+    186px 110px at var(--hos-spec-x, 22%) var(--hos-spec-y, -6%),
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.12) 44%,
+    rgba(255, 255, 255, 0) 78%
+  );
+}
+
+/* 底栏的一道斜向折光。
+ * v16 性能：原来是 18s 的 background-position 循环，但底栏带 backdrop-filter，
+ * 背景一挪就得重算模糊，等于常驻一个 60fps 的合成任务。现在固定在一处，
+ * 玻璃上的"光"由边缘折光和跟着手指走的镜面负责，静态下几乎看不出差别。 */
+html.hos-immersive.hos-glass-crystal .lg-tabbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 30%,
+    rgba(255, 255, 255, 0.16) 46%,
+    rgba(255, 255, 255, 0.045) 54%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  background-size: 220% 100%;
+  background-position: 62% 0;
+  background-repeat: no-repeat;
+}
+
+/* ------------------------------------------------------- 弹层 / 面板 / 卡片
+ * 整体 UI 也统一到同一套边缘光学：面板只借"顶面折光 + 内沿泛光"，
+ * 底色照旧（半屏面板承载整页内容，太透会把正文压花）。 */
+html.hos-immersive.hos-glass-crystal .lg-sheet-panel {
+  background-color: rgba(247, 250, 255, 0.68);
+  -webkit-backdrop-filter: blur(24px) saturate(1.08) brightness(1.05) contrast(1.02);
+  backdrop-filter: blur(24px) saturate(1.08) brightness(1.05) contrast(1.02);
+  box-shadow:
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.7),
+    inset 0 0 30px -10px rgba(255, 255, 255, 0.3),
+    0 -1px 0 rgba(255, 255, 255, 0.55),
+    0 -22px 52px rgba(16, 26, 56, 0.2);
+}
+
+html.hos-immersive.dark.hos-glass-crystal .lg-sheet-panel {
+  background-color: rgba(20, 23, 32, 0.62);
+  box-shadow:
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 30px -10px rgba(255, 255, 255, 0.12),
+    0 -1px 0 rgba(255, 255, 255, 0.1),
+    0 -24px 56px rgba(0, 0, 0, 0.6);
+}
+
+html.hos-immersive.hos-glass-crystal .lg-dialog-card,
+html.hos-immersive.hos-glass-crystal .sticky-glass {
+  box-shadow:
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.7),
+    inset 0 0 24px -8px rgba(255, 255, 255, 0.26),
+    0 0 0 0.6px rgba(255, 255, 255, 0.2),
+    0 20px 44px -20px rgba(16, 26, 56, 0.34);
+}
+
+html.hos-immersive.dark.hos-glass-crystal .lg-dialog-card,
+html.hos-immersive.dark.hos-glass-crystal .sticky-glass {
+  box-shadow:
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.3),
+    inset 0 0 24px -8px rgba(255, 255, 255, 0.12),
+    0 0 0 0.6px rgba(255, 255, 255, 0.08),
+    0 20px 44px -20px rgba(0, 0, 0, 0.66);
+}
+
+/* 选中胶囊：全透明底栏里不能再是一块乳白贴纸，压成一层薄高光 + 细边 */
+html.hos-immersive.hos-glass-crystal .lg-tab-indicator-inner {
+  background-color: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 0 16px -6px rgba(255, 255, 255, 0.34),
+    0 2px 10px rgba(24, 38, 84, 0.08);
+}
+
+html.hos-immersive.dark.hos-glass-crystal .lg-tab-indicator-inner {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 16px -6px rgba(255, 255, 255, 0.14);
+}
+/* ============================================================================
+ * v18 · 播控区去容器（2026-12-28 真机反馈：播控那条"框"看着别扭）
+ * ----------------------------------------------------------------------------
+ * 参照用户给的第三方播放页：整块播控不再有任何托底玻璃、描边、圆角、落影，
+ * 上一首 / 播放 / 下一首 与底部工具键直接落在封面虚化背景上；
+ * 只有中间主键保留实体托底（它是"按钮"，不是"框"）。工具键选中态保留薄高光。
+ * ========================================================================== */
+html.hos-immersive .np-dock,
+html.hos-immersive.dark .np-dock,
+html.hos-immersive.hos-glass-crystal .np-dock,
+html.hos-immersive.dark.hos-glass-crystal .np-dock {
+  background: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  margin: 4px 0 0 !important;
+  overflow: visible !important;
+  isolation: auto !important;
+}
+
+/* 底部工具行原来有一条 0.5px 分隔线，也属于"框"的一部分 */
+html.hos-immersive .np-dock .np-footer-bar,
+html.hos-immersive.dark .np-dock .np-footer-bar {
+  border-top: 0 !important;
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+/* 裸图标直接压在封面虚化上，给一层柔和落影保证可读，不加任何底色 */
+html.hos-immersive .np-dock .np-transport button,
+html.hos-immersive .np-dock .np-footer-bar button {
+  filter: drop-shadow(0 1px 7px rgba(10, 14, 30, 0.45));
+}
+
+/* 主键仍是实体按钮，只是把托底收得更干净 */
+html.hos-immersive .np-dock .np-play-btn,
+html.hos-immersive.dark .np-dock .np-play-btn {
+  background: rgba(255, 255, 255, 0.92);
+  color: #171a21;
+  box-shadow: 0 10px 26px -12px rgba(10, 14, 30, 0.58);
+}
+
+html.hos-immersive .np-dock .np-play-btn svg,
+html.hos-immersive .np-dock .np-play-btn .np-icon,
+html.hos-immersive.dark .np-dock .np-play-btn svg,
+html.hos-immersive.dark .np-dock .np-play-btn .np-icon {
+  color: #171a21;
+  fill: currentColor;
+}
+/* 主键配色回收：保持白图标 + 薄玻璃托底（白底会和白图标撞成看不见），
+ * 托底只作为“按钮实体”，不再是容器的一部分 */
+html.hos-immersive .np-dock .np-play-btn,
+html.hos-immersive.dark .np-dock .np-play-btn {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+  box-shadow:
+    inset 0 0 0 0.6px rgba(255, 255, 255, 0.42),
+    0 10px 26px -14px rgba(10, 14, 30, 0.5) !important;
+}
+
+html.hos-immersive .np-dock .np-play-btn svg,
+html.hos-immersive.dark .np-dock .np-play-btn svg {
+  color: inherit;
+  fill: currentColor;
+}
+/* v19 · 主键对齐参考图：白色实底 + 深色图标，去掉内描边（2026-12-28） */
+html.hos-immersive .np-dock .np-play-btn,
+html.hos-immersive.dark .np-dock .np-play-btn {
+  background: #ffffff !important;
+  color: #14171d !important;
+  box-shadow: 0 12px 30px -14px rgba(6, 10, 24, 0.62) !important;
+}
+html.hos-immersive .np-dock .np-play-btn:active,
+html.hos-immersive.dark .np-dock .np-play-btn:active {
+  background: #e9edf6 !important;
+  color: #14171d !important;
+}
+/* v20 · 主键也去托底：播放/暂停与左右一致，都是裸图标（2026-12-28 用户要求） */
+html.hos-immersive .np-dock .np-play-btn,
+html.hos-immersive.dark .np-dock .np-play-btn {
+  background: none !important;
+  background-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+  width: 60px;
+  height: 60px;
+}
+html.hos-immersive .np-dock .np-play-btn:active,
+html.hos-immersive.dark .np-dock .np-play-btn:active {
+  background: none !important;
+  background-color: transparent !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+  box-shadow: none !important;
+  transform: scale(0.94);
+}
+html.hos-immersive .np-dock .np-play-btn svg,
+html.hos-immersive.dark .np-dock .np-play-btn svg {
+  color: #ffffff;
+  fill: currentColor;
+  filter: drop-shadow(0 1px 8px rgba(8, 12, 26, 0.5));
+}
+/* ============================================================================
+ * v21 · 沉浸态（状态栏自动隐藏）下重排底部：留白收掉、各段间距放开
+ * ----------------------------------------------------------------------------
+ * 状态栏隐藏后可用高度变大，原来播控浮层底部按"安全区 + 固定值"留白，
+ * 屏幕上就出现一大片空档。这里底部只保留手势条那点安全区，
+ * 同时把 歌名 → 进度条 → 播控 → 工具行 之间拉开，让整块上下更均衡。
+ * ========================================================================== */
+html.hos-immersive .np-controls {
+  padding-bottom: calc(var(--safe-bottom) + 6px) !important;
+  padding-top: 10px !important;
+}
+
+/* 歌名区与进度条再拉开一点 */
+html.hos-immersive .np-controls .np-dock {
+  margin-top: 12px !important;
+}
+
+/* 播控行与底部工具行之间给足呼吸，代替原来那条分隔线 */
+html.hos-immersive .np-controls .np-dock .np-footer-bar {
+  margin-top: 12px !important;
+  min-height: 46px !important;
+}
+
+/* 进度条上下也松一格 */
+html.hos-immersive .np-controls .scrub-hit {
+  margin-top: 10px !important;
+  margin-bottom: 4px !important;
+}
+/* ============================================================================
+ * v22 · 播控整体上移版（2026-12-28 用户选定）
+ * ----------------------------------------------------------------------------
+ * 底部留出一段呼吸空间，把 进度条 → 播控 → 工具行 整体抬起来，
+ * 让封面、歌名、播控三段在屏幕里的分布更均衡（各段间距维持 v21 的放宽值）。
+ * ========================================================================== */
+html.hos-immersive .np-controls {
+  padding-bottom: calc(var(--safe-bottom) + 46px) !important;
+  padding-top: 10px !important;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "libmelune_audio.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "MELUNE 音频后处理内核（10 段均衡 + 脉冲响应卷积）"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "2.8.7",
+  "description": "MELUNE 弥音主模块",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "libmelune_audio.so": "file:./src/main/cpp/types/libmelune_audio"
+  }
+}

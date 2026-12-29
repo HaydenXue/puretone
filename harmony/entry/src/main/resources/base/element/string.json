@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MELUNE 弥音主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "弥音 · MELUNE"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "弥音"
+    },
+    {
+      "name": "form_display_name",
+      "value": "弥音 · 正在播放"
+    },
+    {
+      "name": "form_desc",
+      "value": "桌面查看当前歌曲、歌词，并直接控制播放"
+    }
+  ]
+}
