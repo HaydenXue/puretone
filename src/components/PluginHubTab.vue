@@ -22,7 +22,7 @@ import iconCheck from '@iconify/icons-tabler/check';
 import { isDefaultRegistryEntry, usePluginsStore } from '@/stores/plugins';
 import SegmentedControl from './SegmentedControl.vue';
 import { useUiStore } from '@/stores/ui';
-import { useI18n } from '@/i18n';
+import { useI18n, type I18nKey } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { isIosUiMode } from '@/platform/runtime';
 import { parseMeluneExtensionDeepLink } from '@/services/plugins/deepLink';
@@ -112,7 +112,7 @@ const groupedInstalledSections = computed(() => {
   return STORE_CATEGORY_GROUPS
     .map((group) => ({
       key: group.key,
-      title: group.title,
+      title: t(group.titleKey),
       items: buckets[group.key],
     }))
     .filter((sec) => sec.items.length > 0);
@@ -156,7 +156,7 @@ async function handleBatchSetEnabled(enabled: boolean) {
   batchConfirmUninstall.value = false;
   try {
     const count = await plugins.batchSetPluginsEnabled(selectedBatchIds.value, enabled);
-    ui.showToast(count > 0 ? `已${enabled ? '启用' : '停用'} ${count} 款插件` : '所选插件已是目标状态');
+    ui.showToast(count > 0 ? t(enabled ? 'plugins.hub.batchEnabledToast' : 'plugins.hub.batchDisabledToast', { count }) : t('plugins.hub.batchNoChange'));
   } finally {
     batchBusy.value = false;
   }
@@ -188,7 +188,7 @@ async function handleBatchUninstall() {
     selectedBatchIds.value = [];
     batchConfirmUninstall.value = false;
     if (plugins.installed.length === 0) batchMode.value = false;
-    ui.showToast(`已卸载 ${count} 款插件`);
+    ui.showToast(t('plugins.hub.uninstalledToast', { count }));
   } finally {
     batchBusy.value = false;
   }
@@ -209,12 +209,12 @@ async function handleScanSourceQr() {
     }
     const saved = await plugins.addOrRefreshRegistry(raw);
     echoSystem.haptic('success');
-    ui.showToast(`扫码导入扩展源「${saved.name}」（${saved.plugins.length} 款）`, 3200);
+    ui.showToast(t('plugins.hub.qrImportedToast', { name: saved.name, count: saved.plugins.length }), 3200);
     activeSubTab.value = 'store';
     selectedRegistryUrl.value = saved.url;
     showMenuPanel.value = false;
   } catch (err: any) {
-    ui.showToast(err?.message || '二维码不是有效的弥音扩展源链接', 3200);
+    ui.showToast(err?.message || t('plugins.hub.qrInvalid'), 3200);
   } finally {
     scanningQr.value = false;
   }
@@ -266,12 +266,12 @@ interface StoreCategorySection {
 
 const STORE_CATEGORY_GROUPS: ReadonlyArray<{
   key: StoreCategoryGroupKey;
-  title: string;
+  titleKey: I18nKey;
 }> = [
-  { key: 'audio', title: '音源引擎' },
-  { key: 'lyrics', title: '歌词与视觉' },
-  { key: 'utility', title: '听歌工具' },
-  { key: 'account', title: '账号与服务' },
+  { key: 'audio', titleKey: 'desktop.ext.catAudio' },
+  { key: 'lyrics', titleKey: 'desktop.ext.catLyrics' },
+  { key: 'utility', titleKey: 'desktop.ext.catUtility' },
+  { key: 'account', titleKey: 'desktop.ext.catAccount' },
 ];
 
 function resolveStoreCategoryGroup(rawCategory?: string): StoreCategoryGroupKey {
@@ -346,7 +346,7 @@ const groupedStoreSections = computed<StoreCategorySection[]>(() => {
   return STORE_CATEGORY_GROUPS
     .map((group) => ({
       key: group.key,
-      title: group.title,
+      title: t(group.titleKey),
       showHeader: true,
       items: buckets[group.key],
     }))
@@ -425,11 +425,11 @@ async function handleCheckAllUpdates() {
   try {
     const res = await plugins.refreshAllRegistries();
     if (res.updatesCount > 0) {
-      ui.showToast(`发现 ${res.updatesCount} 款插件可独立热更新`);
+      ui.showToast(t('plugins.hub.updatesFoundToast', { count: res.updatesCount }));
     } else if (res.syncedCount > 0) {
-      ui.showToast('全部插件已是最新版本');
+      ui.showToast(t('plugins.hub.allUpToDateToast'));
     } else {
-      ui.showToast('暂无可同步的扩展源');
+      ui.showToast(t('plugins.hub.noSyncableSource'));
     }
   } finally {
     checkingAll.value = false;
@@ -458,10 +458,10 @@ async function handleImportSource() {
     const saved = await plugins.addOrRefreshRegistry(raw);
     sourceInput.value = '';
     echoSystem.haptic('success');
-    ui.showToast(`已导入源「${saved.name}」（${saved.plugins.length} 款）`);
+    ui.showToast(t('plugins.hub.importedSourceToast', { name: saved.name, count: saved.plugins.length }));
     activeSubTab.value = 'store';
   } catch (err: any) {
-    ui.showToast(err?.message || '导入插件源失败', 3200);
+    ui.showToast(err?.message || t('plugins.hub.importSourceFailed'), 3200);
   } finally {
     adding.value = false;
   }
@@ -472,10 +472,10 @@ async function handleRestoreDefault() {
   try {
     const saved = await plugins.restoreDefaultRegistry();
     echoSystem.haptic('success');
-    ui.showToast(`已恢复官方精选源（${saved.plugins.length} 款）`);
+    ui.showToast(t('plugins.hub.officialRestoredToast', { count: saved.plugins.length }));
     activeSubTab.value = 'store';
   } catch (err: any) {
-    ui.showToast(err?.message || '恢复官方源失败', 3000);
+    ui.showToast(err?.message || t('desktop.ext.restoreOfficialFailed'), 3000);
   }
 }
 
@@ -483,9 +483,9 @@ async function handleRefreshRegistry(url: string) {
   echoSystem.haptic('light');
   try {
     const saved = await plugins.addOrRefreshRegistry(url);
-    ui.showToast(`已同步「${saved.name}」`);
+    ui.showToast(t('desktop.ext.syncedToast', { name: saved.name }));
   } catch (err: any) {
-    ui.showToast(err?.message || '同步失败', 3000);
+    ui.showToast(err?.message || t('desktop.ext.syncFailed'), 3000);
   }
 }
 
@@ -617,10 +617,10 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               <div class="flex items-center justify-between px-5 pt-0.5 pb-3 am-hairline-b shrink-0">
                 <div>
                   <h3 class="text-[18px] font-bold tracking-tight text-[var(--text-primary)] m-0">
-                    扩展管理与源
+                    {{ t('desktop.ext.manageTitle') }}
                   </h3>
                   <p class="text-[11.5px] text-[var(--text-secondary)] mt-0.5 mb-0">
-                    管理订阅源、离线包备份与安全选项
+                    {{ t('plugins.hub.manageSubtitle') }}
                   </p>
                 </div>
                 <button
@@ -648,7 +648,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                       @click="handleScanSourceQr"
                     >
                       <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text" />
-                      <span>{{ scanningQr ? '识别中…' : '扫码添源' }}</span>
+                      <span>{{ scanningQr ? t('plugins.hub.scanning') : t('plugins.hub.scanAddSource') }}</span>
                     </button>
                   </div>
 
@@ -689,11 +689,11 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                               class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
                               :class="isDefaultRegistryEntry(reg) ? 'pt-tone-info' : 'pt-tone-warning'"
                             >
-                              {{ isDefaultRegistryEntry(reg) ? '官方' : '第三方' }}
+                              {{ isDefaultRegistryEntry(reg) ? t('desktop.ext.badgeOfficial') : t('desktop.ext.badgeThirdParty') }}
                             </span>
                           </div>
                           <div class="text-[11px] text-[var(--text-tertiary)] truncate">
-                            {{ reg.plugins.length }} 款 · {{ reg.id }}
+                            {{ t('plugins.hub.registryCount', { count: reg.plugins.length, id: reg.id }) }}
                           </div>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
@@ -738,7 +738,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                     </button>
 
                     <p class="text-[11px] text-[var(--text-tertiary)] leading-relaxed m-0" data-third-party-plugin-disclaimer>
-                      免责声明：弥音仅提供开放协议与沙箱运行环境，第三方插件及外部扩展源均由对应开发者独立维护，与弥音及作者无关，请仅添加可信源。
+                      {{ t('plugins.hub.disclaimer') }}
                     </p>
                   </div>
                 </section>
@@ -746,7 +746,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                 <!-- Card 2: 本地离线包与扫码传输 -->
                 <section class="space-y-1.5">
                   <div class="px-2 text-[12px] font-bold tracking-wide text-[var(--text-secondary)]">
-                    本地离线包与扫码传输
+                    {{ t('plugins.hub.localAndQr') }}
                   </div>
                   <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] divide-y divide-[var(--hairline)] shadow-xs overflow-hidden">
                     <div class="px-4 py-3 flex items-center justify-between gap-3">
@@ -755,8 +755,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                           <Icon :icon="iconFileImport" class="w-4.5 h-4.5" />
                         </div>
                         <div class="min-w-0">
-                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">导入本地插件包</div>
-                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">支持 .melune 单包/合集与兼容 .json</div>
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">{{ t('desktop.ext.importLocalBundle') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.hub.importBundleHint') }}</div>
                         </div>
                       </div>
                       <input
@@ -772,7 +772,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                         data-mobile-import-local-plugin
                         @click="triggerLocalBundlePick"
                       >
-                        {{ importingBundle ? '导入中…' : '选择文件' }}
+                        {{ importingBundle ? t('plugins.hub.importing') : t('plugins.hub.chooseFile') }}
                       </button>
                     </div>
 
@@ -782,8 +782,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                           <Icon :icon="iconQrcode" class="w-4.5 h-4.5" />
                         </div>
                         <div class="min-w-0">
-                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">手机扫码传源 / 传文件</div>
-                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">同 Wi-Fi 零输入直传扩展源或 .melune 包</div>
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">{{ t('plugins.hub.phoneTransfer') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.hub.phoneTransferHint') }}</div>
                         </div>
                       </div>
                       <button
@@ -792,7 +792,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                         data-open-lan-transfer-btn
                         @click="showMenuPanel = false; openLanQuickTransfer()"
                       >
-                        弹出二维码
+                        {{ t('plugins.hub.showQr') }}
                       </button>
                     </div>
 
@@ -802,8 +802,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                           <Icon :icon="iconFileExport" class="w-4.5 h-4.5" />
                         </div>
                         <div class="min-w-0">
-                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">备份全部已装插件</div>
-                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">打包导出 {{ plugins.installed.length }} 款扩展 (.melune)</div>
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">{{ t('plugins.hub.backupAll') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.hub.backupAllHint', { count: plugins.installed.length }) }}</div>
                         </div>
                       </div>
                       <button
@@ -813,7 +813,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                         data-mobile-export-all-plugins
                         @click="handleExportAllBundles"
                       >
-                        {{ exportingAll ? '导出中…' : '导出备份' }}
+                        {{ exportingAll ? t('desktop.ext.exportingShort') : t('plugins.hub.exportBackup') }}
                       </button>
                     </div>
                   </div>
@@ -822,7 +822,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                 <!-- Card 3: 开发者与安全选项 -->
                 <section class="space-y-1.5">
                   <div class="px-2 text-[12px] font-bold tracking-wide text-[var(--text-secondary)]">
-                    开发者与安全选项
+                    {{ t('plugins.hub.devAndSafety') }}
                   </div>
                   <div class="rounded-[22px] bg-[var(--bg-card)] border border-[var(--hairline)] divide-y divide-[var(--hairline)] shadow-xs overflow-hidden">
                     <label class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer" data-dev-mode-toggle>
@@ -867,8 +867,8 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                           <Icon :icon="iconSparkles" class="w-4.5 h-4.5" />
                         </div>
                         <div class="min-w-0">
-                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">开发插件</div>
-                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">查看 melune-ext/v1 协议与起手模板</div>
+                          <div class="text-[13.5px] font-semibold text-[var(--text-primary)]">{{ t('plugins.hub.devPlugins') }}</div>
+                          <div class="text-[11px] text-[var(--text-secondary)] leading-snug">{{ t('plugins.hub.devPluginsHint') }}</div>
                         </div>
                       </div>
                       <button
@@ -877,7 +877,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                         data-mobile-plugin-dev-link
                         @click="openPluginDevGuide"
                       >
-                        查看文档
+                        {{ t('desktop.ext.viewDocs') }}
                       </button>
                     </div>
                   </div>
@@ -906,10 +906,10 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
       >
         <div class="min-w-0">
           <div class="text-[13.5px] font-bold text-[var(--text-primary)]">
-            发现 {{ plugins.availableUpdatesCount }} 款插件可独立更新
+            {{ t('plugins.hub.updatesBanner', { count: plugins.availableUpdatesCount }) }}
           </div>
           <div class="text-[11.5px] text-[var(--text-secondary)] truncate">
-            无需更新弥音软件，数据 100% 无损保留
+            {{ t('plugins.hub.noAppUpdateNeeded') }}
           </div>
         </div>
         <button
@@ -919,7 +919,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
           @click="handleUpdateAll"
         >
           <Icon v-if="plugins.updatingAll" :icon="iconRefresh" class="w-3.5 h-3.5 animate-spin" />
-          <span>{{ plugins.updatingAll ? '更新中…' : t('plugins.updateAllBtn') }}</span>
+          <span>{{ plugins.updatingAll ? t('desktop.ext.updating') : t('plugins.updateAllBtn') }}</span>
         </button>
       </div>
 
@@ -927,7 +927,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         <!-- Installed Summary + Batch Multi-Select Toggle -->
         <div class="flex items-center justify-between gap-2 px-1">
           <span class="text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums">
-            已安装 {{ plugins.installed.length }} 款 · 运行中 {{ plugins.enabledCount }} 款
+            {{ t('plugins.hub.installedSummary', { installed: plugins.installed.length, running: plugins.enabledCount }) }}
           </span>
           <button
             type="button"
@@ -940,7 +940,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             data-mobile-plugin-batch-toggle
             @click="toggleBatchMode"
           >
-            {{ batchMode ? '完成' : '批量管理' }}
+            {{ batchMode ? t('common.done') : t('desktop.ext.batchManage') }}
           </button>
         </div>
 
@@ -1048,7 +1048,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                 <button
                   type="button"
                   class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-0 inline-flex items-center justify-center shrink-0 am-tap"
-                  aria-label="管理插件"
+                  :aria-label="t('plugins.hub.managePlugins')"
                   data-plugin-hub-manage-btn
                   @click="echoSystem.haptic('light'); plugins.openPluginManage(item.manifest.id, false)"
                 >
@@ -1072,10 +1072,10 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               data-mobile-plugin-batch-select-all
               @click="toggleBatchSelectAll"
             >
-              {{ allInstalledSelected ? '取消全选' : '全选全部' }}
+              {{ allInstalledSelected ? t('desktop.ext.deselectAll') : t('plugins.hub.selectAllAll') }}
             </button>
             <span class="text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums">
-              已选 {{ selectedBatchIds.length }} / {{ plugins.installed.length }} 款
+              {{ t('plugins.hub.selectedCount', { selected: selectedBatchIds.length, total: plugins.installed.length }) }}
             </span>
           </div>
           <div class="grid grid-cols-4 gap-1.5">
@@ -1086,7 +1086,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               data-mobile-batch-enable-btn
               @click="handleBatchSetEnabled(true)"
             >
-              启用
+              {{ t('desktop.ext.enable') }}
             </button>
             <button
               type="button"
@@ -1095,7 +1095,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               data-mobile-batch-disable-btn
               @click="handleBatchSetEnabled(false)"
             >
-              停用
+              {{ t('desktop.ext.disable') }}
             </button>
             <button
               type="button"
@@ -1104,7 +1104,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               data-mobile-batch-export-btn
               @click="handleBatchExport"
             >
-              导出
+              {{ t('desktop.ext.export') }}
             </button>
             <button
               type="button"
@@ -1114,7 +1114,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
               data-mobile-batch-uninstall-btn
               @click="handleBatchUninstall"
             >
-              {{ batchConfirmUninstall ? '确认卸载' : '卸载' }}
+              {{ batchConfirmUninstall ? t('plugins.hub.confirmUninstall') : t('desktop.ext.uninstall') }}
             </button>
           </div>
         </div>
@@ -1129,7 +1129,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
         >
           <span class="inline-flex items-center gap-2 min-w-0 truncate">
             <Icon :icon="iconFileExport" class="w-4 h-4 am-accent-text shrink-0" />
-            <span class="truncate">{{ exportingAll ? '正在打包导出全部插件…' : `一键导出全部 ${plugins.installed.length} 款插件离线备份` }}</span>
+            <span class="truncate">{{ exportingAll ? t('plugins.hub.exportingAll') : t('plugins.hub.exportAllOneTap', { count: plugins.installed.length }) }}</span>
           </span>
           <span class="text-[11px] am-accent-text shrink-0">.melune</span>
         </button>
@@ -1222,7 +1222,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             @click="echoSystem.haptic('selection'); showMenuPanel = true"
           >
             <Icon :icon="iconPlus" class="w-3.5 h-3.5 am-accent-text shrink-0" />
-            <span class="truncate">添加扩展源</span>
+            <span class="truncate">{{ t('plugins.hub.addSource') }}</span>
           </button>
           <button
             type="button"
@@ -1231,7 +1231,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             @click="openLanQuickTransfer"
           >
             <Icon :icon="iconQrcode" class="w-3.5 h-3.5 am-accent-text shrink-0" />
-            <span class="truncate">扫码传源/文件</span>
+            <span class="truncate">{{ t('plugins.hub.qrTransfer') }}</span>
           </button>
         </div>
 
@@ -1250,7 +1250,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             "
             @click="echoSystem.haptic('selection'); selectedRegistryUrl = 'all'"
           >
-            全部源
+            {{ t('desktop.ext.allSources') }}
           </button>
           <button
             type="button"
@@ -1262,7 +1262,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
             "
             @click="echoSystem.haptic('selection'); selectedRegistryUrl = 'official'"
           >
-            官方精选
+            {{ t('desktop.ext.officialPicks') }}
           </button>
           <button
             v-for="reg in thirdPartyRegistries"
@@ -1379,7 +1379,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                     "
                     data-store-item-origin-badge
                   >
-                    {{ item.isOfficial ? '官方' : '第三方' }}
+                    {{ item.isOfficial ? t('desktop.ext.badgeOfficial') : t('desktop.ext.badgeThirdParty') }}
                   </span>
                   <span
                     v-if="plugins.developerMode"
@@ -1396,7 +1396,7 @@ function fallbackSubtitle(id: string, enabled: boolean): string {
                   class="mt-1 text-[10.5px] text-[var(--text-tertiary)] truncate leading-tight"
                   data-store-item-registry-meta
                 >
-                  来源 · {{ item.registryName }}
+                  {{ t('desktop.ext.sourceFrom', { name: item.registryName }) }}
                 </div>
               </div>
 
