@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">彌音</string>
+    <string name="widget_idle_subtitle">輕觸開啟音樂記憶</string>
+</resources>

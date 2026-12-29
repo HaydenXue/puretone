@@ -1,0 +1,1268 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/audio/cross_platform_audio_engine.dart';
+import 'package:melune_v3/services/desktop/desktop_local_scanner.dart';
+import 'package:melune_v3/services/sync/dart_lan_host_server.dart';
+
+/// Strongly-typed Flutter Platform Channel client for MELUNE's Kotlin Media3/DSP/Convolver/DLNA service.
+class MeluneNativePlayer {
+  MeluneNativePlayer._();
+  static final MeluneNativePlayer instance = MeluneNativePlayer._();
+
+  static const _method = MethodChannel('com.xhd2005.puretone.v3/player');
+  static const _events = EventChannel('com.xhd2005.puretone.v3/player_events');
+
+  Stream<Map<String, dynamic>>? _broadcast;
+
+  Stream<Map<String, dynamic>> get events {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      return CrossPlatformAudioEngine.instance.events;
+    }
+    if (_broadcast != null) return _broadcast!;
+    try {
+      _broadcast = _events
+          .receiveBroadcastStream()
+          .where((e) => e is Map)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .asBroadcastStream();
+    } catch (_) {
+      _broadcast = const Stream<Map<String, dynamic>>.empty().asBroadcastStream();
+    }
+    return _broadcast!;
+  }
+
+  Future<T?> _safeInvoke<T>(String method, [Map<String, dynamic>? args]) async {
+    try {
+      return await _method.invokeMethod<T>(method, args);
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      debugPrint('[MeluneNativePlayer] $method failed: $e');
+      return null;
+    }
+  }
+
+  Future<bool> loadAndPlay({
+    required String url,
+    required Song song,
+    required int trackSeq,
+    required int queueIndex,
+    int startPositionMs = 0,
+    bool autoPlay = true,
+    Map<String, String>? headers,
+  }) async {
+    final mergedHeaders = <String, String>{
+      ...?song.streamHeaders,
+      ...?headers,
+    };
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      return CrossPlatformAudioEngine.instance.loadAndPlay(
+        url: url,
+        trackSeq: trackSeq,
+        startPositionMs: startPositionMs,
+        autoPlay: autoPlay,
+        headers: mergedHeaders.isNotEmpty ? mergedHeaders : null,
+      );
+    }
+    final ok = await _safeInvoke<bool>('loadAndPlay', {
+      'url': url,
+      'autoPlay': autoPlay,
+      'trackSeq': trackSeq,
+      'queueIndex': queueIndex,
+      'startPositionMs': startPositionMs,
+      'cacheKey': song.hash.isNotEmpty && !song.isLiveStream ? 'kg_${song.hash.toLowerCase()}' : null,
+      'songId': song.id,
+      'hash': song.hash,
+      'albumId': song.albumId ?? '',
+      'mixSongId': song.mixSongId ?? 0,
+      if (mergedHeaders.isNotEmpty) 'headers': mergedHeaders,
+      'metadata': {
+        'title': song.title,
+        'artist': song.artist,
+        'album': song.album,
+        'coverUrl': song.coverUrl,
+        'durationMs': song.durationSec * 1000,
+      },
+    });
+    return ok == true;
+  }
+
+  Future<bool> loadTrackWithCrossfade({
+    required String url,
+    required Song song,
+    required int trackSeq,
+    required int queueIndex,
+    int fadeDurationMs = 950,
+    bool autoPlay = true,
+    Map<String, String>? headers,
+  }) async {
+    final mergedHeaders = <String, String>{
+      ...?song.streamHeaders,
+      ...?headers,
+    };
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      return CrossPlatformAudioEngine.instance.loadAndPlay(
+        url: url,
+        trackSeq: trackSeq,
+        startPositionMs: 0,
+        autoPlay: autoPlay,
+        headers: mergedHeaders.isNotEmpty ? mergedHeaders : null,
+      );
+    }
+    final ok = await _safeInvoke<bool>('loadTrackWithCrossfade', {
+      'url': url,
+      'autoPlay': autoPlay,
+      'trackSeq': trackSeq,
+      'queueIndex': queueIndex,
+      'fadeDurationMs': fadeDurationMs.clamp(350, 5000),
+      'cacheKey': song.hash.isNotEmpty && !song.isLiveStream ? 'kg_${song.hash.toLowerCase()}' : null,
+      'songId': song.id,
+      'hash': song.hash,
+      'albumId': song.albumId ?? '',
+      'mixSongId': song.mixSongId ?? 0,
+      if (mergedHeaders.isNotEmpty) 'headers': mergedHeaders,
+      'metadata': {
+        'title': song.title,
+        'artist': song.artist,
+        'album': song.album,
+        'coverUrl': song.coverUrl,
+        'durationMs': song.durationSec * 1000,
+      },
+    });
+    return ok == true;
+  }
+
+  /// Sync next 1-2 pre-resolved tracks (including hashless plugin tracks) into
+  /// native ExoPlayer Media3 queue + SimpleCache background pre-cacher (Fixes #131).
+  Future<void> syncUpcomingTracks(List<Map<String, dynamic>> entries) async {
+    if (CrossPlatformAudioEngine.isActivePlatform) return;
+    await _safeInvoke('syncUpcomingTracks', {'entries': entries});
+  }
+
+  Future<void> play() async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.play();
+      return;
+    }
+    await _safeInvoke('play');
+  }
+
+  Future<void> pause() async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.pause();
+      return;
+    }
+    await _safeInvoke('pause');
+  }
+
+  Future<void> stop() async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.stop();
+      return;
+    }
+    await _safeInvoke('stop');
+  }
+
+  Future<void> seekTo(int positionMs) async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.seekTo(positionMs);
+      return;
+    }
+    await _safeInvoke('seekTo', {'positionMs': positionMs});
+  }
+
+  Future<void> setVolume(double volume) async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.setVolume(volume);
+      return;
+    }
+    await _safeInvoke('setVolume', {'volume': volume.clamp(0.0, 1.0)});
+  }
+
+  Future<void> setSpeed(double speed) async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.setSpeed(speed);
+      return;
+    }
+    await _safeInvoke('setSpeed', {'speed': speed.clamp(0.5, 2.0)});
+  }
+
+  Future<void> setRepeatOne(bool enabled) async {
+    if (CrossPlatformAudioEngine.isActivePlatform) {
+      await CrossPlatformAudioEngine.instance.setRepeatOne(enabled);
+      return;
+    }
+    await _safeInvoke('setRepeatOne', {'enabled': enabled});
+  }
+  Future<void> setFavoriteState(bool favorite) async =>
+      _safeInvoke('setFavoriteState', {'favorite': favorite});
+  Future<void> setPlayModeState(PlayMode mode) async =>
+      _safeInvoke('setPlayModeState', {'mode': mode.id});
+  Future<void> setEqPreset(String presetId) async =>
+      _safeInvoke('setEqPreset', {'preset': presetId});
+  Future<void> setEqBands(List<double> bands) async =>
+      _safeInvoke('setEqBands', {'bands': bands});
+  Future<void> setLoudnessLeveling(bool enabled, double targetLufs) async =>
+      _safeInvoke('setLoudnessLeveling', {
+        'enabled': enabled,
+        'targetLufs': targetLufs,
+      });
+
+  Future<Map<String, dynamic>> setExclusiveAudioMode(bool enabled) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>(
+      'setExclusiveAudioMode',
+      {'enabled': enabled},
+    );
+    return res != null ? Map<String, dynamic>.from(res) : const {'requested': false, 'active': false};
+  }
+
+  Future<Map<String, dynamic>> getExclusiveAudioStatus() async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('getExclusiveAudioStatus');
+    return res != null ? Map<String, dynamic>.from(res) : const {'requested': false, 'active': false};
+  }
+
+  Future<void> setTransitionConfig(
+    String mode,
+    int durationMs, {
+    bool beatSync = true,
+    bool fadeInEnabled = true,
+    int fadeInMs = 500,
+  }) async =>
+      _safeInvoke('setTransitionConfig', {
+        'mode': mode,
+        'durationMs': durationMs,
+        'beatSync': beatSync,
+        'fadeInEnabled': fadeInEnabled,
+        'fadeInMs': fadeInMs,
+      });
+
+  Future<void> setOutputGainDb(double gainDb) async =>
+      _safeInvoke('setOutputGainDb', {'gainDb': gainDb});
+
+  Future<void> setIgnoreBriefAudioFocusLoss(bool enabled) async =>
+      _safeInvoke('setIgnoreBriefAudioFocusLoss', {'enabled': enabled});
+
+  Future<({int usedBytes, int maxBytes})> getAudioCacheStats() async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('getAudioCacheStats');
+    return (
+      usedBytes: (res?['usedBytes'] as num?)?.toInt() ?? 0,
+      maxBytes: (res?['maxBytes'] as num?)?.toInt() ?? 2048 * 1024 * 1024,
+    );
+  }
+
+  Future<void> setAudioCacheMaxMb(int maxMb) async =>
+      _safeInvoke('setAudioCacheMaxMb', {'maxMb': maxMb});
+
+  Future<void> clearAudioCache() async => _safeInvoke('clearAudioCache');
+
+  // ---- External Lyrics (LockScreen / Live Island / Car Bluetooth AVRCP) ----
+
+  Future<bool> setExternalLyricsConfig({
+    bool? lockScreen,
+    bool? liveLyricPreferTitle,
+    bool? bluetoothCarLyrics,
+  }) async {
+    final ok = await _safeInvoke<bool>('setExternalLyricsConfig', {
+      'lockScreen': ?lockScreen,
+      'liveLyricPreferTitle': ?liveLyricPreferTitle,
+      'bluetoothCarLyrics': ?bluetoothCarLyrics,
+    });
+    return ok == true;
+  }
+
+  Future<void> setLiveLyric(String line) async =>
+      _safeInvoke('setLiveLyric', {'line': line});
+
+  // ---- Cloud Magic Song Effect Track Variants ----
+
+  Future<({bool ok, String error})> swapTrackVariantStream({
+    required String url,
+    Map<String, String>? headers,
+    String? variantId,
+    int audioTrackIndex = -1,
+  }) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('swapTrackVariantStream', {
+      'url': url,
+      if (headers != null && headers.isNotEmpty) 'headers': headers,
+      'variantId': ?variantId,
+      if (audioTrackIndex >= 0) 'audioTrackIndex': audioTrackIndex,
+    });
+    return (
+      ok: res?['ok'] == true,
+      error: (res?['error'] ?? '').toString(),
+    );
+  }
+
+  Future<bool> selectVariantAudioTrack(int audioTrackIndex, {String? variantId}) async {
+    final ok = await _safeInvoke<bool>('selectVariantAudioTrack', {
+      'audioTrackIndex': audioTrackIndex,
+      'variantId': ?variantId,
+    });
+    return ok == true;
+  }
+
+  Future<bool> restoreOriginalTrackStream() async =>
+      (await _safeInvoke<bool>('restoreOriginalTrackStream')) == true;
+
+  // ---- Spatial Audio / Convolver IRS ----
+
+  Future<({bool ok, String error})> applySpatialEffect({
+    required String id,
+    required String name,
+    required String irsUrl,
+    double wetMix = 0.85,
+    String source = 'market',
+  }) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('applySpatialEffect', {
+      'id': id,
+      'name': name,
+      'irsUrl': irsUrl,
+      'wetMix': wetMix.clamp(0.0, 1.0),
+      'source': source,
+    });
+    return (
+      ok: res?['ok'] == true,
+      error: (res?['error'] ?? '').toString(),
+    );
+  }
+
+  Future<bool> clearSpatialEffect() async =>
+      (await _safeInvoke<bool>('clearSpatialEffect')) == true;
+
+  Future<bool> setSpatialWetMix(double wetMix) async =>
+      (await _safeInvoke<bool>('setSpatialWetMix', {'wetMix': wetMix.clamp(0.0, 1.0)})) == true;
+
+  Future<({bool ok, String id, String name, String error})> importCustomIrs({
+    required String uri,
+    String? name,
+  }) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('importCustomIrs', {
+      'uri': uri,
+      'name': ?name,
+    });
+    return (
+      ok: res?['ok'] == true,
+      id: (res?['id'] ?? '').toString(),
+      name: (res?['name'] ?? '').toString(),
+      error: (res?['error'] ?? '').toString(),
+    );
+  }
+
+  Future<List<SpatialEffectItem>> listLocalSpatialEffects() async {
+    final res = await _safeInvoke<List<Object?>>('listLocalSpatialEffects');
+    if (res == null) return const [];
+    return res
+        .whereType<Map>()
+        .map(
+          (m) => SpatialEffectItem(
+            id: (m['id'] ?? '').toString(),
+            name: (m['name'] ?? '自定义空间音效').toString(),
+            subtitle: (m['fileName'] ?? '').toString(),
+            author: (m['source'] ?? '本地 IRS').toString(),
+            isLocal: true,
+          ),
+        )
+        .where((e) => e.id.isNotEmpty)
+        .toList();
+  }
+
+  Future<bool> deleteLocalSpatialEffect(String id) async =>
+      (await _safeInvoke<bool>('deleteLocalSpatialEffect', {'id': id})) == true;
+
+  // ---- DLNA / UPnP Cast ----
+
+  Future<bool> dlnaIsSupported() async =>
+      (await _safeInvoke<bool>('dlnaIsSupported')) == true;
+
+  Future<List<DlnaDeviceItem>> dlnaStartDiscovery({int timeoutMs = 4000}) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>(
+      'dlnaStartDiscovery',
+      {'timeoutMs': timeoutMs},
+    );
+    return _parseDlnaDevices(res?['devices']);
+  }
+
+  Future<void> dlnaStopDiscovery() async => _safeInvoke('dlnaStopDiscovery');
+
+  Future<List<DlnaDeviceItem>> dlnaGetDevices() async {
+    final res = await _safeInvoke<List<Object?>>('dlnaGetDevices');
+    return _parseDlnaDevices(res);
+  }
+
+  Future<({bool ok, DlnaDeviceItem? device, String error})> dlnaProbeDevice(
+    String host, {
+    int port = 0,
+  }) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('dlnaProbeDevice', {
+      'host': host.trim(),
+      'port': port,
+    });
+    final list = _parseDlnaDevices(res?['devices']);
+    final single = res?['device'] is Map ? _parseDlnaDevices([res!['device']]).firstOrNull : null;
+    return (
+      ok: res?['ok'] == true,
+      device: single ?? list.firstOrNull,
+      error: (res?['errorMessage'] ?? '').toString(),
+    );
+  }
+
+  Future<({bool ok, String error})> dlnaCastTrack({
+    required String udn,
+    required String url,
+    required Song song,
+    Map<String, String>? headers,
+    bool isTrial = false,
+    int trackSeq = 0,
+  }) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('dlnaCastTrack', {
+      'udn': udn,
+      'url': url,
+      'title': song.title,
+      'artist': song.artist,
+      'album': song.album,
+      'coverUrl': song.coverUrl,
+      'durationSec': song.durationSec,
+      'durationMs': song.durationSec * 1000,
+      if (headers != null && headers.isNotEmpty) 'headers': headers,
+      'isTrial': isTrial,
+      'trackSeq': trackSeq,
+    });
+    return (
+      ok: res?['ok'] == true,
+      error: (res?['errorMessage'] ?? '').toString(),
+    );
+  }
+
+  Future<bool> dlnaControl(String action, {int? positionSec, int? volume}) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('dlnaControl', {
+      'action': action,
+      'positionSec': ?positionSec,
+      'volume': ?volume,
+    });
+    return res?['ok'] == true;
+  }
+
+  Future<bool> dlnaSetVolume(int volume) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>(
+      'dlnaSetVolume',
+      {'volume': volume.clamp(0, 100)},
+    );
+    return res?['ok'] == true;
+  }
+
+  static List<DlnaDeviceItem> _parseDlnaDevices(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map(
+          (m) => DlnaDeviceItem(
+            udn: (m['udn'] ?? m['id'] ?? '').toString(),
+            name: (m['name'] ?? 'DLNA 设备').toString(),
+            host: (m['host'] ?? m['address'] ?? '').toString(),
+            manufacturer: m['isTv'] == true ? '智能电视' : '网络音箱/投屏器',
+          ),
+        )
+        .where((d) => d.udn.isNotEmpty)
+        .toList();
+  }
+
+  Future<void> syncLyricsTimeline(
+    ParsedLyrics lyrics, {
+    int offsetMs = 0,
+    bool showTranslation = true,
+  }) async {
+    if (lyrics.lines.isEmpty) return;
+    await _safeInvoke('setLyricsTimeline', {
+      'offsetMs': offsetMs,
+      'showTranslation': showTranslation,
+      'lines': [
+        for (final line in lyrics.lines)
+          {
+            'startMs': line.startMs,
+            'endMs': line.endMs,
+            'text': line.text,
+            'translation': line.translation ?? '',
+            'phonetic': line.romanization ?? '',
+            if (line.words != null)
+              'words': [
+                for (final w in line.words!)
+                  {'startMs': w.startMs, 'endMs': w.endMs, 'text': w.text},
+              ],
+          },
+      ],
+    });
+  }
+}
+
+/// Strongly-typed Flutter Platform Channel client for native Android system features.
+class MeluneNativeSystem {
+  MeluneNativeSystem._();
+  static final MeluneNativeSystem instance = MeluneNativeSystem._();
+
+  static const _channel = MethodChannel('com.xhd2005.puretone.v3/system');
+  static const _sensorChannel = EventChannel('com.xhd2005.puretone.v3/sensors');
+  static const _downloadsChannel = EventChannel('com.xhd2005.puretone.v3/downloads');
+
+  Stream<({double gx, double gy, double gz})>? _gravityBroadcast;
+  Stream<Map<String, dynamic>>? _downloadsBroadcast;
+
+  /// On-demand native hardware gravity vector stream (0% battery when nobody listens).
+  Stream<({double gx, double gy, double gz})> get gravityStream {
+    if (_gravityBroadcast != null) return _gravityBroadcast!;
+    try {
+      _gravityBroadcast = _sensorChannel
+          .receiveBroadcastStream()
+          .where((e) => e is Map)
+          .map((e) {
+            final m = Map<String, dynamic>.from(e as Map);
+            return (
+              gx: (m['gx'] as num?)?.toDouble() ?? 0.0,
+              gy: (m['gy'] as num?)?.toDouble() ?? 0.0,
+              gz: (m['gz'] as num?)?.toDouble() ?? 9.8,
+            );
+          })
+          .asBroadcastStream();
+    } catch (_) {
+      _gravityBroadcast = const Stream<({double gx, double gy, double gz})>.empty()
+          .asBroadcastStream();
+    }
+    return _gravityBroadcast!;
+  }
+
+  /// Real-time audio & OTA APK download progress stream.
+  Stream<Map<String, dynamic>> get downloadEvents {
+    if (_downloadsBroadcast != null) return _downloadsBroadcast!;
+    try {
+      _downloadsBroadcast = _downloadsChannel
+          .receiveBroadcastStream()
+          .where((e) => e is Map)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .asBroadcastStream();
+    } catch (_) {
+      _downloadsBroadcast = const Stream<Map<String, dynamic>>.empty().asBroadcastStream();
+    }
+    return _downloadsBroadcast!;
+  }
+
+  Future<({bool granted, bool started, String error})> startAudioMatchCapture([
+    int maxDurationMs = 12000,
+  ]) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'startAudioMatchCapture',
+        {'maxDurationMs': maxDurationMs},
+      );
+      return (
+        granted: res?['granted'] == true,
+        started: res?['started'] == true,
+        error: (res?['error'] ?? '').toString(),
+      );
+    } catch (e) {
+      return (granted: false, started: false, error: '录音启动异常：$e');
+    }
+  }
+
+  Future<({String pcmBase64, int durationMs, double level, bool active})>
+      getAudioMatchSnapshot({bool includePcm = false}) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'getAudioMatchSnapshot',
+        {'includePcm': includePcm},
+      );
+      return (
+        pcmBase64: (res?['pcmBase64'] ?? '').toString(),
+        durationMs: (res?['durationMs'] as num?)?.toInt() ?? 0,
+        level: (res?['level'] as num?)?.toDouble() ?? 0.0,
+        active: res?['active'] == true,
+      );
+    } catch (_) {
+      return (pcmBase64: '', durationMs: 0, level: 0.0, active: false);
+    }
+  }
+
+  Future<void> stopAudioMatchCapture() async {
+    try {
+      await _channel.invokeMethod('stopAudioMatchCapture');
+    } catch (_) {}
+  }
+
+  Future<({bool cancelled, List<String> paths})> pickLocalAudioFiles() async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('pickLocalAudioFiles');
+      final raw = res?['paths'];
+      final list = raw is List ? raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList() : <String>[];
+      return (cancelled: res?['cancelled'] == true || list.isEmpty, paths: list);
+    } catch (_) {
+      return (cancelled: true, paths: const <String>[]);
+    }
+  }
+
+  Future<({bool cancelled, String treeUri, String label})> pickLocalAudioFolder() async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('pickLocalAudioFolder');
+      return (
+        cancelled: res?['cancelled'] == true,
+        treeUri: (res?['treeUri'] ?? res?['uri'] ?? '').toString(),
+        label: (res?['label'] ?? res?['path'] ?? '').toString(),
+      );
+    } catch (_) {
+      return (cancelled: true, treeUri: '', label: '');
+    }
+  }
+
+  Future<Map<String, dynamic>> probeUploadAudioFile(String pathOrUri) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'probeUploadAudioFile',
+        {'pathOrUri': pathOrUri},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return const {'ok': false, 'error': '读取音频信息失败'};
+  }
+
+  Future<({String base64, int bytesRead})> readUploadFileSlice({
+    required String pathOrUri,
+    required int offset,
+    required int length,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'readUploadFileSlice',
+        {'pathOrUri': pathOrUri, 'offset': offset, 'length': length},
+      );
+      return (
+        base64: (res?['base64'] ?? '').toString(),
+        bytesRead: (res?['bytesRead'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return (base64: '', bytesRead: 0);
+    }
+  }
+
+  Future<Map<String, dynamic>> downloadAudioFile(Map<String, dynamic> args) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('downloadAudioFile', args);
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+    return const {'ok': false, 'error': '下载失败'};
+  }
+
+  Future<void> cancelAudioDownload(String taskId) async {
+    try {
+      await _channel.invokeMethod('cancelAudioDownload', {'taskId': taskId});
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> openWebLogin(Map<String, dynamic> args) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('openWebLogin', args);
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'cancelled': false, 'error': '$e'};
+    }
+    return const {'ok': false, 'cancelled': true, 'error': '网页登录未启动'};
+  }
+
+  Future<({bool ok, bool needsInstallPermission, String message, String error})>
+      downloadAndInstallApk({
+    required String url,
+    String versionName = '',
+    String? expectedSha256,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('downloadAndInstallApk', {
+        'url': url,
+        'versionName': versionName,
+        if (expectedSha256 != null && expectedSha256.isNotEmpty) 'expectedSha256': expectedSha256,
+      });
+      return (
+        ok: res?['ok'] == true,
+        needsInstallPermission: res?['needsInstallPermission'] == true,
+        message: (res?['message'] ?? '').toString(),
+        error: (res?['error'] ?? '').toString(),
+      );
+    } catch (e) {
+      return (ok: false, needsInstallPermission: false, message: '', error: '$e');
+    }
+  }
+
+  Future<({bool cancelled, String name, String text, String error})> pickFileText({
+    List<String>? extensions,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'pickFileText',
+        {'extensions': ?extensions},
+      );
+      return (
+        cancelled: res?['cancelled'] == true,
+        name: (res?['name'] ?? '').toString(),
+        text: (res?['text'] ?? '').toString(),
+        error: (res?['error'] ?? '').toString(),
+      );
+    } catch (e) {
+      return (cancelled: true, name: '', text: '', error: '$e');
+    }
+  }
+
+  Future<({bool ok, String message, String path})> exportTextFile({
+    required String fileName,
+    required String text,
+    String mimeType = 'application/json',
+    bool usePicker = false,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('exportTextFile', {
+        'fileName': fileName,
+        'text': text,
+        'mimeType': mimeType,
+        'usePicker': usePicker,
+      });
+      return (
+        ok: res?['ok'] == true,
+        message: (res?['message'] ?? '').toString(),
+        path: (res?['path'] ?? '').toString(),
+      );
+    } catch (e) {
+      return (ok: false, message: '导出失败：$e', path: '');
+    }
+  }
+
+  Future<({bool ok, String error})> shareImageFile({
+    required String bytesBase64,
+    String title = 'MELUNE 分享',
+    String text = '',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('shareImageFile', {
+        'bytesBase64': bytesBase64,
+        'title': title,
+        'text': text,
+      });
+      return (ok: res?['ok'] == true, error: (res?['error'] ?? '').toString());
+    } catch (e) {
+      return (ok: false, error: '$e');
+    }
+  }
+
+  Future<bool> shareText(String text, {String subject = '弥音 MELUNE'}) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('shareText', {
+        'text': text,
+        'subject': subject,
+      });
+      return res?['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<({bool cancelled, String content, String error})> scanQrCode() async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('scanQrCode');
+      return (
+        cancelled: res?['cancelled'] == true,
+        content: (res?['content'] ?? '').toString(),
+        error: (res?['error'] ?? '').toString(),
+      );
+    } catch (e) {
+      return (cancelled: true, content: '', error: '$e');
+    }
+  }
+
+  Future<bool> openFolder([String? path]) async {
+    try {
+      return (await _channel.invokeMethod<bool>('openFolder', {'path': ?path})) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String> readLocalAudioLyrics(String uri, {String? format}) async {
+    try {
+      return (await _channel.invokeMethod<String>('readLocalAudioLyrics', {
+        'uri': uri,
+        'format': ?format,
+      })) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> haptic([String style = 'light']) async {
+    try {
+      await _channel.invokeMethod('haptic', {'style': style});
+    } catch (_) {}
+  }
+
+  Future<void> setScreenOrientation(String mode) async {
+    try {
+      await _channel.invokeMethod('setScreenOrientation', {'mode': mode});
+    } catch (_) {}
+  }
+
+  Future<void> setKeepScreenOn(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<({bool ok, String message})> saveImageToGallery({
+    required String url,
+    required String title,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'saveImageToGallery',
+        {'url': url, 'title': title},
+      );
+      final ok = res?['ok'] == true;
+      return (
+        ok: ok,
+        message: ok
+            ? '已保存高清封面至相册 Pictures/MELUNE'
+            : (res?['error']?.toString() ?? '保存失败'),
+      );
+    } catch (_) {
+      return (ok: false, message: '当前设备不支持相册保存');
+    }
+  }
+
+  Future<({bool ok, String message})> saveBase64Image({
+    required String base64Image,
+    String fileName = 'MELUNE_QR.png',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'saveBase64Image',
+        {'base64Image': base64Image, 'fileName': fileName},
+      );
+      final ok = res?['ok'] == true;
+      return (
+        ok: ok,
+        message: ok ? '已保存到相册 Pictures/MELUNE' : (res?['error']?.toString() ?? '保存失败'),
+      );
+    } catch (_) {
+      return (ok: false, message: '保存失败');
+    }
+  }
+
+  Future<({bool launched, String message})> launchWeChatScanWithQr(String base64Image) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'launchWeChatScanWithQr',
+        {'base64Image': base64Image},
+      );
+      return (
+        launched: res?['launched'] == true,
+        message: res?['message']?.toString() ?? '',
+      );
+    } catch (_) {
+      return (launched: false, message: '无法唤起微信客户端');
+    }
+  }
+
+  Future<({bool launched, String message})> shareQrToWeChat(String base64Image) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'shareQrToWeChat',
+        {'base64Image': base64Image},
+      );
+      return (
+        launched: res?['launched'] == true,
+        message: res?['message']?.toString() ?? '',
+      );
+    } catch (_) {
+      return (launched: false, message: '无法调起微信分享');
+    }
+  }
+
+  Future<bool> openExternalUrl(String url) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openExternalUrl', {'url': url});
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> hasAudioPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return (await _channel.invokeMethod<bool>('hasAudioPermission')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> requestAudioPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return (await _channel.invokeMethod<bool>('requestAudioPermission')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<({bool permissionDenied, List<Song> tracks, List<Map<String, dynamic>> rawTracks})>
+      scanLocalAudio({List<String>? folderUris}) async {
+    if (!Platform.isAndroid) {
+      final scanned = await DesktopLocalScanner.scanDirectories(folderUris ?? const []);
+      return (
+        permissionDenied: false,
+        tracks: scanned.tracks,
+        rawTracks: scanned.rawTracks,
+      );
+    }
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'scanLocalAudio',
+        {if (folderUris != null && folderUris.isNotEmpty) 'folderUris': folderUris},
+      );
+      final denied = res?['permissionDenied'] == true;
+      final raw = res?['tracks'];
+      if (raw is! List) {
+        return (permissionDenied: denied, tracks: const <Song>[], rawTracks: const <Map<String, dynamic>>[]);
+      }
+      final rawMaps = raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      final out = rawMaps.map((m) {
+        final durMs = (m['durationMs'] as num?)?.toInt() ?? 0;
+        final durSec = (m['duration'] as num?)?.toInt() ?? (durMs / 1000).round();
+        final uri = (m['contentUri'] ?? m['uri'] ?? '').toString();
+        return Song(
+          id: (m['id'] ?? uri).toString(),
+          hash: '',
+          title: (m['title'] ?? '本地音轨').toString(),
+          artist: (m['artist'] ?? '本地歌手').toString(),
+          album: (m['album'] ?? '本地音乐').toString(),
+          durationSec: durSec,
+          coverUrl: (m['coverUrl'] ?? m['coverDataUrl'] ?? '').toString(),
+          localUri: uri,
+          relativePath: m['relativePath']?.toString(),
+          folder: m['folder']?.toString(),
+          fileFormat: m['format']?.toString(),
+        );
+      }).toList();
+      return (permissionDenied: denied, tracks: out, rawTracks: rawMaps);
+    } catch (_) {
+      return (permissionDenied: false, tracks: const <Song>[], rawTracks: const <Map<String, dynamic>>[]);
+    }
+  }
+
+  Future<Map<String, dynamic>> getDeviceInfo() async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('getDeviceInfo');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return const {'brand': 'Android', 'model': 'Phone', 'versionName': '3.0.0-beta.1'};
+  }
+
+  Future<bool> checkOverlayPermission() async {
+    try {
+      return (await _channel.invokeMethod<bool>('checkOverlayPermission')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> openOverlayPermissionSettings() async {
+    try {
+      return (await _channel.invokeMethod<bool>('openOverlayPermissionSettings')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> getDesktopLyricsConfig() async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>('getDesktopLyricsConfig');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return const {
+      'enabled': false,
+      'locked': false,
+      'dualLine': true,
+      'fontSize': 'medium',
+      'colorPreset': 'dynamic',
+      'style': 'glass',
+      'hasPermission': false,
+    };
+  }
+
+  Future<({bool enabled, bool hasPermission})> setDesktopLyricsConfig({
+    bool? enabled,
+    bool? locked,
+    bool? dualLine,
+    String? fontSize,
+    String? colorPreset,
+    String? style,
+    bool? showInForeground,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'setDesktopLyricsConfig',
+        {
+          'enabled': ?enabled,
+          'locked': ?locked,
+          'dualLine': ?dualLine,
+          'fontSize': ?fontSize,
+          'colorPreset': ?colorPreset,
+          'style': ?style,
+          'showInForeground': ?showInForeground,
+        },
+      );
+      return (
+        enabled: res?['enabled'] == true,
+        hasPermission: res?['hasPermission'] == true,
+      );
+    } catch (_) {
+      return (enabled: false, hasPermission: false);
+    }
+  }
+
+  Future<bool> previewDesktopLyrics([int durationMs = 4500]) async {
+    try {
+      return (await _channel.invokeMethod<bool>('previewDesktopLyrics', {'durationMs': durationMs})) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> unlockDesktopLyrics() async {
+    try {
+      await _channel.invokeMethod('unlockDesktopLyrics');
+    } catch (_) {}
+  }
+
+  Future<bool> checkNotificationPermission() async {
+    try {
+      return (await _channel.invokeMethod<bool>('checkNotificationPermission')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> requestNotificationPermission() async {
+    try {
+      return (await _channel.invokeMethod<bool>('requestNotificationPermission')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openNotificationSettings() async {
+    try {
+      await _channel.invokeMethod('openNotificationSettings');
+    } catch (_) {}
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    try {
+      return (await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openBatteryOptimizationSettings() async {
+    try {
+      await _channel.invokeMethod('openBatteryOptimizationSettings');
+    } catch (_) {}
+  }
+
+  Future<void> openOemBackgroundSettings() async {
+    try {
+      await _channel.invokeMethod('openOemBackgroundSettings');
+    } catch (_) {}
+  }
+
+  // ---- Built-in MELUNE Connect 2.0 LAN Host Server & UDP Discovery ----
+
+  Map<String, dynamic> _decodeJsonMap(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final d = jsonDecode(raw);
+      return d is Map ? Map<String, dynamic>.from(d) : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  List<Map<String, dynamic>> _decodeJsonList(String? raw) {
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final d = jsonDecode(raw);
+      if (d is List) {
+        return d.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  bool get _useDartLanServer => !kIsWeb && !Platform.isAndroid;
+
+  Future<String> getAppDataDir() async {
+    try {
+      return (await _channel.invokeMethod<String>('getAppDataDir'))?.trim() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostStart({
+    String accountSecret = '',
+    String deviceName = '',
+  }) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.start(
+        accountSecret: accountSecret,
+        deviceName: deviceName,
+      );
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostStart', {
+        'accountSecret': accountSecret,
+        'deviceName': deviceName,
+      });
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostStop() async {
+    if (_useDartLanServer) return DartLanHostServer.instance.stop();
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostStop');
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostStatus() async {
+    if (_useDartLanServer) return DartLanHostServer.instance.getInfo();
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostStatus');
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostRotatePin() async {
+    if (_useDartLanServer) return DartLanHostServer.instance.rotatePin();
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostRotatePin');
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostSetAccountSecret(
+    String accountSecret,
+  ) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.setAccountSecret(accountSecret);
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostSetAccountSecret', {
+        'accountSecret': accountSecret,
+      });
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostSetDeviceName(String deviceName) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.setDeviceName(deviceName);
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostSetDeviceName', {
+        'deviceName': deviceName,
+      });
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<Map<String, dynamic>> lanHostDisconnectClient(String deviceId) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.disconnectClient(deviceId);
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostDisconnectClient', {
+        'deviceId': deviceId,
+      });
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<void> lanHostUpdateSnapshot(Map<String, dynamic> snapshot) async {
+    if (_useDartLanServer) {
+      DartLanHostServer.instance.updateSnapshot(snapshot);
+      return;
+    }
+    try {
+      await _channel.invokeMethod('lanHostUpdateSnapshot', {
+        'snapshotJson': jsonEncode(snapshot),
+      });
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> lanHostUpdateLibrary(
+    List<Map<String, dynamic>> tracks,
+  ) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.updateLibrary(tracks);
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostUpdateLibrary', {
+        'tracksJson': jsonEncode(tracks),
+      });
+      return _decodeJsonMap(raw);
+    } catch (_) {
+      return const {'running': false};
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> lanHostPollCommands() async {
+    if (_useDartLanServer) return DartLanHostServer.instance.pollEvents();
+    try {
+      final raw = await _channel.invokeMethod<String>('lanHostPollCommands');
+      return _decodeJsonList(raw);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> lanDiscoverPeers({
+    int timeoutMs = 2200,
+  }) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.discoverLanPeers(timeoutMs: timeoutMs);
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>('lanDiscoverPeers', {
+        'timeoutMs': timeoutMs,
+      });
+      return _decodeJsonList(raw);
+    } catch (_) {
+      return const [];
+    }
+  }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="share_cache" path="share/" />
+    <cache-path name="ota_cache" path="ota/" />
+    <cache-path name="updates_cache" path="updates/" />
+    <cache-path name="local_covers_cache" path="local_covers/" />
+    <files-path name="app_files" path="." />
+    <external-path name="external_files" path="." />
+</paths>
