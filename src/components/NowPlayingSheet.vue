@@ -3442,7 +3442,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding-top: calc(var(--safe-top) + 6px);
+  padding-top: calc(max(var(--safe-top), 12px) + 16px);
 }
 
 .np-handle-area {
