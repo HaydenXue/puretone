@@ -335,6 +335,12 @@ void DesktopWindowBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "allowConnectFirewall") {
+    const bool allowed = AllowConnectFirewall();
+    result->Success(flutter::EncodableValue(allowed));
+    return;
+  }
+
   result->NotImplemented();
 }
 
@@ -465,5 +471,23 @@ bool DesktopWindowBridge::OpenExternalUrl(const std::string& raw_url) {
   HWND owner = window_ != nullptr ? window_->GetHandle() : nullptr;
   HINSTANCE shell_res = ShellExecuteW(owner, L"open", target.c_str(), nullptr,
                                       nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(shell_res) > 32;
+}
+
+bool DesktopWindowBridge::AllowConnectFirewall() {
+  wchar_t exe_buf[MAX_PATH] = {0};
+  const DWORD len = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+  if (len == 0 || len >= MAX_PATH) {
+    return false;
+  }
+  const std::wstring exe_path(exe_buf, len);
+  const std::wstring cmd_args =
+      L"/c netsh advfirewall firewall delete rule name=\"MELUNE Connect\" >nul 2>&1 & "
+      L"netsh advfirewall firewall add rule name=\"MELUNE Connect\" dir=in action=allow program=\"" +
+      exe_path + L"\" enable=yes profile=any";
+
+  HWND owner = window_ != nullptr ? window_->GetHandle() : nullptr;
+  HINSTANCE shell_res = ShellExecuteW(owner, L"runas", L"cmd.exe",
+                                      cmd_args.c_str(), nullptr, SW_HIDE);
   return reinterpret_cast<INT_PTR>(shell_res) > 32;
 }

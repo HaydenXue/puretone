@@ -1684,6 +1684,7 @@ class KugouApi {
             isCollected: isCollected,
             isPrivate: _toInt(raw['is_pri']) == 1,
             createGid: createGid,
+            totalVer: _toInt(raw['ver'] ?? raw['total_ver'] ?? raw['per_num']) ?? 0,
           ),
         );
       }

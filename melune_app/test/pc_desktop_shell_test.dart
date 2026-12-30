@@ -4,17 +4,20 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:melune_v3/config/edition_config.dart';
 import 'package:melune_v3/main.dart';
 import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
-import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/now_playing/cover_studio_stage.dart';
 import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
+import 'package:melune_v3/ui/sheets/audio_effect_sheet.dart';
 import 'package:melune_v3/ui/sheets/song_action_sheet.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
+import 'package:melune_v3/ui/shell/tv_shell.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 const bool _exportPreviews = bool.fromEnvironment('EXPORT_PC_PREVIEWS');
@@ -27,7 +30,15 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
   final app = MeluneAppState()
     ..authHydrated = true
     ..themeMode = theme
-    ..accentPreference = AccentPreference.appleRed
+    ..accentPreference = AccentPreference.dynamicAlbum
+    ..colorStyle = ColorStyle.tinted
+    ..desktopAmbientTint = true
+    ..fluidColors = const [
+      Color(0xFF3E6CE8), // Moonlit Sapphire Blue primary
+      Color(0xFF644CE6), // Subtle Indigo Violet secondary
+      Color(0xFF22429C), // Deep Velvet Sapphire base
+      Color(0xFF14214A),
+    ]
     ..account = const AccountProfile(
       userid: '88888888',
       token: 'demo',
@@ -48,6 +59,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       artist: '王菲',
       album: '玩具',
       durationSec: 261,
+      addedAt: 1006,
     ),
     Song(
       id: 's2',
@@ -58,6 +70,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       artist: '陈奕迅',
       album: 'What\'s Going On...?',
       durationSec: 259,
+      addedAt: 1005,
     ),
     Song(
       id: 's3',
@@ -68,6 +81,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       artist: '周杰伦',
       album: '叶惠美',
       durationSec: 269,
+      addedAt: 1004,
     ),
     Song(
       id: 's4',
@@ -78,6 +92,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       artist: '王菲',
       album: '唱游',
       durationSec: 256,
+      addedAt: 1003,
     ),
     Song(
       id: 's5',
@@ -88,6 +103,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       artist: '周杰伦',
       album: '十一月的萧邦',
       durationSec: 226,
+      addedAt: 1002,
     ),
     Song(
       id: 's6',
@@ -97,6 +113,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       artist: 'G.E.M. 邓紫棋',
       album: '新的心跳',
       durationSec: 239,
+      addedAt: 1001,
     ),
   ];
 
@@ -109,6 +126,12 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
   app.durationMs = 261000;
   app.positionMs = 68000;
   app.positionMsNotifier.value = 68000;
+  app.audioSpec = const AudioSpecInfo(
+    codec: 'FLAC',
+    sampleRate: 96000,
+    bitDepth: 24,
+    bitrateKbps: 2840,
+  );
   app.lyrics = const ParsedLyrics(
     isWordByWord: true,
     sourceLabel: '酷狗逐字 KRC',
@@ -129,6 +152,7 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       globalCollectionId: 'fav_1',
       name: '我喜欢的音乐',
       songCount: 1496,
+      totalVer: 12,
       isFavorite: true,
     ),
     PlaylistSummary(
@@ -154,6 +178,13 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
       isCollected: true,
     ),
   ];
+  app.cachePlaylistTracks(
+    MeluneAppState.favoriteCacheKey,
+    songs.reversed.toList(), // old-to-new raw KuGou order
+    total: 1496,
+    totalVer: 12,
+    persist: false,
+  );
   app.rankCharts = const [
     RankChartSummary(rankId: 6666, name: '酷狗飙升榜', updateFrequency: '每日更新'),
     RankChartSummary(rankId: 8888, name: '酷狗 TOP500', updateFrequency: '每日更新'),
@@ -162,17 +193,17 @@ MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
   return app;
 }
 
-Widget _wrapPcHarness({
+Widget _wrapHarness({
   required MeluneAppState app,
-  required PcWorkspaceState pc,
+  required Widget child,
   required GlobalKey boundaryKey,
 }) {
   final dark = app.themeMode == ThemeMode.dark;
-  final seed = const Color(0xFFFA2D48);
+  final seed = dark ? const Color(0xFF6B96FF) : const Color(0xFF3456BE);
   final base = ColorScheme.fromSeed(
     seedColor: seed,
     brightness: dark ? Brightness.dark : Brightness.light,
-    style: ColorStyle.vivid,
+    style: ColorStyle.tinted,
   );
   final theme = ThemeData(
     colorScheme: base.copyWith(
@@ -197,7 +228,20 @@ Widget _wrapPcHarness({
         theme: theme,
         darkTheme: theme,
         liquidGlass: LiquidGlassQuality.standard,
-        home: MelunePcShell(initialState: pc),
+        localizationsDelegates: const [
+          MeluneL10nDelegate(),
+          GlobalWidgetsLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+        builder: (context, inner) {
+          final sz = MediaQuery.sizeOf(context);
+          return ViewScope(
+            size: sz,
+            isMobile: sz.width < 680,
+            child: inner!,
+          );
+        },
+        home: child,
       ),
     ),
   );
@@ -213,8 +257,10 @@ Future<void> _tryLoadWindowsCjkFonts() async {
     final f = File(path);
     if (f.existsSync()) {
       final bytes = await f.readAsBytes();
-      final loader = FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes)));
-      await loader.load();
+      for (final family in const ['Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', 'Roboto']) {
+        final loader = FontLoader(family)..addFont(Future.value(ByteData.sublistView(bytes)));
+        await loader.load();
+      }
       break;
     }
   }
@@ -274,7 +320,7 @@ void main() {
       const MeluneV3App(autoInitialize: false, forcedEdition: MeluneEdition.desktop),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 220));
 
     expect(find.byType(MelunePcShell), findsOneWidget);
     expect(find.byType(MeluneDesktopShell), findsNothing);
@@ -285,7 +331,7 @@ void main() {
     expect(find.byKey(const ValueKey('pc_player_dock')), findsOneWidget);
   });
 
-  testWidgets('Pure PC workspace navigation, 4-tab inspector, 5-col table, immersive Esc & responsive collapse', (tester) async {
+  testWidgets('Pure PC workspace navigation, newest-first favorites, 4-tab inspector & immersive Esc', (tester) async {
     tester.view.physicalSize = const Size(1360, 840);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -296,9 +342,11 @@ void main() {
     addTearDown(app.dispose);
     addTearDown(pc.dispose);
 
-    await tester.pumpWidget(_wrapPcHarness(app: app, pc: pc, boundaryKey: key));
+    await tester.pumpWidget(
+      _wrapHarness(app: app, child: MelunePcShell(initialState: pc), boundaryKey: key),
+    );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 240));
+    await tester.pump(const Duration(milliseconds: 260));
 
     // Sidebar 4 sections + dual-tab playlists + footer
     expect(find.text('发现音乐'), findsOneWidget);
@@ -307,10 +355,17 @@ void main() {
     expect(find.text('扩展插件'), findsOneWidget);
     expect(find.text('偏好设置'), findsOneWidget);
 
+    // Open Favorites playlist — 0ms instant cache hydration & newest-first sort!
+    pc.openPlaylist(app.userPlaylists.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(find.text('最新添加'), findsOneWidget);
+    expect(find.text('暗涌'), findsWidgets);
+
     // Navigate to Daily (5-column table) and verify Back / Forward history stack
     pc.goTo(PcRouteKind.daily);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 240));
     expect(find.text('歌曲'), findsWidgets);
     expect(find.text('歌手'), findsWidgets);
     expect(find.text('专辑'), findsWidgets);
@@ -319,7 +374,7 @@ void main() {
 
     pc.goBack();
     await tester.pump();
-    expect(pc.currentKind, PcRouteKind.home);
+    expect(pc.currentKind, PcRouteKind.playlist);
     expect(pc.canGoForward, isTrue);
 
     pc.goForward();
@@ -331,17 +386,20 @@ void main() {
     await tester.pump();
     expect(find.textContaining('共 6 首待播'), findsOneWidget);
 
-    // Full-canvas Settings & Connect (zero mobile bottom sheet)
+    // Full-canvas Settings & Connect
     pc.goTo(PcRouteKind.settings);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
     expect(find.text('外观质感 · 音质解码 · 歌词排版 · 系统更新'), findsOneWidget);
 
     // Immersive stage open & layered Escape dismissal
     pc.setImmersiveOpen(true);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
     expect(find.byKey(const ValueKey('pc_immersive_stage')), findsOneWidget);
     expect(pc.handleEscape(), isTrue);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 340));
     expect(find.byKey(const ValueKey('pc_immersive_stage')), findsNothing);
   });
 
@@ -380,7 +438,7 @@ void main() {
     expect(find.text('查看制作人信息与曲目档案'), findsNothing);
   });
 
-  testWidgets('Render 4 crisp 1360x840 Pure PC desktop preview snapshots (Dark/Light/Table+Menu/Immersive)', (tester) async {
+  testWidgets('Render 8 HD Multi-Platform Preview Snapshots (PC v2 Dark/Light/SideSheet/Studio/Vinyl + CoverStudio + Apple TV)', (tester) async {
     if (_exportPreviews) {
       await tester.runAsync(_tryLoadWindowsCjkFonts);
     }
@@ -388,60 +446,91 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    // 1. Dark Mode Home + 4-Tab Right Inspector + 70px GLSL Dock
+    // 1. PC v2 Dark Mode Home + 3-Layer Prism Wash + 76px Translucent GLSL Dock + Anti-Mosaic Lyrics
     final appDark = _buildSeededApp(theme: ThemeMode.dark);
     final pcDark = PcWorkspaceState();
     final keyDark = GlobalKey();
     addTearDown(appDark.dispose);
     addTearDown(pcDark.dispose);
 
-    await tester.pumpWidget(_wrapPcHarness(app: appDark, pc: pcDark, boundaryKey: keyDark));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await _captureBoundaryPng(tester, keyDark, 'pc_preview_dark_home.png');
-
-    // 2. 5-Column Daily Song Table + Anchored Liquid Glass Context Menu
-    pcDark.goTo(PcRouteKind.daily);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    pcDark.showContextMenu(
-      PcContextMenuRequest(
-        position: const Offset(540, 340),
-        headerTitle: '暗涌',
-        headerSubtitle: '王菲',
-        items: const [
-          PcContextMenuItem(label: '立即播放', icon: CupertinoIcons.play_fill, onTap: _noop),
-          PcContextMenuItem(label: '下一首播放', icon: CupertinoIcons.text_insert, onTap: _noop),
-          PcContextMenuItem(label: '添加到我喜欢', icon: CupertinoIcons.heart, onTap: _noop, dividerAfter: true),
-          PcContextMenuItem(label: '加入歌单…', icon: CupertinoIcons.music_note_list, onTap: _noop),
-          PcContextMenuItem(label: '查看歌手 · 王菲', icon: CupertinoIcons.person_fill, onTap: _noop),
-          PcContextMenuItem(label: '在右栏查看热评', icon: CupertinoIcons.bubble_left_bubble_right_fill, onTap: _noop, dividerAfter: true),
-          PcContextMenuItem(label: '复制歌名与歌手', icon: CupertinoIcons.doc_on_clipboard, onTap: _noop),
-        ],
-      ),
+    await tester.pumpWidget(
+      _wrapHarness(app: appDark, child: MelunePcShell(initialState: pcDark), boundaryKey: keyDark),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 180));
-    await _captureBoundaryPng(tester, keyDark, 'pc_preview_playlist_table.png');
+    await tester.pump(const Duration(milliseconds: 420));
+    await _captureBoundaryPng(tester, keyDark, 'pc_v2_dark_home.png');
 
-    // 3. Fullscreen 2-Column Immersive Cinema Stage
+    // 2. Floating 26px Rounded Glass SideSheet (AudioFX with embedded AutoEQ)
+    final pcCtx = tester.element(find.byType(MelunePcShell));
+    showAudioEffectSheet(pcCtx, initialTab: 3);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 380));
+    await _captureBoundaryPng(tester, keyDark, 'pc_v2_side_sheet.png');
+    Navigator.of(pcCtx).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 3. PC Immersive Stage — Studio 2-Column + 16-Band Spectrum + Breathing Halo
     pcDark.setImmersiveOpen(true);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 240));
-    await _captureBoundaryPng(tester, keyDark, 'pc_preview_immersive_stage.png');
+    await tester.pump(const Duration(milliseconds: 420));
+    await _captureBoundaryPng(tester, keyDark, 'pc_v2_immersive_studio.png');
 
-    // 4. Light Mode Home + 4-Tab Right Inspector
+    // 4. PC Immersive Stage — Realistic Vinyl Turntable + Metallic Tonearm
+    await tester.tap(find.text('黑胶舞台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+    await _captureBoundaryPng(tester, keyDark, 'pc_v2_immersive_vinyl.png');
+
+    // 5. PC v2 Light Mode Home + Prism Album Wash + Translucent Dock
     final appLight = _buildSeededApp(theme: ThemeMode.light);
     final pcLight = PcWorkspaceState();
     final keyLight = GlobalKey();
     addTearDown(appLight.dispose);
     addTearDown(pcLight.dispose);
 
-    await tester.pumpWidget(_wrapPcHarness(app: appLight, pc: pcLight, boundaryKey: keyLight));
+    await tester.pumpWidget(
+      _wrapHarness(app: appLight, child: MelunePcShell(initialState: pcLight), boundaryKey: keyLight),
+    );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await _captureBoundaryPng(tester, keyLight, 'pc_preview_light_home.png');
+    await tester.pump(const Duration(milliseconds: 420));
+    await _captureBoundaryPng(tester, keyLight, 'pc_v2_light_home.png');
+
+    // 6. Mobile Landscape 844x390 Cover Studio (Vinyl Turntable + zero clipping)
+    tester.view.physicalSize = const Size(844, 390);
+    final keyCover = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: CoverStudioStage(
+          initialMode: CoverStudioMode.vinyl,
+          embeddedLandscape: true,
+          onExit: () {},
+        ),
+        boundaryKey: keyCover,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    await _captureBoundaryPng(tester, keyCover, 'mobile_cover_studio_landscape.png');
+
+    // 7 & 8. Apple TV 1280x720 Home (Top Floating Capsule + Editorial Hero + Shelves) & Cinema Lyrics
+    tester.view.physicalSize = const Size(1280, 720);
+    final keyTv = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: const MeluneTvShell(autoStartHost: false, initialTab: 1),
+        boundaryKey: keyTv,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    await _captureBoundaryPng(tester, keyTv, 'tv_apple_home.png');
+
+    await tester.tap(find.text('正在播放'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    await _captureBoundaryPng(tester, keyTv, 'tv_apple_now_playing.png');
   });
 }
-
-void _noop() {}

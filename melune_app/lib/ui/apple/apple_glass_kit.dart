@@ -855,6 +855,20 @@ class AppleGlassSheetSurface extends StatelessWidget {
       return glowStack;
     }
 
+    bool insideSideSheet = false;
+    context.visitAncestorElements((el) {
+      final w = el.widget;
+      if (w is SheetProvider) {
+        insideSideSheet = w.type == SheetType.sideSheet;
+        return false;
+      }
+      return true;
+    });
+
+    if (insideSideSheet) {
+      return SizedBox.expand(child: glowStack);
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final fallbackH = MediaQuery.sizeOf(context).height * maxHeightFactor;

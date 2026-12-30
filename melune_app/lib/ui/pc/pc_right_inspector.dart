@@ -7,6 +7,7 @@ import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/now_playing/krc_lyrics_view.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -125,100 +126,134 @@ class _PcRightInspectorState extends State<PcRightInspector> {
     _syncTrackFeeds(app);
 
     final tabIndex = widget.pc.inspectorTab.index;
+    final prismTokens = PcPrismTokens.resolve(app.colorStyle);
+    final ambientOn =
+        app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
 
     return Container(
       key: const ValueKey('pc_right_inspector'),
-      width: 320,
+      width: 324,
       decoration: BoxDecoration(
-        color: dark ? const Color(0xFF111319) : const Color(0xFFFAFBFD),
-        borderRadius: BorderRadius.circular(16),
+        color: dark
+            ? prismTokens.inspectorBgDark
+            : prismTokens.inspectorBgLight,
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: dark ? const Color(0x18FFFFFF) : const Color(0x140B0D14),
-          width: 0.8,
+          color: dark ? const Color(0x1CFFFFFF) : const Color(0x140B0D14),
+          width: 0.85,
         ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Subtle dynamic cover aura at top of right inspector
-          if (song != null && app.colorStyle != ColorStyle.monochrome)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: 180,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0.0, -0.9),
-                      radius: 1.3,
-                      colors: [
-                        accent.withValues(alpha: dark ? 0.22 : 0.11),
-                        (dark ? const Color(0xFF111319) : const Color(0xFFFAFBFD))
-                            .withValues(alpha: 0.0),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+          // Full-Height 3-Orb Dynamic Album Prism Wash (1:1 MELUNE v2.9.1!)
+          Positioned.fill(
+            child: PcPrismWashLayer(
+              surface: PcPrismWashSurface.inspector,
+              colors: app.fluidColors,
+              style: app.colorStyle,
+              enabled: ambientOn,
             ),
+          ),
 
           Column(
             children: [
-              // 1. 4-Tab Segmented Bar + Close Button
+              // 1. Sliding 4-Tab Segmented Pill Bar + Close Button
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 10, 8),
                 child: Row(
                   children: [
                     Expanded(
                       child: Container(
+                        height: 32,
                         padding: const EdgeInsets.all(3),
                         decoration: BoxDecoration(
-                          color: ApplePalette.subtleFill(context),
-                          borderRadius: BorderRadius.circular(10),
+                          color: dark
+                              ? const Color(0x18FFFFFF)
+                              : const Color(0x0F0B0D14),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(
+                            color: dark
+                                ? const Color(0x18FFFFFF)
+                                : const Color(0x100B0D14),
+                            width: 0.6,
+                          ),
                         ),
-                        child: Row(
+                        child: Stack(
                           children: [
-                            for (final t in const [
-                              (PcInspectorTab.lyrics, '歌词'),
-                              (PcInspectorTab.queue, '待播'),
-                              (PcInspectorTab.comments, '评论'),
-                              (PcInspectorTab.similar, '相似'),
-                            ])
-                              Expanded(
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: GestureDetector(
-                                    onTap: () => widget.pc.selectInspectorTab(t.$1),
-                                    child: Container(
-                                      height: 26,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: widget.pc.inspectorTab == t.$1
-                                            ? (dark
-                                                ? const Color(0xFF222634)
-                                                : const Color(0xFFFFFFFF))
-                                            : const Color(0x00000000),
-                                        borderRadius: BorderRadius.circular(7),
+                            // Smooth sliding active pill indicator
+                            AnimatedAlign(
+                              alignment: Alignment(
+                                -1.0 + (tabIndex * 2.0 / 3.0),
+                                0,
+                              ),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              child: FractionallySizedBox(
+                                widthFactor: 0.25,
+                                heightFactor: 1.0,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: dark
+                                        ? const Color(0x36FFFFFF)
+                                        : const Color(0xF5FFFFFF),
+                                    borderRadius: BorderRadius.circular(8),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFF000000)
+                                            .withValues(
+                                          alpha: dark ? 0.22 : 0.08,
+                                        ),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
                                       ),
-                                      child: Text(
-                                        t.$2,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: widget.pc.inspectorTab == t.$1
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: widget.pc.inspectorTab == t.$1
-                                              ? ApplePalette.label(context)
-                                              : ApplePalette.secondaryLabel(context),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                for (final t in const [
+                                  (PcInspectorTab.lyrics, '歌词'),
+                                  (PcInspectorTab.queue, '待播'),
+                                  (PcInspectorTab.comments, '评论'),
+                                  (PcInspectorTab.similar, '相似'),
+                                ])
+                                  Expanded(
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () =>
+                                            widget.pc.selectInspectorTab(t.$1),
+                                        child: Center(
+                                          child: Text(
+                                            t.$2,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight:
+                                                  widget.pc.inspectorTab == t.$1
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                              color:
+                                                  widget.pc.inspectorTab == t.$1
+                                                      ? ApplePalette.label(
+                                                          context,
+                                                        )
+                                                      : ApplePalette
+                                                          .secondaryLabel(
+                                                          context,
+                                                        ),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
@@ -352,29 +387,36 @@ class _PcRightInspectorState extends State<PcRightInspector> {
                               const SizedBox(height: 4),
                               Row(
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 1.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: accent.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    child: Text(
-                                      app.audioSpec.displayLabel.isNotEmpty
-                                          ? app.audioSpec.displayLabel
-                                          : app.activeQuality.label,
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: accent,
+                                  Flexible(
+                                    flex: 3,
+                                    fit: FlexFit.loose,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: accent.withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        app.audioSpec.displayLabel.isNotEmpty
+                                            ? app.audioSpec.displayLabel
+                                            : app.activeQuality.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: accent,
+                                        ),
                                       ),
                                     ),
                                   ),
                                   if (song.album.isNotEmpty) ...[
                                     const SizedBox(width: 6),
-                                    Expanded(
+                                    Flexible(
+                                      flex: 1,
                                       child: Text(
                                         song.album,
                                         maxLines: 1,
@@ -479,25 +521,15 @@ class _PcRightInspectorState extends State<PcRightInspector> {
                     ),
                   ),
                 )
-              : Container(
-                  margin: const EdgeInsets.fromLTRB(8, 4, 8, 10),
-                  decoration: BoxDecoration(
-                    color: dark ? const Color(0xFF0A0C12) : const Color(0xFFF6F7FB),
-                    borderRadius: BorderRadius.circular(12),
-                    border: dark
-                        ? null
-                        : Border.all(
-                            color: const Color(0x120B0D14),
-                            width: 0.7,
-                          ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
                   child: KrcLyricsView(
                     onSeekMs: (ms) => app.seekTo(ms),
                     horizontalPadding: 14,
-                    bottomPadding: 40,
+                    bottomPadding: 44,
                     lightSurface: !dark,
-                    fontSizeOverride: 19.5,
+                    disableBlur: true,
+                    fontSizeOverride: 18.5,
                   ),
                 ),
         ),

@@ -11,13 +11,16 @@ import 'package:prism_ui/sheet_navigator.dart';
 import 'package:prism_ui/surface.dart';
 import 'package:prism_ui/theme_data.dart';
 
-const Duration _sideSheetEnterDuration = Duration(milliseconds: 300);
-const Duration _sideSheetExitDuration = Duration(milliseconds: 200);
-const Curve _sideSheetCurve = Easing.standardDecelerate;
+const Duration _sideSheetEnterDuration = Duration(milliseconds: 320);
+const Duration _sideSheetExitDuration = Duration(milliseconds: 220);
+const Curve _sideSheetCurve = Curves.easeOutExpo;
 
-const double _minWidth = 360;
+const double kFloatingSideSheetInset = 14.0;
+const double kFloatingSideSheetRadius = 26.0;
+
+const double _minWidth = 376;
 const double _maxWidth = 560;
-const double _widthFactor = 0.4;
+const double _widthFactor = 0.42;
 
 double _widthFor(double viewWidth, double? maxWidth) {
   final cap = maxWidth?.clamp(_minWidth, _maxWidth) ?? _maxWidth;
@@ -49,13 +52,61 @@ class _SideSheetState extends State<SideSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Surface(
-      key: _childKey,
-      color:
-          widget.backgroundColor ??
-          SurfaceLevel.page.colorOf(Theme.of(context).colorScheme),
-      shape: AppShape.none,
-      child: widget.builder(context),
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(kFloatingSideSheetRadius);
+    final fill = widget.backgroundColor ??
+        (dark ? const Color(0xF0151822) : const Color(0xF6F8F9FD));
+
+    return SafeArea(
+      left: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          8,
+          kFloatingSideSheetInset,
+          kFloatingSideSheetInset,
+          kFloatingSideSheetInset,
+        ),
+        child: DecoratedBox(
+          key: _childKey,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: radius,
+            border: Border.all(
+              color: dark
+                  ? const Color(0x36FFFFFF)
+                  : const Color(0x1C0F172A),
+              width: 0.9,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: dark
+                    ? const Color(0x7A000000)
+                    : const Color(0x240F172A),
+                blurRadius: 42,
+                spreadRadius: -4,
+                offset: const Offset(-6, 16),
+              ),
+              BoxShadow(
+                color: dark
+                    ? const Color(0x16FFFFFF)
+                    : const Color(0x88FFFFFF),
+                blurRadius: 0,
+                spreadRadius: 0,
+                offset: const Offset(0, 0.5),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Surface(
+              color: const Color(0x00000000),
+              shape: AppShape.none,
+              child: widget.builder(context),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -283,7 +334,8 @@ class _ModalSideSheetState<T> extends State<_ModalSideSheet<T>> {
       ),
       builder: (BuildContext context, Widget? child) {
         final curve = route.isDragBackActive ? Curves.linear : _sideSheetCurve;
-        final double animationValue = curve.transform(route.animation!.value);
+        final double animationValue =
+            curve.transform(route.animation!.value).clamp(0.0, 1.0);
         return Semantics(
           scopesRoute: true,
           namesRoute: true,
@@ -298,7 +350,14 @@ class _ModalSideSheetState<T> extends State<_ModalSideSheet<T>> {
               },
               animationValue: animationValue,
               width: width,
-              child: child,
+              child: Opacity(
+                opacity: (0.25 + 0.75 * animationValue).clamp(0.0, 1.0),
+                child: Transform.scale(
+                  scale: 0.965 + 0.035 * animationValue,
+                  alignment: Alignment.centerRight,
+                  child: child,
+                ),
+              ),
             ),
           ),
         );
@@ -372,15 +431,9 @@ class ModalSideSheetRoute<T> extends PopupRoute<T>
     Animation<double> secondaryAnimation,
   ) {
     final Widget content = DisplayFeatureSubScreen(
-      child: Builder(
-        builder: (BuildContext context) {
-          final colorScheme = Theme.of(context).colorScheme;
-          return _ModalSideSheet<T>(
-            route: this,
-            backgroundColor:
-                backgroundColor ?? SurfaceLevel.page.colorOf(colorScheme),
-          );
-        },
+      child: _ModalSideSheet<T>(
+        route: this,
+        backgroundColor: backgroundColor,
       ),
     );
 

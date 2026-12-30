@@ -221,7 +221,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      await tester.tap(find.text('搜索曲库'));
+      await tester.tap(find.text('搜索'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -448,12 +448,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 450));
       expect(find.byType(ImageFiltered).evaluate().length, greaterThanOrEqualTo(5));
 
-      // Verify Apple Music progressive depth curve (1.5σ -> 5.2σ)
+      // Verify anti-mosaic progressive optical depth curve (gentle: 0.45σ -> 1.55σ)
       expect(KrcLyricsView.depthBlurSigmaForDistance(0, 2.0), 0.0);
-      expect(KrcLyricsView.depthBlurSigmaForDistance(1, 2.0), 1.5);
-      expect(KrcLyricsView.depthBlurSigmaForDistance(2, 2.0), 2.8);
-      expect(KrcLyricsView.depthBlurSigmaForDistance(3, 2.0), 4.0);
-      expect(KrcLyricsView.depthBlurSigmaForDistance(5, 2.0), 5.2);
+      expect(KrcLyricsView.depthBlurSigmaForDistance(1, 2.0), closeTo(0.45, 0.01));
+      expect(KrcLyricsView.depthBlurSigmaForDistance(2, 2.0), closeTo(0.90, 0.01));
+      expect(KrcLyricsView.depthBlurSigmaForDistance(3, 2.0), closeTo(1.25, 0.01));
+      expect(KrcLyricsView.depthBlurSigmaForDistance(5, 2.0), closeTo(1.55, 0.01));
     },
   );
 

@@ -522,29 +522,46 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
                 soTimeout = 1200
             }
             discoveryResponderSocket = sock
-            val buf = ByteArray(1024)
-            while (running.get()) {
-                try {
-                    val pkt = DatagramPacket(buf, buf.size)
-                    sock.receive(pkt)
-                    if (!discoveryEnabled.get() || listenPort.get() <= 0) continue
-                    val msg = String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8).trim()
-                    if (msg.contains("MELUNE_DISCOVER_PING")) {
-                        val replyBytes = buildBeaconBytes()
-                        runCatching {
-                            sock.send(DatagramPacket(replyBytes, replyBytes.size, pkt.address, pkt.port))
+            val buf = ByteArray(2048)
+            val wifiMgr = runCatching {
+                appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+            }.getOrNull()
+            val responderLock = runCatching {
+                wifiMgr?.createMulticastLock("melune_lan_responder")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.getOrNull()
+            try {
+                while (running.get()) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val msg = String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8).trim()
+                        if (msg.startsWith("{")) {
+                            parseAndCacheBeaconJson(msg, pkt.address, deviceId)
+                            continue
                         }
-                        if (pkt.port != DISCOVERY_UDP_PORT) {
+                        if (!discoveryEnabled.get() || listenPort.get() <= 0) continue
+                        if (msg.contains("MELUNE_DISCOVER_PING")) {
+                            val replyBytes = buildBeaconBytes()
                             runCatching {
-                                sock.send(DatagramPacket(replyBytes, replyBytes.size, pkt.address, DISCOVERY_UDP_PORT))
+                                sock.send(DatagramPacket(replyBytes, replyBytes.size, pkt.address, pkt.port))
+                            }
+                            if (pkt.port != DISCOVERY_UDP_PORT) {
+                                runCatching {
+                                    sock.send(DatagramPacket(replyBytes, replyBytes.size, pkt.address, DISCOVERY_UDP_PORT))
+                                }
                             }
                         }
+                    } catch (_: java.net.SocketTimeoutException) {
+                        // Normal poll cycle
+                    } catch (_: Exception) {
+                        if (!running.get()) break
                     }
-                } catch (_: java.net.SocketTimeoutException) {
-                    // Normal poll cycle
-                } catch (_: Exception) {
-                    if (!running.get()) break
                 }
+            } finally {
+                runCatching { if (responderLock?.isHeld == true) responderLock.release() }
             }
         } catch (_: Exception) {
             // Non-fatal if another process owns port exclusively
@@ -1564,8 +1581,68 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
         fun isPreferredLanInterfaceName(rawName: String?): Boolean {
             val name = rawName?.trim()?.lowercase().orEmpty()
             if (name.isEmpty()) return false
-            val blockedPrefixes = listOf("lo", "tun", "tap", "ppp", "rmnet", "ccmni", "pdp", "dummy", "utun", "wg", "ipsec", "v4-rmnet")
+            val blockedPrefixes = listOf("lo", "tun", "tap", "ppp", "rmnet", "ccmni", "pdp", "dummy", "utun", "wg", "ipsec", "v4-rmnet", "clat", "docker", "veth")
             return blockedPrefixes.none { name.startsWith(it) }
+        }
+
+        private val passiveBeacons = ConcurrentHashMap<String, JSONObject>()
+
+        private fun isVirtualProxyIp(ip: String): Boolean {
+            return ip.isEmpty() ||
+                ip.startsWith("127.") ||
+                ip.startsWith("198.18.") ||
+                ip.startsWith("198.19.") ||
+                ip.startsWith("169.254.")
+        }
+
+        private fun parseAndCacheBeaconJson(
+            text: String,
+            senderAddress: InetAddress?,
+            selfDeviceId: String = "",
+        ): JSONObject? {
+            if (!text.startsWith("{")) return null
+            val obj = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            val proto = obj.optString("proto", "")
+            val appName = obj.optString("app", "")
+            if (!proto.contains("melune", ignoreCase = true) &&
+                !appName.equals("melune", ignoreCase = true) &&
+                !obj.has("port")
+            ) return null
+            val devId = obj.optString("deviceId", "").trim()
+            if (devId.isEmpty() || (selfDeviceId.isNotEmpty() && devId == selfDeviceId)) return null
+            val port = obj.optInt("port", 0)
+            if (port !in 1..65535) return null
+
+            val senderIp = senderAddress?.hostAddress?.removePrefix("::ffff:")?.trim().orEmpty()
+            val rawHostIp = obj.optString("hostIp", "").trim()
+            val localIp = detectLocalLanIpv4()
+            val localPrefix = localIp.substringBeforeLast('.', "")
+            val resolvedIp = when {
+                !isVirtualProxyIp(senderIp) &&
+                    localPrefix.isNotEmpty() &&
+                    senderIp.startsWith("$localPrefix.") &&
+                    !rawHostIp.startsWith("$localPrefix.") -> senderIp
+                !isVirtualProxyIp(rawHostIp) -> rawHostIp
+                !isVirtualProxyIp(senderIp) -> senderIp
+                else -> ""
+            }
+            if (resolvedIp.isEmpty()) return null
+
+            val now = System.currentTimeMillis()
+            val normalized = JSONObject().apply {
+                put("deviceId", devId)
+                put("deviceName", obj.optString("deviceName", "弥音设备"))
+                put("platform", obj.optString("platform", "desktop"))
+                put("hostIp", resolvedIp)
+                put("port", port)
+                put("accountFp", obj.optString("accountFp", ""))
+                put("version", obj.optString("version", ""))
+                put("nasTrackCount", obj.optInt("nasTrackCount", 0))
+                put("online", true)
+                put("lastSeenMs", now)
+            }
+            passiveBeacons[devId] = normalized
+            return normalized
         }
 
         fun detectLocalLanIpv4(): String {
@@ -1585,6 +1662,7 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
                         val addr = addrs.nextElement()
                         if (addr is Inet4Address && !addr.isLoopbackAddress) {
                             val host = addr.hostAddress.orEmpty()
+                            if (isVirtualProxyIp(host)) continue
                             val isPrivateLan = host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")
                             if (isWifiOrEth && isPrivateLan) {
                                 preferred = host
@@ -1637,9 +1715,22 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
         fun discoverLanPeers(
             context: Context,
             selfDeviceId: String = "",
-            timeoutMs: Int = 2200,
+            timeoutMs: Int = 2400,
         ): JSONArray {
             val found = LinkedHashMap<String, JSONObject>()
+            fun harvestPassiveCache() {
+                val cutoff = System.currentTimeMillis() - 35_000L
+                for ((id, peer) in passiveBeacons.entries) {
+                    if (selfDeviceId.isNotEmpty() && id == selfDeviceId) continue
+                    if (peer.optLong("lastSeenMs", 0L) >= cutoff) {
+                        found[id] = peer
+                    } else {
+                        passiveBeacons.remove(id)
+                    }
+                }
+            }
+            harvestPassiveCache()
+
             val wifiMgr = runCatching {
                 context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
             }.getOrNull()
@@ -1651,18 +1742,11 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
             }.getOrNull()
             var sock: DatagramSocket? = null
             try {
-                sock = try {
-                    DatagramSocket(null).apply {
-                        reuseAddress = true
-                        broadcast = true
-                        bind(java.net.InetSocketAddress(DISCOVERY_UDP_PORT))
-                        soTimeout = 300
-                    }
-                } catch (_: Exception) {
-                    DatagramSocket().apply {
-                        broadcast = true
-                        soTimeout = 300
-                    }
+                // CRITICAL: Always bind an ephemeral port (0) so unicast replies NEVER get hijacked
+                // by runDiscoveryResponderLoop's socket bound to DISCOVERY_UDP_PORT (43827)!
+                sock = DatagramSocket().apply {
+                    broadcast = true
+                    soTimeout = 260
                 }
                 val pingBytes = "MELUNE_DISCOVER_PING".toByteArray(StandardCharsets.UTF_8)
                 fun sendPingBurst() {
@@ -1674,51 +1758,35 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
                 }
                 sendPingBurst()
                 var sentSecondPing = false
+                var sentThirdPing = false
                 val buf = ByteArray(4096)
                 val startMs = System.currentTimeMillis()
-                val clampedMs = timeoutMs.coerceIn(600, 6000)
+                val clampedMs = timeoutMs.coerceIn(800, 6000)
                 val deadline = startMs + clampedMs
                 while (System.currentTimeMillis() < deadline) {
-                    if (!sentSecondPing && System.currentTimeMillis() - startMs >= clampedMs / 2) {
+                    val elapsed = System.currentTimeMillis() - startMs
+                    if (!sentSecondPing && elapsed >= clampedMs / 3) {
                         sentSecondPing = true
+                        sendPingBurst()
+                    } else if (!sentThirdPing && elapsed >= (clampedMs * 2) / 3) {
+                        sentThirdPing = true
                         sendPingBurst()
                     }
                     try {
                         val packet = DatagramPacket(buf, buf.size)
                         sock.receive(packet)
                         val text = String(packet.data, 0, packet.length, StandardCharsets.UTF_8).trim()
-                        if (!text.startsWith("{")) continue
-                        val obj = runCatching { JSONObject(text) }.getOrNull() ?: continue
-                        val proto = obj.optString("proto", "")
-                        val appName = obj.optString("app", "")
-                        if (!proto.contains("melune", ignoreCase = true) &&
-                            !appName.equals("melune", ignoreCase = true) &&
-                            !obj.has("port")) continue
-                        val devId = obj.optString("deviceId", "").trim()
-                        if (devId.isEmpty() || (selfDeviceId.isNotEmpty() && devId == selfDeviceId)) continue
-                        val hostIp = obj.optString("hostIp", "").trim().ifEmpty {
-                            packet.address?.hostAddress?.removePrefix("::ffff:").orEmpty()
-                        }
-                        val port = obj.optInt("port", 0)
-                        if (hostIp.isEmpty() || port !in 1..65535) continue
-                        found[devId] = JSONObject().apply {
-                            put("deviceId", devId)
-                            put("deviceName", obj.optString("deviceName", "弥音设备"))
-                            put("platform", obj.optString("platform", "desktop"))
-                            put("hostIp", hostIp)
-                            put("port", port)
-                            put("accountFp", obj.optString("accountFp", ""))
-                            put("version", obj.optString("version", ""))
-                            put("nasTrackCount", obj.optInt("nasTrackCount", 0))
-                            put("online", true)
-                            put("lastSeenMs", System.currentTimeMillis())
+                        val parsed = parseAndCacheBeaconJson(text, packet.address, selfDeviceId)
+                        if (parsed != null) {
+                            found[parsed.optString("deviceId")] = parsed
                         }
                     } catch (_: java.net.SocketTimeoutException) {
-                        // Continue until deadline
+                        harvestPassiveCache()
                     } catch (_: Exception) {
                         break
                     }
                 }
+                harvestPassiveCache()
             } catch (_: Exception) {
                 // UDP port unavailable or network restricted
             } finally {

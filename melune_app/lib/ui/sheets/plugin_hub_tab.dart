@@ -5,6 +5,7 @@ import 'package:melune_v3/services/plugins/melune_plugin_hub.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/sheets/audio_effect_sheet.dart';
 import 'package:melune_v3/ui/pages/detail_pages.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -541,9 +542,11 @@ class _PluginHubTabState extends State<PluginHubTab> {
             ? '安全模式已暂停'
             : !p.enabled
                 ? '已停用'
-                : p.badgeText.isNotEmpty
-                    ? p.badgeText
-                    : (p.hasPanel ? '轻点打开扩展面板' : '后台已就绪运行');
+                : MelunePluginHub.isAudioFxEmbeddedPlugin(p.manifest)
+                    ? '已内嵌至「音效与音质 → 均衡器」'
+                    : p.badgeText.isNotEmpty
+                        ? p.badgeText
+                        : (p.hasPanel ? '轻点打开扩展面板' : '后台已就绪运行');
 
     return AppleSpringTap(
       pressedScale: 0.985,
@@ -561,7 +564,10 @@ class _PluginHubTabState extends State<PluginHubTab> {
           return;
         }
         MeluneNativeSystem.instance.haptic('light');
-        if (p.enabled && !hub.safeMode && (p.hasPanel || p.loaded)) {
+        if (p.enabled && !hub.safeMode && MelunePluginHub.isAudioFxEmbeddedPlugin(p.manifest)) {
+          Navigator.of(context).maybePop();
+          showAudioEffectSheet(context, initialTab: 3);
+        } else if (p.enabled && !hub.safeMode && (p.hasPanel || p.loaded)) {
           Navigator.of(context).maybePop();
           Navigator.of(context).push(appleSlideRoute(PluginPanelPage(plugin: p)));
         } else {
@@ -1342,7 +1348,11 @@ class _PluginHubTabState extends State<PluginHubTab> {
         onOpenPanel: () {
           Navigator.of(ctx).maybePop();
           Navigator.of(context).maybePop();
-          Navigator.of(context).push(appleSlideRoute(PluginPanelPage(plugin: plugin)));
+          if (MelunePluginHub.isAudioFxEmbeddedPlugin(plugin.manifest)) {
+            showAudioEffectSheet(context, initialTab: 3);
+          } else {
+            Navigator.of(context).push(appleSlideRoute(PluginPanelPage(plugin: plugin)));
+          }
         },
       ),
     );
@@ -1722,10 +1732,14 @@ class _PluginManageSheetState extends State<_PluginManageSheet> {
               ),
               physics: const BouncingScrollPhysics(),
               children: [
-                if (p.enabled && !hub.safeMode && (p.hasPanel || p.loaded)) ...[
+                if (p.enabled && !hub.safeMode && (p.hasPanel || p.loaded || MelunePluginHub.isAudioFxEmbeddedPlugin(p.manifest))) ...[
                   AppleGlassPillButton(
-                    icon: CupertinoIcons.app_badge,
-                    label: '打开扩展控制面板',
+                    icon: MelunePluginHub.isAudioFxEmbeddedPlugin(p.manifest)
+                        ? CupertinoIcons.slider_horizontal_3
+                        : CupertinoIcons.app_badge,
+                    label: MelunePluginHub.isAudioFxEmbeddedPlugin(p.manifest)
+                        ? '前往「音效与音质 → 均衡器」使用'
+                        : '打开扩展控制面板',
                     accentFill: true,
                     height: 42,
                     onTap: widget.onOpenPanel,

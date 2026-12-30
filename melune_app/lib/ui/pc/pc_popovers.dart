@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:melune_v3/models/autoeq_profiles.dart';
 import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -103,27 +104,40 @@ class _GlassPopoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = ApplePalette.isDark(context);
-    return LiquidGlass(
-      style: AppleGlass.dockOf(context),
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: dark ? const Color(0xE6151822) : const Color(0xF2FFFFFF),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: dark ? const Color(0x2AFFFFFF) : const Color(0x1C0B0D14),
-            width: 0.8,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF000000).withValues(alpha: dark ? 0.48 : 0.16),
-              blurRadius: 32,
-              offset: const Offset(0, 14),
-            ),
-          ],
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 190),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, body) => Opacity(
+        opacity: t.clamp(0.0, 1.0),
+        child: Transform.scale(
+          scale: 0.95 + 0.05 * t,
+          child: body,
         ),
-        child: child,
+      ),
+      child: LiquidGlass(
+        style: AppleGlass.dockOf(context),
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xCC151822) : const Color(0xE2FFFFFF),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: dark ? const Color(0x32FFFFFF) : const Color(0x200B0D14),
+              width: 0.85,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF000000)
+                    .withValues(alpha: dark ? 0.50 : 0.16),
+                blurRadius: 34,
+                offset: const Offset(0, 16),
+              ),
+            ],
+          ),
+          child: child,
+        ),
       ),
     );
   }
@@ -625,6 +639,12 @@ class _AudioFxPopoverBody extends StatelessWidget {
               ),
           ],
         ),
+        if (app.pluginHub.hasAutoEqPlugin) ...[
+          const SizedBox(height: 12),
+          const AppleHairline(),
+          const SizedBox(height: 10),
+          const EmbeddedAutoEqCard(compact: true),
+        ],
       ],
     );
   }

@@ -18,27 +18,33 @@ import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:qr/qr.dart';
 
-/// 100% Platform-Native Android TV 10-Foot Fullscreen Living Room Cinema Shell:
-/// - True edge-to-edge full-bleed fluid backdrop (ZERO black outer box frame, ZERO system bars!)
-/// - Auto-hiding frosted D-Pad navigation rail in Cinema playback mode (press Left / Menu to reveal!)
-/// - Dedicated 10-Foot D-Pad focusable Home / Library / Search / Connect QR pages (ZERO touch-mobile
-///   duplicate avatars, EVERY card & song responds cleanly to remote Arrow / Select / Enter / Back!)
-/// - Remote Menu key opens Audio FX Sheet with auto-captured D-Pad focus (Fixes #123 & #73!)
-/// - Staged `PopScope` back handling prevents accidental exit to launcher (Fixes #56!)
-/// - Built-in MELUNE Connect 2.0 receiver (ZERO third-party plugins!)
+/// Authentic Apple TV (`tvOS Apple Music`) 10-Foot Living-Room Shell:
+/// - ZERO heavy left sidebar: uses a centered floating LiquidGlass top pill navbar
+///   (`[正在播放 | 首页 | 资料库 | 搜索 | 手机接力]`) that smoothly glides out of view
+///   after 6 seconds in Cinema playback mode (`ArrowUp` / `Menu` / tap reveals it).
+/// - 16:9 widescreen editorial hero banner + tvOS focus-lift horizontal poster shelves
+///   (`scale 1.07` + specular white rim + ambient drop shadow).
+/// - Fullscreen living-room Cinema stage with luminous album halo + giant crisp lyrics.
+/// - Respects SWR playlist snapshot cache + newest-first Favorites sorting (0ms open!).
+/// - Built-in MELUNE Connect 2.0 receiver with zero third-party plugins.
 class MeluneTvShell extends StatefulWidget {
-  const MeluneTvShell({super.key, this.autoStartHost = true});
+  const MeluneTvShell({
+    super.key,
+    this.autoStartHost = true,
+    this.initialTab = 1,
+  });
 
   final bool autoStartHost;
+  final int initialTab;
 
   @override
   State<MeluneTvShell> createState() => _MeluneTvShellState();
 }
 
 class _MeluneTvShellState extends State<MeluneTvShell> {
-  // 0=全屏影院, 1=主页推荐, 2=我的资料库, 3=搜索曲库, 4=手机接力
-  int _tab = 0;
-  bool _railHidden = false;
+  // 0=正在播放, 1=首页, 2=资料库, 3=搜索, 4=手机接力
+  late int _tab = widget.initialTab.clamp(0, 4);
+  bool _topBarHidden = false;
   bool _hostStarted = false;
   Timer? _cinemaAutoHideTimer;
   DateTime? _lastBackAt;
@@ -90,11 +96,11 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   void _scheduleCinemaAutoHide(MeluneAppState app) {
     _cinemaAutoHideTimer?.cancel();
     if (!widget.autoStartHost || _tab != 0 || !app.isPlaying) return;
-    _cinemaAutoHideTimer = Timer(const Duration(seconds: 8), () {
+    _cinemaAutoHideTimer = Timer(const Duration(seconds: 6), () {
       if (!mounted) return;
       final live = MeluneAppScope.of(context);
-      if (_tab == 0 && live.isPlaying && !_railHidden) {
-        setState(() => _railHidden = true);
+      if (_tab == 0 && live.isPlaying && !_topBarHidden) {
+        setState(() => _topBarHidden = true);
       }
     });
   }
@@ -104,7 +110,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     _cinemaAutoHideTimer?.cancel();
     setState(() {
       _tab = next;
-      _railHidden = false;
+      _topBarHidden = false;
       if (next != 2) _openPlaylist = null;
     });
     if (next == 0) _scheduleCinemaAutoHide(app);
@@ -115,23 +121,39 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     showAudioEffectSheet(context);
   }
 
-  Future<void> _openTvPlaylist(MeluneAppState app, PlaylistSummary pl) async {
+  String _playlistCacheKey(PlaylistSummary pl) =>
+      pl.isFavorite ? MeluneAppState.favoriteCacheKey : pl.globalCollectionId;
+
+  Future<void> _openTvPlaylist(
+    MeluneAppState app,
+    PlaylistSummary pl, {
+    bool forceRefresh = false,
+  }) async {
+    final key = _playlistCacheKey(pl);
+    final sortMode = app.sortModeForPlaylist(key, isFavorite: pl.isFavorite);
+    final cached = app.getCachedPlaylistTracks(key);
+    final sortedCached = KugouApi.sortPlaylistSongs(cached, sortMode);
+
     setState(() {
+      _tab = 2;
       _openPlaylist = pl;
-      _loadingPlaylist = true;
-      _openPlaylistTracks = app.getCachedPlaylistTracks(
-        pl.isFavorite ? MeluneAppState.favoriteCacheKey : pl.globalCollectionId,
-      );
+      _openPlaylistTracks = sortedCached;
+      _loadingPlaylist = forceRefresh || sortedCached.isEmpty;
     });
+
     try {
-      final fetched = await KugouApi.instance.fetchAllPlaylistTracks(
-        globalCollectionId: pl.globalCollectionId,
-        listId: pl.listId,
-        expectedCount: pl.songCount,
+      final fetched = await app.loadPlaylistSongsCached(
+        pl,
+        forceRefresh: forceRefresh,
       );
-      if (!mounted) return;
+      if (!mounted || _openPlaylist?.globalCollectionId != pl.globalCollectionId) {
+        return;
+      }
+      final freshMode = app.sortModeForPlaylist(key, isFavorite: pl.isFavorite);
       setState(() {
-        if (fetched.songs.isNotEmpty) _openPlaylistTracks = fetched.songs;
+        if (fetched.isNotEmpty) {
+          _openPlaylistTracks = KugouApi.sortPlaylistSongs(fetched, freshMode);
+        }
         _loadingPlaylist = false;
       });
     } catch (_) {
@@ -161,20 +183,20 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     unawaited(app.playQueue(list, idx.clamp(0, list.length - 1)));
     setState(() {
       _tab = 0;
-      _railHidden = true;
+      _topBarHidden = false;
     });
+    _scheduleCinemaAutoHide(app);
   }
 
   @override
   Widget build(BuildContext context) {
     final app = MeluneAppScope.of(context);
-    final isPureCinema = _tab == 0 && _railHidden;
+    final isPureCinema = _tab == 0 && _topBarHidden;
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        // Staged TV Remote Back Navigation (Fixes #56 — never dumps straight to launcher!)
         if (_tab == 2 && _openPlaylist != null) {
           setState(() => _openPlaylist = null);
           return;
@@ -183,8 +205,8 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
           _selectTab(0, app);
           return;
         }
-        if (_railHidden) {
-          setState(() => _railHidden = false);
+        if (_topBarHidden) {
+          setState(() => _topBarHidden = false);
           return;
         }
         final now = DateTime.now();
@@ -199,16 +221,16 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
         onKeyEvent: (_, ev) {
           if (ev is! KeyDownEvent) return KeyEventResult.ignored;
           final key = ev.logicalKey;
-          // Remote Menu / Info key -> Audio FX Sheet (Fixes #123!)
           if (key == LogicalKeyboardKey.contextMenu ||
               key == LogicalKeyboardKey.info ||
               key == LogicalKeyboardKey.f1) {
             _openAudioFxWithFocus(context);
             return KeyEventResult.handled;
           }
-          // In pure fullscreen cinema, Left arrow reveals the navigation rail cleanly!
-          if (isPureCinema && key == LogicalKeyboardKey.arrowLeft) {
-            setState(() => _railHidden = false);
+          if (isPureCinema &&
+              (key == LogicalKeyboardKey.arrowUp ||
+                  key == LogicalKeyboardKey.arrowLeft)) {
+            setState(() => _topBarHidden = false);
             return KeyEventResult.handled;
           }
           if (key == LogicalKeyboardKey.mediaPlayPause) {
@@ -226,67 +248,91 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
           return KeyEventResult.ignored;
         },
         child: Surface(
-          color: const Color(0xFF05060B),
+          color: const Color(0xFF06070D),
           child: Stack(
+            key: const ValueKey('melune_tv_apple_shell'),
             fit: StackFit.expand,
             children: [
-              // 100% Edge-to-Edge Full-Bleed Dynamic Fluid Backdrop (ZERO outer black border!)
+              // 100% Edge-to-Edge Full-Bleed Dynamic Fluid Backdrop
               MeluneFluidBackdrop(
                 colors: app.fluidColors,
                 animate: app.isPlaying,
               ),
               IgnorePointer(
-                child: ColoredBox(
-                  color: _tab == 0
-                      ? const Color(0x7005060A)
-                      : const Color(0xB806070D),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: _tab == 0
+                          ? const [
+                              Color(0x6606070D),
+                              Color(0x5206070D),
+                              Color(0x8A05060B),
+                            ]
+                          : const [
+                              Color(0x8A06070D),
+                              Color(0xBC06070D),
+                              Color(0xD805060B),
+                            ],
+                    ),
+                  ),
                 ),
               ),
 
-              // Main Fullscreen Layout
-              Row(
-                children: [
-                  // Collapsible Frosted 10-Foot D-Pad Navigation Rail (Zero Plugins!)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeOutCubic,
-                    width: isPureCinema ? 0 : 212,
-                    clipBehavior: Clip.hardEdge,
-                    decoration: BoxDecoration(
-                      color: const Color(0x9A0D0F18),
-                      border: isPureCinema
-                          ? null
-                          : const Border(
-                              right: BorderSide(color: Color(0x22FFFFFF), width: 0.8),
-                            ),
-                    ),
-                    child: isPureCinema
-                        ? const SizedBox.shrink()
-                        : _buildTvLeftRail(context, app),
-                  ),
-
-                  // Edge-to-Edge Right Viewport (ZERO rounded card box wrapper!)
-                  Expanded(
-                    child: switch (_tab) {
-                      0 => _buildCinemaStage(context, app, isPureCinema: isPureCinema),
-                      1 => _buildTvHomePage(context, app),
-                      2 => _buildTvLibraryPage(context, app),
-                      3 => _buildTvSearchPage(context, app),
-                      _ => _buildBuiltInConnectQrPane(context, app),
-                    },
-                  ),
-                ],
+              // Main Fullscreen Viewport (transitions cleanly between Apple TV tabs)
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: KeyedSubtree(
+                  key: ValueKey('tv_tab_$_tab'),
+                  child: switch (_tab) {
+                    0 => _buildCinemaStage(
+                        context,
+                        app,
+                        isPureCinema: isPureCinema,
+                      ),
+                    1 => _buildTvHomePage(context, app),
+                    2 => _buildTvLibraryPage(context, app),
+                    3 => _buildTvSearchPage(context, app),
+                    _ => _buildBuiltInConnectQrPane(context, app),
+                  },
+                ),
               ),
 
-              // Subtle floating menu trigger in Pure Cinema mode (for air-mouse / touch TVs)
+              // Apple TV Top Centered Floating LiquidGlass Pill Navbar
+              Positioned(
+                left: 36,
+                right: 36,
+                top: 22,
+                child: AnimatedSlide(
+                  offset: isPureCinema ? const Offset(0, -1.5) : Offset.zero,
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedOpacity(
+                    opacity: isPureCinema ? 0.0 : 1.0,
+                    duration: const Duration(milliseconds: 240),
+                    child: IgnorePointer(
+                      ignoring: isPureCinema,
+                      child: _buildAppleTvTopBar(context, app),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Subtle top-edge pill hint when top navbar is hidden in Cinema mode
               if (isPureCinema)
                 Positioned(
-                  left: 20,
-                  top: 20,
-                  child: _TvControlOrb(
-                    icon: CupertinoIcons.sidebar_left,
-                    size: 42,
-                    onActivate: () => setState(() => _railHidden = false),
+                  top: 16,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: _TvChipButton(
+                      icon: CupertinoIcons.chevron_down,
+                      label: '显示导航',
+                      onActivate: () => setState(() => _topBarHidden = false),
+                    ),
                   ),
                 ),
             ],
@@ -296,99 +342,106 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     );
   }
 
-  Widget _buildTvLeftRail(BuildContext context, MeluneAppState app) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 14, 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Row(
-            children: [
-              MeluneBrandMark(size: 32),
-              SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '弥音 TV',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
+  // ==================== APPLE TV FLOATING TOP LIQUID-GLASS PILL BAR ====================
+  Widget _buildAppleTvTopBar(BuildContext context, MeluneAppState app) {
+    final connectOnline = _connect.hostRunning || _connect.remoteOnline;
+
+    return Row(
+      children: [
+        // Left subtle brand identity
+        const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MeluneBrandMark(size: 30),
+            SizedBox(width: 10),
+            Text(
+              '弥音 TV',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+
+        // Centered Authentic tvOS Floating LiquidGlass Capsule Navigation
+        Expanded(
+          child: Center(
+            child: LiquidGlass(
+              key: const ValueKey('tv_top_pill_navbar'),
+              style: AppleGlass.dockOf(context),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                height: 50,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0x66121520),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0x36FFFFFF),
+                    width: 0.9,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x66000000),
+                      blurRadius: 28,
+                      offset: Offset(0, 12),
                     ),
-                    Text(
-                      '客厅全屏影院',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: Color(0x99FFFFFF),
-                      ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _TvTopPillTab(
+                      label: '正在播放',
+                      icon: app.isPlaying ? CupertinoIcons.waveform : null,
+                      selected: _tab == 0,
+                      autofocus: _tab == 0,
+                      onSelect: () => _selectTab(0, app),
+                    ),
+                    _TvTopPillTab(
+                      label: '首页',
+                      selected: _tab == 1,
+                      autofocus: _tab == 1,
+                      onSelect: () => _selectTab(1, app),
+                    ),
+                    _TvTopPillTab(
+                      label: '资料库',
+                      selected: _tab == 2,
+                      onSelect: () => _selectTab(2, app),
+                    ),
+                    _TvTopPillTab(
+                      label: '搜索',
+                      icon: CupertinoIcons.search,
+                      selected: _tab == 3,
+                      onSelect: () => _selectTab(3, app),
+                    ),
+                    _TvTopPillTab(
+                      label: '手机接力',
+                      statusDot: connectOnline ? const Color(0xFF30D158) : null,
+                      selected: _tab == 4,
+                      onSelect: () => _selectTab(4, app),
                     ),
                   ],
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _TvNavItem(
-                    icon: CupertinoIcons.music_note_2,
-                    label: '正在播放',
-                    selected: _tab == 0,
-                    autofocus: true,
-                    onSelect: () => _selectTab(0, app),
-                  ),
-                  _TvNavItem(
-                    icon: CupertinoIcons.house_fill,
-                    label: '主页推荐',
-                    selected: _tab == 1,
-                    onSelect: () => _selectTab(1, app),
-                  ),
-                  _TvNavItem(
-                    icon: CupertinoIcons.music_albums_fill,
-                    label: '我的资料库',
-                    selected: _tab == 2,
-                    onSelect: () => _selectTab(2, app),
-                  ),
-                  _TvNavItem(
-                    icon: CupertinoIcons.search,
-                    label: '搜索曲库',
-                    selected: _tab == 3,
-                    onSelect: () => _selectTab(3, app),
-                  ),
-                  _TvNavItem(
-                    icon: CupertinoIcons.dot_radiowaves_left_right,
-                    label: '手机接力',
-                    selected: _tab == 4,
-                    onSelect: () => _selectTab(4, app),
-                  ),
-                ],
-              ),
             ),
           ),
-          const SizedBox(height: 6),
-          _TvNavItem(
-            icon: CupertinoIcons.person_crop_circle,
-            label: app.isLoggedIn ? (app.account?.nickname ?? '账号与设置') : '扫码登录',
-            selected: false,
-            onSelect: () => showAccountSettingsSheet(context),
-          ),
-        ],
-      ),
+        ),
+
+        // Right Account / Settings Glass Pill
+        _TvAccountPill(
+          nickname: app.isLoggedIn ? (app.account?.nickname ?? '账号') : '登录',
+          avatarUrl: app.account?.avatarUrl ?? '',
+          onActivate: () => showAccountSettingsSheet(context),
+        ),
+      ],
     );
   }
 
-  // ==================== TAB 0: FULLSCREEN LIVING ROOM CINEMA STAGE ====================
+  // ==================== TAB 0: LIVING ROOM CINEMA STAGE ====================
   Widget _buildCinemaStage(
     BuildContext context,
     MeluneAppState app, {
@@ -397,127 +450,163 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     final song = app.currentSong;
     final durMs = app.effectiveDurationMs;
     final isFav = app.isFavorite(song);
+    final haloColor = app.fluidColors.isNotEmpty
+        ? app.fluidColors.first
+        : const Color(0xFF6B96FF);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxHeight < 430;
+        final compact = constraints.maxHeight < 460;
+        final topPad = isPureCinema ? 34.0 : 94.0;
         final artSize = math
             .min(
-              constraints.maxHeight * (isPureCinema ? 0.50 : 0.44),
-              constraints.maxWidth * 0.34,
+              (constraints.maxHeight - topPad) * 0.50,
+              constraints.maxWidth * 0.30,
             )
-            .clamp(112.0, 290.0);
+            .clamp(132.0, 310.0);
 
         return Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 22 : (isPureCinema ? 44 : 32),
-            vertical: compact ? 16 : 26,
+          padding: EdgeInsets.fromLTRB(
+            compact ? 30 : 54,
+            topPad,
+            compact ? 30 : 54,
+            compact ? 22 : 34,
           ),
           child: Row(
             children: [
-              // Left 44%: Large Living Room Artwork + Meta + Full D-Pad Transport
+              // Left 42%: Floating Luminous Cover + Meta + tvOS Transport
               Expanded(
-                flex: 44,
+                flex: 42,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: SizedBox(
-                    width: math.max(250.0, constraints.maxWidth * 0.40),
+                    width: math.max(290.0, constraints.maxWidth * 0.36),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        SizedBox.square(
-                          dimension: artSize,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(compact ? 18 : 26),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x8A000000),
-                                  blurRadius: 42,
-                                  offset: Offset(0, 18),
-                                ),
-                              ],
-                            ),
-                            child: MeluneArtwork(
-                              url: app.activeDisplayCoverUrl,
-                              size: artSize,
-                              radius: compact ? 18 : 26,
-                            ),
+                        Container(
+                          width: artSize,
+                          height: artSize,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            boxShadow: [
+                              BoxShadow(
+                                color: haloColor.withValues(alpha: 0.38),
+                                blurRadius: 56,
+                                spreadRadius: 2,
+                                offset: const Offset(0, 12),
+                              ),
+                              const BoxShadow(
+                                color: Color(0x99000000),
+                                blurRadius: 36,
+                                offset: Offset(0, 20),
+                              ),
+                            ],
+                          ),
+                          child: MeluneArtwork(
+                            url: app.activeDisplayCoverUrl,
+                            size: artSize,
+                            radius: 24,
                           ),
                         ),
-                        SizedBox(height: compact ? 12 : 22),
+                        SizedBox(height: compact ? 14 : 24),
                         Text(
-                          song?.title ?? '打开手机弥音扫码接力或去主页选歌',
+                          song?.title ?? '打开手机弥音扫码接力或去首页选歌',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: compact ? 18 : 25,
+                            fontSize: compact ? 20 : 27,
                             fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
                             color: Colors.white,
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 5),
                         Text(
-                          song?.artist ?? 'MELUNE TV · 客厅无损影院',
+                          song == null
+                              ? 'MELUNE TV · Apple TV 客厅无损影院'
+                              : '${song.artist}${song.album.isNotEmpty ? ' · ${song.album}' : ''}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: compact ? 13 : 16,
-                            color: const Color(0xBAFFFFFF),
+                            fontSize: compact ? 13.5 : 16,
+                            color: const Color(0xBDFFFFFF),
                           ),
                         ),
-                        SizedBox(height: compact ? 12 : 18),
+                        SizedBox(height: compact ? 14 : 20),
                         ValueListenableBuilder<int>(
                           valueListenable: app.positionMsNotifier,
                           builder: (_, posMs, _) {
-                            final ratio = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
+                            final ratio =
+                                durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
                             return Column(
                               children: [
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(99),
                                   child: SizedBox(
-                                    height: 6,
+                                    height: 5.5,
                                     child: Stack(
                                       fit: StackFit.expand,
                                       children: [
-                                        const ColoredBox(color: Color(0x33FFFFFF)),
+                                        const ColoredBox(
+                                          color: Color(0x2EFFFFFF),
+                                        ),
                                         FractionallySizedBox(
                                           alignment: Alignment.centerLeft,
                                           widthFactor: ratio,
-                                          child: const ColoredBox(color: Colors.white),
+                                          child: const ColoredBox(
+                                            color: Colors.white,
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 6),
+                                const SizedBox(height: 7),
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
                                     Text(
                                       formatClockMs(posMs),
                                       style: const TextStyle(
                                         fontSize: 12,
-                                        color: Color(0x99FFFFFF),
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                        color: Color(0xA6FFFFFF),
                                       ),
                                     ),
-                                    Text(
-                                      app.audioSpec.displayLabel.isNotEmpty
-                                          ? app.audioSpec.displayLabel
-                                          : app.activeQuality.label,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xC2FFFFFF),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0x22FFFFFF),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        app.audioSpec.displayLabel.isNotEmpty
+                                            ? app.audioSpec.displayLabel
+                                            : app.activeQuality.label,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xD8FFFFFF),
+                                        ),
                                       ),
                                     ),
                                     Text(
                                       formatClockMs(durMs),
                                       style: const TextStyle(
                                         fontSize: 12,
-                                        color: Color(0x99FFFFFF),
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                        color: Color(0xA6FFFFFF),
                                       ),
                                     ),
                                   ],
@@ -526,7 +615,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                             );
                           },
                         ),
-                        SizedBox(height: compact ? 12 : 20),
+                        SizedBox(height: compact ? 14 : 20),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -539,12 +628,12 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                               size: 42,
                               onActivate: app.cyclePlayMode,
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 14),
                             _TvControlOrb(
                               icon: CupertinoIcons.backward_fill,
                               onActivate: app.previousTrack,
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 16),
                             _TvControlOrb(
                               icon: app.isPlaying
                                   ? CupertinoIcons.pause_fill
@@ -552,15 +641,18 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                               primary: true,
                               onActivate: app.togglePlay,
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 16),
                             _TvControlOrb(
                               icon: CupertinoIcons.forward_fill,
                               onActivate: app.nextTrack,
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 14),
                             _TvControlOrb(
-                              icon: isFav ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-                              iconColor: isFav ? const Color(0xFFFF375F) : Colors.white,
+                              icon: isFav
+                                  ? CupertinoIcons.heart_fill
+                                  : CupertinoIcons.heart,
+                              iconColor:
+                                  isFav ? const Color(0xFFFF375F) : Colors.white,
                               size: 42,
                               onActivate: () {
                                 if (song != null) app.toggleFavorite(song);
@@ -568,7 +660,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -580,10 +672,11 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                             const SizedBox(width: 10),
                             _TvChipButton(
                               icon: isPureCinema
-                                  ? CupertinoIcons.sidebar_left
+                                  ? CupertinoIcons.chevron_down
                                   : CupertinoIcons.fullscreen,
-                              label: isPureCinema ? '显示菜单' : '全屏影院',
-                              onActivate: () => setState(() => _railHidden = !_railHidden),
+                              label: isPureCinema ? '显示顶栏' : '纯净影院',
+                              onActivate: () =>
+                                  setState(() => _topBarHidden = !_topBarHidden),
                             ),
                           ],
                         ),
@@ -592,15 +685,16 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                   ),
                 ),
               ),
-              const SizedBox(width: 28),
+              const SizedBox(width: 36),
 
-              // Right 56%: Giant 120Hz Living Room Word-by-Word Lyrics
+              // Right 58%: Giant Living-Room Anti-Mosaic Lyrics
               Expanded(
-                flex: 56,
+                flex: 58,
                 child: KrcLyricsView(
                   onSeekMs: (ms) => app.seekTo(ms),
-                  horizontalPadding: 18,
-                  bottomPadding: 48,
+                  horizontalPadding: 20,
+                  bottomPadding: 54,
+                  fontSizeOverride: compact ? 23.0 : 28.0,
                 ),
               ),
             ],
@@ -610,197 +704,245 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     );
   }
 
-  // ==================== TAB 1: DEDICATED 10-FOOT TV D-PAD HOME ====================
+  // ==================== TAB 1: AUTHENTIC APPLE TV WIDESCREEN EDITORIAL HOME ====================
   Widget _buildTvHomePage(BuildContext context, MeluneAppState app) {
     final quickTracks = app.dailySongs.isNotEmpty
         ? app.dailySongs
         : (app.newSongs.isNotEmpty ? app.newSongs : app.recentPlays);
+    final heroSong = app.currentSong ??
+        (quickTracks.isNotEmpty ? quickTracks.first : null);
+    final favPl = app.userPlaylists.where((p) => p.isFavorite).firstOrNull;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+      padding: const EdgeInsets.fromLTRB(48, 94, 48, 44),
       physics: const BouncingScrollPhysics(),
       children: [
-        Text(
-          app.isLoggedIn ? '晚上好 · ${app.account?.nickname ?? ''}' : '主页推荐 · 客厅大屏',
-          style: const TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
-          ),
+        // 16:9 Widescreen Apple TV Editorial Hero Banner
+        _TvEditorialHeroBanner(
+          kicker: app.isLoggedIn
+              ? 'MELUNE TV · 欢迎回来，${app.account?.nickname ?? ''}'
+              : 'MELUNE TV · 客厅无损音乐影院',
+          title: app.dailySongs.isNotEmpty
+              ? '今日为你精选 · 每日推荐'
+              : (heroSong?.title ?? '打开私人漫游电台'),
+          subtitle: app.dailySongs.isNotEmpty
+              ? '根据你的听歌基因动态编排 ${app.dailySongs.length} 首无损曲目，遥控器一键直达巨幕歌词'
+              : '支持 24-bit Hi-Res 无损音频与手机端弥音接力无缝续播',
+          coverUrl: heroSong?.hdCoverUrl ?? '',
+          favoriteCount: app.favoriteSongCount,
+          onPlayPrimary: () {
+            if (quickTracks.isNotEmpty) {
+              _playAndEnterCinema(app, quickTracks, 0);
+            } else {
+              unawaited(app.playPersonalFm());
+              _selectTab(0, app);
+            }
+          },
+          onPlayFm: () {
+            unawaited(app.playPersonalFm());
+            _selectTab(0, app);
+          },
+          onOpenFavorites: () {
+            if (favPl != null) {
+              unawaited(_openTvPlaylist(app, favPl));
+            } else {
+              _selectTab(2, app);
+            }
+          },
         ),
-        const SizedBox(height: 16),
 
-        // 3 Big D-Pad Focusable Hero Feature Tiles
-        SizedBox(
-          height: 132,
-          child: Row(
-            children: [
-              Expanded(
-                child: _TvHeroTile(
-                  title: '每日推荐',
-                  subtitle: app.dailySongs.isNotEmpty
-                      ? '${app.dailySongs.length} 首专属品味'
-                      : '为你精选好歌',
-                  colors: const [Color(0xFF4F46E5), Color(0xFF7C3AED)],
-                  icon: CupertinoIcons.sparkles,
-                  onActivate: () {
-                    if (app.dailySongs.isNotEmpty) {
-                      _playAndEnterCinema(app, app.dailySongs, 0);
-                    } else {
-                      app.playPersonalFm();
-                      setState(() => _tab = 0);
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _TvHeroTile(
-                  title: '私人漫游 FM',
-                  subtitle: '无限连续客厅电台',
-                  colors: const [Color(0xFF0EA5E9), Color(0xFF2563EB)],
-                  icon: CupertinoIcons.dot_radiowaves_left_right,
-                  onActivate: () {
-                    app.playPersonalFm();
-                    setState(() {
-                      _tab = 0;
-                      _railHidden = true;
-                    });
-                  },
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _TvHeroTile(
-                  title: '我喜欢的音乐',
-                  subtitle: '${app.favoriteSongCount} 首红心珍藏',
-                  colors: const [Color(0xFFEC4899), Color(0xFFF43F5E)],
-                  icon: CupertinoIcons.heart_fill,
-                  onActivate: () {
-                    final favSongs = app.getCachedPlaylistTracks(MeluneAppState.favoriteCacheKey);
-                    if (favSongs.isNotEmpty) {
-                      _playAndEnterCinema(app, favSongs, 0);
-                    } else {
-                      _selectTab(2, app);
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 30),
 
-        const Text(
-          '推荐直播 · 遥控器确认即进全屏影院',
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
-            color: Color(0xE0FFFFFF),
-          ),
+        // Shelf 1: Horizontal tvOS Focus-Lift Poster Cards ("为你精选")
+        const _TvShelfHeader(
+          title: '为你推荐',
+          subtitle: '遥控器确认即进入客厅巨幕影院',
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         if (quickTracks.isEmpty)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 32),
+            padding: EdgeInsets.symmetric(vertical: 28),
             child: Text(
-              '正在加载曲库，也可前往左侧「手机接力」用手机扫码直接推歌到电视播放',
-              style: TextStyle(fontSize: 14.5, color: Color(0x99FFFFFF)),
+              '正在加载曲库，也可切换到顶部「手机接力」用手机扫码直接推歌到电视播放',
+              style: TextStyle(fontSize: 15, color: Color(0xA6FFFFFF)),
             ),
           )
         else
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.zero,
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 340,
-              mainAxisExtent: 74,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 10,
+          SizedBox(
+            height: 236,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: math.min(16, quickTracks.length),
+              separatorBuilder: (_, _) => const SizedBox(width: 20),
+              itemBuilder: (_, i) {
+                final s = quickTracks[i];
+                return _TvPosterCard(
+                  coverUrl: s.hdCoverUrl,
+                  title: s.title,
+                  subtitle: s.artist,
+                  playing: app.currentSong?.id == s.id,
+                  onActivate: () => _playAndEnterCinema(app, quickTracks, i),
+                );
+              },
             ),
-            itemCount: math.min(18, quickTracks.length),
-            itemBuilder: (_, i) {
-              final s = quickTracks[i];
-              return _TvTrackCard(
-                song: s,
-                playing: app.currentSong?.id == s.id,
-                onActivate: () => _playAndEnterCinema(app, quickTracks, i),
-              );
-            },
           ),
+
+        // Shelf 2: User Cloud Playlists Horizontal Poster Shelf
+        if (app.userPlaylists.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          const _TvShelfHeader(
+            title: '你的云端歌单',
+            subtitle: '按最新收藏排序 · 瞬间打开',
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 236,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: math.min(14, app.userPlaylists.length),
+              separatorBuilder: (_, _) => const SizedBox(width: 20),
+              itemBuilder: (_, i) {
+                final pl = app.userPlaylists[i];
+                final count =
+                    pl.isFavorite ? app.favoriteSongCount : pl.songCount;
+                return _TvPosterCard(
+                  coverUrl: pl.coverUrl,
+                  title: pl.name,
+                  subtitle: '$count 首曲目',
+                  isFavoriteHero: pl.isFavorite,
+                  onActivate: () => unawaited(_openTvPlaylist(app, pl)),
+                );
+              },
+            ),
+          ),
+        ],
       ],
     );
   }
 
-  // ==================== TAB 2: DEDICATED 10-FOOT TV D-PAD LIBRARY ====================
+  // ==================== TAB 2: APPLE TV LIBRARY & SORTED PLAYLIST DETAIL ====================
   Widget _buildTvLibraryPage(BuildContext context, MeluneAppState app) {
     if (_openPlaylist != null) {
       final pl = _openPlaylist!;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 22, 28, 12),
-            child: Row(
+      final cacheKey = _playlistCacheKey(pl);
+      final sortMode =
+          app.sortModeForPlaylist(cacheKey, isFavorite: pl.isFavorite);
+      final sortLabel = sortMode.label;
+
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(48, 94, 48, 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
                 _TvChipButton(
                   icon: CupertinoIcons.chevron_back,
-                  label: '返回歌单墙',
+                  label: '返回资料库',
                   onActivate: () => setState(() => _openPlaylist = null),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 18),
                 Expanded(
-                  child: Text(
-                    '${pl.name} · ${_openPlaylistTracks.length} 首',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 23,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        pl.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        '${_openPlaylistTracks.length} 首曲目 · $sortLabel',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xA6FFFFFF),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                if (_openPlaylistTracks.isNotEmpty)
+                _TvChipButton(
+                  icon: CupertinoIcons.arrow_up_arrow_down,
+                  label: sortLabel,
+                  onActivate: () {
+                    final next = sortMode == PlaylistSortMode.newest
+                        ? PlaylistSortMode.oldest
+                        : PlaylistSortMode.newest;
+                    app.setPlaylistSortMode(cacheKey, next);
+                    setState(() {
+                      _openPlaylistTracks =
+                          KugouApi.sortPlaylistSongs(_openPlaylistTracks, next);
+                    });
+                  },
+                ),
+                const SizedBox(width: 10),
+                _TvChipButton(
+                  icon: CupertinoIcons.refresh,
+                  label: _loadingPlaylist ? '同步中…' : '刷新',
+                  onActivate: () =>
+                      unawaited(_openTvPlaylist(app, pl, forceRefresh: true)),
+                ),
+                if (_openPlaylistTracks.isNotEmpty) ...[
+                  const SizedBox(width: 10),
                   _TvChipButton(
                     icon: CupertinoIcons.play_fill,
                     label: '播放全部',
-                    onActivate: () => _playAndEnterCinema(app, _openPlaylistTracks, 0),
+                    primary: true,
+                    onActivate: () =>
+                        _playAndEnterCinema(app, _openPlaylistTracks, 0),
                   ),
+                ],
               ],
             ),
-          ),
-          Expanded(
-            child: _loadingPlaylist && _openPlaylistTracks.isEmpty
-                ? const Center(
-                    child: Text(
-                      '正在加载歌单曲目…',
-                      style: TextStyle(fontSize: 16, color: Color(0xA6FFFFFF)),
+            const SizedBox(height: 18),
+            Expanded(
+              child: _loadingPlaylist && _openPlaylistTracks.isEmpty
+                  ? const Center(
+                      child: Text(
+                        '正在加载歌单曲目…',
+                        style:
+                            TextStyle(fontSize: 16, color: Color(0xA6FFFFFF)),
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 460,
+                        mainAxisExtent: 76,
+                        crossAxisSpacing: 16,
+                        mainAxisSpacing: 12,
+                      ),
+                      itemCount: _openPlaylistTracks.length,
+                      itemBuilder: (_, i) {
+                        final s = _openPlaylistTracks[i];
+                        return _TvTrackCard(
+                          song: s,
+                          index: i + 1,
+                          playing: app.currentSong?.id == s.id,
+                          onActivate: () =>
+                              _playAndEnterCinema(app, _openPlaylistTracks, i),
+                        );
+                      },
                     ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(28, 4, 28, 32),
-                    itemCount: _openPlaylistTracks.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) {
-                      final s = _openPlaylistTracks[i];
-                      return _TvTrackCard(
-                        song: s,
-                        playing: app.currentSong?.id == s.id,
-                        onActivate: () => _playAndEnterCinema(app, _openPlaylistTracks, i),
-                      );
-                    },
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       );
     }
 
     final allPlaylists = app.userPlaylists;
-
     return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+      padding: const EdgeInsets.fromLTRB(48, 94, 48, 44),
       physics: const BouncingScrollPhysics(),
       children: [
         Row(
@@ -808,8 +950,9 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
             const Text(
               '我的资料库',
               style: TextStyle(
-                fontSize: 28,
+                fontSize: 30,
                 fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
                 color: Colors.white,
               ),
             ),
@@ -818,39 +961,41 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
               _TvChipButton(
                 icon: CupertinoIcons.qrcode,
                 label: '扫码登录同步歌单',
+                primary: true,
                 onActivate: () => showAccountSettingsSheet(context),
               ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 22),
         if (allPlaylists.isEmpty)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
+            padding: EdgeInsets.symmetric(vertical: 44),
             child: Text(
-              '登录后即可在客厅电视同步你的全部红心与云端歌单，或直接使用「手机接力」投歌。',
-              style: TextStyle(fontSize: 15, color: Color(0xA6FFFFFF)),
+              '登录后即可在客厅电视同步全部红心与云端歌单，或切换到顶部「手机接力」用手机直接投歌。',
+              style: TextStyle(fontSize: 15.5, color: Color(0xA6FFFFFF)),
             ),
           )
         else
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(vertical: 6),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 260,
-              mainAxisExtent: 92,
-              crossAxisSpacing: 14,
-              mainAxisSpacing: 12,
+              maxCrossAxisExtent: 210,
+              mainAxisExtent: 232,
+              crossAxisSpacing: 22,
+              mainAxisSpacing: 22,
             ),
             itemCount: allPlaylists.length,
             itemBuilder: (_, i) {
               final pl = allPlaylists[i];
               final count = pl.isFavorite ? app.favoriteSongCount : pl.songCount;
-              return _TvPlaylistTile(
+              return _TvPosterCard(
+                coverUrl: pl.coverUrl,
                 title: pl.name,
                 subtitle: '$count 首',
-                coverUrl: pl.coverUrl,
-                onActivate: () => _openTvPlaylist(app, pl),
+                isFavoriteHero: pl.isFavorite,
+                onActivate: () => unawaited(_openTvPlaylist(app, pl)),
               );
             },
           ),
@@ -858,40 +1003,54 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     );
   }
 
-  // ==================== TAB 3: DEDICATED 10-FOOT TV D-PAD SEARCH (ZERO MOBILE AVATAR!) ====================
+  // ==================== TAB 3: APPLE TV SEARCH ====================
   Widget _buildTvSearchPage(BuildContext context, MeluneAppState app) {
     final hotWords = app.hotKeywords.isNotEmpty
         ? app.hotKeywords.take(10).toList()
-        : const ['周杰伦', '王菲', '陈奕迅', '林俊杰', '邓紫棋', '陶喆', 'Taylor Swift', '粤语经典'];
+        : const [
+            '周杰伦',
+            '王菲',
+            '陈奕迅',
+            '林俊杰',
+            '邓紫棋',
+            '陶喆',
+            'Taylor Swift',
+            '粤语经典',
+          ];
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+      padding: const EdgeInsets.fromLTRB(48, 94, 48, 44),
       physics: const BouncingScrollPhysics(),
       children: [
         const Text(
           '搜索曲库',
           style: TextStyle(
-            fontSize: 28,
+            fontSize: 30,
             fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
             color: Colors.white,
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
               child: Container(
-                height: 50,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                height: 52,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
                 decoration: BoxDecoration(
                   color: const Color(0x22FFFFFF),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0x33FFFFFF)),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0x36FFFFFF)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(CupertinoIcons.search, size: 19, color: Color(0xCCFFFFFF)),
-                    const SizedBox(width: 10),
+                    const Icon(
+                      CupertinoIcons.search,
+                      size: 19,
+                      color: Color(0xCCFFFFFF),
+                    ),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: TextField(
                         controller: _searchCtrl,
@@ -900,7 +1059,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                         style: const TextStyle(fontSize: 16, color: Colors.white),
                         onSubmitted: _runTvSearch,
                         decoration: const InputDecoration.collapsed(
-                          hintText: '输入歌名或歌手（支持遥控器语音/键盘或直接点下方热词）',
+                          hintText: '输入歌名或歌手（支持遥控器语音/键盘或点选下方热词）',
                         ),
                       ),
                     ),
@@ -908,10 +1067,11 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                 ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 14),
             _TvChipButton(
               icon: CupertinoIcons.search,
               label: _searching ? '搜索中…' : '搜索',
+              primary: true,
               onActivate: () => _runTvSearch(_searchCtrl.text),
             ),
           ],
@@ -926,28 +1086,29 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                 label: kw,
                 onActivate: () {
                   _searchCtrl.text = kw;
-                  _runTvSearch(kw);
+                  unawaited(_runTvSearch(kw));
                 },
               ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 22),
         if (_searchResults.isNotEmpty)
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.zero,
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 360,
-              mainAxisExtent: 74,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 10,
+              maxCrossAxisExtent: 420,
+              mainAxisExtent: 76,
+              crossAxisSpacing: 14,
+              mainAxisSpacing: 12,
             ),
             itemCount: _searchResults.length,
             itemBuilder: (_, i) {
               final s = _searchResults[i];
               return _TvTrackCard(
                 song: s,
+                index: i + 1,
                 playing: app.currentSong?.id == s.id,
                 onActivate: () => _playAndEnterCinema(app, _searchResults, i),
               );
@@ -960,83 +1121,115 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   // ==================== TAB 4: BUILT-IN MELUNE CONNECT 2.0 TV RECEIVER ====================
   Widget _buildBuiltInConnectQrPane(BuildContext context, MeluneAppState app) {
     final pairing = _connect.pairingUrl;
+    final candidateIps = _connect.candidateHostIps;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 700),
+        constraints: const BoxConstraints(maxWidth: 780),
         child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(22),
+          padding: const EdgeInsets.fromLTRB(36, 94, 36, 36),
+          child: Container(
+            padding: const EdgeInsets.all(32),
+            decoration: BoxDecoration(
+              color: const Color(0x4D121520),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: const Color(0x30FFFFFF), width: 0.9),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x77000000),
+                  blurRadius: 42,
+                  offset: Offset(0, 18),
                 ),
-                child: pairing.isNotEmpty
-                    ? _TvQrMatrix(data: pairing, size: 196)
-                    : const SizedBox(
-                        width: 196,
-                        height: 196,
-                        child: Center(
-                          child: Text(
-                            '正在启动局域网接力…',
-                            style: TextStyle(color: Color(0xFF222222)),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: pairing.isNotEmpty
+                      ? _TvQrMatrix(data: pairing, size: 204)
+                      : const SizedBox(
+                          width: 204,
+                          height: 204,
+                          child: Center(
+                            child: Text(
+                              '正在启动局域网接力…',
+                              style: TextStyle(color: Color(0xFF222222)),
+                            ),
                           ),
                         ),
-                      ),
-              ),
-              const SizedBox(width: 28),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      '弥音接力 2.0 · 客厅电视接收端',
-                      style: TextStyle(
-                        fontSize: 23,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      '打开手机或电脑端弥音，扫描左侧二维码即可一键推歌到电视播放、遥控切歌与同步巨幕歌词。',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        height: 1.5,
-                        color: Color(0xC2FFFFFF),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      '配对 PIN：${_connect.hostPin.isNotEmpty ? _connect.hostPin : '—'}',
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 3,
-                        color: Color(0xFF7FA6FF),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '局域网地址：${_connect.hostIp}:${_connect.hostPort}',
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        color: Color(0x99FFFFFF),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    _TvChipButton(
-                      icon: CupertinoIcons.refresh,
-                      label: '刷新配对码',
-                      onActivate: () => _connect.rotatePin(app),
-                    ),
-                  ],
                 ),
-              ),
-            ],
+                const SizedBox(width: 32),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '弥音接力 2.0 · 客厅接收端',
+                        style: TextStyle(
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        '打开手机或电脑端弥音，扫描左侧二维码或输入下方配对 PIN，即可一键推歌至客厅无损播放并同步巨幕歌词。',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          height: 1.5,
+                          color: Color(0xC6FFFFFF),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        '配对 PIN：${_connect.hostPin.isNotEmpty ? _connect.hostPin : '—'}',
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 3.2,
+                          color: Color(0xFF7FA6FF),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '局域网地址：${_connect.hostIp}:${_connect.hostPort}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: Color(0xA6FFFFFF),
+                        ),
+                      ),
+                      if (candidateIps.length > 1) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final ip in candidateIps.take(4))
+                              _TvChipButton(
+                                label: ip,
+                                primary: ip == _connect.hostIp,
+                                onActivate: () =>
+                                    _connect.selectPreferredHostIp(app, ip),
+                              ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      _TvChipButton(
+                        icon: CupertinoIcons.refresh,
+                        label: '刷新配对码',
+                        onActivate: () => _connect.rotatePin(app),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1044,32 +1237,47 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   }
 }
 
-class _TvNavItem extends StatefulWidget {
-  const _TvNavItem({
-    required this.icon,
+// ==================== APPLE TV WIDGET PRIMITIVES ====================
+
+class _TvTopPillTab extends StatefulWidget {
+  const _TvTopPillTab({
     required this.label,
     required this.selected,
     required this.onSelect,
+    this.icon,
+    this.statusDot,
     this.autofocus = false,
   });
 
-  final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onSelect;
+  final IconData? icon;
+  final Color? statusDot;
   final bool autofocus;
 
   @override
-  State<_TvNavItem> createState() => _TvNavItemState();
+  State<_TvTopPillTab> createState() => _TvTopPillTabState();
 }
 
-class _TvNavItemState extends State<_TvNavItem> {
+class _TvTopPillTabState extends State<_TvTopPillTab> {
+  final FocusNode _focusNode = FocusNode();
   bool _focused = false;
 
   @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final active = widget.selected || _focused;
+    final highlighted = _focused || widget.selected;
+    final bg = highlighted ? Colors.white : const Color(0x00000000);
+    final fg = highlighted ? const Color(0xFF0D0F16) : const Color(0xC6FFFFFF);
+
     return Focus(
+      focusNode: _focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (_, ev) {
@@ -1082,43 +1290,477 @@ class _TvNavItemState extends State<_TvNavItem> {
         return KeyEventResult.ignored;
       },
       child: GestureDetector(
-        onTap: widget.onSelect,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: _focused
-                ? Colors.white
-                : (widget.selected ? const Color(0x2EFFFFFF) : null),
-            borderRadius: BorderRadius.circular(14),
-            border: _focused ? Border.all(color: Colors.white, width: 2) : null,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                widget.icon,
-                size: 19,
-                color: _focused
-                    ? const Color(0xFF0E1016)
-                    : (active ? Colors.white : const Color(0xA6FFFFFF)),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Text(
+        onTap: () {
+          _focusNode.requestFocus();
+          widget.onSelect();
+        },
+        child: AnimatedScale(
+          scale: _focused ? 1.06 : 1.0,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(widget.icon, size: 15, color: fg),
+                  const SizedBox(width: 6),
+                ],
+                Text(
                   widget.label,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: (widget.selected || _focused)
+                        ? FontWeight.w800
+                        : FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+                if (widget.statusDot != null) ...[
+                  const SizedBox(width: 7),
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: widget.statusDot,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TvAccountPill extends StatefulWidget {
+  const _TvAccountPill({
+    required this.nickname,
+    required this.avatarUrl,
+    required this.onActivate,
+  });
+
+  final String nickname;
+  final String avatarUrl;
+  final VoidCallback onActivate;
+
+  @override
+  State<_TvAccountPill> createState() => _TvAccountPillState();
+}
+
+class _TvAccountPillState extends State<_TvAccountPill> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (f) => setState(() => _focused = f),
+      onKeyEvent: (_, ev) {
+        if (ev is KeyDownEvent &&
+            (ev.logicalKey == LogicalKeyboardKey.select ||
+                ev.logicalKey == LogicalKeyboardKey.enter)) {
+          widget.onActivate();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onActivate,
+        child: AnimatedScale(
+          scale: _focused ? 1.07 : 1.0,
+          duration: const Duration(milliseconds: 160),
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.fromLTRB(5, 0, 14, 0),
+            decoration: BoxDecoration(
+              color: _focused ? Colors.white : const Color(0x40121520),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: _focused ? Colors.white : const Color(0x30FFFFFF),
+                width: 0.9,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.avatarUrl.isNotEmpty)
+                  MeluneArtwork(
+                    url: widget.avatarUrl,
+                    size: 28,
+                    circular: true,
+                  )
+                else
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: const BoxDecoration(
+                      color: Color(0x336B96FF),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      CupertinoIcons.person_fill,
+                      size: 14,
+                      color: _focused
+                          ? const Color(0xFF0E1016)
+                          : const Color(0xFF8FB4FF),
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 96),
+                  child: Text(
+                    widget.nickname,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color:
+                          _focused ? const Color(0xFF0E1016) : Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TvEditorialHeroBanner extends StatelessWidget {
+  const _TvEditorialHeroBanner({
+    required this.kicker,
+    required this.title,
+    required this.subtitle,
+    required this.coverUrl,
+    required this.favoriteCount,
+    required this.onPlayPrimary,
+    required this.onPlayFm,
+    required this.onOpenFavorites,
+  });
+
+  final String kicker;
+  final String title;
+  final String subtitle;
+  final String coverUrl;
+  final int favoriteCount;
+  final VoidCallback onPlayPrimary;
+  final VoidCallback onPlayFm;
+  final VoidCallback onOpenFavorites;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 252,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: const Color(0x30FFFFFF), width: 0.9),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x78000000),
+            blurRadius: 40,
+            offset: Offset(0, 18),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Deep atmospheric base gradient
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF1A2859),
+                  Color(0xFF10152B),
+                  Color(0xFF0B0E1A),
+                ],
+              ),
+            ),
+          ),
+          // Right-aligned editorial full-bleed cover artwork
+          if (coverUrl.isNotEmpty)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: 440,
+              child: MeluneArtwork(url: coverUrl, size: 440, radius: 0),
+            ),
+          // Smooth Apple TV left-to-right editorial gradient mask
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                stops: [0.0, 0.56, 0.82, 1.0],
+                colors: [
+                  Color(0xF00B0F1E),
+                  Color(0xD80B0F1E),
+                  Color(0x520B0F1E),
+                  Color(0x280B0F1E),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(36, 30, 36, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  kicker,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.4,
+                    color: Color(0xFF8DB2FF),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.6,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Text(
+                    subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      height: 1.45,
+                      color: Color(0xC2FFFFFF),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Row(
+                  children: [
+                    _TvChipButton(
+                      icon: CupertinoIcons.play_fill,
+                      label: '立即播放',
+                      primary: true,
+                      onActivate: onPlayPrimary,
+                    ),
+                    const SizedBox(width: 12),
+                    _TvChipButton(
+                      icon: CupertinoIcons.dot_radiowaves_left_right,
+                      label: '私人漫游 FM',
+                      onActivate: onPlayFm,
+                    ),
+                    const SizedBox(width: 12),
+                    _TvChipButton(
+                      icon: CupertinoIcons.heart_fill,
+                      label: '我喜欢 ($favoriteCount)',
+                      onActivate: onOpenFavorites,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TvShelfHeader extends StatelessWidget {
+  const _TvShelfHeader({required this.title, required this.subtitle});
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 21,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          subtitle,
+          style: const TextStyle(
+            fontSize: 13,
+            color: Color(0x99FFFFFF),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Authentic Apple TV Poster Card with smooth focus-lift (`scale 1.07` + specular glow + shadow).
+class _TvPosterCard extends StatefulWidget {
+  const _TvPosterCard({
+    required this.coverUrl,
+    required this.title,
+    required this.subtitle,
+    required this.onActivate,
+    this.playing = false,
+    this.isFavoriteHero = false,
+  });
+
+  final String coverUrl;
+  final String title;
+  final String subtitle;
+  final VoidCallback onActivate;
+  final bool playing;
+  final bool isFavoriteHero;
+
+  @override
+  State<_TvPosterCard> createState() => _TvPosterCardState();
+}
+
+class _TvPosterCardState extends State<_TvPosterCard> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (f) => setState(() => _focused = f),
+      onKeyEvent: (_, ev) {
+        if (ev is KeyDownEvent &&
+            (ev.logicalKey == LogicalKeyboardKey.select ||
+                ev.logicalKey == LogicalKeyboardKey.enter)) {
+          widget.onActivate();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onActivate,
+        child: SizedBox(
+          width: 168,
+          child: AnimatedScale(
+            scale: _focused ? 1.07 : 1.0,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 168,
+                  height: 168,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: _focused
+                          ? Colors.white
+                          : const Color(0x28FFFFFF),
+                      width: _focused ? 2.6 : 0.8,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _focused
+                            ? const Color(0xAA000000)
+                            : const Color(0x55000000),
+                        blurRadius: _focused ? 32 : 16,
+                        offset: Offset(0, _focused ? 16 : 8),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (widget.isFavoriteHero && widget.coverUrl.isEmpty)
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [Color(0xFFFF375F), Color(0xFFC81D4E)],
+                              ),
+                            ),
+                            child: Center(
+                              child: Icon(
+                                CupertinoIcons.heart_fill,
+                                size: 54,
+                                color: Colors.white,
+                              ),
+                            ),
+                          )
+                        else
+                          MeluneArtwork(
+                            url: widget.coverUrl,
+                            size: 168,
+                            radius: 16,
+                          ),
+                        if (widget.playing)
+                          Container(
+                            color: const Color(0x4D000000),
+                            alignment: Alignment.center,
+                            child: const AppleEqualizerWave(
+                              playing: true,
+                              size: 26,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 9),
+                Text(
+                  widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                    color: _focused
-                        ? const Color(0xFF0E1016)
-                        : (active ? Colors.white : const Color(0xA6FFFFFF)),
+                    fontSize: 14,
+                    fontWeight: _focused ? FontWeight.w800 : FontWeight.w700,
+                    color: _focused ? Colors.white : const Color(0xECFFFFFF),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  widget.subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0x99FFFFFF),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1150,7 +1792,7 @@ class _TvControlOrbState extends State<_TvControlOrb> {
 
   @override
   Widget build(BuildContext context) {
-    final dim = widget.size ?? (widget.primary ? 60.0 : 48.0);
+    final dim = widget.size ?? (widget.primary ? 62.0 : 48.0);
     return Focus(
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (_, ev) {
@@ -1166,7 +1808,7 @@ class _TvControlOrbState extends State<_TvControlOrb> {
         onTap: widget.onActivate,
         child: AnimatedScale(
           scale: _focused ? 1.14 : 1.0,
-          duration: const Duration(milliseconds: 140),
+          duration: const Duration(milliseconds: 150),
           child: Container(
             width: dim,
             height: dim,
@@ -1176,9 +1818,19 @@ class _TvControlOrbState extends State<_TvControlOrb> {
                   ? Colors.white
                   : const Color(0x2BFFFFFF),
               border: Border.all(
-                color: _focused ? const Color(0xFF7FA6FF) : const Color(0x38FFFFFF),
+                color: _focused
+                    ? const Color(0xFF7FA6FF)
+                    : const Color(0x38FFFFFF),
                 width: _focused ? 2.4 : 1.0,
               ),
+              boxShadow: _focused
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x667FA6FF),
+                        blurRadius: 18,
+                      ),
+                    ]
+                  : null,
             ),
             alignment: Alignment.center,
             child: Icon(
@@ -1200,11 +1852,13 @@ class _TvChipButton extends StatefulWidget {
     required this.label,
     required this.onActivate,
     this.icon,
+    this.primary = false,
   });
 
   final IconData? icon;
   final String label;
   final VoidCallback onActivate;
+  final bool primary;
 
   @override
   State<_TvChipButton> createState() => _TvChipButtonState();
@@ -1215,6 +1869,7 @@ class _TvChipButtonState extends State<_TvChipButton> {
 
   @override
   Widget build(BuildContext context) {
+    final highlighted = _focused || widget.primary;
     return Focus(
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (_, ev) {
@@ -1229,16 +1884,18 @@ class _TvChipButtonState extends State<_TvChipButton> {
       child: GestureDetector(
         onTap: widget.onActivate,
         child: AnimatedScale(
-          scale: _focused ? 1.06 : 1.0,
-          duration: const Duration(milliseconds: 130),
+          scale: _focused ? 1.07 : 1.0,
+          duration: const Duration(milliseconds: 140),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
             decoration: BoxDecoration(
-              color: _focused ? Colors.white : const Color(0x26FFFFFF),
+              color: highlighted ? Colors.white : const Color(0x28FFFFFF),
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                color: _focused ? const Color(0xFF7FA6FF) : const Color(0x30FFFFFF),
-                width: _focused ? 2 : 1,
+                color: _focused
+                    ? const Color(0xFF7FA6FF)
+                    : const Color(0x34FFFFFF),
+                width: _focused ? 2.2 : 0.9,
               ),
             ),
             child: Row(
@@ -1248,104 +1905,16 @@ class _TvChipButtonState extends State<_TvChipButton> {
                   Icon(
                     widget.icon,
                     size: 15,
-                    color: _focused ? const Color(0xFF0E1016) : Colors.white,
+                    color: highlighted ? const Color(0xFF0E1016) : Colors.white,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 7),
                 ],
                 Text(
                   widget.label,
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
-                    color: _focused ? const Color(0xFF0E1016) : Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TvHeroTile extends StatefulWidget {
-  const _TvHeroTile({
-    required this.title,
-    required this.subtitle,
-    required this.colors,
-    required this.icon,
-    required this.onActivate,
-  });
-
-  final String title;
-  final String subtitle;
-  final List<Color> colors;
-  final IconData icon;
-  final VoidCallback onActivate;
-
-  @override
-  State<_TvHeroTile> createState() => _TvHeroTileState();
-}
-
-class _TvHeroTileState extends State<_TvHeroTile> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
-          widget.onActivate();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        onTap: widget.onActivate,
-        child: AnimatedScale(
-          scale: _focused ? 1.04 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          child: Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: widget.colors,
-              ),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: _focused ? Colors.white : const Color(0x30FFFFFF),
-                width: _focused ? 3 : 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(widget.icon, size: 26, color: Colors.white),
-                const Spacer(),
-                Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  widget.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: Color(0xD8FFFFFF),
+                    color: highlighted ? const Color(0xFF0E1016) : Colors.white,
                   ),
                 ),
               ],
@@ -1362,11 +1931,13 @@ class _TvTrackCard extends StatefulWidget {
     required this.song,
     required this.playing,
     required this.onActivate,
+    this.index,
   });
 
   final Song song;
   final bool playing;
   final VoidCallback onActivate;
+  final int? index;
 
   @override
   State<_TvTrackCard> createState() => _TvTrackCardState();
@@ -1390,115 +1961,44 @@ class _TvTrackCardState extends State<_TvTrackCard> {
       },
       child: GestureDetector(
         onTap: widget.onActivate,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: _focused
-                ? Colors.white
-                : (widget.playing ? const Color(0x30FFFFFF) : const Color(0x1CFFFFFF)),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: _focused ? const Color(0xFF7FA6FF) : const Color(0x22FFFFFF),
-              width: _focused ? 2.5 : 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              MeluneArtwork(url: widget.song.coverUrl, size: 50, radius: 10),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.song.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: _focused ? const Color(0xFF0E1016) : Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: _focused ? const Color(0xFF475569) : const Color(0xA6FFFFFF),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                widget.playing ? CupertinoIcons.waveform : CupertinoIcons.play_fill,
-                size: 18,
-                color: _focused ? const Color(0xFF0E1016) : const Color(0xCCFFFFFF),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TvPlaylistTile extends StatefulWidget {
-  const _TvPlaylistTile({
-    required this.title,
-    required this.subtitle,
-    required this.coverUrl,
-    required this.onActivate,
-  });
-
-  final String title;
-  final String subtitle;
-  final String coverUrl;
-  final VoidCallback onActivate;
-
-  @override
-  State<_TvPlaylistTile> createState() => _TvPlaylistTileState();
-}
-
-class _TvPlaylistTileState extends State<_TvPlaylistTile> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
-          widget.onActivate();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        onTap: widget.onActivate,
         child: AnimatedScale(
-          scale: _focused ? 1.04 : 1.0,
+          scale: _focused ? 1.03 : 1.0,
           duration: const Duration(milliseconds: 140),
-          child: Container(
-            padding: const EdgeInsets.all(12),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: _focused ? Colors.white : const Color(0x1EFFFFFF),
+              color: _focused
+                  ? Colors.white
+                  : (widget.playing
+                      ? const Color(0x30FFFFFF)
+                      : const Color(0x1CFFFFFF)),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: _focused ? const Color(0xFF7FA6FF) : const Color(0x24FFFFFF),
-                width: _focused ? 2.5 : 1,
+                color: _focused
+                    ? const Color(0xFF7FA6FF)
+                    : const Color(0x22FFFFFF),
+                width: _focused ? 2.4 : 0.9,
               ),
             ),
             child: Row(
               children: [
-                MeluneArtwork(url: widget.coverUrl, size: 64, radius: 12),
+                if (widget.index != null)
+                  SizedBox(
+                    width: 28,
+                    child: Text(
+                      '${widget.index}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: _focused
+                            ? const Color(0xFF64748B)
+                            : const Color(0x88FFFFFF),
+                      ),
+                    ),
+                  ),
+                MeluneArtwork(url: widget.song.coverUrl, size: 50, radius: 10),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -1506,25 +2006,40 @@ class _TvPlaylistTileState extends State<_TvPlaylistTile> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        widget.title,
-                        maxLines: 2,
+                        widget.song.title,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: _focused ? const Color(0xFF0E1016) : Colors.white,
+                          fontWeight: FontWeight.w700,
+                          color: _focused
+                              ? const Color(0xFF0E1016)
+                              : Colors.white,
                         ),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 2),
                       Text(
-                        widget.subtitle,
+                        widget.song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12,
-                          color: _focused ? const Color(0xFF475569) : const Color(0xA6FFFFFF),
+                          fontSize: 12.5,
+                          color: _focused
+                              ? const Color(0xFF475569)
+                              : const Color(0xA6FFFFFF),
                         ),
                       ),
                     ],
                   ),
+                ),
+                Icon(
+                  widget.playing
+                      ? CupertinoIcons.waveform
+                      : CupertinoIcons.play_fill,
+                  size: 18,
+                  color: _focused
+                      ? const Color(0xFF0E1016)
+                      : const Color(0xCCFFFFFF),
                 ),
               ],
             ),

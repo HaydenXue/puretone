@@ -34,6 +34,7 @@ class DesktopWindowBridge {
 
   flutter::EncodableMap PickFolder();
   bool OpenExternalUrl(const std::string& url);
+  bool AllowConnectFirewall();
 
   Win32Window* window_ = nullptr;
   std::unique_ptr<DesktopLyricsWindow> lyrics_window_;

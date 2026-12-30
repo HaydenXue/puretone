@@ -342,10 +342,31 @@ class _LyricWorkshopSheet extends StatelessWidget {
                     onChanged: (_) => app.toggleRomanization(),
                   ),
                   const AppleHairline(indent: 16),
-                  _ToggleRow(
-                    title: '景深柔和虚化（非当前行渐虚）',
-                    value: app.lyricBlurEnabled,
-                    onChanged: app.setLyricBlurEnabled,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '光学景深虚化（消除马赛克伪影）',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: ApplePalette.label(context),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        AppleGlassSegmentBar<String>(
+                          value: app.lyricBlurStrength,
+                          onChanged: app.setLyricBlurStrength,
+                          segments: const [
+                            ('off', '关闭(锐利)'),
+                            ('gentle', '轻柔光学'),
+                            ('cinema', '电影景深'),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                   const AppleHairline(indent: 16),
                   _ToggleRow(

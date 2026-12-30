@@ -72,8 +72,8 @@ class _MeluneUiLocalizations implements UiLocalizations {
   String get submit => '确定';
 }
 
-class _MeluneL10nDelegate extends LocalizationsDelegate<UiLocalizations> {
-  const _MeluneL10nDelegate();
+class MeluneL10nDelegate extends LocalizationsDelegate<UiLocalizations> {
+  const MeluneL10nDelegate();
 
   @override
   bool isSupported(Locale locale) => true;
@@ -83,7 +83,7 @@ class _MeluneL10nDelegate extends LocalizationsDelegate<UiLocalizations> {
       SynchronousFuture(const _MeluneUiLocalizations());
 
   @override
-  bool shouldReload(_MeluneL10nDelegate old) => false;
+  bool shouldReload(MeluneL10nDelegate old) => false;
 }
 
 class MeluneV3App extends StatefulWidget {
@@ -221,7 +221,7 @@ class _MeluneV3AppState extends State<MeluneV3App> {
                 : LiquidGlassQuality.standard),
         remoteFocus: MeluneEditionConfig.isCompiledTv,
         localizationsDelegates: const [
-          _MeluneL10nDelegate(),
+          MeluneL10nDelegate(),
           GlobalWidgetsLocalizations.delegate,
         ],
         supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],

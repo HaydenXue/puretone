@@ -553,6 +553,12 @@ class MeluneNativeSystem {
   /// On-demand native hardware gravity vector stream (0% battery when nobody listens).
   Stream<({double gx, double gy, double gz})> get gravityStream {
     if (_gravityBroadcast != null) return _gravityBroadcast!;
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      _gravityBroadcast =
+          const Stream<({double gx, double gy, double gz})>.empty()
+              .asBroadcastStream();
+      return _gravityBroadcast!;
+    }
     try {
       _gravityBroadcast = _sensorChannel
           .receiveBroadcastStream()
@@ -576,6 +582,11 @@ class MeluneNativeSystem {
   /// Real-time audio & OTA APK download progress stream.
   Stream<Map<String, dynamic>> get downloadEvents {
     if (_downloadsBroadcast != null) return _downloadsBroadcast!;
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      _downloadsBroadcast =
+          const Stream<Map<String, dynamic>>.empty().asBroadcastStream();
+      return _downloadsBroadcast!;
+    }
     try {
       _downloadsBroadcast = _downloadsChannel
           .receiveBroadcastStream()
@@ -1242,6 +1253,13 @@ class MeluneNativeSystem {
     } catch (_) {
       return const {'running': false};
     }
+  }
+
+  Future<Map<String, dynamic>> lanHostSetPreferredIp(String ip) async {
+    if (_useDartLanServer) {
+      return DartLanHostServer.instance.setPreferredHostIp(ip);
+    }
+    return lanHostStatus();
   }
 
   Future<Map<String, dynamic>> lanHostDisconnectClient(String deviceId) async {

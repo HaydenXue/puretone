@@ -8,16 +8,18 @@ import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-/// 1:1 Flutter native port of original MELUNE PC `DesktopPlayerDock.vue`:
-/// - Centered 70px GLSL `LiquidGlass` floating dock inside the center canvas (maxWidth: 840)
-/// - Soft bottom feathered veil preventing track text bleed-through
-/// - Left: 48×48 hover-to-expand cover + title + 5-bar playing spectrum + artist + quality pill popover + heart
-/// - Center: PlayMode + Prev + Play/Pause orb + Next + EQ FX popover (with quick restore-original pill) + 60fps chorus scrubber with hover timestamp bubble
-/// - Right: `CC` Win32 floating desktop lyrics toggle + 3 Right-Inspector shortcuts (`歌词 / 待播 / 评论`) + Connect green dot + wheel-enabled Volume slider!
+/// Flagship Translucent 76px GLSL LiquidGlass Floating PC Dock (`PcPlayerDock`):
+/// - Generous spacious geometry (`height: 76`, `maxWidth: 920`, `borderRadius: 24`)
+/// - True water-droplet GLSL `LiquidGlass` refraction with translucent tint (NO heavy opaque dead-fill!)
+///   plus top specular glass sheen rim and subtle active-album Prism aura glow
+/// - Left: 50×50 luminous hover-to-expand cover + title + equalizer + artist + quality badge + heart
+/// - Center: PlayMode + Prev + 38×38 accent Play/Pause orb + Next + AudioFX popover + 60fps chorus scrubber with hover time
+/// - Right: `词` Win32 desktop lyrics + 3 Inspector shortcuts + Connect green dot + spacious wheel Volume slider
 class PcPlayerDock extends StatefulWidget {
   const PcPlayerDock({super.key, required this.pc});
 
@@ -45,6 +47,10 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
     final durMs = app.effectiveDurationMs;
     final isFav = app.isFavorite(song);
     final connectOnline = connect.hostRunning || connect.remoteOnline;
+    final ambientOn =
+        app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
+    final canvasBase =
+        dark ? const Color(0xFF0F121B) : const Color(0xFFFFFFFF);
 
     return Positioned(
       left: 0,
@@ -53,583 +59,932 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
       child: Stack(
         alignment: Alignment.bottomCenter,
         children: [
-          // Soft feathered veil under dock so scrolling track rows never look messy behind glass
+          // Soft bottom feathered vignette (subtle enough so real GLSL glass refraction stays vivid!)
           IgnorePointer(
             child: Container(
-              height: 98,
+              height: 108,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: const [0.0, 0.55, 1.0],
+                  stops: const [0.0, 0.56, 1.0],
                   colors: [
-                    (dark ? const Color(0xFF101218) : const Color(0xFFFFFFFF))
-                        .withValues(alpha: 0.0),
-                    (dark ? const Color(0xFF101218) : const Color(0xFFFFFFFF))
-                        .withValues(alpha: 0.72),
-                    (dark ? const Color(0xFF101218) : const Color(0xFFFFFFFF))
-                        .withValues(alpha: 0.94),
+                    canvasBase.withValues(alpha: 0.0),
+                    canvasBase.withValues(alpha: dark ? 0.34 : 0.42),
+                    canvasBase.withValues(alpha: dark ? 0.68 : 0.78),
                   ],
                 ),
               ),
             ),
           ),
 
-          // Centered 70px Liquid Glass Floating Dock
+          // Centered Spacious 76px Translucent GLSL LiquidGlass Floating Dock
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 840),
-              child: LiquidGlass(
-                key: const ValueKey('pc_player_dock'),
-                style: AppleGlass.dockOf(context),
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  height: 70,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: dark
-                        ? const Color(0xB8141720)
-                        : const Color(0xD8FFFFFF),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: dark
-                          ? const Color(0x28FFFFFF)
-                          : const Color(0x1E0B0D14),
-                      width: 0.8,
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(
+                      color: (ambientOn ? accent : const Color(0xFF000000))
+                          .withValues(alpha: dark ? 0.24 : 0.10),
+                      blurRadius: 30,
+                      spreadRadius: -4,
+                      offset: const Offset(0, 12),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      // LEFT (28%): Artwork + Meta + Quality Pill + Heart
-                      Expanded(
-                        flex: 28,
-                        child: Row(
-                          children: [
-                            MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              onEnter: (_) => setState(() => _coverHovered = true),
-                              onExit: (_) => setState(() => _coverHovered = false),
-                              child: GestureDetector(
-                                onTap: () {
-                                  if (song != null) widget.pc.setImmersiveOpen(true);
-                                },
-                                child: Stack(
-                                  children: [
-                                    MeluneArtwork(
-                                      url: app.activeDisplayCoverUrl,
-                                      size: 46,
-                                      radius: 10,
-                                    ),
-                                    if (_coverHovered && song != null)
-                                      Container(
-                                        width: 46,
-                                        height: 46,
-                                        decoration: BoxDecoration(
-                                          color: const Color(0x88000000),
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: const Icon(
-                                          CupertinoIcons.arrow_up_left_arrow_down_right,
-                                          size: 16,
-                                          color: Color(0xFFFFFFFF),
-                                        ),
-                                      ),
-                                  ],
+                    BoxShadow(
+                      color: const Color(0xFF000000)
+                          .withValues(alpha: dark ? 0.46 : 0.11),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: LiquidGlass(
+                  key: const ValueKey('pc_player_dock'),
+                  style: AppleGlass.dockOf(context),
+                  borderRadius: BorderRadius.circular(24),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: SizedBox(
+                      height: 76,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Translucent glass veil (32%~44% instead of opaque 85%!)
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: dark
+                                    ? const [
+                                        Color(0x52181D2B),
+                                        Color(0x6E101420),
+                                      ]
+                                    : const [
+                                        Color(0x88FFFFFF),
+                                        Color(0x6EF4F7FC),
+                                      ],
+                              ),
+                            ),
+                          ),
+                          // Subtle active-album Prism tint breath inside the glass capsule
+                          Positioned.fill(
+                            child: PcPrismWashLayer(
+                              surface: PcPrismWashSurface.dock,
+                              colors: app.fluidColors,
+                              style: app.colorStyle,
+                              enabled: ambientOn,
+                            ),
+                          ),
+                          // Top specular crystal glass rim
+                          IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(
+                                  color: dark
+                                      ? const Color(0x36FFFFFF)
+                                      : const Color(0x66FFFFFF),
+                                  width: 0.9,
+                                ),
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: const [0.0, 0.24, 1.0],
+                                  colors: dark
+                                      ? const [
+                                          Color(0x1EFFFFFF),
+                                          Color(0x04FFFFFF),
+                                          Color(0x00000000),
+                                        ]
+                                      : const [
+                                          Color(0x70FFFFFF),
+                                          Color(0x14FFFFFF),
+                                          Color(0x00FFFFFF),
+                                        ],
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                          ),
+
+                          // Dock Interactive Content
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            child: Row(
+                              children: [
+                                // LEFT (29%): Luminous Cover + Track Identity + Quality Pill + Heart
+                                Expanded(
+                                  flex: 29,
+                                  child: Row(
                                     children: [
-                                      if (app.isPlaying) ...[
-                                        AppleEqualizerWave(playing: true, size: 11),
-                                        const SizedBox(width: 5),
-                                      ],
-                                      Flexible(
-                                        child: Text(
-                                          song?.title ?? '弥音 · 等待播放',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: ApplePalette.label(context),
-                                          ),
+                                      MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        onEnter: (_) =>
+                                            setState(() => _coverHovered = true),
+                                        onExit: (_) => setState(
+                                          () => _coverHovered = false,
                                         ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Row(
-                                    children: [
-                                      Flexible(
                                         child: GestureDetector(
                                           onTap: () {
                                             if (song != null) {
-                                              widget.pc.openArtist(
-                                                ArtistSummary(
-                                                  authorId: song.authorId ?? '',
-                                                  name: song.artist,
-                                                  avatarUrl: song.coverUrl,
-                                                ),
-                                              );
+                                              widget.pc.setImmersiveOpen(true);
                                             }
                                           },
-                                          child: Text(
-                                            song?.artist ?? '双击歌单中任意曲目播放',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              color: ApplePalette.secondaryLabel(context),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (song != null) ...[
-                                        const SizedBox(width: 6),
-                                        MouseRegion(
-                                          cursor: SystemMouseCursors.click,
-                                          child: GestureDetector(
-                                            onTap: () => widget.pc
-                                                .togglePopover(PcPopoverKind.quality),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 5.5,
-                                                vertical: 1.5,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: accent.withValues(alpha: 0.16),
-                                                borderRadius: BorderRadius.circular(5),
-                                              ),
-                                              child: Text(
-                                                app.activeQuality.label,
-                                                style: TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: accent,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (song != null)
-                              _DockIconBtn(
-                                icon: isFav
-                                    ? CupertinoIcons.heart_fill
-                                    : CupertinoIcons.heart,
-                                color: isFav
-                                    ? const Color(0xFFFF375F)
-                                    : ApplePalette.secondaryLabel(context),
-                                onTap: () => app.toggleFavorite(song),
-                              ),
-                          ],
-                        ),
-                      ),
-
-                      // CENTER (38%): Transport + 60fps Chorus Scrubber
-                      Expanded(
-                        flex: 38,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  _DockIconBtn(
-                                    icon: app.playMode == PlayMode.shuffle
-                                        ? CupertinoIcons.shuffle
-                                        : (app.playMode == PlayMode.repeatOne
-                                            ? CupertinoIcons.repeat_1
-                                            : CupertinoIcons.repeat),
-                                    active: app.playMode != PlayMode.sequence,
-                                    size: 14.5,
-                                    onTap: app.cyclePlayMode,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _DockIconBtn(
-                                    icon: CupertinoIcons.backward_fill,
-                                    size: 17,
-                                    onTap: app.previousTrack,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  MouseRegion(
-                                    cursor: SystemMouseCursors.click,
-                                    child: GestureDetector(
-                                      onTap: app.togglePlay,
-                                      child: Container(
-                                        width: 34,
-                                        height: 34,
-                                        decoration: BoxDecoration(
-                                          color: accent,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: Icon(
-                                          app.isPlaying
-                                              ? CupertinoIcons.pause_fill
-                                              : CupertinoIcons.play_fill,
-                                          size: 16,
-                                          color: ApplePalette.accentForeground(accent),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  _DockIconBtn(
-                                    icon: CupertinoIcons.forward_fill,
-                                    size: 17,
-                                    onTap: app.nextTrack,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _DockIconBtn(
-                                    icon: CupertinoIcons.slider_horizontal_3,
-                                    active: widget.pc.activePopover == PcPopoverKind.audioFx ||
-                                        app.activeSongEffectId != 'off',
-                                    size: 14.5,
-                                    onTap: () =>
-                                        widget.pc.togglePopover(PcPopoverKind.audioFx),
-                                  ),
-                                  if (app.activeSongEffectId != 'off') ...[
-                                    const SizedBox(width: 4),
-                                    MouseRegion(
-                                      cursor: SystemMouseCursors.click,
-                                      child: GestureDetector(
-                                        onTap: () => unawaited(app.applySongEffect('off')),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: accent.withValues(alpha: 0.18),
-                                            borderRadius: BorderRadius.circular(999),
-                                          ),
-                                          child: Text(
-                                            '原声',
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: accent,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 5),
-                              ValueListenableBuilder<int>(
-                                valueListenable: app.positionMsNotifier,
-                                builder: (context, posMs, _) {
-                                  final curMs = _scrubbing
-                                      ? (durMs * _scrubRatio).round()
-                                      : posMs;
-                                  final ratio = durMs > 0
-                                      ? (curMs / durMs).clamp(0.0, 1.0)
-                                      : 0.0;
-                                  final climax = app.currentClimax;
-                                  final hasClimax = climax != null && durMs > 0;
-                                  final displayLeft = _hoverScrubRatio != null && durMs > 0
-                                      ? formatClockMs((durMs * _hoverScrubRatio!).round())
-                                      : formatClockMs(curMs);
-                                  return Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 34,
-                                        child: Text(
-                                          displayLeft,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontFeatures: const [FontFeature.tabularFigures()],
-                                            color: _hoverScrubRatio != null
-                                                ? accent
-                                                : ApplePalette.tertiaryLabel(context),
-                                          ),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: LayoutBuilder(
-                                          builder: (ctx, box) => MouseRegion(
-                                            cursor: SystemMouseCursors.click,
-                                            onHover: (e) {
-                                              if (box.maxWidth > 0) {
-                                                setState(() {
-                                                  _hoverScrubRatio =
-                                                      (e.localPosition.dx / box.maxWidth)
-                                                          .clamp(0.0, 1.0);
-                                                });
-                                              }
-                                            },
-                                            onExit: (_) => setState(() => _hoverScrubRatio = null),
-                                            child: GestureDetector(
-                                              behavior: HitTestBehavior.opaque,
-                                              onTapDown: (d) {
-                                                if (durMs > 0 && box.maxWidth > 0) {
-                                                  final r = (d.localPosition.dx / box.maxWidth)
-                                                      .clamp(0.0, 1.0);
-                                                  app.seekTo((durMs * r).round());
-                                                }
-                                              },
-                                              onHorizontalDragStart: (d) {
-                                                if (box.maxWidth > 0) {
-                                                  setState(() {
-                                                    _scrubbing = true;
-                                                    _scrubRatio =
-                                                        (d.localPosition.dx / box.maxWidth)
-                                                            .clamp(0.0, 1.0);
-                                                  });
-                                                }
-                                              },
-                                              onHorizontalDragUpdate: (d) {
-                                                if (box.maxWidth > 0) {
-                                                  setState(() {
-                                                    _scrubRatio =
-                                                        (d.localPosition.dx / box.maxWidth)
-                                                            .clamp(0.0, 1.0);
-                                                  });
-                                                }
-                                              },
-                                              onHorizontalDragEnd: (_) {
-                                                if (durMs > 0) {
-                                                  app.seekTo((durMs * _scrubRatio).round());
-                                                }
-                                                setState(() => _scrubbing = false);
-                                              },
-                                              child: SizedBox(
-                                                height: 16,
-                                                child: Center(
-                                                  child: Stack(
-                                                    alignment: Alignment.centerLeft,
-                                                    children: [
-                                                      Container(
-                                                        height: 3.5,
-                                                        decoration: BoxDecoration(
-                                                          color: ApplePalette.subtleFill(context),
-                                                          borderRadius: BorderRadius.circular(99),
-                                                        ),
-                                                      ),
-                                                      if (hasClimax)
-                                                        Positioned(
-                                                          left: (climax.startMs / durMs)
-                                                                  .clamp(0.0, 1.0) *
-                                                              box.maxWidth,
-                                                          width: ((climax.endMs - climax.startMs) /
-                                                                      durMs)
-                                                                  .clamp(0.02, 1.0) *
-                                                              box.maxWidth,
-                                                          child: Container(
-                                                            height: 3.5,
-                                                            decoration: BoxDecoration(
-                                                              color: accent.withValues(alpha: 0.35),
-                                                              borderRadius:
-                                                                  BorderRadius.circular(99),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      FractionallySizedBox(
-                                                        widthFactor: ratio,
-                                                        child: Container(
-                                                          height: 3.5,
-                                                          decoration: BoxDecoration(
-                                                            color: accent,
-                                                            borderRadius:
-                                                                BorderRadius.circular(99),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: accent.withValues(
+                                                    alpha: dark ? 0.30 : 0.16,
                                                   ),
+                                                  blurRadius: 14,
+                                                  offset: const Offset(0, 4),
                                                 ),
-                                              ),
+                                              ],
                                             ),
-                                          ),
-                                        ),
-                                      ),
-                                      SizedBox(
-                                        width: 34,
-                                        child: Text(
-                                          formatClockMs(durMs),
-                                          textAlign: TextAlign.right,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontFeatures: const [FontFeature.tabularFigures()],
-                                            color: ApplePalette.tertiaryLabel(context),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      // RIGHT (34%): CC Floating Lyrics + 3 Inspector Shortcuts + Connect + Volume
-                      Expanded(
-                        flex: 34,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            ValueListenableBuilder<bool>(
-                              valueListenable: bridge.desktopLyricsVisible,
-                              builder: (_, vis, _) => _DockTextPill(
-                                label: '词',
-                                active: vis,
-                                onTap: () {
-                                  final next = !vis;
-                                  unawaited(
-                                    bridge.setDesktopLyrics(
-                                      visible: next,
-                                      line: app.liveLyricNotifier.value.isNotEmpty
-                                          ? app.liveLyricNotifier.value
-                                          : (song?.title ?? '弥音 · MELUNE'),
-                                      subLine: song?.artist ?? '',
-                                    ),
-                                  );
-                                  app.showToast(next ? '已开启桌面悬浮歌词' : '已关闭桌面悬浮歌词');
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            _DockIconBtn(
-                              icon: CupertinoIcons.quote_bubble,
-                              active: widget.pc.inspectorOpen &&
-                                  widget.pc.inspectorTab == PcInspectorTab.lyrics,
-                              size: 14.5,
-                              onTap: () => widget.pc.toggleInspectorTab(PcInspectorTab.lyrics),
-                            ),
-                            _DockIconBtn(
-                              icon: CupertinoIcons.list_bullet,
-                              active: widget.pc.inspectorOpen &&
-                                  widget.pc.inspectorTab == PcInspectorTab.queue,
-                              size: 14.5,
-                              onTap: () => widget.pc.toggleInspectorTab(PcInspectorTab.queue),
-                            ),
-                            _DockIconBtn(
-                              icon: CupertinoIcons.bubble_left,
-                              active: widget.pc.inspectorOpen &&
-                                  widget.pc.inspectorTab == PcInspectorTab.comments,
-                              size: 14.5,
-                              onTap: () => widget.pc.toggleInspectorTab(PcInspectorTab.comments),
-                            ),
-                            _DockIconBtn(
-                              icon: CupertinoIcons.link,
-                              active: widget.pc.activePopover == PcPopoverKind.connect,
-                              dotColor: connectOnline ? const Color(0xFF30D158) : null,
-                              size: 14.5,
-                              onTap: () => widget.pc.togglePopover(PcPopoverKind.connect),
-                            ),
-                            const SizedBox(width: 4),
-                            // Mouse-wheel enabled Volume control
-                            Listener(
-                              onPointerSignal: (ev) {
-                                if (ev is PointerScrollEvent) {
-                                  final delta = ev.scrollDelta.dy > 0 ? -0.05 : 0.05;
-                                  app.setDesktopVolume(
-                                    (app.desktopVolume + delta).clamp(0.0, 1.0),
-                                  );
-                                }
-                              },
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _DockIconBtn(
-                                    icon: app.desktopVolume <= 0.01
-                                        ? CupertinoIcons.volume_off
-                                        : (app.desktopVolume < 0.5
-                                            ? CupertinoIcons.volume_down
-                                            : CupertinoIcons.volume_up),
-                                    size: 14.5,
-                                    onTap: () {
-                                      if (app.desktopVolume > 0.01) {
-                                        _preMuteVolume = app.desktopVolume;
-                                        app.setDesktopVolume(0);
-                                      } else {
-                                        app.setDesktopVolume(
-                                          _preMuteVolume > 0.05 ? _preMuteVolume : 0.8,
-                                        );
-                                      }
-                                    },
-                                  ),
-                                  SizedBox(
-                                    width: 54,
-                                    height: 22,
-                                    child: LayoutBuilder(
-                                      builder: (ctx, box) => MouseRegion(
-                                        cursor: SystemMouseCursors.click,
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTapDown: (d) {
-                                            if (box.maxWidth > 0) {
-                                              app.setDesktopVolume(
-                                                (d.localPosition.dx / box.maxWidth)
-                                                    .clamp(0.0, 1.0),
-                                              );
-                                            }
-                                          },
-                                          onHorizontalDragUpdate: (d) {
-                                            if (box.maxWidth > 0) {
-                                              app.setDesktopVolume(
-                                                (d.localPosition.dx / box.maxWidth)
-                                                    .clamp(0.0, 1.0),
-                                              );
-                                            }
-                                          },
-                                          child: Center(
                                             child: Stack(
-                                              alignment: Alignment.centerLeft,
                                               children: [
-                                                Container(
-                                                  height: 3.5,
-                                                  decoration: BoxDecoration(
-                                                    color: ApplePalette.subtleFill(context),
-                                                    borderRadius: BorderRadius.circular(99),
-                                                  ),
+                                                MeluneArtwork(
+                                                  url: app.activeDisplayCoverUrl,
+                                                  size: 50,
+                                                  radius: 12,
                                                 ),
-                                                FractionallySizedBox(
-                                                  widthFactor:
-                                                      app.desktopVolume.clamp(0.0, 1.0),
-                                                  child: Container(
-                                                    height: 3.5,
+                                                if (_coverHovered &&
+                                                    song != null)
+                                                  Container(
+                                                    width: 50,
+                                                    height: 50,
                                                     decoration: BoxDecoration(
-                                                      color: accent,
-                                                      borderRadius: BorderRadius.circular(99),
+                                                      color: const Color(
+                                                        0x88000000,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        12,
+                                                      ),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: const Icon(
+                                                      CupertinoIcons
+                                                          .arrow_up_left_arrow_down_right,
+                                                      size: 17,
+                                                      color: Color(0xFFFFFFFF),
                                                     ),
                                                   ),
-                                                ),
                                               ],
                                             ),
                                           ),
                                         ),
                                       ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                if (app.isPlaying) ...[
+                                                  AppleEqualizerWave(
+                                                    playing: true,
+                                                    size: 11.5,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                ],
+                                                Flexible(
+                                                  child: Text(
+                                                    song?.title ?? '弥音 · 等待播放',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 13.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      letterSpacing: -0.15,
+                                                      color: ApplePalette.label(
+                                                        context,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Row(
+                                              children: [
+                                                Flexible(
+                                                  child: GestureDetector(
+                                                    onTap: () {
+                                                      if (song != null) {
+                                                        widget.pc.openArtist(
+                                                          ArtistSummary(
+                                                            authorId:
+                                                                song.authorId ??
+                                                                    '',
+                                                            name: song.artist,
+                                                            avatarUrl:
+                                                                song.coverUrl,
+                                                          ),
+                                                        );
+                                                      }
+                                                    },
+                                                    child: Text(
+                                                      song?.artist ??
+                                                          '双击歌单曲目立即播放',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: ApplePalette
+                                                            .secondaryLabel(
+                                                          context,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (song != null) ...[
+                                                  const SizedBox(width: 7),
+                                                  MouseRegion(
+                                                    cursor:
+                                                        SystemMouseCursors.click,
+                                                    child: GestureDetector(
+                                                      onTap: () => widget.pc
+                                                          .togglePopover(
+                                                        PcPopoverKind.quality,
+                                                      ),
+                                                      child: Container(
+                                                        padding: const EdgeInsets
+                                                            .symmetric(
+                                                          horizontal: 6,
+                                                          vertical: 1.5,
+                                                        ),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color:
+                                                              accent.withValues(
+                                                            alpha: dark
+                                                                ? 0.22
+                                                                : 0.14,
+                                                          ),
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(6),
+                                                        ),
+                                                        child: Text(
+                                                          app.activeQuality
+                                                              .label,
+                                                          style: TextStyle(
+                                                            fontSize: 9.5,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            color: accent,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (song != null) ...[
+                                        const SizedBox(width: 4),
+                                        _DockIconBtn(
+                                          icon: isFav
+                                              ? CupertinoIcons.heart_fill
+                                              : CupertinoIcons.heart,
+                                          color: isFav
+                                              ? const Color(0xFFFF375F)
+                                              : ApplePalette.secondaryLabel(
+                                                  context,
+                                                ),
+                                          onTap: () => app.toggleFavorite(song),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+
+                                // CENTER (36%): Spacious Transport + 60fps Chorus Scrubber
+                                Expanded(
+                                  flex: 36,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            _DockIconBtn(
+                                              icon: app.playMode ==
+                                                      PlayMode.shuffle
+                                                  ? CupertinoIcons.shuffle
+                                                  : (app.playMode ==
+                                                          PlayMode.repeatOne
+                                                      ? CupertinoIcons.repeat_1
+                                                      : CupertinoIcons.repeat),
+                                              active: app.playMode !=
+                                                  PlayMode.sequence,
+                                              size: 15,
+                                              onTap: app.cyclePlayMode,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            _DockIconBtn(
+                                              icon:
+                                                  CupertinoIcons.backward_fill,
+                                              size: 18,
+                                              onTap: app.previousTrack,
+                                            ),
+                                            const SizedBox(width: 12),
+                                            MouseRegion(
+                                              cursor: SystemMouseCursors.click,
+                                              child: GestureDetector(
+                                                onTap: app.togglePlay,
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(
+                                                    milliseconds: 160,
+                                                  ),
+                                                  width: 38,
+                                                  height: 38,
+                                                  decoration: BoxDecoration(
+                                                    color: accent,
+                                                    shape: BoxShape.circle,
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: accent
+                                                            .withValues(
+                                                          alpha: 0.36,
+                                                        ),
+                                                        blurRadius: 14,
+                                                        offset:
+                                                            const Offset(0, 4),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: Icon(
+                                                    app.isPlaying
+                                                        ? CupertinoIcons
+                                                            .pause_fill
+                                                        : CupertinoIcons
+                                                            .play_fill,
+                                                    size: 17,
+                                                    color: ApplePalette
+                                                        .accentForeground(
+                                                      accent,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            _DockIconBtn(
+                                              icon: CupertinoIcons.forward_fill,
+                                              size: 18,
+                                              onTap: app.nextTrack,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            _DockIconBtn(
+                                              icon: CupertinoIcons
+                                                  .slider_horizontal_3,
+                                              active: widget.pc.activePopover ==
+                                                      PcPopoverKind.audioFx ||
+                                                  app.activeSongEffectId !=
+                                                      'off',
+                                              size: 15,
+                                              onTap: () =>
+                                                  widget.pc.togglePopover(
+                                                PcPopoverKind.audioFx,
+                                              ),
+                                            ),
+                                            if (app.activeSongEffectId !=
+                                                'off') ...[
+                                              const SizedBox(width: 5),
+                                              MouseRegion(
+                                                cursor:
+                                                    SystemMouseCursors.click,
+                                                child: GestureDetector(
+                                                  onTap: () => unawaited(
+                                                    app.applySongEffect('off'),
+                                                  ),
+                                                  child: Container(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 7,
+                                                      vertical: 2,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: accent.withValues(
+                                                        alpha: 0.20,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        999,
+                                                      ),
+                                                    ),
+                                                    child: Text(
+                                                      '原声',
+                                                      style: TextStyle(
+                                                        fontSize: 9.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: accent,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        ValueListenableBuilder<int>(
+                                          valueListenable:
+                                              app.positionMsNotifier,
+                                          builder: (context, posMs, _) {
+                                            final curMs = _scrubbing
+                                                ? (durMs * _scrubRatio).round()
+                                                : posMs;
+                                            final ratio = durMs > 0
+                                                ? (curMs / durMs)
+                                                    .clamp(0.0, 1.0)
+                                                : 0.0;
+                                            final climax = app.currentClimax;
+                                            final hasClimax =
+                                                climax != null && durMs > 0;
+                                            final displayLeft =
+                                                _hoverScrubRatio != null &&
+                                                        durMs > 0
+                                                    ? formatClockMs(
+                                                        (durMs *
+                                                                _hoverScrubRatio!)
+                                                            .round(),
+                                                      )
+                                                    : formatClockMs(curMs);
+                                            return Row(
+                                              children: [
+                                                SizedBox(
+                                                  width: 36,
+                                                  child: Text(
+                                                    displayLeft,
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontFeatures: const [
+                                                        FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                      color: _hoverScrubRatio !=
+                                                              null
+                                                          ? accent
+                                                          : ApplePalette
+                                                              .tertiaryLabel(
+                                                              context,
+                                                            ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  child: LayoutBuilder(
+                                                    builder: (ctx, box) =>
+                                                        MouseRegion(
+                                                      cursor: SystemMouseCursors
+                                                          .click,
+                                                      onHover: (e) {
+                                                        if (box.maxWidth > 0) {
+                                                          setState(() {
+                                                            _hoverScrubRatio = (e
+                                                                        .localPosition
+                                                                        .dx /
+                                                                    box.maxWidth)
+                                                                .clamp(
+                                                              0.0,
+                                                              1.0,
+                                                            );
+                                                          });
+                                                        }
+                                                      },
+                                                      onExit: (_) => setState(
+                                                        () => _hoverScrubRatio =
+                                                            null,
+                                                      ),
+                                                      child: GestureDetector(
+                                                        behavior:
+                                                            HitTestBehavior
+                                                                .opaque,
+                                                        onTapDown: (d) {
+                                                          if (durMs > 0 &&
+                                                              box.maxWidth >
+                                                                  0) {
+                                                            final r = (d
+                                                                        .localPosition
+                                                                        .dx /
+                                                                    box.maxWidth)
+                                                                .clamp(
+                                                              0.0,
+                                                              1.0,
+                                                            );
+                                                            app.seekTo(
+                                                              (durMs * r)
+                                                                  .round(),
+                                                            );
+                                                          }
+                                                        },
+                                                        onHorizontalDragStart:
+                                                            (d) {
+                                                          if (box.maxWidth >
+                                                              0) {
+                                                            setState(() {
+                                                              _scrubbing = true;
+                                                              _scrubRatio = (d
+                                                                          .localPosition
+                                                                          .dx /
+                                                                      box.maxWidth)
+                                                                  .clamp(
+                                                                0.0,
+                                                                1.0,
+                                                              );
+                                                            });
+                                                          }
+                                                        },
+                                                        onHorizontalDragUpdate:
+                                                            (d) {
+                                                          if (box.maxWidth >
+                                                              0) {
+                                                            setState(() {
+                                                              _scrubRatio = (d
+                                                                          .localPosition
+                                                                          .dx /
+                                                                      box.maxWidth)
+                                                                  .clamp(
+                                                                0.0,
+                                                                1.0,
+                                                              );
+                                                            });
+                                                          }
+                                                        },
+                                                        onHorizontalDragEnd:
+                                                            (_) {
+                                                          if (durMs > 0) {
+                                                            app.seekTo(
+                                                              (durMs *
+                                                                      _scrubRatio)
+                                                                  .round(),
+                                                            );
+                                                          }
+                                                          setState(
+                                                            () => _scrubbing =
+                                                                false,
+                                                          );
+                                                        },
+                                                        child: SizedBox(
+                                                          height: 16,
+                                                          child: Center(
+                                                            child: Stack(
+                                                              alignment:
+                                                                  Alignment
+                                                                      .centerLeft,
+                                                              children: [
+                                                                Container(
+                                                                  height: 4,
+                                                                  decoration:
+                                                                      BoxDecoration(
+                                                                    color: dark
+                                                                        ? const Color(
+                                                                            0x28FFFFFF,
+                                                                          )
+                                                                        : const Color(
+                                                                            0x1C0B0D14,
+                                                                          ),
+                                                                    borderRadius:
+                                                                        BorderRadius
+                                                                            .circular(
+                                                                      99,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                                if (hasClimax)
+                                                                  Positioned(
+                                                                    left: (climax.startMs /
+                                                                                durMs)
+                                                                            .clamp(
+                                                                          0.0,
+                                                                          1.0,
+                                                                        ) *
+                                                                        box.maxWidth,
+                                                                    width: ((climax.endMs -
+                                                                                    climax.startMs) /
+                                                                                durMs)
+                                                                            .clamp(
+                                                                          0.02,
+                                                                          1.0,
+                                                                        ) *
+                                                                        box.maxWidth,
+                                                                    child:
+                                                                        Container(
+                                                                      height: 4,
+                                                                      decoration:
+                                                                          BoxDecoration(
+                                                                        color: accent
+                                                                            .withValues(
+                                                                          alpha:
+                                                                              0.38,
+                                                                        ),
+                                                                        borderRadius:
+                                                                            BorderRadius.circular(
+                                                                          99,
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                FractionallySizedBox(
+                                                                  widthFactor:
+                                                                      ratio,
+                                                                  child:
+                                                                      Container(
+                                                                    height: 4,
+                                                                    decoration:
+                                                                        BoxDecoration(
+                                                                      color:
+                                                                          accent,
+                                                                      borderRadius:
+                                                                          BorderRadius
+                                                                              .circular(
+                                                                        99,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                SizedBox(
+                                                  width: 36,
+                                                  child: Text(
+                                                    formatClockMs(durMs),
+                                                    textAlign: TextAlign.right,
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontFeatures: const [
+                                                        FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                      color: ApplePalette
+                                                          .tertiaryLabel(
+                                                        context,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            );
+                                          },
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+
+                                // RIGHT (35%): Floating Lyrics + Inspector Shortcuts + Connect + Spacious Volume
+                                Expanded(
+                                  flex: 35,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                      ValueListenableBuilder<bool>(
+                                        valueListenable:
+                                            bridge.desktopLyricsVisible,
+                                        builder: (_, vis, _) => _DockTextPill(
+                                          label: '词',
+                                          active: vis,
+                                          onTap: () {
+                                            final next = !vis;
+                                            unawaited(
+                                              bridge.setDesktopLyrics(
+                                                visible: next,
+                                                line: app.liveLyricNotifier
+                                                        .value.isNotEmpty
+                                                    ? app
+                                                        .liveLyricNotifier.value
+                                                    : (song?.title ??
+                                                        '弥音 · MELUNE'),
+                                                subLine: song?.artist ?? '',
+                                              ),
+                                            );
+                                            app.showToast(
+                                              next
+                                                  ? '已开启桌面悬浮歌词'
+                                                  : '已关闭桌面悬浮歌词',
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      _DockIconBtn(
+                                        icon: CupertinoIcons.quote_bubble,
+                                        active: widget.pc.inspectorOpen &&
+                                            widget.pc.inspectorTab ==
+                                                PcInspectorTab.lyrics,
+                                        size: 15,
+                                        onTap: () => widget.pc
+                                            .toggleInspectorTab(
+                                          PcInspectorTab.lyrics,
+                                        ),
+                                      ),
+                                      _DockIconBtn(
+                                        icon: CupertinoIcons.list_bullet,
+                                        active: widget.pc.inspectorOpen &&
+                                            widget.pc.inspectorTab ==
+                                                PcInspectorTab.queue,
+                                        size: 15,
+                                        onTap: () => widget.pc
+                                            .toggleInspectorTab(
+                                          PcInspectorTab.queue,
+                                        ),
+                                      ),
+                                      _DockIconBtn(
+                                        icon: CupertinoIcons.bubble_left,
+                                        active: widget.pc.inspectorOpen &&
+                                            widget.pc.inspectorTab ==
+                                                PcInspectorTab.comments,
+                                        size: 15,
+                                        onTap: () => widget.pc
+                                            .toggleInspectorTab(
+                                          PcInspectorTab.comments,
+                                        ),
+                                      ),
+                                      _DockIconBtn(
+                                        icon: CupertinoIcons.link,
+                                        active: widget.pc.activePopover ==
+                                            PcPopoverKind.connect,
+                                        dotColor: connectOnline
+                                            ? const Color(0xFF30D158)
+                                            : null,
+                                        size: 15,
+                                        onTap: () => widget.pc.togglePopover(
+                                          PcPopoverKind.connect,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      // Spacious mouse-wheel enabled Volume control
+                                      Listener(
+                                        onPointerSignal: (ev) {
+                                          if (ev is PointerScrollEvent) {
+                                            final delta = ev.scrollDelta.dy > 0
+                                                ? -0.05
+                                                : 0.05;
+                                            app.setDesktopVolume(
+                                              (app.desktopVolume + delta)
+                                                  .clamp(0.0, 1.0),
+                                            );
+                                          }
+                                        },
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _DockIconBtn(
+                                              icon: app.desktopVolume <= 0.01
+                                                  ? CupertinoIcons.volume_off
+                                                  : (app.desktopVolume < 0.5
+                                                      ? CupertinoIcons
+                                                          .volume_down
+                                                      : CupertinoIcons
+                                                          .volume_up),
+                                              size: 15,
+                                              onTap: () {
+                                                if (app.desktopVolume > 0.01) {
+                                                  _preMuteVolume =
+                                                      app.desktopVolume;
+                                                  app.setDesktopVolume(0);
+                                                } else {
+                                                  app.setDesktopVolume(
+                                                    _preMuteVolume > 0.05
+                                                        ? _preMuteVolume
+                                                        : 0.8,
+                                                  );
+                                                }
+                                              },
+                                            ),
+                                            const SizedBox(width: 2),
+                                            SizedBox(
+                                              width: 58,
+                                              height: 22,
+                                              child: LayoutBuilder(
+                                                builder: (ctx, box) =>
+                                                    MouseRegion(
+                                                  cursor:
+                                                      SystemMouseCursors.click,
+                                                  child: GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTapDown: (d) {
+                                                      if (box.maxWidth > 0) {
+                                                        app.setDesktopVolume(
+                                                          (d.localPosition.dx /
+                                                                  box.maxWidth)
+                                                              .clamp(0.0, 1.0),
+                                                        );
+                                                      }
+                                                    },
+                                                    onHorizontalDragUpdate:
+                                                        (d) {
+                                                      if (box.maxWidth > 0) {
+                                                        app.setDesktopVolume(
+                                                          (d.localPosition.dx /
+                                                                  box.maxWidth)
+                                                              .clamp(0.0, 1.0),
+                                                        );
+                                                      }
+                                                    },
+                                                    child: Center(
+                                                      child: Stack(
+                                                        alignment:
+                                                            Alignment.centerLeft,
+                                                        children: [
+                                                          Container(
+                                                            height: 4,
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: dark
+                                                                  ? const Color(
+                                                                      0x28FFFFFF,
+                                                                    )
+                                                                  : const Color(
+                                                                      0x1C0B0D14,
+                                                                    ),
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                99,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          FractionallySizedBox(
+                                                            widthFactor: app
+                                                                .desktopVolume
+                                                                .clamp(
+                                                              0.0,
+                                                              1.0,
+                                                            ),
+                                                            child: Container(
+                                                              height: 4,
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: accent,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                  99,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -641,7 +996,7 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
   }
 }
 
-class _DockIconBtn extends StatelessWidget {
+class _DockIconBtn extends StatefulWidget {
   const _DockIconBtn({
     required this.icon,
     required this.onTap,
@@ -659,21 +1014,40 @@ class _DockIconBtn extends StatelessWidget {
   final double size;
 
   @override
+  State<_DockIconBtn> createState() => _DockIconBtnState();
+}
+
+class _DockIconBtnState extends State<_DockIconBtn> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    final fg = color ??
-        (active ? ApplePalette.accent(context) : ApplePalette.secondaryLabel(context));
+    final dark = ApplePalette.isDark(context);
+    final fg = widget.color ??
+        (widget.active
+            ? ApplePalette.accent(context)
+            : ApplePalette.secondaryLabel(context));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Padding(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 6),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? (dark ? const Color(0x1CFFFFFF) : const Color(0x120B0D14))
+                : const Color(0x00000000),
+            borderRadius: BorderRadius.circular(9),
+          ),
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              Icon(icon, size: size, color: fg),
-              if (dotColor != null)
+              Icon(widget.icon, size: widget.size, color: fg),
+              if (widget.dotColor != null)
                 Positioned(
                   right: -2,
                   top: -2,
@@ -681,7 +1055,7 @@ class _DockIconBtn extends StatelessWidget {
                     width: 6,
                     height: 6,
                     decoration: BoxDecoration(
-                      color: dotColor,
+                      color: widget.dotColor,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -713,19 +1087,23 @@ class _DockTextPill extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
-            color: active ? accent.withValues(alpha: 0.2) : ApplePalette.subtleFill(context),
-            borderRadius: BorderRadius.circular(6),
+            color: active
+                ? accent.withValues(alpha: 0.22)
+                : ApplePalette.subtleFill(context),
+            borderRadius: BorderRadius.circular(7),
             border: Border.all(
-              color: active ? accent.withValues(alpha: 0.55) : const Color(0x00000000),
+              color: active
+                  ? accent.withValues(alpha: 0.55)
+                  : const Color(0x00000000),
               width: 0.7,
             ),
           ),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: FontWeight.w800,
               color: active ? accent : ApplePalette.secondaryLabel(context),
             ),

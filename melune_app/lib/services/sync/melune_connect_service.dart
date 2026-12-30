@@ -39,6 +39,7 @@ class MeluneConnectService extends ChangeNotifier {
 
   bool hostRunning = false;
   String hostIp = '127.0.0.1';
+  List<String> candidateHostIps = const [];
   int hostPort = 0;
   String hostPin = '';
   String deviceId = '';
@@ -214,6 +215,15 @@ class MeluneConnectService extends ChangeNotifier {
   void _applyHostInfo(Map<String, dynamic> info) {
     hostRunning = info['running'] == true;
     hostIp = (info['hostIp'] ?? hostIp).toString();
+    final rawCandidates = info['candidateIps'];
+    if (rawCandidates is List) {
+      candidateHostIps = rawCandidates
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    } else if (hostIp.isNotEmpty && hostIp != '127.0.0.1') {
+      candidateHostIps = [hostIp];
+    }
     hostPort = (info['port'] as num?)?.toInt() ?? 0;
     hostPin = (info['pin'] ?? '').toString();
     deviceId = (info['deviceId'] ?? deviceId).toString();
@@ -285,6 +295,22 @@ class MeluneConnectService extends ChangeNotifier {
     final info = await MeluneNativeSystem.instance.lanHostRotatePin();
     _applyHostInfo(info);
     app.showToast('已刷新配对 PIN：$hostPin');
+  }
+
+  Future<void> selectPreferredHostIp(MeluneAppState app, String ip) async {
+    final info = await MeluneNativeSystem.instance.lanHostSetPreferredIp(ip);
+    _applyHostInfo(info);
+    app.showToast('已切换接力监听网卡：$hostIp');
+  }
+
+  /// Ensures the local Connect responder is awake when the user opens a Connect / Output panel,
+  /// enabling bidirectional discovery AND allowing PC -> Phone outbound pairing even before
+  /// Windows Defender inbound firewall rules are added!
+  Future<void> ensureHostReadyForDiscovery(MeluneAppState app) async {
+    await bindApp(app);
+    if (!hostRunning) {
+      await startHost(app, silent: true);
+    }
   }
 
   Future<void> disconnectClient(String deviceId) async {
@@ -529,13 +555,18 @@ class MeluneConnectService extends ChangeNotifier {
     }
   }
 
-  Future<void> discoverPeers() async {
+  Future<void> discoverPeers({MeluneAppState? app}) async {
     if (scanning) return;
+    if (app != null && !hostRunning) {
+      await startHost(app, silent: true);
+    } else if (_boundApp != null && !hostRunning) {
+      await startHost(_boundApp!, silent: true);
+    }
     scanning = true;
     notifyListeners();
     try {
       discoveredPeers = await MeluneNativeSystem.instance.lanDiscoverPeers(
-        timeoutMs: 3600,
+        timeoutMs: 2800,
       );
     } finally {
       scanning = false;

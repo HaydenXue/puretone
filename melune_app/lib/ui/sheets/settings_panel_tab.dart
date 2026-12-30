@@ -685,6 +685,15 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
         ),
         const AppleHairline(indent: 14),
 
+        // Desktop / Workspace Dynamic Album Prism Ambient Wash Toggle
+        _SwitchRow(
+          title: '工作区专辑动态氛围染色',
+          subtitle: '主画布、右栏歌词与底栏随当前播放专辑色柔光呼吸（零模糊开销）',
+          value: app.desktopAmbientTint,
+          onChanged: app.setDesktopAmbientTint,
+        ),
+        const AppleHairline(indent: 14),
+
         // 3D Gravity Parallax Toggle
         _SwitchRow(
           title: '3D 重力感应景深视差',
@@ -1415,11 +1424,39 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
               onChanged: (_) => app.toggleRomanization(),
             ),
             const AppleHairline(indent: 14),
-            _SwitchRow(
-              title: '歌词渐进景深虚化',
-              subtitle: '非当前行歌词随距离柔和虚化，滑动查阅自动恢复清晰',
-              value: app.lyricBlurEnabled,
-              onChanged: app.setLyricBlurEnabled,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '歌词光学景深虚化',
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: ApplePalette.label(context),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '采用防马赛克光学曲线，杜绝高倍模糊文字块状感；滑动查阅自动恢复锐利',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: ApplePalette.secondaryLabel(context),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  AppleGlassSegmentBar<String>(
+                    value: app.lyricBlurStrength,
+                    onChanged: app.setLyricBlurStrength,
+                    segments: const [
+                      ('off', '关闭(锐利)'),
+                      ('gentle', '轻柔光学'),
+                      ('cinema', '电影景深'),
+                    ],
+                  ),
+                ],
+              ),
             ),
             const AppleHairline(indent: 14),
             _SwitchRow(

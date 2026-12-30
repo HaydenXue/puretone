@@ -243,4 +243,12 @@ class DesktopWindowBridge {
     final ok = await _safeInvoke<bool>('openExternalUrl', {'url': trimmed});
     return ok == true;
   }
+
+  /// Elevates via Windows UAC (`netsh advfirewall`) to register an inbound
+  /// allow rule for `MELUNE.exe` so MELUNE Connect TCP 43828 / UDP 43827 work reliably.
+  Future<bool> allowConnectFirewall() async {
+    if (!isWindowsDesktop) return false;
+    final ok = await _safeInvoke<bool>('allowConnectFirewall');
+    return ok == true;
+  }
 }

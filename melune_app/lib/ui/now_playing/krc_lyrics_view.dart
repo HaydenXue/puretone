@@ -30,6 +30,7 @@ class KrcLyricsView extends StatefulWidget {
     this.horizontalPadding = 26,
     this.lightSurface = false,
     this.fontSizeOverride,
+    this.disableBlur = false,
   });
 
   final ValueChanged<int> onSeekMs;
@@ -39,10 +40,19 @@ class KrcLyricsView extends StatefulWidget {
   final double horizontalPadding;
   final bool lightSurface;
   final double? fontSizeOverride;
+  final bool disableBlur;
 
-  /// Progressive Apple Music cinematic depth-of-field blur curve (`1.5σ -> 5.2σ`).
-  static double depthBlurSigmaForDistance(int dist, double dpr) =>
-      _KrcLyricsViewState.depthBlurSigmaForDistance(dist, dpr);
+  /// Anti-mosaic Apple Music optical depth-of-field curve (`gentle <= 1.55σ`, `cinema <= 2.25σ`, `off == 0.0`).
+  static double depthBlurSigmaForDistance(
+    int dist,
+    double dpr, {
+    String strength = 'gentle',
+  }) =>
+      _KrcLyricsViewState.depthBlurSigmaForDistance(
+        dist,
+        dpr,
+        strength: strength,
+      );
 
   @override
   State<KrcLyricsView> createState() => _KrcLyricsViewState();
@@ -256,16 +266,29 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
     }
   }
 
-  /// Progressive Apple Music cinematic depth-of-field blur curve (`1.5σ -> 5.2σ`).
-  static double depthBlurSigmaForDistance(int dist, double dpr) {
-    if (dist <= 0) return 0.0;
-    final base = switch (dist) {
-      1 => 1.5,
-      2 => 2.8,
-      3 => 4.0,
-      _ => 5.2,
-    };
-    final dprFactor = dpr >= 3.5 ? 0.90 : 1.0;
+  /// Anti-mosaic Apple Music optical depth-of-field blur curve:
+  /// Caps gentle optical blur at `1.55σ` (eliminating Skia/Impeller mip-downsample CJK mosaic blocks!)
+  /// while supporting `'off'` (`0.0σ`) and `'cinema'` (`2.25σ` max).
+  static double depthBlurSigmaForDistance(
+    int dist,
+    double dpr, {
+    String strength = 'gentle',
+  }) {
+    if (dist <= 0 || strength == 'off') return 0.0;
+    final base = strength == 'cinema'
+        ? switch (dist) {
+            1 => 0.75,
+            2 => 1.35,
+            3 => 1.85,
+            _ => 2.25,
+          }
+        : switch (dist) {
+            1 => 0.45,
+            2 => 0.90,
+            3 => 1.25,
+            _ => 1.55,
+          };
+    final dprFactor = dpr >= 3.5 ? 0.92 : 1.0;
     return base * dprFactor;
   }
 
@@ -514,7 +537,10 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
     final crossAlign = isCentered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
     final textAlign = isCentered ? TextAlign.center : TextAlign.left;
     final scaleAlign = isCentered ? Alignment.center : Alignment.centerLeft;
-    final allowBlur = app.lyricBlurEnabled && !app.lowEndGpuGuard;
+    final allowBlur = !widget.disableBlur &&
+        app.lyricBlurEnabled &&
+        app.lyricBlurStrength != 'off' &&
+        !app.lowEndGpuGuard;
 
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
@@ -587,7 +613,11 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
                           ? (0.58 - (dist - 1) * 0.075).clamp(0.30, 0.58)
                           : (0.28 - (dist - 4) * 0.02).clamp(0.18, 0.28));
               final baseBlur = (!isActive && !isIntroLead && allowBlur)
-                  ? depthBlurSigmaForDistance(dist, dpr)
+                  ? depthBlurSigmaForDistance(
+                      dist,
+                      dpr,
+                      strength: app.lyricBlurStrength,
+                    )
                   : 0.0;
               final key = _lineKeys.putIfAbsent(idx, GlobalKey.new);
 
@@ -688,14 +718,20 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
                             ? baseOpacity
                             : lerpDouble(baseOpacity, 0.82, browseT)!;
                         final sigma = baseBlur * (1.0 - browseT);
-                        final content = sigma > 0.08
+                        final content = sigma > 0.06
                             ? ImageFiltered(
                                 imageFilter: ImageFilter.blur(
                                   sigmaX: sigma,
                                   sigmaY: sigma,
                                   tileMode: TileMode.decal,
                                 ),
-                                child: child,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 1.5,
+                                  ),
+                                  child: child,
+                                ),
                               )
                             : child!;
                         return Opacity(

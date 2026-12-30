@@ -60,6 +60,8 @@ class MeluneAppState extends ChangeNotifier {
   bool gravity3dParallax = true;
   KeepScreenOnMode keepScreenOnMode = KeepScreenOnMode.lyrics;
   bool lyricBlurEnabled = true;
+  String lyricBlurStrength = 'gentle'; // 'off' | 'gentle' | 'cinema'
+  bool desktopAmbientTint = true;
   String lyricRenderMode = 'karaoke'; // 'karaoke' | 'line'
   String lyricSourcePref = 'auto'; // 'auto' | 'kugou' | 'plugin' | 'netease' | 'qq' | 'lrclib'
   String lyricFontFamily = 'system'; // 'system' | 'pingfang' | 'sourcehan' | 'lxgw'
@@ -176,7 +178,7 @@ class MeluneAppState extends ChangeNotifier {
   final ValueNotifier<String> liveLyricNotifier = ValueNotifier<String>('');
 
   // ==================== SWR PLAYLIST TRACK CACHE (0ms Instant Open!) ====================
-  final Map<String, ({List<Song> songs, int total, int fetchedAtMs})> _playlistTrackCache = {};
+  final Map<String, ({List<Song> songs, int total, int totalVer, int fetchedAtMs})> _playlistTrackCache = {};
   static const String favoriteCacheKey = '__melune_favorites__';
 
   // ==================== OFFICIAL BLACKLIST & MASTER COVER & DOWNLOADS ====================
@@ -268,13 +270,31 @@ class MeluneAppState extends ChangeNotifier {
   }) async {
     final key = pl.isFavorite
         ? favoriteCacheKey
-        : (pl.globalCollectionId.isNotEmpty ? pl.globalCollectionId : pl.id);
+        : (pl.globalCollectionId.isNotEmpty
+            ? 'pl_${pl.globalCollectionId}_${pl.listId ?? 0}'
+            : pl.id);
     if (!forceRefresh &&
-        isPlaylistCacheFresh(key, expectedCount: pl.songCount)) {
+        isPlaylistCacheFresh(
+          key,
+          expectedCount: pl.songCount,
+          expectedTotalVer: pl.totalVer,
+        )) {
       final cached = getCachedPlaylistTracks(key);
       if (cached.isNotEmpty) return cached;
     }
-    if (pl.globalCollectionId.isEmpty) {
+    // Also check legacy raw-globalCollectionId cache key
+    if (!pl.isFavorite &&
+        pl.globalCollectionId.isNotEmpty &&
+        !forceRefresh &&
+        isPlaylistCacheFresh(
+          pl.globalCollectionId,
+          expectedCount: pl.songCount,
+          expectedTotalVer: pl.totalVer,
+        )) {
+      final legacy = getCachedPlaylistTracks(pl.globalCollectionId);
+      if (legacy.isNotEmpty) return legacy;
+    }
+    if (pl.globalCollectionId.isEmpty && pl.listId == null) {
       return getCachedPlaylistTracks(key);
     }
     final res = await KugouApi.instance.fetchAllPlaylistTracks(
@@ -284,10 +304,20 @@ class MeluneAppState extends ChangeNotifier {
       expectedCount: pl.songCount,
     );
     if (res.songs.isNotEmpty) {
+      final reportedTotal = math.max(res.total, pl.songCount);
       if (pl.isFavorite) {
-        syncFavoritesFromFullList(res.songs, total: res.total);
+        syncFavoritesFromFullList(
+          res.songs,
+          total: reportedTotal,
+          totalVer: pl.totalVer,
+        );
       } else {
-        cachePlaylistTracks(key, res.songs, total: res.total);
+        cachePlaylistTracks(
+          key,
+          res.songs,
+          total: reportedTotal,
+          totalVer: pl.totalVer,
+        );
       }
       return res.songs;
     }
@@ -297,17 +327,30 @@ class MeluneAppState extends ChangeNotifier {
   int getCachedPlaylistTotal(String cacheKey) =>
       _playlistTrackCache[cacheKey]?.total ?? 0;
 
+  /// Snapshot-version & reported-total cache validator matching v2.9.1 `shouldSyncPlaylistSnapshot`:
+  /// - Never expires after 5 minutes (persists across launches for 0ms instant open!).
+  /// - Never enters an infinite re-fetch loop when KuGou filters out grey/empty-hash tracks
+  ///   (`songs.length < expectedCount`), because `entry.total` records the cloud `expectedCount`!
+  /// - Re-syncs ONLY when cloud `totalVer` or `expectedCount` actually changed, or on explicit refresh.
   bool isPlaylistCacheFresh(
     String cacheKey, {
-    Duration ttl = const Duration(minutes: 5),
+    Duration ttl = const Duration(days: 30),
     int expectedCount = 0,
+    int expectedTotalVer = 0,
   }) {
     final entry = _playlistTrackCache[cacheKey];
     if (entry == null || entry.songs.isEmpty) return false;
-    // Invalidate truncated cache from prior builds so full 1,500+ playlists sync completely
-    if (expectedCount > 0 && entry.songs.length + 5 < expectedCount) {
+    if (expectedTotalVer > 0 && entry.totalVer > 0 && entry.totalVer != expectedTotalVer) {
       return false;
     }
+    if (expectedCount > 0) {
+      if (entry.total > 0) {
+        if (entry.total != expectedCount) return false;
+      } else if (entry.songs.length + 25 < expectedCount) {
+        return false;
+      }
+    }
+    if (entry.fetchedAtMs <= 0) return true;
     return (DateTime.now().millisecondsSinceEpoch - entry.fetchedAtMs) <
         ttl.inMilliseconds;
   }
@@ -316,12 +359,14 @@ class MeluneAppState extends ChangeNotifier {
     String cacheKey,
     List<Song> songs, {
     int? total,
+    int totalVer = 0,
     bool persist = true,
   }) {
     if (cacheKey.isEmpty) return;
     _playlistTrackCache[cacheKey] = (
       songs: List<Song>.from(songs),
       total: total ?? songs.length,
+      totalVer: totalVer,
       fetchedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     if (persist) {
@@ -336,23 +381,25 @@ class MeluneAppState extends ChangeNotifier {
       await AtomicFileStore.instance.writeJsonAtomic('cache/favorites.json', {
         'ts': entry.fetchedAtMs,
         'total': entry.total,
-        'songs': entry.songs.take(3000).map((s) => s.toJson()).toList(),
+        'totalVer': entry.totalVer,
+        'songs': entry.songs.take(5000).map((s) => s.toJson()).toList(),
       });
       return;
     }
-    // Persist up to 6 most recently visited cloud playlists (up to 300 songs each)
+    // Persist up to 8 most recently visited cloud playlists (up to 600 songs each)
     final keys = _playlistTrackCache.keys
         .where((k) => k != favoriteCacheKey)
         .toList()
       ..sort((a, b) => (_playlistTrackCache[b]?.fetchedAtMs ?? 0)
           .compareTo(_playlistTrackCache[a]?.fetchedAtMs ?? 0));
     final slim = <String, dynamic>{};
-    for (final k in keys.take(6)) {
+    for (final k in keys.take(8)) {
       final e = _playlistTrackCache[k]!;
       slim[k] = {
         'ts': e.fetchedAtMs,
         'total': e.total,
-        'songs': e.songs.take(300).map((s) => s.toJson()).toList(),
+        'totalVer': e.totalVer,
+        'songs': e.songs.take(600).map((s) => s.toJson()).toList(),
       };
     }
     await AtomicFileStore.instance.writeJsonAtomic('cache/playlists.json', slim);
@@ -367,19 +414,32 @@ class MeluneAppState extends ChangeNotifier {
       if ((song.mixSongId ?? 0) > 0 && s.mixSongId == song.mixSongId) return false;
       return s.id != song.id;
     }).toList();
-    final nextSongs = add ? [song, ...filtered] : filtered;
+    var maxFileId = 0;
+    for (final s in filtered) {
+      if ((s.fileId ?? 0) > maxFileId) maxFileId = s.fileId!;
+    }
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final stamped = song.copyWith(
+      addedAt: (song.addedAt ?? 0) > 0 ? song.addedAt : nowSec,
+      fileId: (song.fileId ?? 0) > 0 ? song.fileId : (maxFileId + 1),
+    );
+    // Raw cache follows KuGou's chronological oldest->newest order so `sortPlaylistSongs(..., newest)`
+    // ALWAYS places the newest liked song at index 0 (#1)!
+    final nextSongs = add ? [...filtered, stamped] : filtered;
     final nextTotal = math.max(nextSongs.length, existing.total + (add ? 1 : -1));
     _playlistTrackCache[favoriteCacheKey] = (
       songs: nextSongs,
       total: nextTotal,
+      totalVer: existing.totalVer,
       fetchedAtMs: existing.fetchedAtMs,
     );
     // Keep favorite playlist summary count & newest cover in sync immediately (Fixes #58)
     final favIdx = userPlaylists.indexWhere((p) => p.isFavorite);
     if (favIdx >= 0) {
       final fp = userPlaylists[favIdx];
-      final newestCover = nextSongs.isNotEmpty && nextSongs.first.hdCoverUrl.isNotEmpty
-          ? nextSongs.first.hdCoverUrl
+      final newestList = KugouApi.sortPlaylistSongs(nextSongs, PlaylistSortMode.newest);
+      final newestCover = newestList.isNotEmpty && newestList.first.hdCoverUrl.isNotEmpty
+          ? newestList.first.hdCoverUrl
           : fp.coverUrl;
       final updated = List<PlaylistSummary>.from(userPlaylists);
       updated[favIdx] = PlaylistSummary(
@@ -394,6 +454,8 @@ class MeluneAppState extends ChangeNotifier {
         isCollected: fp.isCollected,
         isFavorite: fp.isFavorite,
         isPrivate: fp.isPrivate,
+        createGid: fp.createGid,
+        totalVer: fp.totalVer,
       );
       userPlaylists = updated;
     }
@@ -856,6 +918,14 @@ class MeluneAppState extends ChangeNotifier {
       gravity3dParallax = prefs.getBool('v3.gravity3d') ?? true;
       keepScreenOnMode = KeepScreenOnMode.fromId(prefs.getString('v3.keepScreenOn'));
       lyricBlurEnabled = prefs.getBool('v3.lyricBlur') ?? true;
+      final rawBlurStrength = prefs.getString('v3.lyricBlurStrength');
+      if (rawBlurStrength == 'off' || rawBlurStrength == 'gentle' || rawBlurStrength == 'cinema') {
+        lyricBlurStrength = rawBlurStrength!;
+        lyricBlurEnabled = lyricBlurStrength != 'off';
+      } else {
+        lyricBlurStrength = lyricBlurEnabled ? 'gentle' : 'off';
+      }
+      desktopAmbientTint = prefs.getBool('v3.desktopAmbientTint') ?? true;
       lyricRenderMode = prefs.getString('v3.lyricRenderMode') ?? 'karaoke';
       lyricSourcePref = prefs.getString('v3.lyricSourcePref') ?? 'auto';
       lyricFontFamily = prefs.getString('v3.lyricFontFamily') ?? 'system';
@@ -916,6 +986,7 @@ class MeluneAppState extends ChangeNotifier {
           _playlistTrackCache[favoriteCacheKey] = (
             songs: favList,
             total: (decFav['total'] as num?)?.toInt() ?? favList.length,
+            totalVer: (decFav['totalVer'] as num?)?.toInt() ?? 0,
             fetchedAtMs: (decFav['ts'] as num?)?.toInt() ?? 0,
           );
           _rebuildFavoriteIndex(favList);
@@ -944,6 +1015,7 @@ class MeluneAppState extends ChangeNotifier {
               _playlistTrackCache['$k'] = (
                 songs: list,
                 total: (v['total'] as num?)?.toInt() ?? list.length,
+                totalVer: (v['totalVer'] as num?)?.toInt() ?? 0,
                 fetchedAtMs: (v['ts'] as num?)?.toInt() ?? 0,
               );
             }
@@ -1353,8 +1425,30 @@ class MeluneAppState extends ChangeNotifier {
 
   void setLyricBlurEnabled(bool enabled) {
     lyricBlurEnabled = enabled;
+    lyricBlurStrength = enabled ? 'gentle' : 'off';
     if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
-    _savePref((p) => p.setBool('v3.lyricBlur', enabled));
+    _savePref((p) async {
+      await p.setBool('v3.lyricBlur', enabled);
+      await p.setString('v3.lyricBlurStrength', lyricBlurStrength);
+    });
+    notifyListeners();
+  }
+
+  void setLyricBlurStrength(String strength) {
+    final clean = (strength == 'off' || strength == 'cinema') ? strength : 'gentle';
+    lyricBlurStrength = clean;
+    lyricBlurEnabled = clean != 'off';
+    if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
+    _savePref((p) async {
+      await p.setString('v3.lyricBlurStrength', clean);
+      await p.setBool('v3.lyricBlur', lyricBlurEnabled);
+    });
+    notifyListeners();
+  }
+
+  void setDesktopAmbientTint(bool enabled) {
+    desktopAmbientTint = enabled;
+    _savePref((p) => p.setBool('v3.desktopAmbientTint', enabled));
     notifyListeners();
   }
 
@@ -1408,6 +1502,7 @@ class MeluneAppState extends ChangeNotifier {
     lyricAlignment = 'auto';
     lyricFontScale = 1.0;
     lyricBlurEnabled = true;
+    lyricBlurStrength = 'gentle';
     _savePref((p) async {
       await p.setString('v3.lyricFontFamily', 'system');
       await p.setString('v3.lyricHighlightColor', 'white');
@@ -1415,6 +1510,7 @@ class MeluneAppState extends ChangeNotifier {
       await p.setString('v3.lyricAlignment', 'auto');
       await p.setDouble('v3.lyricScale', 1.0);
       await p.setBool('v3.lyricBlur', true);
+      await p.setString('v3.lyricBlurStrength', 'gentle');
     });
     showToast('已恢复默认歌词排版样式');
     notifyListeners();
@@ -2176,6 +2272,7 @@ class MeluneAppState extends ChangeNotifier {
               if (!isPlaylistCacheFresh(
                 favoriteCacheKey,
                 expectedCount: fav.songCount,
+                expectedTotalVer: fav.totalVer,
               )) {
                 final allFav = await KugouApi.instance.fetchAllPlaylistTracks(
                   globalCollectionId: fav.globalCollectionId,
@@ -2189,6 +2286,7 @@ class MeluneAppState extends ChangeNotifier {
                     favoriteCacheKey,
                     allFav.songs,
                     total: math.max(allFav.total, fav.songCount),
+                    totalVer: fav.totalVer,
                   );
                 }
               }
@@ -2229,14 +2327,24 @@ class MeluneAppState extends ChangeNotifier {
   }
 
   /// Called by PlaylistDetailPage whenever "我喜欢" completes a full paginated sync.
-  void syncFavoritesFromFullList(List<Song> songs, {int? total}) {
+  void syncFavoritesFromFullList(
+    List<Song> songs, {
+    int? total,
+    int totalVer = 0,
+  }) {
     _rebuildFavoriteIndex(songs);
-    cachePlaylistTracks(favoriteCacheKey, songs, total: total ?? songs.length);
+    cachePlaylistTracks(
+      favoriteCacheKey,
+      songs,
+      total: total ?? songs.length,
+      totalVer: totalVer,
+    );
     final favIdx = userPlaylists.indexWhere((p) => p.isFavorite);
     if (favIdx >= 0 && songs.isNotEmpty) {
       final fp = userPlaylists[favIdx];
-      final newestCover = songs.first.hdCoverUrl.isNotEmpty
-          ? songs.first.hdCoverUrl
+      final newestList = KugouApi.sortPlaylistSongs(songs, PlaylistSortMode.newest);
+      final newestCover = newestList.isNotEmpty && newestList.first.hdCoverUrl.isNotEmpty
+          ? newestList.first.hdCoverUrl
           : fp.coverUrl;
       final updated = List<PlaylistSummary>.from(userPlaylists);
       updated[favIdx] = PlaylistSummary(
@@ -2251,6 +2359,8 @@ class MeluneAppState extends ChangeNotifier {
         isCollected: fp.isCollected,
         isFavorite: fp.isFavorite,
         isPrivate: fp.isPrivate,
+        createGid: fp.createGid,
+        totalVer: totalVer > 0 ? totalVer : fp.totalVer,
       );
       userPlaylists = updated;
     }

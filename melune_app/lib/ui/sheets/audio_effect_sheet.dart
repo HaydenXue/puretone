@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:melune_v3/models/autoeq_profiles.dart';
 import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
@@ -18,27 +19,33 @@ enum _SpatialSubTab { mine, artist, headphone, market }
 /// - Tab 2: 空间音效 (我的 / 艺人 / 耳机品牌型号适配 / 社区市场 + Convolver Wet-Mix + Local IRS Import)
 /// - Tab 3: 响度与过渡 (USB DAC Exclusive / Transition & Fade-in / Gain / Loudness / Focus Loss)
 /// - Tab 4: 均衡器 (9 Presets + 10-Band Vertical Sliders + Reset)
-Future<void> showAudioEffectSheet(BuildContext context) {
+Future<void> showAudioEffectSheet(
+  BuildContext context, {
+  int initialTab = 0,
+}) {
   final app = MeluneAppScope.of(context);
   return showSheet<void>(
     context: context,
     props: const SheetProps(detents: [0.84, 0.94]),
     builder: (ctx) => MeluneAppScope(
       state: app,
-      child: const _AudioEffectSheet(),
+      child: _AudioEffectSheet(initialTab: initialTab),
     ),
   );
 }
 
 class _AudioEffectSheet extends StatefulWidget {
-  const _AudioEffectSheet();
+  const _AudioEffectSheet({this.initialTab = 0});
+
+  final int initialTab;
 
   @override
   State<_AudioEffectSheet> createState() => _AudioEffectSheetState();
 }
 
 class _AudioEffectSheetState extends State<_AudioEffectSheet> {
-  _AudioFxTab _tab = _AudioFxTab.songEffect;
+  late _AudioFxTab _tab =
+      _AudioFxTab.values[widget.initialTab.clamp(0, _AudioFxTab.values.length - 1)];
   _SpatialSubTab _spatialSub = _SpatialSubTab.mine;
   bool _showSignalDetail = false;
 
@@ -906,10 +913,20 @@ class _AudioEffectSheetState extends State<_AudioEffectSheet> {
   }
 
   Widget _buildEqTab(BuildContext context, MeluneAppState app) {
-    return _GroupCard(
-      title: '10 段原生硬件均衡器 (EQ)',
-      badge: kEqPresets.where((p) => p.id == app.eqPresetId).firstOrNull?.label ?? '自定义',
-      child: Column(
+    final activeAutoEq = kCuratedAutoEqProfiles
+        .where((p) => 'autoeq:${p.id}' == app.eqPresetId || p.id == app.eqPresetId)
+        .firstOrNull;
+    final badgeLabel = activeAutoEq != null
+        ? activeAutoEq.model
+        : (kEqPresets.where((p) => p.id == app.eqPresetId).firstOrNull?.label ?? '自定义');
+
+    return Column(
+      children: [
+        if (app.pluginHub.hasAutoEqPlugin) const EmbeddedAutoEqCard(),
+        _GroupCard(
+          title: '10 段原生硬件均衡器 (EQ)',
+          badge: badgeLabel,
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
@@ -985,6 +1002,8 @@ class _AudioEffectSheetState extends State<_AudioEffectSheet> {
           ),
         ],
       ),
+        ),
+      ],
     );
   }
 }

@@ -223,7 +223,7 @@ class PcHomeView extends StatelessWidget {
         ),
         const SizedBox(height: 18),
 
-        // 2-Column Magazine Hero Posters (Daily Mix + Personal Station)
+        // 2-Column Magazine Editorial Full-Bleed Cover Posters (1:1 MELUNE PC Soul!)
         Row(
           children: [
             Expanded(
@@ -234,8 +234,8 @@ class PcHomeView extends StatelessWidget {
                     ? '为你精选 ${app.dailySongs.length} 首契合品味的新老好歌'
                     : (app.isLoggedIn ? '点击立即同步每日精选歌单' : '登录酷狗解锁每日个性推荐'),
                 coverUrl: dailyCover,
-                gradA: const Color(0xFFFA2D48),
-                gradB: const Color(0xFF7B2CBF),
+                gradA: const Color(0xFF1F3578),
+                gradB: const Color(0xFF121A36),
                 onTap: () => pc.goTo(PcRouteKind.daily),
                 onPlay: () {
                   if (app.dailySongs.isNotEmpty) {
@@ -253,8 +253,8 @@ class PcHomeView extends StatelessWidget {
                 title: '私人漫游电台',
                 subtitle: '根据当前听歌节奏，无限续播同频旋律',
                 coverUrl: fmCover,
-                gradA: const Color(0xFF0A84FF),
-                gradB: const Color(0xFF00B894),
+                gradA: const Color(0xFF192B52),
+                gradB: const Color(0xFF0E1629),
                 onTap: () => pc.goTo(PcRouteKind.fm),
                 onPlay: () => unawaited(app.playPersonalFm()),
               ),
@@ -816,20 +816,55 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
   final TextEditingController _filterCtrl = TextEditingController();
   String _filter = '';
   bool _loading = false;
-  List<Song> _songs = const [];
+  bool _initialized = false;
+  List<Song> _rawSongs = const [];
+
+  String _cacheKey(PlaylistSummary pl) =>
+      pl.isFavorite ? MeluneAppState.favoriteCacheKey : pl.globalCollectionId;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      _hydrateSynchronouslyAndSync();
+    }
+  }
+
+  void _hydrateSynchronouslyAndSync() {
+    if (widget.localPlaylist != null) {
+      _rawSongs = widget.localPlaylist!.songs;
+      return;
+    }
+    final app = MeluneAppScope.of(context);
+    if (widget.playlist != null) {
+      final pl = widget.playlist!;
+      final key = _cacheKey(pl);
+      final cached = app.getCachedPlaylistTracks(key);
+      if (cached.isNotEmpty) {
+        _rawSongs = cached;
+      }
+      final fresh = app.isPlaylistCacheFresh(
+        key,
+        expectedCount: pl.songCount,
+        expectedTotalVer: pl.totalVer,
+      );
+      if (fresh && cached.isNotEmpty) {
+        // 0ms instant open with ZERO network re-fetch when snapshot matches!
+        return;
+      }
+    }
     unawaited(_load(false));
   }
 
   Future<void> _load(bool force) async {
     if (widget.localPlaylist != null) {
-      setState(() => _songs = widget.localPlaylist!.songs);
+      setState(() => _rawSongs = widget.localPlaylist!.songs);
       return;
     }
-    setState(() => _loading = true);
+    if (force || _rawSongs.isEmpty) {
+      setState(() => _loading = true);
+    }
     final app = MeluneAppScope.of(context);
     if (widget.rankChart != null) {
       final list = await KugouApi.instance.getRankSongs(
@@ -838,7 +873,7 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
       );
       if (mounted) {
         setState(() {
-          _songs = list;
+          _rawSongs = list;
           _loading = false;
         });
       }
@@ -851,7 +886,7 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
       );
       if (mounted) {
         setState(() {
-          _songs = list;
+          if (list.isNotEmpty || _rawSongs.isEmpty) _rawSongs = list;
           _loading = false;
         });
       }
@@ -867,42 +902,68 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
   @override
   Widget build(BuildContext context) {
     final app = MeluneAppScope.of(context);
-    final title = widget.playlist?.name ??
+    final pl = widget.playlist;
+    final String sortKey = pl != null
+        ? _cacheKey(pl)
+        : (widget.localPlaylist?.id ??
+            widget.rankChart?.rankId.toString() ??
+            'playlist');
+    final sortMode = pl != null
+        ? app.sortModeForPlaylist(sortKey, isFavorite: pl.isFavorite)
+        : PlaylistSortMode.defaultOrder;
+    final songs = pl != null
+        ? KugouApi.sortPlaylistSongs(_rawSongs, sortMode)
+        : _rawSongs;
+    final sortLabel = sortMode.label;
+
+    final title = pl?.name ??
         widget.localPlaylist?.name ??
         widget.rankChart?.name ??
         '歌单详情';
-    final cover = widget.playlist?.coverUrl ??
+    final cover = pl?.coverUrl ??
         widget.localPlaylist?.coverUrl ??
         widget.rankChart?.coverUrl ??
-        (_songs.isNotEmpty ? _songs.first.coverUrl : '');
+        (songs.isNotEmpty ? songs.first.coverUrl : '');
     final badge = widget.rankChart != null
         ? 'OFFICIAL CHART'
-        : (widget.localPlaylist != null ? 'LOCAL PLAYLIST' : 'PLAYLIST');
-    final intro = widget.playlist?.intro ??
+        : (widget.localPlaylist != null
+            ? 'LOCAL PLAYLIST'
+            : (pl?.isFavorite == true ? 'FAVORITES · 最新添加优先' : 'PLAYLIST'));
+    final intro = pl?.intro ??
         widget.localPlaylist?.intro ??
         widget.rankChart?.updateFrequency ??
         '';
 
     return PcSongTable(
-      songs: _songs,
+      songs: songs,
       pc: widget.pc,
       filterQuery: _filter,
       emptyTitle: _loading ? '正在同步曲目…' : '歌单暂无歌曲',
-      onRemoveSong: widget.playlist != null && !widget.playlist!.isCollected && widget.playlist!.listId != null
+      onRemoveSong: pl != null && !pl.isCollected && pl.listId != null
           ? (song) => unawaited(
-                app.removeSongFromUserPlaylist(widget.playlist!.listId!, song).then((ok) {
+                app.removeSongFromUserPlaylist(pl.listId!, song).then((ok) {
                   if (ok && mounted) {
-                    setState(() => _songs = _songs.where((s) => s.id != song.id).toList());
+                    setState(
+                      () => _rawSongs =
+                          _rawSongs.where((s) => s.id != song.id).toList(),
+                    );
                   }
                 }),
               )
           : (widget.localPlaylist != null
               ? (song) => unawaited(
                     app
-                        .removeTrackFromLocalCustomPlaylist(widget.localPlaylist!.id, song.id)
+                        .removeTrackFromLocalCustomPlaylist(
+                          widget.localPlaylist!.id,
+                          song.id,
+                        )
                         .then((_) {
                       if (mounted) {
-                        setState(() => _songs = _songs.where((s) => s.id != song.id).toList());
+                        setState(
+                          () => _rawSongs = _rawSongs
+                              .where((s) => s.id != song.id)
+                              .toList(),
+                        );
                       }
                     }),
                   )
@@ -911,25 +972,47 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
         coverUrl: cover,
         badge: badge,
         title: title,
-        subtitle: '${_songs.length} 首曲目${intro.isNotEmpty ? ' · $intro' : ''}',
+        subtitle: '${songs.length} 首曲目${intro.isNotEmpty ? ' · $intro' : ''}',
         filterController: _filterCtrl,
         onFilterChanged: (v) => setState(() => _filter = v),
         onPlayAll: () {
-          if (_songs.isNotEmpty) app.playQueue(_songs, 0, resetSequentialMode: true);
+          if (songs.isNotEmpty) {
+            app.playQueue(songs, 0, resetSequentialMode: true);
+          }
         },
         onShuffle: () {
-          if (_songs.isNotEmpty) app.playQueue(_songs, 0, shuffle: true);
+          if (songs.isNotEmpty) app.playQueue(songs, 0, shuffle: true);
         },
         extraActions: [
-          if (widget.playlist != null)
+          if (pl != null) ...[
+            AppleGlassPillButton(
+              icon: CupertinoIcons.arrow_up_arrow_down,
+              label: sortLabel,
+              height: 36,
+              horizontalPadding: 13,
+              fontSize: 12.5,
+              onTap: () {
+                const cycle = [
+                  PlaylistSortMode.newest,
+                  PlaylistSortMode.oldest,
+                  PlaylistSortMode.title,
+                  PlaylistSortMode.artist,
+                ];
+                final idx = cycle.indexOf(sortMode);
+                final next = cycle[(idx + 1) % cycle.length];
+                app.setPlaylistSortMode(sortKey, next);
+                setState(() {});
+              },
+            ),
             AppleGlassPillButton(
               icon: CupertinoIcons.refresh,
-              label: _loading ? '同步中…' : '刷新',
+              label: _loading ? '同步中…' : '刷新同步',
               height: 36,
               horizontalPadding: 13,
               fontSize: 12.5,
               onTap: () => unawaited(_load(true)),
             ),
+          ],
         ],
       ),
     );
@@ -1606,7 +1689,10 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     AppleGlassPillButton(
                       icon: CupertinoIcons.play_fill,
@@ -1617,7 +1703,6 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
                       fontSize: 12.5,
                       onTap: widget.onPlayAll,
                     ),
-                    const SizedBox(width: 8),
                     AppleGlassPillButton(
                       icon: CupertinoIcons.shuffle,
                       label: '随机播放',
@@ -1626,13 +1711,9 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
                       fontSize: 12.5,
                       onTap: widget.onShuffle,
                     ),
-                    for (final act in widget.extraActions) ...[
-                      const SizedBox(width: 8),
-                      act,
-                    ],
-                    const Spacer(),
+                    for (final act in widget.extraActions) act,
                     Container(
-                      width: 196,
+                      width: 184,
                       height: 34,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
@@ -1719,111 +1800,225 @@ class _PcHeroPosterCardState extends State<_PcHeroPosterCard> {
 
   @override
   Widget build(BuildContext context) {
+    final dark = ApplePalette.isDark(context);
+    final accent = ApplePalette.accent(context);
+    final hasCover = widget.coverUrl.trim().isNotEmpty;
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          height: 168,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [widget.gradA, widget.gradB],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: widget.gradA.withValues(alpha: _hovered ? 0.36 : 0.22),
-                blurRadius: _hovered ? 26 : 16,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Magazine Editorial Kicker & Title Above Poster (1:1 MELUNE PC v2.9.1!)
+            Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    widget.title,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.25,
+                      color: ApplePalette.label(context),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
                       widget.kicker,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
-                        color: Color(0xCCFFFFFF),
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      widget.title,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFFFFFFF),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.subtitle,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        height: 1.35,
-                        color: Color(0xD9FFFFFF),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.7,
+                        color: ApplePalette.tertiaryLabel(context),
                       ),
                     ),
-                    const Spacer(),
-                    GestureDetector(
-                      onTap: widget.onPlay,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0x33FFFFFF),
-                          borderRadius: BorderRadius.circular(999),
+                  ),
+                ],
+              ),
+            ),
+
+            // Full-Bleed Editorial Cover Poster with Bottom Frosted Glass Bar
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              height: 176,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: _hovered
+                      ? accent.withValues(alpha: 0.55)
+                      : (dark
+                          ? const Color(0x28FFFFFF)
+                          : const Color(0x1C0B0D14)),
+                  width: 0.9,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF000000).withValues(
+                      alpha: dark
+                          ? (_hovered ? 0.46 : 0.30)
+                          : (_hovered ? 0.16 : 0.08),
+                    ),
+                    blurRadius: _hovered ? 28 : 18,
+                    offset: Offset(0, _hovered ? 12 : 8),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Refined Moonlit Sapphire Editorial Base + luminous aura
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [widget.gradA, widget.gradB],
+                      ),
+                    ),
+                  ),
+                  if (!hasCover)
+                    Positioned(
+                      right: -18,
+                      top: -22,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 148,
+                          height: 148,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              colors: [
+                                accent.withValues(alpha: 0.34),
+                                accent.withValues(alpha: 0.0),
+                              ],
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            CupertinoIcons.music_note_2,
+                            size: 56,
+                            color: Color(0x28FFFFFF),
+                          ),
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(CupertinoIcons.play_fill, size: 12, color: Color(0xFFFFFFFF)),
-                            SizedBox(width: 5),
-                            Text(
-                              '立即播放',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  // Full-Bleed Artwork with Subtle Hover Zoom
+                  if (hasCover)
+                    AnimatedScale(
+                      scale: _hovered ? 1.04 : 1.0,
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOutCubic,
+                      child: MeluneArtwork(
+                        url: widget.coverUrl,
+                        size: 460,
+                        radius: 0,
+                      ),
+                    ),
+                  // Editorial Atmospheric Scrim
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0.0, 0.42, 1.0],
+                        colors: [
+                          Color(0x14080C18),
+                          Color(0x38080C18),
+                          Color(0xCC080C18),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // Bottom Translucent Editorial Caption & Frosted Play Orb
+                  Positioned(
+                    left: 14,
+                    right: 14,
+                    bottom: 14,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0x66101524),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0x30FFFFFF),
+                          width: 0.75,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFFFFFFF),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  widget.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xCCFFFFFF),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              onTap: widget.onPlay,
+                              child: AnimatedScale(
+                                scale: _hovered ? 1.08 : 1.0,
+                                duration: const Duration(milliseconds: 160),
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xEFFFFFFF),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: const Icon(
+                                    CupertinoIcons.play_fill,
+                                    size: 15,
+                                    color: Color(0xFF0E1220),
+                                  ),
+                                ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 14),
-              Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x55000000),
-                      blurRadius: 18,
-                      offset: Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: MeluneArtwork(url: widget.coverUrl, size: 116, radius: 14),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/services/sync/webdav_sync_service.dart';
@@ -104,8 +105,8 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final app = MeluneAppScope.of(context);
-      await _svc.bindApp(app);
-      unawaited(_svc.discoverPeers());
+      await _svc.ensureHostReadyForDiscovery(app);
+      unawaited(_svc.discoverPeers(app: app));
       final cfg = await WebDavSyncService.instance.loadConfig();
       if (mounted) {
         setState(() {
@@ -384,7 +385,9 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
                             children: [
                               AppleGlassPillButton(
                                 label: '刷新 PIN',
@@ -393,7 +396,6 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                                 fontSize: 11.5,
                                 onTap: () => _svc.rotatePin(app),
                               ),
-                              const SizedBox(width: 8),
                               AppleGlassPillButton(
                                 label: '复制地址',
                                 height: 28,
@@ -408,6 +410,23 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                                   app.showToast('已复制局域网接力信息');
                                 },
                               ),
+                              if (DesktopWindowBridge.instance.isWindowsDesktop)
+                                AppleGlassPillButton(
+                                  icon: CupertinoIcons.shield_fill,
+                                  label: '放行防火墙',
+                                  height: 28,
+                                  horizontalPadding: 10,
+                                  fontSize: 11.5,
+                                  onTap: () async {
+                                    final ok = await DesktopWindowBridge.instance
+                                        .allowConnectFirewall();
+                                    app.showToast(
+                                      ok
+                                          ? '已添加 Windows 防火墙放行规则'
+                                          : '未完成防火墙授权',
+                                    );
+                                  },
+                                ),
                             ],
                           ),
                         ],
@@ -415,6 +434,37 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                     ),
                   ],
                 ),
+                if (_svc.candidateHostIps.length > 1) ...[
+                  const SizedBox(height: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        Text(
+                          '监听网卡：',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: ApplePalette.secondaryLabel(context),
+                          ),
+                        ),
+                        for (final ip in _svc.candidateHostIps)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: AppleGlassPillButton(
+                              label: ip,
+                              height: 26,
+                              horizontalPadding: 10,
+                              fontSize: 11,
+                              accentFill: ip == _svc.hostIp,
+                              onTap: () => _svc.selectPreferredHostIp(app, ip),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (_svc.hostIp.startsWith('10.0.2.') || _svc.hostIp == '127.0.0.1') ...[
                   const SizedBox(height: 10),
                   Container(

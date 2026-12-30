@@ -63,14 +63,36 @@ jobs:
         run: |
           $ver = "${{ github.event.inputs.release_version }}"
           if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "${{ env.DEFAULT_VERSION }}" }
+          $cleanVer = $ver.TrimStart('v')
           flutter config --enable-windows-desktop
           flutter pub get
           flutter build windows --release --dart-define=MELUNE_EDITION=desktop
           New-Item -ItemType Directory -Force -Path ../dist-windows | Out-Null
+
           $zipName = "MELUNE-$ver-Windows-x64-Portable.zip"
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "../dist-windows/$zipName" -Force
-          $hash = (Get-FileHash "../dist-windows/$zipName" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zipName" | Out-File -Encoding ascii ../dist-windows/SHA256SUMS-windows.txt
+
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "Inno Setup ISCC.exe not found!" }
+
+          $setupBase = "MELUNE-$ver-Windows-x64-Setup"
+          & $iscc "/DMyAppVersion=$cleanVer" "/DOutputBaseName=$setupBase" "windows\installer\melune_setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
+
+          $setupName = "$setupBase.exe"
+          $zipHash = (Get-FileHash "../dist-windows/$zipName" -Algorithm SHA256).Hash.ToLower()
+          $exeHash = (Get-FileHash "../dist-windows/$setupName" -Algorithm SHA256).Hash.ToLower()
+          @("$exeHash  $setupName", "$zipHash  $zipName") | Out-File -Encoding ascii ../dist-windows/SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@v4
         with:
           name: melune-windows-x64

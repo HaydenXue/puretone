@@ -393,9 +393,31 @@ class MelunePluginHub extends ChangeNotifier {
       ? const []
       : installed.where((p) => p.enabled && p.pinnedLibrary).toList(growable: false);
 
+  /// Plugins embedded directly inside `音效与音质 -> 均衡器` (e.g. `melune-autoeq`)
+  /// so they NEVER clutter Home with a standalone plugin page!
+  static bool isAudioFxEmbeddedPlugin(MelunePluginManifest m) {
+    final id = m.id.trim().toLowerCase();
+    final surf = m.entrySurface.trim().toLowerCase();
+    return id == 'melune-autoeq' ||
+        surf == 'audio_fx' ||
+        surf == 'audiofx' ||
+        surf == 'eq';
+  }
+
+  bool get hasAutoEqPlugin =>
+      !safeMode &&
+      installed.any((p) => p.enabled && isAudioFxEmbeddedPlugin(p.manifest));
+
   List<InstalledMelunePlugin> get activePanelPlugins => safeMode
       ? const []
-      : installed.where((p) => p.enabled && (p.hasPanel || p.loaded)).toList(growable: false);
+      : installed
+          .where(
+            (p) =>
+                p.enabled &&
+                (p.hasPanel || p.loaded) &&
+                !isAudioFxEmbeddedPlugin(p.manifest),
+          )
+          .toList(growable: false);
 
   bool isInstalled(String id) => installed.any((p) => p.manifest.id == id);
 

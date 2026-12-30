@@ -172,83 +172,98 @@ class PcContextMenuOverlay extends StatelessWidget {
           left: left,
           top: top,
           width: menuWidth,
-          child: LiquidGlass(
-            style: AppleGlass.dockOf(context),
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: BoxDecoration(
-                color: dark
-                    ? const Color(0xD9151822)
-                    : const Color(0xEAFFFFFF),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: dark
-                      ? const Color(0x2AFFFFFF)
-                      : const Color(0x1E000000),
-                  width: 0.7,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF000000).withValues(alpha: dark ? 0.45 : 0.16),
-                    blurRadius: 28,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 165),
+            curve: Curves.easeOutCubic,
+            builder: (_, t, menuBody) => Opacity(
+              opacity: t.clamp(0.0, 1.0),
+              child: Transform.scale(
+                scale: 0.94 + 0.06 * t,
+                alignment: Alignment.topLeft,
+                child: menuBody,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (request.headerTitle != null && request.headerTitle!.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            request.headerTitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: ApplePalette.label(context),
-                            ),
-                          ),
-                          if (request.headerSubtitle != null &&
-                              request.headerSubtitle!.isNotEmpty)
+            ),
+            child: LiquidGlass(
+              style: AppleGlass.dockOf(context),
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: BoxDecoration(
+                  color: dark
+                      ? const Color(0xCC151822)
+                      : const Color(0xE2FFFFFF),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: dark
+                        ? const Color(0x32FFFFFF)
+                        : const Color(0x20000000),
+                    width: 0.8,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF000000)
+                          .withValues(alpha: dark ? 0.48 : 0.16),
+                      blurRadius: 30,
+                      offset: const Offset(0, 14),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (request.headerTitle != null &&
+                        request.headerTitle!.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              request.headerSubtitle!,
+                              request.headerTitle!,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 11,
-                                color: ApplePalette.secondaryLabel(context),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: ApplePalette.label(context),
                               ),
                             ),
-                        ],
+                            if (request.headerSubtitle != null &&
+                                request.headerSubtitle!.isNotEmpty)
+                              Text(
+                                request.headerSubtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: ApplePalette.secondaryLabel(context),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const AppleHairline(),
-                    const SizedBox(height: 4),
-                  ],
-                  for (final item in request.items) ...[
-                    _PcContextRow(
-                      item: item,
-                      onSelect: () {
-                        onDismiss();
-                        MeluneNativeSystem.instance.haptic('selection');
-                        item.onTap();
-                      },
-                    ),
-                    if (item.dividerAfter)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 4),
-                        child: AppleHairline(),
+                      const AppleHairline(),
+                      const SizedBox(height: 4),
+                    ],
+                    for (final item in request.items) ...[
+                      _PcContextRow(
+                        item: item,
+                        onSelect: () {
+                          onDismiss();
+                          MeluneNativeSystem.instance.haptic('selection');
+                          item.onTap();
+                        },
                       ),
+                      if (item.dividerAfter)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 4),
+                          child: AppleHairline(),
+                        ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

@@ -2656,7 +2656,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     return widget.playlist.isFavorite ||
         (widget.playlist.listId != null &&
             widget.playlist.listId == app.favoriteListId) ||
-        widget.playlist.name == '我喜欢';
+        widget.playlist.name.startsWith('我喜欢');
   }
 
   String _cacheKey(MeluneAppState app) => _isFavoritesPlaylist(app)
@@ -2685,8 +2685,13 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         _cloudTotal = app.getCachedPlaylistTotal(key);
         _loading = false;
       });
-      // Skip network completely while cache is fresh (<5 min) unless user forced refresh!
-      if (!force && app.isPlaylistCacheFresh(key)) {
+      // Skip network completely when snapshot matches cloud count/version unless forced!
+      if (!force &&
+          app.isPlaylistCacheFresh(
+            key,
+            expectedCount: widget.playlist.songCount,
+            expectedTotalVer: widget.playlist.totalVer,
+          )) {
         return;
       }
     }
@@ -2723,10 +2728,20 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
           _syncing = false;
         });
         if (res.songs.isNotEmpty) {
+          final reportedTotal = math.max(res.total, widget.playlist.songCount);
           if (isFav) {
-            app.syncFavoritesFromFullList(res.songs, total: res.total);
+            app.syncFavoritesFromFullList(
+              res.songs,
+              total: reportedTotal,
+              totalVer: widget.playlist.totalVer,
+            );
           } else {
-            app.cachePlaylistTracks(key, res.songs, total: res.total);
+            app.cachePlaylistTracks(
+              key,
+              res.songs,
+              total: reportedTotal,
+              totalVer: widget.playlist.totalVer,
+            );
           }
         }
       } else {

@@ -25,6 +25,7 @@ class DartLanHostServer {
   static const _prefsDeviceIdKey = 'v3.dartConnect.deviceId';
   static const _prefsDeviceNameKey = 'v3.dartConnect.deviceName';
   static const _prefsPinKey = 'v3.dartConnect.pin';
+  static const _prefsPreferredIpKey = 'v3.dartConnect.preferredIp';
 
   final Random _rng = Random.secure();
   HttpServer? _server;
@@ -36,11 +37,13 @@ class DartLanHostServer {
   String _deviceId = '';
   String _deviceName = '';
   String _pin = '';
+  String _preferredHostIp = '';
   String _accountSecret = '';
   Map<String, dynamic> _snapshot = const {};
   List<Map<String, dynamic>> _nasTracks = const [];
 
   final Map<String, Map<String, dynamic>> _tokens = {};
+  final Map<String, Map<String, dynamic>> _discoveredPeers = {};
   final Map<String, int> _nonces = {};
   final Queue<Map<String, dynamic>> _pendingEvents = Queue();
 
@@ -62,6 +65,7 @@ class DartLanHostServer {
       _deviceId = (prefs.getString(_prefsDeviceIdKey) ?? '').trim();
       _deviceName = (prefs.getString(_prefsDeviceNameKey) ?? '').trim();
       _pin = (prefs.getString(_prefsPinKey) ?? '').trim();
+      _preferredHostIp = (prefs.getString(_prefsPreferredIpKey) ?? '').trim();
       if (_deviceId.isEmpty) {
         _deviceId = '$_platformTag-${_randomHex(8)}';
         await prefs.setString(_prefsDeviceIdKey, _deviceId);
@@ -177,9 +181,29 @@ class DartLanHostServer {
     return out;
   }
 
+  Future<Map<String, dynamic>> setPreferredHostIp(String ip) async {
+    await _ensureIdentity();
+    _preferredHostIp = ip.trim();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_preferredHostIp.isEmpty) {
+        await prefs.remove(_prefsPreferredIpKey);
+      } else {
+        await prefs.setString(_prefsPreferredIpKey, _preferredHostIp);
+      }
+    } catch (_) {}
+    if (isRunning) {
+      unawaited(_broadcastBeaconOnce());
+    }
+    return await getInfo();
+  }
+
   Future<Map<String, dynamic>> getInfo() async {
     await _ensureIdentity();
-    final ip = await detectLocalLanIpv4();
+    final candidates = await listCandidateLanIpv4s();
+    final ip = (_preferredHostIp.isNotEmpty && candidates.contains(_preferredHostIp))
+        ? _preferredHostIp
+        : (candidates.isNotEmpty ? candidates.first : await detectLocalLanIpv4());
     final fp = _computeAccountFp(_accountSecret);
     final losslessCount = _nasTracks.where((t) {
       final fmt = (t['format'] ?? '').toString().toUpperCase();
@@ -191,6 +215,7 @@ class DartLanHostServer {
       'deviceName': _deviceName,
       'platform': _platformTag,
       'hostIp': ip,
+      'candidateIps': candidates,
       'port': _port,
       'pin': _pin,
       'pairingUrl': isRunning ? 'http://$ip:$_port/?pin=$_pin' : '',
@@ -212,25 +237,12 @@ class DartLanHostServer {
   Future<List<InternetAddress>> _collectBroadcastTargets() async {
     final targets = <String, InternetAddress>{};
     try {
-      final ifaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-        includeLoopback: false,
-      );
-      for (final iface in ifaces) {
-        final name = iface.name.toLowerCase();
-        if (name.contains('vethernet') ||
-            name.contains('loopback') ||
-            name.contains('tun') ||
-            name.contains('tap') ||
-            name.contains('wsl')) {
-          continue;
-        }
-        for (final addr in iface.addresses) {
-          final parts = addr.address.split('.');
-          if (parts.length == 4) {
-            final bcast = '${parts[0]}.${parts[1]}.${parts[2]}.255';
-            targets[bcast] = InternetAddress(bcast);
-          }
+      final candidates = await listCandidateLanIpv4s();
+      for (final ip in candidates) {
+        final parts = ip.split('.');
+        if (parts.length == 4) {
+          final bcast = '${parts[0]}.${parts[1]}.${parts[2]}.255';
+          targets[bcast] = InternetAddress(bcast);
         }
       }
     } catch (_) {}
@@ -238,8 +250,16 @@ class DartLanHostServer {
     return targets.values.toList();
   }
 
+  Future<String> _activeLanIp() async {
+    final candidates = await listCandidateLanIpv4s();
+    if (_preferredHostIp.isNotEmpty && candidates.contains(_preferredHostIp)) {
+      return _preferredHostIp;
+    }
+    return candidates.isNotEmpty ? candidates.first : await detectLocalLanIpv4();
+  }
+
   Future<List<int>> _buildBeaconBytes() async {
-    final ip = await detectLocalLanIpv4();
+    final ip = await _activeLanIp();
     return utf8.encode(jsonEncode({
       'app': 'melune',
       'proto': 'melune-connect/2',
@@ -254,9 +274,114 @@ class DartLanHostServer {
     }));
   }
 
-  Future<void> _startDiscoveryResponder() async {
+  Map<String, dynamic>? ingestBeaconJsonForTest(
+    String rawJson, {
+    String senderIp = '',
+    String localSubnetIp = '',
+  }) =>
+      _ingestBeaconText(
+        rawJson,
+        senderIp: senderIp,
+        localIpHint: localSubnetIp,
+      );
+
+  Map<String, dynamic>? _ingestBeaconText(
+    String raw, {
+    required String senderIp,
+    String localIpHint = '',
+  }) {
+    final clean = raw.trim();
+    if (!clean.startsWith('{')) return null;
     try {
-      _responderSock?.close();
+      final obj = jsonDecode(clean);
+      if (obj is! Map) return null;
+      final proto = (obj['proto'] ?? '').toString().toLowerCase();
+      final app = (obj['app'] ?? '').toString().toLowerCase();
+      if (!proto.contains('melune') && app != 'melune' && !obj.containsKey('port')) {
+        return null;
+      }
+      final devId = (obj['deviceId'] ?? '').toString().trim();
+      if (devId.isEmpty || devId == _deviceId) return null;
+      final port = (obj['port'] as num?)?.toInt() ?? 0;
+      if (port <= 0 || port > 65535) return null;
+
+      final rawHostIp = (obj['hostIp'] ?? '').toString().trim();
+      final cleanSender = senderIp.replaceFirst('::ffff:', '').trim();
+      final localDot = localIpHint.lastIndexOf('.');
+      final localPrefix = localDot > 0 ? localIpHint.substring(0, localDot) : '';
+      String resolvedIp = '';
+      if (cleanSender.isNotEmpty &&
+          !isVirtualOrProxyAdapter('', cleanSender) &&
+          localPrefix.isNotEmpty &&
+          cleanSender.startsWith('$localPrefix.') &&
+          !rawHostIp.startsWith('$localPrefix.')) {
+        resolvedIp = cleanSender;
+      } else if (rawHostIp.isNotEmpty && !isVirtualOrProxyAdapter('', rawHostIp)) {
+        resolvedIp = rawHostIp;
+      } else if (cleanSender.isNotEmpty && !isVirtualOrProxyAdapter('', cleanSender)) {
+        resolvedIp = cleanSender;
+      }
+      if (resolvedIp.isEmpty) return null;
+
+      final entry = <String, dynamic>{
+        'deviceId': devId,
+        'deviceName': (obj['deviceName'] ?? '弥音设备').toString(),
+        'platform': (obj['platform'] ?? 'desktop').toString(),
+        'hostIp': resolvedIp,
+        'port': port,
+        'accountFp': (obj['accountFp'] ?? '').toString(),
+        'nasTrackCount': (obj['nasTrackCount'] as num?)?.toInt() ?? 0,
+        'online': true,
+        'lastSeenMs': DateTime.now().millisecondsSinceEpoch,
+      };
+      _discoveredPeers[devId] = entry;
+      return entry;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _recordReverseHttpPeer(HttpRequest req, [Map<String, dynamic>? body]) {
+    final hdrPort = int.tryParse(req.headers.value('x-melune-host-port') ?? '') ?? 0;
+    final bodyPort = (body?['clientHostPort'] as num?)?.toInt() ?? 0;
+    final port = hdrPort > 0 ? hdrPort : bodyPort;
+    if (port <= 0 || port > 65535) return;
+    final cid = (req.headers.value('x-melune-host-device-id') ??
+            body?['clientDeviceId']?.toString() ??
+            '')
+        .trim();
+    if (cid.isEmpty || cid == _deviceId) return;
+    final peerIp = (req.connectionInfo?.remoteAddress.address ?? '')
+        .replaceFirst('::ffff:', '')
+        .trim();
+    if (peerIp.isEmpty || isVirtualOrProxyAdapter('', peerIp)) return;
+    final rawName = req.headers.value('x-melune-host-device-name') ??
+        body?['clientDeviceName']?.toString() ??
+        '弥音设备';
+    String decodedName = rawName;
+    try {
+      decodedName = Uri.decodeComponent(rawName);
+    } catch (_) {}
+    final plat = (req.headers.value('x-melune-host-platform') ??
+            body?['platform']?.toString() ??
+            'mobile')
+        .trim();
+    final fp = (req.headers.value('x-melune-account-fp') ?? '').trim();
+    _discoveredPeers[cid] = {
+      'deviceId': cid,
+      'deviceName': decodedName.trim().isNotEmpty ? decodedName.trim() : '弥音设备',
+      'platform': plat,
+      'hostIp': peerIp,
+      'port': port,
+      'accountFp': fp,
+      'online': true,
+      'lastSeenMs': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
+
+  Future<void> _startDiscoveryResponder() async {
+    if (_responderSock != null) return;
+    try {
       final sock = await RawDatagramSocket.bind(
         InternetAddress.anyIPv4,
         discoveryUdpPort,
@@ -265,12 +390,17 @@ class DartLanHostServer {
       sock.broadcastEnabled = true;
       _responderSock = sock;
       sock.listen((ev) async {
-        if (ev != RawSocketEvent.read || !isRunning) return;
+        if (ev != RawSocketEvent.read) return;
         final dg = sock.receive();
         if (dg == null) return;
         try {
           final msg = utf8.decode(dg.data).trim();
-          if (msg.contains('MELUNE_DISCOVER_PING')) {
+          if (msg.startsWith('{')) {
+            final localIp = await _activeLanIp();
+            _ingestBeaconText(msg, senderIp: dg.address.address, localIpHint: localIp);
+            return;
+          }
+          if (isRunning && msg.contains('MELUNE_DISCOVER_PING')) {
             final reply = await _buildBeaconBytes();
             sock.send(reply, dg.address, dg.port);
             if (dg.port != discoveryUdpPort) {
@@ -301,20 +431,29 @@ class DartLanHostServer {
     }
   }
 
-  Future<List<Map<String, dynamic>>> discoverLanPeers({int timeoutMs = 3400}) async {
+  List<Map<String, dynamic>> _harvestLivePeers() {
+    final cutoff = DateTime.now().millisecondsSinceEpoch - 35000;
+    _discoveredPeers.removeWhere(
+      (id, p) => id == _deviceId || ((p['lastSeenMs'] as num?)?.toInt() ?? 0) < cutoff,
+    );
+    final out = _discoveredPeers.values
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList()
+      ..sort(
+        (a, b) => (((b['lastSeenMs'] as num?)?.toInt() ?? 0))
+            .compareTo(((a['lastSeenMs'] as num?)?.toInt() ?? 0)),
+      );
+    return out;
+  }
+
+  Future<List<Map<String, dynamic>>> discoverLanPeers({int timeoutMs = 2600}) async {
     await _ensureIdentity();
-    final found = <String, Map<String, dynamic>>{};
+    await _startDiscoveryResponder();
+    final localIp = await _activeLanIp();
     RawDatagramSocket? sock;
     try {
-      try {
-        sock = await RawDatagramSocket.bind(
-          InternetAddress.anyIPv4,
-          discoveryUdpPort,
-          reuseAddress: true,
-        );
-      } catch (_) {
-        sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-      }
+      // CRITICAL: Bind ephemeral port (0) so unicast replies NEVER collide with _responderSock on 43827!
+      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       sock.broadcastEnabled = true;
       final pingBytes = utf8.encode('MELUNE_DISCOVER_PING');
       final targets = await _collectBroadcastTargets();
@@ -325,44 +464,30 @@ class DartLanHostServer {
           } catch (_) {}
         }
       }
-      sendPing();
+
       final sub = sock.listen((ev) {
         if (ev != RawSocketEvent.read) return;
         final dg = sock?.receive();
         if (dg == null) return;
         try {
           final raw = utf8.decode(dg.data).trim();
-          if (!raw.startsWith('{')) return;
-          final obj = jsonDecode(raw);
-          if (obj is! Map) return;
-          final devId = (obj['deviceId'] ?? '').toString().trim();
-          if (devId.isEmpty || devId == _deviceId) return;
-          final port = (obj['port'] as num?)?.toInt() ?? 0;
-          if (port <= 0 || port > 65535) return;
-          final hostIp = (obj['hostIp'] ?? '').toString().trim().isNotEmpty
-              ? obj['hostIp'].toString().trim()
-              : dg.address.address;
-          found[devId] = {
-            'deviceId': devId,
-            'deviceName': (obj['deviceName'] ?? '弥音设备').toString(),
-            'platform': (obj['platform'] ?? 'desktop').toString(),
-            'hostIp': hostIp,
-            'port': port,
-            'accountFp': (obj['accountFp'] ?? '').toString(),
-            'online': true,
-          };
+          _ingestBeaconText(raw, senderIp: dg.address.address, localIpHint: localIp);
         } catch (_) {}
       });
+
       final totalMs = timeoutMs.clamp(800, 5000);
-      await Future<void>.delayed(Duration(milliseconds: totalMs ~/ 2));
       sendPing();
-      await Future<void>.delayed(Duration(milliseconds: totalMs - totalMs ~/ 2));
+      await Future<void>.delayed(Duration(milliseconds: totalMs ~/ 3));
+      sendPing();
+      await Future<void>.delayed(Duration(milliseconds: totalMs ~/ 3));
+      sendPing();
+      await Future<void>.delayed(Duration(milliseconds: totalMs - 2 * (totalMs ~/ 3)));
       await sub.cancel();
     } catch (_) {
     } finally {
       sock?.close();
     }
-    return found.values.toList();
+    return _harvestLivePeers();
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
@@ -379,6 +504,7 @@ class DartLanHostServer {
 
     final path = req.uri.path;
     final method = req.method.toUpperCase();
+    _recordReverseHttpPeer(req);
 
     try {
       if (method == 'GET' && (path == '/' || path == '/index.html')) {
@@ -404,6 +530,7 @@ class DartLanHostServer {
 
       if (method == 'POST' && path == '/api/v1/auth/auto') {
         final body = await _readJsonBody(req);
+        _recordReverseHttpPeer(req, body);
         final nonce = (body['nonce'] ?? '').toString();
         final cid = (body['clientDeviceId'] ?? '').toString().trim();
         final cname = (body['clientDeviceName'] ?? '弥音客户端').toString();
@@ -435,6 +562,7 @@ class DartLanHostServer {
 
       if (method == 'POST' && path == '/api/v1/auth/pair') {
         final body = await _readJsonBody(req);
+        _recordReverseHttpPeer(req, body);
         final pin = (body['pin'] ?? '').toString().trim();
         final cid = (body['clientDeviceId'] ?? 'client-${_randomHex(4)}').toString().trim();
         final cname = (body['clientDeviceName'] ?? '弥音客户端').toString();
@@ -664,34 +792,119 @@ class DartLanHostServer {
     await resp.close();
   }
 
-  static Future<String> detectLocalLanIpv4() async {
+  /// Strictly rejects Clash/mihomo TUN (`198.18.*`), VMware (`VMnet`), VirtualBox,
+  /// WSL/Hyper-V (`vEthernet`), Tailscale/CGNAT (`100.64..127.*`), Link-local (`169.254.*`),
+  /// Docker, ZeroTier, WireGuard, and loopback interfaces.
+  static bool isVirtualOrProxyAdapter(String interfaceName, String ip) {
+    final cleanIp = ip.trim();
+    if (cleanIp.isEmpty ||
+        cleanIp.startsWith('127.') ||
+        cleanIp == '0.0.0.0' ||
+        cleanIp.startsWith('169.254.') ||
+        cleanIp.startsWith('198.18.') ||
+        cleanIp.startsWith('198.19.')) {
+      return true;
+    }
+    final parts = cleanIp.split('.');
+    if (parts.length == 4) {
+      final p0 = int.tryParse(parts[0]) ?? -1;
+      final p1 = int.tryParse(parts[1]) ?? -1;
+      // Carrier-Grade NAT / Tailscale (100.64.0.0/10)
+      if (p0 == 100 && p1 >= 64 && p1 <= 127) return true;
+    }
+
+    final n = interfaceName.trim().toLowerCase();
+    if (n.isNotEmpty) {
+      const blockedKeywords = [
+        'vethernet',
+        'loopback',
+        'tun',
+        'tap',
+        'utun',
+        'wintun',
+        'wsl',
+        'clash',
+        'mihomo',
+        'meta',
+        'sing-box',
+        'nekobox',
+        'vmware',
+        'vmnet',
+        'virtualbox',
+        'vbox',
+        'hyper-v',
+        'docker',
+        'zerotier',
+        'tailscale',
+        'wireguard',
+        'nordlynx',
+        'hamachi',
+        'radmin',
+        'npcap',
+        'bluetooth',
+      ];
+      for (final kw in blockedKeywords) {
+        if (n.contains(kw)) return true;
+      }
+    }
+    return false;
+  }
+
+  static int _scoreLanCandidate(String ifaceName, String ip) {
+    var score = 0;
+    final n = ifaceName.toLowerCase();
+    if (n.contains('wi-fi') ||
+        n.contains('wifi') ||
+        n.contains('wlan') ||
+        n.contains('无线')) {
+      score += 50;
+    } else if (n.contains('ethernet') ||
+        n.contains('以太网') ||
+        n.startsWith('en') ||
+        n.startsWith('eth')) {
+      score += 45;
+    }
+    if (ip.startsWith('192.168.')) {
+      // Deprioritize VirtualBox default host-only subnet 192.168.56.x
+      score += ip.startsWith('192.168.56.') ? 5 : 40;
+    } else if (ip.startsWith('10.')) {
+      score += 32;
+    } else if (ip.startsWith('172.')) {
+      final p1 = int.tryParse(ip.split('.')[1]) ?? 0;
+      if (p1 >= 16 && p1 <= 31) score += 20;
+    }
+    return score;
+  }
+
+  /// Lists all physical LAN IPv4 addresses sorted with the primary outbound Wi-Fi / Ethernet first.
+  static Future<List<String>> listCandidateLanIpv4s() async {
+    final scored = <({String ip, int score})>[];
+    final seen = <String>{};
     try {
       final ifaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
         includeLoopback: false,
       );
-      String fallback = '127.0.0.1';
       for (final iface in ifaces) {
-        final name = iface.name.toLowerCase();
-        if (name.contains('vethernet') ||
-            name.contains('loopback') ||
-            name.contains('tun') ||
-            name.contains('tap') ||
-            name.contains('wsl')) {
-          continue;
-        }
         for (final addr in iface.addresses) {
-          final ip = addr.address;
-          if (ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.')) {
-            return ip;
-          }
-          if (fallback == '127.0.0.1') fallback = ip;
+          final ip = addr.address.trim();
+          if (isVirtualOrProxyAdapter(iface.name, ip)) continue;
+          if (!seen.add(ip)) continue;
+          scored.add((ip: ip, score: _scoreLanCandidate(iface.name, ip)));
         }
       }
-      return fallback;
-    } catch (_) {
-      return '127.0.0.1';
+    } catch (_) {}
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    // Exclude VirtualBox 192.168.56.1 when a higher-priority physical LAN IP exists
+    if (scored.length > 1 && scored.first.score >= 40) {
+      scored.removeWhere((e) => e.ip == '192.168.56.1');
     }
+    return scored.map((e) => e.ip).toList();
+  }
+
+  static Future<String> detectLocalLanIpv4() async {
+    final candidates = await listCandidateLanIpv4s();
+    return candidates.isNotEmpty ? candidates.first : '127.0.0.1';
   }
 
   String _generatePin() => _rng.nextInt(1000000).toString().padLeft(6, '0');
