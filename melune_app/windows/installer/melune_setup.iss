@@ -3,10 +3,10 @@
   #define MyAppVersion "3.0.0-beta.8"
 #endif
 #ifndef SourceBuildDir
-  #define SourceBuildDir "..\build\windows\x64\runner\Release"
+  #define SourceBuildDir "..\..\build\windows\x64\runner\Release"
 #endif
 #ifndef OutputDirPath
-  #define OutputDirPath "..\..\dist-windows"
+  #define OutputDirPath "..\..\..\dist-windows"
 #endif
 #ifndef OutputBaseName
   #define OutputBaseName "MELUNE-v3.0.0-beta.8-Windows-x64-Setup"
