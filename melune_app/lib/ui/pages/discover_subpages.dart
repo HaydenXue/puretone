@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -615,7 +616,7 @@ class _RankingsListPageState extends State<RankingsListPage> {
               ),
             ),
           ),
-          if (app.currentSong != null)
+          if (app.currentSong != null && !MeluneDesktopContentScope.isInside(context))
             Positioned(
               left: 16,
               right: 16,
@@ -633,8 +634,16 @@ class _RankingsListPageState extends State<RankingsListPage> {
 // ============================================================================
 
 class PersonalFmCenterPage extends StatefulWidget {
-  const PersonalFmCenterPage({super.key, this.initialTab = 0});
+  const PersonalFmCenterPage({
+    super.key,
+    this.initialTab = 0,
+    this.embedded = false,
+    this.bottomInset,
+  });
+
   final int initialTab;
+  final bool embedded;
+  final double? bottomInset;
 
   @override
   State<PersonalFmCenterPage> createState() => _PersonalFmCenterPageState();
@@ -824,56 +833,73 @@ class _PersonalFmCenterPageState extends State<PersonalFmCenterPage>
         ? app.fmStations
         : app.fmStations.where((s) => s.category.trim() == _activeStationCat).toList();
 
-    return Surface(
-      color: ApplePalette.canvas(context),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          CustomScrollView(
-            controller: _scroll,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  0,
-                  topPad + 56,
-                  0,
-                  bottomPad + (app.currentSong != null ? 118 : 32),
-                ),
-                sliver: SliverList.list(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Opacity(
-                        opacity: (1.0 - compactAlpha).clamp(0.0, 1.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'MELUNE RADIO',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.1,
-                                color: accent,
-                              ),
+    final isEmbedded =
+        widget.embedded || MeluneDesktopContentScope.isInside(context);
+    final effectiveBottomPad = isEmbedded
+        ? (widget.bottomInset ?? 24.0)
+        : (bottomPad + (app.currentSong != null ? 118.0 : 32.0));
+    final body = Stack(
+      fit: StackFit.expand,
+      children: [
+        CustomScrollView(
+          controller: _scroll,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                0,
+                isEmbedded ? 18 : topPad + 56,
+                0,
+                effectiveBottomPad,
+              ),
+              sliver: SliverList.list(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Opacity(
+                      opacity: isEmbedded ? 1.0 : (1.0 - compactAlpha).clamp(0.0, 1.0),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'MELUNE RADIO',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.1,
+                                    color: accent,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  context.tr('nav.radio', '漫游电台'),
+                                  style: TextStyle(
+                                    fontSize: 30,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.8,
+                                    color: ApplePalette.label(context),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '漫游电台',
-                              style: TextStyle(
-                                fontSize: 30,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.8,
-                                color: ApplePalette.label(context),
-                              ),
+                          ),
+                          if (isEmbedded && _tab == 1)
+                            AppleGlassCircleButton(
+                              icon: CupertinoIcons.refresh,
+                              size: 36,
+                              iconSize: 16,
+                              onTap: _loadStations,
                             ),
-                          ],
-                        ),
+                        ],
                       ),
                     ),
+                  ),
                     const SizedBox(height: 12),
 
                     // 2-Tab Jelly-Droplet Segment Switcher
@@ -1645,30 +1671,31 @@ class _PersonalFmCenterPageState extends State<PersonalFmCenterPage>
               ),
             ],
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: AppleFeatheredHeader(
-              compactAlpha: compactAlpha,
-              title: '漫游电台',
-              leading: AppleGlassCircleButton(
-                icon: CupertinoIcons.chevron_back,
-                size: 40,
-                iconSize: 20,
-                onTap: () => Navigator.of(context).maybePop(),
+          if (!isEmbedded)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: AppleFeatheredHeader(
+                compactAlpha: compactAlpha,
+                title: context.tr('nav.radio', '漫游电台'),
+                leading: AppleGlassCircleButton(
+                  icon: CupertinoIcons.chevron_back,
+                  size: 40,
+                  iconSize: 20,
+                  onTap: () => Navigator.of(context).maybePop(),
+                ),
+                trailing: _tab == 1
+                    ? AppleGlassCircleButton(
+                        icon: CupertinoIcons.refresh,
+                        size: 40,
+                        iconSize: 18,
+                        onTap: _loadStations,
+                      )
+                    : null,
               ),
-              trailing: _tab == 1
-                  ? AppleGlassCircleButton(
-                      icon: CupertinoIcons.refresh,
-                      size: 40,
-                      iconSize: 18,
-                      onTap: _loadStations,
-                    )
-                  : null,
             ),
-          ),
-          if (app.currentSong != null)
+          if (!isEmbedded && app.currentSong != null)
             Positioned(
               left: 16,
               right: 16,
@@ -1676,7 +1703,14 @@ class _PersonalFmCenterPageState extends State<PersonalFmCenterPage>
               child: const MeluneMiniPlayerCard(),
             ),
         ],
-      ),
+      );
+
+    if (isEmbedded) {
+      return ColoredBox(color: const Color(0x00000000), child: body);
+    }
+    return Surface(
+      color: ApplePalette.canvas(context),
+      child: body,
     );
   }
 }
@@ -2023,7 +2057,7 @@ class _NewReleasesPageState extends State<NewReleasesPage> {
               ),
             ),
           ),
-          if (app.currentSong != null)
+          if (app.currentSong != null && !MeluneDesktopContentScope.isInside(context))
             Positioned(
               left: 16,
               right: 16,
@@ -2457,7 +2491,7 @@ class _CategoryPlaylistsPageState extends State<CategoryPlaylistsPage> {
               ),
             ),
           ),
-          if (app.currentSong != null)
+          if (app.currentSong != null && !MeluneDesktopContentScope.isInside(context))
             Positioned(
               left: 16,
               right: 16,

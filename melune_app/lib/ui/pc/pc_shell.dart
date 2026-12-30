@@ -299,12 +299,8 @@ class _MelunePcShellState extends State<MelunePcShell> {
                   key: const ValueKey('melune_pc_shell'),
                   fit: StackFit.expand,
                   children: [
-                    // Layer 1: Outer Frame Ambient Album Wash (Prism v2.9.1 soul!)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: 0,
-                      height: 360,
+                    // Layer 1: Full-Window Ambient Album Wash shining gently through all 3 translucent glass islands!
+                    Positioned.fill(
                       child: PcPrismWashLayer(
                         surface: PcPrismWashSurface.frame,
                         colors: app.fluidColors,
@@ -313,177 +309,159 @@ class _MelunePcShellState extends State<MelunePcShell> {
                       ),
                     ),
 
-                    // Main Workspace with Apple Music Depth Recede when Immersive Stage opens!
-                    AnimatedScale(
-                      scale: _pc.immersiveOpen ? 0.972 : 1.0,
-                      duration: const Duration(milliseconds: 360),
-                      curve: Curves.easeOutCubic,
-                      child: AnimatedOpacity(
-                        opacity: _pc.immersiveOpen ? 0.52 : 1.0,
-                        duration: const Duration(milliseconds: 300),
-                        child: Column(
-                          children: [
-                            PcTitlebar(
-                              pc: _pc,
-                              searchController: _searchCtrl,
-                              searchFocusNode: _searchFocus,
-                              onSuggestionsChanged: (list) {
-                                if (mounted) {
-                                  setState(() => _searchSuggestions = list);
-                                }
-                              },
-                            ),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                                child: Row(
-                                  children: [
-                                    // Column 1: Left Floating Sidebar Island
-                                    PcSidebar(
-                                      pc: _pc,
-                                      onCreatePlaylistRequested: () {
-                                        _newPlaylistCtrl.clear();
-                                        setState(
-                                          () => _createPlaylistDialogOpen = true,
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 10),
-
-                                    // Column 2: Center Rounded Canvas Island + Prism Top Wash + 76px Translucent GLSL Dock
-                                    Expanded(
-                                      child: Container(
-                                        key: const ValueKey('pc_center_canvas'),
-                                        decoration: BoxDecoration(
-                                          color: dark
-                                              ? prismTokens.canvasBgDark
-                                              : prismTokens.canvasBgLight,
-                                          borderRadius: BorderRadius.circular(18),
-                                          border: Border.all(
-                                            color: dark
-                                                ? const Color(0x1CFFFFFF)
-                                                : const Color(0x140B0D14),
-                                            width: 0.85,
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: const Color(0xFF000000)
-                                                  .withValues(
-                                                alpha: dark ? 0.24 : 0.04,
-                                              ),
-                                              blurRadius: 18,
-                                              offset: const Offset(0, 6),
-                                            ),
-                                          ],
-                                        ),
-                                        clipBehavior: Clip.antiAlias,
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            // Layer 2: Center Canvas 280px Top Dual-Radial Album Wash
-                                            Positioned(
-                                              left: 0,
-                                              right: 0,
-                                              top: 0,
-                                              height: 280,
-                                              child: PcPrismWashLayer(
-                                                surface:
-                                                    PcPrismWashSurface.canvas,
-                                                colors: app.fluidColors,
-                                                style: app.colorStyle,
-                                                enabled: ambientOn,
-                                              ),
-                                            ),
-
-                                            // Smooth Fade + 8px Slide Center Route Transitions
-                                            AppleInlineGlassScope(
-                                              inline: true,
-                                              child: AnimatedSwitcher(
-                                                duration: const Duration(
-                                                  milliseconds: 220,
-                                                ),
-                                                switchInCurve:
-                                                    Curves.easeOutCubic,
-                                                switchOutCurve:
-                                                    Curves.easeInCubic,
-                                                transitionBuilder:
-                                                    (child, animation) =>
-                                                        FadeTransition(
-                                                  opacity: animation,
-                                                  child: SlideTransition(
-                                                    position: Tween<Offset>(
-                                                      begin: const Offset(
-                                                        0,
-                                                        0.014,
-                                                      ),
-                                                      end: Offset.zero,
-                                                    ).animate(
-                                                      CurvedAnimation(
-                                                        parent: animation,
-                                                        curve:
-                                                            Curves.easeOutCubic,
-                                                      ),
-                                                    ),
-                                                    child: child,
-                                                  ),
-                                                ),
-                                                child: KeyedSubtree(
-                                                  key: ValueKey(
-                                                    _pc.currentRoute.identityKey,
-                                                  ),
-                                                  child: PcCenterCanvasBody(
-                                                    pc: _pc,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-
-                                            // Spacious Translucent 76px GLSL LiquidGlass Dock
-                                            PcPlayerDock(pc: _pc),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-
-                                    // Column 3: Smoothly Collapsible Right 4-Tab Prism Inspector Island
-                                    AnimatedSwitcher(
-                                      duration:
-                                          const Duration(milliseconds: 240),
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeInCubic,
-                                      transitionBuilder: (child, anim) =>
-                                          SizeTransition(
-                                        sizeFactor: anim,
-                                        axis: Axis.horizontal,
-                                        alignment: Alignment.centerLeft,
-                                        child: FadeTransition(
-                                          opacity: anim,
-                                          child: child,
-                                        ),
-                                      ),
-                                      child: _pc.inspectorOpen
-                                          ? Padding(
-                                              key: const ValueKey(
-                                                'pc_inspector_slot',
-                                              ),
-                                              padding: const EdgeInsets.only(
-                                                left: 10,
-                                              ),
-                                              child: PcRightInspector(pc: _pc),
-                                            )
-                                          : const SizedBox.shrink(
-                                              key: ValueKey(
-                                                'pc_inspector_closed',
-                                              ),
-                                            ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
+                    // Main 3-Column Floating Glass Workspace (ZERO whole-tree AnimatedScale GPU stalls!)
+                    Column(
+                      children: [
+                        PcTitlebar(
+                          pc: _pc,
+                          searchController: _searchCtrl,
+                          searchFocusNode: _searchFocus,
+                          onSuggestionsChanged: (list) {
+                            if (mounted) {
+                              setState(() => _searchSuggestions = list);
+                            }
+                          },
                         ),
-                      ),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                            child: Row(
+                              children: [
+                                // Column 1: Translucent Frosted Left Sidebar Island
+                                PcSidebar(
+                                  pc: _pc,
+                                  onCreatePlaylistRequested: () {
+                                    _newPlaylistCtrl.clear();
+                                    setState(
+                                      () => _createPlaylistDialogOpen = true,
+                                    );
+                                  },
+                                ),
+                                const SizedBox(width: 10),
+
+                                // Column 2: Translucent Center Glass Island + Prism Top Wash + 76px Crystal GLSL Dock
+                                Expanded(
+                                  child: Container(
+                                    key: const ValueKey('pc_center_canvas'),
+                                    decoration: BoxDecoration(
+                                      color: dark
+                                          ? prismTokens.canvasBgDark
+                                          : prismTokens.canvasBgLight,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: dark
+                                            ? const Color(0x28FFFFFF)
+                                            : const Color(0x70FFFFFF),
+                                        width: 0.9,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFF000000)
+                                              .withValues(
+                                            alpha: dark ? 0.28 : 0.06,
+                                          ),
+                                          blurRadius: 22,
+                                          offset: const Offset(0, 8),
+                                        ),
+                                      ],
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        // Layer 2: Center Canvas 280px Top Dual-Radial Album Wash
+                                        Positioned(
+                                          left: 0,
+                                          right: 0,
+                                          top: 0,
+                                          height: 280,
+                                          child: PcPrismWashLayer(
+                                            surface: PcPrismWashSurface.canvas,
+                                            colors: app.fluidColors,
+                                            style: app.colorStyle,
+                                            enabled: ambientOn,
+                                          ),
+                                        ),
+
+                                        // Top 1px Specular Glass Rim Sheen
+                                        IgnorePointer(
+                                          child: Align(
+                                            alignment: Alignment.topCenter,
+                                            child: Container(
+                                              height: 1.0,
+                                              decoration: BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    const Color(0x00FFFFFF),
+                                                    dark
+                                                        ? const Color(0x32FFFFFF)
+                                                        : const Color(0xCCFFFFFF),
+                                                    const Color(0x00FFFFFF),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+
+                                        // Snappy 145ms Pure-Fade Route Transitions (locked 60/120fps on Windows Skia!)
+                                        AppleInlineGlassScope(
+                                          inline: true,
+                                          child: AnimatedSwitcher(
+                                            duration: const Duration(
+                                              milliseconds: 145,
+                                            ),
+                                            switchInCurve: Curves.easeOutCubic,
+                                            switchOutCurve: Curves.easeIn,
+                                            child: KeyedSubtree(
+                                              key: ValueKey(
+                                                _pc.currentRoute.identityKey,
+                                              ),
+                                              child: PcCenterCanvasBody(
+                                                pc: _pc,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+
+                                        // Spacious Crystal-Clear 76px GLSL LiquidGlass Dock
+                                        PcPlayerDock(pc: _pc),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+
+                                // Column 3: Snappy Collapsible Translucent Right 4-Tab Prism Inspector Island
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 165),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  transitionBuilder: (child, anim) =>
+                                      FadeTransition(
+                                    opacity: anim,
+                                    child: child,
+                                  ),
+                                  child: _pc.inspectorOpen
+                                      ? Padding(
+                                          key: const ValueKey(
+                                            'pc_inspector_slot',
+                                          ),
+                                          padding: const EdgeInsets.only(
+                                            left: 10,
+                                          ),
+                                          child: PcRightInspector(pc: _pc),
+                                        )
+                                      : const SizedBox.shrink(
+                                          key: ValueKey(
+                                            'pc_inspector_closed',
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
 
                     // Anchored Liquid Glass Popovers (Account / Search / Quality / AudioFX / Connect)
@@ -498,23 +476,11 @@ class _MelunePcShellState extends State<MelunePcShell> {
                       },
                     ),
 
-                    // Fullscreen Immersive Cinema Stage Overlay with smooth spring scale-fade
+                    // Fullscreen Immersive Cinema Stage Overlay (crisp 180ms zero-stutter fade!)
                     AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
+                      duration: const Duration(milliseconds: 180),
                       switchInCurve: Curves.easeOutCubic,
                       switchOutCurve: Curves.easeInCubic,
-                      transitionBuilder: (child, anim) => FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale: Tween<double>(begin: 1.03, end: 1.0).animate(
-                            CurvedAnimation(
-                              parent: anim,
-                              curve: Curves.easeOutCubic,
-                            ),
-                          ),
-                          child: child,
-                        ),
-                      ),
                       child: _pc.immersiveOpen
                           ? ValueListenableBuilder<bool>(
                               key: const ValueKey('pc_immersive_slot'),

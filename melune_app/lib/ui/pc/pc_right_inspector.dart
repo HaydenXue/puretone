@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
@@ -139,9 +140,16 @@ class _PcRightInspectorState extends State<PcRightInspector> {
             : prismTokens.inspectorBgLight,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: dark ? const Color(0x1CFFFFFF) : const Color(0x140B0D14),
-          width: 0.85,
+          color: dark ? const Color(0x28FFFFFF) : const Color(0x70FFFFFF),
+          width: 0.9,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF000000).withValues(alpha: dark ? 0.24 : 0.05),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -188,7 +196,7 @@ class _PcRightInspectorState extends State<PcRightInspector> {
                                 -1.0 + (tabIndex * 2.0 / 3.0),
                                 0,
                               ),
-                              duration: const Duration(milliseconds: 220),
+                              duration: const Duration(milliseconds: 150),
                               curve: Curves.easeOutCubic,
                               child: FractionallySizedBox(
                                 widthFactor: 0.25,
@@ -215,11 +223,11 @@ class _PcRightInspectorState extends State<PcRightInspector> {
                             ),
                             Row(
                               children: [
-                                for (final t in const [
-                                  (PcInspectorTab.lyrics, '歌词'),
-                                  (PcInspectorTab.queue, '待播'),
-                                  (PcInspectorTab.comments, '评论'),
-                                  (PcInspectorTab.similar, '相似'),
+                                for (final t in [
+                                  (PcInspectorTab.lyrics, context.tr('pc.tabLyrics', '歌词')),
+                                  (PcInspectorTab.queue, context.tr('pc.tabQueue', '待播')),
+                                  (PcInspectorTab.comments, context.tr('pc.tabComments', '评论')),
+                                  (PcInspectorTab.similar, context.tr('pc.tabSimilar', '相似')),
                                 ])
                                   Expanded(
                                     child: MouseRegion(

@@ -31,6 +31,7 @@ class KrcLyricsView extends StatefulWidget {
     this.lightSurface = false,
     this.fontSizeOverride,
     this.disableBlur = false,
+    this.forceCenterAlign,
   });
 
   final ValueChanged<int> onSeekMs;
@@ -41,6 +42,7 @@ class KrcLyricsView extends StatefulWidget {
   final bool lightSurface;
   final double? fontSizeOverride;
   final bool disableBlur;
+  final bool? forceCenterAlign;
 
   /// Anti-mosaic Apple Music optical depth-of-field curve (`gentle <= 1.55σ`, `cinema <= 2.25σ`, `off == 0.0`).
   static double depthBlurSigmaForDistance(
@@ -129,7 +131,8 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
   void _refreshCachedLines(MeluneAppState app) {
     final song = app.currentSong;
     final trackId = song?.id ?? '';
-    final sig = '${trackId}_${app.lyrics.lines.length}_${app.lyrics.sourceLabel}_${app.hideCreditsLines}';
+    final sig =
+        '${trackId}_${identityHashCode(app.lyrics)}_${app.lyrics.lines.length}_${app.lyrics.sourceLabel}_${app.hideCreditsLines}_${app.amllLyricPurify}';
 
     if (trackId != _lastTrackId) {
       _lastTrackId = trackId;
@@ -141,19 +144,22 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
     if (sig != _cachedLinesSignature) {
       _cachedLinesSignature = sig;
       final raw = app.lyrics.lines;
-      if (!app.hideCreditsLines || raw.length <= 5) {
+      if ((!app.hideCreditsLines && !app.amllLyricPurify) || raw.length <= 5) {
         _cachedLines = raw;
       } else {
-        final titleLow = (song?.title ?? '').trim().toLowerCase();
         final filtered = <LyricLine>[];
         for (var i = 0; i < raw.length; i++) {
           final t = raw[i].text.trim();
           if (t.isEmpty) continue;
-          if (_creditsRe.hasMatch(t)) continue;
-          if (i <= 2 &&
-              titleLow.isNotEmpty &&
-              t.toLowerCase().contains(titleLow) &&
-              t.contains(' - ')) {
+          if (_creditsRe.hasMatch(t) ||
+              KrcParser.isCreditOrIntroLine(
+                t,
+                index: i,
+                total: raw.length,
+                startMs: raw[i].startMs,
+                trackTitle: song?.title,
+                trackArtist: song?.artist,
+              )) {
             continue;
           }
           filtered.add(raw[i]);
@@ -533,7 +539,7 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
     final inactiveInk =
         widget.lightSurface ? const Color(0xFF141722) : const Color(0xFFFFFFFF);
     final vPad = _verticalLinePad(app);
-    final isCentered = app.lyricAlignment == 'center';
+    final isCentered = widget.forceCenterAlign ?? (app.lyricAlignment == 'center');
     final crossAlign = isCentered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
     final textAlign = isCentered ? TextAlign.center : TextAlign.left;
     final scaleAlign = isCentered ? Alignment.center : Alignment.centerLeft;

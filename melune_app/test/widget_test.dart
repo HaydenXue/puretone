@@ -18,6 +18,17 @@ import 'package:melune_v3/ui/widgets/plugin_panel_renderer.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 void main() {
+  setUp(() {
+    final pd = TestWidgetsFlutterBinding.instance.platformDispatcher;
+    pd.localeTestValue = const Locale('zh', 'CN');
+    pd.localesTestValue = const [Locale('zh', 'CN')];
+  });
+  tearDown(() {
+    final pd = TestWidgetsFlutterBinding.instance.platformDispatcher;
+    pd.clearLocaleTestValue();
+    pd.clearLocalesTestValue();
+  });
+
   testWidgets(
     'MELUNE v3.0 Mobile GooSurface Dock, Home, Discover, Library & Search morph cleanly',
     (tester) async {
@@ -69,7 +80,7 @@ void main() {
       expect(find.text('主页'), findsWidgets);
       expect(find.text('发现'), findsWidgets);
       expect(find.text('资料库'), findsWidgets);
-      expect(find.text('弥音接力 2.0'), findsWidgets);
+      expect(find.text('弥音接力'), findsWidgets);
     },
   );
 
@@ -113,7 +124,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('驾驶歌词'), findsWidgets);
-      expect(find.text('漫游'), findsWidgets);
+      expect(find.text('漫游电台'), findsWidgets);
       expect(find.text('资料库'), findsWidgets);
       expect(find.text('顺序'), findsWidgets);
     },
@@ -151,7 +162,7 @@ void main() {
 
       expect(find.byType(MeluneDesktopShell), findsOneWidget);
       expect(find.byType(MeluneShell), findsNothing);
-      expect(find.text('弥音接力 2.0'), findsWidgets);
+      expect(find.text('弥音接力'), findsWidgets);
 
       // Phone Portrait resolves mobile floating dock cleanly
       tester.view.physicalSize = const Size(412, 915);
@@ -568,7 +579,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 380));
       expect(find.byType(AppleFrostedPanel), findsOneWidget);
-      expect(find.text('弥音接力 2.0'), findsOneWidget);
+      expect(find.text('弥音接力'), findsOneWidget);
     },
   );
 }

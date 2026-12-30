@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/lyrics/krc_parser.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -43,21 +44,20 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   _StageMode _lastSecondaryMode = _StageMode.lyrics;
   late final AnimationController _modeMorphCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 380),
-    reverseDuration: const Duration(milliseconds: 380),
+    duration: const Duration(milliseconds: 300),
+    reverseDuration: const Duration(milliseconds: 300),
   );
-  // Symmetric fast-out Expo curve in BOTH shrink (0->1) and expand (1->0) directions!
-  // (Flutter reverses `reverseCurve` via FlippedCurve, so `.flipped` yields exact `easeOutExpo` on expand.)
+  // Crisp symmetric Apple critically-damped feel in BOTH shrink (0->1) and expand (1->0) directions!
+  // (No expo dead-tail; identical 300ms snappy deceleration on both shrink and expand.)
   late final Animation<double> _modeMorphCurve = CurvedAnimation(
     parent: _modeMorphCtrl,
-    curve: Curves.easeOutExpo,
-    reverseCurve: Curves.easeOutExpo.flipped,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeOutCubic.flipped,
   );
   // Smooth play/pause cover scale controller (0.0 = paused 0.91x, 1.0 = playing 1.0x)
-  // so toggling cover <-> lyrics while paused NEVER jumps abruptly!
   late final AnimationController _playScaleCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 260),
+    duration: const Duration(milliseconds: 240),
     value: 1.0,
   );
   late final Animation<double> _playScaleCurve = CurvedAnimation(
@@ -65,7 +65,6 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     curve: Curves.easeOutCubic,
   );
   bool _landscapeRightQueue = false;
-  bool _landscapeCoverStudioOpen = false;
   bool _lyricsImmersive = false;
   Timer? _lyricsHudTimer;
   bool _lastIsPlaying = false;
@@ -142,7 +141,6 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     if (currentlyLandscape) {
       _forcedLandscapeManual = false;
       _lastSensorOrientTarget = 'portrait';
-      _landscapeCoverStudioOpen = false;
       unawaited(MeluneNativeSystem.instance.setScreenOrientation('portrait'));
     } else {
       _forcedLandscapeManual = true;
@@ -299,7 +297,9 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     final cornerRadius = 36.0 * dragProgress;
     final scale = 1.0 - 0.045 * dragProgress;
 
-    return Stack(
+    return Surface(
+      color: const Color(0x00000000),
+      child: Stack(
       fit: StackFit.expand,
       children: [
         // Dynamic transparent dim scrim over the real underlying page when pulling down!
@@ -338,13 +338,8 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                   ),
                 ),
 
-                // 3. Landscape Classic 2-Column Studio + Built-in Cover Studio (4 modes) vs Portrait
-                if (isLandscape && _landscapeCoverStudioOpen)
-                  CoverStudioStage(
-                    embeddedLandscape: true,
-                    onExit: () => setState(() => _landscapeCoverStudioOpen = false),
-                  )
-                else if (isLandscape)
+                // 3. Unified Native 5-Style Landscape Stage (ZERO "封面视界" wording/entry!) vs Portrait
+                if (isLandscape)
                   _buildLandscapeClassicStudio(
                     context,
                     app: app,
@@ -418,12 +413,13 @@ class _NowPlayingStageState extends State<NowPlayingStage>
           ),
         ),
       ],
+    ),
     );
   }
 
-  /// Pure Apple Music / Coda Classic 2-Column Landscape Studio:
-  /// Left column: HD square cover + track identity + scrubber + solid transport.
-  /// Right column: Full-height 120Hz progressive-blur lyrics or draggable Up Next queue.
+  /// Unified Native 5-Style Landscape Stage (ZERO "封面视界" button/wording!):
+  /// Directly switches via crystal top capsule: `双栏 | 黑胶 | 3D 画廊 | 时钟 | 画墙`
+  /// with LayoutBuilder anti-clipping so 360dp~430dp phones ALWAYS show Prev/Play/Next!
   Widget _buildLandscapeClassicStudio(
     BuildContext context, {
     required MeluneAppState app,
@@ -437,226 +433,395 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   }) {
     final pad = MediaQuery.paddingOf(context);
     final size = MediaQuery.sizeOf(context);
-    final leftArtSize = (size.height * 0.36).clamp(112.0, 210.0);
     final isPhoneLandscape = size.shortestSide < 560;
+    final styleId = app.landscapeStageStyle;
+    final CoverStudioMode? visualMode = switch (styleId) {
+      'vinyl' => CoverStudioMode.vinyl,
+      'coverFlow' => CoverStudioMode.coverFlow,
+      'standbyClock' => CoverStudioMode.standbyClock,
+      'galleryWall' => CoverStudioMode.galleryWall,
+      _ => null,
+    };
 
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          math.max(18.0, pad.left),
-          10,
-          math.max(18.0, pad.right),
-          10,
+          math.max(14.0, pad.left),
+          6,
+          math.max(14.0, pad.right),
+          6,
         ),
         child: Column(
           children: [
-            // Clean Landscape Top Bar (with built-in Cover Studio & manual portrait toggle!)
+            // Single Unified Native Landscape Top Bar
             Row(
               children: [
                 AppleGlassCircleButton(
                   icon: CupertinoIcons.chevron_down,
-                  size: 34,
-                  iconSize: 16,
-                  onArtwork: true,
-                  onTap: widget.onDismiss,
-                ),
-                const SizedBox(width: 8),
-                if (isPhoneLandscape) ...[
-                  AppleGlassPillButton(
-                    icon: CupertinoIcons.device_phone_portrait,
-                    label: '竖屏',
-                    height: 32,
-                    horizontalPadding: 11,
-                    fontSize: 12,
-                    onArtwork: true,
-                    onTap: () => _toggleManualLandscape(true),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                AppleGlassPillButton(
-                  icon: CupertinoIcons.cube_fill,
-                  label: '封面视界',
-                  height: 32,
-                  horizontalPadding: 12,
-                  fontSize: 12,
-                  onArtwork: true,
-                  onTap: () => setState(() => _landscapeCoverStudioOpen = true),
-                ),
-                const Spacer(),
-                if (!_landscapeRightQueue && app.lyrics.hasTranslation) ...[
-                  AppleGlassPillButton(
-                    label: '译',
-                    height: 30,
-                    horizontalPadding: 10,
-                    fontSize: 12,
-                    onArtwork: true,
-                    active: app.showTranslation,
-                    onTap: app.toggleTranslation,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (!_landscapeRightQueue && app.lyrics.hasRomanization) ...[
-                  AppleGlassPillButton(
-                    label: '音',
-                    height: 30,
-                    horizontalPadding: 10,
-                    fontSize: 12,
-                    onArtwork: true,
-                    active: app.showRomanization,
-                    onTap: app.toggleRomanization,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                AppleGlassCircleButton(
-                  icon: CupertinoIcons.textformat,
-                  size: 32,
-                  iconSize: 14,
-                  onArtwork: true,
-                  onTap: () => showLyricWorkshopSheet(context),
-                ),
-                const SizedBox(width: 6),
-                AppleGlassCircleButton(
-                  icon: CupertinoIcons.slider_horizontal_3,
                   size: 32,
                   iconSize: 15,
                   onArtwork: true,
-                  onTap: () => showAudioEffectSheet(context),
+                  onTap: widget.onDismiss,
                 ),
-                const SizedBox(width: 6),
-                AppleGlassPillButton(
-                  icon: _landscapeRightQueue
-                      ? CupertinoIcons.quote_bubble
-                      : CupertinoIcons.music_note_list,
-                  label: _landscapeRightQueue ? '歌词' : '队列',
-                  height: 32,
-                  horizontalPadding: 12,
-                  fontSize: 12,
-                  onArtwork: true,
-                  active: _landscapeRightQueue,
-                  onTap: () => setState(() => _landscapeRightQueue = !_landscapeRightQueue),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: Row(
-                children: [
-                  // LEFT COLUMN (44%): Artwork + Meta + Controls
-                  Expanded(
-                    flex: 44,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 20),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          GestureDetector(
-                            onLongPress: () => setState(() => _coverPreviewOpen = true),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x70000000),
-                                    blurRadius: 34,
-                                    offset: Offset(0, 14),
-                                  ),
-                                ],
-                              ),
-                              child: MeluneArtwork(
-                                url: app.activeDisplayCoverUrl,
-                                size: leftArtSize,
-                                radius: 20,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      song?.title ?? '弥音 · 等待播放',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    GestureDetector(
-                                      onTap: () {
-                                        if (song != null) openArtistFromSong(context, song);
-                                      },
-                                      child: Text(
-                                        song?.artist ?? '',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 13.5,
-                                          color: Color(0xBFFFFFFF),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              AppleGlassCircleButton(
-                                icon: isFav ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-                                size: 34,
-                                iconSize: 17,
-                                onArtwork: true,
-                                iconColor: isFav ? const Color(0xFFFF375F) : Colors.white,
-                                onTap: () {
-                                  if (song != null) app.toggleFavorite(song);
-                                },
-                              ),
-                              const SizedBox(width: 6),
-                              AppleGlassCircleButton(
-                                icon: CupertinoIcons.ellipsis,
-                                size: 34,
-                                iconSize: 16,
-                                onArtwork: true,
-                                onTap: () {
-                                  if (song != null) showSongActionSheet(context, song);
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          _buildControlsBlock(
-                            context,
-                            app: app,
-                            song: song,
-                            durMs: durMs,
-                            livePosMs: livePosMs,
-                            ratio: ratio,
-                            hasClimax: hasClimax,
-                            climax: climax,
-                            compact: true,
-                            showFooterIcons: true,
-                          ),
+                if (isPhoneLandscape) ...[
+                  const SizedBox(width: 6),
+                  AppleGlassPillButton(
+                    icon: CupertinoIcons.device_phone_portrait,
+                    label: context.tr('stage.portrait', '竖屏'),
+                    height: 30,
+                    horizontalPadding: 9,
+                    fontSize: 11.5,
+                    onArtwork: true,
+                    onTap: () => _toggleManualLandscape(true),
+                  ),
+                ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 368),
+                      child: AppleGlassSegmentBar<String>(
+                        key: const ValueKey('landscape_stage_style_bar'),
+                        value: styleId,
+                        onArtwork: true,
+                        onChanged: app.setLandscapeStageStyle,
+                        segments: [
+                          ('split', context.tr('stage.split', '双栏')),
+                          ('vinyl', context.tr('stage.vinyl', '黑胶')),
+                          ('coverFlow', context.tr('stage.coverFlow', '3D 画廊')),
+                          ('standbyClock', context.tr('stage.standbyClock', '时钟')),
+                          ('galleryWall', context.tr('stage.galleryWall', '画墙')),
                         ],
                       ),
                     ),
                   ),
-
-                  // RIGHT COLUMN (56%): Full-Height 120Hz Lyrics or Draggable Queue
-                  Expanded(
-                    flex: 56,
-                    child: _landscapeRightQueue
-                        ? _buildDraggableQueueList(context, app, bottomPadding: 24)
-                        : KrcLyricsView(
-                            onSeekMs: (ms) => app.seekTo(ms),
-                            bottomPadding: 48,
-                            horizontalPadding: 14,
-                          ),
+                ),
+                const SizedBox(width: 8),
+                if (visualMode == null && !_landscapeRightQueue && app.lyrics.hasTranslation) ...[
+                  AppleGlassPillButton(
+                    label: '译',
+                    height: 29,
+                    horizontalPadding: 9,
+                    fontSize: 11.5,
+                    onArtwork: true,
+                    active: app.showTranslation,
+                    onTap: app.toggleTranslation,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                if (visualMode == null && !_landscapeRightQueue && app.lyrics.hasRomanization) ...[
+                  AppleGlassPillButton(
+                    label: '音',
+                    height: 29,
+                    horizontalPadding: 9,
+                    fontSize: 11.5,
+                    onArtwork: true,
+                    active: app.showRomanization,
+                    onTap: app.toggleRomanization,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                AppleGlassCircleButton(
+                  icon: CupertinoIcons.textformat,
+                  size: 30,
+                  iconSize: 13.5,
+                  onArtwork: true,
+                  onTap: () => showLyricWorkshopSheet(context),
+                ),
+                const SizedBox(width: 5),
+                AppleGlassCircleButton(
+                  icon: CupertinoIcons.slider_horizontal_3,
+                  size: 30,
+                  iconSize: 14,
+                  onArtwork: true,
+                  onTap: () => showAudioEffectSheet(context),
+                ),
+                if (visualMode == null) ...[
+                  const SizedBox(width: 5),
+                  AppleGlassPillButton(
+                    icon: _landscapeRightQueue
+                        ? CupertinoIcons.quote_bubble
+                        : CupertinoIcons.music_note_list,
+                    label: _landscapeRightQueue
+                        ? context.tr('pc.tabLyrics', '歌词')
+                        : context.tr('stage.queue', '队列'),
+                    height: 30,
+                    horizontalPadding: 10,
+                    fontSize: 11.5,
+                    onArtwork: true,
+                    active: _landscapeRightQueue,
+                    onTap: () => setState(() => _landscapeRightQueue = !_landscapeRightQueue),
                   ),
                 ],
-              ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: visualMode != null
+                  ? Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CoverStudioStage(
+                          key: ValueKey('mobile_landscape_visual_${visualMode.name}'),
+                          showChrome: false,
+                          embeddedLandscape: true,
+                          controlledMode: visualMode,
+                          onModeChanged: (next) {
+                            app.setLandscapeStageStyle(switch (next) {
+                              CoverStudioMode.vinyl => 'vinyl',
+                              CoverStudioMode.coverFlow => 'coverFlow',
+                              CoverStudioMode.standbyClock => 'standbyClock',
+                              CoverStudioMode.galleryWall => 'galleryWall',
+                            });
+                          },
+                          onExit: () => app.setLandscapeStageStyle('split'),
+                        ),
+                        // Compact Bottom Transport Capsule so Prev/Play/Next are ALWAYS reachable
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 2,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0x460C101B),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: const Color(0x36FFFFFF),
+                                  width: 0.75,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AppleGlassCircleButton(
+                                    icon: CupertinoIcons.backward_fill,
+                                    size: 30,
+                                    iconSize: 14,
+                                    onArtwork: true,
+                                    onTap: app.previousTrack,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  AppleGlassCircleButton(
+                                    icon: app.isPlaying
+                                        ? CupertinoIcons.pause_fill
+                                        : CupertinoIcons.play_fill,
+                                    size: 36,
+                                    iconSize: 16,
+                                    onArtwork: true,
+                                    active: true,
+                                    onTap: app.togglePlay,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  AppleGlassCircleButton(
+                                    icon: CupertinoIcons.forward_fill,
+                                    size: 30,
+                                    iconSize: 14,
+                                    onArtwork: true,
+                                    onTap: app.nextTrack,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  AppleGlassCircleButton(
+                                    icon: isFav
+                                        ? CupertinoIcons.heart_fill
+                                        : CupertinoIcons.heart,
+                                    size: 30,
+                                    iconSize: 14,
+                                    onArtwork: true,
+                                    iconColor: isFav
+                                        ? const Color(0xFFFF375F)
+                                        : Colors.white,
+                                    onTap: () {
+                                      if (song != null) app.toggleFavorite(song);
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        // LEFT COLUMN (44%): LayoutBuilder-safe Artwork + Meta + Controls (ZERO clipping on 390dp!)
+                        Expanded(
+                          flex: 44,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 16),
+                            child: LayoutBuilder(
+                              builder: (ctx, box) {
+                                final availH = box.maxHeight;
+                                final availW = box.maxWidth;
+                                final ultraTight = availH < 360;
+                                final controlsReserve = ultraTight ? 156.0 : 210.0;
+                                final leftArtSize = math
+                                    .min(
+                                      availW * 0.68,
+                                      (availH - controlsReserve).clamp(72.0, 204.0),
+                                    )
+                                    .clamp(68.0, 204.0);
+                                final radius = (leftArtSize * 0.13).clamp(12.0, 20.0);
+                                return FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.center,
+                                  child: SizedBox(
+                                    width: availW,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        GestureDetector(
+                                          onLongPress: () =>
+                                              setState(() => _coverPreviewOpen = true),
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(radius),
+                                              boxShadow: const [
+                                                BoxShadow(
+                                                  color: Color(0x70000000),
+                                                  blurRadius: 28,
+                                                  offset: Offset(0, 12),
+                                                ),
+                                              ],
+                                            ),
+                                            child: MeluneArtwork(
+                                              url: app.activeDisplayCoverUrl,
+                                              size: leftArtSize,
+                                              radius: radius,
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(height: ultraTight ? 8 : 12),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    song?.title ??
+                                                        context.tr(
+                                                          'common.waitingPlay',
+                                                          '弥音 · 等待播放',
+                                                        ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize:
+                                                          ultraTight ? 16 : 18,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 1),
+                                                  GestureDetector(
+                                                    onTap: () {
+                                                      if (song != null) {
+                                                        openArtistFromSong(
+                                                          context,
+                                                          song,
+                                                        );
+                                                      }
+                                                    },
+                                                    child: Text(
+                                                      song?.artist ?? '',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: ultraTight
+                                                            ? 12.5
+                                                            : 13.5,
+                                                        color: const Color(
+                                                          0xBFFFFFFF,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            AppleGlassCircleButton(
+                                              icon: isFav
+                                                  ? CupertinoIcons.heart_fill
+                                                  : CupertinoIcons.heart,
+                                              size: 32,
+                                              iconSize: 16,
+                                              onArtwork: true,
+                                              iconColor: isFav
+                                                  ? const Color(0xFFFF375F)
+                                                  : Colors.white,
+                                              onTap: () {
+                                                if (song != null) {
+                                                  app.toggleFavorite(song);
+                                                }
+                                              },
+                                            ),
+                                            const SizedBox(width: 6),
+                                            AppleGlassCircleButton(
+                                              icon: CupertinoIcons.ellipsis,
+                                              size: 32,
+                                              iconSize: 15,
+                                              onArtwork: true,
+                                              onTap: () {
+                                                if (song != null) {
+                                                  showSongActionSheet(
+                                                    context,
+                                                    song,
+                                                  );
+                                                }
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                        SizedBox(height: ultraTight ? 4 : 8),
+                                        _buildControlsBlock(
+                                          context,
+                                          app: app,
+                                          song: song,
+                                          durMs: durMs,
+                                          livePosMs: livePosMs,
+                                          ratio: ratio,
+                                          hasClimax: hasClimax,
+                                          climax: climax,
+                                          compact: true,
+                                          showFooterIcons: !ultraTight,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+
+                        // RIGHT COLUMN (56%): Full-Height 120Hz Lyrics or Draggable Queue
+                        Expanded(
+                          flex: 56,
+                          child: _landscapeRightQueue
+                              ? _buildDraggableQueueList(
+                                  context,
+                                  app,
+                                  bottomPadding: 24,
+                                )
+                              : KrcLyricsView(
+                                  onSeekMs: (ms) => app.seekTo(ms),
+                                  bottomPadding: 40,
+                                  horizontalPadding: 14,
+                                ),
+                        ),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -758,15 +923,18 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                         animation: _modeMorphCurve,
                         builder: (context, _) {
                           final t = _modeMorphCurve.value.clamp(0.0, 1.0);
-                          // Phase 1 (0.0 -> 0.36): Cover meta dips 12dp & fades cleanly.
+                          // Phase 1: Cover meta dips 12dp & fades cleanly.
                           final coverMetaOpacity = (1.0 - (t / 0.36)).clamp(0.0, 1.0);
                           final coverMetaDy = 12.0 * (1.0 - coverMetaOpacity);
-                          // Phase 2 (0.24 -> 1.0): Lyrics / Queue glides up 20dp & fades in.
-                          final secondaryT = ((t - 0.24) / 0.76).clamp(0.0, 1.0);
-                          final secondaryDy = 20.0 * (1.0 - secondaryT);
+                          // GPU Anti-Jitter Fix: on reverse (Lyrics -> Cover), fade out & UNMOUNT blurred
+                          // KrcLyricsView in the first 80ms (t: 1.0 -> 0.72) so Cover expands at locked 120fps!
+                          final secondaryT = isCoverMode
+                              ? ((t - 0.72) / 0.28).clamp(0.0, 1.0)
+                              : ((t - 0.20) / 0.80).clamp(0.0, 1.0);
+                          final secondaryDy = 18.0 * (1.0 - secondaryT);
                           final activeSecondary =
                               _mode != _StageMode.cover ? _mode : _lastSecondaryMode;
-                          final showSecondary = _mode != _StageMode.cover || t > 0.01;
+                          final showSecondary = !isCoverMode || secondaryT > 0.01;
 
                           return Stack(
                             fit: StackFit.expand,
@@ -881,21 +1049,18 @@ class _NowPlayingStageState extends State<NowPlayingStage>
               ),
             ),
 
-            // 120Hz 3-PHASE SPRING GPU HERO ARTWORK:
-            // Keeps MeluneArtwork at constant `bigArtSize` inside RepaintBoundary (ZERO relayout!),
-            // interpolates play/pause scale smoothly via `_playScaleCurve`, AND dynamically compensates
-            // corner radius (`22dp -> 10dp` visually) so mini cover NEVER shrinks into sharp 3dp corners!
+            // 120Hz CRITICALLY-DAMPED SPRING GPU HERO ARTWORK:
+            // Direct monotonic scale from `playScale` -> `miniScale` (ZERO pause-state rubber-band overshoot!)
             AnimatedBuilder(
               animation: Listenable.merge([_modeMorphCurve, _playScaleCurve]),
               builder: (context, artworkChild) {
                 final t = _modeMorphCurve.value.clamp(0.0, 1.0);
                 final playScale = lerpDouble(0.91, 1.0, _playScaleCurve.value)!;
-                final startScale = lerpDouble(playScale, 1.0, (t * 2.0).clamp(0.0, 1.0))!;
-                final scale = lerpDouble(startScale, miniScale, t)!;
+                final scale = lerpDouble(playScale, miniScale, t)!;
                 final startLeft = coverCenterLeft +
-                    (bigArtSize * (1.0 - startScale) * 0.5) +
+                    (bigArtSize * (1.0 - playScale) * 0.5) +
                     (isCoverMode ? _coverSwipeX : 0.0);
-                final startTop = bigArtTop + (bigArtSize * (1.0 - startScale) * 0.5);
+                final startTop = bigArtTop + (bigArtSize * (1.0 - playScale) * 0.5);
                 final dx = lerpDouble(startLeft, 22.0, t)!;
                 final dy = lerpDouble(startTop, miniTop, t)!;
                 final visualCorner = lerpDouble(22.0, 10.0, t)!;

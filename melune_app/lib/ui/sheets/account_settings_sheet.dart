@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/config/edition_config.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -81,14 +82,14 @@ class _PersonalCenterSheetState extends State<_PersonalCenterSheet> {
                 if (v == 1 && allowPlugins) app.pluginHub.refreshStore();
               },
               segments: allowPlugins
-                  ? const [
-                      (0, '档案'),
-                      (1, '插件'),
-                      (2, '设置'),
+                  ? [
+                      (0, context.tr('center.archive', '档案')),
+                      (1, context.tr('center.plugins', '插件')),
+                      (2, context.tr('center.settings', '设置')),
                     ]
-                  : const [
-                      (0, '档案'),
-                      (2, '设置'),
+                  : [
+                      (0, context.tr('center.archive', '档案')),
+                      (2, context.tr('center.settings', '设置')),
                     ],
             ),
           ),

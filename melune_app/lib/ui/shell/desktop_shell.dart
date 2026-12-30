@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/config/edition_config.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -39,7 +40,7 @@ class MeluneDesktopShell extends StatefulWidget {
 }
 
 class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
-  // 0=主页, 1=发现, 2=资料库, 3=搜索
+  // 0=主页, 1=发现, 2=资料库, 3=搜索, 4=漫游电台
   int _tabIndex = 0;
   final ValueNotifier<int> _tabIndexNotifier = ValueNotifier<int>(0);
   final GlobalKey<NavigatorState> _contentNavKey = GlobalKey<NavigatorState>();
@@ -311,6 +312,15 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
                                             ),
                                           ),
                                         ),
+                                        TickerMode(
+                                          enabled: activeTab == 4,
+                                          child: RepaintBoundary(
+                                            child: PersonalFmCenterPage(
+                                              embedded: true,
+                                              bottomInset: dockInset + safe.bottom,
+                                            ),
+                                          ),
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -387,7 +397,7 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '弥音',
+                      context.tr('app.name', '弥音'),
                       style: TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w800,
@@ -396,7 +406,7 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
                       ),
                     ),
                     Text(
-                      'MELUNE v3.0',
+                      'MELUNE',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
@@ -473,25 +483,25 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
             children: [
               _SidebarNavRow(
                 icon: CupertinoIcons.house_fill,
-                label: '主页',
+                label: context.tr('nav.home', '主页'),
                 selected: _tabIndex == 0,
                 onTap: () => _selectTab(0),
               ),
               _SidebarNavRow(
                 icon: CupertinoIcons.compass_fill,
-                label: '发现',
+                label: context.tr('nav.discover', '发现'),
                 selected: _tabIndex == 1,
                 onTap: () => _selectTab(1),
               ),
               _SidebarNavRow(
                 icon: CupertinoIcons.dot_radiowaves_left_right,
-                label: '漫游电台',
-                selected: false,
-                onTap: () => _pushInContentPane(const PersonalFmCenterPage()),
+                label: context.tr('nav.radio', '漫游电台'),
+                selected: _tabIndex == 4,
+                onTap: () => _selectTab(4),
               ),
               _SidebarNavRow(
                 icon: CupertinoIcons.music_albums_fill,
-                label: '资料库',
+                label: context.tr('nav.library', '资料库'),
                 selected: _tabIndex == 2,
                 onTap: () => _selectTab(2),
               ),
@@ -499,7 +509,7 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
                 child: Text(
-                  '互联与扩展',
+                  context.tr('pc.secConnect', '多端互联'),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -509,20 +519,20 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
               ),
               _SidebarNavRow(
                 icon: CupertinoIcons.device_phone_portrait,
-                label: '弥音接力 2.0',
+                label: context.tr('nav.connect', '弥音接力'),
                 selected: false,
                 onTap: () => showMeluneConnectSheet(context),
               ),
               if (MeluneEditionConfig.supportsPlugins)
                 _SidebarNavRow(
                   icon: CupertinoIcons.cube_box_fill,
-                  label: '扩展插件',
+                  label: context.tr('nav.plugins', '扩展插件'),
                   selected: false,
                   onTap: () => showAccountSettingsSheet(context, initialTab: 1),
                 ),
               _SidebarNavRow(
                 icon: CupertinoIcons.gear_alt_fill,
-                label: '偏好设置',
+                label: context.tr('nav.settings', '偏好设置'),
                 selected: false,
                 onTap: () => showAccountSettingsSheet(context, initialTab: 2),
               ),
@@ -718,7 +728,7 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              song?.title ?? '弥音 · 等待播放',
+                              song?.title ?? context.tr('common.waitingPlay', '弥音 · 等待播放'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -733,7 +743,7 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
                               builder: (_, line, _) => Text(
                                 (app.miniPlayerShowLyrics && line.isNotEmpty)
                                     ? line
-                                    : (song?.artist ?? '点击曲目开始高解析聆听'),
+                                    : (song?.artist ?? context.tr('common.tapToPlay', '点击曲目开始高解析聆听')),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -1015,6 +1025,7 @@ class _MeluneDesktopShellState extends State<MeluneDesktopShell> {
         railBtn(CupertinoIcons.search, _tabIndex == 3, () => _selectTab(3, focusSearch: true)),
         railBtn(CupertinoIcons.house_fill, _tabIndex == 0, () => _selectTab(0)),
         railBtn(CupertinoIcons.compass_fill, _tabIndex == 1, () => _selectTab(1)),
+        railBtn(CupertinoIcons.dot_radiowaves_left_right, _tabIndex == 4, () => _selectTab(4)),
         railBtn(CupertinoIcons.music_albums_fill, _tabIndex == 2, () => _selectTab(2)),
         const Spacer(),
         railBtn(CupertinoIcons.device_phone_portrait, false, () => showMeluneConnectSheet(context)),

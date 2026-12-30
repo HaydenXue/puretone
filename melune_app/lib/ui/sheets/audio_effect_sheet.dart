@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/autoeq_profiles.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -157,7 +158,7 @@ class _AudioEffectSheetState extends State<_AudioEffectSheet> {
             child: Row(
               children: [
                 Text(
-                  '音效与音质',
+                  context.tr('audioFx.title', '音效与音质'),
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
@@ -263,11 +264,11 @@ class _AudioEffectSheetState extends State<_AudioEffectSheet> {
                   _loadSpatialSub(_spatialSub);
                 }
               },
-              segments: const [
-                (_AudioFxTab.songEffect, '歌曲音效'),
-                (_AudioFxTab.spatial, '空间音效'),
-                (_AudioFxTab.loudness, '响度过渡'),
-                (_AudioFxTab.eq, '均衡器'),
+              segments: [
+                (_AudioFxTab.songEffect, context.tr('audioFx.songFx', '歌曲音效')),
+                (_AudioFxTab.spatial, context.tr('audioFx.spatial', '空间音效')),
+                (_AudioFxTab.loudness, context.tr('audioFx.transitions', '响度过渡')),
+                (_AudioFxTab.eq, context.tr('audioFx.eq', '均衡器')),
               ],
             ),
           ),

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
@@ -349,14 +350,14 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     return Row(
       children: [
         // Left subtle brand identity
-        const Row(
+        Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            MeluneBrandMark(size: 30),
-            SizedBox(width: 10),
+            const MeluneBrandMark(size: 30),
+            const SizedBox(width: 10),
             Text(
-              '弥音 TV',
-              style: TextStyle(
+              context.tr('app.tvName', '弥音 TV'),
+              style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.3,
@@ -395,20 +396,20 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _TvTopPillTab(
-                      label: '正在播放',
+                      label: context.tr('nav.nowPlaying', '正在播放'),
                       icon: app.isPlaying ? CupertinoIcons.waveform : null,
                       selected: _tab == 0,
                       autofocus: _tab == 0,
                       onSelect: () => _selectTab(0, app),
                     ),
                     _TvTopPillTab(
-                      label: '首页',
+                      label: context.tr('nav.home', '主页'),
                       selected: _tab == 1,
                       autofocus: _tab == 1,
                       onSelect: () => _selectTab(1, app),
                     ),
                     _TvTopPillTab(
-                      label: '资料库',
+                      label: context.tr('nav.library', '资料库'),
                       selected: _tab == 2,
                       onSelect: () => _selectTab(2, app),
                     ),

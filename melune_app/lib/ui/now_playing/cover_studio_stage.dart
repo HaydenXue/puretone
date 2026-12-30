@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
@@ -15,24 +16,24 @@ import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 enum CoverStudioMode {
-  vinyl('黑胶唱机'),
+  vinyl('黑胶'),
   coverFlow('3D 画廊'),
-  standbyClock('极简时钟'),
-  galleryWall('封面画墙');
+  standbyClock('时钟'),
+  galleryWall('画墙');
 
   const CoverStudioMode(this.label);
   final String label;
 }
 
-/// Cross-Platform 4-Mode Cover Studio (`封面视界`) — Mobile Landscape, Tablet & PC:
-/// 1. `vinyl`        — Realistic spinning micro-groove vinyl platter + pivoting metallic tonearm
-/// 2. `coverFlow`    — Authentic Apple 3D Cover Flow with faded mirror reflection, gravity, drag, wheel & arrow keys
-/// 3. `standbyClock` — Apple StandBy 2-column desk clock with tabular digits & frosted Now Playing card
-/// 4. `galleryWall`  — Curated editorial album wall with cinematic vignette & floating glass hero pill
+/// Collector-Grade Industrial-Design 4-Mode Visual Stage (Native Part of MELUNE):
+/// 1. `vinyl`        — Brushed-metal plinth + physical square album sleeve with spinning micro-groove
+///                     vinyl sliding smoothly 48% out when playing + pivoting metallic tonearm w/ ruby LED
+/// 2. `coverFlow`    — Physical translucent acrylic CD Jewel Cases (ribbed spine + glass sweep + floor mirror)
+/// 3. `standbyClock` — Dual-style Desk Clock (`机械翻页` anodized split-flap hinged cards [default] | `极光数字`)
+///                     + frosted glass music card with live equalizer & lyrics
+/// 4. `galleryWall`  — 3-lane counter-drifting tilted parallax cover wall + cinematic vignette + glass showcase
 ///
-/// Uses `LayoutBuilder` across all 4 stages so `844×390` phone landscape, `1138×640` tablet,
-/// and `1360×840` PC never clip or overflow by even 1px.
-/// Set `showChrome: false` when hosted inside `PcImmersiveStage` to guarantee a single unified HUD.
+/// ZERO 60Hz full-stage `setState`: every animation drives a scoped `ValueNotifier` inside `RepaintBoundary`!
 class CoverStudioStage extends StatefulWidget {
   const CoverStudioStage({
     super.key,
@@ -61,23 +62,22 @@ class _CoverStudioStageState extends State<CoverStudioStage>
   late final Ticker _ticker;
   StreamSubscription<({double gx, double gy, double gz})>? _sensorSub;
 
-  // Filtered hardware gravity vector (m/s^2)
+  // Scoped 60fps ValueNotifiers (ZERO outer widget rebuilds per frame!)
+  final ValueNotifier<double> _vinylAngle = ValueNotifier<double>(0);
+  final ValueNotifier<double> _wallClock = ValueNotifier<double>(0);
+  final ValueNotifier<double> _railIndex = ValueNotifier<double>(0);
+  final ValueNotifier<Offset> _tilt = ValueNotifier<Offset>(Offset.zero);
+  final ValueNotifier<DateTime> _clockNow = ValueNotifier<DateTime>(DateTime.now());
+
   double _gx = 0;
   double _gy = 0;
-  double _smoothTiltX = 0;
-  double _smoothTiltY = 0;
-
-  // Vinyl rotation (radians) + 3D Cover Flow physics
-  double _vinylAngle = 0;
-  double _railIndex = 0;
   double _railVelocity = 0;
   bool _fingerDragging = false;
   bool _gravityDriftEnabled = true;
+  bool _flipClockStyle = true; // default: 机械翻页
   int _lastSyncedQueueIndex = -1;
   Duration _lastTick = Duration.zero;
 
-  // Clock ticker + HUD auto-hide
-  DateTime _now = DateTime.now();
   Timer? _clockTimer;
   Timer? _hudTimer;
   bool _showHud = true;
@@ -93,7 +93,7 @@ class _CoverStudioStageState extends State<CoverStudioStage>
       _gy = g.gy;
     });
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) _clockNow.value = DateTime.now();
     });
     if (widget.showChrome) _bumpHud();
   }
@@ -112,6 +112,11 @@ class _CoverStudioStageState extends State<CoverStudioStage>
     _sensorSub?.cancel();
     _clockTimer?.cancel();
     _hudTimer?.cancel();
+    _vinylAngle.dispose();
+    _wallClock.dispose();
+    _railIndex.dispose();
+    _tilt.dispose();
+    _clockNow.dispose();
     super.dispose();
   }
 
@@ -138,59 +143,65 @@ class _CoverStudioStageState extends State<CoverStudioStage>
         ? 0.016
         : ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.004, 0.05);
     _lastTick = elapsed;
+    if (!mounted) return;
+    final app = MeluneAppScope.maybeOf(context);
+    if (app == null) return;
 
-    final app = MeluneAppScope.of(context);
-    final isLandscape =
-        MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
-
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height;
     final rawX = isLandscape ? (_gy / 9.81) : (-_gx / 9.81);
     final rawY = isLandscape ? (-_gx / 9.81) : ((_gy - 5.5) / 9.81);
-    _smoothTiltX +=
-        (rawX.clamp(-1.0, 1.0) - _smoothTiltX) * (1 - math.exp(-10 * dt));
-    _smoothTiltY +=
-        (rawY.clamp(-1.0, 1.0) - _smoothTiltY) * (1 - math.exp(-10 * dt));
+    final curTilt = _tilt.value;
+    final nextTx = curTilt.dx + (rawX.clamp(-1.0, 1.0) - curTilt.dx) * (1 - math.exp(-10 * dt));
+    final nextTy = curTilt.dy + (rawY.clamp(-1.0, 1.0) - curTilt.dy) * (1 - math.exp(-10 * dt));
+    if ((nextTx - curTilt.dx).abs() > 0.0015 || (nextTy - curTilt.dy).abs() > 0.0015) {
+      _tilt.value = Offset(nextTx, nextTy);
+    }
 
-    // Classic 33⅓ RPM feels crisp visually around ~0.55 rad/s (11s per full turn)
     if (app.isPlaying) {
-      _vinylAngle = (_vinylAngle + dt * 0.56) % (math.pi * 2);
+      if (_mode == CoverStudioMode.vinyl) {
+        _vinylAngle.value = (_vinylAngle.value + dt * 0.56) % (math.pi * 2);
+      }
+      if (_mode == CoverStudioMode.galleryWall || _mode == CoverStudioMode.standbyClock) {
+        _wallClock.value += dt;
+      }
     }
 
     final tracks = _effectiveTracks(app);
     final maxIdx = math.max(0, tracks.length - 1).toDouble();
-
     if (_lastSyncedQueueIndex != app.currentIndex &&
         app.currentIndex >= 0 &&
         !_fingerDragging) {
       _lastSyncedQueueIndex = app.currentIndex;
-      _railIndex = app.currentIndex.toDouble().clamp(0.0, maxIdx);
+      _railIndex.value = app.currentIndex.toDouble().clamp(0.0, maxIdx);
       _railVelocity = 0;
     }
 
-    if (_mode == CoverStudioMode.coverFlow &&
-        !_fingerDragging &&
-        tracks.length > 1) {
-      final tiltMag = _smoothTiltX.abs();
+    if (_mode == CoverStudioMode.coverFlow && !_fingerDragging && tracks.length > 1) {
+      final tiltMag = _tilt.value.dx.abs();
+      var rIdx = _railIndex.value;
       if (_gravityDriftEnabled && tiltMag > 0.16) {
-        final effective = (tiltMag - 0.16) * _smoothTiltX.sign;
+        final effective = (tiltMag - 0.16) * _tilt.value.dx.sign;
         _railVelocity += effective * 7.6 * dt;
       } else {
-        final nearest = _railIndex.roundToDouble().clamp(0.0, maxIdx);
-        final dist = nearest - _railIndex;
+        final nearest = rIdx.roundToDouble().clamp(0.0, maxIdx);
+        final dist = nearest - rIdx;
         _railVelocity += dist * 16.5 * dt;
       }
       _railVelocity *= math.exp(-3.8 * dt);
       _railVelocity = _railVelocity.clamp(-5.5, 5.5);
-      _railIndex += _railVelocity * dt;
-      if (_railIndex < 0) {
-        _railIndex = 0;
+      rIdx += _railVelocity * dt;
+      if (rIdx < 0) {
+        rIdx = 0;
         _railVelocity = -_railVelocity * 0.25;
-      } else if (_railIndex > maxIdx) {
-        _railIndex = maxIdx;
+      } else if (rIdx > maxIdx) {
+        rIdx = maxIdx;
         _railVelocity = -_railVelocity * 0.25;
       }
+      if ((rIdx - _railIndex.value).abs() > 0.0005) {
+        _railIndex.value = rIdx;
+      }
     }
-
-    if (mounted) setState(() {});
   }
 
   List<Song> _effectiveTracks(MeluneAppState app) {
@@ -214,16 +225,26 @@ class _CoverStudioStageState extends State<CoverStudioStage>
     return lines.first.text;
   }
 
+  String _nextLyricText(MeluneAppState app) {
+    final lines = app.lyrics.lines;
+    if (lines.length < 2) return '';
+    final pos = app.interpolatedPositionMs + app.lyricOffsetFor(app.currentSong);
+    for (var i = lines.length - 1; i >= 0; i--) {
+      if (pos >= lines[i].startMs) {
+        return i + 1 < lines.length ? lines[i + 1].text : '';
+      }
+    }
+    return lines[1].text;
+  }
+
   void _stepCoverFlow(MeluneAppState app, List<Song> tracks, int delta) {
     if (tracks.length <= 1) return;
-    final target =
-        (_railIndex.round() + delta).clamp(0, tracks.length - 1);
+    final target = (_railIndex.value.round() + delta).clamp(0, tracks.length - 1);
     _railVelocity = 0;
-    _railIndex = target.toDouble();
+    _railIndex.value = target.toDouble();
     if (identical(tracks, app.queue) && target != app.currentIndex) {
       unawaited(app.playAtIndex(target));
     }
-    setState(() {});
   }
 
   @override
@@ -233,220 +254,350 @@ class _CoverStudioStageState extends State<CoverStudioStage>
     final tracks = _effectiveTracks(app);
     final currentSong =
         app.currentSong ?? (tracks.isNotEmpty ? tracks.first : null);
+    final glowColor = app.fluidColors.isNotEmpty
+        ? app.fluidColors.first
+        : const Color(0xFF6B96FF);
 
     return Surface(
       color: const Color(0x00000000),
       child: Focus(
-      onKeyEvent: (_, ev) {
-        if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-        if (_mode == CoverStudioMode.coverFlow) {
-          if (ev.logicalKey == LogicalKeyboardKey.arrowLeft) {
-            _stepCoverFlow(app, tracks, -1);
-            return KeyEventResult.handled;
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+          if (_mode == CoverStudioMode.coverFlow) {
+            if (ev.logicalKey == LogicalKeyboardKey.arrowLeft) {
+              _stepCoverFlow(app, tracks, -1);
+              return KeyEventResult.handled;
+            }
+            if (ev.logicalKey == LogicalKeyboardKey.arrowRight) {
+              _stepCoverFlow(app, tracks, 1);
+              return KeyEventResult.handled;
+            }
           }
-          if (ev.logicalKey == LogicalKeyboardKey.arrowRight) {
-            _stepCoverFlow(app, tracks, 1);
-            return KeyEventResult.handled;
-          }
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.showChrome ? _bumpHud : null,
-        child: Stack(
-          key: const ValueKey('cover_studio_stage'),
-          fit: StackFit.expand,
-          children: [
-            // Living GLSL Silk Fluid Backdrop + subtle cinematic contrast veil
-            if (widget.showChrome) ...[
-              RepaintBoundary(
-                child: MeluneFluidBackdrop(
-                  colors: app.fluidColors,
-                  animate: app.isPlaying,
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.showChrome ? _bumpHud : null,
+          child: Stack(
+            key: const ValueKey('cover_studio_stage'),
+            fit: StackFit.expand,
+            children: [
+              // Standalone backdrop (skipped when hosted inside NowPlayingStage / PcImmersiveStage)
+              if (widget.showChrome) ...[
+                RepaintBoundary(
+                  child: MeluneFluidBackdrop(
+                    colors: app.fluidColors,
+                    animate: app.isPlaying,
+                  ),
+                ),
+                const IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment.center,
+                        radius: 1.18,
+                        colors: [Color(0x36060812), Color(0x8A05070E)],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+
+              // Active Collector-Grade Visual Mode
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  widget.showChrome ? math.max(16.0, mediaPad.left + 8) : 20,
+                  widget.showChrome ? math.max(58.0, mediaPad.top + 54) : 14,
+                  widget.showChrome ? math.max(16.0, mediaPad.right + 8) : 20,
+                  widget.showChrome ? math.max(66.0, mediaPad.bottom + 62) : 50,
+                ),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeIn,
+                  child: switch (_mode) {
+                    CoverStudioMode.vinyl => _buildSleeveVinylStage(
+                        context,
+                        app,
+                        currentSong,
+                        glowColor,
+                      ),
+                    CoverStudioMode.coverFlow => _buildJewelCaseCoverFlow(
+                        context,
+                        app,
+                        tracks,
+                        glowColor,
+                      ),
+                    CoverStudioMode.standbyClock => _buildDualClockStage(
+                        context,
+                        app,
+                        currentSong,
+                        glowColor,
+                      ),
+                    CoverStudioMode.galleryWall => _buildParallaxGalleryWall(
+                        context,
+                        app,
+                        tracks,
+                        currentSong,
+                        glowColor,
+                      ),
+                  },
                 ),
               ),
-              const IgnorePointer(
-                child: ColoredBox(color: Color(0x4A060810)),
-              ),
-            ],
 
-            // Responsive Layout Stage (strictly bounded for zero clipping at 844x390 .. 4K)
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final topReserve =
-                    widget.showChrome ? (mediaPad.top + 56.0) : 72.0;
-                final bottomReserve =
-                    widget.showChrome ? (math.max(12.0, mediaPad.bottom) + 64.0) : 96.0;
-                final safeConstraints = BoxConstraints.tightFor(
-                  width: constraints.maxWidth,
-                  height: math.max(
-                    160.0,
-                    constraints.maxHeight - topReserve - bottomReserve,
-                  ),
-                );
-                return Padding(
-                  padding: EdgeInsets.only(
-                    top: topReserve,
-                    bottom: bottomReserve,
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 320),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: switch (_mode) {
-                      CoverStudioMode.vinyl => _buildVinylStage(
-                          context,
-                          app,
-                          currentSong,
-                          safeConstraints,
-                        ),
-                      CoverStudioMode.coverFlow => _buildCoverFlowStage(
-                          context,
-                          app,
-                          tracks,
-                          safeConstraints,
-                        ),
-                      CoverStudioMode.standbyClock => _buildStandbyClockStage(
-                          context,
-                          app,
-                          currentSong,
-                          safeConstraints,
-                        ),
-                      CoverStudioMode.galleryWall => _buildGalleryWallStage(
-                          context,
-                          app,
-                          tracks,
-                          currentSong,
-                          safeConstraints,
-                        ),
-                    },
-                  ),
-                );
-              },
-            ),
-
-            // Auto-hiding Top Liquid Glass Chrome (only when standalone / mobile!)
-            if (widget.showChrome)
-              Positioned(
-                left: math.max(14.0, mediaPad.left + 10),
-                right: math.max(14.0, mediaPad.right + 10),
-                top: mediaPad.top + 8,
-                child: AnimatedOpacity(
-                  opacity: _showHud ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 240),
-                  child: IgnorePointer(
-                    ignoring: !_showHud,
-                    child: Row(
-                      children: [
-                        AppleGlassCircleButton(
-                          icon: widget.embeddedLandscape
-                              ? CupertinoIcons.chevron_down
-                              : CupertinoIcons.chevron_back,
-                          size: 36,
-                          iconSize: 17,
-                          onArtwork: true,
-                          onTap: widget.onExit,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 380),
-                              child: AppleGlassSegmentBar<CoverStudioMode>(
-                                value: _mode,
-                                onArtwork: true,
-                                onChanged: _setMode,
-                                segments: const [
-                                  (CoverStudioMode.vinyl, '黑胶'),
-                                  (CoverStudioMode.coverFlow, '3D 画廊'),
-                                  (CoverStudioMode.standbyClock, '时钟'),
-                                  (CoverStudioMode.galleryWall, '画墙'),
-                                ],
-                              ),
+              // Standalone Chrome HUD (hidden when hosted in unified NowPlayingStage / PcImmersiveStage)
+              if (widget.showChrome) ...[
+                Positioned(
+                  left: math.max(18.0, mediaPad.left + 10),
+                  right: math.max(18.0, mediaPad.right + 10),
+                  top: math.max(12.0, mediaPad.top + 6),
+                  child: AnimatedOpacity(
+                    opacity: _showHud ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: IgnorePointer(
+                      ignoring: !_showHud,
+                      child: Row(
+                        children: [
+                          AppleGlassCircleButton(
+                            icon: CupertinoIcons.chevron_down,
+                            size: 36,
+                            iconSize: 16,
+                            onArtwork: true,
+                            onTap: widget.onExit,
+                          ),
+                          const Spacer(),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 336),
+                            child: AppleGlassSegmentBar<CoverStudioMode>(
+                              value: _mode,
+                              onArtwork: true,
+                              onChanged: _setMode,
+                              segments: [
+                                (CoverStudioMode.vinyl, context.tr('stage.vinyl', '黑胶')),
+                                (CoverStudioMode.coverFlow, context.tr('stage.coverFlow', '3D 画廊')),
+                                (CoverStudioMode.standbyClock, context.tr('stage.standbyClock', '时钟')),
+                                (CoverStudioMode.galleryWall, context.tr('stage.galleryWall', '画墙')),
+                              ],
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        if (_mode == CoverStudioMode.coverFlow)
-                          AppleGlassCircleButton(
-                            icon: _gravityDriftEnabled
-                                ? CupertinoIcons.compass_fill
-                                : CupertinoIcons.compass,
-                            size: 36,
-                            iconSize: 17,
-                            onArtwork: true,
-                            active: _gravityDriftEnabled,
-                            onTap: () {
-                              MeluneNativeSystem.instance.haptic('selection');
-                              setState(
+                          const Spacer(),
+                          if (_mode == CoverStudioMode.coverFlow)
+                            AppleGlassCircleButton(
+                              icon: CupertinoIcons.compass_fill,
+                              size: 36,
+                              iconSize: 16,
+                              onArtwork: true,
+                              active: _gravityDriftEnabled,
+                              onTap: () => setState(
                                 () => _gravityDriftEnabled = !_gravityDriftEnabled,
-                              );
-                              app.showToast(
-                                _gravityDriftEnabled
-                                    ? '已开启重力感应滑动'
-                                    : '已切换为手动拨动',
-                              );
-                              _bumpHud();
-                            },
-                          )
-                        else
-                          const SizedBox(width: 36),
+                              ),
+                            )
+                          else
+                            const SizedBox(width: 36),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: math.max(18.0, mediaPad.left + 10),
+                  right: math.max(18.0, mediaPad.right + 10),
+                  bottom: math.max(10.0, mediaPad.bottom + 8),
+                  child: AnimatedOpacity(
+                    opacity: _showHud ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: IgnorePointer(
+                      ignoring: !_showHud,
+                      child: Center(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppleGlassCircleButton(
+                              icon: CupertinoIcons.backward_fill,
+                              size: 38,
+                              iconSize: 17,
+                              onArtwork: true,
+                              onTap: app.previousTrack,
+                            ),
+                            const SizedBox(width: 14),
+                            AppleGlassCircleButton(
+                              icon: app.isPlaying
+                                  ? CupertinoIcons.pause_fill
+                                  : CupertinoIcons.play_fill,
+                              size: 46,
+                              iconSize: 21,
+                              onArtwork: true,
+                              active: true,
+                              onTap: app.togglePlay,
+                            ),
+                            const SizedBox(width: 14),
+                            AppleGlassCircleButton(
+                              icon: CupertinoIcons.forward_fill,
+                              size: 38,
+                              iconSize: 17,
+                              onArtwork: true,
+                              onTap: app.nextTrack,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================================
+  // MODE 1: PHYSICAL SLEEVE PULL-OUT VINYL TURNTABLE PLINTH
+  // ============================================================================
+  Widget _buildSleeveVinylStage(
+    BuildContext context,
+    MeluneAppState app,
+    Song? song,
+    Color glowColor,
+  ) {
+    final coverUrl = app.activeDisplayCoverUrl.isNotEmpty
+        ? app.activeDisplayCoverUrl
+        : (song?.hdCoverUrl ?? '');
+
+    return LayoutBuilder(
+      key: const ValueKey('stage_vinyl_sleeve'),
+      builder: (_, box) {
+        final wide = box.maxWidth >= 540;
+        final compactH = box.maxHeight < 310;
+        final sleeveSize = wide
+            ? math.min(box.maxWidth * 0.29, box.maxHeight * 0.78).clamp(132.0, 290.0)
+            : math.min(box.maxWidth * 0.56, box.maxHeight * 0.44).clamp(136.0, 236.0);
+        final discSize = sleeveSize * 0.94;
+        // Vinyl slides smoothly 48% out to the right when playing, retracts gently to 30% when paused!
+        final pullFactor = app.isPlaying ? 0.48 : 0.30;
+        final totalUnitW = sleeveSize + discSize * 0.52 + 22;
+
+        final sleeveUnit = SizedBox(
+          width: totalUnitW,
+          height: sleeveSize + 24,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.centerLeft,
+            children: [
+              // Brushed Dark Anodized Plinth Shadow Pad
+              Positioned(
+                left: 8,
+                right: 10,
+                top: 8,
+                bottom: 8,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(24),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        const Color(0x36FFFFFF),
+                        const Color(0x180B0E18),
                       ],
+                    ),
+                    border: Border.all(
+                      color: const Color(0x28FFFFFF),
+                      width: 0.85,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: glowColor.withValues(alpha: 0.26),
+                        blurRadius: 42,
+                        spreadRadius: -4,
+                        offset: const Offset(0, 14),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Spinning Micro-Groove Vinyl Sliding Out from Sleeve
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutCubic,
+                left: 16 + sleeveSize * pullFactor,
+                top: (sleeveSize + 24 - discSize) / 2,
+                width: discSize,
+                height: discSize,
+                child: RepaintBoundary(
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _vinylAngle,
+                    builder: (_, angle, _) => RealisticVinylTurntable(
+                      coverUrl: coverUrl,
+                      angle: angle,
+                      isPlaying: app.isPlaying,
+                      size: discSize,
+                      glowColor: glowColor,
+                      showTonearm: true,
                     ),
                   ),
                 ),
               ),
-
-            // Auto-hiding Bottom Floating Mini Transport (only when standalone / mobile!)
-            if (widget.showChrome && currentSong != null)
+              // Physical Matte-Cardboard Square Album Sleeve on Left
               Positioned(
-                left: 20,
-                right: 20,
-                bottom: math.max(10.0, mediaPad.bottom + 6),
-                child: AnimatedOpacity(
-                  opacity: _showHud ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 240),
-                  child: IgnorePointer(
-                    ignoring: !_showHud,
-                    child: Center(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                left: 14,
+                top: 12,
+                width: sleeveSize,
+                height: sleeveSize,
+                child: GestureDetector(
+                  onTap: app.togglePlay,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0xAA000000),
+                          blurRadius: 28,
+                          offset: Offset(10, 10),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          AppleGlassCircleButton(
-                            icon: CupertinoIcons.backward_fill,
-                            size: 38,
-                            iconSize: 16,
-                            onArtwork: true,
-                            onTap: () {
-                              _bumpHud();
-                              app.previousTrack();
-                            },
+                          MeluneArtwork(
+                            url: coverUrl,
+                            size: sleeveSize,
+                            radius: 14,
                           ),
-                          const SizedBox(width: 14),
-                          AppleGlassCircleButton(
-                            icon: app.isPlaying
-                                ? CupertinoIcons.pause_fill
-                                : CupertinoIcons.play_fill,
-                            size: 46,
-                            iconSize: 21,
-                            onArtwork: true,
-                            active: true,
-                            onTap: () {
-                              _bumpHud();
-                              app.togglePlay();
-                            },
+                          // Subtle physical cardboard sleeve spine & opening highlight
+                          IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  stops: const [0.0, 0.04, 0.08, 0.94, 1.0],
+                                  colors: const [
+                                    Color(0x52000000),
+                                    Color(0x36FFFFFF),
+                                    Color(0x00000000),
+                                    Color(0x00000000),
+                                    Color(0x4A000000),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 14),
-                          AppleGlassCircleButton(
-                            icon: CupertinoIcons.forward_fill,
-                            size: 38,
-                            iconSize: 16,
-                            onArtwork: true,
-                            onTap: () {
-                              _bumpHud();
-                              app.nextTrack();
-                            },
+                          // Fine top paper sheen edge
+                          IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0x32FFFFFF),
+                                  width: 0.9,
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -454,1027 +605,1434 @@ class _CoverStudioStageState extends State<CoverStudioStage>
                   ),
                 ),
               ),
-          ],
-        ),
-      ),
-    ),
-    );
-  }
-
-  // ==================== MODE 1: REALISTIC SPINNING VINYL + METALLIC TONEARM ====================
-  Widget _buildVinylStage(
-    BuildContext context,
-    MeluneAppState app,
-    Song? song,
-    BoxConstraints box,
-  ) {
-    final w = box.maxWidth;
-    final h = box.maxHeight;
-    final isWide = w > h * 1.15;
-    final lyricLine = _activeLyricText(app);
-    final accent = app.fluidColors.isNotEmpty
-        ? app.fluidColors.first
-        : const Color(0xFF6B96FF);
-
-    if (isWide) {
-      final platterSize = math.min(h * 0.90, w * 0.38).clamp(150.0, 340.0);
-      final compact = h < 310;
-      return Center(
-        key: const ValueKey('cover_studio_vinyl_wide'),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1020),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: compact ? 24 : 44),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                RealisticVinylTurntable(
-                  coverUrl: app.activeDisplayCoverUrl,
-                  angle: _vinylAngle,
-                  isPlaying: app.isPlaying,
-                  size: platterSize,
-                  glowColor: accent,
-                ),
-                SizedBox(width: compact ? 28 : 52),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0x22FFFFFF),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: const Color(0x36FFFFFF),
-                            width: 0.7,
-                          ),
-                        ),
-                        child: Text(
-                          app.audioSpec.displayLabel.isNotEmpty
-                              ? 'VINYL STUDIO · ${app.audioSpec.displayLabel}'
-                              : 'VINYL STUDIO · 33⅓ RPM',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
-                            color: Color(0xE0FFFFFF),
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: compact ? 8 : 14),
-                      Text(
-                        song?.title ?? '等待播放',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: compact ? 22 : 30,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
-                          height: 1.15,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        song == null
-                            ? '打开任意歌单点亮黑胶唱机'
-                            : '${song.artist}${song.album.isNotEmpty ? ' · ${song.album}' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: compact ? 13.5 : 16,
-                          fontWeight: FontWeight.w500,
-                          color: const Color(0xBDFFFFFF),
-                        ),
-                      ),
-                      if (lyricLine.isNotEmpty) ...[
-                        SizedBox(height: compact ? 12 : 20),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0x1CFFFFFF),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: const Color(0x2AFFFFFF),
-                              width: 0.7,
-                            ),
-                          ),
-                          child: Text(
-                            lyricLine,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: compact ? 14 : 16.5,
-                              fontWeight: FontWeight.w700,
-                              height: 1.35,
-                              color: const Color(0xF5FFFFFF),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    // Portrait layout
-    final platterSize = math.min(w * 0.72, h * 0.56).clamp(180.0, 310.0);
-    return Center(
-      key: const ValueKey('cover_studio_vinyl_portrait'),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            RealisticVinylTurntable(
-              coverUrl: app.activeDisplayCoverUrl,
-              angle: _vinylAngle,
-              isPlaying: app.isPlaying,
-              size: platterSize,
-              glowColor: accent,
-            ),
-            const SizedBox(height: 20),
-            Text(
-              song?.title ?? '等待播放',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              song?.artist ?? 'MELUNE VINYL STUDIO',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 14.5,
-                color: Color(0xBBFFFFFF),
-              ),
-            ),
-            if (lyricLine.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                lyricLine,
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xE0FFFFFF),
-                ),
-              ),
             ],
-          ],
-        ),
-      ),
-    );
-  }
+          ),
+        );
 
-  // ==================== MODE 2: AUTHENTIC 3D COVER FLOW WITH MIRROR REFLECTION ====================
-  Widget _buildCoverFlowStage(
-    BuildContext context,
-    MeluneAppState app,
-    List<Song> tracks,
-    BoxConstraints box,
-  ) {
-    if (tracks.isEmpty) {
-      return const Center(
-        child: Text(
-          '播放任意歌曲开启 3D 画廊视界',
-          style: TextStyle(fontSize: 15, color: Color(0xCCFFFFFF)),
-        ),
-      );
-    }
-
-    final w = box.maxWidth;
-    final h = box.maxHeight;
-    final compact = h < 310;
-    final captionHeight = compact ? 52.0 : 80.0;
-    final reflectionFraction = compact ? 0.22 : 0.28;
-    final availForDeck = math.max(120.0, h - captionHeight - 10.0);
-    final coverSize = math
-        .min(
-          availForDeck / (1.0 + reflectionFraction + 0.08),
-          w * (w > h ? 0.36 : 0.62),
-        )
-        .clamp(112.0, 290.0);
-    final reflectionHeight = coverSize * reflectionFraction;
-    final deckHeight = coverSize + reflectionHeight + 10.0;
-
-    final focusedIdx = _railIndex.round().clamp(0, tracks.length - 1);
-    final focusedSong = tracks[focusedIdx];
-    final lyricLine = _activeLyricText(app);
-
-    final visibleIndices = <int>[];
-    for (var i = math.max(0, focusedIdx - 3);
-        i <= math.min(tracks.length - 1, focusedIdx + 3);
-        i++) {
-      visibleIndices.add(i);
-    }
-    visibleIndices.sort(
-      (a, b) => (b - _railIndex).abs().compareTo((a - _railIndex).abs()),
-    );
-
-    return Listener(
-      key: const ValueKey('cover_studio_flow'),
-      onPointerSignal: (ev) {
-        if (ev is PointerScrollEvent && tracks.length > 1) {
-          final step = (ev.scrollDelta.dy + ev.scrollDelta.dx) > 0 ? 1 : -1;
-          _stepCoverFlow(app, tracks, step);
-        }
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: (_) {
-          _fingerDragging = true;
-          _railVelocity = 0;
-          _bumpHud();
-        },
-        onHorizontalDragUpdate: (d) {
-          _railIndex = (_railIndex - d.delta.dx / (coverSize * 0.72))
-              .clamp(0.0, math.max(0, tracks.length - 1).toDouble());
-        },
-        onHorizontalDragEnd: (d) {
-          _fingerDragging = false;
-          final vx = -(d.primaryVelocity ?? 0) / (coverSize * 1.1);
-          _railVelocity = vx.clamp(-5.0, 5.0);
-          final targetIdx = (_railIndex + _railVelocity * 0.14)
-              .round()
-              .clamp(0, tracks.length - 1);
-          if (targetIdx != app.currentIndex && identical(tracks, app.queue)) {
-            unawaited(app.playAtIndex(targetIdx));
-          }
-          _bumpHud();
-        },
-        onHorizontalDragCancel: () => _fingerDragging = false,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: w,
-              height: deckHeight,
-              child: Stack(
-                alignment: Alignment.topCenter,
-                children: [
-                  for (final idx in visibleIndices)
-                    _buildCoverFlowCard(
-                      song: tracks[idx],
-                      delta: idx - _railIndex,
-                      coverSize: coverSize,
-                      reflectionHeight: reflectionHeight,
-                      onTap: () {
-                        _bumpHud();
-                        if (idx == focusedIdx) {
-                          if (app.queue.isEmpty) {
-                            unawaited(app.playQueue(tracks, idx));
-                          } else if (idx == app.currentIndex) {
-                            unawaited(app.togglePlay());
-                          } else {
-                            unawaited(app.playAtIndex(idx));
-                          }
-                        } else {
-                          MeluneNativeSystem.instance.haptic('selection');
-                          _railVelocity = 0;
-                          _railIndex = idx.toDouble();
-                          if (identical(tracks, app.queue)) {
-                            unawaited(app.playAtIndex(idx));
-                          } else {
-                            unawaited(app.playQueue(tracks, idx));
-                          }
-                        }
-                      },
-                    ),
-                ],
-              ),
-            ),
-            SizedBox(height: compact ? 4 : 10),
-            SizedBox(
-              height: captionHeight,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      focusedSong.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: compact ? 16.5 : 21,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.35,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      focusedSong.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: compact ? 12 : 14,
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xBDFFFFFF),
-                      ),
-                    ),
-                    if (!compact && lyricLine.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        lyricLine,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xDCFFFFFF),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCoverFlowCard({
-    required Song song,
-    required double delta,
-    required double coverSize,
-    required double reflectionHeight,
-    required VoidCallback onTap,
-  }) {
-    final absD = delta.abs().clamp(0.0, 3.0);
-    final dx = delta * (coverSize * 0.66) + _smoothTiltX * (14.0 - absD * 3.0);
-    final dy = _smoothTiltY * 8.0 + absD * 4.0;
-    final scale = (1.0 - absD * 0.16).clamp(0.56, 1.0);
-    final opacity = (1.0 - absD * 0.27).clamp(0.18, 1.0);
-    final yaw = (-delta * 0.58 + _smoothTiltX * 0.22).clamp(-1.05, 1.05);
-    final pitch = (-_smoothTiltY * 0.16).clamp(-0.24, 0.24);
-    final sheenAlignX = (_smoothTiltX * 1.4 - delta * 0.4).clamp(-1.4, 1.4);
-    final radius = (coverSize * 0.085).clamp(12.0, 22.0);
-
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, 0.00145)
-      ..translateByDouble(dx, dy, -absD * 92.0, 1.0)
-      ..rotateY(yaw)
-      ..rotateX(pitch)
-      ..scaleByDouble(scale, scale, 1.0, 1.0);
-
-    return Transform(
-      alignment: Alignment.center,
-      transform: matrix,
-      child: Opacity(
-        opacity: opacity,
-        child: GestureDetector(
-          onTap: onTap,
+        final editorialCard = Container(
+          padding: EdgeInsets.all(compactH ? 14 : 20),
+          decoration: BoxDecoration(
+            color: const Color(0x30101422),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: const Color(0x30FFFFFF), width: 0.85),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment:
+                wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             children: [
-              // Main Cover Sleeve with Specular Glass Sheen
-              Container(
-                width: coverSize,
-                height: coverSize,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radius),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0x88000000),
-                      blurRadius: 32 - absD * 6,
-                      offset: Offset(-_smoothTiltX * 10, 14),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: app.isPlaying
+                          ? const Color(0xFF30D158)
+                          : const Color(0x88FFFFFF),
+                      shape: BoxShape.circle,
                     ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(radius),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      MeluneArtwork(
-                        url: song.hdCoverUrl,
-                        size: coverSize,
-                        radius: radius,
-                      ),
-                      IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment(sheenAlignX - 0.85, -1.0),
-                              end: Alignment(sheenAlignX + 0.85, 1.0),
-                              colors: const [
-                                Color(0x00FFFFFF),
-                                Color(0x28FFFFFF),
-                                Color(0x00FFFFFF),
-                              ],
-                              stops: const [0.35, 0.50, 0.65],
-                            ),
-                          ),
-                        ),
-                      ),
-                      IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(radius),
-                            border: Border.all(
-                              color: const Color(0x42FFFFFF),
-                              width: 0.9,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
+                  const SizedBox(width: 7),
+                  Text(
+                    app.isPlaying ? 'NOW SPINNING · 33.3 RPM' : 'TURNTABLE STANDBY',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.4,
+                      color: Color(0xB8FFFFFF),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: compactH ? 6 : 10),
+              Text(
+                song?.title ?? context.tr('common.waitingPlay', '弥音 · 等待播放'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: wide ? TextAlign.left : TextAlign.center,
+                style: TextStyle(
+                  fontSize: compactH ? 20 : 25,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                  height: 1.18,
+                  color: const Color(0xFFFFFFFF),
                 ),
               ),
               const SizedBox(height: 4),
-              // Authentic Faded Mirror Floor Reflection
-              IgnorePointer(
-                child: ClipRect(
-                  child: SizedBox(
-                    width: coverSize,
-                    height: reflectionHeight,
-                    child: ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (rect) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0x54FFFFFF),
-                          Color(0x16FFFFFF),
-                          Color(0x00FFFFFF),
-                        ],
-                        stops: [0.0, 0.52, 1.0],
-                      ).createShader(rect),
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: Transform(
-                          alignment: Alignment.center,
-                          transform: Matrix4.diagonal3Values(1.0, -1.0, 1.0),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(radius),
-                            child: MeluneArtwork(
-                              url: song.hdCoverUrl,
-                              size: coverSize,
-                              radius: radius,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+              Text(
+                song == null
+                    ? 'MELUNE HI-FI'
+                    : '${song.artist}${song.album.isNotEmpty ? ' · ${song.album}' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: compactH ? 13 : 14.5,
+                  color: const Color(0xC2FFFFFF),
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ==================== MODE 3: APPLE STANDBY DESK CLOCK ====================
-  Widget _buildStandbyClockStage(
-    BuildContext context,
-    MeluneAppState app,
-    Song? song,
-    BoxConstraints box,
-  ) {
-    final w = box.maxWidth;
-    final h = box.maxHeight;
-    final isWide = w > h * 1.15;
-    final hh = _now.hour.toString().padLeft(2, '0');
-    final mm = _now.minute.toString().padLeft(2, '0');
-    final ss = _now.second.toString().padLeft(2, '0');
-    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-    final dateStr =
-        '${_now.month}月${_now.day}日 · ${weekdays[_now.weekday - 1]}';
-    final lyricLine = _activeLyricText(app);
-    final durMs = app.effectiveDurationMs;
-
-    if (isWide) {
-      final compact = h < 300;
-      final clockSize = (math.min(h * 0.48, w * 0.14)).clamp(62.0, 136.0);
-      final coverDim = (math.min(h * 0.34, 88.0)).clamp(52.0, 88.0);
-      return Center(
-        key: const ValueKey('cover_studio_clock_wide'),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: compact ? 24 : 44),
-            child: Transform.translate(
-              offset: Offset(_smoothTiltX * 10, _smoothTiltY * 7),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // Left: StandBy Giant Tabular Clock
-                  Expanded(
-                    flex: 52,
+              SizedBox(height: compactH ? 8 : 14),
+              // Live frosted 2-line lyric preview
+              ValueListenableBuilder<String>(
+                valueListenable: app.liveLyricNotifier,
+                builder: (_, _, _) {
+                  final cur = _activeLyricText(app);
+                  final next = _nextLyricText(app);
+                  if (cur.isEmpty) return const SizedBox.shrink();
+                  return Container(
+                    width: double.infinity,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: compactH ? 7 : 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x22FFFFFF),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0x24FFFFFF),
+                        width: 0.7,
+                      ),
+                    ),
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: wide
+                          ? CrossAxisAlignment.start
+                          : CrossAxisAlignment.center,
                       children: [
                         Text(
-                          dateStr,
+                          cur,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: compact ? 13 : 16,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 1.6,
-                            color: const Color(0xBAFFFFFF),
+                            fontSize: compactH ? 13.5 : 15,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFFFFFFFF),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Text(
-                                '$hh:$mm',
-                                style: TextStyle(
-                                  fontSize: clockSize,
-                                  fontWeight: FontWeight.w200,
-                                  letterSpacing: -4.0,
-                                  height: 0.98,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                  color: const Color(0xFAFFFFFF),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                ss,
-                                style: TextStyle(
-                                  fontSize: clockSize * 0.28,
-                                  fontWeight: FontWeight.w300,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                  color: const Color(0x99FFFFFF),
-                                ),
-                              ),
-                            ],
+                        if (next.isNotEmpty && !compactH) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            next,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0x88FFFFFF),
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
-                  ),
-                  SizedBox(width: compact ? 20 : 36),
-                  // Right: Frosted Glass Now Playing StandBy Card
-                  Expanded(
-                    flex: 48,
-                    child: Container(
-                      padding: EdgeInsets.all(compact ? 14 : 20),
-                      decoration: BoxDecoration(
-                        color: const Color(0x24FFFFFF),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: const Color(0x38FFFFFF),
-                          width: 0.85,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x44000000),
-                            blurRadius: 32,
-                            offset: Offset(0, 14),
-                          ),
-                        ],
+                  );
+                },
+              ),
+              SizedBox(height: compactH ? 8 : 12),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: glowColor.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: glowColor.withValues(alpha: 0.6),
+                        width: 0.7,
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              MeluneArtwork(
-                                url: app.activeDisplayCoverUrl,
-                                size: coverDim,
-                                radius: 14,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      song?.title ?? '弥音 · StandBy',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: compact ? 15.5 : 18.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      song?.artist ?? '等待播放音乐',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: compact ? 12 : 13.5,
-                                        color: const Color(0xBDFFFFFF),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (lyricLine.isNotEmpty) ...[
-                            SizedBox(height: compact ? 10 : 14),
-                            Text(
-                              lyricLine,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: compact ? 13 : 15,
-                                fontWeight: FontWeight.w600,
-                                height: 1.35,
-                                color: const Color(0xECFFFFFF),
-                              ),
-                            ),
-                          ],
-                          SizedBox(height: compact ? 10 : 14),
-                          ValueListenableBuilder<int>(
-                            valueListenable: app.positionMsNotifier,
-                            builder: (_, posMs, _) {
-                              final ratio = durMs > 0
-                                  ? (posMs / durMs).clamp(0.0, 1.0)
-                                  : 0.0;
-                              return ClipRRect(
-                                borderRadius: BorderRadius.circular(99),
-                                child: SizedBox(
-                                  height: 4,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      const ColoredBox(color: Color(0x2EFFFFFF)),
-                                      FractionallySizedBox(
-                                        alignment: Alignment.centerLeft,
-                                        widthFactor: ratio,
-                                        child: const ColoredBox(
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
+                    ),
+                    child: Text(
+                      app.audioSpec.displayLabel.isNotEmpty
+                          ? app.audioSpec.displayLabel
+                          : app.activeQuality.label,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                        color: Color(0xF0FFFFFF),
                       ),
                     ),
                   ),
                 ],
               ),
+            ],
+          ),
+        );
+
+        if (wide) {
+          return Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: math.min(box.maxWidth, 980),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    sleeveUnit,
+                    const SizedBox(width: 30),
+                    Expanded(child: editorialCard),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: box.maxWidth,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  sleeveUnit,
+                  const SizedBox(height: 14),
+                  editorialCard,
+                ],
+              ),
             ),
           ),
+        );
+      },
+    );
+  }
+
+  // ============================================================================
+  // MODE 2: 3D PHYSICAL ACRYLIC CD JEWEL CASE COVER FLOW
+  // ============================================================================
+  Widget _buildJewelCaseCoverFlow(
+    BuildContext context,
+    MeluneAppState app,
+    List<Song> tracks,
+    Color glowColor,
+  ) {
+    if (tracks.isEmpty) {
+      return Center(
+        key: const ValueKey('stage_cd_empty'),
+        child: Text(
+          context.tr('common.tapToPlay', '点击曲目开始高解析聆听'),
+          style: const TextStyle(fontSize: 15, color: Color(0xA6FFFFFF)),
         ),
       );
     }
 
-    // Portrait StandBy Clock
-    return Center(
-      key: const ValueKey('cover_studio_clock_portrait'),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              dateStr,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.8,
-                color: Color(0xB8FFFFFF),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  '$hh:$mm',
-                  style: const TextStyle(
-                    fontSize: 92,
-                    fontWeight: FontWeight.w200,
-                    letterSpacing: -3.5,
-                    height: 1.0,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    color: Color(0xF6FFFFFF),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  ss,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w300,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    color: Color(0x99FFFFFF),
-                  ),
-                ),
-              ],
-            ),
-            if (song != null) ...[
-              const SizedBox(height: 24),
-              Container(
-                padding: const EdgeInsets.fromLTRB(10, 8, 16, 8),
-                decoration: BoxDecoration(
-                  color: const Color(0x28FFFFFF),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: const Color(0x36FFFFFF),
-                    width: 0.7,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    MeluneArtwork(url: song.coverUrl, size: 36, circular: true),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            song.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                          Text(
-                            song.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: Color(0xB8FFFFFF),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (lyricLine.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text(
-                  lyricLine,
-                  maxLines: 2,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xE8FFFFFF),
-                  ),
-                ),
-              ],
-            ],
-          ],
-        ),
-      ),
-    );
-  }
+    return LayoutBuilder(
+      key: const ValueKey('stage_cd_coverflow'),
+      builder: (_, box) {
+        final w = box.maxWidth;
+        final h = box.maxHeight;
+        final caseH = math.min(h * 0.56, w * 0.34).clamp(112.0, 268.0);
+        final caseW = caseH * 1.11; // Realistic CD Jewel Case 142×125 aspect ratio!
+        final spacing = caseW * 0.52;
+        final reflectionH = (caseH * 0.28).clamp(24.0, 74.0);
 
-  // ==================== MODE 4: EDITORIAL VIGNETTE GALLERY WALL ====================
-  Widget _buildGalleryWallStage(
-    BuildContext context,
-    MeluneAppState app,
-    List<Song> tracks,
-    Song? song,
-    BoxConstraints box,
-  ) {
-    final pool = <Song>[
-      ...tracks,
-      ...app.recentPlays,
-      ...app.dailySongs,
-      ...app.newSongs,
-    ];
-    final seen = <String>{};
-    final unique = <Song>[];
-    for (final s in pool) {
-      if (s.coverUrl.isEmpty) continue;
-      if (seen.add(s.coverUrl)) unique.add(s);
-      if (unique.length >= 24) break;
-    }
-    if (unique.isEmpty && song != null) {
-      unique.add(song);
-    }
-
-    final w = box.maxWidth;
-    final h = box.maxHeight;
-    final compact = h < 310;
-    final cols = w > h ? 6 : 3;
-    final wallCount = cols * 4;
-    final lyricLine = _activeLyricText(app);
-    final heroCover = math.min(h * 0.44, 154.0).clamp(84.0, 154.0);
-
-    return Stack(
-      key: const ValueKey('cover_studio_gallery_wall'),
-      fit: StackFit.expand,
-      children: [
-        // Subtle parallax tilted album cover wall (ZERO ugly solid-color mosaic!)
-        ClipRect(
-          child: Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.identity()
-              ..setEntry(3, 2, 0.001)
-              ..scaleByDouble(1.12, 1.12, 1.0, 1.0)
-              ..translateByDouble(_smoothTiltX * 14, _smoothTiltY * 10, 0, 1.0)
-              ..rotateZ(-0.045),
-            child: Opacity(
-              opacity: 0.48,
-              child: GridView.builder(
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(10),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                ),
-                itemCount: wallCount,
-                itemBuilder: (_, i) {
-                  if (unique.isEmpty) {
-                    return DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        color: const Color(0x1EFFFFFF),
-                      ),
-                    );
+        return Listener(
+          onPointerSignal: (sig) {
+            if (sig is PointerScrollEvent && tracks.length > 1) {
+              final delta = sig.scrollDelta.dy > 0 ? 1 : -1;
+              _stepCoverFlow(app, tracks, delta);
+            }
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (_) {
+              _fingerDragging = true;
+              _railVelocity = 0;
+            },
+            onHorizontalDragUpdate: (d) {
+              if (tracks.length <= 1) return;
+              final next = (_railIndex.value - d.delta.dx / (caseW * 0.65))
+                  .clamp(0.0, (tracks.length - 1).toDouble());
+              _railIndex.value = next;
+              _railVelocity = (-d.delta.dx / math.max(120.0, caseW)) * 12.0;
+            },
+            onHorizontalDragEnd: (_) {
+              _fingerDragging = false;
+              final target = _railIndex.value.round().clamp(0, tracks.length - 1);
+              if (identical(tracks, app.queue) && target != app.currentIndex) {
+                unawaited(app.playAtIndex(target));
+              }
+            },
+            onHorizontalDragCancel: () => _fingerDragging = false,
+            child: RepaintBoundary(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _railIndex,
+                builder: (_, rIdx, _) {
+                  final centerIdx = rIdx.round().clamp(0, tracks.length - 1);
+                  final focused = tracks[centerIdx];
+                  final visible = <int>[];
+                  for (var i = math.max(0, centerIdx - 3);
+                      i <= math.min(tracks.length - 1, centerIdx + 3);
+                      i++) {
+                    visible.add(i);
                   }
-                  final item = unique[i % unique.length];
-                  return GestureDetector(
-                    onTap: () {
-                      MeluneNativeSystem.instance.haptic('light');
-                      unawaited(app.playQueue(unique, i % unique.length));
-                    },
-                    child: MeluneArtwork(
-                      url: item.coverUrl,
-                      size: 160,
-                      radius: 14,
-                    ),
+                  visible.sort(
+                    (a, b) => (b - rIdx).abs().compareTo((a - rIdx).abs()),
+                  );
+
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: w,
+                        height: caseH + reflectionH + 14,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.topCenter,
+                          children: [
+                            for (final i in visible)
+                              _buildJewelCaseItem(
+                                app: app,
+                                tracks: tracks,
+                                index: i,
+                                offset: i - rIdx,
+                                caseW: caseW,
+                                caseH: caseH,
+                                spacing: spacing,
+                                reflectionH: reflectionH,
+                                glowColor: glowColor,
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      // Frosted Exhibition Caption Pill
+                      Container(
+                        constraints: BoxConstraints(maxWidth: math.min(w * 0.78, 480)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x36101422),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: const Color(0x34FFFFFF),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    focused.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFFFFFFFF),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 1.5),
+                                  Text(
+                                    focused.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: Color(0xB8FFFFFF),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0x22FFFFFF),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${(centerIdx + 1).toString().padLeft(2, '0')} / ${tracks.length.toString().padLeft(2, '0')}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                  color: Color(0xDEFFFFFF),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
             ),
           ),
-        ),
+        );
+      },
+    );
+  }
 
-        // Cinematic Soft Radial Vignette focusing attention on the center card
-        const IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                center: Alignment.center,
-                radius: 0.95,
-                colors: [
-                  Color(0x5A060812),
-                  Color(0xA8060812),
-                  Color(0xE005070E),
-                ],
-                stops: [0.0, 0.58, 1.0],
+  Widget _buildJewelCaseItem({
+    required MeluneAppState app,
+    required List<Song> tracks,
+    required int index,
+    required double offset,
+    required double caseW,
+    required double caseH,
+    required double spacing,
+    required double reflectionH,
+    required Color glowColor,
+  }) {
+    final absOff = offset.abs();
+    final clamped = offset.clamp(-3.2, 3.2);
+    final sign = clamped == 0 ? 0.0 : clamped.sign;
+    final tx = absOff <= 1.0
+        ? clamped * spacing * 1.16
+        : sign * (spacing * 1.16 + (absOff - 1.0) * spacing * 0.56);
+    final rotY = (-clamped.clamp(-1.0, 1.0)) * 0.86;
+    final scale = (1.0 - absOff.clamp(0.0, 2.5) * 0.17).clamp(0.56, 1.0);
+    final opacity = (1.0 - absOff * 0.25).clamp(0.24, 1.0);
+    final song = tracks[index];
+
+    final m = Matrix4.identity()
+      ..setEntry(3, 2, 0.0018)
+      ..translateByDouble(tx, (1.0 - scale) * caseH * 0.16, 0.0, 1.0)
+      ..rotateY(rotY)
+      ..scaleByDouble(scale, scale, 1.0, 1.0);
+
+    final jewel = _AcrylicCdJewelCase(
+      coverUrl: song.hdCoverUrl,
+      width: caseW,
+      height: caseH,
+      focused: absOff < 0.35,
+      glowColor: glowColor,
+    );
+
+    return Transform(
+      transform: m,
+      alignment: Alignment.center,
+      child: Opacity(
+        opacity: opacity,
+        child: GestureDetector(
+          onTap: () {
+            if (absOff < 0.35) {
+              app.togglePlay();
+            } else {
+              _railVelocity = 0;
+              _railIndex.value = index.toDouble();
+              if (identical(tracks, app.queue) && index != app.currentIndex) {
+                unawaited(app.playAtIndex(index));
+              }
+            }
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              jewel,
+              const SizedBox(height: 2),
+              // Subtle Studio Floor Mirror Reflection
+              ClipRect(
+                child: SizedBox(
+                  width: caseW,
+                  height: reflectionH,
+                  child: ShaderMask(
+                    shaderCallback: (bounds) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x46FFFFFF), Color(0x00FFFFFF)],
+                    ).createShader(bounds),
+                    blendMode: BlendMode.dstIn,
+                    child: Transform(
+                      alignment: Alignment.topCenter,
+                      transform: Matrix4.diagonal3Values(1.0, -1.0, 1.0)
+                        ..translateByDouble(0.0, -caseH, 0.0, 1.0),
+                      child: jewel,
+                    ),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
+      ),
+    );
+  }
 
-        // Floating Frosted Centerpiece Card
-        Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: w > h ? 560 : 340),
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 20),
-              padding: EdgeInsets.all(compact ? 14 : 22),
-              decoration: BoxDecoration(
-                color: const Color(0x30121624),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(
-                  color: const Color(0x42FFFFFF),
-                  width: 0.9,
-                ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x88000000),
-                    blurRadius: 40,
-                    offset: Offset(0, 18),
-                  ),
-                ],
-              ),
-              child: Row(
+  // ============================================================================
+  // MODE 3: DUAL-STYLE DESK CLOCK (MECHANICAL FLIP CLOCK [DEFAULT] | STANDBY AURORA)
+  // ============================================================================
+  Widget _buildDualClockStage(
+    BuildContext context,
+    MeluneAppState app,
+    Song? song,
+    Color glowColor,
+  ) {
+    final coverUrl = app.activeDisplayCoverUrl.isNotEmpty
+        ? app.activeDisplayCoverUrl
+        : (song?.hdCoverUrl ?? '');
+
+    return LayoutBuilder(
+      key: const ValueKey('stage_dual_clock'),
+      builder: (_, box) {
+        final wide = box.maxWidth >= 560;
+        final compactH = box.maxHeight < 310;
+        final flipCardH = wide
+            ? math.min(box.maxHeight * 0.56, box.maxWidth * 0.17).clamp(84.0, 178.0)
+            : math.min(box.maxHeight * 0.28, box.maxWidth * 0.26).clamp(74.0, 128.0);
+        final flipCardW = flipCardH * 0.86;
+        final secCardH = flipCardH * 0.44;
+
+        final clockColumn = RepaintBoundary(
+          child: ValueListenableBuilder<DateTime>(
+            valueListenable: _clockNow,
+            builder: (_, now, _) {
+              final hh = now.hour.toString().padLeft(2, '0');
+              final mm = now.minute.toString().padLeft(2, '0');
+              final ss = now.second.toString().padLeft(2, '0');
+              const weekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+              final dateLine =
+                  '${now.year}.${now.month.toString().padLeft(2, '0')}.${now.day.toString().padLeft(2, '0')} · ${weekdays[(now.weekday - 1).clamp(0, 6)]}';
+
+              return Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment:
+                    wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                 children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x66000000),
-                          blurRadius: 22,
-                          offset: Offset(0, 10),
+                  // Mini Clock Style Pill (`机械翻页 | 极光数字`)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ClockStyleChip(
+                        label: context.tr('stage.flipClock', '机械翻页'),
+                        active: _flipClockStyle,
+                        onTap: () => setState(() => _flipClockStyle = true),
+                      ),
+                      const SizedBox(width: 6),
+                      _ClockStyleChip(
+                        label: context.tr('stage.auroraClock', '极光数字'),
+                        active: !_flipClockStyle,
+                        onTap: () => setState(() => _flipClockStyle = false),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compactH ? 10 : 16),
+                  if (_flipClockStyle)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _SplitFlapDigitCard(
+                          digits: hh,
+                          width: flipCardW,
+                          height: flipCardH,
+                        ),
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compactH ? 6 : 10,
+                            vertical: flipCardH * 0.28,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: glowColor.withValues(alpha: 0.9),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: glowColor.withValues(alpha: 0.9),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _SplitFlapDigitCard(
+                          digits: mm,
+                          width: flipCardW,
+                          height: flipCardH,
+                        ),
+                        const SizedBox(width: 10),
+                        _SplitFlapDigitCard(
+                          digits: ss,
+                          width: secCardH * 0.95,
+                          height: secCardH,
+                          small: true,
                         ),
                       ],
+                    )
+                  else
+                    ShaderMask(
+                      shaderCallback: (bounds) => LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          const Color(0xFFFFFFFF),
+                          Color.lerp(const Color(0xE0FFFFFF), glowColor, 0.35)!,
+                        ],
+                      ).createShader(bounds),
+                      child: Text(
+                        '$hh:$mm',
+                        style: TextStyle(
+                          fontSize: (flipCardH * 0.88).clamp(58.0, 146.0),
+                          fontWeight: FontWeight.w200,
+                          letterSpacing: -3.5,
+                          height: 0.98,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: const Color(0xFFFFFFFF),
+                        ),
+                      ),
                     ),
-                    child: MeluneArtwork(
-                      url: app.activeDisplayCoverUrl,
-                      size: heroCover,
-                      radius: 18,
+                  SizedBox(height: compactH ? 8 : 14),
+                  Text(
+                    dateLine,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.8,
+                      color: Color(0x9EFFFFFF),
                     ),
                   ),
-                  SizedBox(width: compact ? 14 : 20),
+                ],
+              );
+            },
+          ),
+        );
+
+        final durMs = app.effectiveDurationMs;
+        final musicCard = Container(
+          padding: EdgeInsets.all(compactH ? 12 : 18),
+          decoration: BoxDecoration(
+            color: const Color(0x34101422),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: const Color(0x34FFFFFF), width: 0.85),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  MeluneArtwork(
+                    url: coverUrl,
+                    size: compactH ? 52 : 68,
+                    radius: 14,
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          song?.title ?? '弥音封面画墙',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: compact ? 17 : 22,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.35,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          song?.artist ?? '轻触任意封面立即点播',
+                          song?.title ?? context.tr('common.waitingPlay', '弥音 · 等待播放'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: compact ? 12.5 : 14.5,
-                            color: const Color(0xBDFFFFFF),
+                            fontSize: compactH ? 15 : 17.5,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFFFFFFFF),
                           ),
                         ),
-                        if (lyricLine.isNotEmpty) ...[
-                          SizedBox(height: compact ? 8 : 12),
-                          Text(
-                            lyricLine,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: compact ? 12.5 : 14,
-                              fontWeight: FontWeight.w600,
-                              height: 1.35,
-                              color: const Color(0xE8FFFFFF),
-                            ),
+                        const SizedBox(height: 3),
+                        Text(
+                          song?.artist ?? 'MELUNE StandBy',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xB8FFFFFF),
                           ),
-                        ],
+                        ),
                       ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  RepaintBoundary(
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _wallClock,
+                      builder: (_, t, _) => _MiniStageEqualizer(
+                        phase: t * 5.0,
+                        playing: app.isPlaying,
+                        color: glowColor,
+                        bars: 6,
+                        width: 34,
+                        height: 22,
+                      ),
                     ),
                   ),
                 ],
               ),
+              SizedBox(height: compactH ? 8 : 12),
+              ValueListenableBuilder<String>(
+                valueListenable: app.liveLyricNotifier,
+                builder: (_, _, _) {
+                  final cur = _activeLyricText(app);
+                  if (cur.isEmpty) return const SizedBox.shrink();
+                  return Text(
+                    cur,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compactH ? 13 : 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xEBFFFFFF),
+                    ),
+                  );
+                },
+              ),
+              SizedBox(height: compactH ? 8 : 12),
+              ValueListenableBuilder<int>(
+                valueListenable: app.positionMsNotifier,
+                builder: (_, posMs, _) {
+                  final r = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      height: 3.5,
+                      color: const Color(0x28FFFFFF),
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: r,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                const Color(0xFFFFFFFF),
+                                glowColor,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        );
+
+        if (wide) {
+          return Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: math.min(box.maxWidth, 960),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    clockColumn,
+                    const SizedBox(width: 34),
+                    Expanded(child: musicCard),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: box.maxWidth,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  clockColumn,
+                  const SizedBox(height: 16),
+                  musicCard,
+                ],
+              ),
             ),
           ),
-        ),
-      ],
+        );
+      },
+    );
+  }
+
+  // ============================================================================
+  // MODE 4: 3-LANE COUNTER-DRIFTING PARALLAX GALLERY WALL + CRYSTAL SHOWCASE
+  // ============================================================================
+  Widget _buildParallaxGalleryWall(
+    BuildContext context,
+    MeluneAppState app,
+    List<Song> tracks,
+    Song? song,
+    Color glowColor,
+  ) {
+    final urls = <String>[];
+    void addUrl(String? u) {
+      final clean = (u ?? '').trim();
+      if (clean.isNotEmpty && !urls.contains(clean)) urls.add(clean);
+    }
+
+    addUrl(app.activeDisplayCoverUrl);
+    for (final s in tracks) {
+      if (urls.length >= 18) break;
+      addUrl(s.hdCoverUrl);
+    }
+    for (final s in app.dailySongs) {
+      if (urls.length >= 18) break;
+      addUrl(s.hdCoverUrl);
+    }
+    for (final s in app.newSongs) {
+      if (urls.length >= 18) break;
+      addUrl(s.hdCoverUrl);
+    }
+    if (urls.isEmpty) urls.add('');
+
+    final heroCover = app.activeDisplayCoverUrl.isNotEmpty
+        ? app.activeDisplayCoverUrl
+        : (song?.hdCoverUrl ?? '');
+
+    return LayoutBuilder(
+      key: const ValueKey('stage_gallery_wall'),
+      builder: (_, box) {
+        final compactH = box.maxHeight < 310;
+        final tileSize = (box.maxHeight * 0.30).clamp(74.0, 146.0);
+        final heroCoverDim = (box.maxHeight * 0.36).clamp(84.0, 168.0);
+
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 3 Counter-Drifting Tilted Parallax Cover Lanes
+              RepaintBoundary(
+                child: Transform.rotate(
+                  angle: -0.075,
+                  child: Transform.scale(
+                    scale: 1.18,
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _wallClock,
+                      builder: (_, t, _) => Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          for (var row = 0; row < 3; row++) ...[
+                            _ParallaxCoverLane(
+                              urls: urls,
+                              rowIndex: row,
+                              tileSize: tileSize,
+                              driftOffset: (row.isEven ? 1.0 : -0.78) *
+                                  (t * 22.0 + row * 48.0),
+                            ),
+                            if (row < 2) const SizedBox(height: 10),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Cinematic Gallery Spotlight Vignette
+              const IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment.center,
+                      radius: 0.96,
+                      colors: [
+                        Color(0x52060812),
+                        Color(0xB805070E),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // Floating Crystal Glass Exhibition Showcase Card
+              Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Container(
+                    constraints: BoxConstraints(
+                      maxWidth: math.min(box.maxWidth * 0.84, 540),
+                    ),
+                    padding: EdgeInsets.all(compactH ? 14 : 22),
+                    decoration: BoxDecoration(
+                      color: const Color(0x520E1220),
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(
+                        color: const Color(0x46FFFFFF),
+                        width: 1.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: glowColor.withValues(alpha: 0.34),
+                          blurRadius: 46,
+                          spreadRadius: -4,
+                          offset: const Offset(0, 14),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: glowColor.withValues(alpha: 0.38),
+                                blurRadius: 24,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: MeluneArtwork(
+                            url: heroCover,
+                            size: heroCoverDim,
+                            radius: 18,
+                          ),
+                        ),
+                        SizedBox(width: compactH ? 14 : 22),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: compactH ? 240 : 300,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'GALLERY EXHIBITION',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.5,
+                                  color: Color(0xA6FFFFFF),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                song?.title ??
+                                    context.tr('common.waitingPlay', '弥音 · 等待播放'),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: compactH ? 18 : 22,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.4,
+                                  color: const Color(0xFFFFFFFF),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                song?.artist ?? 'MELUNE',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: Color(0xC0FFFFFF),
+                                ),
+                              ),
+                              SizedBox(height: compactH ? 8 : 12),
+                              RepaintBoundary(
+                                child: ValueListenableBuilder<double>(
+                                  valueListenable: _wallClock,
+                                  builder: (_, t, _) => _MiniStageEqualizer(
+                                    phase: t * 4.8,
+                                    playing: app.isPlaying,
+                                    color: glowColor,
+                                    bars: 12,
+                                    width: compactH ? 132 : 168,
+                                    height: compactH ? 20 : 26,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(height: compactH ? 6 : 10),
+                              ValueListenableBuilder<String>(
+                                valueListenable: app.liveLyricNotifier,
+                                builder: (_, _, _) {
+                                  final cur = _activeLyricText(app);
+                                  if (cur.isEmpty) return const SizedBox.shrink();
+                                  return Text(
+                                    cur,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xDCFFFFFF),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
-/// Reusable high-craft Realistic Vinyl Platter + Pivoting Brushed-Metal Tonearm
-/// shared by `CoverStudioStage` (`vinyl` mode) and `PcImmersiveStage` (`vinyl` mode).
+// ============================================================================
+// PHYSICAL ACRYLIC CD JEWEL CASE WIDGET (Ribbed Spine + Glass Sweep + Bevel)
+// ============================================================================
+class _AcrylicCdJewelCase extends StatelessWidget {
+  const _AcrylicCdJewelCase({
+    required this.coverUrl,
+    required this.width,
+    required this.height,
+    required this.focused,
+    required this.glowColor,
+  });
+
+  final String coverUrl;
+  final double width;
+  final double height;
+  final bool focused;
+  final Color glowColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final spineW = (width * 0.095).clamp(11.0, 24.0);
+    final artW = width - spineW;
+
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: [
+          BoxShadow(
+            color: focused
+                ? glowColor.withValues(alpha: 0.42)
+                : const Color(0x88000000),
+            blurRadius: focused ? 36 : 22,
+            spreadRadius: focused ? -2 : -4,
+            offset: const Offset(0, 14),
+          ),
+          const BoxShadow(
+            color: Color(0xAA000000),
+            blurRadius: 24,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Row(
+              children: [
+                // Left 9.5% Frosted Ribbed Acrylic CD Tray Spine
+                SizedBox(
+                  width: spineW,
+                  height: height,
+                  child: CustomPaint(
+                    painter: const _AcrylicSpinePainter(),
+                  ),
+                ),
+                // Booklet Artwork
+                SizedBox(
+                  width: artW,
+                  height: height,
+                  child: MeluneArtwork(
+                    url: coverUrl,
+                    size: math.max(artW, height),
+                    radius: 0,
+                  ),
+                ),
+              ],
+            ),
+            // Diagonal Specular Acrylic Glass Sweep & Dual Bevel Rim
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    stops: [0.0, 0.24, 0.44, 0.48, 1.0],
+                    colors: [
+                      Color(0x34FFFFFF),
+                      Color(0x10FFFFFF),
+                      Color(0x00FFFFFF),
+                      Color(0x18FFFFFF),
+                      Color(0x00000000),
+                    ],
+                  ),
+                  border: Border.all(
+                    color: focused
+                        ? const Color(0x78FFFFFF)
+                        : const Color(0x3EFFFFFF),
+                    width: 1.1,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AcrylicSpinePainter extends CustomPainter {
+  const _AcrylicSpinePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bg = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          Color(0xCC222634),
+          Color(0xB4151822),
+          Color(0xCC282D3D),
+        ],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, bg);
+
+    // Tactile horizontal ribs inside acrylic CD hinge tray
+    final ribPaint = Paint()
+      ..color = const Color(0x30FFFFFF)
+      ..strokeWidth = 0.85;
+    for (double y = 6; y < size.height - 6; y += 4.2) {
+      canvas.drawLine(Offset(2.5, y), Offset(size.width - 2.5, y), ribPaint);
+    }
+
+    // Crisp right divider ridge between acrylic spine and booklet
+    canvas.drawLine(
+      Offset(size.width - 0.6, 0),
+      Offset(size.width - 0.6, size.height),
+      Paint()
+        ..color = const Color(0x52FFFFFF)
+        ..strokeWidth = 1.0,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ============================================================================
+// MECHANICAL SPLIT-FLAP HINGED DIGIT CARD (Anodized Aluminum Flip Clock)
+// ============================================================================
+class _SplitFlapDigitCard extends StatelessWidget {
+  const _SplitFlapDigitCard({
+    required this.digits,
+    required this.width,
+    required this.height,
+    this.small = false,
+  });
+
+  final String digits;
+  final double width;
+  final double height;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = small ? 12.0 : 18.0;
+    final fontSize = height * (small ? 0.56 : 0.64);
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0.0, 0.49, 0.51, 1.0],
+          colors: [
+            Color(0xE81C202E),
+            Color(0xF0151824),
+            Color(0xF50E1019),
+            Color(0xF2171B28),
+          ],
+        ),
+        border: Border.all(
+          color: const Color(0x38FFFFFF),
+          width: 0.9,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x88000000),
+            blurRadius: 20,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Top metallic glass sheen
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: height * 0.49,
+            child: ClipRRect(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x1CFFFFFF), Color(0x00FFFFFF)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Crisp Tabular Split-Flap Digits
+          Text(
+            digits,
+            style: TextStyle(
+              fontSize: fontSize,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -1.5,
+              height: 1.0,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: const Color(0xF4FFFFFF),
+            ),
+          ),
+          // Mechanical Center Split Seam + Twin Side Metal Hinges
+          Positioned(
+            left: 0,
+            right: 0,
+            child: Container(
+              height: small ? 1.6 : 2.2,
+              color: const Color(0xCC040508),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            child: Container(
+              width: small ? 4 : 6,
+              height: small ? 9 : 14,
+              decoration: BoxDecoration(
+                color: const Color(0x52FFFFFF),
+                borderRadius: BorderRadius.horizontal(
+                  right: Radius.circular(small ? 2 : 3),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 0,
+            child: Container(
+              width: small ? 4 : 6,
+              height: small ? 9 : 14,
+              decoration: BoxDecoration(
+                color: const Color(0x52FFFFFF),
+                borderRadius: BorderRadius.horizontal(
+                  left: Radius.circular(small ? 2 : 3),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ClockStyleChip extends StatelessWidget {
+  const _ClockStyleChip({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppleSpringTap(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? const Color(0x42FFFFFF) : const Color(0x18FFFFFF),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active ? const Color(0x66FFFFFF) : const Color(0x26FFFFFF),
+            width: 0.75,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            color: active ? const Color(0xFFFFFFFF) : const Color(0xB8FFFFFF),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// PARALLAX GALLERY LANE & MINI HARMONIC EQUALIZER
+// ============================================================================
+class _ParallaxCoverLane extends StatelessWidget {
+  const _ParallaxCoverLane({
+    required this.urls,
+    required this.rowIndex,
+    required this.tileSize,
+    required this.driftOffset,
+  });
+
+  final List<String> urls;
+  final int rowIndex;
+  final double tileSize;
+  final double driftOffset;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 10.0;
+    final stride = tileSize + gap;
+    const count = 10;
+    final cycle = stride * 5;
+    final modShift = (driftOffset % cycle) - cycle * 0.5;
+
+    return SizedBox(
+      height: tileSize,
+      child: OverflowBox(
+        maxWidth: double.infinity,
+        child: Transform.translate(
+          offset: Offset(modShift, 0),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < count; i++) ...[
+                Opacity(
+                  opacity: 0.82,
+                  child: MeluneArtwork(
+                    url: urls[(rowIndex * 4 + i) % urls.length],
+                    size: tileSize,
+                    radius: 13,
+                  ),
+                ),
+                if (i < count - 1) const SizedBox(width: gap),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniStageEqualizer extends StatelessWidget {
+  const _MiniStageEqualizer({
+    required this.phase,
+    required this.playing,
+    required this.color,
+    required this.bars,
+    required this.width,
+    required this.height,
+  });
+
+  final double phase;
+  final bool playing;
+  final Color color;
+  final int bars;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      height: height,
+      child: CustomPaint(
+        painter: _MiniEqPainter(
+          phase: phase,
+          playing: playing,
+          color: color,
+          bars: bars,
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniEqPainter extends CustomPainter {
+  const _MiniEqPainter({
+    required this.phase,
+    required this.playing,
+    required this.color,
+    required this.bars,
+  });
+
+  final double phase;
+  final bool playing;
+  final Color color;
+  final int bars;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gap = 3.5;
+    final barW = ((size.width - gap * (bars - 1)) / bars).clamp(2.4, 7.0);
+    for (var i = 0; i < bars; i++) {
+      final norm = bars > 1 ? i / (bars - 1) : 0.5;
+      final bell = 0.52 + 0.48 * math.sin(norm * math.pi);
+      final v = playing
+          ? (0.26 +
+              0.42 * (0.5 + 0.5 * math.sin(phase * 1.1 + i * 0.85)) +
+              0.32 * (0.5 + 0.5 * math.cos(phase * 1.7 - i * 1.25)))
+          : 0.18;
+      final h = (size.height * v * bell).clamp(3.0, size.height);
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(i * (barW + gap), (size.height - h) / 2, barW, h),
+        Radius.circular(barW / 2),
+      );
+      final paint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xF0FFFFFF),
+            Color.lerp(const Color(0xCCFFFFFF), color, 0.55)!,
+          ],
+        ).createShader(rect.outerRect);
+      canvas.drawRRect(rect, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniEqPainter old) =>
+      old.phase != phase || old.playing != playing || old.color != color;
+}
+
+// ============================================================================
+// REALISTIC MICRO-GROOVE VINYL PLATTER + METALLIC PIVOTING TONEARM W/ RUBY LED
+// ============================================================================
 class RealisticVinylTurntable extends StatelessWidget {
   const RealisticVinylTurntable({
     super.key,
@@ -1482,7 +2040,8 @@ class RealisticVinylTurntable extends StatelessWidget {
     required this.angle,
     required this.isPlaying,
     required this.size,
-    this.glowColor = const Color(0xFF6B96FF),
+    required this.glowColor,
+    this.showTonearm = true,
   });
 
   final String coverUrl;
@@ -1490,280 +2049,232 @@ class RealisticVinylTurntable extends StatelessWidget {
   final bool isPlaying;
   final double size;
   final Color glowColor;
+  final bool showTonearm;
 
   @override
   Widget build(BuildContext context) {
-    final labelSize = size * 0.44;
-    final tonearmHeight = size * 0.72;
-    final tonearmWidth = size * 0.28;
-
+    final labelSize = size * 0.36;
     return SizedBox(
-      width: size + size * 0.16,
+      width: size,
       height: size,
       child: Stack(
         clipBehavior: Clip.none,
-        alignment: Alignment.centerLeft,
+        alignment: Alignment.center,
         children: [
-          // Soft ambient album glow halo beneath the vinyl disc
-          Positioned(
-            left: size * 0.04,
-            top: size * 0.04,
-            width: size * 0.92,
-            height: size * 0.92,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: glowColor.withValues(alpha: isPlaying ? 0.34 : 0.16),
-                      blurRadius: 48,
-                      spreadRadius: 4,
-                    ),
-                    const BoxShadow(
-                      color: Color(0xA6000000),
-                      blurRadius: 36,
-                      offset: Offset(0, 18),
-                    ),
-                  ],
-                ),
+          // Rotating Glossy Micro-Groove Vinyl Disc
+          Transform.rotate(
+            angle: angle,
+            child: Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: glowColor.withValues(alpha: 0.28),
+                    blurRadius: 34,
+                    spreadRadius: -2,
+                  ),
+                  const BoxShadow(
+                    color: Color(0xB8000000),
+                    blurRadius: 24,
+                    offset: Offset(0, 10),
+                  ),
+                ],
               ),
-            ),
-          ),
-
-          // Rotating Micro-Groove Vinyl Platter + Inner Album Center Label
-          SizedBox.square(
-            dimension: size,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                CustomPaint(
-                  size: Size.square(size),
-                  painter: _VinylPlatterPainter(),
-                ),
-                Transform.rotate(
-                  angle: angle,
-                  child: Container(
-                    width: labelSize,
-                    height: labelSize,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  CustomPaint(
+                    size: Size.square(size),
+                    painter: const _VinylGroovesPainter(),
+                  ),
+                  ClipOval(
+                    child: MeluneArtwork(
+                      url: coverUrl,
+                      size: labelSize,
+                      radius: labelSize / 2,
+                    ),
+                  ),
+                  // Brushed Steel Center Spindle
+                  Container(
+                    width: size * 0.055,
+                    height: size * 0.055,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
+                      color: const Color(0xFF0A0C12),
                       border: Border.all(
-                        color: const Color(0x55FFFFFF),
-                        width: 1.4,
-                      ),
-                    ),
-                    child: ClipOval(
-                      child: MeluneArtwork(
-                        url: coverUrl,
-                        size: labelSize,
-                        circular: true,
+                        color: const Color(0xA6FFFFFF),
+                        width: 1.5,
                       ),
                     ),
                   ),
-                ),
-                // Brushed aluminum center spindle cap
-                Container(
-                  width: size * 0.075,
-                  height: size * 0.075,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const RadialGradient(
-                      center: Alignment(-0.3, -0.3),
-                      colors: [
-                        Color(0xFFF3F6FC),
-                        Color(0xFF9EA5B4),
-                        Color(0xFF3E434F),
-                      ],
-                    ),
-                    border: Border.all(
-                      color: const Color(0xCC0D0F16),
-                      width: 1.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Pivoting Metallic Tonearm (engages smoothly onto grooves when playing!)
-          Positioned(
-            right: 0,
-            top: size * 0.02,
-            width: tonearmWidth,
-            height: tonearmHeight,
-            child: IgnorePointer(
-              child: AnimatedRotation(
-                turns: isPlaying ? 0.048 : -0.022,
-                alignment: const Alignment(0.45, -0.78),
-                duration: const Duration(milliseconds: 520),
-                curve: Curves.easeOutCubic,
-                child: CustomPaint(
-                  size: Size(tonearmWidth, tonearmHeight),
-                  painter: _MetallicTonearmPainter(),
-                ),
+                ],
               ),
             ),
           ),
+
+          // Weighted Brushed-Titanium Tonearm with Ruby Stylus LED
+          if (showTonearm)
+            Positioned(
+              right: -size * 0.04,
+              top: -size * 0.04,
+              child: IgnorePointer(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: isPlaying ? 0.34 : 0.02),
+                  duration: const Duration(milliseconds: 420),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, armRad, _) => Transform.rotate(
+                    angle: armRad,
+                    alignment: const Alignment(0.55, -0.78),
+                    child: CustomPaint(
+                      size: Size(size * 0.38, size * 0.72),
+                      painter: _TonearmPainter(isPlaying: isPlaying),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _VinylPlatterPainter extends CustomPainter {
+class _VinylGroovesPainter extends CustomPainter {
+  const _VinylGroovesPainter();
+
   @override
   void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
+    final c = size.center(Offset.zero);
     final r = size.width / 2;
 
-    // Outer metallic platter rim
-    final basePaint = Paint()
-      ..shader = const RadialGradient(
-        colors: [
-          Color(0xFF171920),
-          Color(0xFF0A0B0F),
-          Color(0xFF191C24),
-          Color(0xFF08090C),
-        ],
-        stops: [0.0, 0.56, 0.86, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: r));
-    canvas.drawCircle(center, r, basePaint);
+    // Deep obsidian polycarbonate vinyl base
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [
+            Color(0xFF14161F),
+            Color(0xFF0B0C11),
+            Color(0xFF181B26),
+            Color(0xFF090A0E),
+          ],
+          stops: [0.0, 0.45, 0.88, 1.0],
+        ).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
 
-    // Anisotropic dual specular light sheen across vinyl grooves
-    final sheenPaint = Paint()
-      ..shader = SweepGradient(
-        colors: const [
-          Color(0x00FFFFFF),
-          Color(0x20FFFFFF),
-          Color(0x00FFFFFF),
-          Color(0x00FFFFFF),
-          Color(0x1CFFFFFF),
-          Color(0x00FFFFFF),
-        ],
-        stops: const [0.0, 0.14, 0.30, 0.52, 0.66, 0.84],
-        transform: const GradientRotation(-0.6),
-      ).createShader(Rect.fromCircle(center: center, radius: r));
-    canvas.drawCircle(center, r * 0.985, sheenPaint);
+    // Dual-cone anisotropic specular sheen across grooves
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = const SweepGradient(
+          colors: [
+            Color(0x00FFFFFF),
+            Color(0x28FFFFFF),
+            Color(0x00FFFFFF),
+            Color(0x00FFFFFF),
+            Color(0x24FFFFFF),
+            Color(0x00FFFFFF),
+          ],
+          stops: [0.0, 0.14, 0.28, 0.52, 0.65, 0.80],
+        ).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
 
-    // Fine concentric micro-grooves
-    final groovePaint = Paint()
+    // Concentric pressed micro-grooves
+    final groove = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.65;
-    final startR = r * 0.49;
-    final endR = r * 0.955;
-    const grooveCount = 26;
-    for (var i = 0; i < grooveCount; i++) {
-      final t = i / (grooveCount - 1);
-      final gr = startR + (endR - startR) * t;
-      groovePaint.color = i.isEven
-          ? const Color(0x18FFFFFF)
-          : const Color(0x26000000);
-      canvas.drawCircle(center, gr, groovePaint);
+      ..strokeWidth = 0.65
+      ..color = const Color(0x1CFFFFFF);
+    for (double f = 0.42; f <= 0.94; f += 0.042) {
+      canvas.drawCircle(c, r * f, groove);
     }
 
-    // Crisp glass edge highlight
-    final edgePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = const Color(0x30FFFFFF);
-    canvas.drawCircle(center, r - 0.6, edgePaint);
+    // Outer specular vinyl lip
+    canvas.drawCircle(
+      c,
+      r - 0.8,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = const Color(0x3CFFFFFF),
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _VinylPlatterPainter oldDelegate) => false;
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class _MetallicTonearmPainter extends CustomPainter {
+class _TonearmPainter extends CustomPainter {
+  const _TonearmPainter({required this.isPlaying});
+  final bool isPlaying;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final pivot = Offset(size.width * 0.72, size.height * 0.11);
+    final pivot = Offset(size.width * 0.72, size.height * 0.14);
+    final elbow = Offset(size.width * 0.62, size.height * 0.66);
+    final tip = Offset(size.width * 0.30, size.height * 0.84);
 
-    // Gimbal base ring + shadow
+    // Gimbal base ring
     canvas.drawCircle(
-      pivot + const Offset(0, 3),
-      size.width * 0.22,
-      Paint()..color = const Color(0x66000000),
+      pivot,
+      size.width * 0.20,
+      Paint()..color = const Color(0xD81E2230),
     );
     canvas.drawCircle(
       pivot,
-      size.width * 0.21,
-      Paint()
-        ..shader = const RadialGradient(
-          center: Alignment(-0.3, -0.3),
-          colors: [Color(0xFFE5EAF4), Color(0xFF7B8294), Color(0xFF2B2F3A)],
-        ).createShader(Rect.fromCircle(center: pivot, radius: size.width * 0.21)),
-    );
-    canvas.drawCircle(
-      pivot,
-      size.width * 0.08,
-      Paint()..color = const Color(0xFF1A1D26),
-    );
-
-    // Curved S-shaped brushed aluminum arm tube
-    final elbow = Offset(size.width * 0.66, size.height * 0.56);
-    final tip = Offset(size.width * 0.28, size.height * 0.85);
-    final path = Path()
-      ..moveTo(pivot.dx, pivot.dy + size.width * 0.06)
-      ..quadraticBezierTo(
-        size.width * 0.74,
-        size.height * 0.42,
-        elbow.dx,
-        elbow.dy,
-      )
-      ..lineTo(tip.dx, tip.dy);
-
-    // Subtle arm drop shadow
-    canvas.drawPath(
-      path.shift(const Offset(3, 5)),
+      size.width * 0.20,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5.5
-        ..strokeCap = StrokeCap.round
-        ..color = const Color(0x55000000),
-    );
-
-    // Brushed metallic arm tube
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.6
-        ..strokeCap = StrokeCap.round
-        ..shader = const LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [Color(0xFFF0F4FC), Color(0xFF9EA6B8), Color(0xFFD5DCE8)],
-        ).createShader(Offset.zero & size),
-    );
-
-    // Cartridge headshell at stylus tip
-    canvas.save();
-    canvas.translate(tip.dx, tip.dy);
-    canvas.rotate(0.68);
-    final headRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: const Offset(0, 6), width: 12, height: 22),
-      const Radius.circular(3.5),
-    );
-    canvas.drawRRect(headRect, Paint()..color = const Color(0xFF232734));
-    canvas.drawRRect(
-      headRect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9
+        ..strokeWidth = 1.3
         ..color = const Color(0x66FFFFFF),
     );
-    // Tiny metallic stylus accent line
-    canvas.drawLine(
-      const Offset(-3.5, 13),
-      const Offset(3.5, 13),
-      Paint()
-        ..strokeWidth = 1.6
-        ..color = const Color(0xFFDDE4F0),
+    canvas.drawCircle(
+      pivot,
+      size.width * 0.09,
+      Paint()..color = const Color(0xFFD6DAE6),
     );
+
+    // Brushed metallic S-arm rod
+    final rod = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFEAEFF8), Color(0xFF98A2B8), Color(0xFFDDE3F0)],
+      ).createShader(Offset.zero & size);
+    final path = Path()
+      ..moveTo(pivot.dx, pivot.dy)
+      ..lineTo(elbow.dx, elbow.dy)
+      ..lineTo(tip.dx, tip.dy);
+    canvas.drawPath(path, rod);
+
+    // Cartridge headshell + glowing ruby stylus tip LED when playing
+    canvas.save();
+    canvas.translate(tip.dx, tip.dy);
+    canvas.rotate(0.54);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(-7, -4.5, 16, 9),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFF202532),
+    );
+    if (isPlaying) {
+      canvas.drawCircle(
+        const Offset(-3, 0),
+        2.3,
+        Paint()..color = const Color(0xFFFF375F),
+      );
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _MetallicTonearmPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _TonearmPainter old) => old.isPlaying != isPlaying;
 }

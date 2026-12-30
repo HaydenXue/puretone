@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -11,6 +12,7 @@ import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/sheets/dlna_cast_sheet.dart';
 import 'package:melune_v3/ui/sheets/melune_connect_sheet.dart';
+import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 /// Clean, Focused MELUNE Connect 2.0 Device Handoff & Output Sheet:
@@ -40,6 +42,11 @@ class _OutputDeviceHubSheet extends StatefulWidget {
 class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
   final MeluneConnectService _connect = MeluneConnectService.instance;
   bool _scanning = false;
+  bool _scrubbingRemote = false;
+  double _remoteScrubRatio = 0;
+  bool _draggingRemoteVol = false;
+  double _remoteVolDraft = 0.8;
+  double _preMuteRemoteVol = 0.8;
 
   @override
   void initState() {
@@ -124,6 +131,23 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
     final remoteTitle = (_connect.remoteSnapshot['title'] ?? '').toString().trim();
     final remoteArtist = (_connect.remoteSnapshot['artist'] ?? '').toString().trim();
     final remotePlaying = _connect.remoteSnapshot['isPlaying'] == true;
+    final remotePosMs =
+        (_connect.remoteSnapshot['positionMs'] as num?)?.toInt() ??
+            (((_connect.remoteSnapshot['positionSec'] as num?)?.toDouble() ?? 0) * 1000)
+                .round();
+    final remoteDurMs =
+        (_connect.remoteSnapshot['durationMs'] as num?)?.toInt() ?? 0;
+    final rawVol = (_connect.remoteSnapshot['volume'] as num?)?.toDouble();
+    final liveRemoteVol = rawVol != null
+        ? (rawVol > 1.0 ? (rawVol / 100.0).clamp(0.0, 1.0) : rawVol.clamp(0.0, 1.0))
+        : _remoteVolDraft;
+    final effectiveVol = _draggingRemoteVol ? _remoteVolDraft : liveRemoteVol;
+    final curRemotePosMs = _scrubbingRemote && remoteDurMs > 0
+        ? (remoteDurMs * _remoteScrubRatio).round()
+        : remotePosMs;
+    final remoteRatio = remoteDurMs > 0
+        ? (curRemotePosMs / remoteDurMs).clamp(0.0, 1.0)
+        : 0.0;
 
     return AppleGlassSheetSurface(
       maxHeightFactor: 0.84,
@@ -164,7 +188,7 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '弥音接力',
+                      context.tr('connect.title', '弥音接力'),
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
@@ -290,19 +314,148 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
                         ),
                       ),
                       AppleGlassCircleButton(
+                        icon: CupertinoIcons.backward_fill,
+                        size: 30,
+                        iconSize: 13,
+                        onTap: () => _connect.sendRemoteCommand('prev'),
+                      ),
+                      const SizedBox(width: 5),
+                      AppleGlassCircleButton(
                         icon: remotePlaying
                             ? CupertinoIcons.pause_fill
                             : CupertinoIcons.play_fill,
-                        size: 32,
-                        iconSize: 14,
+                        size: 34,
+                        iconSize: 15,
                         onTap: () => _connect.sendRemoteCommand('toggle'),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 5),
                       AppleGlassCircleButton(
                         icon: CupertinoIcons.forward_fill,
-                        size: 32,
-                        iconSize: 14,
+                        size: 30,
+                        iconSize: 13,
                         onTap: () => _connect.sendRemoteCommand('next'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Interactive Remote Playback Progress Scrubber (theme-adaptive Light/Dark contrast!)
+                  Column(
+                    key: const ValueKey('connect_remote_scrubber'),
+                    children: [
+                      _RemoteVolumeTrack(
+                        value: remoteRatio,
+                        accent: accent,
+                        onChanged: (v) {
+                          setState(() {
+                            _scrubbingRemote = true;
+                            _remoteScrubRatio = v;
+                          });
+                        },
+                        onChangeEnd: (v) {
+                          setState(() => _scrubbingRemote = false);
+                          if (remoteDurMs > 0) {
+                            final targetSec = (remoteDurMs * v) / 1000.0;
+                            unawaited(
+                              _connect.sendRemoteCommand(
+                                'seek',
+                                value: targetSec,
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Text(
+                            formatClockMs(curRemotePosMs),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                              color: ApplePalette.tertiaryLabel(context),
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            formatClockMs(remoteDurMs),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                              color: ApplePalette.tertiaryLabel(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Interactive Remote Volume Control Bar
+                  Row(
+                    key: const ValueKey('connect_remote_volume'),
+                    children: [
+                      AppleSpringTap(
+                        onTap: () {
+                          final next = effectiveVol > 0.01
+                              ? 0.0
+                              : _preMuteRemoteVol.clamp(0.15, 1.0);
+                          if (effectiveVol > 0.01) {
+                            _preMuteRemoteVol = effectiveVol;
+                          }
+                          setState(() => _remoteVolDraft = next);
+                          unawaited(
+                            _connect.sendRemoteCommand('volume', value: next),
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Icon(
+                            effectiveVol <= 0.01
+                                ? CupertinoIcons.speaker_slash_fill
+                                : (effectiveVol < 0.5
+                                    ? CupertinoIcons.speaker_1_fill
+                                    : CupertinoIcons.speaker_2_fill),
+                            size: 16,
+                            color: ApplePalette.secondaryLabel(context),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: _RemoteVolumeTrack(
+                          value: effectiveVol,
+                          accent: accent,
+                          onChanged: (v) {
+                            setState(() {
+                              _draggingRemoteVol = true;
+                              _remoteVolDraft = v;
+                            });
+                          },
+                          onChangeEnd: (v) {
+                            if (v > 0.01) _preMuteRemoteVol = v;
+                            setState(() {
+                              _draggingRemoteVol = false;
+                              _remoteVolDraft = v;
+                            });
+                            unawaited(
+                              _connect.sendRemoteCommand('volume', value: v),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 36,
+                        child: Text(
+                          '${(effectiveVol * 100).round()}%',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: ApplePalette.secondaryLabel(context),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -312,7 +465,7 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
                       Expanded(
                         child: AppleGlassPillButton(
                           icon: CupertinoIcons.arrow_up_right_circle_fill,
-                          label: '推送到它播',
+                          label: context.tr('connect.pushToRemote', '推送到它播'),
                           accentFill: true,
                           height: 36,
                           fontSize: 12.5,
@@ -326,7 +479,7 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
                       Expanded(
                         child: AppleGlassPillButton(
                           icon: CupertinoIcons.arrow_down_left_circle_fill,
-                          label: '拉取回本机',
+                          label: context.tr('connect.pullToLocal', '拉取回本机'),
                           height: 36,
                           fontSize: 12.5,
                           onTap: () async {
@@ -349,7 +502,9 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
             child: Row(
               children: [
                 Text(
-                  _scanning ? '正在扫描同一 Wi-Fi 下的弥音设备…' : '附近弥音设备',
+                  _scanning
+                      ? context.tr('connect.scanning', '正在扫描同一 Wi-Fi 下的弥音设备…')
+                      : context.tr('connect.nearbyDevices', '附近弥音设备'),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -512,17 +667,18 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
 
           const SizedBox(height: 16),
 
-          // 3. Primary Connect Actions
+          // 3. Primary Connect Actions (compact labels guaranteed zero overflow at 360px!)
           Row(
             children: [
               if (isMobileOs) ...[
                 Expanded(
                   child: AppleGlassPillButton(
                     icon: CupertinoIcons.qrcode_viewfinder,
-                    label: '扫码配对设备',
+                    label: context.tr('connect.scanQr', '扫码配对设备'),
                     accentFill: true,
                     height: 42,
-                    fontSize: 13,
+                    horizontalPadding: 10,
+                    fontSize: 12.5,
                     onTap: () => _scanAndPairDevice(app),
                   ),
                 ),
@@ -531,10 +687,11 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
               Expanded(
                 child: AppleGlassPillButton(
                   icon: CupertinoIcons.qrcode,
-                  label: isMobileOs ? '本机二维码与无损 NAS' : '展开接力二维码与无损 NAS',
+                  label: context.tr('connect.hostQrNas', '本机码与 NAS'),
                   accentFill: !isMobileOs,
                   height: 42,
-                  fontSize: 13,
+                  horizontalPadding: 10,
+                  fontSize: 12.5,
                   onTap: () {
                     Navigator.of(context).maybePop();
                     showMeluneConnectSheet(context);
@@ -573,7 +730,7 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
                     child: Text(
                       dlnaCasting && dlnaName.isNotEmpty
                           ? 'DLNA 正在投屏：$dlnaName'
-                          : 'DLNA 无线投屏（电视 / 音箱）',
+                          : context.tr('connect.dlnaRow', 'DLNA 无线投屏（电视 / 音箱）'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -697,6 +854,88 @@ class _RadarDeviceRow extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _RemoteVolumeTrack extends StatefulWidget {
+  const _RemoteVolumeTrack({
+    required this.value,
+    required this.accent,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final double value;
+  final Color accent;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  @override
+  State<_RemoteVolumeTrack> createState() => _RemoteVolumeTrackState();
+}
+
+class _RemoteVolumeTrackState extends State<_RemoteVolumeTrack> {
+  bool _dragging = false;
+  double _last = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = widget.value.clamp(0.0, 1.0);
+    return SizedBox(
+      height: 26,
+      child: LayoutBuilder(
+        builder: (_, c) {
+          final w = c.maxWidth;
+          double ratioAt(double dx) => w <= 0 ? 0.0 : (dx / w).clamp(0.0, 1.0);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) {
+              final r = ratioAt(d.localPosition.dx);
+              _last = r;
+              widget.onChangeEnd(r);
+            },
+            onHorizontalDragStart: (d) {
+              final r = ratioAt(d.localPosition.dx);
+              _last = r;
+              setState(() => _dragging = true);
+              widget.onChanged(r);
+            },
+            onHorizontalDragUpdate: (d) {
+              final r = ratioAt(d.localPosition.dx);
+              _last = r;
+              widget.onChanged(r);
+            },
+            onHorizontalDragEnd: (_) {
+              setState(() => _dragging = false);
+              widget.onChangeEnd(_last);
+            },
+            onHorizontalDragCancel: () => setState(() => _dragging = false),
+            child: Center(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                height: _dragging ? 8.0 : 5.5,
+                width: w,
+                decoration: BoxDecoration(
+                  color: ApplePalette.subtleFill(context),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: v,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

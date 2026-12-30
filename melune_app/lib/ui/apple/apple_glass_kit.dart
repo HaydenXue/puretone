@@ -713,17 +713,20 @@ class AppleGlassPillButton extends StatelessWidget {
         children: [
           if (icon != null) ...[
             Icon(icon, size: fontSize + 2, color: fg),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
           ],
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: fontSize,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.1,
-              color: fg,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: fontSize,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.1,
+                color: fg,
+              ),
             ),
           ),
         ],
@@ -766,15 +769,18 @@ class AppleGlassPillButton extends StatelessWidget {
   }
 }
 
-/// iOS 26 / 27 Real Jelly-Droplet Liquid Glass Segmented Control powered by prism_ui's
-/// measured UISegmentedControl physics (spring stretch, squash, lift & optical refraction).
+/// iOS 26 / 27 Real Jelly-Droplet Liquid Glass Segmented Control:
+/// - On regular surfaces (`onArtwork: false`): uses prism_ui's measured `SegmentedControl`.
+/// - On artwork / dark fluid stages (`onArtwork: true`): uses a crystal translucent LiquidGlass
+///   capsule with luminous hairline specular border & smooth sliding glass droplet highlight
+///   (eliminating the flat opaque dark-gray track!).
 class AppleGlassSegmentBar<T> extends StatelessWidget {
   const AppleGlassSegmentBar({
     super.key,
     required this.value,
     required this.segments,
     required this.onChanged,
-    this.height = 42,
+    this.height = 40,
     this.onArtwork = false,
   });
 
@@ -786,13 +792,129 @@ class AppleGlassSegmentBar<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: SegmentedControl<T>(
-        value: value,
-        segments: segments,
-        onChanged: onChanged,
+    if (!onArtwork) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: SegmentedControl<T>(
+          value: value,
+          segments: segments,
+          onChanged: onChanged,
+        ),
+      );
+    }
+
+    final count = segments.length;
+    if (count == 0) return const SizedBox.shrink();
+    final activeIndex =
+        segments.indexWhere((s) => s.$1 == value).clamp(0, count - 1);
+    final alignX = count <= 1 ? 0.0 : (-1.0 + (activeIndex * 2.0 / (count - 1)));
+    final accent = ApplePalette.accent(context);
+    final useInline = AppleInlineGlassScope.isInline(context);
+
+    final capsule = Container(
+      height: height,
+      padding: const EdgeInsets.all(3.5),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0x38121728),
+            Color(0x520B0E18),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: const Color(0x46FFFFFF),
+          width: 0.85,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x40000000),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ],
       ),
+      child: Stack(
+        children: [
+          // Smooth sliding crystal-droplet active pill
+          AnimatedAlign(
+            alignment: Alignment(alignX, 0),
+            duration: const Duration(milliseconds: 190),
+            curve: Curves.easeOutCubic,
+            child: FractionallySizedBox(
+              widthFactor: 1.0 / count,
+              heightFactor: 1.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color.lerp(const Color(0x58FFFFFF), accent, 0.32)!,
+                      Color.lerp(const Color(0x30FFFFFF), accent, 0.48)!,
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0x70FFFFFF),
+                    width: 0.8,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.34),
+                      blurRadius: 12,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (final seg in segments)
+                Expanded(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onChanged(seg.$1),
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            seg.$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: seg.$1 == value
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              letterSpacing: -0.1,
+                              color: seg.$1 == value
+                                  ? Colors.white
+                                  : const Color(0xC2FFFFFF),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (useInline) return capsule;
+    return LiquidGlass(
+      style: AppleGlass.onArtwork(),
+      borderRadius: BorderRadius.circular(999),
+      child: capsule,
     );
   }
 }

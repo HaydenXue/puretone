@@ -411,6 +411,7 @@ class MeluneConnectService extends ChangeNotifier {
       'positionMs': posMs,
       'positionSec': posMs / 1000.0,
       'durationMs': app.effectiveDurationMs,
+      'volume': app.desktopVolume,
       'playMode': app.playMode.id,
       'isFavorite': app.isFavorite(song),
       'lyricLine': app.liveLyricNotifier.value,

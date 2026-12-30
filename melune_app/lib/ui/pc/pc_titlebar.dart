@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
@@ -105,7 +106,7 @@ class _PcTitlebarState extends State<PcTitlebar> {
                       const MeluneBrandMark(size: 22),
                       const SizedBox(width: 8),
                       Text(
-                        '弥音',
+                        context.tr('app.name', '弥音'),
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
@@ -172,7 +173,10 @@ class _PcTitlebarState extends State<PcTitlebar> {
                               if (!hasQuery)
                                 IgnorePointer(
                                   child: Text(
-                                    '搜索歌曲、歌手、专辑或歌单… (Ctrl+F)',
+                                    context.tr(
+                                      'pc.searchPlaceholder',
+                                      '搜索歌曲、歌手、专辑或歌单… (Ctrl+F)',
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

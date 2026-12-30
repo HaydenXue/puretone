@@ -293,15 +293,77 @@ abstract final class KrcParser {
   }
 
   static final RegExp _amllCreditLineRe = RegExp(
-    r'^(?:作词|作曲|编曲|词|曲|词曲|制作人?|编配|混音|母带|录音|吉他|贝斯|鼓|弦乐|和声|监制|统筹|策划|企划|出品|发行|版权|演唱|原唱|翻唱|鸣谢|OP|SP|Lyricist|Composer|Arranger|Producer|Mixing|Mastering)\s*[:：]',
+    r'^(?:作词|作曲|编曲|词曲|词\s*[/／&、]\s*曲|词|曲|填词|谱曲|原词|原曲|改编词|改编曲|制作人?|联合制作人?|联合制作|执行制作人?|制作团队|制作统筹|制作公司|制作|音乐制作人?|音乐制作|音乐总监|编配|混音师?|混音工程|混音室|混音棚|混音|母带工程师?|母带处理|母带工程|母带后期|母带|录音师?|录音棚|录音室|人声录制|人声录音|人声编辑|人声处理|声乐指导|录音|配唱制作人?|配唱|和声编写|和声设计|和声演唱|和声|合音|伴唱|电吉他|木吉他|箱吉他|古典吉他|吉他|贝斯|低音吉他|鼓手|架子鼓|打击乐|鼓|弦乐编写|弦乐监制|弦乐团|第一小提琴|第二小提琴|小提琴|中提琴|大提琴|弦乐|管乐|萨克斯|钢琴|键盘|合成器|笛子|古筝|二胡|琵琶|萧|箫|乐器|总监制|监制|总策划|策划|总企划|企划营销|企划|宣传|宣发|文案|视觉设计|封面设计|美术设计|统筹|艺人统筹|项目统筹|出品人?|出品方|出品|发行方|发行|推广|营销|版权声明|版权方|词曲版权|版权|演唱者?|歌手|歌曲名?|歌名|专辑|原唱|翻唱|鸣谢|特别鸣谢|OP\s*[/／]\s*SP|OP|SP|Lyricist|Lyrics\s*by|Lyrics|Compose|Composer|Music\s*by|Arranger|Arrangement|Producer|Executive\s*Producer|Produced\s*by|Vocal|Vocals|Guitar|Bass|Drums|Piano|Keyboard|Strings|Recorded\s*(?:by|at)?|Recording|Mixed\s*(?:by|at)?|Mixing|Mastered\s*(?:by|at)?|Mastering|Studio|Copyright)\s*(?:[\(（][^\)）]{1,24}[\)）])?\s*[:：]',
+    caseSensitive: false,
+  );
+  static final RegExp _amllBoilerplateRe = RegExp(
+    r'(?:未经(?:著作权人|许可|授权).{0,24}(?:不得|禁止)|本歌曲商用授权|版权归.{0,16}所有|(?:QQ音乐|酷狗音乐|网易云音乐|酷我音乐|虾米音乐|TME制作家|腾讯音乐).{0,16}(?:提供|制作|出品|版权|首发|独家)|^(?:纯音乐|Pure Music)[，,、\s]*(?:请欣赏|敬请欣赏)?$)',
+    caseSensitive: false,
+  );
+  static final RegExp _dramaThemeRe = RegExp(
+    r'^(?:电影|电视剧|网剧|动画|动漫|游戏|综艺|纪录片|音乐剧)?\s*[《「『].{1,30}[》」』]\s*(?:主题曲|片头曲|片尾曲|插曲|推广曲|宣传曲|印象曲|人物曲|概念曲|OST)',
     caseSensitive: false,
   );
   static final RegExp _inlineTimeTagRe = RegExp(r'\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]');
 
+  /// Shared credit / intro / watermark line detector used by BOTH `KrcParser.purifyAmll`
+  /// and `KrcLyricsView` so leading/trailing production credits are stripped consistently.
+  static bool isCreditOrIntroLine(
+    String rawText, {
+    required int index,
+    required int total,
+    int startMs = 0,
+    String? trackTitle,
+    String? trackArtist,
+  }) {
+    final text = rawText.trim();
+    if (text.isEmpty || text == '//') return true;
+    if (_amllBoilerplateRe.hasMatch(text)) return true;
+
+    final isLeadingWindow = index < 32 || startMs < 48000;
+    final isTrailingWindow = total > 8 && index >= total - 8;
+    if ((isLeadingWindow || isTrailingWindow) &&
+        total > 5 &&
+        _amllCreditLineRe.hasMatch(text)) {
+      return true;
+    }
+
+    if (isLeadingWindow && total > 5 && _dramaThemeRe.hasMatch(text)) {
+      return true;
+    }
+
+    // Leading "Title - Artist" / "Artist - Title" banner line (first 4 lines, < 18s)
+    if (index < 4 && total > 5 && startMs < 18000) {
+      if (RegExp(r'^.{1,48}\s+[-–—]\s+.{1,48}$').hasMatch(text)) {
+        final tLow = (trackTitle ?? '').trim().toLowerCase();
+        final aLow = (trackArtist ?? '').trim().toLowerCase();
+        final low = text.toLowerCase();
+        if (index == 0 ||
+            (tLow.isNotEmpty && low.contains(tLow)) ||
+            (aLow.isNotEmpty && low.contains(aLow))) {
+          return true;
+        }
+      }
+      // Also match compact `歌名-歌手` without spaces when it matches the active track title
+      final tLow = (trackTitle ?? '').trim().toLowerCase();
+      if (tLow.length >= 2 &&
+          text.toLowerCase().contains(tLow) &&
+          RegExp(r'[-–—]').hasMatch(text) &&
+          text.length <= tLow.length + 36) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Built-in AMLL Lyric Purification (preserves 100% of KRC word-by-word timings).
-  /// Strips intrusive leading/trailing production-credit clutter, redundant timestamps,
-  /// empty `//` translation placeholders, and full-width whitespace artifacts.
-  static ParsedLyrics purifyAmll(ParsedLyrics input) {
+  /// Strips intrusive leading/trailing production-credit clutter (up to 32 intro lines / 8 tail lines),
+  /// `Title - Artist` banners, copyright watermarks, redundant timestamps, and empty `//` placeholders.
+  static ParsedLyrics purifyAmll(
+    ParsedLyrics input, {
+    String? trackTitle,
+    String? trackArtist,
+  }) {
     if (input.lines.isEmpty) return input;
     final cleaned = <LyricLine>[];
     var hasWordTiming = false;
@@ -316,14 +378,14 @@ abstract final class KrcParser {
           .replaceAll('\u3000', ' ')
           .replaceAll(RegExp(r'\s{2,}'), ' ')
           .trim();
-      if (text.isEmpty || text == '//') continue;
-
-      // Strip production credit lines at the very beginning (first 8 lines / <25s) or tail
-      final isEdgeLine = i < 8 || i >= total - 3;
-      if (isEdgeLine && _amllCreditLineRe.hasMatch(text) && total > 6) {
-        continue;
-      }
-      if (i == 0 && total > 5 && RegExp(r'^.+\s*[-–—]\s*.+$').hasMatch(text) && line.startMs < 3500) {
+      if (isCreditOrIntroLine(
+        text,
+        index: i,
+        total: total,
+        startMs: line.startMs,
+        trackTitle: trackTitle,
+        trackArtist: trackArtist,
+      )) {
         continue;
       }
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -143,7 +144,7 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                '弥音车机',
+                                context.tr('app.carName', '弥音车机'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -188,29 +189,57 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                           ),
                         ),
                         SizedBox(height: compact ? 8 : 12),
-                        Text(
-                          song?.title ?? '点击右侧歌单或漫游电台开播',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: compact ? 15 : 18,
-                            fontWeight: FontWeight.w800,
-                            color: consolePrimary,
-                          ),
+                        // Title + Artist Row with Favorite Heart cleanly above the scrubber
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    song?.title ?? context.tr('common.tapToPlay', '点击右侧歌单或漫游电台开播'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: compact ? 15 : 17.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: consolePrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    song?.artist ?? 'MELUNE Car Cockpit',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: compact ? 12 : 13.5,
+                                      color: consoleSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            AppleGlassCircleButton(
+                              key: const ValueKey('car_favorite_btn_above_scrubber'),
+                              icon: isFav
+                                  ? CupertinoIcons.heart_fill
+                                  : CupertinoIcons.heart,
+                              size: compact ? 38 : 42,
+                              iconSize: compact ? 18 : 20,
+                              iconColor: isFav
+                                  ? const Color(0xFFFF375F)
+                                  : consolePrimary,
+                              onArtwork: isDark,
+                              onTap: () {
+                                if (song != null) app.toggleFavorite(song);
+                              },
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          song?.artist ?? 'MELUNE Car Cockpit',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: compact ? 12 : 13.5,
-                            color: consoleSecondary,
-                          ),
-                        ),
-                        SizedBox(height: compact ? 6 : 10),
+                        SizedBox(height: compact ? 8 : 11),
                         ValueListenableBuilder<int>(
                           valueListenable: app.positionMsNotifier,
                           builder: (_, posMs, _) {
@@ -225,15 +254,15 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                             );
                           },
                         ),
-                        SizedBox(height: compact ? 6 : 10),
-                        // Oversized Driving Transport Buttons
+                        SizedBox(height: compact ? 8 : 12),
+                        // Symmetrical 3-Button Glove-Friendly Driving Transport Triad
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
                             AppleGlassCircleButton(
                               icon: CupertinoIcons.backward_fill,
                               size: btnSize,
-                              iconSize: compact ? 18 : 22,
+                              iconSize: compact ? 19 : 23,
                               onArtwork: isDark,
                               onTap: app.previousTrack,
                             ),
@@ -251,7 +280,7 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                                   app.isPlaying
                                       ? CupertinoIcons.pause_fill
                                       : CupertinoIcons.play_fill,
-                                  size: compact ? 23 : 28,
+                                  size: compact ? 24 : 29,
                                   color: isDark ? const Color(0xFF0E1016) : Colors.white,
                                 ),
                               ),
@@ -259,23 +288,9 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                             AppleGlassCircleButton(
                               icon: CupertinoIcons.forward_fill,
                               size: btnSize,
-                              iconSize: compact ? 18 : 22,
+                              iconSize: compact ? 19 : 23,
                               onArtwork: isDark,
                               onTap: app.nextTrack,
-                            ),
-                            AppleGlassCircleButton(
-                              icon: isFav
-                                  ? CupertinoIcons.heart_fill
-                                  : CupertinoIcons.heart,
-                              size: btnSize,
-                              iconSize: compact ? 18 : 22,
-                              iconColor: isFav
-                                  ? const Color(0xFFFF375F)
-                                  : consolePrimary,
-                              onArtwork: isDark,
-                              onTap: () {
-                                if (song != null) app.toggleFavorite(song);
-                              },
                             ),
                           ],
                         ),
@@ -337,12 +352,12 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [
-                            for (final item in const [
-                              (0, '驾驶歌词', CupertinoIcons.quote_bubble_fill),
-                              (1, '主页', CupertinoIcons.house_fill),
-                              (2, '资料库', CupertinoIcons.music_albums_fill),
-                              (3, '漫游', CupertinoIcons.dot_radiowaves_left_right),
-                              (4, '搜索', CupertinoIcons.search),
+                            for (final item in [
+                              (0, context.tr('nav.drivingLyrics', '驾驶歌词'), CupertinoIcons.quote_bubble_fill),
+                              (1, context.tr('nav.home', '主页'), CupertinoIcons.house_fill),
+                              (2, context.tr('nav.library', '资料库'), CupertinoIcons.music_albums_fill),
+                              (3, context.tr('nav.radio', '漫游电台'), CupertinoIcons.dot_radiowaves_left_right),
+                              (4, context.tr('nav.search', '搜索'), CupertinoIcons.search),
                             ]) ...[
                               AppleGlassPillButton(
                                 icon: item.$3,
@@ -361,43 +376,49 @@ class _MeluneCarShellState extends State<MeluneCarShell> {
                       ),
                       const SizedBox(height: 10),
                       Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: stageBg,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(color: consoleBorder),
-                            ),
-                            child: switch (_rightTab) {
-                              0 => Padding(
-                                  padding: const EdgeInsets.only(left: 24, right: 12),
-                                  child: KrcLyricsView(
-                                    onSeekMs: (ms) => app.seekTo(ms),
-                                    horizontalPadding: 8,
-                                    bottomPadding: 40,
+                        child: MeluneDesktopContentScope(
+                          inside: true,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(24),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: stageBg,
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(color: consoleBorder),
+                              ),
+                              child: switch (_rightTab) {
+                                0 => Padding(
+                                    padding: const EdgeInsets.only(left: 24, right: 12),
+                                    child: KrcLyricsView(
+                                      onSeekMs: (ms) => app.seekTo(ms),
+                                      horizontalPadding: 8,
+                                      bottomPadding: 40,
+                                    ),
                                   ),
-                                ),
-                              1 => HomePage(
-                                  bottomInset: 24,
-                                  compactEmbedded: true,
-                                  onJumpToBrowse: () =>
-                                      setState(() => _rightTab = 4),
-                                ),
-                              2 => const LibraryPage(
-                                  bottomInset: 24,
-                                  compactEmbedded: true,
-                                ),
-                              3 => const PersonalFmCenterPage(),
-                              _ => SearchPage(
-                                  bottomInset: 24,
-                                  externalController: _searchCtrl,
-                                  externalFocusNode: _searchFocus,
-                                  submitNonce: _searchNonce,
-                                  embeddedBottomBar: false,
-                                  compactEmbedded: true,
-                                ),
-                            },
+                                1 => HomePage(
+                                    bottomInset: 24,
+                                    compactEmbedded: true,
+                                    onJumpToBrowse: () =>
+                                        setState(() => _rightTab = 4),
+                                  ),
+                                2 => const LibraryPage(
+                                    bottomInset: 24,
+                                    compactEmbedded: true,
+                                  ),
+                                3 => const PersonalFmCenterPage(
+                                    embedded: true,
+                                    bottomInset: 24,
+                                  ),
+                                _ => SearchPage(
+                                    bottomInset: 24,
+                                    externalController: _searchCtrl,
+                                    externalFocusNode: _searchFocus,
+                                    submitNonce: _searchNonce,
+                                    embeddedBottomBar: false,
+                                    compactEmbedded: true,
+                                  ),
+                              },
+                            ),
                           ),
                         ),
                       ),

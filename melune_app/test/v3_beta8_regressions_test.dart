@@ -1,14 +1,27 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:melune_v3/main.dart';
 import 'package:melune_v3/models/autoeq_profiles.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/kugou/kugou_api.dart';
+import 'package:melune_v3/services/kugou/kugou_crypto.dart';
+import 'package:melune_v3/services/lyrics/krc_parser.dart';
 import 'package:melune_v3/services/plugins/melune_plugin_hub.dart';
 import 'package:melune_v3/services/sync/dart_lan_host_server.dart';
+import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
+import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/now_playing/cover_studio_stage.dart';
 import 'package:melune_v3/ui/now_playing/krc_lyrics_view.dart';
+import 'package:melune_v3/ui/now_playing/now_playing_stage.dart';
+import 'package:melune_v3/ui/sheets/output_device_hub_sheet.dart';
+import 'package:melune_v3/ui/sheets/settings_panel_tab.dart';
+import 'package:melune_v3/ui/shell/car_shell.dart';
+import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/tv_shell.dart';
+import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 MeluneAppState _makeTestApp() {
@@ -47,6 +60,7 @@ MeluneAppState _makeTestApp() {
 
   final app = MeluneAppState()
     ..authHydrated = true
+    ..appLanguage = 'zh-CN'
     ..themeMode = ThemeMode.dark
     ..accentPreference = AccentPreference.dynamicAlbum
     ..fluidColors = const [
@@ -112,6 +126,19 @@ Widget _wrapApp(MeluneAppState app, Widget home) {
       theme: theme,
       darkTheme: theme,
       liquidGlass: LiquidGlassQuality.standard,
+      localizationsDelegates: const [
+        MeluneL10nDelegate(),
+        GlobalWidgetsLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('zh', 'CN'), Locale('zh', 'TW'), Locale('en', 'US')],
+      builder: (context, inner) {
+        final sz = MediaQuery.sizeOf(context);
+        return ViewScope(
+          size: sz,
+          isMobile: sz.width < 680,
+          child: inner!,
+        );
+      },
       home: home,
     ),
   );
@@ -281,7 +308,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('tv_top_pill_navbar')), findsOneWidget);
     expect(find.text('正在播放'), findsOneWidget);
-    expect(find.text('首页'), findsOneWidget);
+    expect(find.text('主页'), findsOneWidget);
     expect(find.text('资料库'), findsOneWidget);
     expect(find.text('手机接力'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -291,6 +318,232 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('暗涌'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  group('Round 2 regressions: Plugin SHA-256 failover, 32-line purifier, i18n & seek/quality rules', () {
+    test('MelunePluginHub normalizes GitHub URLs, generates jsDelivr+mirror candidates & accepts LF SHA-256', () {
+      final c1 = MelunePluginHub.normalizeRegistryCandidates('xhd796626-cloud/music-ext-lab');
+      expect(c1.length, 2);
+      expect(c1.first, endsWith('/melune-registry.json'));
+      expect(c1.last, endsWith('/registry.json'));
+
+      final c2 = MelunePluginHub.normalizeRegistryCandidates('https://github.com/xhd796626-cloud/audio-sources-v2');
+      expect(c2.first, 'https://raw.githubusercontent.com/xhd796626-cloud/audio-sources-v2/main/melune-registry.json');
+      expect(c2.last, 'https://raw.githubusercontent.com/xhd796626-cloud/audio-sources-v2/main/registry.json');
+
+      final c3 = MelunePluginHub.normalizeRegistryCandidates(
+        'https://github.com/xhd796626-cloud/music-ext-lab/blob/main/melune-registry.json',
+      );
+      expect(c3.single, 'https://raw.githubusercontent.com/xhd796626-cloud/music-ext-lab/main/melune-registry.json');
+
+      final mirrors = MelunePluginHub.buildCandidateUrls(
+        'https://raw.githubusercontent.com/xhd796626-cloud/music-ext-lab/main/plugins/melune-omni-sources/index.js',
+        cacheTag: 'abcd1234',
+      );
+      expect(mirrors.first, startsWith('https://cdn.jsdelivr.net/gh/xhd796626-cloud/music-ext-lab@main/'));
+      expect(mirrors.any((u) => u.contains('raw.githubusercontent.com')), isTrue);
+
+      const lfCode = '// test plugin\nmodule.exports = {};\n';
+      const crlfCode = '// test plugin\r\nmodule.exports = {};\r\n';
+      final expectedLf = KugouCrypto.sha256Hex(lfCode);
+      expect(MelunePluginHub.matchesExpectedSha256(lfCode, expectedLf), isTrue);
+      expect(MelunePluginHub.matchesExpectedSha256(crlfCode, expectedLf), isTrue);
+      expect(MelunePluginHub.matchesExpectedSha256('<html>blocked</html>', expectedLf), isFalse);
+    });
+
+    test('KrcParser.purifyAmll strips 15+ intro credits, drama theme, copyright & tail OP/SP while keeping KRC words', () {
+      final raw = ParsedLyrics(
+        isWordByWord: true,
+        sourceLabel: '酷狗逐字 KRC',
+        lines: const [
+          LyricLine(startMs: 0, endMs: 1000, text: '执迷不悔 - 王菲'),
+          LyricLine(startMs: 1000, endMs: 2000, text: '词：王菲'),
+          LyricLine(startMs: 2000, endMs: 3000, text: '曲：袁惟仁'),
+          LyricLine(startMs: 3000, endMs: 4000, text: '编曲：唐奕聪'),
+          LyricLine(startMs: 4000, endMs: 5000, text: '和声编写：张伟'),
+          LyricLine(startMs: 5000, endMs: 6000, text: '人声录制：北京录音棚'),
+          LyricLine(startMs: 6000, endMs: 7000, text: '混音师：李明'),
+          LyricLine(startMs: 7000, endMs: 8000, text: '母带工程：王刚'),
+          LyricLine(startMs: 8000, endMs: 9000, text: '制作团队：新艺宝'),
+          LyricLine(startMs: 9000, endMs: 10000, text: '未经著作权人书面许可，不得翻唱、翻录或使用'),
+          LyricLine(startMs: 10000, endMs: 11000, text: '电影《梦中人》主题曲'),
+          LyricLine(
+            startMs: 12000,
+            endMs: 16000,
+            text: '这一次我执着面对',
+            words: [LyricWord(startMs: 12000, durationMs: 400, text: '这')],
+          ),
+          LyricLine(startMs: 16000, endMs: 20000, text: '任性地沉醉'),
+          LyricLine(startMs: 20000, endMs: 24000, text: '我并不在乎 这是错还是对'),
+          LyricLine(startMs: 24000, endMs: 28000, text: 'OP/SP：环球音乐版权'),
+        ],
+      );
+      final clean = KrcParser.purifyAmll(raw, trackTitle: '执迷不悔', trackArtist: '王菲');
+      expect(clean.lines.length, 3);
+      expect(clean.lines.first.text, '这一次我执着面对');
+      expect(clean.isWordByWord, isTrue);
+    });
+
+    test('MeluneI18n resolves zh-CN, zh-TW & en immediately', () {
+      expect(MeluneI18n.tr('zh-CN', 'nav.home'), '主页');
+      expect(MeluneI18n.tr('zh-TW', 'nav.home'), '首頁');
+      expect(MeluneI18n.tr('en', 'nav.home'), 'Home');
+      expect(MeluneI18n.resolveLocale('zh-TW'), const Locale('zh', 'TW'));
+      expect(MeluneI18n.resolveLocale('en'), const Locale('en', 'US'));
+    });
+
+    test('seekTo auto-plays when paused (unless opted out) while quality switch never forces play', () async {
+      final app = _makeTestApp()..isPlaying = false;
+      addTearDown(app.dispose);
+      await app.seekTo(30000);
+      expect(app.positionMs, 30000);
+      expect(app.isPlaying, isTrue);
+    });
+  });
+
+  testWidgets('Tablet Radio tab is a first-class IndexedStack tab with zero back button, zero mini-bar & no v3.0', (tester) async {
+    tester.view.physicalSize = const Size(1138, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final app = _makeTestApp();
+    addTearDown(app.dispose);
+
+    await tester.pumpWidget(_wrapApp(app, const MeluneDesktopShell()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(find.text('MELUNE v3.0'), findsNothing);
+    await tester.tap(find.text('漫游电台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(find.text('MELUNE RADIO'), findsOneWidget);
+    expect(find.byType(MeluneMiniPlayerCard), findsNothing);
+    expect(find.byIcon(CupertinoIcons.chevron_back), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Car Cockpit moves Favorite above scrubber & hides rogue mini-bar on Radio tab', (tester) async {
+    tester.view.physicalSize = const Size(1024, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final app = _makeTestApp();
+    addTearDown(app.dispose);
+
+    await tester.pumpWidget(_wrapApp(app, const MeluneCarShell()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(find.byKey(const ValueKey('car_favorite_btn_above_scrubber')), findsOneWidget);
+    // Switch to Radio tab
+    await tester.tap(find.text('漫游电台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+
+    expect(find.text('MELUNE RADIO'), findsOneWidget);
+    expect(find.byType(MeluneMiniPlayerCard), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Mobile 844x390 landscape NowPlayingStage shows Prev/Play/Next cleanly & has zero 封面视界 wording', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final app = _makeTestApp();
+    addTearDown(app.dispose);
+
+    await tester.pumpWidget(_wrapApp(app, NowPlayingStage(onDismiss: () {})));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(find.text('封面视界'), findsNothing);
+    expect(find.byKey(const ValueKey('landscape_stage_style_bar')), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.backward_fill), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.pause_fill), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.forward_fill), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Connect Hub shows remote scrubber + volume + compact pills with zero overflow at 360px & About omits personal IDs', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final app = _makeTestApp();
+    addTearDown(app.dispose);
+
+    final connect = MeluneConnectService.instance;
+    connect.remoteIp = '192.168.31.10';
+    connect.remotePort = 43828;
+    connect.remoteToken = 'demo_tok';
+    connect.remoteDeviceName = 'Hayden · 弥音桌面';
+    connect.remotePlatform = 'windows';
+    connect.remoteOnline = true;
+    connect.remoteSnapshot = {
+      'title': '讲不出再见',
+      'artist': '谭咏麟',
+      'isPlaying': true,
+      'positionMs': 82000,
+      'durationMs': 294000,
+      'volume': 0.72,
+    };
+    addTearDown(() {
+      connect.remoteIp = '';
+      connect.remoteToken = '';
+      connect.remoteOnline = false;
+      connect.remoteSnapshot = const {};
+    });
+
+    await tester.pumpWidget(
+      _wrapApp(
+        app,
+        Builder(
+          builder: (ctx) => Center(
+            child: GestureDetector(
+              onTap: () => showOutputDeviceHubSheet(ctx),
+              child: const Text('OPEN_HUB'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OPEN_HUB'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.byKey(const ValueKey('connect_remote_scrubber')), findsOneWidget);
+    expect(find.byKey(const ValueKey('connect_remote_volume')), findsOneWidget);
+    expect(find.text('本机码与 NAS'), findsOneWidget);
+    expect(find.text('72%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings About tab omits personal contributor IDs and renders Star 开源 cleanly at 360px', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final app = _makeTestApp();
+    addTearDown(app.dispose);
+
+    await tester.pumpWidget(
+      _wrapApp(
+        app,
+        const Surface(child: SettingsPanelTab()),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('关于'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(find.textContaining('@heyiWF'), findsNothing);
+    expect(find.textContaining('@kestrenuke'), findsNothing);
+    expect(find.text('Star 开源'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

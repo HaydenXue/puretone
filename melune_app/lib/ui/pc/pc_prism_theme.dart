@@ -12,6 +12,8 @@ class PcPrismTokens {
   const PcPrismTokens({
     required this.frameAlphaDark,
     required this.frameAlphaLight,
+    required this.sidebarBgDark,
+    required this.sidebarBgLight,
     required this.canvasBgDark,
     required this.canvasBgLight,
     required this.inspectorBgDark,
@@ -26,6 +28,8 @@ class PcPrismTokens {
 
   final double frameAlphaDark;
   final double frameAlphaLight;
+  final Color sidebarBgDark;
+  final Color sidebarBgLight;
   final Color canvasBgDark;
   final Color canvasBgLight;
   final Color inspectorBgDark;
@@ -41,42 +45,48 @@ class PcPrismTokens {
     switch (style) {
       case ColorStyle.vivid:
         return const PcPrismTokens(
-          frameAlphaDark: 0.34,
-          frameAlphaLight: 0.20,
-          canvasBgDark: Color(0xFF0E111B),
-          canvasBgLight: Color(0xFFFDFEFF),
-          inspectorBgDark: Color(0xFF101420),
-          inspectorBgLight: Color(0xFFFAFBFD),
-          topWashAlphaDark: 0.32,
-          topWashAlphaLight: 0.19,
-          inspectorWashAlphaDark: 0.36,
-          inspectorWashAlphaLight: 0.20,
-          dockGlowAlphaDark: 0.26,
-          dockGlowAlphaLight: 0.15,
+          frameAlphaDark: 0.44,
+          frameAlphaLight: 0.28,
+          sidebarBgDark: Color(0xAD101320),
+          sidebarBgLight: Color(0xC8FAFBFD),
+          canvasBgDark: Color(0xB30E121E),
+          canvasBgLight: Color(0xD2FFFFFF),
+          inspectorBgDark: Color(0xA8101422),
+          inspectorBgLight: Color(0xC6FAFBFD),
+          topWashAlphaDark: 0.34,
+          topWashAlphaLight: 0.22,
+          inspectorWashAlphaDark: 0.38,
+          inspectorWashAlphaLight: 0.22,
+          dockGlowAlphaDark: 0.28,
+          dockGlowAlphaLight: 0.16,
         );
       case ColorStyle.soft:
         return const PcPrismTokens(
-          frameAlphaDark: 0.18,
-          frameAlphaLight: 0.10,
-          canvasBgDark: Color(0xFF101219),
-          canvasBgLight: Color(0xFFFFFFFF),
-          inspectorBgDark: Color(0xFF11131B),
-          inspectorBgLight: Color(0xFFFAFBFD),
-          topWashAlphaDark: 0.16,
-          topWashAlphaLight: 0.10,
-          inspectorWashAlphaDark: 0.19,
-          inspectorWashAlphaLight: 0.11,
-          dockGlowAlphaDark: 0.14,
-          dockGlowAlphaLight: 0.08,
+          frameAlphaDark: 0.24,
+          frameAlphaLight: 0.15,
+          sidebarBgDark: Color(0xBA11131C),
+          sidebarBgLight: Color(0xD4FAFBFD),
+          canvasBgDark: Color(0xBD10121B),
+          canvasBgLight: Color(0xDCFFFFFF),
+          inspectorBgDark: Color(0xB511141E),
+          inspectorBgLight: Color(0xD2FAFBFD),
+          topWashAlphaDark: 0.18,
+          topWashAlphaLight: 0.12,
+          inspectorWashAlphaDark: 0.22,
+          inspectorWashAlphaLight: 0.13,
+          dockGlowAlphaDark: 0.16,
+          dockGlowAlphaLight: 0.09,
         );
       case ColorStyle.monochrome:
         return const PcPrismTokens(
           frameAlphaDark: 0.0,
           frameAlphaLight: 0.0,
-          canvasBgDark: Color(0xFF101218),
-          canvasBgLight: Color(0xFFFFFFFF),
-          inspectorBgDark: Color(0xFF111319),
-          inspectorBgLight: Color(0xFFFAFBFD),
+          sidebarBgDark: Color(0xCC11131A),
+          sidebarBgLight: Color(0xE0FAFBFD),
+          canvasBgDark: Color(0xD4101218),
+          canvasBgLight: Color(0xE8FFFFFF),
+          inspectorBgDark: Color(0xCC11131A),
+          inspectorBgLight: Color(0xE0FAFBFD),
           topWashAlphaDark: 0.0,
           topWashAlphaLight: 0.0,
           inspectorWashAlphaDark: 0.0,
@@ -86,18 +96,20 @@ class PcPrismTokens {
         );
       case ColorStyle.tinted:
         return const PcPrismTokens(
-          frameAlphaDark: 0.26,
-          frameAlphaLight: 0.15,
-          canvasBgDark: Color(0xFF0F121B),
-          canvasBgLight: Color(0xFFFFFFFF),
-          inspectorBgDark: Color(0xFF111521),
-          inspectorBgLight: Color(0xFFFAFBFD),
-          topWashAlphaDark: 0.25,
-          topWashAlphaLight: 0.15,
-          inspectorWashAlphaDark: 0.30,
-          inspectorWashAlphaLight: 0.16,
-          dockGlowAlphaDark: 0.20,
-          dockGlowAlphaLight: 0.11,
+          frameAlphaDark: 0.36,
+          frameAlphaLight: 0.22,
+          sidebarBgDark: Color(0xB310131F),
+          sidebarBgLight: Color(0xCCFAFBFD),
+          canvasBgDark: Color(0xB80F121C),
+          canvasBgLight: Color(0xD6FFFFFF),
+          inspectorBgDark: Color(0xAD111522),
+          inspectorBgLight: Color(0xCAFAFBFD),
+          topWashAlphaDark: 0.28,
+          topWashAlphaLight: 0.17,
+          inspectorWashAlphaDark: 0.32,
+          inspectorWashAlphaLight: 0.18,
+          dockGlowAlphaDark: 0.22,
+          dockGlowAlphaLight: 0.12,
         );
     }
   }
@@ -244,18 +256,26 @@ class _PrismMultiRadialPainter extends CustomPainter {
         _paintOrb(
           canvas,
           size,
-          centerFrac: const Offset(0.22, -0.05),
-          radiusPx: maxDim * 0.56,
+          centerFrac: const Offset(0.18, 0.04),
+          radiusPx: maxDim * 0.62,
           color: c0,
           opacity: alpha,
         );
         _paintOrb(
           canvas,
           size,
-          centerFrac: const Offset(0.84, 0.06),
-          radiusPx: maxDim * 0.48,
+          centerFrac: const Offset(0.84, 0.12),
+          radiusPx: maxDim * 0.54,
           color: c1,
-          opacity: alpha * 0.78,
+          opacity: alpha * 0.82,
+        );
+        _paintOrb(
+          canvas,
+          size,
+          centerFrac: const Offset(0.46, 0.92),
+          radiusPx: maxDim * 0.56,
+          color: c2,
+          opacity: alpha * 0.72,
         );
       case PcPrismWashSurface.canvas:
         // Exact 1:1 port of buildPrismAmbientWash(..., 'canvas')

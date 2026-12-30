@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -57,10 +58,10 @@ class _MeluneShellState extends State<MeluneShell>
     reverseCurve: Curves.easeInOutCubic,
   );
 
-  static const _mainTabs = <({String label, Glyph glyph, IconData icon})>[
-    (label: '主页', glyph: AppleDockGlyphs.home, icon: CupertinoIcons.house_fill),
-    (label: '发现', glyph: AppleDockGlyphs.discover, icon: CupertinoIcons.compass_fill),
-    (label: '资料库', glyph: AppleDockGlyphs.library, icon: CupertinoIcons.music_albums_fill),
+  static const _mainTabs = <({String key, String label, Glyph glyph, IconData icon})>[
+    (key: 'nav.home', label: '主页', glyph: AppleDockGlyphs.home, icon: CupertinoIcons.house_fill),
+    (key: 'nav.discover', label: '发现', glyph: AppleDockGlyphs.discover, icon: CupertinoIcons.compass_fill),
+    (key: 'nav.library', label: '资料库', glyph: AppleDockGlyphs.library, icon: CupertinoIcons.music_albums_fill),
   ];
 
   bool _hostWired = false;
@@ -378,7 +379,7 @@ class _MeluneShellState extends State<MeluneShell>
                                         for (final tab in _mainTabs)
                                           NavigationDockDestination(
                                             glyph: tab.glyph,
-                                            label: tab.label,
+                                            label: context.tr(tab.key, tab.label),
                                           ),
                                       ],
                                       selectedIndex: _lastMainTab,
@@ -607,7 +608,7 @@ class _MeluneShellState extends State<MeluneShell>
                           ),
                           const SizedBox(height: 1.5),
                           Text(
-                            _mainTabs[i].label,
+                            context.tr(_mainTabs[i].key, _mainTabs[i].label),
                             maxLines: 1,
                             overflow: TextOverflow.clip,
                             style: TextStyle(

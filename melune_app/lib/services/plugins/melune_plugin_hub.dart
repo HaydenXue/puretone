@@ -29,11 +29,28 @@ const Set<String> kV3BuiltInPluginIds = <String>{
 };
 
 const kChinaMirrorPrefixes = <String>[
-  'https://ghfast.top/',
   'https://ghproxy.net/',
-  'https://mirror.ghproxy.com/',
+  'https://gh-proxy.com/',
   '',
+  'https://ghfast.top/',
 ];
+
+@immutable
+class PluginInstallResult {
+  const PluginInstallResult({
+    required this.ok,
+    required this.message,
+    this.shaMismatch = false,
+    this.expectedSha = '',
+    this.actualSha = '',
+  });
+
+  final bool ok;
+  final String message;
+  final bool shaMismatch;
+  final String expectedSha;
+  final String actualSha;
+}
 
 @immutable
 class MelunePluginManifest {
@@ -300,6 +317,7 @@ class MelunePluginHub extends ChangeNotifier {
   void Function(Map<String, dynamic> opts)? onOpenPlaylistRequested;
   void Function(String target, Map<String, dynamic> opts)? onOpenHostWorkbenchRequested;
   void Function(String url)? onArtworkOverrideRequested;
+  void Function()? onReloadLyricsRequested;
   Future<Map<String, dynamic>> Function(List<double> bands, String? presetId)? onSetEqBands;
   Map<String, dynamic> Function()? getEqState;
   Future<Map<String, dynamic>> Function()? onResetEq;
@@ -310,6 +328,9 @@ class MelunePluginHub extends ChangeNotifier {
   void Function(String msg)? showToast;
 
   int panelRefreshTick = 0;
+
+  /// Android ships the headless V8 `MelunePluginJsEngine`; Desktop native JS sandbox lands next cycle.
+  bool get isSandboxAvailable => !kIsWeb && Platform.isAndroid;
 
   bool get hasAnyLandscapeStagePlugin =>
       !safeMode && installed.any((p) => p.enabled && p.hasLandscapeStage);
@@ -571,6 +592,9 @@ class MelunePluginHub extends ChangeNotifier {
       case 'ui.refreshPanel':
         panelRefreshTick++;
         notifyListeners();
+        return true;
+      case 'lyrics.reloadCurrent':
+        onReloadLyricsRequested?.call();
         return true;
       case 'ui.openPanel':
         final targetId = (payload['pluginId'] ?? payload['id'] ?? pluginId).toString();
@@ -1079,21 +1103,148 @@ class MelunePluginHub extends ChangeNotifier {
     await refreshStore();
   }
 
-  Future<String> _fetchTextWithMirrors(String url) async {
-    final isGithub = url.contains('raw.githubusercontent.com') || url.contains('github.com');
-    final attempts = isGithub
-        ? kChinaMirrorPrefixes.map((p) => p.isEmpty ? url : '$p$url').toList()
-        : [url];
+  /// Builds ordered mirror + jsDelivr + direct origin URLs for GitHub raw assets,
+  /// optionally appending a cache-buster query so mirrors never return stale JS vs fresh manifest.
+  static List<String> buildCandidateUrls(String url, {String cacheTag = ''}) {
+    final clean = url.trim();
+    if (clean.isEmpty) return const [];
+    final isGithub =
+        clean.contains('raw.githubusercontent.com') || clean.contains('github.com');
+    if (!isGithub) {
+      return [cacheTag.isNotEmpty ? _appendQuery(clean, 'v', cacheTag) : clean];
+    }
+
+    final out = <String>[];
+    void addUnique(String u) {
+      if (u.isNotEmpty && !out.contains(u)) out.add(u);
+    }
+
+    final rawMatch = RegExp(
+      r'^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$',
+    ).firstMatch(clean);
+    final bustedOrigin =
+        cacheTag.isNotEmpty ? _appendQuery(clean, 'v', cacheTag) : clean;
+
+    // 1. Fast global + China CDN via jsDelivr (zero raw.githubusercontent.com block)
+    if (rawMatch != null) {
+      final owner = rawMatch.group(1)!;
+      final repo = rawMatch.group(2)!;
+      final branch = rawMatch.group(3)!;
+      final path = rawMatch.group(4)!;
+      addUnique('https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$path');
+    }
+    // 2. Active China mirrors with cache-buster, then direct GitHub origin
+    for (final prefix in kChinaMirrorPrefixes) {
+      if (prefix.isEmpty) {
+        addUnique(bustedOrigin);
+      } else {
+        addUnique('$prefix$bustedOrigin');
+      }
+    }
+    addUnique(clean);
+    return out;
+  }
+
+  static String _appendQuery(String url, String key, String value) {
+    if (value.isEmpty) return url;
+    final sep = url.contains('?') ? '&' : '?';
+    return '$url$sep$key=${Uri.encodeQueryComponent(value)}';
+  }
+
+  static bool _looksLikeHtmlErrorPage(String text) {
+    final head = text.trimLeft();
+    if (head.isEmpty) return true;
+    final low = head.length > 64 ? head.substring(0, 64).toLowerCase() : head.toLowerCase();
+    return low.startsWith('<!doctype html') ||
+        low.startsWith('<html') ||
+        low.startsWith('<?xml');
+  }
+
+  /// Checks raw UTF-8 SHA-256 AND LF-normalized UTF-8 SHA-256 so Windows/CRLF mirrors never false-fail.
+  static bool matchesExpectedSha256(String code, String expectedSha256) {
+    final expected = expectedSha256.trim().toLowerCase();
+    if (expected.length != 64) return true;
+    final rawSha = KugouCrypto.sha256Hex(code).toLowerCase();
+    if (rawSha == expected) return true;
+    if (code.contains('\r\n')) {
+      final lfSha = KugouCrypto.sha256Hex(code.replaceAll('\r\n', '\n')).toLowerCase();
+      if (lfSha == expected) return true;
+    }
+    return false;
+  }
+
+  /// Normalizes `owner/repo`, `https://github.com/owner/repo`, or `blob/` links into candidate registry URLs.
+  static List<String> normalizeRegistryCandidates(String rawInput) {
+    final clean = rawInput.trim().replaceAll(RegExp(r'/+$'), '');
+    if (clean.isEmpty) return const [];
+
+    // Shorthand: owner/repo
+    if (!clean.startsWith('http://') &&
+        !clean.startsWith('https://') &&
+        RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$').hasMatch(clean)) {
+      return [
+        'https://raw.githubusercontent.com/$clean/main/melune-registry.json',
+        'https://raw.githubusercontent.com/$clean/main/registry.json',
+      ];
+    }
+
+    // Standard GitHub repo root URL: https://github.com/owner/repo
+    final repoRoot = RegExp(
+      r'^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:\.git)?$',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (repoRoot != null) {
+      final slug = '${repoRoot.group(1)}/${repoRoot.group(2)}';
+      return [
+        'https://raw.githubusercontent.com/$slug/main/melune-registry.json',
+        'https://raw.githubusercontent.com/$slug/main/registry.json',
+      ];
+    }
+
+    // GitHub blob URL: https://github.com/owner/repo/blob/branch/path.json
+    final blob = RegExp(
+      r'^https://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (blob != null) {
+      return [
+        'https://raw.githubusercontent.com/${blob.group(1)}/${blob.group(2)}/${blob.group(3)}/${blob.group(4)}',
+      ];
+    }
+
+    if (clean.startsWith('https://')) return [clean];
+    return const [];
+  }
+
+  Future<String> _fetchTextWithMirrors(
+    String url, {
+    bool expectJson = false,
+    String cacheTag = '',
+  }) async {
+    final attempts = buildCandidateUrls(url, cacheTag: cacheTag);
     Object? lastErr;
     for (final target in attempts) {
       try {
         final req = await _http.getUrl(Uri.parse(target));
         req.headers.set('User-Agent', 'MELUNE-v3/3.0');
-        final resp = await req.close().timeout(const Duration(seconds: 9));
+        req.headers.set('Cache-Control', 'no-cache');
+        final resp = await req.close().timeout(const Duration(seconds: 7));
         if (resp.statusCode >= 200 && resp.statusCode < 300) {
           final text = await utf8.decodeStream(resp);
-          if (text.trim().isNotEmpty) return text;
+          if (text.trim().isEmpty || _looksLikeHtmlErrorPage(text)) {
+            lastErr = '镜像返回了非预期 HTML 页面';
+            continue;
+          }
+          if (expectJson) {
+            final parsed = jsonDecode(text);
+            if (parsed is! Map || parsed['plugins'] is! List) {
+              lastErr = '源索引 JSON 格式无效';
+              continue;
+            }
+          }
+          return text;
         }
+        lastErr = 'HTTP ${resp.statusCode}';
       } catch (e) {
         lastErr = e;
       }
@@ -1105,10 +1256,15 @@ class MelunePluginHub extends ChangeNotifier {
     if (loadingStore) return;
     loadingStore = true;
     notifyListeners();
+    final cacheTag = '${DateTime.now().millisecondsSinceEpoch ~/ 60000}';
     try {
       await Future.wait(registries.map((src) async {
         try {
-          final text = await _fetchTextWithMirrors(src.url);
+          final text = await _fetchTextWithMirrors(
+            src.url,
+            expectJson: true,
+            cacheTag: cacheTag,
+          );
           final parsed = jsonDecode(text);
           if (parsed is Map && parsed['plugins'] is List) {
             if ((parsed['name'] ?? '').toString().trim().isNotEmpty) {
@@ -1137,20 +1293,25 @@ class MelunePluginHub extends ChangeNotifier {
   }
 
   Future<({bool ok, String message})> addCustomRegistry(String url) async {
-    var clean = url.trim();
-    // Support `owner/repo` shorthand (matching v2.9.1)
-    if (!clean.startsWith('http://') &&
-        !clean.startsWith('https://') &&
-        RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$').hasMatch(clean)) {
-      clean = 'https://raw.githubusercontent.com/$clean/main/melune-registry.json';
-    }
-    if (!clean.startsWith('https://')) {
+    final candidates = normalizeRegistryCandidates(url);
+    if (candidates.isEmpty) {
       return (ok: false, message: '请输入合法的 HTTPS 插件源地址或 GitHub owner/repo');
     }
-    if (registries.any((r) => r.url == clean)) {
+    var resolved = candidates.first;
+    // Probe candidates (e.g. melune-registry.json -> registry.json fallback for audio-sources-v2)
+    if (candidates.length > 1) {
+      for (final cand in candidates) {
+        try {
+          await _fetchTextWithMirrors(cand, expectJson: true);
+          resolved = cand;
+          break;
+        } catch (_) {}
+      }
+    }
+    if (registries.any((r) => r.url == resolved)) {
       return (ok: false, message: '该插件源已订阅');
     }
-    registries.add(PluginRegistrySource(url: clean, name: '社区扩展源'));
+    registries.add(PluginRegistrySource(url: resolved, name: '社区扩展源'));
     await _persist();
     await refreshStore();
     return (ok: true, message: '已添加并刷新扩展源');
@@ -1162,41 +1323,126 @@ class MelunePluginHub extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<({bool ok, String message})> installFromManifest(
+  /// Downloads plugin JS across all mirrors + jsDelivr + direct origin, validating SHA-256 on
+  /// EVERY candidate so a single stale/HTML mirror NEVER causes a false integrity failure!
+  Future<PluginInstallResult> installFromManifest(
     MelunePluginManifest manifest, {
     String sourceName = '官方插件库',
+    bool allowUnverified = false,
   }) async {
     if (isBuiltInV3Plugin(manifest.id)) {
-      return (ok: false, message: '该能力已原生内置于弥音 v3.0，无需重复安装');
+      return const PluginInstallResult(
+        ok: false,
+        message: '该能力已原生内置于弥音，无需重复安装',
+      );
     }
     if (manifest.downloadUrl.isEmpty) {
-      return (ok: false, message: '插件缺少下载地址');
+      return const PluginInstallResult(ok: false, message: '插件缺少下载地址');
     }
     busyPluginId = manifest.id;
     notifyListeners();
     try {
-      final code = await _fetchTextWithMirrors(manifest.downloadUrl);
-      if (manifest.sha256.length == 64) {
-        final actual = KugouCrypto.sha256Hex(code).toLowerCase();
-        if (actual != manifest.sha256.toLowerCase()) {
-          return (ok: false, message: 'SHA-256 完整性校验未通过，已拦截安装');
+      final expected = manifest.sha256.trim().toLowerCase();
+      final hasSha = expected.length == 64;
+      final cacheTag = hasSha
+          ? expected.substring(0, 10)
+          : '${manifest.version}_${DateTime.now().millisecondsSinceEpoch ~/ 60000}';
+      final candidates = buildCandidateUrls(
+        manifest.downloadUrl,
+        cacheTag: cacheTag,
+      );
+
+      String? verifiedCode;
+      String? fallbackCode;
+      String fallbackActualSha = '';
+      Object? lastErr;
+
+      for (final target in candidates) {
+        try {
+          final req = await _http.getUrl(Uri.parse(target));
+          req.headers.set('User-Agent', 'MELUNE-v3/3.0');
+          req.headers.set('Cache-Control', 'no-cache');
+          final resp = await req.close().timeout(const Duration(seconds: 8));
+          if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            lastErr = 'HTTP ${resp.statusCode}';
+            continue;
+          }
+          final text = await utf8.decodeStream(resp);
+          if (text.trim().isEmpty || _looksLikeHtmlErrorPage(text)) {
+            lastErr = '镜像返回了 HTML 异常页';
+            continue;
+          }
+          if (!hasSha || matchesExpectedSha256(text, expected)) {
+            verifiedCode = text;
+            break;
+          }
+          // Keep first valid JS payload for diagnostics / developer-mode override,
+          // while continuing to check remaining mirrors & direct GitHub origin!
+          fallbackCode ??= text;
+          if (fallbackActualSha.isEmpty) {
+            fallbackActualSha = KugouCrypto.sha256Hex(
+              text.replaceAll('\r\n', '\n'),
+            ).toLowerCase();
+          }
+        } catch (e) {
+          lastErr = e;
         }
       }
+
+      String? codeToInstall = verifiedCode;
+      var installedUnverified = false;
+      if (codeToInstall == null) {
+        if (fallbackCode != null && hasSha) {
+          if (allowUnverified && developerMode) {
+            codeToInstall = fallbackCode;
+            installedUnverified = true;
+          } else {
+            final expShort = expected.substring(0, 8);
+            final actShort = fallbackActualSha.length >= 8
+                ? fallbackActualSha.substring(0, 8)
+                : fallbackActualSha;
+            return PluginInstallResult(
+              ok: false,
+              shaMismatch: true,
+              expectedSha: expected,
+              actualSha: fallbackActualSha,
+              message:
+                  '全部线路 SHA-256 校验未通过（清单 $expShort… ≠ 文件 $actShort…），建议刷新源重试${developerMode ? '，或点下方「仍信任安装」' : ''}',
+            );
+          }
+        } else {
+          return PluginInstallResult(
+            ok: false,
+            message: '安装失败：${lastErr ?? '所有下载线路均不可达'}',
+          );
+        }
+      }
+
       installed.removeWhere((p) => p.manifest.id == manifest.id);
       final record = InstalledMelunePlugin(
         manifest: manifest,
-        code: code,
+        code: codeToInstall,
         enabled: true,
         pinned: manifest.entrySurface == 'home',
         pinnedLibrary: manifest.entrySurface == 'library',
         sourceName: sourceName,
       );
+      if (installedUnverified) {
+        record.addLog(
+          '开发者模式手动信任安装（清单 ${expected.substring(0, 8)}… / 实际 ${fallbackActualSha.substring(0, 8)}…）',
+        );
+      }
       installed.insert(0, record);
       await _persist();
       if (!safeMode) await _activateInSandbox(record);
-      return (ok: true, message: '已安装「${manifest.name}」');
+      return PluginInstallResult(
+        ok: true,
+        message: installedUnverified
+            ? '已通过开发者信任安装「${manifest.name}」'
+            : '已安装「${manifest.name}」',
+      );
     } catch (e) {
-      return (ok: false, message: '安装失败：$e');
+      return PluginInstallResult(ok: false, message: '安装失败：$e');
     } finally {
       busyPluginId = null;
       notifyListeners();

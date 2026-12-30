@@ -376,15 +376,9 @@ class _LyricWorkshopSheet extends StatelessWidget {
                   ),
                   const AppleHairline(indent: 16),
                   _ToggleRow(
-                    title: 'AMLL 歌词深度净化（保留逐字高亮）',
-                    value: app.amllLyricPurify,
+                    title: '歌词纯净过滤（自动去除开头/结尾词曲制作与版权声明）',
+                    value: app.amllLyricPurify || app.hideCreditsLines,
                     onChanged: app.setAmllLyricPurify,
-                  ),
-                  const AppleHairline(indent: 16),
-                  _ToggleRow(
-                    title: '智能隐藏词曲制作声明行',
-                    value: app.hideCreditsLines,
-                    onChanged: (_) => app.toggleHideCredits(),
                   ),
                   const AppleHairline(indent: 16),
                   _ToggleRow(

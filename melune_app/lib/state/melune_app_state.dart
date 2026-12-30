@@ -62,6 +62,7 @@ class MeluneAppState extends ChangeNotifier {
   bool lyricBlurEnabled = true;
   String lyricBlurStrength = 'gentle'; // 'off' | 'gentle' | 'cinema'
   bool desktopAmbientTint = true;
+  String landscapeStageStyle = 'split'; // 'split' | 'vinyl' | 'coverFlow' | 'standbyClock' | 'galleryWall'
   String lyricRenderMode = 'karaoke'; // 'karaoke' | 'line'
   String lyricSourcePref = 'auto'; // 'auto' | 'kugou' | 'plugin' | 'netease' | 'qq' | 'lrclib'
   String lyricFontFamily = 'system'; // 'system' | 'pingfang' | 'sourcehan' | 'lxgw'
@@ -565,13 +566,20 @@ class MeluneAppState extends ChangeNotifier {
 
   void setAmllLyricPurify(bool enabled) {
     amllLyricPurify = enabled;
+    hideCreditsLines = enabled;
     if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
-    _savePref((p) => p.setBool('v3.amllLyricPurify', enabled));
+    _savePref((p) async {
+      await p.setBool('v3.amllLyricPurify', enabled);
+      await p.setBool('v3.hideCredits', enabled);
+    });
     notifyListeners();
+    reloadCurrentLyrics();
+  }
+
+  void reloadCurrentLyrics() {
     final cur = currentSong;
-    if (cur != null) {
-      unawaited(_loadLyricsFor(cur, _trackSeq));
-    }
+    if (cur == null) return;
+    unawaited(_loadLyricsFor(cur, _trackSeq));
   }
 
   void setAutoMasterCover(bool enabled) {
@@ -782,6 +790,7 @@ class MeluneAppState extends ChangeNotifier {
       }
     };
     pluginHub.onArtworkOverrideRequested = setArtworkOverride;
+    pluginHub.onReloadLyricsRequested = reloadCurrentLyrics;
     pluginHub.onSetEqBands = (bands, presetId) async {
       applyCustomEqBands(bands, presetId: presetId);
       return {'ok': true, 'presetId': eqPresetId, 'bands': eqBands};
@@ -926,6 +935,16 @@ class MeluneAppState extends ChangeNotifier {
         lyricBlurStrength = lyricBlurEnabled ? 'gentle' : 'off';
       }
       desktopAmbientTint = prefs.getBool('v3.desktopAmbientTint') ?? true;
+      final savedStage = prefs.getString('v3.landscapeStageStyle') ?? 'split';
+      landscapeStageStyle = const {
+        'split',
+        'vinyl',
+        'coverFlow',
+        'standbyClock',
+        'galleryWall',
+      }.contains(savedStage)
+          ? savedStage
+          : 'split';
       lyricRenderMode = prefs.getString('v3.lyricRenderMode') ?? 'karaoke';
       lyricSourcePref = prefs.getString('v3.lyricSourcePref') ?? 'auto';
       lyricFontFamily = prefs.getString('v3.lyricFontFamily') ?? 'system';
@@ -1449,6 +1468,21 @@ class MeluneAppState extends ChangeNotifier {
   void setDesktopAmbientTint(bool enabled) {
     desktopAmbientTint = enabled;
     _savePref((p) => p.setBool('v3.desktopAmbientTint', enabled));
+    notifyListeners();
+  }
+
+  void setLandscapeStageStyle(String style) {
+    if (!const {
+      'split',
+      'vinyl',
+      'coverFlow',
+      'standbyClock',
+      'galleryWall',
+    }.contains(style)) {
+      return;
+    }
+    landscapeStageStyle = style;
+    _savePref((p) => p.setString('v3.landscapeStageStyle', style));
     notifyListeners();
   }
 
@@ -2104,9 +2138,7 @@ class MeluneAppState extends ChangeNotifier {
   }
 
   void toggleHideCredits() {
-    hideCreditsLines = !hideCreditsLines;
-    _savePref((p) => p.setBool('v3.hideCredits', hideCreditsLines));
-    notifyListeners();
+    setAmllLyricPurify(!hideCreditsLines);
   }
 
   void toggleCoverLyricsPreview() {
@@ -2990,6 +3022,13 @@ class MeluneAppState extends ChangeNotifier {
   Future<void> _reloadCurrentTrackAtQuality(AudioQuality q) async {
     final song = currentSong;
     if (song == null || song.isLocal) return;
+    final wasPlaying = isPlaying;
+    if (_needsColdResumeLoad && !wasPlaying) {
+      activeQuality = q;
+      showToast('已切换至 ${q.label}，播放时将自动按该音质加载');
+      notifyListeners();
+      return;
+    }
     final resumePos = interpolatedPositionMs;
     final seq = ++_trackSeq;
     isBuffering = true;
@@ -3029,9 +3068,11 @@ class MeluneAppState extends ChangeNotifier {
       trackSeq: seq,
       queueIndex: currentIndex,
       startPositionMs: resumePos,
-      autoPlay: true,
+      autoPlay: wasPlaying,
       headers: resolved.headers,
     );
+    isPlaying = wasPlaying;
+    _lastSampleAtMs = DateTime.now().millisecondsSinceEpoch;
     if (seq == _trackSeq && lyrics.lines.isNotEmpty) {
       unawaited(
         MeluneNativePlayer.instance.syncLyricsTimeline(
@@ -3096,7 +3137,7 @@ class MeluneAppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> seekTo(int targetMs) async {
+  Future<void> seekTo(int targetMs, {bool autoPlayIfPaused = true}) async {
     final cap = effectiveDurationMs;
     final clamped = cap > 0 ? targetMs.clamp(0, cap) : math.max(0, targetMs);
     positionMs = clamped;
@@ -3104,7 +3145,22 @@ class MeluneAppState extends ChangeNotifier {
     _lastSampleAtMs = DateTime.now().millisecondsSinceEpoch;
     final line = liveLyricLine;
     if (liveLyricNotifier.value != line) liveLyricNotifier.value = line;
+    if (_needsColdResumeLoad && currentSong != null) {
+      if (autoPlayIfPaused) {
+        await playAtIndex(currentIndex, startPositionMs: clamped, autoPlay: true);
+      } else {
+        notifyListeners();
+      }
+      return;
+    }
     await MeluneNativePlayer.instance.seekTo(clamped);
+    if (autoPlayIfPaused && !isPlaying && currentSong != null) {
+      isPlaying = true;
+      _lastSampleAtMs = DateTime.now().millisecondsSinceEpoch;
+      await MeluneNativePlayer.instance.play();
+      unawaited(pluginHub.syncRuntimeSnapshot());
+      notifyListeners();
+    }
   }
 
   Future<void> jumpToChorus() async {
@@ -3195,6 +3251,7 @@ class MeluneAppState extends ChangeNotifier {
       );
       if (rawLocal.trim().isNotEmpty) {
         parsed = KrcParser.parseAuto(rawLocal, sourceLabel: '内嵌歌词');
+        parsed = await pluginHub.filterLyricsWithPlugins(song, parsed);
       }
     }
     if (parsed.lines.isEmpty) {
@@ -3206,8 +3263,12 @@ class MeluneAppState extends ChangeNotifier {
       );
     }
     if (seq != _trackSeq) return;
-    if (amllLyricPurify && parsed.lines.isNotEmpty) {
-      parsed = KrcParser.purifyAmll(parsed);
+    if ((amllLyricPurify || hideCreditsLines) && parsed.lines.isNotEmpty) {
+      parsed = KrcParser.purifyAmll(
+        parsed,
+        trackTitle: song.title,
+        trackArtist: song.artist,
+      );
     }
     lyrics = parsed;
     loadingLyrics = false;

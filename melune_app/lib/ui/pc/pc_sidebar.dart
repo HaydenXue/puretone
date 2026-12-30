@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/playlist_import_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
@@ -51,18 +53,27 @@ class PcSidebar extends StatelessWidget {
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
 
+    final prismTokens = PcPrismTokens.resolve(app.colorStyle);
+
     return AnimatedContainer(
       key: const ValueKey('pc_sidebar'),
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 145),
       curve: Curves.easeOutCubic,
       width: collapsed ? 64 : 220,
       decoration: BoxDecoration(
-        color: dark ? const Color(0xFF111319) : const Color(0xFFFAFBFD),
-        borderRadius: BorderRadius.circular(16),
+        color: dark ? prismTokens.sidebarBgDark : prismTokens.sidebarBgLight,
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: dark ? const Color(0x18FFFFFF) : const Color(0x140B0D14),
-          width: 0.8,
+          color: dark ? const Color(0x26FFFFFF) : const Color(0x70FFFFFF),
+          width: 0.9,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF000000).withValues(alpha: dark ? 0.24 : 0.05),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -78,38 +89,38 @@ class PcSidebar extends StatelessWidget {
               physics: const BouncingScrollPhysics(),
               children: [
                 // 1. Discover Music
-                if (!collapsed) const _SidebarSectionLabel('发现音乐'),
+                if (!collapsed) _SidebarSectionLabel(context.tr('pc.secDiscover', '发现音乐')),
                 _SidebarNavItem(
                   icon: CupertinoIcons.house_fill,
-                  label: '主页',
+                  label: context.tr('nav.home', '主页'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.home,
                   onTap: () => pc.goTo(PcRouteKind.home),
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.sparkles,
-                  label: '每日推荐',
+                  label: context.tr('nav.daily', '每日推荐'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.daily,
                   onTap: () => pc.goTo(PcRouteKind.daily),
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.dot_radiowaves_left_right,
-                  label: '漫游电台',
+                  label: context.tr('nav.radio', '漫游电台'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.fm,
                   onTap: () => pc.goTo(PcRouteKind.fm),
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.chart_bar_fill,
-                  label: '排行榜',
+                  label: context.tr('nav.rankings', '排行榜'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.rankings,
                   onTap: () => pc.goTo(PcRouteKind.rankings),
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.flame_fill,
-                  label: '新歌速递',
+                  label: context.tr('nav.newSongs', '新歌速递'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.newSongs,
                   onTap: () => pc.goTo(PcRouteKind.newSongs),
@@ -118,17 +129,17 @@ class PcSidebar extends StatelessWidget {
                 const SizedBox(height: 12),
 
                 // 2. My Music
-                if (!collapsed) const _SidebarSectionLabel('我的音乐'),
+                if (!collapsed) _SidebarSectionLabel(context.tr('pc.secMyMusic', '我的音乐')),
                 _SidebarNavItem(
                   icon: CupertinoIcons.music_albums_fill,
-                  label: '资料库',
+                  label: context.tr('nav.library', '资料库'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.library,
                   onTap: () => pc.goTo(PcRouteKind.library),
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.folder_fill,
-                  label: '本地音乐',
+                  label: context.tr('nav.local', '本地音乐'),
                   trailingCount: app.localSongs.isNotEmpty ? app.localSongs.length : null,
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.local,
@@ -136,7 +147,7 @@ class PcSidebar extends StatelessWidget {
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.cloud_fill,
-                  label: '音乐云盘',
+                  label: context.tr('nav.cloud', '音乐云盘'),
                   trailingCount: app.cloudSongs.isNotEmpty ? app.cloudSongs.length : null,
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.cloud,
@@ -144,14 +155,14 @@ class PcSidebar extends StatelessWidget {
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.clock_fill,
-                  label: '最近播放',
+                  label: context.tr('nav.recent', '最近播放'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.recent,
                   onTap: () => pc.goTo(PcRouteKind.recent),
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.graph_circle_fill,
-                  label: '听歌档案',
+                  label: context.tr('nav.replay', '听歌档案'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.replay,
                   onTap: () => pc.goTo(PcRouteKind.replay),
@@ -160,10 +171,10 @@ class PcSidebar extends StatelessWidget {
                 const SizedBox(height: 12),
 
                 // 3. MELUNE Connect
-                if (!collapsed) const _SidebarSectionLabel('多端互联'),
+                if (!collapsed) _SidebarSectionLabel(context.tr('pc.secConnect', '多端互联')),
                 _SidebarNavItem(
                   icon: CupertinoIcons.link,
-                  label: '弥音接力',
+                  label: context.tr('nav.connect', '弥音接力'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.connect,
                   statusDotColor: connectOnline ? const Color(0xFF30D158) : null,
@@ -177,16 +188,19 @@ class PcSidebar extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     child: Row(
                       children: [
-                        Text(
-                          '歌单',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.4,
-                            color: ApplePalette.tertiaryLabel(context),
+                        Expanded(
+                          child: Text(
+                            context.tr('pc.playlists', '歌单'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                              color: ApplePalette.tertiaryLabel(context),
+                            ),
                           ),
                         ),
-                        const Spacer(),
                         _MiniToolBtn(
                           icon: CupertinoIcons.arrow_up_arrow_down,
                           active: pc.playlistSortAlpha,
@@ -218,8 +232,8 @@ class PcSidebar extends StatelessWidget {
                     child: Row(
                       children: [
                         for (final t in [
-                          (0, '自建 (${createdPlaylists.length})'),
-                          (1, '收藏 (${collectedPlaylists.length})'),
+                          (0, '${context.tr('pc.created', '自建')} (${createdPlaylists.length})'),
+                          (1, '${context.tr('pc.collected', '收藏')} (${collectedPlaylists.length})'),
                         ])
                           Expanded(
                             child: MouseRegion(
@@ -263,7 +277,7 @@ class PcSidebar extends StatelessWidget {
                   // Pinned "我喜欢"
                   if (favoritePlaylist != null) ...[
                     _SidebarPlaylistTile(
-                      title: '我喜欢的音乐',
+                      title: context.tr('pc.myFavorites', '我喜欢的音乐'),
                       count: favoritePlaylist.songCount,
                       isFavoriteHero: true,
                       coverUrl: favoritePlaylist.coverUrl,
@@ -354,7 +368,7 @@ class PcSidebar extends StatelessWidget {
               children: [
                 _SidebarNavItem(
                   icon: CupertinoIcons.cube_box_fill,
-                  label: '扩展插件',
+                  label: context.tr('nav.plugins', '扩展插件'),
                   trailingCount: app.pluginHub.installed.where((p) => p.enabled).length,
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.plugins,
@@ -362,7 +376,7 @@ class PcSidebar extends StatelessWidget {
                 ),
                 _SidebarNavItem(
                   icon: CupertinoIcons.gear_solid,
-                  label: '偏好设置',
+                  label: context.tr('nav.settings', '偏好设置'),
                   collapsed: collapsed,
                   active: pc.currentKind == PcRouteKind.settings,
                   statusDotColor: app.pluginHub.availableUpdatesCount > 0 ? accent : null,

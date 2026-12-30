@@ -9,15 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:melune_v3/config/edition_config.dart';
 import 'package:melune_v3/main.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/now_playing/cover_studio_stage.dart';
+import 'package:melune_v3/ui/now_playing/now_playing_stage.dart';
 import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
-import 'package:melune_v3/ui/sheets/audio_effect_sheet.dart';
+import 'package:melune_v3/ui/sheets/output_device_hub_sheet.dart';
 import 'package:melune_v3/ui/sheets/song_action_sheet.dart';
+import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
-import 'package:melune_v3/ui/shell/tv_shell.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 const bool _exportPreviews = bool.fromEnvironment('EXPORT_PC_PREVIEWS');
@@ -29,6 +31,7 @@ const String _previewOutDir = String.fromEnvironment(
 MeluneAppState _buildSeededApp({ThemeMode theme = ThemeMode.dark}) {
   final app = MeluneAppState()
     ..authHydrated = true
+    ..appLanguage = 'zh-CN'
     ..themeMode = theme
     ..accentPreference = AccentPreference.dynamicAlbum
     ..colorStyle = ColorStyle.tinted
@@ -314,6 +317,8 @@ void main() {
 
     tester.view.physicalSize = const Size(1360, 840);
     tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localeTestValue = const Locale('zh', 'CN');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
@@ -334,6 +339,8 @@ void main() {
   testWidgets('Pure PC workspace navigation, newest-first favorites, 4-tab inspector & immersive Esc', (tester) async {
     tester.view.physicalSize = const Size(1360, 840);
     tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localeTestValue = const Locale('zh', 'CN');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
     addTearDown(tester.view.reset);
 
     final app = _buildSeededApp(theme: ThemeMode.dark);
@@ -438,15 +445,17 @@ void main() {
     expect(find.text('查看制作人信息与曲目档案'), findsNothing);
   });
 
-  testWidgets('Render 8 HD Multi-Platform Preview Snapshots (PC v2 Dark/Light/SideSheet/Studio/Vinyl + CoverStudio + Apple TV)', (tester) async {
+  testWidgets('Render 11 Round-2 HD Multi-Platform Preview Snapshots across PC, Mobile Landscape, 4 Visual Modes, Tablet, Car & Connect', (tester) async {
     if (_exportPreviews) {
       await tester.runAsync(_tryLoadWindowsCjkFonts);
     }
     tester.view.physicalSize = const Size(1360, 840);
     tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localeTestValue = const Locale('zh', 'CN');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
     addTearDown(tester.view.reset);
 
-    // 1. PC v2 Dark Mode Home + 3-Layer Prism Wash + 76px Translucent GLSL Dock + Anti-Mosaic Lyrics
+    // 1. PC Dark Mode Home + Translucent 3-Column LiquidGlass + Sheer 76px Dock
     final appDark = _buildSeededApp(theme: ThemeMode.dark);
     final pcDark = PcWorkspaceState();
     final keyDark = GlobalKey();
@@ -457,32 +466,26 @@ void main() {
       _wrapHarness(app: appDark, child: MelunePcShell(initialState: pcDark), boundaryKey: keyDark),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 420));
-    await _captureBoundaryPng(tester, keyDark, 'pc_v2_dark_home.png');
+    await tester.pump(const Duration(milliseconds: 360));
+    await _captureBoundaryPng(tester, keyDark, 'r2_pc_dark_home.png');
 
-    // 2. Floating 26px Rounded Glass SideSheet (AudioFX with embedded AutoEQ)
-    final pcCtx = tester.element(find.byType(MelunePcShell));
-    showAudioEffectSheet(pcCtx, initialTab: 3);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 380));
-    await _captureBoundaryPng(tester, keyDark, 'pc_v2_side_sheet.png');
-    Navigator.of(pcCtx).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // 3. PC Immersive Stage — Studio 2-Column + 16-Band Spectrum + Breathing Halo
+    // 2. PC Immersive Stage — Centered Pure Lyrics (ZERO left-alignment!)
     pcDark.setImmersiveOpen(true);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 420));
-    await _captureBoundaryPng(tester, keyDark, 'pc_v2_immersive_studio.png');
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(find.text('封面视界'), findsNothing);
+    await tester.tap(find.text('纯歌词'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await _captureBoundaryPng(tester, keyDark, 'r2_pc_lyrics_center.png');
 
-    // 4. PC Immersive Stage — Realistic Vinyl Turntable + Metallic Tonearm
-    await tester.tap(find.text('黑胶舞台'));
+    // 3. PC Immersive Stage — Physical Sleeve Pull-Out Vinyl Stage
+    await tester.tap(find.text('黑胶'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 420));
-    await _captureBoundaryPng(tester, keyDark, 'pc_v2_immersive_vinyl.png');
+    await _captureBoundaryPng(tester, keyDark, 'r2_pc_vinyl_stage.png');
 
-    // 5. PC v2 Light Mode Home + Prism Album Wash + Translucent Dock
+    // 4. PC Light Mode Home + Translucent Glass Islands + Sheer Dock
     final appLight = _buildSeededApp(theme: ThemeMode.light);
     final pcLight = PcWorkspaceState();
     final keyLight = GlobalKey();
@@ -493,12 +496,25 @@ void main() {
       _wrapHarness(app: appLight, child: MelunePcShell(initialState: pcLight), boundaryKey: keyLight),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 420));
-    await _captureBoundaryPng(tester, keyLight, 'pc_v2_light_home.png');
+    await tester.pump(const Duration(milliseconds: 360));
+    await _captureBoundaryPng(tester, keyLight, 'r2_pc_light_home.png');
 
-    // 6. Mobile Landscape 844x390 Cover Studio (Vinyl Turntable + zero clipping)
+    // 5. Mobile 844x390 Landscape Classic Split (100% visible Prev/Play/Next!)
     tester.view.physicalSize = const Size(844, 390);
-    final keyCover = GlobalKey();
+    final keyLand = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: NowPlayingStage(onDismiss: () {}),
+        boundaryKey: keyLand,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await _captureBoundaryPng(tester, keyLand, 'r2_mobile_landscape_split.png');
+
+    // 6. Stage Mode: Sleeve Pull-Out Vinyl (844x390)
+    final keyVinyl = GlobalKey();
     await tester.pumpWidget(
       _wrapHarness(
         app: appDark,
@@ -507,30 +523,143 @@ void main() {
           embeddedLandscape: true,
           onExit: () {},
         ),
-        boundaryKey: keyCover,
+        boundaryKey: keyVinyl,
       ),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 360));
-    await _captureBoundaryPng(tester, keyCover, 'mobile_cover_studio_landscape.png');
+    await tester.pump(const Duration(milliseconds: 420));
+    await _captureBoundaryPng(tester, keyVinyl, 'r2_stage_vinyl_sleeve.png');
 
-    // 7 & 8. Apple TV 1280x720 Home (Top Floating Capsule + Editorial Hero + Shelves) & Cinema Lyrics
-    tester.view.physicalSize = const Size(1280, 720);
-    final keyTv = GlobalKey();
+    // 7. Stage Mode: 3D Acrylic CD Jewel Case Cover Flow (1138x640)
+    tester.view.physicalSize = const Size(1138, 640);
+    final keyCd = GlobalKey();
     await tester.pumpWidget(
       _wrapHarness(
         app: appDark,
-        child: const MeluneTvShell(autoStartHost: false, initialTab: 1),
-        boundaryKey: keyTv,
+        child: CoverStudioStage(
+          initialMode: CoverStudioMode.coverFlow,
+          embeddedLandscape: true,
+          onExit: () {},
+        ),
+        boundaryKey: keyCd,
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
-    await _captureBoundaryPng(tester, keyTv, 'tv_apple_home.png');
+    await _captureBoundaryPng(tester, keyCd, 'r2_stage_cd_flow.png');
 
-    await tester.tap(find.text('正在播放'));
+    // 8. Stage Mode: Mechanical Split-Flap Flip Clock (1138x640)
+    final keyClock = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: CoverStudioStage(
+          initialMode: CoverStudioMode.standbyClock,
+          embeddedLandscape: true,
+          onExit: () {},
+        ),
+        boundaryKey: keyClock,
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
-    await _captureBoundaryPng(tester, keyTv, 'tv_apple_now_playing.png');
+    await _captureBoundaryPng(tester, keyClock, 'r2_stage_flip_clock.png');
+
+    // 8b. Stage Mode: 3-Lane Parallax Gallery Wall (1138x640)
+    final keyWall = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: CoverStudioStage(
+          initialMode: CoverStudioMode.galleryWall,
+          embeddedLandscape: true,
+          onExit: () {},
+        ),
+        boundaryKey: keyWall,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    await _captureBoundaryPng(tester, keyWall, 'r2_stage_gallery_wall.png');
+
+    // 9. Tablet 1138x640 First-Class Radio Tab (Zero black box, zero back btn, zero mini-bar!)
+    final keyTab = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: const MeluneDesktopShell(),
+        boundaryKey: keyTab,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('漫游电台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await _captureBoundaryPng(tester, keyTab, 'r2_tablet_radio.png');
+
+    // 10. Car 1024x600 Cockpit Radio Tab (Heart above scrubber + symmetrical triad + zero mini-bar!)
+    tester.view.physicalSize = const Size(1024, 600);
+    final keyCar = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: const MeluneCarShell(),
+        boundaryKey: keyCar,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('漫游电台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await _captureBoundaryPng(tester, keyCar, 'r2_car_cockpit.png');
+
+    // 11. Connect 2.0 Remote Hub at 390x844 (Remote Scrubber + Volume + Zero Overflow!)
+    tester.view.physicalSize = const Size(390, 844);
+    final connect = MeluneConnectService.instance;
+    connect.remoteIp = '192.168.31.10';
+    connect.remotePort = 43828;
+    connect.remoteToken = 'demo_tok';
+    connect.remoteDeviceName = 'Hayden · 弥音桌面';
+    connect.remotePlatform = 'windows';
+    connect.remoteOnline = true;
+    connect.remoteSnapshot = {
+      'title': '讲不出再见',
+      'artist': '谭咏麟',
+      'isPlaying': true,
+      'positionMs': 82000,
+      'durationMs': 294000,
+      'volume': 0.72,
+    };
+    addTearDown(() {
+      connect.remoteIp = '';
+      connect.remoteToken = '';
+      connect.remoteOnline = false;
+      connect.remoteSnapshot = const {};
+    });
+    final keyConn = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appLight,
+        child: Surface(
+          color: const Color(0xFFF2F4FA),
+          child: Builder(
+            builder: (ctx) => Center(
+              child: GestureDetector(
+                onTap: () => showOutputDeviceHubSheet(ctx),
+                child: const Text('OPEN_CONN_PREVIEW'),
+              ),
+            ),
+          ),
+        ),
+        boundaryKey: keyConn,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('OPEN_CONN_PREVIEW'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.byKey(const ValueKey('connect_remote_scrubber')), findsOneWidget);
+    await _captureBoundaryPng(tester, keyConn, 'r2_connect_remote.png');
   });
 }

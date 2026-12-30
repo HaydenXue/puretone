@@ -253,6 +253,43 @@ class _PluginHubTabState extends State<PluginHubTab> {
               ],
             ),
 
+            // Desktop JS Sandbox Availability Notice (prevents blank-panel confusion on Windows/macOS)
+            if (!hub.isSandboxAvailable) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                decoration: BoxDecoration(
+                  color: ApplePalette.accent(context).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: ApplePalette.accent(context).withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      CupertinoIcons.info_circle_fill,
+                      size: 16,
+                      color: ApplePalette.accent(context),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '桌面端原生 JS 插件沙盒正在适配（即将上线）。当前可管理与同步扩展源；完整运行扩展面板与歌词/音源脚本请使用 Android / 平板端。',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.4,
+                          fontWeight: FontWeight.w600,
+                          color: ApplePalette.label(context),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             // Safe Mode Banner
             if (hub.safeMode) ...[
               const SizedBox(height: 12),
@@ -1390,16 +1427,24 @@ class _PreInstallReviewSheet extends StatefulWidget {
 
 class _PreInstallReviewSheetState extends State<_PreInstallReviewSheet> {
   bool _installing = false;
+  PluginInstallResult? _lastFailure;
 
-  Future<void> _confirmInstall() async {
+  Future<void> _confirmInstall({bool allowUnverified = false}) async {
     if (_installing) return;
-    setState(() => _installing = true);
+    setState(() {
+      _installing = true;
+      _lastFailure = null;
+    });
     final res = await widget.app.pluginHub.installFromManifest(
       widget.manifest,
       sourceName: widget.sourceName,
+      allowUnverified: allowUnverified,
     );
     if (!mounted) return;
-    setState(() => _installing = false);
+    setState(() {
+      _installing = false;
+      if (!res.ok) _lastFailure = res;
+    });
     widget.app.showToast(res.message);
     if (res.ok) Navigator.of(context).maybePop();
   }
@@ -1577,6 +1622,51 @@ class _PreInstallReviewSheetState extends State<_PreInstallReviewSheet> {
                           ],
                         ),
                 ),
+                if (_lastFailure != null && _lastFailure!.shaMismatch) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0x1FFF453A),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0x44FF453A)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'SHA-256 完整性校验明细',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFFF453A),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '清单期望：${_lastFailure!.expectedSha}\n实际拉取：${_lastFailure!.actualSha}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            height: 1.45,
+                            color: ApplePalette.secondaryLabel(context),
+                          ),
+                        ),
+                        if (widget.app.pluginHub.developerMode) ...[
+                          const SizedBox(height: 9),
+                          AppleGlassPillButton(
+                            icon: CupertinoIcons.exclamationmark_shield_fill,
+                            label: '仍信任并安装（开发者模式）',
+                            height: 36,
+                            fontSize: 12,
+                            onTap: _installing
+                                ? () {}
+                                : () => _confirmInstall(allowUnverified: true),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(11),

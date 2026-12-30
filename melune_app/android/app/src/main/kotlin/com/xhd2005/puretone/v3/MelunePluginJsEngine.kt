@@ -1140,6 +1140,7 @@ class MelunePluginJsEngine(
                   lyrics: {
                     registerFilter: (filter) => { if (typeof filter === 'function') record.lyricFilters.push(filter); },
                     registerProvider: (provider) => { if (provider && typeof provider.getLyrics === 'function') record.lyricProviders.push(provider); },
+                    reloadCurrent: () => callHost(pluginId, 'lyrics.reloadCurrent', {}),
                   },
                   media: {
                     checkPermission: () => callHost(pluginId, 'media.checkPermission', {}),

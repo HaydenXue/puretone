@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
+import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
@@ -59,26 +60,26 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
       child: Stack(
         alignment: Alignment.bottomCenter,
         children: [
-          // Soft bottom feathered vignette (subtle enough so real GLSL glass refraction stays vivid!)
+          // Ultra-light bottom feather so colorful content refracts visibly through LiquidGlass!
           IgnorePointer(
             child: Container(
-              height: 108,
+              height: 98,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: const [0.0, 0.56, 1.0],
+                  stops: const [0.0, 0.58, 1.0],
                   colors: [
                     canvasBase.withValues(alpha: 0.0),
-                    canvasBase.withValues(alpha: dark ? 0.34 : 0.42),
-                    canvasBase.withValues(alpha: dark ? 0.68 : 0.78),
+                    canvasBase.withValues(alpha: dark ? 0.12 : 0.14),
+                    canvasBase.withValues(alpha: dark ? 0.24 : 0.28),
                   ],
                 ),
               ),
             ),
           ),
 
-          // Centered Spacious 76px Translucent GLSL LiquidGlass Floating Dock
+          // Centered Spacious 76px Crystal-Sheer GLSL LiquidGlass Floating Dock
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             child: ConstrainedBox(
@@ -89,14 +90,14 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                   boxShadow: [
                     BoxShadow(
                       color: (ambientOn ? accent : const Color(0xFF000000))
-                          .withValues(alpha: dark ? 0.24 : 0.10),
+                          .withValues(alpha: dark ? 0.26 : 0.12),
                       blurRadius: 30,
                       spreadRadius: -4,
                       offset: const Offset(0, 12),
                     ),
                     BoxShadow(
                       color: const Color(0xFF000000)
-                          .withValues(alpha: dark ? 0.46 : 0.11),
+                          .withValues(alpha: dark ? 0.42 : 0.11),
                       blurRadius: 24,
                       offset: const Offset(0, 10),
                     ),
@@ -113,7 +114,7 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          // Translucent glass veil (32%~44% instead of opaque 85%!)
+                          // Crystal-sheer inner veil (true water-droplet refraction clarity!)
                           DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
@@ -121,12 +122,12 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                 end: Alignment.bottomCenter,
                                 colors: dark
                                     ? const [
-                                        Color(0x52181D2B),
-                                        Color(0x6E101420),
+                                        Color(0x34141926),
+                                        Color(0x4C0E121E),
                                       ]
                                     : const [
-                                        Color(0x88FFFFFF),
-                                        Color(0x6EF4F7FC),
+                                        Color(0x68FFFFFF),
+                                        Color(0x52F4F7FC),
                                       ],
                               ),
                             ),
@@ -140,30 +141,30 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                               enabled: ambientOn,
                             ),
                           ),
-                          // Top specular crystal glass rim
+                          // Luminous crystal specular edge & top meniscus sheen
                           IgnorePointer(
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(24),
                                 border: Border.all(
                                   color: dark
-                                      ? const Color(0x36FFFFFF)
-                                      : const Color(0x66FFFFFF),
-                                  width: 0.9,
+                                      ? const Color(0x48FFFFFF)
+                                      : const Color(0x88FFFFFF),
+                                  width: 1.0,
                                 ),
                                 gradient: LinearGradient(
                                   begin: Alignment.topCenter,
                                   end: Alignment.bottomCenter,
-                                  stops: const [0.0, 0.24, 1.0],
+                                  stops: const [0.0, 0.28, 1.0],
                                   colors: dark
                                       ? const [
-                                          Color(0x1EFFFFFF),
-                                          Color(0x04FFFFFF),
+                                          Color(0x28FFFFFF),
+                                          Color(0x06FFFFFF),
                                           Color(0x00000000),
                                         ]
                                       : const [
-                                          Color(0x70FFFFFF),
-                                          Color(0x14FFFFFF),
+                                          Color(0x88FFFFFF),
+                                          Color(0x1CFFFFFF),
                                           Color(0x00FFFFFF),
                                         ],
                                 ),
@@ -261,7 +262,11 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                 ],
                                                 Flexible(
                                                   child: Text(
-                                                    song?.title ?? '弥音 · 等待播放',
+                                                    song?.title ??
+                                                        context.tr(
+                                                          'common.waitingPlay',
+                                                          '弥音 · 等待播放',
+                                                        ),
                                                     maxLines: 1,
                                                     overflow:
                                                         TextOverflow.ellipsis,
