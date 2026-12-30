@@ -1,5 +1,8 @@
 # 弥音 · MELUNE
 
+> [!IMPORTANT]
+> **分支开发公告**：弥音 **v3.0（Flutter 原生 + 真 GLSL 液态玻璃架构）** 正在 [`v3` 分支](https://github.com/HaydenXue/puretone/tree/v3) 积极迭代开发中。当前 `main` 分支已冻结为 v2.9.1 历史稳定版与在线更新清单（`updates/`），**不再合入旧版 WebView/Vue 改动**；待 v3.0.0 正式版稳定后将切出 `v2-legacy` 留档并由 `v3` 正式接管 `main`。欢迎所有新 PR 直接面向 `v3` 分支提交！
+
 <p align="center">
   <a href="https://melune.eu.cc/">
     <img src="docs/screenshots/promo/v286-00-hero-wide.webp" width="100%" alt="弥音 · MELUNE v2.9.0 七块屏，同一个播放器（Windows · macOS · iOS / iPadOS · Android 手机/平板/车机 · 独立 Android TV）" />
@@ -352,3 +355,4 @@
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=HaydenXue/puretone&type=Date" />
   </picture>
 </a>
+
