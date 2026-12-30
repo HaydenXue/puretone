@@ -21,6 +21,7 @@ import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const bool _exportPreviews = bool.fromEnvironment('EXPORT_PC_PREVIEWS');
 const String _previewOutDir = String.fromEnvironment(
@@ -301,6 +302,10 @@ Future<void> _captureBoundaryPng(
 }
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   testWidgets('Edition split isolates PC Desktop (MelunePcShell) from Tablet (MeluneDesktopShell)', (tester) async {
     expect(
       MeluneEditionConfig.resolveForViewport(const Size(1360, 840), desktopOs: true, hintOverride: 'auto'),

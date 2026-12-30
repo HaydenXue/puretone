@@ -16,9 +16,13 @@ import 'package:melune_v3/services/storage/atomic_file_store.dart';
 import 'package:melune_v3/services/sync/dart_lan_host_server.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
   group('KugouCrypto parity with v2.9.1 server/util/crypto.js & helper.js', () {
     test('calculateMid matches unsigned 128-bit MD5 decimal conversion', () {
       final mid = KugouCrypto.calculateMid('550e8400-e29b-41d4-a716-446655440000');

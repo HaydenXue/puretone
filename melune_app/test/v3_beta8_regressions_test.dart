@@ -23,6 +23,7 @@ import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/tv_shell.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 MeluneAppState _makeTestApp() {
   final songs = const <Song>[
@@ -145,6 +146,11 @@ Widget _wrapApp(MeluneAppState app, Widget home) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   group('Connect 2.0 virtual NIC filter & passive UDP beacon cache', () {
     test('rejects Clash/TUN/WSL/VMware/VirtualBox/Tailscale/Link-local adapters', () {
       expect(DartLanHostServer.isVirtualOrProxyAdapter('Mihomo', '198.18.0.1'), isTrue);

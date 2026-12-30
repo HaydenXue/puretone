@@ -16,9 +16,11 @@ import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
 import 'package:melune_v3/ui/widgets/plugin_panel_renderer.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     final pd = TestWidgetsFlutterBinding.instance.platformDispatcher;
     pd.localeTestValue = const Locale('zh', 'CN');
     pd.localesTestValue = const [Locale('zh', 'CN')];
