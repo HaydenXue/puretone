@@ -1100,6 +1100,13 @@ class MelunePluginJsEngine(
                     pause: () => callHost(pluginId, 'player.pause', {}),
                     favoriteTrack: (song) => callHost(pluginId, 'player.favoriteTrack', { song }),
                     setArtworkOverride: (url) => callHost(pluginId, 'player.setArtworkOverride', { url: String(url || '') }),
+                    setEqBands: (bands, presetId) => callHost(
+                      pluginId,
+                      'audio.setEqBands',
+                      (bands && !Array.isArray(bands) && typeof bands === 'object')
+                        ? bands
+                        : { bands, presetId }
+                    ),
                     onTrackChange: (cb) => { if (typeof cb === 'function') record.onTrackChangeHandlers.push(cb); },
                   },
                   audio: {
@@ -1120,6 +1127,15 @@ class MelunePluginJsEngine(
                     selectVariantAudioTrack: (audioTrackIndex, variantId) => callHost(pluginId, 'audio.selectVariantAudioTrack', { audioTrackIndex, variantId }),
                     restoreOriginalTrack: () => callHost(pluginId, 'audio.restoreOriginalTrack', {}),
                     getTrackVariantStatus: () => callHost(pluginId, 'audio.getTrackVariantStatus', {}),
+                    setEqBands: (bands, presetId) => callHost(
+                      pluginId,
+                      'audio.setEqBands',
+                      (bands && !Array.isArray(bands) && typeof bands === 'object')
+                        ? bands
+                        : { bands, presetId }
+                    ),
+                    getEqState: () => callHost(pluginId, 'audio.getEqState', {}),
+                    resetEq: () => callHost(pluginId, 'audio.resetEq', {}),
                   },
                   lyrics: {
                     registerFilter: (filter) => { if (typeof filter === 'function') record.lyricFilters.push(filter); },

@@ -1,0 +1,469 @@
+#include "desktop_window_bridge.h"
+
+#include <windows.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <flutter/standard_method_codec.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "utils.h"
+
+namespace {
+
+constexpr char kWindowChannelName[] = "com.xhd2005.puretone.v3/window";
+
+std::wstring Utf16FromUtf8(const std::string& utf8) {
+  if (utf8.empty()) {
+    return std::wstring();
+  }
+  const int input_len = static_cast<int>(utf8.size());
+  const int target_len =
+      MultiByteToWideChar(CP_UTF8, 0, utf8.data(), input_len, nullptr, 0);
+  if (target_len <= 0) {
+    return std::wstring();
+  }
+  std::wstring result(static_cast<size_t>(target_len), L'\0');
+  const int converted = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), input_len, result.data(), target_len);
+  if (converted <= 0) {
+    return std::wstring();
+  }
+  return result;
+}
+
+std::string TrimAscii(const std::string& input) {
+  size_t start = 0;
+  while (start < input.size() &&
+         std::isspace(static_cast<unsigned char>(input[start])) != 0) {
+    ++start;
+  }
+  size_t end = input.size();
+  while (end > start &&
+         std::isspace(static_cast<unsigned char>(input[end - 1])) != 0) {
+    --end;
+  }
+  return input.substr(start, end - start);
+}
+
+bool StartsWithCaseInsensitive(const std::string& text, const char* prefix) {
+  size_t i = 0;
+  while (prefix[i] != '\0') {
+    if (i >= text.size()) {
+      return false;
+    }
+    const unsigned char a = static_cast<unsigned char>(text[i]);
+    const unsigned char b = static_cast<unsigned char>(prefix[i]);
+    if (std::tolower(a) != std::tolower(b)) {
+      return false;
+    }
+    ++i;
+  }
+  return true;
+}
+
+bool HasExecutableExtension(const std::wstring& path) {
+  const size_t dot = path.find_last_of(L'.');
+  if (dot == std::wstring::npos || dot + 1 >= path.size()) {
+    return false;
+  }
+  std::wstring ext = path.substr(dot + 1);
+  for (wchar_t& ch : ext) {
+    if (ch >= L'A' && ch <= L'Z') {
+      ch = static_cast<wchar_t>(ch - L'A' + L'a');
+    }
+  }
+  return ext == L"exe" || ext == L"bat" || ext == L"cmd" || ext == L"com" ||
+         ext == L"ps1" || ext == L"vbs" || ext == L"js" || ext == L"msi" ||
+         ext == L"scr" || ext == L"pif" || ext == L"hta";
+}
+
+const flutter::EncodableMap* AsMap(const flutter::EncodableValue* value) {
+  if (value == nullptr) {
+    return nullptr;
+  }
+  return std::get_if<flutter::EncodableMap>(value);
+}
+
+bool GetBoolArg(const flutter::EncodableMap* map,
+                const char* key,
+                bool fallback) {
+  if (map == nullptr) {
+    return fallback;
+  }
+  const auto it = map->find(flutter::EncodableValue(key));
+  if (it == map->end()) {
+    return fallback;
+  }
+  if (const auto* val = std::get_if<bool>(&it->second)) {
+    return *val;
+  }
+  return fallback;
+}
+
+std::string GetStringArg(const flutter::EncodableMap* map,
+                         const char* key,
+                         const std::string& fallback = std::string()) {
+  if (map == nullptr) {
+    return fallback;
+  }
+  const auto it = map->find(flutter::EncodableValue(key));
+  if (it == map->end()) {
+    return fallback;
+  }
+  if (const auto* val = std::get_if<std::string>(&it->second)) {
+    return *val;
+  }
+  return fallback;
+}
+
+int64_t GetInt64Arg(const flutter::EncodableMap* map,
+                    const char* key,
+                    int64_t fallback) {
+  if (map == nullptr) {
+    return fallback;
+  }
+  const auto it = map->find(flutter::EncodableValue(key));
+  if (it == map->end()) {
+    return fallback;
+  }
+  const std::optional<int64_t> parsed = it->second.TryGetLongValue();
+  return parsed.has_value() ? *parsed : fallback;
+}
+
+}  // namespace
+
+DesktopWindowBridge::DesktopWindowBridge(Win32Window* window,
+                                         flutter::FlutterEngine* engine)
+    : window_(window),
+      lyrics_window_(std::make_unique<DesktopLyricsWindow>()) {
+  if (window_ == nullptr || engine == nullptr ||
+      engine->messenger() == nullptr) {
+    return;
+  }
+
+  channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      engine->messenger(), kWindowChannelName,
+      &flutter::StandardMethodCodec::GetInstance());
+
+  channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) { HandleMethodCall(call, std::move(result)); });
+
+  window_->SetWindowStateCallback(
+      [this](bool maximized, bool fullscreen, bool mini_mode) {
+        NotifyWindowStateChanged(maximized, fullscreen, mini_mode);
+      });
+
+  window_->SetTrayActionCallback([this](const std::string& action) {
+    if (action == "quit" && lyrics_window_ != nullptr) {
+      lyrics_window_->Destroy();
+    }
+    NotifyTrayAction(action);
+  });
+}
+
+DesktopWindowBridge::~DesktopWindowBridge() {
+  if (window_ != nullptr) {
+    window_->SetWindowStateCallback(nullptr);
+    window_->SetTrayActionCallback(nullptr);
+  }
+  if (channel_ != nullptr) {
+    channel_->SetMethodCallHandler(nullptr);
+    channel_.reset();
+  }
+  if (lyrics_window_ != nullptr) {
+    lyrics_window_->Destroy();
+    lyrics_window_.reset();
+  }
+}
+
+void DesktopWindowBridge::HandleMethodCall(
+    const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  if (window_ == nullptr) {
+    result->Error("NO_WINDOW", "Main window handle is unavailable.");
+    return;
+  }
+
+  const std::string& method = call.method_name();
+  const flutter::EncodableMap* args = AsMap(call.arguments());
+
+  if (method == "startDrag") {
+    window_->StartDrag();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "minimize") {
+    window_->Minimize();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "toggleMaximize") {
+    const bool maximized = window_->ToggleMaximize();
+    flutter::EncodableMap response;
+    response[flutter::EncodableValue("maximized")] =
+        flutter::EncodableValue(maximized);
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "closeWindow") {
+    window_->RequestClose();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "quitApp") {
+    if (lyrics_window_ != nullptr) {
+      lyrics_window_->Destroy();
+    }
+    window_->QuitApp();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "toggleFullscreen") {
+    const bool fullscreen = window_->ToggleFullscreen();
+    flutter::EncodableMap response;
+    response[flutter::EncodableValue("fullscreen")] =
+        flutter::EncodableValue(fullscreen);
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "setFullscreen") {
+    const bool enabled = GetBoolArg(args, "enabled", false);
+    const bool fullscreen = window_->SetFullscreen(enabled);
+    flutter::EncodableMap response;
+    response[flutter::EncodableValue("fullscreen")] =
+        flutter::EncodableValue(fullscreen);
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "getWindowState") {
+    flutter::EncodableMap response;
+    response[flutter::EncodableValue("maximized")] =
+        flutter::EncodableValue(window_->IsWindowMaximized());
+    response[flutter::EncodableValue("fullscreen")] =
+        flutter::EncodableValue(window_->IsFullscreen());
+    response[flutter::EncodableValue("miniMode")] =
+        flutter::EncodableValue(window_->IsMiniMode());
+    response[flutter::EncodableValue("closeToTray")] =
+        flutter::EncodableValue(window_->GetCloseToTray());
+    response[flutter::EncodableValue("lyricsVisible")] =
+        flutter::EncodableValue(lyrics_window_ != nullptr &&
+                                lyrics_window_->IsVisible());
+    response[flutter::EncodableValue("lyricsLocked")] =
+        flutter::EncodableValue(lyrics_window_ != nullptr &&
+                                lyrics_window_->IsLocked());
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "setMiniMode") {
+    const bool enabled = GetBoolArg(args, "enabled", false);
+    const bool mini_mode = window_->SetMiniMode(enabled);
+    flutter::EncodableMap response;
+    response[flutter::EncodableValue("miniMode")] =
+        flutter::EncodableValue(mini_mode);
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "setCloseToTray") {
+    const bool enabled = GetBoolArg(args, "enabled", false);
+    window_->SetCloseToTray(enabled);
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "setDarkMode") {
+    const bool dark = GetBoolArg(args, "dark", true);
+    window_->SetDarkMode(dark);
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "updateTrayState") {
+    const std::wstring title = Utf16FromUtf8(GetStringArg(args, "title"));
+    const std::wstring artist = Utf16FromUtf8(GetStringArg(args, "artist"));
+    const bool is_playing = GetBoolArg(args, "isPlaying", false);
+    window_->UpdateTrayState(title, artist, is_playing);
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "setDesktopLyrics") {
+    const bool visible = GetBoolArg(args, "visible", false);
+    const bool locked = GetBoolArg(args, "locked", false);
+    const bool dual_line = GetBoolArg(args, "dualLine", true);
+    const std::wstring line = Utf16FromUtf8(GetStringArg(args, "line"));
+    const std::wstring sub_line = Utf16FromUtf8(GetStringArg(args, "subLine"));
+    const int64_t accent_raw =
+        GetInt64Arg(args, "accentArgb", static_cast<int64_t>(0xFFFFFFFFu));
+    const uint32_t accent_argb = static_cast<uint32_t>(accent_raw & 0xFFFFFFFF);
+
+    if (lyrics_window_ != nullptr) {
+      lyrics_window_->UpdateContent(visible, locked, dual_line, line, sub_line,
+                                    accent_argb);
+      window_->SetTrayLyricsVisible(lyrics_window_->IsVisible());
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "pickFolder") {
+    const flutter::EncodableMap response = PickFolder();
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "openExternalUrl") {
+    const std::string url = GetStringArg(args, "url");
+    const bool opened = OpenExternalUrl(url);
+    result->Success(flutter::EncodableValue(opened));
+    return;
+  }
+
+  result->NotImplemented();
+}
+
+void DesktopWindowBridge::NotifyWindowStateChanged(bool maximized,
+                                                   bool fullscreen,
+                                                   bool mini_mode) {
+  if (channel_ == nullptr) {
+    return;
+  }
+  flutter::EncodableMap payload;
+  payload[flutter::EncodableValue("maximized")] =
+      flutter::EncodableValue(maximized);
+  payload[flutter::EncodableValue("fullscreen")] =
+      flutter::EncodableValue(fullscreen);
+  payload[flutter::EncodableValue("miniMode")] =
+      flutter::EncodableValue(mini_mode);
+  channel_->InvokeMethod(
+      "windowStateChanged",
+      std::make_unique<flutter::EncodableValue>(std::move(payload)));
+}
+
+void DesktopWindowBridge::NotifyTrayAction(const std::string& action) {
+  if (channel_ == nullptr) {
+    return;
+  }
+  flutter::EncodableMap payload;
+  payload[flutter::EncodableValue("action")] = flutter::EncodableValue(action);
+  channel_->InvokeMethod(
+      "trayAction",
+      std::make_unique<flutter::EncodableValue>(std::move(payload)));
+}
+
+flutter::EncodableMap DesktopWindowBridge::PickFolder() {
+  bool cancelled = true;
+  std::string path_utf8;
+  std::string label_utf8;
+
+  IFileOpenDialog* dialog = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  if (SUCCEEDED(hr) && dialog != nullptr) {
+    DWORD options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+      dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
+                         FOS_PATHMUSTEXIST);
+    }
+    // 选择音乐文件夹
+    dialog->SetTitle(L"\u9009\u62E9\u97F3\u4E50\u6587\u4EF6\u5939");
+
+    hr = dialog->Show(window_ != nullptr ? window_->GetHandle() : nullptr);
+    if (SUCCEEDED(hr)) {
+      IShellItem* item = nullptr;
+      if (SUCCEEDED(dialog->GetResult(&item)) && item != nullptr) {
+        PWSTR file_path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
+            file_path != nullptr) {
+          path_utf8 = Utf8FromUtf16(file_path);
+          CoTaskMemFree(file_path);
+
+          PWSTR display_name = nullptr;
+          if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY,
+                                             &display_name)) &&
+              display_name != nullptr) {
+            label_utf8 = Utf8FromUtf16(display_name);
+            CoTaskMemFree(display_name);
+          }
+          if (label_utf8.empty()) {
+            label_utf8 = path_utf8;
+          }
+          cancelled = path_utf8.empty();
+        }
+        item->Release();
+      }
+    }
+    dialog->Release();
+  }
+
+  flutter::EncodableMap response;
+  response[flutter::EncodableValue("cancelled")] =
+      flutter::EncodableValue(cancelled);
+  response[flutter::EncodableValue("path")] =
+      flutter::EncodableValue(path_utf8);
+  response[flutter::EncodableValue("label")] =
+      flutter::EncodableValue(label_utf8);
+  return response;
+}
+
+bool DesktopWindowBridge::OpenExternalUrl(const std::string& raw_url) {
+  const std::string trimmed = TrimAscii(raw_url);
+  if (trimmed.empty()) {
+    return false;
+  }
+
+  const bool is_http = StartsWithCaseInsensitive(trimmed, "http://") ||
+                       StartsWithCaseInsensitive(trimmed, "https://");
+
+  std::wstring target;
+  if (is_http) {
+    target = Utf16FromUtf8(trimmed);
+  } else {
+    std::string candidate = trimmed;
+    if (StartsWithCaseInsensitive(candidate, "file:///")) {
+      candidate = candidate.substr(8);
+      std::replace(candidate.begin(), candidate.end(), '/', '\\');
+    } else if (candidate.find("://") != std::string::npos) {
+      // Reject non-HTTP/HTTPS URI schemes.
+      return false;
+    }
+
+    target = Utf16FromUtf8(candidate);
+    if (target.empty()) {
+      return false;
+    }
+    const DWORD attrs = GetFileAttributesW(target.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+      return false;
+    }
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+        HasExecutableExtension(target)) {
+      return false;
+    }
+  }
+
+  if (target.empty()) {
+    return false;
+  }
+
+  HWND owner = window_ != nullptr ? window_->GetHandle() : nullptr;
+  HINSTANCE shell_res = ShellExecuteW(owner, L"open", target.c_str(), nullptr,
+                                      nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(shell_res) > 32;
+}

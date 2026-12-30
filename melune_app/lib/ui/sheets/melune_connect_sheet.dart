@@ -36,15 +36,42 @@ Future<void> showMeluneConnectSheet(
   );
 }
 
+/// Full-canvas embeddable MELUNE Connect 2.0 3-Tab Workbench (used natively inside
+/// PC Desktop `PcConnectView` with ZERO mobile bottom-sheet chrome!).
+class MeluneConnectWorkbench extends StatelessWidget {
+  const MeluneConnectWorkbench({
+    super.key,
+    this.initialTab = 0,
+    this.initialIp,
+    this.initialPort,
+  });
+
+  final int initialTab;
+  final String? initialIp;
+  final int? initialPort;
+
+  @override
+  Widget build(BuildContext context) {
+    return _MeluneConnectSheet(
+      initialTab: initialTab,
+      initialIp: initialIp,
+      initialPort: initialPort,
+      embeddedCanvas: true,
+    );
+  }
+}
+
 class _MeluneConnectSheet extends StatefulWidget {
   const _MeluneConnectSheet({
     this.initialTab = 0,
     this.initialIp,
     this.initialPort,
+    this.embeddedCanvas = false,
   });
   final int initialTab;
   final String? initialIp;
   final int? initialPort;
+  final bool embeddedCanvas;
 
   @override
   State<_MeluneConnectSheet> createState() => _MeluneConnectSheetState();
@@ -113,11 +140,9 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
     final app = MeluneAppScope.of(context);
     final accent = ApplePalette.accent(context);
 
-    return AppleGlassSheetSurface(
-      maxHeightFactor: 0.92,
-      child: Column(
-        children: [
-          const AppleSheetGrabber(),
+    final body = Column(
+      children: [
+        if (!widget.embeddedCanvas) const AppleSheetGrabber(),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 14, 10),
             child: Row(
@@ -171,13 +196,15 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                   iconSize: 17,
                   onTap: () => _scanQrAndPair(app),
                 ),
-                const SizedBox(width: 8),
-                AppleGlassCircleButton(
-                  icon: CupertinoIcons.xmark,
-                  size: 36,
-                  iconSize: 15,
-                  onTap: () => Navigator.of(context).maybePop(),
-                ),
+                if (!widget.embeddedCanvas) ...[
+                  const SizedBox(width: 8),
+                  AppleGlassCircleButton(
+                    icon: CupertinoIcons.xmark,
+                    size: 36,
+                    iconSize: 15,
+                    onTap: () => Navigator.of(context).maybePop(),
+                  ),
+                ],
               ],
             ),
           ),
@@ -212,24 +239,53 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
             ),
           ),
         ],
-      ),
+      );
+    if (widget.embeddedCanvas) return body;
+    return AppleGlassSheetSurface(
+      maxHeightFactor: 0.92,
+      child: body,
     );
   }
 
-  IconData _platformIcon(String platform) {
-    final p = platform.trim().toLowerCase();
-    if (p.contains('tv') || p.contains('leanback')) return CupertinoIcons.tv;
-    if (p.contains('car') || p.contains('auto')) return CupertinoIcons.car_detailed;
+  IconData _platformIcon(String platform, [String deviceName = '']) {
+    final p = '${platform.trim()} ${deviceName.trim()}'.toLowerCase();
+    if (p.contains('tv') || p.contains('leanback') || p.contains('电视')) {
+      return CupertinoIcons.tv;
+    }
+    if (p.contains('car') || p.contains('auto') || p.contains('车机')) {
+      return CupertinoIcons.car_detailed;
+    }
+    if (p.contains('tablet') || p.contains('ipad') || p.contains('平板')) {
+      return CupertinoIcons.device_laptop;
+    }
     if (p.contains('mac')) return CupertinoIcons.device_laptop;
-    if (p.contains('win') || p.contains('linux') || p.contains('desktop') || p.contains('pc')) {
+    if (p.contains('win') ||
+        p.contains('linux') ||
+        p.contains('desktop') ||
+        p.contains('pc') ||
+        p.contains('电脑')) {
       return CupertinoIcons.desktopcomputer;
     }
     return CupertinoIcons.device_phone_portrait;
   }
 
+  String _resolvedPlatformLabel(String platform, [String deviceName = '']) {
+    final combined = '${platform.trim()} ${deviceName.trim()}'.toLowerCase();
+    if (combined.contains('tv') || combined.contains('leanback') || combined.contains('电视')) {
+      return '电视';
+    }
+    if (combined.contains('car') || combined.contains('auto') || combined.contains('车机')) {
+      return '车机';
+    }
+    if (combined.contains('tablet') || combined.contains('ipad') || combined.contains('平板')) {
+      return '平板';
+    }
+    return MeluneConnectService.deviceLabelForPlatform(platform);
+  }
+
   Widget _buildRelayTab(BuildContext context, MeluneAppState app) {
     final accent = ApplePalette.accent(context);
-    final remoteLabel = MeluneConnectService.deviceLabelForPlatform(_svc.remotePlatform);
+    final remoteLabel = _resolvedPlatformLabel(_svc.remotePlatform, _svc.remoteDeviceName);
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
@@ -406,7 +462,7 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                         child: Row(
                           children: [
                             Icon(
-                              _platformIcon(cplat),
+                              _platformIcon(cplat, cname),
                               size: 16,
                               color: online
                                   ? const Color(0xFF30D158)
@@ -415,7 +471,7 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                '$cname · ${MeluneConnectService.deviceLabelForPlatform(cplat)}${cip.isNotEmpty ? ' ($cip)' : ''}',
+                                '$cname · ${_resolvedPlatformLabel(cplat, cname)}${cip.isNotEmpty ? ' ($cip)' : ''}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -453,7 +509,7 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                 Row(
                   children: [
                     Icon(
-                      _platformIcon(_svc.remotePlatform),
+                      _platformIcon(_svc.remotePlatform, _svc.remoteDeviceName),
                       size: 18,
                       color: _svc.remoteOnline
                           ? const Color(0xFF30D158)
@@ -466,6 +522,8 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                         children: [
                           Text(
                             _svc.remoteDeviceName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
@@ -474,6 +532,8 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                           ),
                           Text(
                             '${_svc.remoteOnline ? '在线' : '等待响应'} · $remoteLabel · ${_svc.remoteIp}:${_svc.remotePort}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 11.5,
                               color: ApplePalette.secondaryLabel(context),
@@ -533,14 +593,16 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                // Clean 2 + 1 responsive button grid — prevents narrow-screen text wrap / misalignment (#137)
                 Row(
                   children: [
                     Expanded(
                       child: AppleGlassPillButton(
                         icon: CupertinoIcons.paperplane_fill,
-                        label: '推给$remoteLabel播',
+                        label: '推给$remoteLabel',
                         accentFill: true,
                         height: 36,
+                        horizontalPadding: 10,
                         fontSize: 12,
                         onTap: () async {
                           final r = await _svc.pushCurrentTrackToRemote(app);
@@ -551,27 +613,10 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: AppleGlassPillButton(
-                        icon: CupertinoIcons.text_insert,
-                        label: '推为下一首',
-                        height: 36,
-                        fontSize: 12,
-                        onTap: () async {
-                          final cur = app.currentSong;
-                          if (cur == null) {
-                            app.showToast('当前暂无正在播放的歌曲');
-                            return;
-                          }
-                          final r = await _svc.pushTrackNextToRemote(cur);
-                          app.showToast(r.message);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: AppleGlassPillButton(
                         icon: CupertinoIcons.arrow_down_to_line,
                         label: '拉回本机播',
                         height: 36,
+                        horizontalPadding: 10,
                         fontSize: 12,
                         onTap: () async {
                           final r = await _svc.pullRemoteTrackToLocal(app);
@@ -580,6 +625,26 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: AppleGlassPillButton(
+                    icon: CupertinoIcons.text_insert,
+                    label: '推送当前歌曲为$remoteLabel下一首',
+                    height: 34,
+                    horizontalPadding: 12,
+                    fontSize: 12,
+                    onTap: () async {
+                      final cur = app.currentSong;
+                      if (cur == null) {
+                        app.showToast('当前暂无正在播放的歌曲');
+                        return;
+                      }
+                      final r = await _svc.pushTrackNextToRemote(cur);
+                      app.showToast(r.message);
+                    },
+                  ),
                 ),
               ],
             ),
@@ -630,7 +695,7 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                   final ip = (p['hostIp'] ?? '').toString();
                   final port = (p['port'] as num?)?.toInt() ?? 43828;
                   final plat = (p['platform'] ?? '').toString();
-                  final platLabel = MeluneConnectService.deviceLabelForPlatform(plat);
+                  final platLabel = _resolvedPlatformLabel(plat, name);
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Container(
@@ -645,7 +710,7 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                       child: Row(
                         children: [
                           Icon(
-                            _platformIcon(plat),
+                            _platformIcon(plat, name),
                             size: 18,
                             color: accent,
                           ),
@@ -656,6 +721,8 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                               children: [
                                 Text(
                                   name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w700,
@@ -664,6 +731,8 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                                 ),
                                 Text(
                                   '$platLabel · $ip:$port',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: ApplePalette.secondaryLabel(context),

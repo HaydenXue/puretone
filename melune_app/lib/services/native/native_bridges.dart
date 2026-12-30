@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/audio/cross_platform_audio_engine.dart';
 import 'package:melune_v3/services/desktop/desktop_local_scanner.dart';
+import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:melune_v3/services/sync/dart_lan_host_server.dart';
 
 /// Strongly-typed Flutter Platform Channel client for MELUNE's Kotlin Media3/DSP/Convolver/DLNA service.
@@ -497,6 +498,44 @@ class MeluneNativePlayer {
       ],
     });
   }
+
+  /// Syncs active queue / favorites / local catalogs to Android MediaLibraryService
+  /// so vivo OriginOS Atomic Walkman (`vivomusicmix_*`) & Android Auto browse lists stay live (Fixes #139).
+  Future<bool> syncBrowseCatalogs({
+    List<Song>? queue,
+    List<Song>? favorites,
+    List<Song>? local,
+  }) async {
+    List<Map<String, dynamic>> encode(List<Song> items, int cap) => [
+      for (var i = 0; i < items.length && i < cap; i++)
+        {
+          'id': items[i].id,
+          'hash': items[i].hash,
+          'title': items[i].title,
+          'artist': items[i].artist,
+          'album': items[i].album,
+          'coverUrl': items[i].coverUrl,
+          'durationMs': items[i].durationSec * 1000,
+          'uri': items[i].localUri ?? '',
+          'mixSongId': items[i].mixSongId ?? 0,
+          'albumId': items[i].albumId ?? '',
+          'queueIndex': i,
+        },
+    ];
+    final payload = <String, dynamic>{
+      if (queue != null) 'queue': encode(queue, 120),
+      if (favorites != null) 'favorites': encode(favorites, 200),
+      if (local != null) 'local': encode(local, 200),
+    };
+    if (payload.isEmpty) return false;
+    return (await _safeInvoke<bool>('syncBrowseCatalogs', payload)) == true;
+  }
+
+  /// Queries running foreground EchoPlaybackService state on cold reattach (Fixes #138).
+  Future<Map<String, dynamic>?> getLivePlaybackSnapshot() async {
+    final res = await _safeInvoke<Map<Object?, Object?>>('getLivePlaybackSnapshot');
+    return res != null ? Map<String, dynamic>.from(res) : null;
+  }
 }
 
 /// Strongly-typed Flutter Platform Channel client for native Android system features.
@@ -603,6 +642,10 @@ class MeluneNativeSystem {
   }
 
   Future<({bool cancelled, String treeUri, String label})> pickLocalAudioFolder() async {
+    if (DesktopWindowBridge.instance.isWindowsDesktop) {
+      final res = await DesktopWindowBridge.instance.pickFolder();
+      return (cancelled: res.cancelled, treeUri: res.path, label: res.label);
+    }
     try {
       final res = await _channel.invokeMethod<Map<Object?, Object?>>('pickLocalAudioFolder');
       return (
@@ -886,6 +929,9 @@ class MeluneNativeSystem {
   }
 
   Future<bool> openExternalUrl(String url) async {
+    if (DesktopWindowBridge.instance.isWindowsDesktop) {
+      return DesktopWindowBridge.instance.openExternalUrl(url);
+    }
     try {
       final ok = await _channel.invokeMethod<bool>('openExternalUrl', {'url': url});
       return ok == true;
@@ -1264,5 +1310,29 @@ class MeluneNativeSystem {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// Moves Android task to background without destroying MainActivity/FlutterEngine (Fixes #138).
+  Future<bool> moveTaskToBack() async {
+    try {
+      return (await _channel.invokeMethod<bool>('moveTaskToBack')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Reads Android `content://` or embedded local audio cover bytes on demand (Fixes #137 & #139).
+  Future<Uint8List?> readLocalCoverBytes(String uri, {String? audioUri}) async {
+    try {
+      final bytes = await _channel.invokeMethod<Uint8List>(
+        'readLocalCoverBytes',
+        {
+          'uri': uri,
+          if (audioUri != null && audioUri.isNotEmpty) 'contentUri': audioUri,
+        },
+      );
+      if (bytes != null && bytes.isNotEmpty) return bytes;
+    } catch (_) {}
+    return null;
   }
 }

@@ -9,20 +9,26 @@
 
 // A class abstraction for a high DPI-aware Win32 Window. Intended to be
 // inherited from by classes that wish to specialize with custom
-// rendering and input handling
+// rendering and input handling.
 class Win32Window {
  public:
+  static constexpr UINT kTrayCallbackMessage = WM_APP + 101;
+
+  using WindowStateCallback =
+      std::function<void(bool maximized, bool fullscreen, bool mini_mode)>;
+  using TrayActionCallback = std::function<void(const std::string& action)>;
+
   struct Point {
     unsigned int x;
     unsigned int y;
-    Point(unsigned int x, unsigned int y) : x(x), y(y) {}
+    Point(unsigned int x_in, unsigned int y_in) : x(x_in), y(y_in) {}
   };
 
   struct Size {
     unsigned int width;
     unsigned int height;
-    Size(unsigned int width, unsigned int height)
-        : width(width), height(height) {}
+    Size(unsigned int width_in, unsigned int height_in)
+        : width(width_in), height(height_in) {}
   };
 
   Win32Window();
@@ -32,7 +38,7 @@ class Win32Window {
   // |origin| and |size|. New windows are created on the default monitor. Window
   // sizes are specified to the OS in physical pixels, hence to ensure a
   // consistent size this function will scale the inputted width and height as
-  // as appropriate for the default monitor. The window is invisible until
+  // appropriate for the default monitor. The window is invisible until
   // |Show| is called. Returns true if the window was created successfully.
   bool Create(const std::wstring& title, const Point& origin, const Size& size);
 
@@ -47,7 +53,7 @@ class Win32Window {
 
   // Returns the backing Window handle to enable clients to set icon and other
   // window properties. Returns nullptr if the window has been destroyed.
-  HWND GetHandle();
+  HWND GetHandle() const;
 
   // If true, closing this window will quit the application.
   void SetQuitOnClose(bool quit_on_close);
@@ -55,8 +61,37 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // Desktop chrome, tray, fullscreen, and mini-player controls.
+  void SetWindowStateCallback(WindowStateCallback callback);
+  void SetTrayActionCallback(TrayActionCallback callback);
+
+  void StartDrag();
+  void Minimize();
+  bool ToggleMaximize();
+  bool IsWindowMaximized() const;
+  void RequestClose();
+  void QuitApp();
+
+  bool ToggleFullscreen();
+  bool SetFullscreen(bool enabled);
+  bool IsFullscreen() const;
+
+  bool SetMiniMode(bool enabled);
+  bool IsMiniMode() const;
+
+  void SetCloseToTray(bool enabled);
+  bool GetCloseToTray() const;
+  bool ShouldHideToTrayOnClose() const;
+
+  void SetDarkMode(bool dark);
+  void UpdateTrayState(const std::wstring& title,
+                       const std::wstring& artist,
+                       bool is_playing);
+  void SetTrayLyricsVisible(bool visible);
+  void RestoreAndFocus();
+
  protected:
-  // Processes and route salient window messages for mouse handling,
+  // Processes and routes salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
   // inheriting classes can handle.
   virtual LRESULT MessageHandler(HWND window,
@@ -64,7 +99,7 @@ class Win32Window {
                                  WPARAM const wparam,
                                  LPARAM const lparam) noexcept;
 
-  // Called when CreateAndShow is called, allowing subclass window-related
+  // Called when Create is called, allowing subclass window-related
   // setup. Subclasses should return false if setup fails.
   virtual bool OnCreate();
 
@@ -74,28 +109,63 @@ class Win32Window {
  private:
   friend class WindowClassRegistrar;
 
-  // OS callback called by message pump. Handles the WM_NCCREATE message which
-  // is passed when the non-client area is being created and enables automatic
-  // non-client DPI scaling so that the non-client area automatically
-  // responds to changes in DPI. All other messages are handled by
-  // MessageHandler.
   static LRESULT CALLBACK WndProc(HWND const window,
                                   UINT const message,
                                   WPARAM const wparam,
                                   LPARAM const lparam) noexcept;
 
-  // Retrieves a class instance pointer for |window|
-  static Win32Window* GetThisFromHandle(HWND const window) noexcept;
+  static LRESULT CALLBACK ChildContentSubclassProc(HWND hwnd,
+                                                   UINT message,
+                                                   WPARAM wparam,
+                                                   LPARAM lparam,
+                                                   UINT_PTR subclass_id,
+                                                   DWORD_PTR ref_data) noexcept;
 
-  // Update the window frame's theme to match the system theme.
+  static Win32Window* GetThisFromHandle(HWND const window) noexcept;
   static void UpdateTheme(HWND const window);
+  static void ApplyFramelessFrame(HWND const window, bool rounded_corners);
+
+  LRESULT HitTestResizeBorder(int screen_x, int screen_y) const noexcept;
+  void CreateTrayIcon();
+  void DestroyTrayIcon();
+  void UpdateTrayTooltip();
+  void ShowTrayMenu();
+  void EmitWindowState(bool force = false);
+  void EmitTrayAction(const std::string& action);
 
   bool quit_on_close_ = false;
+  bool close_to_tray_ = false;
+  bool force_quit_ = false;
+  bool is_fullscreen_ = false;
+  bool is_mini_mode_ = false;
 
-  // window handle for top level window.
+  bool has_explicit_dark_mode_ = false;
+  bool explicit_dark_mode_ = true;
+
+  bool tray_icon_added_ = false;
+  bool tray_is_playing_ = false;
+  bool tray_lyrics_visible_ = false;
+  std::wstring tray_tooltip_;
+  UINT taskbar_created_msg_ = 0;
+
+  bool has_saved_fullscreen_placement_ = false;
+  LONG_PTR saved_fullscreen_style_ = 0;
+  WINDOWPLACEMENT saved_fullscreen_placement_{};
+
+  bool has_saved_mini_placement_ = false;
+  WINDOWPLACEMENT saved_mini_placement_{};
+
+  bool last_notified_maximized_ = false;
+  bool last_notified_fullscreen_ = false;
+  bool last_notified_mini_mode_ = false;
+
+  WindowStateCallback window_state_callback_;
+  TrayActionCallback tray_action_callback_;
+
+  // Window handle for top level window.
   HWND window_handle_ = nullptr;
 
-  // window handle for hosted content.
+  // Window handle for hosted content.
   HWND child_content_ = nullptr;
 };
 

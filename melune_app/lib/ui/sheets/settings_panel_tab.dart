@@ -20,7 +20,7 @@ import 'package:melune_v3/ui/sheets/melune_connect_sheet.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _kAppVersionDisplay = '3.0.0-beta.7';
+const _kAppVersionDisplay = '3.0.0-beta.8';
 const _kQqChatGroup = '1136216873';
 const _kQqNoticeGroup = '1140527028';
 const _kGithubRepoUrl = 'https://github.com/HaydenXue/puretone';
@@ -1591,8 +1591,8 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
             ),
             const AppleHairline(indent: 14),
             _SwitchRow(
-              title: '播放页自动横屏工作台（Auto-Landscape）',
-              subtitle: '横握手机时自动切换为双栏横屏舞台视图',
+              title: '播放页自动横屏',
+              subtitle: '横握手机时自动切换为双栏横屏舞台（无需开启系统自动旋转）',
               value: app.autoLandscapeNowPlaying,
               onChanged: app.setAutoLandscapeNowPlaying,
             ),

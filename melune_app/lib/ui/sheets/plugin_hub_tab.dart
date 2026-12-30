@@ -1521,6 +1521,7 @@ class _PreInstallReviewSheetState extends State<_PreInstallReviewSheet> {
                           ),
                         )
                       : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             for (var i = 0; i < perms.length; i++) ...[
                               Padding(
@@ -1782,43 +1783,6 @@ class _PluginManageSheetState extends State<_PluginManageSheet> {
                       Row(
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '固定到资料库快捷胶囊',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: ApplePalette.label(context),
-                                  ),
-                                ),
-                                Text(
-                                  '在「资料库」顶部一键直达本扩展',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: ApplePalette.secondaryLabel(context),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Switch(
-                            value: p.pinnedLibrary,
-                            onChanged: (_) async {
-                              await hub.togglePinnedLibrary(p.manifest.id);
-                              if (mounted) setState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
-                        child: AppleHairline(),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
                             child: AppleGlassPillButton(
                               icon: CupertinoIcons.arrow_down_circle,
                               label: _checking
@@ -1951,6 +1915,7 @@ class _PluginManageSheetState extends State<_PluginManageSheet> {
                           ),
                         )
                       : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             for (var i = 0; i < p.manifest.permissions.length; i++) ...[
                               Padding(

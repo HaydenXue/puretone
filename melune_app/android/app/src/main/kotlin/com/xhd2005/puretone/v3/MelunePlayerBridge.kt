@@ -21,6 +21,7 @@ import com.xhd2005.puretone.v3.player.DlnaCastState
 import com.xhd2005.puretone.v3.player.DlnaDevice
 import com.xhd2005.puretone.v3.player.DlnaProgress
 import com.xhd2005.puretone.v3.player.EchoPlaybackService
+import com.xhd2005.puretone.v3.player.NativeCatalogTrack
 import com.xhd2005.puretone.v3.player.NativeLyricLine
 import com.xhd2005.puretone.v3.player.NativeLyricWord
 import com.xhd2005.puretone.v3.player.PlayerBridgeListener
@@ -34,14 +35,17 @@ import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Pure Flutter Platform Channel bridge directly wired to MELUNE's Kotlin Media3/ExoPlayer +
@@ -71,6 +75,19 @@ class MelunePlayerBridge(
         val beatSync: Boolean,
         val fadeInEnabled: Boolean,
         val fadeInMs: Int,
+    )
+
+    private data class PendingLyricsTimeline(
+        val lines: List<NativeLyricLine>,
+        val offsetMs: Long,
+        val showTranslation: Boolean,
+    )
+
+    private data class PendingBrowseCatalogs(
+        val queue: List<NativeCatalogTrack>? = null,
+        val currentIndex: Int? = null,
+        val favorites: List<NativeCatalogTrack>? = null,
+        val localTracks: List<NativeCatalogTrack>? = null,
     )
 
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
@@ -122,6 +139,9 @@ class MelunePlayerBridge(
     private var pendingSpatialWetMix: Double? = null
     private var pendingSpatialClear: Boolean = false
     private var pendingExternalLyrics: PendingExternalLyricsConfig? = null
+    private var pendingLyricsTimeline: PendingLyricsTimeline? = null
+    private var pendingBrowseCatalogs: PendingBrowseCatalogs? = null
+    private val pendingLoadCount = AtomicInteger(0)
 
     init {
         methodChannel.setMethodCallHandler(this)
@@ -191,6 +211,34 @@ class MelunePlayerBridge(
         pendingExternalLyrics?.let { cfg ->
             pendingExternalLyrics = null
             applyExternalLyricsToService(svc, cfg)
+        }
+        pendingBrowseCatalogs?.let { catalogs ->
+            pendingBrowseCatalogs = null
+            runCatching {
+                svc.syncBrowseCatalogs(
+                    queue = catalogs.queue,
+                    currentIndex = catalogs.currentIndex,
+                    favorites = catalogs.favorites,
+                    localTracks = catalogs.localTracks,
+                )
+            }
+        }
+    }
+
+    private fun flushPendingLyricsTimeline(svc: EchoPlaybackService) {
+        val pending = pendingLyricsTimeline ?: return
+        pendingLyricsTimeline = null
+        runCatching {
+            svc.setDesktopLyricsTimeline(pending.lines, pending.offsetMs, pending.showTranslation)
+        }
+    }
+
+    override fun onServiceReady(service: EchoPlaybackService) {
+        mainHandler.post {
+            applyPendingAudioSettings(service)
+            if (pendingLoadCount.get() == 0) {
+                flushPendingLyricsTimeline(service)
+            }
         }
     }
 
@@ -337,25 +385,29 @@ class MelunePlayerBridge(
         )
     }
 
-    private fun dlnaStateToMap(state: DlnaCastState): Map<String, Any?> = mapOf(
-        "casting" to state.casting,
-        "phase" to state.phase.wire,
-        "title" to state.title,
-        "artist" to state.artist,
-        "album" to state.album,
-        "coverUrl" to state.coverUrl,
-        "positionMs" to state.positionMs,
-        "durationMs" to state.durationMs,
-        "positionSec" to (state.positionMs / 1000.0),
-        "durationSec" to (state.durationMs / 1000.0),
-        "volume" to state.volume,
-        "mimeType" to state.mimeType,
-        "isTrial" to state.isTrial,
-        "errorCode" to state.errorCode,
-        "errorMessage" to state.errorMessage,
-        "trackSeq" to state.trackSeq,
-        "device" to state.device?.let { dlnaDeviceToMap(it) },
-    )
+    private fun dlnaStateToMap(state: DlnaCastState): Map<String, Any?> = buildMap {
+        put("casting", state.casting)
+        put("phase", state.phase.wire)
+        put("title", state.title)
+        put("artist", state.artist)
+        put("album", state.album)
+        put("coverUrl", state.coverUrl)
+        put("positionMs", state.positionMs)
+        put("durationMs", state.durationMs)
+        put("positionSec", state.positionMs / 1000.0)
+        put("durationSec", state.durationMs / 1000.0)
+        put("volume", state.volume)
+        put("songId", state.songId)
+        put("reloadLocal", state.reloadLocal)
+        state.resumeLocal?.let { put("resumeLocal", it) }
+        put("mimeType", state.mimeType)
+        put("isTrial", state.isTrial)
+        put("errorCode", state.errorCode)
+        put("errorMessage", state.errorMessage)
+        put("trackSeq", state.trackSeq)
+        put("deviceName", state.device?.name ?: "")
+        put("device", state.device?.let { dlnaDeviceToMap(it) })
+    }
 
     private fun emitDlnaDevicesEvent() {
         val list = discoveredDlnaDevices.values.map { dlnaDeviceToMap(it) }
@@ -412,28 +464,36 @@ class MelunePlayerBridge(
                 val albumId = call.argument<String>("albumId") ?: ""
                 val mixSongId = (call.argument<Number>("mixSongId"))?.toLong() ?: 0L
 
+                pendingLoadCount.incrementAndGet()
                 startPlaybackServiceIfNeeded(autoPlay)
                 ensureServiceBound(onTimeout = {
+                    pendingLoadCount.decrementAndGet()
                     result.error("SERVICE_UNAVAILABLE", "Playback service unavailable", null)
                 }) { svc ->
-                    svc.loadTrack(
-                        url = url,
-                        headers = headers,
-                        metadata = metadata,
-                        autoPlay = autoPlay,
-                        trackSeq = trackSeq,
-                        cacheKey = cacheKey,
-                        queueIndex = queueIndex,
-                        startPositionMs = startPositionMs,
-                        isRecovery = false,
-                        variantId = "",
-                        audioTrackIndex = -1,
-                        resolvedAtMs = System.currentTimeMillis(),
-                        songId = songId,
-                        hash = hash,
-                        albumId = albumId,
-                        mixSongId = mixSongId,
-                    )
+                    try {
+                        svc.loadTrack(
+                            url = url,
+                            headers = headers,
+                            metadata = metadata,
+                            autoPlay = autoPlay,
+                            trackSeq = trackSeq,
+                            cacheKey = cacheKey,
+                            queueIndex = queueIndex,
+                            startPositionMs = startPositionMs,
+                            isRecovery = false,
+                            variantId = "",
+                            audioTrackIndex = -1,
+                            resolvedAtMs = System.currentTimeMillis(),
+                            songId = songId,
+                            hash = hash,
+                            albumId = albumId,
+                            mixSongId = mixSongId,
+                        )
+                    } finally {
+                        if (pendingLoadCount.decrementAndGet() == 0) {
+                            flushPendingLyricsTimeline(svc)
+                        }
+                    }
                     result.success(true)
                 }
             }
@@ -463,27 +523,35 @@ class MelunePlayerBridge(
                 val albumId = call.argument<String>("albumId") ?: ""
                 val mixSongId = (call.argument<Number>("mixSongId"))?.toLong() ?: 0L
 
+                pendingLoadCount.incrementAndGet()
                 startPlaybackServiceIfNeeded(autoPlay)
                 ensureServiceBound(onTimeout = {
+                    pendingLoadCount.decrementAndGet()
                     result.error("SERVICE_UNAVAILABLE", "Playback service unavailable", null)
                 }) { svc ->
-                    svc.crossfadeToTrack(
-                        url = url,
-                        headers = headers,
-                        metadata = metadata,
-                        autoPlay = autoPlay,
-                        trackSeq = trackSeq,
-                        cacheKey = cacheKey,
-                        queueIndex = queueIndex,
-                        fadeDurationMs = fadeDurationMs,
-                        variantId = "",
-                        audioTrackIndex = -1,
-                        resolvedAtMs = System.currentTimeMillis(),
-                        songId = songId,
-                        hash = hash,
-                        albumId = albumId,
-                        mixSongId = mixSongId,
-                    )
+                    try {
+                        svc.crossfadeToTrack(
+                            url = url,
+                            headers = headers,
+                            metadata = metadata,
+                            autoPlay = autoPlay,
+                            trackSeq = trackSeq,
+                            cacheKey = cacheKey,
+                            queueIndex = queueIndex,
+                            fadeDurationMs = fadeDurationMs,
+                            variantId = "",
+                            audioTrackIndex = -1,
+                            resolvedAtMs = System.currentTimeMillis(),
+                            songId = songId,
+                            hash = hash,
+                            albumId = albumId,
+                            mixSongId = mixSongId,
+                        )
+                    } finally {
+                        if (pendingLoadCount.decrementAndGet() == 0) {
+                            flushPendingLyricsTimeline(svc)
+                        }
+                    }
                     result.success(true)
                 }
             }
@@ -966,6 +1034,13 @@ class MelunePlayerBridge(
                 val durationMsArg = (call.argument<Number>("durationMs"))?.toLong()
                 val durationSecArg = (call.argument<Number>("durationSec"))?.toDouble() ?: 0.0
                 val durationMs = durationMsArg ?: (durationSecArg * 1000.0).toLong().coerceAtLeast(0L)
+                val rawTrackSeq = (call.argument<Number>("trackSeq"))?.toInt() ?: 0
+                val isSameDeviceSwitch = dlnaController.isCasting && dlnaController.currentState.device?.id == device.id
+                val resolvedTrackSeq = if (rawTrackSeq <= 0 && isSameDeviceSwitch && dlnaController.currentState.trackSeq > 0) {
+                    dlnaController.currentState.trackSeq + 1
+                } else {
+                    rawTrackSeq
+                }
                 val req = DlnaCastRequest(
                     device = device,
                     url = url,
@@ -977,17 +1052,20 @@ class MelunePlayerBridge(
                     mimeTypeHint = (call.argument<String>("mimeType") ?: "").trim(),
                     headers = parseStringMap(call.argument<Any?>("headers")),
                     isTrial = call.argument<Boolean>("isTrial") ?: false,
-                    trackSeq = (call.argument<Number>("trackSeq"))?.toInt() ?: 0,
+                    songId = (call.argument<String>("songId") ?: "").trim(),
+                    trackSeq = resolvedTrackSeq,
                 )
                 bridgeScope.launch {
                     try {
-                        val castRes = if (dlnaController.isCasting && dlnaController.currentState.device?.id == device.id) {
-                            dlnaController.switchTrack(req)
-                        } else {
-                            if (dlnaController.isCasting) {
-                                runCatching { dlnaController.disconnect() }
+                        val castRes = withContext(NonCancellable) {
+                            if (dlnaController.isCasting && dlnaController.currentState.device?.id == device.id) {
+                                dlnaController.switchTrack(req)
+                            } else {
+                                if (dlnaController.isCasting) {
+                                    runCatching { dlnaController.disconnect(resumeLocal = false) }
+                                }
+                                dlnaController.cast(req)
                             }
-                            dlnaController.cast(req)
                         }
                         result.success(
                             mapOf(
@@ -1016,15 +1094,13 @@ class MelunePlayerBridge(
                 val posMs = (call.argument<Number>("positionMs"))?.toLong()
                     ?: ((call.argument<Number>("positionSec"))?.toDouble()?.times(1000.0)?.toLong() ?: 0L)
                 val vol = (call.argument<Number>("volume"))?.toInt()
+                val resumeLocal = if (call.hasArgument("resumeLocal")) call.argument<Boolean>("resumeLocal") else null
                 bridgeScope.launch {
                     val ok = try {
                         when (action) {
                             "play" -> dlnaController.play()
                             "pause" -> dlnaController.pause()
-                            "stop", "disconnect" -> {
-                                dlnaController.disconnect()
-                                true
-                            }
+                            "stop", "disconnect" -> dlnaController.disconnect(resumeLocal)
                             "seek" -> dlnaController.seek(posMs.coerceAtLeast(0L))
                             "volume" -> if (vol != null) dlnaController.setVolume(vol) else false
                             else -> false
@@ -1200,8 +1276,74 @@ class MelunePlayerBridge(
                         ),
                     )
                 }
-                EchoPlaybackService.activeService?.setDesktopLyricsTimeline(parsed, offsetMs, showTrans)
+                val svc = EchoPlaybackService.activeService
+                if (svc != null && pendingLoadCount.get() == 0) {
+                    pendingLyricsTimeline = null
+                    svc.setDesktopLyricsTimeline(parsed, offsetMs, showTrans)
+                } else {
+                    pendingLyricsTimeline = PendingLyricsTimeline(parsed, offsetMs, showTrans)
+                }
                 result.success(true)
+            }
+
+            "syncBrowseCatalogs" -> {
+                val queueRaw = if (call.hasArgument("queue")) call.argument<Any?>("queue") else null
+                val favoritesRaw = if (call.hasArgument("favorites")) call.argument<Any?>("favorites") else null
+                val localRaw = when {
+                    call.hasArgument("local") -> call.argument<Any?>("local")
+                    call.hasArgument("localTracks") -> call.argument<Any?>("localTracks")
+                    else -> null
+                }
+                val queue = queueRaw?.let { parseCatalogTrackList(it) }
+                val favorites = favoritesRaw?.let { parseCatalogTrackList(it) }
+                val localTracks = localRaw?.let { parseCatalogTrackList(it) }
+                val currentIndex = (call.argument<Number>("currentIndex") ?: call.argument<Number>("queueIndex"))?.toInt()
+                val svc = EchoPlaybackService.activeService
+                if (svc != null) {
+                    svc.syncBrowseCatalogs(
+                        queue = queue,
+                        currentIndex = currentIndex,
+                        favorites = favorites,
+                        localTracks = localTracks,
+                    )
+                } else {
+                    val prev = pendingBrowseCatalogs
+                    pendingBrowseCatalogs = PendingBrowseCatalogs(
+                        queue = queue ?: prev?.queue,
+                        currentIndex = if (queue != null) currentIndex else (currentIndex ?: prev?.currentIndex),
+                        favorites = favorites ?: prev?.favorites,
+                        localTracks = localTracks ?: prev?.localTracks,
+                    )
+                }
+                result.success(true)
+            }
+
+            "getLivePlaybackSnapshot" -> {
+                val svc = EchoPlaybackService.activeService
+                if (svc == null) {
+                    result.success(
+                        mapOf(
+                            "active" to false,
+                            "isPlaying" to false,
+                            "isBuffering" to false,
+                            "isCasting" to false,
+                            "positionMs" to 0L,
+                            "durationMs" to 0L,
+                            "title" to "",
+                            "artist" to "",
+                            "album" to "",
+                            "coverUrl" to "",
+                            "songId" to "",
+                            "hash" to "",
+                            "queueIndex" to -1,
+                            "trackSeq" to 0,
+                        ),
+                    )
+                } else {
+                    mainHandler.post {
+                        result.success(svc.getLivePlaybackSnapshot())
+                    }
+                }
             }
 
             "syncUpcomingTracks" -> {
@@ -1306,8 +1448,61 @@ class MelunePlayerBridge(
         emitEvent("playerError", mapOf("code" to code, "message" to message, "trackSeq" to trackSeq))
     }
 
-    override fun onMediaCommand(command: String, positionMs: Long?) {
-        emitEvent("mediaCommand", mapOf("command" to command, "positionMs" to positionMs))
+    override fun onMediaCommand(command: String, positionMs: Long?, trackSeq: Int?) {
+        val payload = buildMap<String, Any?> {
+            put("command", command)
+            put("positionMs", positionMs)
+            if (trackSeq != null) put("trackSeq", trackSeq)
+        }
+        emitEvent("mediaCommand", payload)
+    }
+
+    private fun parseCatalogTrackList(raw: Any?): List<NativeCatalogTrack> {
+        val list = raw as? List<*> ?: return emptyList()
+        val out = ArrayList<NativeCatalogTrack>(list.size)
+        for ((idx, item) in list.withIndex()) {
+            val map = item as? Map<*, *> ?: continue
+            val hash = map["hash"]?.toString()?.trim().orEmpty()
+            val uri = (map["uri"] ?: map["localUri"] ?: map["resolvedUrl"] ?: map["url"])
+                ?.toString()?.trim().orEmpty()
+            val id = map["id"]?.toString()?.trim().orEmpty()
+                .ifEmpty { hash }
+                .ifEmpty { uri }
+                .ifEmpty { "track_$idx" }
+            val title = map["title"]?.toString()?.trim().orEmpty().ifEmpty { "未知歌曲" }
+            val artist = map["artist"]?.toString()?.trim().orEmpty().ifEmpty { "未知歌手" }
+            val album = map["album"]?.toString()?.trim().orEmpty()
+            val coverUrl = map["coverUrl"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val durationMs = (map["durationMs"] as? Number)?.toLong()?.coerceAtLeast(0L)
+                ?: ((map["durationSec"] as? Number)?.toDouble()?.times(1000.0)?.toLong()?.coerceAtLeast(0L) ?: 0L)
+            val mixSongId = when (val m = map["mixSongId"]) {
+                is Number -> m.toLong()
+                is String -> m.trim().toLongOrNull() ?: 0L
+                else -> 0L
+            }
+            val albumId = map["albumId"]?.toString()?.trim().orEmpty()
+            val hash320 = map["hash320"]?.toString()?.trim().orEmpty()
+            val hashFlac = map["hashFlac"]?.toString()?.trim().orEmpty()
+            val hashHigh = map["hashHigh"]?.toString()?.trim().orEmpty()
+            out.add(
+                NativeCatalogTrack(
+                    id = id,
+                    hash = hash,
+                    hash320 = hash320,
+                    hashFlac = hashFlac,
+                    hashHigh = hashHigh,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    coverUrl = coverUrl,
+                    durationMs = durationMs,
+                    albumId = albumId,
+                    mixSongId = mixSongId,
+                    resolvedUrl = uri,
+                ),
+            )
+        }
+        return out
     }
 
     override fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int) {

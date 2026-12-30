@@ -1,0 +1,782 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/state/melune_app_state.dart';
+import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
+import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_context_menu.dart';
+import 'package:melune_v3/ui/pc/pc_state.dart';
+import 'package:melune_v3/ui/sheets/add_to_playlist_sheet.dart';
+import 'package:melune_v3/ui/widgets/melune_widgets.dart';
+
+enum _PcSortColumn { order, title, artist, album, duration }
+
+/// 1:1 Flutter native port of original MELUNE PC `DesktopSongTable.vue`:
+/// - 5 sortable columns: `# | 歌曲 | 歌手 | 专辑 | 时长`
+/// - Fixed `itemExtent: 54` virtualized rendering (120Hz on 10,000+ track playlists)
+/// - Alternating subtle zebra stripes, hover play orb & quick actions (Heart / Next / More)
+/// - Double-click plays track, right-click opens anchored Liquid Glass `PcContextMenu`
+/// - Ctrl / Shift / checkbox multi-select with floating batch action bar!
+class PcSongTable extends StatefulWidget {
+  const PcSongTable({
+    super.key,
+    required this.songs,
+    required this.pc,
+    this.filterQuery = '',
+    this.onRemoveSong,
+    this.removeLabel,
+    this.headerWidget,
+    this.emptyTitle = '暂无歌曲',
+    this.bottomPadding = 112,
+  });
+
+  final List<Song> songs;
+  final PcWorkspaceState pc;
+  final String filterQuery;
+  final void Function(Song song)? onRemoveSong;
+  final String? removeLabel;
+  final Widget? headerWidget;
+  final String emptyTitle;
+  final double bottomPadding;
+
+  @override
+  State<PcSongTable> createState() => _PcSongTableState();
+}
+
+class _PcSongTableState extends State<PcSongTable> {
+  _PcSortColumn _sortCol = _PcSortColumn.order;
+  bool _sortAsc = true;
+  bool _multiSelectMode = false;
+  final Set<String> _selectedIds = <String>{};
+  int? _lastAnchorIdx;
+
+  void _toggleSort(_PcSortColumn col) {
+    setState(() {
+      if (_sortCol == col) {
+        _sortAsc = !_sortAsc;
+      } else {
+        _sortCol = col;
+        _sortAsc = true;
+      }
+    });
+  }
+
+  List<Song> _computeVisibleSongs() {
+    final q = widget.filterQuery.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? List<Song>.from(widget.songs)
+        : widget.songs
+            .where(
+              (s) =>
+                  s.title.toLowerCase().contains(q) ||
+                  s.artist.toLowerCase().contains(q) ||
+                  s.album.toLowerCase().contains(q),
+            )
+            .toList();
+
+    if (_sortCol == _PcSortColumn.order) {
+      return _sortAsc ? filtered : filtered.reversed.toList();
+    }
+    filtered.sort((a, b) {
+      final cmp = switch (_sortCol) {
+        _PcSortColumn.title => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        _PcSortColumn.artist => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()),
+        _PcSortColumn.album => a.album.toLowerCase().compareTo(b.album.toLowerCase()),
+        _PcSortColumn.duration => a.durationSec.compareTo(b.durationSec),
+        _PcSortColumn.order => 0,
+      };
+      return _sortAsc ? cmp : -cmp;
+    });
+    return filtered;
+  }
+
+  void _handleRowTap(List<Song> list, int index, Song song) {
+    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+    final ctrlDown = keys.contains(LogicalKeyboardKey.controlLeft) ||
+        keys.contains(LogicalKeyboardKey.controlRight) ||
+        keys.contains(LogicalKeyboardKey.metaLeft) ||
+        keys.contains(LogicalKeyboardKey.metaRight);
+    final shiftDown = keys.contains(LogicalKeyboardKey.shiftLeft) ||
+        keys.contains(LogicalKeyboardKey.shiftRight);
+
+    if (_multiSelectMode || ctrlDown || shiftDown) {
+      setState(() {
+        _multiSelectMode = true;
+        if (shiftDown && _lastAnchorIdx != null) {
+          final start = _lastAnchorIdx! < index ? _lastAnchorIdx! : index;
+          final end = _lastAnchorIdx! > index ? _lastAnchorIdx! : index;
+          for (var i = start; i <= end && i < list.length; i++) {
+            _selectedIds.add(list[i].id);
+          }
+        } else {
+          if (_selectedIds.contains(song.id)) {
+            _selectedIds.remove(song.id);
+          } else {
+            _selectedIds.add(song.id);
+          }
+          _lastAnchorIdx = index;
+        }
+        if (_selectedIds.isEmpty && !ctrlDown && !shiftDown) {
+          _multiSelectMode = false;
+        }
+      });
+    } else {
+      _lastAnchorIdx = index;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = MeluneAppScope.of(context);
+    final visible = _computeVisibleSongs();
+    final dark = ApplePalette.isDark(context);
+    final accent = ApplePalette.accent(context);
+    final curSong = app.currentSong;
+
+    return Stack(
+      children: [
+        CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: [
+            if (widget.headerWidget != null)
+              SliverToBoxAdapter(child: widget.headerWidget!),
+
+            // Sticky 5-Column Sortable Table Header
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _PcTableHeaderDelegate(
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  decoration: BoxDecoration(
+                    color: dark
+                        ? const Color(0xF0101218)
+                        : const Color(0xF5FFFFFF),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: ApplePalette.hairline(context),
+                        width: 0.7,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 44,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            setState(() {
+                              if (_multiSelectMode) {
+                                _multiSelectMode = false;
+                                _selectedIds.clear();
+                              } else {
+                                _multiSelectMode = true;
+                              }
+                            });
+                          },
+                          child: Row(
+                            children: [
+                              Icon(
+                                _multiSelectMode
+                                    ? CupertinoIcons.checkmark_square_fill
+                                    : CupertinoIcons.number,
+                                size: 12.5,
+                                color: _multiSelectMode
+                                    ? accent
+                                    : ApplePalette.tertiaryLabel(context),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 42,
+                        child: _SortableHeaderCell(
+                          label: '歌曲',
+                          active: _sortCol == _PcSortColumn.title,
+                          asc: _sortAsc,
+                          onTap: () => _toggleSort(_PcSortColumn.title),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 24,
+                        child: _SortableHeaderCell(
+                          label: '歌手',
+                          active: _sortCol == _PcSortColumn.artist,
+                          asc: _sortAsc,
+                          onTap: () => _toggleSort(_PcSortColumn.artist),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 24,
+                        child: _SortableHeaderCell(
+                          label: '专辑',
+                          active: _sortCol == _PcSortColumn.album,
+                          asc: _sortAsc,
+                          onTap: () => _toggleSort(_PcSortColumn.album),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 66,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _SortableHeaderCell(
+                            label: '时长',
+                            active: _sortCol == _PcSortColumn.duration,
+                            asc: _sortAsc,
+                            onTap: () => _toggleSort(_PcSortColumn.duration),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            if (visible.isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 64),
+                  child: Center(
+                    child: Text(
+                      widget.emptyTitle,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: ApplePalette.secondaryLabel(context),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(12, 6, 12, widget.bottomPadding),
+                sliver: SliverFixedExtentList(
+                  itemExtent: 54,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, idx) {
+                      final song = visible[idx];
+                      final isCur = curSong != null &&
+                          (curSong.id == song.id ||
+                              (song.hash.isNotEmpty &&
+                                  curSong.hash.toLowerCase() == song.hash.toLowerCase()));
+                      final isSelected = _selectedIds.contains(song.id);
+
+                      return _PcSongRow(
+                        index: idx,
+                        song: song,
+                        isCurrent: isCur,
+                        isPlaying: isCur && app.isPlaying,
+                        isFavorite: app.isFavorite(song),
+                        zebra: idx.isOdd,
+                        multiSelect: _multiSelectMode,
+                        selected: isSelected,
+                        onTap: () => _handleRowTap(visible, idx, song),
+                        onDoubleTap: () => app.playQueue(visible, idx),
+                        onPlayTap: () => app.playQueue(visible, idx),
+                        onHeartTap: () => app.toggleFavorite(song),
+                        onNextTap: () => app.addNextInQueue(song),
+                        onArtistTap: () => widget.pc.openArtist(
+                          ArtistSummary(
+                            authorId: song.authorId ?? '',
+                            name: song.artist,
+                            avatarUrl: song.coverUrl,
+                          ),
+                        ),
+                        onAlbumTap: (song.albumId ?? '').isNotEmpty
+                            ? () => widget.pc.openAlbum(
+                                  AlbumSummary(
+                                    albumId: song.albumId!,
+                                    name: song.album.isNotEmpty ? song.album : song.title,
+                                    artist: song.artist,
+                                    coverUrl: song.coverUrl,
+                                  ),
+                                )
+                            : null,
+                        onContextMenu: (pos) => widget.pc.showContextMenu(
+                          PcContextMenuRequest(
+                            position: pos,
+                            headerTitle: song.title,
+                            headerSubtitle: song.artist,
+                            items: buildPcSongContextItems(
+                              context,
+                              app: app,
+                              pc: widget.pc,
+                              song: song,
+                              onPlay: () => app.playQueue(visible, idx),
+                              onRemoveFromPlaylist: widget.onRemoveSong != null
+                                  ? () => widget.onRemoveSong!(song)
+                                  : null,
+                              removeLabel: widget.removeLabel,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    childCount: visible.length,
+                  ),
+                ),
+              ),
+          ],
+        ),
+
+        // Floating Multi-Select Batch Action Bar
+        if (_multiSelectMode && _selectedIds.isNotEmpty)
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 92,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: dark ? const Color(0xF0181C28) : const Color(0xF5FFFFFF),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: accent.withValues(alpha: 0.35)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF000000).withValues(alpha: 0.25),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '已选 ${_selectedIds.length} 首',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: ApplePalette.label(context),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    AppleGlassPillButton(
+                      icon: CupertinoIcons.play_fill,
+                      label: '播放选中',
+                      accentFill: true,
+                      height: 30,
+                      horizontalPadding: 12,
+                      fontSize: 12,
+                      onTap: () {
+                        final picked = visible.where((s) => _selectedIds.contains(s.id)).toList();
+                        if (picked.isNotEmpty) app.playQueue(picked, 0);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    AppleGlassPillButton(
+                      icon: CupertinoIcons.music_note_list,
+                      label: '加歌单',
+                      height: 30,
+                      horizontalPadding: 11,
+                      fontSize: 12,
+                      onTap: () {
+                        final picked = visible.where((s) => _selectedIds.contains(s.id)).toList();
+                        if (picked.isNotEmpty) showAddToPlaylistSheet(context, picked.first);
+                      },
+                    ),
+                    if (app.pluginHub.hasMediaDownloader) ...[
+                      const SizedBox(width: 8),
+                      AppleGlassPillButton(
+                        icon: CupertinoIcons.arrow_down_to_line,
+                        label: '批量下载',
+                        height: 30,
+                        horizontalPadding: 11,
+                        fontSize: 12,
+                        onTap: () {
+                          final picked = visible.where((s) => _selectedIds.contains(s.id)).toList();
+                          if (picked.isNotEmpty) {
+                            unawaited(app.pluginHub.enqueueMediaDownload(picked));
+                          }
+                        },
+                      ),
+                    ],
+                    const SizedBox(width: 8),
+                    AppleGlassPillButton(
+                      label: '取消',
+                      height: 30,
+                      horizontalPadding: 10,
+                      fontSize: 12,
+                      onTap: () => setState(() {
+                        _multiSelectMode = false;
+                        _selectedIds.clear();
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _PcTableHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _PcTableHeaderDelegate({required this.child});
+  final Widget child;
+
+  @override
+  double get minExtent => 36;
+
+  @override
+  double get maxExtent => 36;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => child;
+
+  @override
+  bool shouldRebuild(covariant _PcTableHeaderDelegate oldDelegate) => true;
+}
+
+class _SortableHeaderCell extends StatelessWidget {
+  const _SortableHeaderCell({
+    required this.label,
+    required this.active,
+    required this.asc,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final bool asc;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? ApplePalette.accent(context) : ApplePalette.tertiaryLabel(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                color: color,
+              ),
+            ),
+            if (active) ...[
+              const SizedBox(width: 3),
+              Icon(
+                asc ? CupertinoIcons.chevron_up : CupertinoIcons.chevron_down,
+                size: 10,
+                color: color,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PcSongRow extends StatefulWidget {
+  const _PcSongRow({
+    required this.index,
+    required this.song,
+    required this.isCurrent,
+    required this.isPlaying,
+    required this.isFavorite,
+    required this.zebra,
+    required this.multiSelect,
+    required this.selected,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onPlayTap,
+    required this.onHeartTap,
+    required this.onNextTap,
+    required this.onArtistTap,
+    required this.onAlbumTap,
+    required this.onContextMenu,
+  });
+
+  final int index;
+  final Song song;
+  final bool isCurrent;
+  final bool isPlaying;
+  final bool isFavorite;
+  final bool zebra;
+  final bool multiSelect;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final VoidCallback onPlayTap;
+  final VoidCallback onHeartTap;
+  final VoidCallback onNextTap;
+  final VoidCallback onArtistTap;
+  final VoidCallback? onAlbumTap;
+  final ValueChanged<Offset> onContextMenu;
+
+  @override
+  State<_PcSongRow> createState() => _PcSongRowState();
+}
+
+class _PcSongRowState extends State<_PcSongRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = ApplePalette.accent(context);
+    final dark = ApplePalette.isDark(context);
+    final bgColor = widget.selected
+        ? accent.withValues(alpha: 0.16)
+        : (widget.isCurrent
+            ? accent.withValues(alpha: dark ? 0.14 : 0.10)
+            : (_hovered
+                ? (dark ? const Color(0x16FFFFFF) : const Color(0x0D0B0D14))
+                : (widget.zebra
+                    ? (dark ? const Color(0x06FFFFFF) : const Color(0x040B0D14))
+                    : const Color(0x00000000))));
+
+    final badge = widget.song.bestQualityBadge;
+    final durSec = widget.song.durationSec;
+    final durStr = durSec > 0
+        ? '${durSec ~/ 60}:${(durSec % 60).toString().padLeft(2, '0')}'
+        : '--:--';
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
+        onSecondaryTapUp: (d) => widget.onContextMenu(d.globalPosition),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              // Column 1: # / Checkbox / Hover Play / Equalizer
+              SizedBox(
+                width: 44,
+                child: Center(
+                  child: widget.multiSelect
+                      ? Icon(
+                          widget.selected
+                              ? CupertinoIcons.checkmark_square_fill
+                              : CupertinoIcons.square,
+                          size: 16,
+                          color: widget.selected
+                              ? accent
+                              : ApplePalette.tertiaryLabel(context),
+                        )
+                      : (_hovered
+                          ? GestureDetector(
+                              onTap: widget.onPlayTap,
+                              child: Icon(
+                                widget.isPlaying
+                                    ? CupertinoIcons.pause_fill
+                                    : CupertinoIcons.play_fill,
+                                size: 15,
+                                color: accent,
+                              ),
+                            )
+                          : (widget.isPlaying
+                              ? AppleEqualizerWave(playing: true, size: 13)
+                              : Text(
+                                  '${widget.index + 1}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: widget.isCurrent
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: widget.isCurrent
+                                        ? accent
+                                        : ApplePalette.tertiaryLabel(context),
+                                  ),
+                                ))),
+                ),
+              ),
+
+              // Column 2: Cover + Title + Lossless Quality Badge + Hover Actions
+              Expanded(
+                flex: 42,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Row(
+                    children: [
+                      MeluneArtwork(url: widget.song.coverUrl, size: 38, radius: 8),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                widget.song.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: widget.isCurrent
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: widget.isCurrent
+                                      ? accent
+                                      : ApplePalette.label(context),
+                                ),
+                              ),
+                            ),
+                            if (badge.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: badge == 'Hi-Res' || badge == 'FLAC'
+                                      ? accent.withValues(alpha: 0.14)
+                                      : ApplePalette.subtleFill(context),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  badge,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: badge == 'Hi-Res' || badge == 'FLAC'
+                                        ? accent
+                                        : ApplePalette.secondaryLabel(context),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (_hovered) ...[
+                        const SizedBox(width: 4),
+                        _HoverIconBtn(
+                          icon: widget.isFavorite
+                              ? CupertinoIcons.heart_fill
+                              : CupertinoIcons.heart,
+                          color: widget.isFavorite
+                              ? const Color(0xFFFF375F)
+                              : ApplePalette.secondaryLabel(context),
+                          onTap: widget.onHeartTap,
+                        ),
+                        _HoverIconBtn(
+                          icon: CupertinoIcons.text_insert,
+                          color: ApplePalette.secondaryLabel(context),
+                          onTap: widget.onNextTap,
+                        ),
+                        Builder(
+                          builder: (btnCtx) => _HoverIconBtn(
+                            icon: CupertinoIcons.ellipsis,
+                            color: ApplePalette.secondaryLabel(context),
+                            onTap: () {
+                              final box = btnCtx.findRenderObject() as RenderBox?;
+                              final pos = box != null
+                                  ? box.localToGlobal(Offset(0, box.size.height))
+                                  : Offset.zero;
+                              widget.onContextMenu(pos);
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+
+              // Column 3: Artist (clickable)
+              Expanded(
+                flex: 24,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: GestureDetector(
+                    onTap: widget.onArtistTap,
+                    child: Text(
+                      widget.song.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: ApplePalette.secondaryLabel(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Column 4: Album (clickable when albumId present)
+              Expanded(
+                flex: 24,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: GestureDetector(
+                    onTap: widget.onAlbumTap,
+                    child: Text(
+                      widget.song.album.isNotEmpty ? widget.song.album : '—',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: ApplePalette.tertiaryLabel(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Column 5: Duration
+              SizedBox(
+                width: 66,
+                child: Text(
+                  durStr,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: ApplePalette.tertiaryLabel(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HoverIconBtn extends StatelessWidget {
+  const _HoverIconBtn({
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+        child: Icon(icon, size: 14.5, color: color),
+      ),
+    );
+  }
+}

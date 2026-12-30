@@ -8,6 +8,11 @@
         </trust-anchors>
     </base-config>
 
+    <!-- Explicit DLNA LAN route used by upnpcast LanHttp pinned DNS (kept alongside base cleartext for KuGou/LAN Connect streams) -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">dlna.invalid</domain>
+    </domain-config>
+
     <!-- Scoped cleartext allowlist for upstream media CDNs that still return HTTP streams/covers -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">kugou.com</domain>

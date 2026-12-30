@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -267,12 +268,12 @@ void main() {
         'melune-connect',
         'melune-listen-together',
         'melune-motion-cover',
-        'melune-lyric-cleaner',
         'melune-audio-match',
       ]) {
         expect(MelunePluginHub.isBuiltInV3Plugin(builtIn), isTrue, reason: builtIn);
       }
-      // Download MUST remain external plugin-only (xhd796626-cloud/music-ext-lab)
+      // Lyric cleaner restored to official store in beta.8; Download remains external plugin-only
+      expect(MelunePluginHub.isBuiltInV3Plugin('melune-lyric-cleaner'), isFalse);
       expect(MelunePluginHub.isBuiltInV3Plugin('melune-song-download'), isFalse);
       expect(MelunePluginHub.isBuiltInV3Plugin('melune-lx-source-adapter'), isFalse);
       expect(MelunePluginHub.isBuiltInV3Plugin('melune-media-server'), isFalse);
@@ -542,6 +543,84 @@ void main() {
       final parsed = DesktopLocalScanner.parseFilenameMeta('陈奕迅 - 富士山下.flac');
       expect(parsed.artist, '陈奕迅');
       expect(parsed.title, '富士山下');
+    });
+  });
+
+  group('v3.0-beta.8 Regression: ELRC Word Lyrics, Artist JSON Bio, AudioMatch Binary Sign & AutoEQ Host Bridge', () {
+    test('KrcParser.parseLrcText parses ELRC inline word timestamps as ONE line (Fixes #139 duplicate lines)', () {
+      const elrc = '''
+[00:12.00]可[00:12.30]能[00:12.60] 在[00:13.00]爱[00:13.40]里[00:13.80]面[00:14.20]这[00:14.60]样[00:15.00]算[00:15.40]笨[00:15.90]
+[00:16.50]<00:16.80>可<00:17.10>能 <00:17.50>永<00:17.90>远<00:18.30>没<00:18.70>有<00:19.10>所<00:19.50>谓<00:19.90>永<00:20.30>恒
+''';
+      final parsed = KrcParser.parseLrcText(elrc);
+      expect(parsed.lines.length, 2);
+      expect(parsed.isWordByWord, isTrue);
+      expect(parsed.lines[0].text, '可能 在爱里面这样算笨');
+      expect(parsed.lines[0].words, isNotNull);
+      expect(parsed.lines[0].words!.length, 10);
+      expect(parsed.lines[0].endMs, 15900);
+      expect(parsed.lines[1].text, '可能 永远没有所谓永恒');
+      expect(parsed.lines[1].words!.length, 10);
+    });
+
+    test('KrcParser.parseLrcText still supports compressed multi-timestamp leading LRC lines', () {
+      const compressed = '[00:10.00][01:20.50]重复的副歌歌词';
+      final parsed = KrcParser.parseLrcText(compressed);
+      expect(parsed.lines.length, 2);
+      expect(parsed.isWordByWord, isFalse);
+      expect(parsed.lines[0].startMs, 10000);
+      expect(parsed.lines[1].startMs, 80500);
+      expect(parsed.lines[0].text, '重复的副歌歌词');
+    });
+
+    test('KugouApi.parseArtistIntro cleanly extracts structured List/JSON without [{content: leak', () {
+      final listIntro = [
+        {'title': '基本资料', 'content': '王菲（Faye Wong），1969年8月8日出生于北京。'},
+        {'title': '代表作品', 'content': '红豆、暗涌、匆匆那年'},
+      ];
+      final res1 = KugouApi.parseArtistIntro(listIntro, '');
+      expect(res1, contains('王菲（Faye Wong）'));
+      expect(res1, contains('代表作品\n红豆、暗涌、匆匆那年'));
+      expect(res1.contains('[{content:'), isFalse);
+
+      const dartMapStr = '[{content: 王菲（Faye Wong），中国流行乐女歌手。}]';
+      final res2 = KugouApi.parseArtistIntro(dartMapStr, '');
+      expect(res2, '王菲（Faye Wong），中国流行乐女歌手。');
+
+      const jsonStr = '[{"title":"简介","content":"华语殿堂级歌手"}]';
+      final res3 = KugouApi.parseArtistIntro(jsonStr, '');
+      expect(res3, contains('华语殿堂级歌手'));
+      expect(res3.contains('[{'), isFalse);
+    });
+
+    test('KugouCrypto.signatureAndroidParams incorporates binary PCM bodyBytes into MD5', () {
+      final params = {'appid': 3116, 'clienttime': 1700000000, 'mid': '12345'};
+      final sigNoBody = KugouCrypto.signatureAndroidParams(params, isLite: true);
+      final pcm = Uint8List.fromList([0x01, 0x02, 0x7F, 0x80, 0xFF, 0x10]);
+      final sigWithBody = KugouCrypto.signatureAndroidParams(
+        params,
+        bodyBytes: pcm,
+        isLite: true,
+      );
+      expect(sigWithBody.length, 32);
+      expect(sigWithBody, isNot(sigNoBody));
+    });
+
+    test('MelunePluginHub removes melune-lyric-cleaner from built-in mask & wires audio EQ callbacks', () async {
+      expect(MelunePluginHub.isBuiltInV3Plugin('melune-lyric-cleaner'), isFalse);
+      expect(MelunePluginHub.isBuiltInV3Plugin('melune-local-music'), isTrue);
+
+      final app = MeluneAppState();
+      final bands = [2.5, 1.5, 0.5, -1.0, 0.0, 1.2, 2.0, 1.5, 0.8, 0.0];
+      final res = await app.pluginHub.onSetEqBands!(bands, 'autoeq:sennheiser-hd-600');
+      expect(res['ok'], isTrue);
+      expect(app.eqPresetId, 'autoeq:sennheiser-hd-600');
+      expect(app.eqBands.first, 2.5);
+
+      final reset = await app.pluginHub.onResetEq!();
+      expect(reset['ok'], isTrue);
+      expect(app.eqPresetId, 'flat');
+      expect(app.eqBands.every((v) => v == 0.0), isTrue);
     });
   });
 }

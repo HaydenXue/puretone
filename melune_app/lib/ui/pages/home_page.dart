@@ -359,7 +359,7 @@ class _HomePageState extends State<HomePage> {
                                     color: ApplePalette.label(context),
                                   ),
                                 ),
-                                if (sourcePlugins.isNotEmpty) ...[
+                                if (sourcePlugins.any((p) => p.pinned)) ...[
                                   const SizedBox(width: 10),
                                   AppleGlassPillButton(
                                     icon: CupertinoIcons.chevron_down,
@@ -369,7 +369,7 @@ class _HomePageState extends State<HomePage> {
                                     fontSize: 12,
                                     onTap: () => _showSourceWorkspacePicker(
                                       context,
-                                      sourcePlugins,
+                                      sourcePlugins.where((p) => p.pinned).toList(),
                                     ),
                                   ),
                                 ],
@@ -381,54 +381,10 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ],
 
-                  // Top Source-Workspace Pill Bar (only when active source/workspace plugins exist)
-                  if (sourcePlugins.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 38,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        physics: const BouncingScrollPhysics(),
-                        children: [
-                          AppleGlassPillButton(
-                            icon: CupertinoIcons.music_note_2,
-                            label: '弥音默认',
-                            accentFill: true,
-                            height: 36,
-                            horizontalPadding: 14,
-                            fontSize: 13,
-                            onTap: () {
-                              MeluneNativeSystem.instance.haptic('selection');
-                            },
-                          ),
-                          for (final wp in sourcePlugins) ...[
-                            const SizedBox(width: 9),
-                            AppleGlassPillButton(
-                              icon: resolvePluginVisual(wp.manifest).icon,
-                              label: wp.badgeText.isNotEmpty
-                                  ? '${wp.manifest.name} · ${wp.badgeText}'
-                                  : wp.manifest.name,
-                              height: 36,
-                              horizontalPadding: 14,
-                              fontSize: 13,
-                              onTap: () {
-                                MeluneNativeSystem.instance.haptic('light');
-                                Navigator.of(context).push(
-                                  appleSlideRoute(PluginPanelPage(plugin: wp)),
-                                );
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-
                   const SizedBox(height: 16),
 
-                  // Compact Guest Welcome Banner (only when logged out)
-                  if (!app.isLoggedIn) ...[
+                  // Compact Guest Welcome Banner (ONLY after persisted auth hydration completes — Fixes #139!)
+                  if (app.authHydrated && !app.isLoggedIn) ...[
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Container(

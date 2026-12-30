@@ -60,7 +60,7 @@ void main() {
       await tester.pumpWidget(
         const MeluneV3App(
           autoInitialize: false,
-          forcedEdition: MeluneEdition.desktop,
+          forcedEdition: MeluneEdition.tablet,
         ),
       );
       await tester.pump();
@@ -133,7 +133,7 @@ void main() {
         desktopOs: false,
         hintOverride: 'mobile',
       );
-      expect(tabletEdition, MeluneEdition.desktop);
+      expect(tabletEdition, MeluneEdition.tablet);
       expect(phoneEdition, MeluneEdition.mobile);
 
       tester.view.physicalSize = const Size(1138, 640);
@@ -523,9 +523,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 450));
       expect(find.text('暗涌'), findsOneWidget);
       expect(find.text('下一首'), findsOneWidget);
-      expect(find.text('解灰换源'), findsOneWidget);
+      expect(find.text('解灰换源'), findsNothing);
       expect(find.byType(AppleSquircleBadge), findsWidgets);
       expect(find.text('下载'), findsNothing);
+      expect(find.text('查看制作人信息与曲目档案'), findsNothing);
       expect(find.textContaining('6 源歌词'), findsNothing);
 
       Navigator.of(hostCtx).pop();
@@ -551,7 +552,7 @@ void main() {
       await tester.pumpWidget(
         const MeluneV3App(
           autoInitialize: false,
-          forcedEdition: MeluneEdition.desktop,
+          forcedEdition: MeluneEdition.tablet,
         ),
       );
       await tester.pump();

@@ -16,15 +16,15 @@ const kOfficialPluginRegistryUrl =
     'https://raw.githubusercontent.com/HaydenXue/melune-plugins/main/melune-registry.json';
 
 /// Plugins whose capabilities are natively built into MELUNE v3.0 core.
-/// NOTE: `melune-song-download` is intentionally NOT built in — it lives strictly as an
-/// optional third-party plugin in `xhd796626-cloud/music-ext-lab`!
+/// NOTE: `melune-song-download` lives in `xhd796626-cloud/music-ext-lab`;
+/// `melune-lyric-cleaner` (enhanced AMLL TTML / Trad-Simp / Kana-Jyutping / regex rules)
+/// stays installable from the official store while v3 keeps basic built-in purification!
 const Set<String> kV3BuiltInPluginIds = <String>{
   'melune-local-music',
   'melune-playlist-import',
   'melune-connect',
   'melune-listen-together',
   'melune-motion-cover',
-  'melune-lyric-cleaner',
   'melune-audio-match',
 };
 
@@ -300,6 +300,9 @@ class MelunePluginHub extends ChangeNotifier {
   void Function(Map<String, dynamic> opts)? onOpenPlaylistRequested;
   void Function(String target, Map<String, dynamic> opts)? onOpenHostWorkbenchRequested;
   void Function(String url)? onArtworkOverrideRequested;
+  Future<Map<String, dynamic>> Function(List<double> bands, String? presetId)? onSetEqBands;
+  Map<String, dynamic> Function()? getEqState;
+  Future<Map<String, dynamic>> Function()? onResetEq;
   Map<String, dynamic> Function()? getConnectStatus;
   Map<String, dynamic> Function()? getListenTogetherStatus;
   Future<Map<String, dynamic>> Function(String action, Map<String, dynamic> payload)? onConnectAction;
@@ -736,6 +739,22 @@ class MelunePluginHub extends ChangeNotifier {
       case 'player.setArtworkOverride':
         onArtworkOverrideRequested?.call((payload['url'] ?? '').toString().trim());
         return true;
+      case 'audio.setEqBands':
+        final rawBands = payload['bands'];
+        if (rawBands is List && rawBands.length == 10 && onSetEqBands != null) {
+          final parsed = rawBands
+              .map((e) => ((e as num?)?.toDouble() ?? 0.0).clamp(-12.0, 12.0))
+              .toList();
+          final presetId = payload['presetId']?.toString();
+          return await onSetEqBands!(parsed, presetId);
+        }
+        return {'ok': false, 'error': '需要 10 段均衡器增益数组'};
+      case 'audio.getEqState':
+        return getEqState?.call() ??
+            {'presetId': 'flat', 'bands': List<double>.filled(10, 0.0)};
+      case 'audio.resetEq':
+        if (onResetEq != null) return await onResetEq!();
+        return {'ok': true, 'presetId': 'flat', 'bands': List<double>.filled(10, 0.0)};
       case 'connect.activate':
       case 'connect.deactivate':
       case 'connect.syncLanStatsNow':
@@ -1602,6 +1621,15 @@ class MelunePluginHub extends ChangeNotifier {
                   'text': l.text,
                   'translation': l.translation ?? '',
                   'romanization': l.romanization ?? '',
+                  if (l.words != null)
+                    'words': l.words!
+                        .map((w) => {
+                              'startMs': w.startMs,
+                              'durationMs': w.durationMs,
+                              'endMs': w.endMs,
+                              'text': w.text,
+                            })
+                        .toList(),
                 })
             .toList(),
       },
@@ -1610,15 +1638,39 @@ class MelunePluginHub extends ChangeNotifier {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map && decoded['lines'] is List && (decoded['lines'] as List).isNotEmpty) {
+        final origByStart = <int, LyricLine>{
+          for (final l in input.lines) l.startMs: l,
+        };
         final filteredLines = <LyricLine>[];
         for (var i = 0; i < (decoded['lines'] as List).length; i++) {
           final item = (decoded['lines'] as List)[i];
           if (item is! Map) continue;
-          final orig = i < input.lines.length ? input.lines[i] : null;
+          final startMs = (item['startMs'] as num?)?.toInt() ??
+              (i < input.lines.length ? input.lines[i].startMs : 0);
+          final orig = origByStart[startMs] ??
+              (i < input.lines.length && input.lines[i].startMs == startMs
+                  ? input.lines[i]
+                  : null);
+          List<LyricWord>? parsedWords;
+          if (item['words'] is List) {
+            final wl = <LyricWord>[];
+            for (final w in item['words'] as List) {
+              if (w is! Map) continue;
+              final wt = (w['text'] ?? '').toString();
+              if (wt.isEmpty) continue;
+              final ws = (w['startMs'] as num?)?.toInt() ?? startMs;
+              final we = (w['endMs'] as num?)?.toInt();
+              final wd = (w['durationMs'] as num?)?.toInt() ??
+                  (we != null ? (we - ws).clamp(40, 8000) : 160);
+              wl.add(LyricWord(startMs: ws, durationMs: wd < 40 ? 40 : wd, text: wt));
+            }
+            if (wl.isNotEmpty) parsedWords = wl;
+          }
+          parsedWords ??= orig?.words;
           filteredLines.add(
             LyricLine(
-              startMs: (item['startMs'] as num?)?.toInt() ?? orig?.startMs ?? 0,
-              endMs: (item['endMs'] as num?)?.toInt() ?? orig?.endMs ?? 0,
+              startMs: startMs,
+              endMs: (item['endMs'] as num?)?.toInt() ?? orig?.endMs ?? (startMs + 3000),
               text: (item['text'] ?? orig?.text ?? '').toString(),
               translation: (item['translation'] ?? '').toString().isNotEmpty
                   ? item['translation'].toString()
@@ -1626,14 +1678,14 @@ class MelunePluginHub extends ChangeNotifier {
               romanization: (item['romanization'] ?? '').toString().isNotEmpty
                   ? item['romanization'].toString()
                   : orig?.romanization,
-              words: orig?.words,
+              words: parsedWords,
             ),
           );
         }
         if (filteredLines.isNotEmpty) {
           return ParsedLyrics(
             lines: filteredLines,
-            isWordByWord: input.isWordByWord,
+            isWordByWord: filteredLines.any((l) => l.words != null && l.words!.isNotEmpty),
             hasTranslation: filteredLines.any((l) => (l.translation ?? '').isNotEmpty),
             hasRomanization: filteredLines.any((l) => (l.romanization ?? '').isNotEmpty),
             sourceLabel: '${input.sourceLabel} · 增强',

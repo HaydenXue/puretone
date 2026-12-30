@@ -3556,7 +3556,11 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                     horizontalPadding: 20,
                                     onTap: () {
                                       if (visibleSongs.isNotEmpty) {
-                                        app.playQueue(visibleSongs, 0);
+                                        app.playQueue(
+                                          visibleSongs,
+                                          0,
+                                          resetSequentialMode: true,
+                                        );
                                       }
                                     },
                                   )
@@ -3569,7 +3573,11 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                       height: 44,
                                       onTap: () {
                                         if (visibleSongs.isNotEmpty) {
-                                          app.playQueue(visibleSongs, 0);
+                                          app.playQueue(
+                                            visibleSongs,
+                                            0,
+                                            resetSequentialMode: true,
+                                          );
                                         }
                                       },
                                     ),
@@ -3579,6 +3587,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                   AppleGlassPillButton(
                                     icon: CupertinoIcons.shuffle,
                                     label: '随机播放',
+                                    active: app.playMode == PlayMode.shuffle,
                                     height: 42,
                                     horizontalPadding: 18,
                                     onTap: () {
@@ -3596,6 +3605,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                     child: AppleGlassPillButton(
                                       icon: CupertinoIcons.shuffle,
                                       label: '随机播放',
+                                      active: app.playMode == PlayMode.shuffle,
                                       height: 44,
                                       onTap: () {
                                         if (visibleSongs.isNotEmpty) {

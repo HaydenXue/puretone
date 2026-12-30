@@ -7,6 +7,7 @@ import 'package:melune_v3/services/audio/cross_platform_audio_engine.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
+import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
@@ -299,7 +300,8 @@ class _AdaptiveMeluneRoot extends StatelessWidget {
     return switch (edition) {
       MeluneEdition.tv => MeluneTvShell(autoStartHost: autoStartServices),
       MeluneEdition.car => const MeluneCarShell(),
-      MeluneEdition.desktop => const MeluneDesktopShell(),
+      MeluneEdition.desktop => const MelunePcShell(),
+      MeluneEdition.tablet => const MeluneDesktopShell(),
       MeluneEdition.mobile => const MeluneShell(),
     };
   }

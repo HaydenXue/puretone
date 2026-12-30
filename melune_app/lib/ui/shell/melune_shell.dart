@@ -42,7 +42,10 @@ class _MeluneShellState extends State<MeluneShell>
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final ValueNotifier<int> _searchSubmitNonce = ValueNotifier<int>(0);
+  final ValueNotifier<int> _searchBackNonce = ValueNotifier<int>(0);
+  bool _searchHasSubmitted = false;
   bool _pendingFocusSearch = false;
+  DateTime? _lastBackPressedAt;
 
   late final AnimationController _morphCtrl = AnimationController(
     vsync: this,
@@ -132,6 +135,7 @@ class _MeluneShellState extends State<MeluneShell>
     _searchController.dispose();
     _searchFocusNode.dispose();
     _searchSubmitNonce.dispose();
+    _searchBackNonce.dispose();
     _morphCtrl.dispose();
     super.dispose();
   }
@@ -182,9 +186,35 @@ class _MeluneShellState extends State<MeluneShell>
         isSearchActive ? math.max(24.0, bottomSafe + 16) : baseDockBottom + dockHeight + (hasSong ? 78.0 : 22.0);
 
     return PopScope(
-      canPop: !isSearchActive,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && isSearchActive) _exitSearch();
+        if (didPop) return;
+        if (isSearchActive) {
+          if (_searchHasSubmitted) {
+            _searchBackNonce.value++;
+          } else {
+            _exitSearch();
+          }
+          return;
+        }
+        if (_tabIndex != 0) {
+          _selectTab(0);
+          return;
+        }
+        // Double-back moves task to background WITHOUT destroying MainActivity/FlutterEngine
+        // so MiniPlayer NEVER vanishes and reopen NEVER flashes splash screen (Fixes #138)!
+        final now = DateTime.now();
+        if (_lastBackPressedAt != null &&
+            now.difference(_lastBackPressedAt!) < const Duration(milliseconds: 2200)) {
+          _lastBackPressedAt = null;
+          unawaited(app.persistPlaybackSessionNow());
+          unawaited(MeluneNativeSystem.instance.moveTaskToBack());
+        } else {
+          _lastBackPressedAt = now;
+          app.showToast(
+            app.isPlaying ? '再按一次返回桌面（后台继续播放）' : '再按一次返回桌面',
+          );
+        }
       },
       child: Surface(
         color: ApplePalette.canvas(context),
@@ -255,6 +285,12 @@ class _MeluneShellState extends State<MeluneShell>
                           externalController: _searchController,
                           externalFocusNode: _searchFocusNode,
                           submitNonce: _searchSubmitNonce,
+                          backRequestNonce: _searchBackNonce,
+                          onSubmittedChanged: (sub) {
+                            if (_searchHasSubmitted != sub) {
+                              _searchHasSubmitted = sub;
+                            }
+                          },
                           embeddedBottomBar: false,
                           onBack: _exitSearch,
                           expandProgress: _morphCurve,

@@ -6,9 +6,10 @@
 
 #include <memory>
 
+#include "desktop_window_bridge.h"
 #include "win32_window.h"
 
-// A window that does nothing but host a Flutter view.
+// A window that hosts a Flutter view and desktop Win32 integration bridge.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
@@ -28,6 +29,9 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Native Win32 desktop window, tray, and desktop lyrics bridge.
+  std::unique_ptr<DesktopWindowBridge> desktop_bridge_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

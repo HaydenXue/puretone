@@ -26,9 +26,9 @@ enum _StageMode { cover, lyrics, queue }
 
 /// Flagship Apple Music iOS 26 / 27 Full-Screen NowPlaying Stage:
 /// - Transparent pull-down reveal (dynamic dim scrim + rounded corners + gentle scale, ZERO black screen!)
-/// - Pure portrait Apple Music stage (NO portrait Cover Studio!)
-/// - Classic Apple Music / Coda 2-Column Landscape Studio by default; Cover Studio modes
-///   appear ONLY in landscape when a `hasLandscapeStage` plugin is installed & enabled!
+/// - Pure portrait Apple Music stage (NO portrait Cover Studio — optional subtle 60Hz 3D gravity micro-tilt!)
+/// - Classic Apple Music / Coda 2-Column Landscape Studio + permanently built-in Cover Studio (4 modes)
+/// - Hardware-sensor Auto-Landscape (works even with system auto-rotate OFF) + manual rotate toggle!
 class NowPlayingStage extends StatefulWidget {
   const NowPlayingStage({super.key, required this.onDismiss});
   final VoidCallback onDismiss;
@@ -43,13 +43,15 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   _StageMode _lastSecondaryMode = _StageMode.lyrics;
   late final AnimationController _modeMorphCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 420),
+    duration: const Duration(milliseconds: 380),
     reverseDuration: const Duration(milliseconds: 380),
   );
+  // Symmetric fast-out Expo curve in BOTH shrink (0->1) and expand (1->0) directions!
+  // (Flutter reverses `reverseCurve` via FlippedCurve, so `.flipped` yields exact `easeOutExpo` on expand.)
   late final Animation<double> _modeMorphCurve = CurvedAnimation(
     parent: _modeMorphCtrl,
     curve: Curves.easeOutExpo,
-    reverseCurve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeOutExpo.flipped,
   );
   // Smooth play/pause cover scale controller (0.0 = paused 0.91x, 1.0 = playing 1.0x)
   // so toggling cover <-> lyrics while paused NEVER jumps abruptly!
@@ -63,7 +65,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     curve: Curves.easeOutCubic,
   );
   bool _landscapeRightQueue = false;
-  bool _landscapePluginStudioOpen = false;
+  bool _landscapeCoverStudioOpen = false;
   bool _lyricsImmersive = false;
   Timer? _lyricsHudTimer;
   bool _lastIsPlaying = false;
@@ -73,9 +75,88 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   double _coverSwipeX = 0;
   bool _coverPreviewOpen = false;
 
+  // Hardware gravity listener for:
+  // 1. Subtle 60Hz 3D cover parallax micro-tilt in portrait (when `gravity3dParallax == true`)
+  // 2. Sensor-driven Auto-Landscape in NowPlaying (works without enabling Android system auto-rotate!)
+  StreamSubscription<({double gx, double gy, double gz})>? _gravitySub;
+  final ValueNotifier<({double rx, double ry})> _coverTiltNotifier =
+      ValueNotifier<({double rx, double ry})>((rx: 0.0, ry: 0.0));
+  bool _forcedLandscapeManual = false;
+  bool _orientationOverriddenByStage = false;
+  String _lastSensorOrientTarget = 'portrait';
+  int _sensorOrientCandidateSinceMs = 0;
+  String _savedUserOrientationLock = 'auto';
+
+  @override
+  void initState() {
+    super.initState();
+    _gravitySub = MeluneNativeSystem.instance.gravityStream.listen(_onGravitySample);
+  }
+
+  void _onGravitySample(({double gx, double gy, double gz}) g) {
+    if (!mounted) return;
+    final app = MeluneAppScope.maybeOf(context);
+    if (app == null) return;
+
+    // 1. Subtle 60Hz 3D cover micro-tilt (zero widget-tree setState — pure ValueNotifier!)
+    if (app.gravity3dParallax && !app.lowEndGpuGuard && _mode == _StageMode.cover) {
+      final targetRy = (-g.gx / 9.81).clamp(-1.0, 1.0) * 0.11;
+      final targetRx = ((g.gy - 6.2) / 9.81).clamp(-1.0, 1.0) * 0.09;
+      final cur = _coverTiltNotifier.value;
+      final nextRx = cur.rx + (targetRx - cur.rx) * 0.18;
+      final nextRy = cur.ry + (targetRy - cur.ry) * 0.18;
+      if ((nextRx - cur.rx).abs() > 0.001 || (nextRy - cur.ry).abs() > 0.001) {
+        _coverTiltNotifier.value = (rx: nextRx, ry: nextRy);
+      }
+    } else if (_coverTiltNotifier.value.rx != 0 || _coverTiltNotifier.value.ry != 0) {
+      _coverTiltNotifier.value = (rx: 0.0, ry: 0.0);
+    }
+
+    // 2. Hardware-sensor Auto-Landscape (works even when Android system auto-rotate is OFF!)
+    if (!app.autoLandscapeNowPlaying || _forcedLandscapeManual) return;
+    final size = MediaQuery.sizeOf(context);
+    if (size.shortestSide >= 560) return; // Tablet / Desktop already manages its own orientation
+    final absX = g.gx.abs();
+    final absY = g.gy.abs();
+    final desired = absX > 7.2 && absY < 4.5
+        ? 'landscape'
+        : (absY > 7.2 && absX < 4.5 ? 'portrait' : _lastSensorOrientTarget);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (desired != _lastSensorOrientTarget) {
+      if (_sensorOrientCandidateSinceMs == 0) {
+        _sensorOrientCandidateSinceMs = nowMs;
+      } else if (nowMs - _sensorOrientCandidateSinceMs >= 450) {
+        _lastSensorOrientTarget = desired;
+        _sensorOrientCandidateSinceMs = 0;
+        _orientationOverriddenByStage = true;
+        unawaited(MeluneNativeSystem.instance.setScreenOrientation(desired));
+      }
+    } else {
+      _sensorOrientCandidateSinceMs = 0;
+    }
+  }
+
+  void _toggleManualLandscape(bool currentlyLandscape) {
+    MeluneNativeSystem.instance.haptic('selection');
+    _orientationOverriddenByStage = true;
+    if (currentlyLandscape) {
+      _forcedLandscapeManual = false;
+      _lastSensorOrientTarget = 'portrait';
+      _landscapeCoverStudioOpen = false;
+      unawaited(MeluneNativeSystem.instance.setScreenOrientation('portrait'));
+    } else {
+      _forcedLandscapeManual = true;
+      _lastSensorOrientTarget = 'landscape';
+      unawaited(MeluneNativeSystem.instance.setScreenOrientation('landscape'));
+    }
+    if (mounted) setState(() {});
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final app = MeluneAppScope.of(context);
+    _savedUserOrientationLock = app.screenOrientationLock;
     _syncKeepScreenOn();
   }
 
@@ -88,10 +169,15 @@ class _NowPlayingStageState extends State<NowPlayingStage>
 
   @override
   void dispose() {
+    _gravitySub?.cancel();
+    _coverTiltNotifier.dispose();
     _lyricsHudTimer?.cancel();
     _modeMorphCtrl.dispose();
     _playScaleCtrl.dispose();
     MeluneNativeSystem.instance.setKeepScreenOn(false);
+    if (_orientationOverriddenByStage) {
+      unawaited(MeluneNativeSystem.instance.setScreenOrientation(_savedUserOrientationLock));
+    }
     super.dispose();
   }
 
@@ -207,12 +293,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     final climax = app.currentClimax;
     final hasClimax = climax != null && durMs > 0;
     final size = MediaQuery.sizeOf(context);
-    final isLandscape =
-        app.autoLandscapeNowPlaying && size.width > size.height && size.width >= 600;
-    final hasStagePlugin = app.pluginHub.hasAnyLandscapeStagePlugin;
-    if (!hasStagePlugin && _landscapePluginStudioOpen) {
-      _landscapePluginStudioOpen = false;
-    }
+    final isLandscape = size.width > size.height && size.width >= 560;
 
     final dragProgress = (_dragOffsetY / 380.0).clamp(0.0, 1.0);
     final cornerRadius = 36.0 * dragProgress;
@@ -257,11 +338,11 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                   ),
                 ),
 
-                // 3. Landscape Classic 2-Column Studio (or Plugin-Gated Cover Studio) vs Portrait
-                if (isLandscape && _landscapePluginStudioOpen && hasStagePlugin)
+                // 3. Landscape Classic 2-Column Studio + Built-in Cover Studio (4 modes) vs Portrait
+                if (isLandscape && _landscapeCoverStudioOpen)
                   CoverStudioStage(
                     embeddedLandscape: true,
-                    onExit: () => setState(() => _landscapePluginStudioOpen = false),
+                    onExit: () => setState(() => _landscapeCoverStudioOpen = false),
                   )
                 else if (isLandscape)
                   _buildLandscapeClassicStudio(
@@ -274,7 +355,6 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                     isFav: isFav,
                     hasClimax: hasClimax,
                     climax: climax,
-                    hasStagePlugin: hasStagePlugin,
                   )
                 else
                   _buildPortraitStage(
@@ -354,11 +434,11 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     required bool isFav,
     required bool hasClimax,
     required SongClimaxRange? climax,
-    required bool hasStagePlugin,
   }) {
     final pad = MediaQuery.paddingOf(context);
     final size = MediaQuery.sizeOf(context);
-    final leftArtSize = (size.height * 0.42).clamp(136.0, 236.0);
+    final leftArtSize = (size.height * 0.36).clamp(112.0, 210.0);
+    final isPhoneLandscape = size.shortestSide < 560;
 
     return SafeArea(
       child: Padding(
@@ -370,7 +450,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
         ),
         child: Column(
           children: [
-            // Clean Landscape Top Bar
+            // Clean Landscape Top Bar (with built-in Cover Studio & manual portrait toggle!)
             Row(
               children: [
                 AppleGlassCircleButton(
@@ -380,17 +460,28 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                   onArtwork: true,
                   onTap: widget.onDismiss,
                 ),
-                const SizedBox(width: 10),
-                if (hasStagePlugin)
+                const SizedBox(width: 8),
+                if (isPhoneLandscape) ...[
                   AppleGlassPillButton(
-                    icon: CupertinoIcons.cube_fill,
-                    label: '封面视界',
+                    icon: CupertinoIcons.device_phone_portrait,
+                    label: '竖屏',
                     height: 32,
-                    horizontalPadding: 12,
+                    horizontalPadding: 11,
                     fontSize: 12,
                     onArtwork: true,
-                    onTap: () => setState(() => _landscapePluginStudioOpen = true),
+                    onTap: () => _toggleManualLandscape(true),
                   ),
+                  const SizedBox(width: 8),
+                ],
+                AppleGlassPillButton(
+                  icon: CupertinoIcons.cube_fill,
+                  label: '封面视界',
+                  height: 32,
+                  horizontalPadding: 12,
+                  fontSize: 12,
+                  onArtwork: true,
+                  onTap: () => setState(() => _landscapeCoverStudioOpen = true),
+                ),
                 const Spacer(),
                 if (!_landscapeRightQueue && app.lyrics.hasTranslation) ...[
                   AppleGlassPillButton(
@@ -535,7 +626,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 8),
                           _buildControlsBlock(
                             context,
                             app: app,
@@ -546,7 +637,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                             hasClimax: hasClimax,
                             climax: climax,
                             compact: true,
-                            showFooterIcons: false,
+                            showFooterIcons: true,
                           ),
                         ],
                       ),
@@ -621,23 +712,43 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                 bottom: false,
                 child: Column(
                   children: [
-                    // Top Drag Grabber
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onVerticalDragUpdate: _onDragUpdate,
-                      onVerticalDragEnd: _onDragEnd,
-                      onTap: widget.onDismiss,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 8),
-                        child: Center(
-                          child: Container(
-                            width: 40,
-                            height: 4.5,
-                            decoration: BoxDecoration(
-                              color: const Color(0x66FFFFFF),
-                              borderRadius: BorderRadius.circular(99),
+                    // Top Drag Grabber + unobtrusive manual Landscape Studio toggle (Fixes #137!)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+                      child: SizedBox(
+                        height: 32,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onVerticalDragUpdate: _onDragUpdate,
+                              onVerticalDragEnd: _onDragEnd,
+                              onTap: widget.onDismiss,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 10),
+                                child: Container(
+                                  width: 40,
+                                  height: 4.5,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x66FFFFFF),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            if (isCoverMode)
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: AppleGlassCircleButton(
+                                  icon: CupertinoIcons.device_phone_landscape,
+                                  size: 32,
+                                  iconSize: 15,
+                                  onArtwork: true,
+                                  onTap: () => _toggleManualLandscape(false),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
@@ -802,22 +913,40 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                     child: Transform.scale(
                       scale: scale,
                       alignment: Alignment.topLeft,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(compensatedRadius),
-                          boxShadow: shadowAlpha > 0.02
-                              ? [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: shadowAlpha),
-                                    blurRadius: shadowBlur,
-                                    offset: Offset(0, 16 * (1.0 - t)),
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(compensatedRadius),
-                          child: artworkChild,
+                      child: ValueListenableBuilder<({double rx, double ry})>(
+                        valueListenable: _coverTiltNotifier,
+                        builder: (_, tilt, child) {
+                          final tiltWeight = (1.0 - t * 3.0).clamp(0.0, 1.0);
+                          if (tiltWeight <= 0.01 || (tilt.rx.abs() < 0.002 && tilt.ry.abs() < 0.002)) {
+                            return child!;
+                          }
+                          final m = Matrix4.identity()
+                            ..setEntry(3, 2, 0.0012)
+                            ..rotateX(tilt.rx * tiltWeight)
+                            ..rotateY(tilt.ry * tiltWeight);
+                          return Transform(
+                            transform: m,
+                            alignment: Alignment.center,
+                            child: child,
+                          );
+                        },
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(compensatedRadius),
+                            boxShadow: shadowAlpha > 0.02
+                                ? [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: shadowAlpha),
+                                      blurRadius: shadowBlur,
+                                      offset: Offset(0, 16 * (1.0 - t)),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(compensatedRadius),
+                            child: artworkChild,
+                          ),
                         ),
                       ),
                     ),

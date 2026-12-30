@@ -13,6 +13,8 @@ abstract final class KrcParser {
   static final RegExp _krcLineRe = RegExp(r'^\[(\d+),(\d+)\](.*)$');
   static final RegExp _krcWordRe = RegExp(r'<(\d+),(\d+),\d+>([^<]*)');
   static final RegExp _lrcTagRe = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
+  static final RegExp _elrcInlineTagRe = RegExp(r'[\[<](\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?[\]>]');
+  static final RegExp _leadingLrcTagsRe = RegExp(r'^(?:\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]\s*)+');
   static final RegExp _langRe = RegExp(r'\[language:([^\]]+)\]', caseSensitive: false);
 
   /// Decode base64 KuGou KRC (`krc1` magic + 16-byte XOR + zlib) or plain UTF-8 text.
@@ -166,42 +168,109 @@ abstract final class KrcParser {
     );
   }
 
+  static int _parseLrcTimestampMs(RegExpMatch m) {
+    final min = int.tryParse(m.group(1) ?? '') ?? 0;
+    final sec = int.tryParse(m.group(2) ?? '') ?? 0;
+    final fracRaw = m.group(3) ?? '0';
+    final fracMs = fracRaw.length == 1
+        ? (int.tryParse(fracRaw) ?? 0) * 100
+        : (fracRaw.length == 2
+            ? (int.tryParse(fracRaw) ?? 0) * 10
+            : (int.tryParse(fracRaw.padRight(3, '0').substring(0, 3)) ?? 0));
+    return min * 60000 + sec * 1000 + fracMs;
+  }
+
   static ParsedLyrics parseLrcText(String lrcText, {String sourceLabel = '标准 LRC'}) {
-    final entries = <(int, String)>[];
+    final entries = <({int startMs, int? explicitEndMs, String text, List<LyricWord>? words})>[];
+    var anyWordTiming = false;
+
     for (final raw in lrcText.split(RegExp(r'\r?\n'))) {
       final line = raw.trim();
       if (line.isEmpty) continue;
-      final matches = _lrcTagRe.allMatches(line).toList();
-      if (matches.isEmpty) continue;
-      final text = line.replaceAll(_lrcTagRe, '').trim();
-      if (text.isEmpty) continue;
-      for (final m in matches) {
-        final min = int.tryParse(m.group(1) ?? '') ?? 0;
-        final sec = int.tryParse(m.group(2) ?? '') ?? 0;
-        final fracRaw = m.group(3) ?? '0';
-        final fracMs = fracRaw.length == 2
-            ? (int.tryParse(fracRaw) ?? 0) * 10
-            : (int.tryParse(fracRaw.padRight(3, '0').substring(0, 3)) ?? 0);
-        entries.add((min * 60000 + sec * 1000 + fracMs, text));
+
+      final leadMatch = _leadingLrcTagsRe.firstMatch(line);
+      if (leadMatch == null) continue;
+      final leadChunk = line.substring(0, leadMatch.end);
+      final leadTimestamps = _lrcTagRe.allMatches(leadChunk).map(_parseLrcTimestampMs).toList();
+      if (leadTimestamps.isEmpty) continue;
+
+      final body = line.substring(leadMatch.end);
+      final inlineTags = _elrcInlineTagRe.allMatches(body).toList();
+
+      if (inlineTags.isNotEmpty) {
+        // Enhanced LRC (ELRC) word-by-word format:
+        // e.g. `[00:12.00]可[00:12.30]能[00:12.60]在...` or `[00:12.00]<00:12.30>可<00:12.60>能...`
+        // NEVER duplicate the full line for each inline word timestamp (Fixes #139)!
+        final lineStart = leadTimestamps.first;
+        final rawSegments = <({int startMs, String text})>[];
+        var cursor = 0;
+        var currentTs = lineStart;
+        for (final tm in inlineTags) {
+          final segText = body.substring(cursor, tm.start);
+          if (segText.isNotEmpty) {
+            rawSegments.add((startMs: currentTs, text: segText));
+          }
+          currentTs = _parseLrcTimestampMs(tm);
+          cursor = tm.end;
+        }
+        if (cursor < body.length) {
+          final tailText = body.substring(cursor);
+          if (tailText.isNotEmpty) {
+            rawSegments.add((startMs: currentTs, text: tailText));
+          }
+        }
+        final trailingEndMs = (cursor == body.length && currentTs > lineStart) ? currentTs : null;
+        final fullText = rawSegments.map((s) => s.text).join().trim();
+        if (fullText.isEmpty) continue;
+
+        final words = <LyricWord>[];
+        for (var i = 0; i < rawSegments.length; i++) {
+          final seg = rawSegments[i];
+          final nextTs = i + 1 < rawSegments.length
+              ? rawSegments[i + 1].startMs
+              : (trailingEndMs ?? (seg.startMs + 320));
+          final dur = (nextTs - seg.startMs).clamp(40, 8000);
+          words.add(LyricWord(startMs: seg.startMs, durationMs: dur, text: seg.text));
+        }
+        if (words.isNotEmpty) anyWordTiming = true;
+        entries.add((
+          startMs: lineStart,
+          explicitEndMs: trailingEndMs,
+          text: fullText,
+          words: words.isNotEmpty ? words : null,
+        ));
+      } else {
+        // Standard LRC (supports compressed repeated chorus timestamps at line start: `[00:10.00][01:20.00]Chorus`)
+        final text = body.trim();
+        if (text.isEmpty) continue;
+        for (final ts in leadTimestamps) {
+          entries.add((startMs: ts, explicitEndMs: null, text: text, words: null));
+        }
       }
     }
-    entries.sort((a, b) => a.$1.compareTo(b.$1));
+
+    entries.sort((a, b) => a.startMs.compareTo(b.startMs));
     final lines = <LyricLine>[];
     for (var i = 0; i < entries.length; i++) {
-      final start = entries[i].$1;
-      final nextStart = i + 1 < entries.length ? entries[i + 1].$1 : start + 4500;
+      final cur = entries[i];
+      final start = cur.startMs;
+      final nextStart = i + 1 < entries.length ? entries[i + 1].startMs : start + 4500;
+      final computedEnd = cur.explicitEndMs != null && cur.explicitEndMs! > start + 120
+          ? cur.explicitEndMs!
+          : (nextStart > start + 200 ? nextStart : start + 3500);
       lines.add(
         LyricLine(
           startMs: start,
-          endMs: nextStart > start + 200 ? nextStart : start + 3500,
-          text: entries[i].$2,
+          endMs: computedEnd,
+          text: cur.text,
+          words: cur.words,
         ),
       );
     }
     return ParsedLyrics(
       lines: lines,
-      isWordByWord: false,
-      sourceLabel: sourceLabel,
+      isWordByWord: anyWordTiming,
+      sourceLabel: anyWordTiming ? '逐字 ELRC' : sourceLabel,
     );
   }
 

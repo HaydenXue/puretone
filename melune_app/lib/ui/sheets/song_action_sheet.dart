@@ -16,7 +16,6 @@ import 'package:melune_v3/ui/sheets/comments_sheet.dart';
 import 'package:melune_v3/ui/sheets/dlna_cast_sheet.dart';
 import 'package:melune_v3/ui/sheets/lyric_poster_sheet.dart';
 import 'package:melune_v3/ui/sheets/lyric_workshop_sheet.dart';
-import 'package:melune_v3/ui/sheets/song_credits_sheet.dart';
 import 'package:melune_v3/ui/sheets/unblock_source_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -76,6 +75,7 @@ class _SongActionSheet extends StatelessWidget {
     final app = MeluneAppScope.of(context);
     final isFav = app.isFavorite(song);
     final hasDownloader = app.pluginHub.hasMediaDownloader;
+    final hasAudioPlugins = app.pluginHub.activeAudioResolvers.isNotEmpty;
     final connect = MeluneConnectService.instance;
     final canPushNext = connect.hasPairedRemote;
     final durLabel = _durationLabel(app);
@@ -114,15 +114,16 @@ class _SongActionSheet extends StatelessWidget {
           showLyricPosterSheet(context, song);
         },
       ),
-      _QuickSquircleTile(
-        icon: CupertinoIcons.sparkles,
-        label: '解灰换源',
-        tint: const Color(0xFF34C759),
-        onTap: () {
-          Navigator.of(context).maybePop();
-          showUnblockSourceSheet(context, song);
-        },
-      ),
+      if (hasAudioPlugins)
+        _QuickSquircleTile(
+          icon: CupertinoIcons.sparkles,
+          label: '解灰换源',
+          tint: const Color(0xFF34C759),
+          onTap: () {
+            Navigator.of(context).maybePop();
+            showUnblockSourceSheet(context, song);
+          },
+        ),
       if (hasDownloader)
         _QuickSquircleTile(
           icon: CupertinoIcons.arrow_down_to_line,
@@ -367,16 +368,6 @@ class _SongActionSheet extends StatelessWidget {
                         title: '${song.artist}_${song.title}',
                       );
                       app.showToast(res.message);
-                    },
-                  ),
-                  const AppleHairline(indent: 52),
-                  _ActionRow(
-                    icon: CupertinoIcons.info_circle_fill,
-                    badgeColor: const Color(0xFF64748B),
-                    label: '查看制作人信息与曲目档案',
-                    onTap: () {
-                      Navigator.of(context).maybePop();
-                      showSongCreditsSheet(context, song);
                     },
                   ),
                   const AppleHairline(indent: 52),

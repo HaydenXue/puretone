@@ -2284,6 +2284,65 @@ class KugouApi {
         .toList();
   }
 
+  /// Cleanly parses KuGou `/kmr/v3/author` artist biographies (`long_intro` is frequently a
+  /// structured `List<Map>` of `[{"title": "...", "content": "..."}]` or stringified JSON).
+  static String parseArtistIntro(dynamic longIntro, dynamic fallbackIntro) {
+    final blocks = <String>[];
+
+    void absorbList(List<dynamic> items) {
+      for (final item in items) {
+        if (item is Map) {
+          final title = _stripHtml((item['title'] ?? '').toString()).trim();
+          final content = _stripHtml((item['content'] ?? item['desc'] ?? '').toString()).trim();
+          if (content.isNotEmpty) {
+            if (title.isNotEmpty && title != '基本资料' && !content.startsWith(title)) {
+              blocks.add('$title\n$content');
+            } else {
+              blocks.add(content);
+            }
+          }
+        } else if (item != null) {
+          final s = _stripHtml(item.toString()).trim();
+          if (s.isNotEmpty) blocks.add(s);
+        }
+      }
+    }
+
+    if (longIntro is List) {
+      absorbList(longIntro);
+    } else if (longIntro is String) {
+      final trimmed = longIntro.trim();
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        try {
+          final decoded = jsonDecode(trimmed);
+          if (decoded is List) absorbList(decoded);
+        } catch (_) {
+          // Handle Dart-style `[{content: ...}]` fallback gracefully
+          final m = RegExp(r'content\s*:\s*([^}\]]+)').allMatches(trimmed);
+          for (final hit in m) {
+            final seg = (hit.group(1) ?? '').trim();
+            if (seg.isNotEmpty) blocks.add(seg);
+          }
+        }
+      } else if (trimmed.isNotEmpty) {
+        blocks.add(_stripHtml(trimmed));
+      }
+    }
+
+    if (blocks.isNotEmpty) return blocks.join('\n\n');
+    if (fallbackIntro is List) {
+      absorbList(fallbackIntro);
+      if (blocks.isNotEmpty) return blocks.join('\n\n');
+    }
+    final fb = _stripHtml((fallbackIntro ?? '').toString()).trim();
+    if (fb.startsWith('[{') && fb.contains('content:')) {
+      final m = RegExp(r'content\s*:\s*([^}\]]+)').allMatches(fb);
+      final extracted = m.map((e) => (e.group(1) ?? '').trim()).where((e) => e.isNotEmpty).toList();
+      if (extracted.isNotEmpty) return extracted.join('\n\n');
+    }
+    return fb;
+  }
+
   Future<ArtistSummary?> getArtistDetail(String authorId) async {
     if (authorId.trim().isEmpty) return null;
     try {
@@ -2305,7 +2364,7 @@ class KugouApi {
         songCount: _toInt(d['song_count'] ?? d['audio_count']) ?? 0,
         albumCount: _toInt(d['album_count']) ?? 0,
         fansCount: _toInt(d['fansnums'] ?? d['fans_count'] ?? d['fans']) ?? 0,
-        intro: (d['long_intro'] ?? d['intro'] ?? '').toString().trim(),
+        intro: parseArtistIntro(d['long_intro'], d['intro']),
         birthday: (d['birthday'] ?? '').toString().trim(),
         isFollowed: _toInt(d['is_follow']) == 1,
       );
@@ -4182,25 +4241,133 @@ class KugouApi {
     );
   }
 
+  /// Fetches KuGou similar/related songs for a given `mixSongId` (`/v2/similar_song` with
+  /// graceful fallback to `/v1/audio_related` & `getPersonalFm`).
+  Future<List<Song>> getRelatedSongs(int mixSongId, {int pageSize = 20}) async {
+    if (mixSongId <= 0) return const [];
+    try {
+      final res = await _request(
+        path: '/v2/similar_song',
+        method: 'POST',
+        jsonBody: {
+          'mixsongid': mixSongId,
+          'page': 1,
+          'pagesize': pageSize,
+        },
+        extraHeaders: {'x-router': 'musicapi.kugou.com'},
+      );
+      final raw = res.body['data'];
+      final list = raw is List
+          ? raw
+          : (raw is Map && raw['list'] is List
+              ? raw['list'] as List
+              : (raw is Map && raw['songs'] is List ? raw['songs'] as List : const []));
+      final parsed = list
+          .whereType<Map>()
+          .map((m) => normalizeSong(Map<String, dynamic>.from(m)))
+          .where((s) => s.hash.isNotEmpty)
+          .toList();
+      if (parsed.isNotEmpty) return parsed;
+    } catch (_) {}
+    try {
+      final fm = await getPersonalFm(mode: 'normal', songPoolId: mixSongId % 3);
+      return fm.take(pageSize).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Fetches a genuinely fresh deduplicated Daily Recommend batch (`换一批`, Fixes #137),
+  /// combining seed-track related recommendations + rotating Personal FM song pools while
+  /// excluding previously seen & disliked tracks (1:1 parity with MELUNE v2.9.1 `getFreshDailyBatch`).
+  Future<List<Song>> getFreshDailyBatch({
+    List<Song> seedSongs = const [],
+    Set<String> excludeKeys = const {},
+    int batchIndex = 0,
+    int limit = 30,
+  }) async {
+    final seen = <String>{...excludeKeys};
+    final out = <Song>[];
+
+    void addCandidate(Song s) {
+      final k = s.hash.isNotEmpty ? s.hash.toLowerCase() : s.id;
+      if (k.isEmpty || !seen.add(k)) return;
+      out.add(s);
+    }
+
+    // 1. Pull two different Personal FM pools rotated by batchIndex
+    final poolOrder = [batchIndex % 3, (batchIndex + 1) % 3, (batchIndex + 2) % 3];
+    final modeOrder = ['normal', 'small', 'peak'];
+    final fmMode = modeOrder[batchIndex % modeOrder.length];
+    final fmBatches = await Future.wait([
+      getPersonalFm(mode: fmMode, songPoolId: poolOrder[0]),
+      getPersonalFm(mode: modeOrder[(batchIndex + 1) % modeOrder.length], songPoolId: poolOrder[1]),
+    ]);
+    for (final list in fmBatches) {
+      for (final s in list) {
+        addCandidate(s);
+      }
+    }
+
+    // 2. Pull related songs from up to 3 varied seed tracks with mixSongId
+    final seedsWithId = seedSongs.where((s) => (s.mixSongId ?? 0) > 0).toList();
+    if (seedsWithId.isNotEmpty && out.length < limit) {
+      final start = (batchIndex * 3) % seedsWithId.length;
+      final picked = <Song>[];
+      for (var i = 0; i < 3 && i < seedsWithId.length; i++) {
+        picked.add(seedsWithId[(start + i) % seedsWithId.length]);
+      }
+      final relLists = await Future.wait(
+        picked.map((s) => getRelatedSongs(s.mixSongId!, pageSize: 15)),
+      );
+      for (final list in relLists) {
+        for (final s in list) {
+          addCandidate(s);
+        }
+      }
+    }
+
+    // 3. Fallback top-up from everyday recommend if still short
+    if (out.length < 12) {
+      final base = await getEverydayRecommend();
+      for (final s in base) {
+        addCandidate(s);
+      }
+    }
+
+    out.shuffle();
+    return out.take(limit).toList();
+  }
+
   /// KuGou Audio Recognition (`POST /fingerprint.service/v1/music_trackid_mulit`) from 8kHz mono 16-bit PCM.
+  /// Strictly matches MELUNE v2.9.1 `audio_match.js` + `request.js` + `helper.js`:
+  /// includes raw PCM bytes inside `signatureAndroidParams` MD5 and standard Android gateway headers!
   Future<List<AudioMatchResult>> matchAudioPcm(Uint8List pcmBytes) async {
     if (pcmBytes.length < 1024) return const [];
     final dev = await ensureDeviceIdentity();
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final uid = _activeAccount?.userid ?? '';
+    final tok = _activeAccount?.token ?? '';
     final params = <String, dynamic>{
       'fpid': DateTime.now().millisecondsSinceEpoch,
       'area_code': 1,
       'include_unpublish': 1,
-      'useid': _activeAccount?.userid ?? '0',
+      'useid': uid.isNotEmpty ? uid : 0,
       'multi_result': 1,
       'appid': KugouCrypto.liteAppid,
       'clientver': KugouCrypto.liteClientver,
       'clienttime': nowSec,
-      'dfid': dev.dfid,
+      'dfid': dev.dfid.isNotEmpty ? dev.dfid : '-',
       'mid': dev.mid,
-      'uuid': dev.guid,
+      'uuid': '-',
+      if (tok.isNotEmpty) 'token': tok,
+      if (uid.isNotEmpty && uid != '0') 'userid': uid,
     };
-    params['signature'] = KugouCrypto.signatureAndroidParams(params, isLite: true);
+    params['signature'] = KugouCrypto.signatureAndroidParams(
+      params,
+      bodyBytes: pcmBytes,
+      isLite: true,
+    );
     final uri = Uri.https(
       'gateway.kugou.com',
       '/fingerprint.service/v1/music_trackid_mulit',
@@ -4210,8 +4377,13 @@ class KugouApi {
       final req = await _http.postUrl(uri);
       req.headers.set('Content-Type', 'application/octet-stream');
       req.headers.set('User-Agent', 'KuGou/11490 (Android)');
-      req.headers.set('KG-RC', '1');
-      req.headers.set('KG-THash', '13a3164');
+      req.headers.set('dfid', dev.dfid.isNotEmpty ? dev.dfid : '-');
+      req.headers.set('mid', dev.mid);
+      req.headers.set('clienttime', '$nowSec');
+      req.headers.set('kg-rc', '1');
+      req.headers.set('kg-thash', '5d816a0');
+      req.headers.set('kg-rec', '1');
+      req.headers.set('kg-rf', 'B9EDA08A64250DEFFBCADDEE00F8F25F');
       req.contentLength = pcmBytes.length;
       req.add(pcmBytes);
       final resp = await req.close().timeout(const Duration(seconds: 12));

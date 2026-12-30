@@ -29,6 +29,8 @@ class SearchPage extends StatefulWidget {
     this.externalController,
     this.externalFocusNode,
     this.submitNonce,
+    this.backRequestNonce,
+    this.onSubmittedChanged,
     this.embeddedBottomBar = false,
     this.onBack,
     this.expandProgress,
@@ -39,6 +41,8 @@ class SearchPage extends StatefulWidget {
   final TextEditingController? externalController;
   final FocusNode? externalFocusNode;
   final ValueNotifier<int>? submitNonce;
+  final ValueNotifier<int>? backRequestNonce;
+  final ValueChanged<bool>? onSubmittedChanged;
   final bool embeddedBottomBar;
   final VoidCallback? onBack;
   final Animation<double>? expandProgress;
@@ -168,6 +172,7 @@ class _SearchPageState extends State<SearchPage> {
     _lastObservedText = _ctrl.text;
     _ctrl.addListener(_handleControllerChanged);
     widget.submitNonce?.addListener(_handleSubmitNonce);
+    widget.backRequestNonce?.addListener(_handleExternalBackRequest);
   }
 
   @override
@@ -183,16 +188,44 @@ class _SearchPageState extends State<SearchPage> {
       oldWidget.submitNonce?.removeListener(_handleSubmitNonce);
       widget.submitNonce?.addListener(_handleSubmitNonce);
     }
+    if (oldWidget.backRequestNonce != widget.backRequestNonce) {
+      oldWidget.backRequestNonce?.removeListener(_handleExternalBackRequest);
+      widget.backRequestNonce?.addListener(_handleExternalBackRequest);
+    }
   }
 
   @override
   void dispose() {
     _ctrl.removeListener(_handleControllerChanged);
     widget.submitNonce?.removeListener(_handleSubmitNonce);
+    widget.backRequestNonce?.removeListener(_handleExternalBackRequest);
     _scroll.dispose();
     _suggestDebounce?.cancel();
     _ownedCtrl?.dispose();
     super.dispose();
+  }
+
+  void _setSubmitted(bool next) {
+    _submitted = next;
+    widget.onSubmittedChanged?.call(next);
+  }
+
+  void _handleExternalBackRequest() {
+    if (!mounted) return;
+    if (_submitted || _ctrl.text.trim().isNotEmpty) {
+      _clearSubmittedResults();
+    } else {
+      widget.onBack?.call();
+    }
+  }
+
+  void _clearSubmittedResults() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _setQueryProgrammatically('');
+    setState(() {
+      _setSubmitted(false);
+      _suggestions = const [];
+    });
   }
 
   void _handleControllerChanged() {
@@ -213,14 +246,14 @@ class _SearchPageState extends State<SearchPage> {
       _suggestDebounce?.cancel();
       if (mounted) {
         setState(() {
-          _submitted = false;
+          _setSubmitted(false);
           _suggestions = const [];
         });
       }
       return;
     }
     if (_submitted && mounted) {
-      setState(() => _submitted = false);
+      setState(() => _setSubmitted(false));
     } else if (mounted) {
       setState(() {});
     }
@@ -244,7 +277,7 @@ class _SearchPageState extends State<SearchPage> {
     final kw = raw.trim();
     if (kw.isEmpty) {
       setState(() {
-        _submitted = false;
+        _setSubmitted(false);
         _suggestions = const [];
       });
       return;
@@ -257,7 +290,7 @@ class _SearchPageState extends State<SearchPage> {
 
     final seq = reset ? ++_searchSeq : _searchSeq;
     setState(() {
-      _submitted = true;
+      _setSubmitted(true);
       _suggestions = const [];
       if (reset) {
         _searching = true;
@@ -942,12 +975,20 @@ class _SearchPageState extends State<SearchPage> {
   Widget _buildPinnedTopSearchRow(BuildContext context, bool hasQuery) {
     return Row(
       children: [
-        if (widget.onBack != null) ...[
+        if (widget.onBack != null || _submitted) ...[
           AppleGlassCircleButton(
             icon: CupertinoIcons.chevron_back,
             size: 46,
             iconSize: 20,
-            onTap: widget.onBack!,
+            onTap: () {
+              // Fixes #137: returning from search results/category list steps back to
+              // Search discovery first instead of kicking straight back to Home!
+              if (_submitted) {
+                _clearSubmittedResults();
+              } else {
+                widget.onBack?.call();
+              }
+            },
           ),
           const SizedBox(width: 10),
         ],

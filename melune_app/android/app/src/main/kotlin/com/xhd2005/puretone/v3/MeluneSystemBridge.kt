@@ -29,6 +29,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
@@ -991,6 +992,34 @@ class MeluneSystemBridge(
                 }
             }
 
+            "readLocalCoverBytes" -> {
+                val uriStr = (call.argument<String>("uri") ?: "").trim()
+                val contentUriStr = (call.argument<String>("contentUri") ?: "").trim()
+                val format = (call.argument<String>("format") ?: "").trim()
+                val maxSize = ((call.argument<Number>("maxSize"))?.toInt() ?: 512).coerceIn(64, 1024)
+                if (uriStr.isEmpty() && contentUriStr.isEmpty()) {
+                    result.success(null)
+                    return
+                }
+                ioExecutor.execute {
+                    val bytes = readLocalCoverBytesSync(
+                        primaryUri = uriStr,
+                        contentUri = contentUriStr,
+                        formatHint = format,
+                        maxDimPx = maxSize,
+                    )
+                    mainHandler.post { result.success(bytes) }
+                }
+            }
+
+            "moveTaskToBack" -> {
+                val nonRoot = call.argument<Boolean>("nonRoot") ?: true
+                mainHandler.post {
+                    runCatching { activity.moveTaskToBack(nonRoot) }
+                    result.success(true)
+                }
+            }
+
             "downloadAudioFile" -> {
                 handleDownloadAudioFile(call, result)
             }
@@ -1749,7 +1778,7 @@ class MeluneSystemBridge(
         }
 
         val minDurationSec = ((call.argument<Number>("minDurationSec"))?.toInt() ?: 15).coerceIn(0, 600)
-        val limit = ((call.argument<Number>("limit"))?.toInt() ?: 800).coerceIn(1, 3000)
+        val limit = ((call.argument<Number>("limit"))?.toInt() ?: 20000).coerceIn(1, 50000)
         val excludeRecordings = call.argument<Boolean>("excludeRecordings") ?: true
         val includeFolders = extractStringList(call.argument<Any?>("includeFolders"))
         val excludeFolders = extractStringList(call.argument<Any?>("excludeFolders"))
@@ -1760,10 +1789,10 @@ class MeluneSystemBridge(
             val folderStats = LinkedHashMap<String, LocalFolderStat>()
             val seenDedupeKeys = HashSet<String>()
             val coverDir = File(activity.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
-            val extractDeadline = SystemClock.elapsedRealtime() + 10_000L
+            val extractDeadline = SystemClock.elapsedRealtime() + 18_000L
             var freshCoverCount = 0
-            var inlineCoverBytesBudget = 280 * 1024 // Stay well below Android 1 MB Binder transaction limit
-            var inlineLyricsBytesBudget = 220 * 1024
+            var inlineCoverBytesBudget = 240 * 1024 // Stay well below Android 1 MB Binder transaction limit
+            var inlineLyricsBytesBudget = 180 * 1024
 
             if (mediaGranted) {
                 runCatching {
@@ -1885,7 +1914,7 @@ class MeluneSystemBridge(
                                 LocalAudioTagParser.repairMojibake(rawTitle) != rawTitle ||
                                 LocalAudioTagParser.repairMojibake(rawArtist) != rawArtist
 
-                            val allowFresh = freshCoverCount < 240 && SystemClock.elapsedRealtime() < extractDeadline
+                            val allowFresh = freshCoverCount < 1200 && SystemClock.elapsedRealtime() < extractDeadline
                             val (coverFilePath, coverDataUrl, embeddedTags, didExtract) = extractLocalTrackMetadata(
                                 contentUri = contentUri,
                                 sizeBytes = sizeBytes,
@@ -2026,9 +2055,9 @@ class MeluneSystemBridge(
         inlineLyricsBudget: () -> Int,
         consumeLyricsBudget: (Int) -> Unit,
     ) {
-        val safDeadline = SystemClock.elapsedRealtime() + 5000L
+        val safDeadline = SystemClock.elapsedRealtime() + 15_000L
         var safAdded = 0
-        val safMaxAdded = 500
+        val safMaxAdded = (limit - tracks.size).coerceAtLeast(0)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -2100,7 +2129,7 @@ class MeluneSystemBridge(
                                 formatHint = format,
                                 coverDir = coverDir,
                                 needTags = true,
-                                allowFresh = safAdded < 120 && SystemClock.elapsedRealtime() < safDeadline,
+                                allowFresh = safAdded < 600 && SystemClock.elapsedRealtime() < safDeadline,
                                 includeCoverDataUrl = inlineCoverBudget() > 8192,
                             )
                             if (coverDataUrl.isNotEmpty()) consumeCoverBudget(coverDataUrl.length)
@@ -2291,6 +2320,165 @@ class MeluneSystemBridge(
             tags = finalTags ?: cachedTags,
             didExtractFresh = true,
         )
+    }
+
+    private fun readLocalCoverBytesSync(
+        primaryUri: String,
+        contentUri: String,
+        formatHint: String,
+        maxDimPx: Int,
+    ): ByteArray? {
+        val ctx = activity.applicationContext
+
+        fun readDirectImageUri(raw: String): ByteArray? {
+            if (raw.isEmpty()) return null
+            if (raw.startsWith("file://", ignoreCase = true)) {
+                val path = runCatching { Uri.parse(raw).path }.getOrNull().orEmpty()
+                val f = if (path.isNotEmpty()) File(path) else null
+                if (f != null && f.isFile && f.length() in 65L..(16L * 1024 * 1024)) {
+                    val rawBytes = runCatching { f.readBytes() }.getOrNull() ?: return null
+                    return normalizeCoverImageBytes(rawBytes, maxDimPx)
+                }
+                return null
+            }
+            if (raw.startsWith("/")) {
+                val f = File(raw)
+                if (f.isFile && f.length() in 65L..(16L * 1024 * 1024)) {
+                    val lower = f.name.lowercase()
+                    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
+                        val rawBytes = runCatching { f.readBytes() }.getOrNull() ?: return null
+                        return normalizeCoverImageBytes(rawBytes, maxDimPx)
+                    }
+                }
+                return null
+            }
+            if (raw.startsWith("content://", ignoreCase = true)) {
+                val lower = raw.lowercase()
+                val isAlbumArt = lower.contains("/albumart")
+                val mime = if (isAlbumArt) "image/*" else runCatching { ctx.contentResolver.getType(Uri.parse(raw)) }.getOrNull().orEmpty()
+                if (isAlbumArt || mime.startsWith("image/", ignoreCase = true)) {
+                    val rawBytes = runCatching {
+                        ctx.contentResolver.openInputStream(Uri.parse(raw))?.use { stream ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val n = stream.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > 12 * 1024 * 1024) return@use null
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                    }.getOrNull()
+                    if (rawBytes != null && rawBytes.size > 64) {
+                        val normalized = normalizeCoverImageBytes(rawBytes, maxDimPx)
+                        if (normalized != null) return normalized
+                    }
+                }
+            }
+            return null
+        }
+
+        // 1. Try direct albumart / cached cover image URI first.
+        readDirectImageUri(primaryUri)?.let { return it }
+        if (contentUri.isNotEmpty() && contentUri != primaryUri) {
+            readDirectImageUri(contentUri)?.let { return it }
+        }
+
+        // 2. Fall back to embedded artwork extraction from the audio URI itself.
+        val audioCandidates = linkedSetOf<String>()
+        if (contentUri.isNotEmpty()) audioCandidates.add(contentUri)
+        if (primaryUri.isNotEmpty() && !primaryUri.lowercase().contains("/albumart")) {
+            audioCandidates.add(primaryUri)
+        }
+
+        for (audioUriStr in audioCandidates) {
+            val resolvedUri = when {
+                audioUriStr.startsWith("content://", ignoreCase = true) ||
+                    audioUriStr.startsWith("file://", ignoreCase = true) -> runCatching { Uri.parse(audioUriStr) }.getOrNull()
+                audioUriStr.startsWith("/") -> Uri.fromFile(File(audioUriStr))
+                else -> null
+            } ?: continue
+            val normalizedUriStr = resolvedUri.toString()
+
+            // 2a. Fast pure-Kotlin binary tag parser (FLAC METADATA_BLOCK_PICTURE / MP3 ID3v2 APIC/PIC).
+            val parsedPic = LocalAudioTagParser.extractEmbeddedCoverBytesFromUri(ctx, normalizedUriStr, formatHint)
+            if (parsedPic != null && parsedPic.size > 64) {
+                normalizeCoverImageBytes(parsedPic, maxDimPx)?.let { return it }
+            }
+
+            // 2b. MediaMetadataRetriever embedded picture (handles M4A/MP4/OGG/OPUS/WMA and fallback MP3/FLAC).
+            val retrieverPic = run {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(ctx, resolvedUri)
+                    retriever.embeddedPicture
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }
+            if (retrieverPic != null && retrieverPic.size > 64) {
+                normalizeCoverImageBytes(retrieverPic, maxDimPx)?.let { return it }
+            }
+
+            // 2c. Android Q+ MediaStore thumbnail fallback.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                normalizedUriStr.startsWith("content://media/", ignoreCase = true)
+            ) {
+                val thumbBmp = runCatching {
+                    ctx.contentResolver.loadThumbnail(resolvedUri, Size(maxDimPx, maxDimPx), null)
+                }.getOrNull()
+                if (thumbBmp != null) {
+                    val encoded = runCatching {
+                        val baos = ByteArrayOutputStream()
+                        thumbBmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+                        baos.toByteArray()
+                    }.getOrNull()
+                    thumbBmp.recycle()
+                    if (encoded != null && encoded.size > 64) return encoded
+                }
+            }
+        }
+        return null
+    }
+
+    private fun normalizeCoverImageBytes(rawBytes: ByteArray, maxDimPx: Int): ByteArray? {
+        if (rawBytes.size <= 64) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            val origW = bounds.outWidth
+            val origH = bounds.outHeight
+            if (origW <= 0 || origH <= 0) return null
+            val maxSide = maxOf(origW, origH)
+            if (maxSide <= maxDimPx && rawBytes.size <= 256 * 1024) {
+                return rawBytes
+            }
+            var sample = 1
+            while (maxSide / (sample * 2) >= maxDimPx) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
+            val finalBmp = if (maxOf(decoded.width, decoded.height) > maxDimPx) {
+                val scale = maxDimPx.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                val dstW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val dstH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            val out = ByteArrayOutputStream()
+            finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            finalBmp.recycle()
+            out.toByteArray().takeIf { it.size > 64 }
+        }.getOrNull()
     }
 
     private fun decodeScaledBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {

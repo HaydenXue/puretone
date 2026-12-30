@@ -1,0 +1,696 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/sync/melune_connect_service.dart';
+import 'package:melune_v3/state/melune_app_state.dart';
+import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
+import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_state.dart';
+import 'package:melune_v3/ui/sheets/playlist_import_sheet.dart';
+import 'package:melune_v3/ui/widgets/melune_widgets.dart';
+
+/// 1:1 Flutter native port of original MELUNE PC `DesktopSidebar.vue`:
+/// - Full-height 16px rounded floating island (`220px` expanded / `64px` collapsed)
+/// - Section 1: 发现音乐 (主页 / 每日推荐 / 漫游电台 / 排行榜 / 新歌速递)
+/// - Section 2: 我的音乐 (资料库 / 本地音乐 / 音乐云盘 / 最近播放 / 听歌档案)
+/// - Section 3: 互联工具 (弥音接力 w/ live green status dot)
+/// - Section 4: 双分类歌单 (`自建歌单 | 收藏歌单` + 排序/刷新/导入/新建 + 置顶「我喜欢」+ 右键玻璃菜单)
+/// - Pinned Footer: 扩展插件 + 偏好设置 (both open full-canvas in center workspace!)
+class PcSidebar extends StatelessWidget {
+  const PcSidebar({
+    super.key,
+    required this.pc,
+    required this.onCreatePlaylistRequested,
+  });
+
+  final PcWorkspaceState pc;
+  final VoidCallback onCreatePlaylistRequested;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = MeluneAppScope.of(context);
+    final connect = MeluneConnectService.instance;
+    final dark = ApplePalette.isDark(context);
+    final accent = ApplePalette.accent(context);
+    final collapsed = pc.sidebarCollapsed;
+    final connectOnline = connect.hostRunning || connect.remoteOnline;
+
+    final favoritePlaylist = app.userPlaylists.where((p) => p.isFavorite).firstOrNull;
+    final createdPlaylists = app.userPlaylists
+        .where((p) => !p.isFavorite && !p.isCollected)
+        .toList();
+    final collectedPlaylists = app.userPlaylists
+        .where((p) => !p.isFavorite && p.isCollected)
+        .toList();
+
+    var activePlaylists =
+        pc.playlistSidebarTab == 0 ? createdPlaylists : collectedPlaylists;
+    if (pc.playlistSortAlpha) {
+      activePlaylists = List<PlaylistSummary>.from(activePlaylists)
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+
+    return AnimatedContainer(
+      key: const ValueKey('pc_sidebar'),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      width: collapsed ? 64 : 220,
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF111319) : const Color(0xFFFAFBFD),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: dark ? const Color(0x18FFFFFF) : const Color(0x140B0D14),
+          width: 0.8,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                collapsed ? 8 : 10,
+                12,
+                collapsed ? 8 : 10,
+                10,
+              ),
+              physics: const BouncingScrollPhysics(),
+              children: [
+                // 1. Discover Music
+                if (!collapsed) const _SidebarSectionLabel('发现音乐'),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.house_fill,
+                  label: '主页',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.home,
+                  onTap: () => pc.goTo(PcRouteKind.home),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.sparkles,
+                  label: '每日推荐',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.daily,
+                  onTap: () => pc.goTo(PcRouteKind.daily),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.dot_radiowaves_left_right,
+                  label: '漫游电台',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.fm,
+                  onTap: () => pc.goTo(PcRouteKind.fm),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.chart_bar_fill,
+                  label: '排行榜',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.rankings,
+                  onTap: () => pc.goTo(PcRouteKind.rankings),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.flame_fill,
+                  label: '新歌速递',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.newSongs,
+                  onTap: () => pc.goTo(PcRouteKind.newSongs),
+                ),
+
+                const SizedBox(height: 12),
+
+                // 2. My Music
+                if (!collapsed) const _SidebarSectionLabel('我的音乐'),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.music_albums_fill,
+                  label: '资料库',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.library,
+                  onTap: () => pc.goTo(PcRouteKind.library),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.folder_fill,
+                  label: '本地音乐',
+                  trailingCount: app.localSongs.isNotEmpty ? app.localSongs.length : null,
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.local,
+                  onTap: () => pc.goTo(PcRouteKind.local),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.cloud_fill,
+                  label: '音乐云盘',
+                  trailingCount: app.cloudSongs.isNotEmpty ? app.cloudSongs.length : null,
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.cloud,
+                  onTap: () => pc.goTo(PcRouteKind.cloud),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.clock_fill,
+                  label: '最近播放',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.recent,
+                  onTap: () => pc.goTo(PcRouteKind.recent),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.graph_circle_fill,
+                  label: '听歌档案',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.replay,
+                  onTap: () => pc.goTo(PcRouteKind.replay),
+                ),
+
+                const SizedBox(height: 12),
+
+                // 3. MELUNE Connect
+                if (!collapsed) const _SidebarSectionLabel('多端互联'),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.link,
+                  label: '弥音接力',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.connect,
+                  statusDotColor: connectOnline ? const Color(0xFF30D158) : null,
+                  onTap: () => pc.goTo(PcRouteKind.connect),
+                ),
+
+                if (!collapsed) ...[
+                  const SizedBox(height: 14),
+                  // 4. Dual-Tab Playlists Section Header + Toolbar
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      children: [
+                        Text(
+                          '歌单',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            color: ApplePalette.tertiaryLabel(context),
+                          ),
+                        ),
+                        const Spacer(),
+                        _MiniToolBtn(
+                          icon: CupertinoIcons.arrow_up_arrow_down,
+                          active: pc.playlistSortAlpha,
+                          onTap: pc.togglePlaylistSortAlpha,
+                        ),
+                        _MiniToolBtn(
+                          icon: CupertinoIcons.refresh,
+                          onTap: () => unawaited(app.refreshHomeData()),
+                        ),
+                        _MiniToolBtn(
+                          icon: CupertinoIcons.arrow_down_doc,
+                          onTap: () => showPlaylistImportSheet(context),
+                        ),
+                        _MiniToolBtn(
+                          icon: CupertinoIcons.plus,
+                          onTap: onCreatePlaylistRequested,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  // 自建歌单 | 收藏歌单 segmented switch
+                  Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      color: ApplePalette.subtleFill(context),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Row(
+                      children: [
+                        for (final t in [
+                          (0, '自建 (${createdPlaylists.length})'),
+                          (1, '收藏 (${collectedPlaylists.length})'),
+                        ])
+                          Expanded(
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () => pc.setPlaylistSidebarTab(t.$1),
+                                child: Container(
+                                  height: 24,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: pc.playlistSidebarTab == t.$1
+                                        ? (dark
+                                            ? const Color(0xFF222634)
+                                            : const Color(0xFFFFFFFF))
+                                        : const Color(0x00000000),
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Text(
+                                    t.$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: pc.playlistSidebarTab == t.$1
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: pc.playlistSidebarTab == t.$1
+                                          ? ApplePalette.label(context)
+                                          : ApplePalette.secondaryLabel(context),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+
+                  // Pinned "我喜欢"
+                  if (favoritePlaylist != null) ...[
+                    _SidebarPlaylistTile(
+                      title: '我喜欢的音乐',
+                      count: favoritePlaylist.songCount,
+                      isFavoriteHero: true,
+                      coverUrl: favoritePlaylist.coverUrl,
+                      active: pc.currentKind == PcRouteKind.playlist &&
+                          pc.currentRoute.playlist?.globalCollectionId ==
+                              favoritePlaylist.globalCollectionId,
+                      onTap: () => pc.openPlaylist(favoritePlaylist),
+                      onSecondaryTap: (pos) => _openPlaylistMenu(
+                        context,
+                        app,
+                        favoritePlaylist,
+                        pos,
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      child: AppleHairline(),
+                    ),
+                  ],
+
+                  // Local custom multi-source playlists when on 自建 tab
+                  if (pc.playlistSidebarTab == 0)
+                    for (final lp in app.localCustomPlaylists)
+                      _SidebarPlaylistTile(
+                        title: lp.name,
+                        count: lp.songs.length,
+                        coverUrl: lp.coverUrl,
+                        active: pc.currentKind == PcRouteKind.playlist &&
+                            pc.currentRoute.localPlaylist?.id == lp.id,
+                        onTap: () => pc.openLocalPlaylist(lp),
+                        onSecondaryTap: (pos) => pc.showContextMenu(
+                          PcContextMenuRequest(
+                            position: pos,
+                            headerTitle: lp.name,
+                            headerSubtitle: '本地多源歌单 · ${lp.songs.length} 首',
+                            items: [
+                              PcContextMenuItem(
+                                label: '播放全部',
+                                icon: CupertinoIcons.play_fill,
+                                onTap: () {
+                                  if (lp.songs.isNotEmpty) app.playQueue(lp.songs, 0);
+                                },
+                              ),
+                              PcContextMenuItem(
+                                label: '随机播放',
+                                icon: CupertinoIcons.shuffle,
+                                onTap: () {
+                                  if (lp.songs.isNotEmpty) {
+                                    app.playQueue(lp.songs, 0, shuffle: true);
+                                  }
+                                },
+                                dividerAfter: true,
+                              ),
+                              PcContextMenuItem(
+                                label: '删除本地歌单',
+                                icon: CupertinoIcons.trash,
+                                destructive: true,
+                                onTap: () => unawaited(app.deleteLocalCustomPlaylist(lp.id)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                  // Cloud Created / Collected Playlists
+                  for (final pl in activePlaylists)
+                    _SidebarPlaylistTile(
+                      title: pl.name,
+                      count: pl.songCount,
+                      coverUrl: pl.coverUrl,
+                      active: pc.currentKind == PcRouteKind.playlist &&
+                          pc.currentRoute.playlist?.globalCollectionId ==
+                              pl.globalCollectionId,
+                      onTap: () => pc.openPlaylist(pl),
+                      onSecondaryTap: (pos) => _openPlaylistMenu(context, app, pl, pos),
+                    ),
+                ],
+              ],
+            ),
+          ),
+
+          // Pinned Footer: 扩展插件 + 偏好设置 (never overlaps center PlayerDock!)
+          const AppleHairline(),
+          Padding(
+            padding: EdgeInsets.fromLTRB(collapsed ? 8 : 10, 6, collapsed ? 8 : 10, 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _SidebarNavItem(
+                  icon: CupertinoIcons.cube_box_fill,
+                  label: '扩展插件',
+                  trailingCount: app.pluginHub.installed.where((p) => p.enabled).length,
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.plugins,
+                  onTap: () => pc.goTo(PcRouteKind.plugins),
+                ),
+                _SidebarNavItem(
+                  icon: CupertinoIcons.gear_solid,
+                  label: '偏好设置',
+                  collapsed: collapsed,
+                  active: pc.currentKind == PcRouteKind.settings,
+                  statusDotColor: app.pluginHub.availableUpdatesCount > 0 ? accent : null,
+                  onTap: () => pc.goTo(PcRouteKind.settings),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openPlaylistMenu(
+    BuildContext context,
+    MeluneAppState app,
+    PlaylistSummary pl,
+    Offset pos,
+  ) {
+    pc.showContextMenu(
+      PcContextMenuRequest(
+        position: pos,
+        headerTitle: pl.name,
+        headerSubtitle: '${pl.songCount} 首曲目',
+        items: [
+          PcContextMenuItem(
+            label: '打开歌单',
+            icon: CupertinoIcons.music_note_list,
+            onTap: () => pc.openPlaylist(pl),
+          ),
+          PcContextMenuItem(
+            label: '立即播放全部',
+            icon: CupertinoIcons.play_fill,
+            onTap: () async {
+              final tracks = await app.loadPlaylistSongsCached(pl);
+              if (tracks.isNotEmpty) unawaited(app.playQueue(tracks, 0));
+            },
+          ),
+          PcContextMenuItem(
+            label: '随机播放',
+            icon: CupertinoIcons.shuffle,
+            onTap: () async {
+              final tracks = await app.loadPlaylistSongsCached(pl);
+              if (tracks.isNotEmpty) unawaited(app.playQueue(tracks, 0, shuffle: true));
+            },
+            dividerAfter: true,
+          ),
+          PcContextMenuItem(
+            label: '云端强制刷新',
+            icon: CupertinoIcons.refresh,
+            onTap: () async {
+              await app.loadPlaylistSongsCached(pl, forceRefresh: true);
+              app.showToast('已同步「${pl.name}」最新曲目');
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarSectionLabel extends StatelessWidget {
+  const _SidebarSectionLabel(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 5),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          color: ApplePalette.tertiaryLabel(context),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarNavItem extends StatefulWidget {
+  const _SidebarNavItem({
+    required this.icon,
+    required this.label,
+    required this.collapsed,
+    required this.active,
+    required this.onTap,
+    this.trailingCount,
+    this.statusDotColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool collapsed;
+  final bool active;
+  final VoidCallback onTap;
+  final int? trailingCount;
+  final Color? statusDotColor;
+
+  @override
+  State<_SidebarNavItem> createState() => _SidebarNavItemState();
+}
+
+class _SidebarNavItemState extends State<_SidebarNavItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = ApplePalette.accent(context);
+    final dark = ApplePalette.isDark(context);
+    final bg = widget.active
+        ? accent.withValues(alpha: dark ? 0.20 : 0.14)
+        : (_hovered
+            ? (dark ? const Color(0x14FFFFFF) : const Color(0x0D0B0D14))
+            : const Color(0x00000000));
+    final fg = widget.active ? accent : ApplePalette.label(context);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: 34,
+          margin: const EdgeInsets.symmetric(vertical: 1.5),
+          padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 10),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: widget.collapsed ? Alignment.center : Alignment.centerLeft,
+          child: widget.collapsed
+              ? Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(widget.icon, size: 17, color: fg),
+                    if (widget.statusDotColor != null)
+                      Positioned(
+                        right: -3,
+                        top: -2,
+                        child: Container(
+                          width: 6.5,
+                          height: 6.5,
+                          decoration: BoxDecoration(
+                            color: widget.statusDotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Icon(widget.icon, size: 15.5, color: fg),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: widget.active ? FontWeight.w700 : FontWeight.w500,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                    if (widget.statusDotColor != null)
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: widget.statusDotColor,
+                          shape: BoxShape.circle,
+                        ),
+                      )
+                    else if (widget.trailingCount != null && widget.trailingCount! > 0)
+                      Text(
+                        '${widget.trailingCount}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: ApplePalette.tertiaryLabel(context),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarPlaylistTile extends StatefulWidget {
+  const _SidebarPlaylistTile({
+    required this.title,
+    required this.count,
+    required this.coverUrl,
+    required this.active,
+    required this.onTap,
+    required this.onSecondaryTap,
+    this.isFavoriteHero = false,
+  });
+
+  final String title;
+  final int count;
+  final String coverUrl;
+  final bool active;
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onSecondaryTap;
+  final bool isFavoriteHero;
+
+  @override
+  State<_SidebarPlaylistTile> createState() => _SidebarPlaylistTileState();
+}
+
+class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = ApplePalette.accent(context);
+    final dark = ApplePalette.isDark(context);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onSecondaryTapUp: (d) => widget.onSecondaryTap(d.globalPosition),
+        child: Container(
+          height: 40,
+          margin: const EdgeInsets.symmetric(vertical: 1.5),
+          padding: const EdgeInsets.symmetric(horizontal: 7),
+          decoration: BoxDecoration(
+            color: widget.active
+                ? accent.withValues(alpha: dark ? 0.18 : 0.12)
+                : (_hovered
+                    ? (dark ? const Color(0x12FFFFFF) : const Color(0x0B0B0D14))
+                    : const Color(0x00000000)),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Row(
+            children: [
+              if (widget.isFavoriteHero)
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFFFF375F), Color(0xFFFF2D55)],
+                    ),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(
+                    CupertinoIcons.heart_fill,
+                    size: 13.5,
+                    color: Color(0xFFFFFFFF),
+                  ),
+                )
+              else
+                MeluneArtwork(url: widget.coverUrl, size: 28, radius: 7),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: widget.active ? FontWeight.w700 : FontWeight.w500,
+                    color: widget.active ? accent : ApplePalette.label(context),
+                  ),
+                ),
+              ),
+              if (widget.count > 0)
+                Text(
+                  '${widget.count}',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: ApplePalette.tertiaryLabel(context),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniToolBtn extends StatelessWidget {
+  const _MiniToolBtn({
+    required this.icon,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            icon,
+            size: 13,
+            color: active
+                ? ApplePalette.accent(context)
+                : ApplePalette.tertiaryLabel(context),
+          ),
+        ),
+      ),
+    );
+  }
+}

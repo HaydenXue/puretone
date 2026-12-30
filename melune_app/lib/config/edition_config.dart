@@ -5,15 +5,16 @@ import 'package:flutter/widgets.dart';
 
 /// Unified MELUNE v3.0 Multi-Platform Edition Model:
 /// - `mobile`: Android Phone / iPhone (iOS 27 GooSurface Water-Droplet Bottom Dock)
-/// - `desktop`: Windows / macOS / Linux / iPad / Android Tablet (Apple Music Liquid Glass Sidebar)
+/// - `tablet`: Android Tablet / iPad / Unfolded Foldable (120Hz iPadOS Sidebar Shell)
+/// - `desktop`: Windows / macOS / Linux (Pure Native 3-Column Floating Island PC Workspace)
 /// - `tv`: Independent Android TV Edition (10-Foot D-Pad Cinema UI, ZERO plugins, built-in Connect)
 /// - `car`: Independent Android Car Edition (Landscape Driving Cockpit, right-weighted lyrics)
-enum MeluneEdition { mobile, desktop, tv, car }
+enum MeluneEdition { mobile, tablet, desktop, tv, car }
 
 class MeluneEditionConfig {
   MeluneEditionConfig._();
 
-  /// Compile-time override passed via `--dart-define=MELUNE_EDITION=tv|car|desktop|mobile`.
+  /// Compile-time override passed via `--dart-define=MELUNE_EDITION=tv|car|desktop|tablet|mobile`.
   static const String compiledEdition = String.fromEnvironment(
     'MELUNE_EDITION',
     defaultValue: 'auto',
@@ -46,7 +47,7 @@ class MeluneEditionConfig {
     return resolveForViewport(MediaQuery.sizeOf(context));
   }
 
-  /// Pure viewport-aware edition resolver (directly testable across Phone / Tablet / TV / Car).
+  /// Pure viewport-aware edition resolver (directly testable across Phone / Tablet / PC Desktop / TV / Car).
   static MeluneEdition resolveForViewport(
     Size size, {
     bool? desktopOs,
@@ -56,13 +57,14 @@ class MeluneEditionConfig {
     if (hint == 'tv') return MeluneEdition.tv;
     if (hint == 'car') return MeluneEdition.car;
     if (hint == 'desktop') return MeluneEdition.desktop;
+    if (hint == 'tablet') return MeluneEdition.tablet;
     if (desktopOs ?? isDesktopOs) return MeluneEdition.desktop;
-    // Tablets, iPads & unfolded foldables in landscape seamlessly adopt the iPadOS Apple Music Sidebar Shell!
+    // Tablets, iPads & unfolded foldables in landscape keep their dedicated 120Hz Tablet Sidebar Shell!
     final isTabletLandscape =
         (size.shortestSide >= 560 && size.width >= 760) ||
         (size.width >= 820 && size.width > size.height);
     if (isTabletLandscape) {
-      return MeluneEdition.desktop;
+      return MeluneEdition.tablet;
     }
     return MeluneEdition.mobile;
   }

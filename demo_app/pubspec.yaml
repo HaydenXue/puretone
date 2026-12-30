@@ -1,0 +1,23 @@
+name: melune_prism_lab
+description: "MELUNE v3.0 Native UI Architecture Lab — Flutter Impeller + chen08209/prism_ui (GPL-3.0) Prototype"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  prism_ui:
+    path: ../packages/prism_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: false

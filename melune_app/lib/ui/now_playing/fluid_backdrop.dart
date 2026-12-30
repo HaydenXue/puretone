@@ -139,16 +139,26 @@ class _MeluneFluidBackdropState extends State<MeluneFluidBackdrop>
     final lowGpu = MeluneAppScope.maybeOf(context)?.lowEndGpuGuard == true;
     final shader = lowGpu ? null : _persistentShader;
     if (shader == null || _program == null) {
+      // Strictly 100% opaque dark layered backdrop in low-GPU mode (Fixes #137 transparent bleed-through!)
+      final topTint = Color.alphaBlend(
+        _currentColors[0].withValues(alpha: 0.62),
+        const Color(0xFF0A0D18),
+      );
+      final botTint = Color.alphaBlend(
+        _currentColors[2].withValues(alpha: 0.54),
+        const Color(0xFF080A12),
+      );
       return RepaintBoundary(
         child: DecoratedBox(
           decoration: BoxDecoration(
+            color: const Color(0xFF0A0D18),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                _currentColors[0].withValues(alpha: 0.78),
+                topTint,
                 const Color(0xFF0A0D18),
-                _currentColors[2].withValues(alpha: 0.62),
+                botTint,
               ],
             ),
           ),

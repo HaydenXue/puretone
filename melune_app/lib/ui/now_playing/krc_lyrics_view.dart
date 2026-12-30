@@ -28,6 +28,8 @@ class KrcLyricsView extends StatefulWidget {
     this.onTapBlank,
     this.bottomPadding = 220,
     this.horizontalPadding = 26,
+    this.lightSurface = false,
+    this.fontSizeOverride,
   });
 
   final ValueChanged<int> onSeekMs;
@@ -35,6 +37,8 @@ class KrcLyricsView extends StatefulWidget {
   final VoidCallback? onTapBlank;
   final double bottomPadding;
   final double horizontalPadding;
+  final bool lightSurface;
+  final double? fontSizeOverride;
 
   /// Progressive Apple Music cinematic depth-of-field blur curve (`1.5σ -> 5.2σ`).
   static double depthBlurSigmaForDistance(int dist, double dpr) =>
@@ -477,13 +481,15 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTapBlank,
-        child: const Center(
+        child: Center(
           child: Text(
             '纯音乐 · 请尽情聆听',
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w600,
-              color: Color(0xA6FFFFFF),
+              color: widget.lightSurface
+                  ? const Color(0x88141722)
+                  : const Color(0xA6FFFFFF),
             ),
           ),
         ),
@@ -493,10 +499,16 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
     final activeIdx = _activeIdx >= 0
         ? _activeIdx.clamp(0, lines.length - 1)
         : KrcParser.findActiveLineIndex(lines, _posMsNotifier.value);
-    final fontSize = 25.0 * app.lyricFontScale;
+    final fontSize = (widget.fontSizeOverride ?? 25.0) * app.lyricFontScale;
     final karaokeEnabled = app.lyricRenderMode != 'line';
     final fontFamily = _resolvedFontFamily(app.lyricFontFamily);
-    final highlightColor = _resolvedHighlightColor(context, app);
+    final rawHighlight = _resolvedHighlightColor(context, app);
+    final highlightColor = widget.lightSurface &&
+            rawHighlight.toARGB32() == 0xFFFFFFFF
+        ? const Color(0xFF0E111A)
+        : rawHighlight;
+    final inactiveInk =
+        widget.lightSurface ? const Color(0xFF141722) : const Color(0xFFFFFFFF);
     final vPad = _verticalLinePad(app);
     final isCentered = app.lyricAlignment == 'center';
     final crossAlign = isCentered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
@@ -591,6 +603,9 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
                         fontSize: fontSize,
                         fontFamily: fontFamily,
                         highlightColor: highlightColor,
+                        unplayedColor: widget.lightSurface
+                            ? const Color(0x55141722)
+                            : const Color(0x6BFFFFFF),
                         centered: isCentered,
                       ),
                     )
@@ -604,8 +619,8 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
                         letterSpacing: -0.35,
                         fontWeight: FontWeight.w800,
                         fontFamily: fontFamily,
-                        color: isActive ? highlightColor : const Color(0xFFFFFFFF),
-                        shadows: isActive
+                        color: isActive ? highlightColor : inactiveInk,
+                        shadows: isActive && !widget.lightSurface
                             ? [
                                 Shadow(
                                   color: highlightColor.withValues(alpha: 0.30),
@@ -625,7 +640,9 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
                         height: 1.28,
                         fontWeight: FontWeight.w600,
                         fontFamily: fontFamily,
-                        color: Color.fromRGBO(255, 255, 255, isActive ? 0.78 : 0.72),
+                        color: widget.lightSurface
+                            ? Color.fromRGBO(20, 23, 34, isActive ? 0.72 : 0.62)
+                            : Color.fromRGBO(255, 255, 255, isActive ? 0.78 : 0.72),
                       ),
                     ),
                   ],
@@ -639,7 +656,9 @@ class _KrcLyricsViewState extends State<KrcLyricsView>
                         height: 1.30,
                         fontWeight: FontWeight.w600,
                         fontFamily: fontFamily,
-                        color: Color.fromRGBO(255, 255, 255, isActive ? 0.88 : 0.80),
+                        color: widget.lightSurface
+                            ? Color.fromRGBO(20, 23, 34, isActive ? 0.84 : 0.72)
+                            : Color.fromRGBO(255, 255, 255, isActive ? 0.88 : 0.80),
                       ),
                     ),
                   ],
@@ -709,6 +728,7 @@ class _KaraokeWordWrap extends StatelessWidget {
     required this.posMs,
     required this.fontSize,
     required this.highlightColor,
+    required this.unplayedColor,
     required this.centered,
     this.fontFamily,
   });
@@ -717,6 +737,7 @@ class _KaraokeWordWrap extends StatelessWidget {
   final int posMs;
   final double fontSize;
   final Color highlightColor;
+  final Color unplayedColor;
   final bool centered;
   final String? fontFamily;
 
@@ -744,7 +765,7 @@ class _KaraokeWordWrap extends StatelessWidget {
         : ((posMs - w.startMs) / dur).clamp(0.0, 1.0);
 
     if (ratio <= 0.001) {
-      return Text(w.text, style: style.copyWith(color: const Color(0x6BFFFFFF)));
+      return Text(w.text, style: style.copyWith(color: unplayedColor));
     }
     if (ratio >= 0.999) {
       return Text(
@@ -752,7 +773,7 @@ class _KaraokeWordWrap extends StatelessWidget {
         style: style.copyWith(
           color: highlightColor,
           shadows: [
-            Shadow(color: highlightColor.withValues(alpha: 0.34), blurRadius: 14),
+            Shadow(color: highlightColor.withValues(alpha: 0.24), blurRadius: 12),
           ],
         ),
       );
@@ -764,7 +785,7 @@ class _KaraokeWordWrap extends StatelessWidget {
           (ratio - 0.08).clamp(0.0, 1.0),
           (ratio + 0.08).clamp(0.0, 1.0),
         ],
-        colors: [highlightColor, const Color(0x6BFFFFFF)],
+        colors: [highlightColor, unplayedColor],
       ).createShader(bounds),
       blendMode: BlendMode.srcIn,
       child: Text(w.text, style: style.copyWith(color: highlightColor)),

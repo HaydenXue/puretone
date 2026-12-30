@@ -102,10 +102,12 @@ MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIAG7QOELSYoIJvTFJhMpe1s/gbjDJX51HBNnEl5HX
   }
 
   /// Android API signature (`signatureAndroidParams`):
-  /// MD5(salt + sorted(k=v).join('') + body + salt)
+  /// MD5(salt + sorted(k=v).join('') + body + salt).
+  /// Supports raw binary `bodyBytes` (e.g. PCM audio for `/fingerprint.service/v1/music_trackid_mulit`).
   static String signatureAndroidParams(
     Map<String, dynamic> params, {
     String body = '',
+    Uint8List? bodyBytes,
     bool isLite = true,
   }) {
     final salt = isLite ? liteSalt : stdSalt;
@@ -115,6 +117,15 @@ MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIAG7QOELSYoIJvTFJhMpe1s/gbjDJX51HBNnEl5HX
       final v = params[k];
       final strVal = (v is Map || v is List) ? jsonEncode(v) : '$v';
       sb.write('$k=$strVal');
+    }
+    if (bodyBytes != null && bodyBytes.isNotEmpty) {
+      final prefix = utf8.encode(sb.toString());
+      final suffix = utf8.encode(salt);
+      final combined = Uint8List(prefix.length + bodyBytes.length + suffix.length);
+      combined.setRange(0, prefix.length, prefix);
+      combined.setRange(prefix.length, prefix.length + bodyBytes.length, bodyBytes);
+      combined.setRange(prefix.length + bodyBytes.length, combined.length, suffix);
+      return crypto_pkg.md5.convert(combined).toString();
     }
     sb.write(body);
     sb.write(salt);
