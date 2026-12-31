@@ -7,7 +7,6 @@ import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
-import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/playlist_import_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
@@ -53,133 +52,133 @@ class PcSidebar extends StatelessWidget {
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
 
-    final prismTokens = PcPrismTokens.resolve(
-      app.colorStyle,
-      reducedTransparency: app.glassPreset == GlassPreset.off,
-    );
+    final reduced = app.glassPreset == GlassPreset.off;
+    final sidebarTint = reduced
+        ? (dark ? const Color(0xFF10131C) : const Color(0xFFF6F7FB))
+        : (dark ? const Color(0x4C080A10) : const Color(0x78FFFFFF));
 
     return AnimatedContainer(
       key: const ValueKey('pc_sidebar'),
-      duration: const Duration(milliseconds: 145),
+      duration: const Duration(milliseconds: 140),
       curve: Curves.easeOutCubic,
-      width: collapsed ? 64 : 220,
-      decoration: BoxDecoration(
-        color: dark ? prismTokens.sidebarBgDark : prismTokens.sidebarBgLight,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppleSurfaceTokens.softBorder(context),
-          width: 0.9,
-        ),
-        boxShadow: AppleSurfaceTokens.elevatedShadows(context),
-      ),
-      clipBehavior: Clip.antiAlias,
+      width: collapsed ? 64 : 222,
+      color: sidebarTint,
       child: Column(
         children: [
           Expanded(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
                 collapsed ? 8 : 10,
-                12,
-                collapsed ? 8 : 10,
                 10,
+                collapsed ? 8 : 10,
+                8,
               ),
               physics: const BouncingScrollPhysics(),
               children: [
-                // 1. Discover Music
-                if (!collapsed) _SidebarSectionLabel(context.tr('pc.secDiscover', '发现音乐')),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.house_fill,
-                  label: context.tr('nav.home', '主页'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.home,
-                  onTap: () => pc.goTo(PcRouteKind.home),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.sparkles,
-                  label: context.tr('nav.daily', '每日推荐'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.daily,
-                  onTap: () => pc.goTo(PcRouteKind.daily),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.dot_radiowaves_left_right,
-                  label: context.tr('nav.radio', '漫游电台'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.fm,
-                  onTap: () => pc.goTo(PcRouteKind.fm),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.chart_bar_fill,
-                  label: context.tr('nav.rankings', '排行榜'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.rankings,
-                  onTap: () => pc.goTo(PcRouteKind.rankings),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.flame_fill,
-                  label: context.tr('nav.newSongs', '新歌速递'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.newSongs,
-                  onTap: () => pc.goTo(PcRouteKind.newSongs),
-                ),
+                // 1. Discover Music (collapsible desktop group!)
+                if (!collapsed)
+                  _SidebarSectionLabel(
+                    context.tr('pc.secDiscover', '发现音乐'),
+                    collapsed: pc.discoverGroupCollapsed,
+                    onToggle: pc.toggleDiscoverGroup,
+                  ),
+                if (collapsed || !pc.discoverGroupCollapsed) ...[
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.house_fill,
+                    label: context.tr('nav.home', '主页'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.home,
+                    onTap: () => pc.goTo(PcRouteKind.home),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.sparkles,
+                    label: context.tr('nav.daily', '每日推荐'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.daily,
+                    onTap: () => pc.goTo(PcRouteKind.daily),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.dot_radiowaves_left_right,
+                    label: context.tr('nav.radio', '漫游电台'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.fm,
+                    onTap: () => pc.goTo(PcRouteKind.fm),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.chart_bar_fill,
+                    label: context.tr('nav.rankings', '排行榜'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.rankings,
+                    onTap: () => pc.goTo(PcRouteKind.rankings),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.flame_fill,
+                    label: context.tr('nav.newSongs', '新歌速递'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.newSongs,
+                    onTap: () => pc.goTo(PcRouteKind.newSongs),
+                  ),
+                ],
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
 
-                // 2. My Music
-                if (!collapsed) _SidebarSectionLabel(context.tr('pc.secMyMusic', '我的音乐')),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.music_albums_fill,
-                  label: context.tr('nav.library', '资料库'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.library,
-                  onTap: () => pc.goTo(PcRouteKind.library),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.folder_fill,
-                  label: context.tr('nav.local', '本地音乐'),
-                  trailingCount: app.localSongs.isNotEmpty ? app.localSongs.length : null,
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.local,
-                  onTap: () => pc.goTo(PcRouteKind.local),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.cloud_fill,
-                  label: context.tr('nav.cloud', '音乐云盘'),
-                  trailingCount: app.cloudSongs.isNotEmpty ? app.cloudSongs.length : null,
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.cloud,
-                  onTap: () => pc.goTo(PcRouteKind.cloud),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.clock_fill,
-                  label: context.tr('nav.recent', '最近播放'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.recent,
-                  onTap: () => pc.goTo(PcRouteKind.recent),
-                ),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.graph_circle_fill,
-                  label: context.tr('nav.replay', '听歌档案'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.replay,
-                  onTap: () => pc.goTo(PcRouteKind.replay),
-                ),
-
-                const SizedBox(height: 12),
-
-                // 3. MELUNE Connect
-                if (!collapsed) _SidebarSectionLabel(context.tr('pc.secConnect', '多端互联')),
-                _SidebarNavItem(
-                  icon: CupertinoIcons.link,
-                  label: context.tr('nav.connect', '弥音接力'),
-                  collapsed: collapsed,
-                  active: pc.currentKind == PcRouteKind.connect,
-                  statusDotColor: connectOnline ? const Color(0xFF30D158) : null,
-                  onTap: () => pc.goTo(PcRouteKind.connect),
-                ),
+                // 2. My Music (collapsible desktop group!)
+                if (!collapsed)
+                  _SidebarSectionLabel(
+                    context.tr('pc.secMyMusic', '我的音乐'),
+                    collapsed: pc.myMusicGroupCollapsed,
+                    onToggle: pc.toggleMyMusicGroup,
+                  ),
+                if (collapsed || !pc.myMusicGroupCollapsed) ...[
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.music_albums_fill,
+                    label: context.tr('nav.library', '资料库'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.library,
+                    onTap: () => pc.goTo(PcRouteKind.library),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.folder_fill,
+                    label: context.tr('nav.local', '本地音乐'),
+                    trailingCount: app.localSongs.isNotEmpty ? app.localSongs.length : null,
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.local,
+                    onTap: () => pc.goTo(PcRouteKind.local),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.cloud_fill,
+                    label: context.tr('nav.cloud', '音乐云盘'),
+                    trailingCount: app.cloudSongs.isNotEmpty ? app.cloudSongs.length : null,
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.cloud,
+                    onTap: () => pc.goTo(PcRouteKind.cloud),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.clock_fill,
+                    label: context.tr('nav.recent', '最近播放'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.recent,
+                    onTap: () => pc.goTo(PcRouteKind.recent),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.graph_circle_fill,
+                    label: context.tr('nav.replay', '听歌档案'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.replay,
+                    onTap: () => pc.goTo(PcRouteKind.replay),
+                  ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.link,
+                    label: context.tr('nav.connect', '弥音接力'),
+                    collapsed: collapsed,
+                    active: pc.currentKind == PcRouteKind.connect,
+                    statusDotColor: connectOnline ? const Color(0xFF30D158) : null,
+                    onTap: () => pc.goTo(PcRouteKind.connect),
+                  ),
+                ],
 
                 if (!collapsed) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   // 4. Dual-Tab Playlists Section Header + Toolbar
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -444,21 +443,51 @@ class PcSidebar extends StatelessWidget {
 }
 
 class _SidebarSectionLabel extends StatelessWidget {
-  const _SidebarSectionLabel(this.title);
+  const _SidebarSectionLabel(
+    this.title, {
+    this.collapsed = false,
+    this.onToggle,
+  });
+
   final String title;
+  final bool collapsed;
+  final VoidCallback? onToggle;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 5),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
-          color: ApplePalette.tertiaryLabel(context),
-        ),
+    final row = Padding(
+      padding: const EdgeInsets.fromLTRB(8, 1, 6, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.45,
+                color: ApplePalette.tertiaryLabel(context),
+              ),
+            ),
+          ),
+          if (onToggle != null)
+            Icon(
+              collapsed
+                  ? CupertinoIcons.chevron_right
+                  : CupertinoIcons.chevron_down,
+              size: 10.5,
+              color: ApplePalette.tertiaryLabel(context).withValues(alpha: 0.72),
+            ),
+        ],
+      ),
+    );
+    if (onToggle == null) return row;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onToggle,
+        child: row,
       ),
     );
   }
@@ -509,12 +538,12 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: Container(
-          height: 34,
-          margin: const EdgeInsets.symmetric(vertical: 1.5),
-          padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 10),
+          height: 30,
+          margin: const EdgeInsets.symmetric(vertical: 1),
+          padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 9),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8.5),
           ),
           alignment: widget.collapsed ? Alignment.center : Alignment.centerLeft,
           child: widget.collapsed
@@ -621,8 +650,8 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
             ? null
             : (d) => widget.onSecondaryTap!(d.globalPosition),
         child: Container(
-          height: 40,
-          margin: const EdgeInsets.symmetric(vertical: 1.5),
+          height: 34,
+          margin: const EdgeInsets.symmetric(vertical: 1),
           padding: const EdgeInsets.symmetric(horizontal: 7),
           decoration: BoxDecoration(
             color: widget.active
@@ -630,31 +659,31 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
                 : (_hovered
                     ? (dark ? const Color(0x12FFFFFF) : const Color(0x0B0B0D14))
                     : const Color(0x00000000)),
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(8.5),
           ),
           child: Row(
             children: [
               if (widget.isFavoriteHero)
                 Container(
-                  width: 28,
-                  height: 28,
+                  width: 24,
+                  height: 24,
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [Color(0xFFFF375F), Color(0xFFFF2D55)],
                     ),
-                    borderRadius: BorderRadius.circular(7),
+                    borderRadius: BorderRadius.circular(6),
                   ),
                   alignment: Alignment.center,
                   child: const Icon(
                     CupertinoIcons.heart_fill,
-                    size: 13.5,
+                    size: 12,
                     color: Color(0xFFFFFFFF),
                   ),
                 )
               else
-                MeluneArtwork(url: widget.coverUrl, size: 28, radius: 7),
+                MeluneArtwork(url: widget.coverUrl, size: 24, radius: 6),
               const SizedBox(width: 9),
               Expanded(
                 child: Text(

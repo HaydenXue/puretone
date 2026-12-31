@@ -13,7 +13,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Built-in MELUNE Connect 2.0 Symmetric LAN Relay & PC Lossless NAS Controller.
 /// Speaks 1:1 `/api/v1/...` HTTP + UDP 43827 protocol with MELUNE PC / Tablet / Phone / TV.
 class MeluneConnectService extends ChangeNotifier {
-  MeluneConnectService._();
+  MeluneConnectService._() {
+    deviceName = _defaultLocalDeviceName();
+  }
   static final MeluneConnectService instance = MeluneConnectService._();
 
   /// Prevents widget tests running on Desktop OS from binding real LAN sockets /

@@ -136,20 +136,20 @@ class PcPrismTokens {
   }
 }
 
-enum PcPrismWashSurface { frame, canvas, inspector, dock }
+enum PcPrismWashSurface { unifiedWindow, frame, canvas, inspector, dock }
 
 /// Zero-`toImageSync` 120fps Desktop Glass Container (`PcGlassSurface`):
-/// - Avoids `prism_ui` `LiquidGlassHost` full-window synchronous capture on Windows Skia OpenGL!
-/// - When transparency is active and `blurSigma > 0`, applies a tightly clipped local
-///   `RepaintBoundary` + native `BackdropFilter` with specular meniscus rim.
-/// - When Reduced Transparency (`GlassPreset.off`) is enabled or `blurSigma == 0`, renders
-///   crisp opaque-frosted optical gradients at 0.0ms blur cost.
+/// - FlClash-style Zero-Lag Optical Glass when `blurSigma == 0` (used on `PcPlayerDock` &
+///   scrollable main panels): multi-layer translucent optical gradient + crisp 1px top specular
+///   highlight rim + soft depth shadow at **0.0ms** Windows Skia blur cost!
+/// - Lightweight clipped `BackdropFilter` ONLY when `blurSigma > 0` on static overlays
+///   (popovers, context menus, centered login modal).
 class PcGlassSurface extends StatelessWidget {
   const PcGlassSurface({
     super.key,
     required this.child,
     this.borderRadius = 20,
-    this.blurSigma = 14,
+    this.blurSigma = 0,
     this.padding,
     this.backgroundColor,
     this.borderColor,
@@ -176,12 +176,16 @@ class PcGlassSurface extends StatelessWidget {
 
     final bg = backgroundColor ??
         (reduced
-            ? (dark ? const Color(0xF5151822) : const Color(0xFAFFFFFF))
-            : (dark ? const Color(0xBA141824) : const Color(0xCCFFFFFF)));
+            ? (dark ? const Color(0xF7141720) : const Color(0xFCFFFFFF))
+            : (effectiveBlur > 0.5
+                ? (dark ? const Color(0xCC141824) : const Color(0xDCFFFFFF))
+                : (dark ? const Color(0xEA141824) : const Color(0xF0FFFFFF))));
     final border = borderColor ??
         (dark
-            ? (reduced ? const Color(0x38FFFFFF) : const Color(0x36FFFFFF))
-            : (reduced ? const Color(0x280B0D14) : const Color(0x88FFFFFF)));
+            ? (reduced ? const Color(0x30FFFFFF) : const Color(0x28FFFFFF))
+            : (reduced ? const Color(0x240B0D14) : const Color(0x88FFFFFF)));
+
+    final innerChild = padding != null ? Padding(padding: padding!, child: child) : child;
 
     Widget content = DecoratedBox(
       decoration: BoxDecoration(
@@ -192,22 +196,52 @@ class PcGlassSurface extends StatelessWidget {
             ? LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: const [0.0, 0.28, 1.0],
+                stops: const [0.0, 0.22, 0.65, 1.0],
                 colors: dark
                     ? [
-                        bg.withValues(alpha: (bg.a + 0.08).clamp(0.0, 1.0)),
+                        Color.alphaBlend(const Color(0x1CFFFFFF), bg),
                         bg,
-                        bg.withValues(alpha: (bg.a + 0.05).clamp(0.0, 1.0)),
+                        bg,
+                        Color.alphaBlend(const Color(0x14000000), bg),
                       ]
                     : [
-                        bg.withValues(alpha: (bg.a + 0.08).clamp(0.0, 1.0)),
+                        Color.alphaBlend(const Color(0x66FFFFFF), bg),
                         bg,
-                        bg.withValues(alpha: (bg.a - 0.04).clamp(0.0, 1.0)),
+                        bg,
+                        Color.alphaBlend(const Color(0x0A0B0D14), bg),
                       ],
               )
             : null,
       ),
-      child: padding != null ? Padding(padding: padding!, child: child) : child,
+      child: showSpecularRim && !reduced
+          ? Stack(
+              fit: StackFit.passthrough,
+              children: [
+                innerChild,
+                Positioned(
+                  left: borderRadius * 0.45,
+                  right: borderRadius * 0.45,
+                  top: 0,
+                  height: 1.0,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            const Color(0x00FFFFFF),
+                            dark
+                                ? const Color(0x42FFFFFF)
+                                : const Color(0xE6FFFFFF),
+                            const Color(0x00FFFFFF),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : innerChild,
     );
 
     if (effectiveBlur > 0.5) {
@@ -234,9 +268,9 @@ class PcGlassSurface extends StatelessWidget {
               [
                 BoxShadow(
                   color: const Color(0xFF000000)
-                      .withValues(alpha: dark ? 0.44 : 0.13),
-                  blurRadius: 26,
-                  offset: const Offset(0, 12),
+                      .withValues(alpha: dark ? 0.42 : 0.12),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
                 ),
               ],
         ),
@@ -298,6 +332,8 @@ class PcPrismWashLayer extends StatelessWidget {
     final dark = ApplePalette.isDark(context);
     final tokens = PcPrismTokens.resolve(style);
     final alpha = switch (surface) {
+      PcPrismWashSurface.unifiedWindow =>
+        dark ? tokens.topWashAlphaDark * 0.92 : tokens.topWashAlphaLight * 0.95,
       PcPrismWashSurface.frame =>
         dark ? tokens.frameAlphaDark : tokens.frameAlphaLight,
       PcPrismWashSurface.canvas =>
@@ -381,6 +417,33 @@ class _PrismMultiRadialPainter extends CustomPainter {
     if (size.isEmpty) return;
     final maxDim = math.max(size.width, size.height);
     switch (surface) {
+      case PcPrismWashSurface.unifiedWindow:
+        // Apple Music macOS × MELUNE 2.9 continuous full-window ambient flow:
+        // fades smoothly from y=0 down to 0% alpha — ZERO fixed-height clip cuts!
+        _paintOrb(
+          canvas,
+          size,
+          centerFrac: const Offset(0.26, -0.08),
+          radiusPx: math.max(size.width * 0.62, size.height * 0.72),
+          color: c0,
+          opacity: alpha,
+        );
+        _paintOrb(
+          canvas,
+          size,
+          centerFrac: const Offset(0.78, -0.02),
+          radiusPx: math.max(size.width * 0.50, size.height * 0.62),
+          color: c1,
+          opacity: alpha * 0.72,
+        );
+        _paintOrb(
+          canvas,
+          size,
+          centerFrac: const Offset(0.08, 0.22),
+          radiusPx: math.max(size.width * 0.36, size.height * 0.48),
+          color: c2,
+          opacity: alpha * 0.44,
+        );
       case PcPrismWashSurface.frame:
         _paintOrb(
           canvas,

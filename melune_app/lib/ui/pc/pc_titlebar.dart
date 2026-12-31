@@ -228,7 +228,14 @@ class _PcTitlebarState extends State<PcTitlebar> {
 
               const Spacer(),
 
-              // RIGHT: MiniMode + Theme Toggle + Account Glass Capsule + Win32 Window Controls
+              // RIGHT: Inspector Toggle + MiniMode + Theme Toggle + Account Glass Capsule + Win32 Window Controls
+              _TitlebarIconButton(
+                icon: CupertinoIcons.sidebar_right,
+                active: widget.pc.inspectorOpen,
+                tooltip: widget.pc.inspectorOpen ? '收起右侧歌词/待播栏' : '展开右侧歌词/待播栏',
+                onTap: () => widget.pc.setInspectorOpen(!widget.pc.inspectorOpen),
+              ),
+              const SizedBox(width: 2),
               _TitlebarIconButton(
                 icon: CupertinoIcons.macwindow,
                 tooltip: '迷你悬浮播放窗',

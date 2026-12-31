@@ -7,8 +7,10 @@ import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/pc/pc_context_menu.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/add_to_playlist_sheet.dart';
+import 'package:melune_v3/ui/sheets/comments_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 
 enum _PcSortColumn { order, title, artist, album, duration }
@@ -30,6 +32,8 @@ class PcSongTable extends StatefulWidget {
     this.headerWidget,
     this.emptyTitle = '暂无歌曲',
     this.bottomPadding = 112,
+    this.externalMultiSelect,
+    this.onMultiSelectChanged,
   });
 
   final List<Song> songs;
@@ -40,17 +44,83 @@ class PcSongTable extends StatefulWidget {
   final Widget? headerWidget;
   final String emptyTitle;
   final double bottomPadding;
+  final bool? externalMultiSelect;
+  final ValueChanged<bool>? onMultiSelectChanged;
 
   @override
   State<PcSongTable> createState() => _PcSongTableState();
 }
 
 class _PcSongTableState extends State<PcSongTable> {
+  final ScrollController _scrollCtrl = ScrollController();
   _PcSortColumn _sortCol = _PcSortColumn.order;
   bool _sortAsc = true;
   bool _multiSelectMode = false;
   final Set<String> _selectedIds = <String>{};
   int? _lastAnchorIdx;
+
+  bool get _effectiveMultiSelect =>
+      widget.externalMultiSelect ?? _multiSelectMode;
+
+  void _setMultiSelect(bool value) {
+    setState(() {
+      _multiSelectMode = value;
+      if (!value) _selectedIds.clear();
+    });
+    widget.onMultiSelectChanged?.call(value);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.pc.locateCurrentTrigger.addListener(_scrollToCurrentSong);
+  }
+
+  @override
+  void didUpdateWidget(covariant PcSongTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pc != widget.pc) {
+      oldWidget.pc.locateCurrentTrigger.removeListener(_scrollToCurrentSong);
+      widget.pc.locateCurrentTrigger.addListener(_scrollToCurrentSong);
+    }
+    if (widget.externalMultiSelect != null &&
+        widget.externalMultiSelect != oldWidget.externalMultiSelect) {
+      _multiSelectMode = widget.externalMultiSelect!;
+      if (!_multiSelectMode) _selectedIds.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.pc.locateCurrentTrigger.removeListener(_scrollToCurrentSong);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToCurrentSong() {
+    if (!mounted || !_scrollCtrl.hasClients) return;
+    final app = MeluneAppScope.maybeOf(context);
+    final cur = app?.currentSong;
+    if (cur == null) return;
+    final visible = _computeVisibleSongs();
+    final idx = visible.indexWhere(
+      (s) =>
+          s.id == cur.id ||
+          (s.hash.isNotEmpty &&
+              s.hash.toLowerCase() == cur.hash.toLowerCase()),
+    );
+    if (idx < 0) return;
+    final headerAllowance = widget.headerWidget != null ? 240.0 : 40.0;
+    final target = (headerAllowance + idx * 54.0 - 140.0)
+        .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    unawaited(
+      _scrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 340),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
 
   void _toggleSort(_PcSortColumn col) {
     setState(() {
@@ -101,7 +171,7 @@ class _PcSongTableState extends State<PcSongTable> {
     final shiftDown = keys.contains(LogicalKeyboardKey.shiftLeft) ||
         keys.contains(LogicalKeyboardKey.shiftRight);
 
-    if (_multiSelectMode || ctrlDown || shiftDown) {
+    if (_effectiveMultiSelect || ctrlDown || shiftDown) {
       setState(() {
         _multiSelectMode = true;
         if (shiftDown && _lastAnchorIdx != null) {
@@ -122,6 +192,7 @@ class _PcSongTableState extends State<PcSongTable> {
           _multiSelectMode = false;
         }
       });
+      widget.onMultiSelectChanged?.call(_multiSelectMode);
     } else {
       _lastAnchorIdx = index;
     }
@@ -134,16 +205,25 @@ class _PcSongTableState extends State<PcSongTable> {
     final dark = ApplePalette.isDark(context);
     final accent = ApplePalette.accent(context);
     final curSong = app.currentSong;
+    final hasCurrentInList = curSong != null &&
+        visible.any(
+          (s) =>
+              s.id == curSong.id ||
+              (s.hash.isNotEmpty &&
+                  curSong.hash.toLowerCase() == s.hash.toLowerCase()),
+        );
+    final multiActive = _effectiveMultiSelect;
 
     return Stack(
       children: [
         CustomScrollView(
+          controller: _scrollCtrl,
           physics: const BouncingScrollPhysics(),
           slivers: [
             if (widget.headerWidget != null)
               SliverToBoxAdapter(child: widget.headerWidget!),
 
-            // Sticky 5-Column Sortable Table Header
+            // Seamless Sticky 5-Column Sortable Table Header
             SliverPersistentHeader(
               pinned: true,
               delegate: _PcTableHeaderDelegate(
@@ -152,8 +232,8 @@ class _PcSongTableState extends State<PcSongTable> {
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   decoration: BoxDecoration(
                     color: dark
-                        ? const Color(0xF0101218)
-                        : const Color(0xF5FFFFFF),
+                        ? const Color(0xDC0D0F16)
+                        : const Color(0xE8F4F6FA),
                     border: Border(
                       bottom: BorderSide(
                         color: ApplePalette.hairline(context),
@@ -167,24 +247,15 @@ class _PcSongTableState extends State<PcSongTable> {
                         width: 44,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            setState(() {
-                              if (_multiSelectMode) {
-                                _multiSelectMode = false;
-                                _selectedIds.clear();
-                              } else {
-                                _multiSelectMode = true;
-                              }
-                            });
-                          },
+                          onTap: () => _setMultiSelect(!multiActive),
                           child: Row(
                             children: [
                               Icon(
-                                _multiSelectMode
+                                multiActive
                                     ? CupertinoIcons.checkmark_square_fill
                                     : CupertinoIcons.number,
                                 size: 12.5,
-                                color: _multiSelectMode
+                                color: multiActive
                                     ? accent
                                     : ApplePalette.tertiaryLabel(context),
                               ),
@@ -193,7 +264,7 @@ class _PcSongTableState extends State<PcSongTable> {
                         ),
                       ),
                       Expanded(
-                        flex: 42,
+                        flex: 38,
                         child: _SortableHeaderCell(
                           label: '歌曲',
                           active: _sortCol == _PcSortColumn.title,
@@ -202,7 +273,7 @@ class _PcSongTableState extends State<PcSongTable> {
                         ),
                       ),
                       Expanded(
-                        flex: 24,
+                        flex: 20,
                         child: _SortableHeaderCell(
                           label: '歌手',
                           active: _sortCol == _PcSortColumn.artist,
@@ -211,7 +282,7 @@ class _PcSongTableState extends State<PcSongTable> {
                         ),
                       ),
                       Expanded(
-                        flex: 24,
+                        flex: 20,
                         child: _SortableHeaderCell(
                           label: '专辑',
                           active: _sortCol == _PcSortColumn.album,
@@ -220,7 +291,7 @@ class _PcSongTableState extends State<PcSongTable> {
                         ),
                       ),
                       SizedBox(
-                        width: 66,
+                        width: 208,
                         child: Align(
                           alignment: Alignment.centerRight,
                           child: _SortableHeaderCell(
@@ -273,13 +344,29 @@ class _PcSongTableState extends State<PcSongTable> {
                         isPlaying: isCur && app.isPlaying,
                         isFavorite: app.isFavorite(song),
                         zebra: idx.isOdd,
-                        multiSelect: _multiSelectMode,
+                        multiSelect: multiActive,
                         selected: isSelected,
+                        showDownloadAction: app.pluginHub.hasMediaDownloader,
                         onTap: () => _handleRowTap(visible, idx, song),
                         onDoubleTap: () => app.playQueue(visible, idx),
                         onPlayTap: () => app.playQueue(visible, idx),
                         onHeartTap: () => app.toggleFavorite(song),
-                        onNextTap: () => app.addNextInQueue(song),
+                        onNextTap: () {
+                          app.addNextInQueue(song);
+                          app.showToast('已加入下一首播放');
+                        },
+                        onAddToPlaylistTap: () =>
+                            showAddToPlaylistSheet(context, song),
+                        onCommentsTap: () {
+                          if (isCur) {
+                            widget.pc.selectInspectorTab(PcInspectorTab.comments);
+                          } else {
+                            showCommentsSheet(context, song);
+                          }
+                        },
+                        onDownloadTap: () => unawaited(
+                          app.pluginHub.enqueueMediaDownload([song]),
+                        ),
                         onArtistTap: () => widget.pc.openArtist(
                           ArtistSummary(
                             authorId: song.authorId ?? '',
@@ -324,8 +411,58 @@ class _PcSongTableState extends State<PcSongTable> {
           ],
         ),
 
+        // Floating Locate Current Song Pill (Ctrl+L)
+        if (hasCurrentInList && !(multiActive && _selectedIds.isNotEmpty))
+          Positioned(
+            right: 26,
+            bottom: 102,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                key: const ValueKey('pc_locate_current_btn'),
+                onTap: _scrollToCurrentSong,
+                child: PcGlassSurface(
+                  borderRadius: 999,
+                  blurSigma: 0,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 7.5,
+                  ),
+                  backgroundColor: dark
+                      ? const Color(0xE8161B29)
+                      : const Color(0xF2FFFFFF),
+                  borderColor: accent.withValues(alpha: 0.36),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(CupertinoIcons.location_fill, size: 13, color: accent),
+                      const SizedBox(width: 6),
+                      Text(
+                        '定位当前',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: ApplePalette.label(context),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Ctrl+L',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: ApplePalette.tertiaryLabel(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
         // Floating Multi-Select Batch Action Bar
-        if (_multiSelectMode && _selectedIds.isNotEmpty)
+        if (multiActive && _selectedIds.isNotEmpty)
           Positioned(
             left: 24,
             right: 24,
@@ -403,10 +540,7 @@ class _PcSongTableState extends State<PcSongTable> {
                       height: 30,
                       horizontalPadding: 10,
                       fontSize: 12,
-                      onTap: () => setState(() {
-                        _multiSelectMode = false;
-                        _selectedIds.clear();
-                      }),
+                      onTap: () => _setMultiSelect(false),
                     ),
                   ],
                 ),
@@ -492,11 +626,15 @@ class _PcSongRow extends StatefulWidget {
     required this.zebra,
     required this.multiSelect,
     required this.selected,
+    required this.showDownloadAction,
     required this.onTap,
     required this.onDoubleTap,
     required this.onPlayTap,
     required this.onHeartTap,
     required this.onNextTap,
+    required this.onAddToPlaylistTap,
+    required this.onCommentsTap,
+    required this.onDownloadTap,
     required this.onArtistTap,
     required this.onAlbumTap,
     required this.onContextMenu,
@@ -510,11 +648,15 @@ class _PcSongRow extends StatefulWidget {
   final bool zebra;
   final bool multiSelect;
   final bool selected;
+  final bool showDownloadAction;
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
   final VoidCallback onPlayTap;
   final VoidCallback onHeartTap;
   final VoidCallback onNextTap;
+  final VoidCallback onAddToPlaylistTap;
+  final VoidCallback onCommentsTap;
+  final VoidCallback onDownloadTap;
   final VoidCallback onArtistTap;
   final VoidCallback? onAlbumTap;
   final ValueChanged<Offset> onContextMenu;
@@ -535,9 +677,9 @@ class _PcSongRowState extends State<_PcSongRow> {
         : (widget.isCurrent
             ? accent.withValues(alpha: dark ? 0.14 : 0.10)
             : (_hovered
-                ? (dark ? const Color(0x16FFFFFF) : const Color(0x0D0B0D14))
+                ? (dark ? const Color(0x14FFFFFF) : const Color(0x0B0B0D14))
                 : (widget.zebra
-                    ? (dark ? const Color(0x06FFFFFF) : const Color(0x040B0D14))
+                    ? (dark ? const Color(0x05FFFFFF) : const Color(0x030B0D14))
                     : const Color(0x00000000))));
 
     final durSec = widget.song.durationSec;
@@ -604,15 +746,15 @@ class _PcSongRowState extends State<_PcSongRow> {
                 ),
               ),
 
-              // Column 2: Cover + Title + Lossless Quality Badge + Hover Actions
+              // Column 2: Clean Cover + Title + Lossless Badge (NEVER crowded by hover buttons!)
               Expanded(
-                flex: 42,
+                flex: 38,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 12),
+                  padding: const EdgeInsets.only(right: 14),
                   child: Row(
                     children: [
                       MeluneArtwork(url: widget.song.coverUrl, size: 38, radius: 8),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 11),
                       Expanded(
                         child: Row(
                           children: [
@@ -640,36 +782,6 @@ class _PcSongRowState extends State<_PcSongRow> {
                           ],
                         ),
                       ),
-                      if (_hovered) ...[
-                        const SizedBox(width: 4),
-                        _HoverIconBtn(
-                          icon: widget.isFavorite
-                              ? CupertinoIcons.heart_fill
-                              : CupertinoIcons.heart,
-                          color: widget.isFavorite
-                              ? const Color(0xFFFF375F)
-                              : ApplePalette.secondaryLabel(context),
-                          onTap: widget.onHeartTap,
-                        ),
-                        _HoverIconBtn(
-                          icon: CupertinoIcons.text_insert,
-                          color: ApplePalette.secondaryLabel(context),
-                          onTap: widget.onNextTap,
-                        ),
-                        Builder(
-                          builder: (btnCtx) => _HoverIconBtn(
-                            icon: CupertinoIcons.ellipsis,
-                            color: ApplePalette.secondaryLabel(context),
-                            onTap: () {
-                              final box = btnCtx.findRenderObject() as RenderBox?;
-                              final pos = box != null
-                                  ? box.localToGlobal(Offset(0, box.size.height))
-                                  : Offset.zero;
-                              widget.onContextMenu(pos);
-                            },
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -677,9 +789,9 @@ class _PcSongRowState extends State<_PcSongRow> {
 
               // Column 3: Artist (clickable)
               Expanded(
-                flex: 24,
+                flex: 20,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 12),
+                  padding: const EdgeInsets.only(right: 14),
                   child: GestureDetector(
                     onTap: widget.onArtistTap,
                     child: Text(
@@ -695,9 +807,9 @@ class _PcSongRowState extends State<_PcSongRow> {
                 ),
               ),
 
-              // Column 4: Album (clickable when albumId present)
+              // Column 4: Album (real album name from fixed `albuminfo`, clickable when albumId present)
               Expanded(
-                flex: 24,
+                flex: 20,
                 child: Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: GestureDetector(
@@ -708,24 +820,84 @@ class _PcSongRowState extends State<_PcSongRow> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
-                        color: ApplePalette.tertiaryLabel(context),
+                        color: widget.song.album.isNotEmpty
+                            ? ApplePalette.secondaryLabel(context)
+                            : ApplePalette.tertiaryLabel(context),
                       ),
                     ),
                   ),
                 ),
               ),
 
-              // Column 5: Duration
+              // Column 5: Right-Aligned Desktop Action Toolbar + Duration (1:1 DesktopSongTable.vue!)
               SizedBox(
-                width: 66,
-                child: Text(
-                  durStr,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: ApplePalette.tertiaryLabel(context),
-                  ),
+                width: 208,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (_hovered) ...[
+                      _HoverIconBtn(
+                        icon: widget.isFavorite
+                            ? CupertinoIcons.heart_fill
+                            : CupertinoIcons.heart,
+                        color: widget.isFavorite
+                            ? const Color(0xFFFF375F)
+                            : ApplePalette.secondaryLabel(context),
+                        onTap: widget.onHeartTap,
+                      ),
+                      _HoverIconBtn(
+                        icon: CupertinoIcons.text_insert,
+                        color: ApplePalette.secondaryLabel(context),
+                        onTap: widget.onNextTap,
+                      ),
+                      _HoverIconBtn(
+                        icon: CupertinoIcons.plus_circle,
+                        color: ApplePalette.secondaryLabel(context),
+                        onTap: widget.onAddToPlaylistTap,
+                      ),
+                      _HoverIconBtn(
+                        icon: CupertinoIcons.chat_bubble_text,
+                        color: ApplePalette.secondaryLabel(context),
+                        onTap: widget.onCommentsTap,
+                      ),
+                      if (widget.showDownloadAction)
+                        _HoverIconBtn(
+                          icon: CupertinoIcons.arrow_down_to_line,
+                          color: ApplePalette.secondaryLabel(context),
+                          onTap: widget.onDownloadTap,
+                        ),
+                      Builder(
+                        builder: (btnCtx) => _HoverIconBtn(
+                          icon: CupertinoIcons.ellipsis,
+                          color: ApplePalette.secondaryLabel(context),
+                          onTap: () {
+                            final box = btnCtx.findRenderObject() as RenderBox?;
+                            final pos = box != null
+                                ? box.localToGlobal(Offset(0, box.size.height))
+                                : Offset.zero;
+                            widget.onContextMenu(pos);
+                          },
+                        ),
+                      ),
+                    ] else if (widget.isFavorite)
+                      _HoverIconBtn(
+                        icon: CupertinoIcons.heart_fill,
+                        color: const Color(0xFFFF375F),
+                        onTap: widget.onHeartTap,
+                      ),
+                    SizedBox(
+                      width: 48,
+                      child: Text(
+                        durStr,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: ApplePalette.tertiaryLabel(context),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

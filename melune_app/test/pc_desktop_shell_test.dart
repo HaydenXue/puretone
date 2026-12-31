@@ -349,7 +349,8 @@ void main() {
     expect(find.byKey(const ValueKey('pc_titlebar')), findsOneWidget);
     expect(find.byKey(const ValueKey('pc_sidebar')), findsOneWidget);
     expect(find.byKey(const ValueKey('pc_center_canvas')), findsOneWidget);
-    expect(find.byKey(const ValueKey('pc_right_inspector')), findsOneWidget);
+    // Right inspector defaults to collapsed for wide Apple Music macOS layout & 0 idle KRC ticker
+    expect(find.byKey(const ValueKey('pc_right_inspector')), findsNothing);
     expect(find.byKey(const ValueKey('pc_player_dock')), findsOneWidget);
   });
 
@@ -372,10 +373,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 260));
 
-    // Sidebar 4 sections + dual-tab playlists + footer
+    // Sidebar collapsible groups + compact Connect + dual-tab playlists + footer
     expect(find.text('发现音乐'), findsOneWidget);
     expect(find.text('我的音乐'), findsOneWidget);
-    expect(find.text('多端互联'), findsOneWidget);
+    expect(find.text('弥音接力'), findsOneWidget);
     expect(find.text('扩展插件'), findsOneWidget);
     expect(find.text('偏好设置'), findsOneWidget);
 
@@ -410,11 +411,12 @@ void main() {
     await tester.pump();
     expect(find.textContaining('共 6 首待播'), findsOneWidget);
 
-    // Full-canvas Settings & Connect
+    // Full-canvas native macOS left-nav Settings view
     pc.goTo(PcRouteKind.settings);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
-    expect(find.text('外观质感 · 音质解码 · 歌词排版 · 系统更新'), findsOneWidget);
+    expect(find.byKey(const ValueKey('pc_settings_view')), findsOneWidget);
+    expect(find.text('窗口与快捷键'), findsOneWidget);
 
     // Immersive stage open & layered Escape dismissal
     pc.setImmersiveOpen(true);

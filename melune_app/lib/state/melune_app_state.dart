@@ -192,6 +192,15 @@ class MeluneAppState extends ChangeNotifier {
   // ==================== SWR PLAYLIST TRACK CACHE (0ms Instant Open!) ====================
   final Map<String, ({List<Song> songs, int total, int totalVer, int fetchedAtMs})> _playlistTrackCache = {};
   static const String favoriteCacheKey = '__melune_favorites__';
+  static const int playlistCacheSchemaVersion = 2;
+
+  /// Detects pre-R2 persisted playlist caches (`schemaVer < 2`) whose songs were saved
+  /// before `albuminfo.name` normalization, so upgrading users refresh albums once automatically.
+  static bool isLegacyEmptyAlbumDiskPayload(Map<dynamic, dynamic> decoded, List<Song> songs) {
+    final ver = (decoded['schemaVer'] as num?)?.toInt() ?? 1;
+    if (ver >= playlistCacheSchemaVersion) return false;
+    return songs.length >= 5 && songs.take(10).every((s) => s.album.trim().isEmpty);
+  }
 
   // ==================== OFFICIAL BLACKLIST & MASTER COVER & DOWNLOADS ====================
   List<Map<String, dynamic>> blacklistedSongs = const [];
@@ -391,6 +400,7 @@ class MeluneAppState extends ChangeNotifier {
     if (entry == null) return;
     if (cacheKey == favoriteCacheKey) {
       await AtomicFileStore.instance.writeJsonAtomic('cache/favorites.json', {
+        'schemaVer': playlistCacheSchemaVersion,
         'ts': entry.fetchedAtMs,
         'total': entry.total,
         'totalVer': entry.totalVer,
@@ -408,6 +418,7 @@ class MeluneAppState extends ChangeNotifier {
     for (final k in keys.take(8)) {
       final e = _playlistTrackCache[k]!;
       slim[k] = {
+        'schemaVer': playlistCacheSchemaVersion,
         'ts': e.fetchedAtMs,
         'total': e.total,
         'totalVer': e.totalVer,
@@ -1065,11 +1076,12 @@ class MeluneAppState extends ChangeNotifier {
             .map((m) => Song.fromJson(Map<String, dynamic>.from(m)))
             .toList();
         if (favList.isNotEmpty) {
+          final needsAlbumUpgrade = isLegacyEmptyAlbumDiskPayload(decFav, favList);
           _playlistTrackCache[favoriteCacheKey] = (
             songs: favList,
             total: (decFav['total'] as num?)?.toInt() ?? favList.length,
-            totalVer: (decFav['totalVer'] as num?)?.toInt() ?? 0,
-            fetchedAtMs: (decFav['ts'] as num?)?.toInt() ?? 0,
+            totalVer: needsAlbumUpgrade ? -1 : ((decFav['totalVer'] as num?)?.toInt() ?? 0),
+            fetchedAtMs: needsAlbumUpgrade ? 1 : ((decFav['ts'] as num?)?.toInt() ?? 0),
           );
           _rebuildFavoriteIndex(favList);
           if (migrateFav) {
@@ -1094,11 +1106,12 @@ class MeluneAppState extends ChangeNotifier {
                 .map((m) => Song.fromJson(Map<String, dynamic>.from(m)))
                 .toList();
             if (list.isNotEmpty) {
+              final needsAlbumUpgrade = isLegacyEmptyAlbumDiskPayload(v, list);
               _playlistTrackCache['$k'] = (
                 songs: list,
                 total: (v['total'] as num?)?.toInt() ?? list.length,
-                totalVer: (v['totalVer'] as num?)?.toInt() ?? 0,
-                fetchedAtMs: (v['ts'] as num?)?.toInt() ?? 0,
+                totalVer: needsAlbumUpgrade ? -1 : ((v['totalVer'] as num?)?.toInt() ?? 0),
+                fetchedAtMs: needsAlbumUpgrade ? 1 : ((v['ts'] as num?)?.toInt() ?? 0),
               );
             }
           }

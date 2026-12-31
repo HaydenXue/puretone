@@ -79,7 +79,7 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
             ),
           ),
 
-          // Centered Spacious 76px Zero-Stall Frosted Floating Dock (120fps on Windows Skia!)
+          // Centered Spacious 76px FlClash Zero-Lag Optical Glass Floating Dock (0.0ms blur overhead!)
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
             child: ConstrainedBox(
@@ -87,26 +87,26 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
               child: PcGlassSurface(
                 key: const ValueKey('pc_player_dock'),
                 borderRadius: 24,
-                blurSigma: 16,
+                blurSigma: 0,
                 backgroundColor: app.glassPreset == GlassPreset.off
-                    ? (dark ? const Color(0xF5151924) : const Color(0xFAFFFFFF))
-                    : (dark ? const Color(0x9E131826) : const Color(0xB8FFFFFF)),
+                    ? (dark ? const Color(0xFA151822) : const Color(0xFCFFFFFF))
+                    : (dark ? const Color(0xE8131724) : const Color(0xEEFFFFFF)),
                 borderColor: app.glassPreset == GlassPreset.off
-                    ? (dark ? const Color(0x3CFFFFFF) : const Color(0x280B0D14))
-                    : (dark ? const Color(0x46FFFFFF) : const Color(0x96FFFFFF)),
+                    ? (dark ? const Color(0x30FFFFFF) : const Color(0x220B0D14))
+                    : (dark ? const Color(0x36FFFFFF) : const Color(0xAAFFFFFF)),
                 shadows: [
                   BoxShadow(
                     color: (ambientOn ? accent : const Color(0xFF000000))
-                        .withValues(alpha: dark ? 0.26 : 0.12),
-                    blurRadius: 30,
+                        .withValues(alpha: dark ? 0.22 : 0.10),
+                    blurRadius: 26,
                     spreadRadius: -4,
-                    offset: const Offset(0, 12),
+                    offset: const Offset(0, 10),
                   ),
                   BoxShadow(
                     color: const Color(0xFF000000)
-                        .withValues(alpha: dark ? 0.42 : 0.11),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
+                        .withValues(alpha: dark ? 0.44 : 0.11),
+                    blurRadius: 22,
+                    offset: const Offset(0, 9),
                   ),
                 ],
                 child: SizedBox(

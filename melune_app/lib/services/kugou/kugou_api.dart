@@ -2623,10 +2623,10 @@ class KugouApi {
         path: '/v2/get_res_privilege/lite',
         method: 'POST',
         jsonBody: {
-          'appid': KugouCrypto.liteAppid,
+          'appid': KugouCrypto.stdAppid,
           'area_code': 1,
           'behavior': 'play',
-          'clientver': KugouCrypto.liteClientver,
+          'clientver': KugouCrypto.stdClientver,
           'need_hash_offset': 1,
           'relate': 1,
           'support_verify': 1,
@@ -2770,87 +2770,178 @@ class KugouApi {
     );
   }
 
-  /// Picks the exact URL matching `desiredQuality` from KuGou `/v6/priv_url` where `url[]`
-  /// aligns index-by-index with `_privUrlQualities` (`[0]=128, [1]=320, [2]=flac, [3]=high`).
-  /// NEVER blindly grabs `url[0]` (128k MP3) when 320k / FLAC / Hi-Res is requested!
-  static String pickPrivUrlForQuality(
+  /// Picks the exact URL and matching entry map for `desiredQuality` from KuGou `/v6/priv_url`.
+  /// Supports BOTH real KuGou payload shapes:
+  /// 1. Multi-entry list (`data: [{quality, info, url, fail_process}, ...]`), checking
+  ///    `fail_process: ['buy']` per-entry so a paid Hi-Res/FLAC entry never aborts playable 320k/128k;
+  /// 2. Single-entry indexed slot array (`url: [128, 320, flac, high]`), walking down from
+  ///    `desiredQuality` index without blindly picking `url[0]`.
+  static ({String url, Map<String, dynamic> entry, bool rejectedByBuy})
+      pickPrivSelectionForQuality(
     Map<String, dynamic> body,
-    AudioQuality desiredQuality,
-  ) {
-    final rawData = body['data'];
-    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
-        ? Map<String, dynamic>.from(rawData.first as Map)
-        : (rawData is Map ? Map<String, dynamic>.from(rawData) : const <String, dynamic>{});
-    final rawUrlField = firstItem['url'] ?? body['url'];
-
+    AudioQuality desiredQuality, {
+    bool allowBuy = false,
+  }) {
     bool isValidUrl(String u) =>
         u.startsWith('http://') || u.startsWith('https://');
+    bool entryHasBuy(Map<String, dynamic> m) {
+      final fp = m['fail_process'];
+      return fp is List &&
+          fp.any((x) => (x ?? '').toString().trim().toLowerCase() == 'buy');
+    }
 
+    final rawData = body['data'];
+
+    // Shape 1: Multi-entry quality list (`data: [{quality, url, ...}, ...]`)
+    if (rawData is List && rawData.length > 1) {
+      final byQ = <AudioQuality, ({String url, Map<String, dynamic> entry})>{};
+      var sawBuy = false;
+      for (final e in rawData.whereType<Map>()) {
+        final m = Map<String, dynamic>.from(e);
+        final urls = _extractUrls(m);
+        if (urls.isEmpty) continue;
+        final info = m['info'] is Map
+            ? Map<String, dynamic>.from(m['info'] as Map)
+            : const <String, dynamic>{};
+        final q = _parsePrivQualityTag(
+              (m['quality'] ?? info['quality'] ?? '').toString(),
+              ext: (m['extName'] ?? m['extname'] ?? info['extname'] ?? '')
+                  .toString(),
+              bitRate: _toInt(m['bitRate'] ?? m['bitrate'] ?? info['bitrate']) ??
+                  0,
+            ) ??
+            AudioQuality.standard;
+        if (!allowBuy && q != AudioQuality.standard && entryHasBuy(m)) {
+          sawBuy = true;
+          continue;
+        }
+        byQ.putIfAbsent(q, () => (url: urls.first, entry: m));
+      }
+      final order = <AudioQuality>[
+        desiredQuality,
+        if (desiredQuality == AudioQuality.hiRes) AudioQuality.flac,
+        if (desiredQuality == AudioQuality.hiRes ||
+            desiredQuality == AudioQuality.flac)
+          AudioQuality.high320,
+        AudioQuality.standard,
+      ];
+      for (final q in order) {
+        final hit = byQ[q];
+        if (hit != null) {
+          return (url: hit.url, entry: hit.entry, rejectedByBuy: false);
+        }
+      }
+      if (byQ.isNotEmpty) {
+        final first = byQ.values.first;
+        return (url: first.url, entry: first.entry, rejectedByBuy: false);
+      }
+      if (sawBuy) {
+        return (url: '', entry: const {}, rejectedByBuy: true);
+      }
+    }
+
+    // Shape 2: Single record (or top-level body) with indexed `url[]` slot array
+    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? Map<String, dynamic>.from(rawData.first as Map)
+        : (rawData is Map
+            ? Map<String, dynamic>.from(rawData)
+            : const <String, dynamic>{});
+    final effectiveEntry = firstItem.isNotEmpty ? firstItem : body;
+
+    if (!allowBuy &&
+        desiredQuality != AudioQuality.standard &&
+        (entryHasBuy(effectiveEntry) || hasBuyFailProcess(body))) {
+      return (url: '', entry: effectiveEntry, rejectedByBuy: true);
+    }
+
+    final rawUrlField = firstItem['url'] ?? body['url'];
     if (rawUrlField is String) {
       final clean = rawUrlField.trim();
-      return isValidUrl(clean) ? clean : '';
+      if (isValidUrl(clean)) {
+        return (url: clean, entry: effectiveEntry, rejectedByBuy: false);
+      }
     }
     if (rawUrlField is List && rawUrlField.isNotEmpty) {
       final list = rawUrlField
           .map((v) => v is String ? v.trim() : '')
           .toList(growable: false);
       if (list.length == 1) {
-        return isValidUrl(list.first) ? list.first : '';
+        return (
+          url: isValidUrl(list.first) ? list.first : '',
+          entry: effectiveEntry,
+          rejectedByBuy: false,
+        );
       }
       final desiredIdx = _privUrlQualities.indexOf(desiredQuality.apiValue);
       if (desiredIdx >= 0) {
         var idx = math.min(desiredIdx, list.length - 1);
         while (idx >= 0) {
-          if (isValidUrl(list[idx])) return list[idx];
+          if (isValidUrl(list[idx])) {
+            return (
+              url: list[idx],
+              entry: effectiveEntry,
+              rejectedByBuy: false,
+            );
+          }
           idx -= 1;
         }
       }
       for (var i = math.min(3, list.length - 1); i >= 0; i--) {
-        if (isValidUrl(list[i])) return list[i];
+        if (isValidUrl(list[i])) {
+          return (url: list[i], entry: effectiveEntry, rejectedByBuy: false);
+        }
       }
       for (final u in list) {
-        if (isValidUrl(u)) return u;
-      }
-      return '';
-    }
-
-    // Legacy multi-entry list response fallback (each entry has explicit `quality`)
-    if (rawData is List && rawData.length > 1) {
-      final byQ = <AudioQuality, String>{};
-      for (final e in rawData.whereType<Map>()) {
-        final m = Map<String, dynamic>.from(e);
-        final urls = _extractUrls(m);
-        if (urls.isEmpty) continue;
-        final info = m['info'] is Map ? Map<String, dynamic>.from(m['info'] as Map) : const <String, dynamic>{};
-        final q = _parsePrivQualityTag(
-          (m['quality'] ?? info['quality'] ?? '').toString(),
-          ext: (m['extName'] ?? info['extname'] ?? '').toString(),
-          bitRate: _toInt(m['bitRate'] ?? info['bitrate']) ?? 0,
-        );
-        if (q != null) byQ.putIfAbsent(q, () => urls.first);
-      }
-      final order = <AudioQuality>[
-        desiredQuality,
-        if (desiredQuality == AudioQuality.hiRes) AudioQuality.flac,
-        if (desiredQuality == AudioQuality.hiRes || desiredQuality == AudioQuality.flac)
-          AudioQuality.high320,
-        AudioQuality.standard,
-      ];
-      for (final q in order) {
-        if (byQ[q] != null) return byQ[q]!;
+        if (isValidUrl(u)) {
+          return (url: u, entry: effectiveEntry, rejectedByBuy: false);
+        }
       }
     }
 
     final fallback = _extractUrls(body);
-    return fallback.isNotEmpty ? fallback.first : '';
+    return (
+      url: fallback.isNotEmpty ? fallback.first : '',
+      entry: effectiveEntry,
+      rejectedByBuy: false,
+    );
   }
 
-  /// Extracts all non-empty standard quality slots (`128 / 320 / flac / high`) from `/v6/priv_url`.
+  /// Picks the exact URL matching `desiredQuality` from KuGou `/v6/priv_url`.
+  static String pickPrivUrlForQuality(
+    Map<String, dynamic> body,
+    AudioQuality desiredQuality,
+  ) {
+    return pickPrivSelectionForQuality(
+      body,
+      desiredQuality,
+      allowBuy: true,
+    ).url;
+  }
+
+  /// Extracts all non-empty standard quality slots (`128 / 320 / flac / high`) from `/v6/priv_url`
+  /// across both single-record `url[]` slot arrays and multi-entry `data[]` lists.
   static Set<AudioQuality> extractPrivUrlAvailableQualities(
     Map<String, dynamic> body,
   ) {
     final out = <AudioQuality>{};
     final rawData = body['data'];
+    if (rawData is List && rawData.length > 1) {
+      for (final e in rawData.whereType<Map>()) {
+        final m = Map<String, dynamic>.from(e);
+        if (_extractUrls(m).isEmpty) continue;
+        final info = m['info'] is Map
+            ? Map<String, dynamic>.from(m['info'] as Map)
+            : const <String, dynamic>{};
+        final q = _parsePrivQualityTag(
+          (m['quality'] ?? info['quality'] ?? '').toString(),
+          ext: (m['extName'] ?? m['extname'] ?? info['extname'] ?? '')
+              .toString(),
+          bitRate: _toInt(m['bitRate'] ?? m['bitrate'] ?? info['bitrate']) ?? 0,
+        );
+        if (q != null) out.add(q);
+      }
+      if (out.isNotEmpty) return out;
+    }
     final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
         ? Map<String, dynamic>.from(rawData.first as Map)
         : (rawData is Map ? Map<String, dynamic>.from(rawData) : const <String, dynamic>{});
@@ -3346,35 +3437,38 @@ class KugouApi {
       );
       if (res.body.isEmpty) return null;
 
-      final chosenUrl = pickPrivUrlForQuality(res.body, preferredQuality);
+      final picked = pickPrivSelectionForQuality(
+        res.body,
+        preferredQuality,
+        allowBuy: freePart || preferredQuality == AudioQuality.standard,
+      );
+      final chosenUrl = picked.url;
       if (chosenUrl.isEmpty) return null;
 
-      // Intercept paid-tier 30s previews when probing above 128k
-      if (!freePart &&
-          preferredQuality != AudioQuality.standard &&
-          hasBuyFailProcess(res.body)) {
-        return null;
-      }
-
+      final inspectBody = picked.entry.isNotEmpty ? picked.entry : res.body;
       final verified = formatVerifiedQualityTag(
-        res.body,
+        inspectBody,
         preferredQuality,
         resolvedUrl: chosenUrl,
         expectedDurationSec: song.durationSec,
       );
       final trial = freePart ||
           isTrialSnippet(
-            res.body,
+            inspectBody,
             song.durationSec,
             quality: verified.quality,
             resolvedUrl: chosenUrl,
           );
-      final rawData = res.body['data'];
-      final firstMap = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
-          ? rawData.first as Map
-          : (rawData is Map ? rawData : const {});
-      final info = firstMap['info'] is Map ? firstMap['info'] as Map : const {};
-      final durRaw = _toInt(info['duration'] ?? firstMap['timeLength'] ?? res.body['timeLength']) ?? 0;
+      final info = inspectBody['info'] is Map
+          ? inspectBody['info'] as Map
+          : const {};
+      final durRaw = _toInt(
+            info['duration'] ??
+                inspectBody['timeLength'] ??
+                inspectBody['timelength'] ??
+                res.body['timeLength'],
+          ) ??
+          0;
       final durMs = durRaw > 0 && durRaw < 10000 ? durRaw * 1000 : durRaw;
       final avail = extractPrivUrlAvailableQualities(res.body);
       avail.add(verified.quality);
@@ -3390,6 +3484,10 @@ class KugouApi {
     } catch (_) {}
     return null;
   }
+
+  /// Whether `/v5/url` requests are signed with Android params (MUST be `true`:
+  /// upstream `song_url.js` `notSign: true` was a no-op typo while `request.js` checks `!notSignature`).
+  static const bool signPlayUrlV5Requests = true;
 
   Future<ResolvedPlayStream?> _fetchPlayUrlOnce({
     required String hash,
@@ -3427,7 +3525,7 @@ class KugouApi {
         },
         extraHeaders: {'x-router': 'trackercdn.kugou.com'},
         encryptKey: true,
-        notSign: true,
+        notSign: !signPlayUrlV5Requests,
         ensureValidDfid: true,
       );
       final urls = _extractUrls(res.body);
@@ -4700,25 +4798,39 @@ class KugouApi {
     );
   }
 
+  /// Recursive URL extractor with 1:1 parity with `trackUtils.ts` (`extractUrlsFromPayload`):
+  /// traverses top-level keys, `data` (Map OR List), and nested `info` maps cleanly.
+  static List<String> extractUrlsFromBody(Map<String, dynamic> body) =>
+      _extractUrls(body);
+
   static List<String> _extractUrls(Map<String, dynamic> body) {
     final out = <String>[];
-    void collect(dynamic val) {
-      if (val is String && (val.startsWith('http://') || val.startsWith('https://'))) {
-        out.add(val);
+    final seen = <String>{};
+    void collect(dynamic val, [int depth = 0]) {
+      if (val == null || depth > 5) return;
+      if (val is String) {
+        final s = val.trim();
+        if ((s.startsWith('http://') || s.startsWith('https://')) &&
+            seen.add(s)) {
+          out.add(s);
+        }
       } else if (val is List) {
         for (final item in val) {
-          collect(item);
+          collect(item, depth + 1);
         }
+      } else if (val is Map) {
+        collect(val['url'], depth + 1);
+        collect(val['play_url'], depth + 1);
+        collect(val['playUrl'], depth + 1);
+        collect(val['backupUrl'], depth + 1);
+        collect(val['backup_url'], depth + 1);
+        collect(val['backupUrls'], depth + 1);
+        collect(val['info'], depth + 1);
+        collect(val['data'], depth + 1);
       }
     }
-    collect(body['url']);
-    collect(body['backupUrl']);
-    if (body['data'] is Map) {
-      final d = body['data'] as Map;
-      collect(d['url']);
-      collect(d['play_url']);
-      collect(d['backupUrl']);
-    }
+
+    collect(body);
     return out;
   }
 
@@ -4726,6 +4838,8 @@ class KugouApi {
     final audioInfo = raw['audio_info'] is Map ? raw['audio_info'] as Map : const {};
     final base = raw['base'] is Map ? raw['base'] as Map : const {};
     final albumInfo = raw['album_info'] is Map ? raw['album_info'] as Map : const {};
+    final albumInfoCompact = raw['albuminfo'] is Map ? raw['albuminfo'] as Map : const {};
+    final albumMap = raw['album'] is Map ? raw['album'] as Map : const {};
     final transParam = raw['trans_param'] is Map ? raw['trans_param'] as Map : const {};
 
     String pickStr(List<dynamic> vals) {
@@ -4845,6 +4959,11 @@ class KugouApi {
     if (rawArtist.isEmpty && artistRefs.isNotEmpty) {
       rawArtist = artistRefs.map((a) => a.name).join(' / ');
     }
+    String normArtistTokens(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[、，,&/／\s]+'), ' ')
+        .trim();
+
     final sepMatch = RegExp(r'\s+[-–—]\s+').firstMatch(rawName);
     if (sepMatch != null && sepMatch.start > 0) {
       final left = stripAudioExtension(rawName.substring(0, sepMatch.start));
@@ -4853,9 +4972,14 @@ class KugouApi {
         if (rawArtist.isEmpty || rawArtist == '未知歌手') {
           rawArtist = left;
           rawName = right;
-        } else if (left.toLowerCase() == rawArtist.toLowerCase() ||
-            rawArtist.toLowerCase().contains(left.toLowerCase())) {
-          rawName = right;
+        } else {
+          final normLeft = normArtistTokens(left);
+          final normArtist = normArtistTokens(rawArtist);
+          if (normLeft == normArtist ||
+              normArtist.contains(normLeft) ||
+              normLeft.contains(normArtist)) {
+            rawName = right;
+          }
         }
       }
     }
@@ -4879,6 +5003,10 @@ class KugouApi {
       raw['album_sizable_cover'],
       albumInfo['sizable_cover'],
       albumInfo['cover'],
+      albumInfoCompact['sizable_cover'],
+      albumInfoCompact['cover'],
+      albumMap['sizable_cover'],
+      albumMap['cover'],
       raw['cover'],
       raw['img'],
       raw['Image'],
@@ -4896,8 +5024,13 @@ class KugouApi {
     final albumIdRaw = pickStr([
       raw['album_id'],
       raw['AlbumID'],
+      raw['albumid'],
       albumInfo['album_id'],
       albumInfo['id'],
+      albumInfoCompact['album_id'],
+      albumInfoCompact['id'],
+      albumMap['album_id'],
+      albumMap['id'],
       base['album_id'],
     ]);
     String? authorId;
@@ -4935,9 +5068,17 @@ class KugouApi {
         pickStr([
           raw['album_name'],
           raw['AlbumName'],
+          raw['albumname'],
           albumInfo['album_name'],
           albumInfo['name'],
+          albumInfoCompact['album_name'],
+          albumInfoCompact['name'],
+          albumMap['album_name'],
+          albumMap['name'],
+          if (raw['album'] is String) raw['album'],
           base['album_name'],
+          base['albumname'],
+          raw['remark'],
         ]),
       ),
       durationSec: durationSec,

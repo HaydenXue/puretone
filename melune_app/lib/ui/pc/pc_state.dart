@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// All full in-canvas routes for MELUNE Pure PC Desktop (`MelunePcShell`).
 /// Mirrors `melune-v280-wt/src/desktop/` 1:1 — every feature opens inside the
@@ -106,17 +109,82 @@ class PcWorkspaceState extends ChangeNotifier {
   ];
   int _historyIndex = 0;
 
+  static const String _kInspectorOpenPref = 'melune_pc_inspector_open_v1';
+  static const String _kDiscoverFoldPref = 'melune_pc_sidebar_discover_fold_v1';
+  static const String _kMyMusicFoldPref = 'melune_pc_sidebar_mymusic_fold_v1';
+
   bool sidebarCollapsed = false;
-  bool inspectorOpen = true;
+  // Default collapsed for wide Apple Music macOS 2-column reading space & 0 idle KRC ticker cost
+  bool inspectorOpen = false;
   PcInspectorTab inspectorTab = PcInspectorTab.lyrics;
   bool immersiveOpen = false;
   int playlistSidebarTab = 0; // 0 = 自建歌单, 1 = 收藏歌单
   bool playlistSortAlpha = false;
+  bool discoverGroupCollapsed = false;
+  bool myMusicGroupCollapsed = false;
+
+  /// Incremented on `Ctrl+L` or Locate Current Song click so active `PcSongTable` scrolls cleanly.
+  final ValueNotifier<int> locateCurrentTrigger = ValueNotifier<int>(0);
 
   PcPopoverKind activePopover = PcPopoverKind.none;
   PcContextMenuRequest? contextMenu;
 
   double _lastViewportWidth = 1360;
+  bool _prefsHydrated = false;
+
+  Future<void> hydrateDesktopPrefs() async {
+    if (_prefsHydrated) return;
+    _prefsHydrated = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedInspector = prefs.getBool(_kInspectorOpenPref);
+      final savedDiscoverFold = prefs.getBool(_kDiscoverFoldPref);
+      final savedMyMusicFold = prefs.getBool(_kMyMusicFoldPref);
+      var changed = false;
+      if (savedInspector != null && savedInspector != inspectorOpen) {
+        inspectorOpen = savedInspector;
+        changed = true;
+      }
+      if (savedDiscoverFold != null && savedDiscoverFold != discoverGroupCollapsed) {
+        discoverGroupCollapsed = savedDiscoverFold;
+        changed = true;
+      }
+      if (savedMyMusicFold != null && savedMyMusicFold != myMusicGroupCollapsed) {
+        myMusicGroupCollapsed = savedMyMusicFold;
+        changed = true;
+      }
+      if (changed) notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _savePrefBool(String key, bool val) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(key, val);
+    } catch (_) {}
+  }
+
+  void toggleDiscoverGroup() {
+    discoverGroupCollapsed = !discoverGroupCollapsed;
+    unawaited(_savePrefBool(_kDiscoverFoldPref, discoverGroupCollapsed));
+    notifyListeners();
+  }
+
+  void toggleMyMusicGroup() {
+    myMusicGroupCollapsed = !myMusicGroupCollapsed;
+    unawaited(_savePrefBool(_kMyMusicFoldPref, myMusicGroupCollapsed));
+    notifyListeners();
+  }
+
+  void requestLocateCurrentSong() {
+    locateCurrentTrigger.value = locateCurrentTrigger.value + 1;
+  }
+
+  @override
+  void dispose() {
+    locateCurrentTrigger.dispose();
+    super.dispose();
+  }
 
   PcRouteEntry get currentRoute => _history[_historyIndex];
   PcRouteKind get currentKind => currentRoute.kind;
@@ -203,12 +271,14 @@ class PcWorkspaceState extends ChangeNotifier {
       }
     }
     activePopover = PcPopoverKind.none;
+    unawaited(_savePrefBool(_kInspectorOpenPref, inspectorOpen));
     notifyListeners();
   }
 
   void selectInspectorTab(PcInspectorTab tab) {
     inspectorTab = tab;
     inspectorOpen = true;
+    unawaited(_savePrefBool(_kInspectorOpenPref, true));
     notifyListeners();
   }
 
@@ -218,6 +288,7 @@ class PcWorkspaceState extends ChangeNotifier {
     if (open && _lastViewportWidth < 1260 && !sidebarCollapsed) {
       sidebarCollapsed = true;
     }
+    unawaited(_savePrefBool(_kInspectorOpenPref, inspectorOpen));
     notifyListeners();
   }
 

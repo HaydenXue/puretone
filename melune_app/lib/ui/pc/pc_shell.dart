@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -90,6 +89,9 @@ class _MelunePcShellState extends State<MelunePcShell>
     _lastImmersiveTarget = _pc.immersiveOpen;
     _immersiveHotMounted = _pc.immersiveOpen;
     _pc.addListener(_onPcChanged);
+    if (widget.initialState == null) {
+      unawaited(_pc.hydrateDesktopPrefs());
+    }
     _immersiveCtrl.addStatusListener(_onImmersiveStatusChanged);
     final bridge = DesktopWindowBridge.instance;
     unawaited(bridge.initialize());
@@ -260,6 +262,10 @@ class _MelunePcShellState extends State<MelunePcShell>
       _searchFocus.requestFocus();
       return KeyEventResult.handled;
     }
+    if (ctrl && key == LogicalKeyboardKey.keyL) {
+      _pc.requestLocateCurrentSong();
+      return KeyEventResult.handled;
+    }
     if (alt && key == LogicalKeyboardKey.arrowLeft) {
       _pc.goBack();
       return KeyEventResult.handled;
@@ -326,11 +332,8 @@ class _MelunePcShellState extends State<MelunePcShell>
     final bridge = DesktopWindowBridge.instance;
     final dark = ApplePalette.isDark(context);
     final accent = ApplePalette.accent(context);
-    final outerBg = dark ? const Color(0xFF07080B) : const Color(0xFFECEFF6);
-    final prismTokens = PcPrismTokens.resolve(
-      app.colorStyle,
-      reducedTransparency: app.glassPreset == GlassPreset.off,
-    );
+    final unifiedBg = dark ? const Color(0xFF0D0F16) : const Color(0xFFF4F6FA);
+    final dividerColor = dark ? const Color(0x16FFFFFF) : const Color(0x140B0D14);
     final ambientOn =
         app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
 
@@ -352,19 +355,20 @@ class _MelunePcShellState extends State<MelunePcShell>
               _pc.syncViewportWidth(constraints.maxWidth);
 
               return Surface(
-                color: outerBg,
+                color: unifiedBg,
                 child: Stack(
                   key: const ValueKey('melune_pc_shell'),
                   fit: StackFit.expand,
                   children: [
-                    // Layer 1: Full-Window Ambient Album Wash (frozen when immersive stage covers workspace!)
+                    // Single Continuous Full-Window Dynamic Ambient Flow
+                    // (ZERO height: 280 cut lines, ZERO mismatched floating box seams!)
                     Positioned.fill(
                       child: Offstage(
                         offstage: _immersiveCtrl.isCompleted,
                         child: TickerMode(
                           enabled: !_immersiveCtrl.isCompleted,
                           child: PcPrismWashLayer(
-                            surface: PcPrismWashSurface.frame,
+                            surface: PcPrismWashSurface.unifiedWindow,
                             colors: app.fluidColors,
                             style: app.colorStyle,
                             enabled: ambientOn,
@@ -373,17 +377,17 @@ class _MelunePcShellState extends State<MelunePcShell>
                       ),
                     ),
 
-                    // Main 3-Column Floating Glass Workspace (0% CPU/GPU while fullscreen stage is open!)
+                    // Seamless Apple Music macOS × 2.9 Unified Workspace (0% CPU/GPU while fullscreen stage is open!)
                     Offstage(
                       offstage: _immersiveCtrl.isCompleted,
                       child: IgnorePointer(
                         ignoring: !_immersiveCtrl.isDismissed,
                         child: TickerMode(
                           enabled: !_immersiveCtrl.isCompleted,
-                          child: RepaintBoundary(
-                            child: Column(
-                              children: [
-                                PcTitlebar(
+                          child: Column(
+                            children: [
+                              RepaintBoundary(
+                                child: PcTitlebar(
                                   pc: _pc,
                                   searchController: _searchCtrl,
                                   searchFocusNode: _searchFocus,
@@ -393,136 +397,100 @@ class _MelunePcShellState extends State<MelunePcShell>
                                     }
                                   },
                                 ),
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                                    child: Row(
-                                      children: [
-                                        // Column 1: Translucent Frosted Left Sidebar Island
-                                        PcSidebar(
-                                          pc: _pc,
-                                          onCreatePlaylistRequested: () {
-                                            _newPlaylistCtrl.clear();
-                                            setState(
-                                              () => _createPlaylistDialogOpen = true,
-                                            );
-                                          },
-                                        ),
-                                        const SizedBox(width: 10),
+                              ),
+                              Container(height: 0.75, color: dividerColor),
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    // Column 1: Seamless Full-Height Translucent Sidebar
+                                    RepaintBoundary(
+                                      child: PcSidebar(
+                                        pc: _pc,
+                                        onCreatePlaylistRequested: () {
+                                          _newPlaylistCtrl.clear();
+                                          setState(
+                                            () => _createPlaylistDialogOpen = true,
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    Container(width: 0.8, color: dividerColor),
 
-                                        // Column 2: Translucent Center Glass Island + Prism Top Wash + 76px Crystal GLSL Dock
-                                        Expanded(
-                                          child: Container(
-                                            key: const ValueKey('pc_center_canvas'),
-                                            decoration: BoxDecoration(
-                                              color: dark
-                                                  ? prismTokens.canvasBgDark
-                                                  : prismTokens.canvasBgLight,
-                                              borderRadius: BorderRadius.circular(18),
-                                              border: Border.all(
-                                                color: AppleSurfaceTokens.softBorder(context),
-                                                width: 0.9,
+                                    // Column 2: Unified Main Canvas + Zero-Lag Optical Glass Floating Dock
+                                    Expanded(
+                                      child: RepaintBoundary(
+                                        key: const ValueKey('pc_center_canvas'),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            AppleInlineGlassScope(
+                                              inline: true,
+                                              child: AnimatedSwitcher(
+                                                duration: const Duration(
+                                                  milliseconds: 140,
+                                                ),
+                                                switchInCurve: Curves.easeOutCubic,
+                                                switchOutCurve: Curves.easeIn,
+                                                child: KeyedSubtree(
+                                                  key: ValueKey(
+                                                    _pc.currentRoute.identityKey,
+                                                  ),
+                                                  child: PcCenterCanvasBody(
+                                                    pc: _pc,
+                                                  ),
+                                                ),
                                               ),
-                                              boxShadow: AppleSurfaceTokens.elevatedShadows(context),
                                             ),
-                                            clipBehavior: Clip.antiAlias,
-                                            child: Stack(
-                                              fit: StackFit.expand,
-                                              children: [
-                                                // Layer 2: Center Canvas 280px Top Dual-Radial Album Wash
-                                                Positioned(
-                                                  left: 0,
-                                                  right: 0,
-                                                  top: 0,
-                                                  height: 280,
-                                                  child: PcPrismWashLayer(
-                                                    surface: PcPrismWashSurface.canvas,
-                                                    colors: app.fluidColors,
-                                                    style: app.colorStyle,
-                                                    enabled: ambientOn,
-                                                  ),
-                                                ),
 
-                                                // Top 1px Specular Glass Rim Sheen
-                                                IgnorePointer(
-                                                  child: Align(
-                                                    alignment: Alignment.topCenter,
-                                                    child: Container(
-                                                      height: 1.0,
-                                                      decoration: BoxDecoration(
-                                                        gradient: LinearGradient(
-                                                          colors: [
-                                                            const Color(0x00FFFFFF),
-                                                            dark
-                                                                ? const Color(0x28FFFFFF)
-                                                                : const Color(0xCCFFFFFF),
-                                                            const Color(0x00FFFFFF),
-                                                          ],
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
+                                            // FlClash Zero-Lag Optical Floating Player Dock (0ms blur!)
+                                            PcPlayerDock(pc: _pc),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
 
-                                                // Snappy 145ms Pure-Fade Route Transitions (locked 60/120fps on Windows Skia!)
-                                                AppleInlineGlassScope(
-                                                  inline: true,
-                                                  child: AnimatedSwitcher(
-                                                    duration: const Duration(
-                                                      milliseconds: 145,
-                                                    ),
-                                                    switchInCurve: Curves.easeOutCubic,
-                                                    switchOutCurve: Curves.easeIn,
-                                                    child: KeyedSubtree(
-                                                      key: ValueKey(
-                                                        _pc.currentRoute.identityKey,
-                                                      ),
-                                                      child: PcCenterCanvasBody(
+                                    // Column 3: Collapsible Seamless Right Inspector (Collapsed by default!)
+                                    AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 165),
+                                      switchInCurve: Curves.easeOutCubic,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      transitionBuilder: (child, anim) =>
+                                          FadeTransition(
+                                        opacity: anim,
+                                        child: child,
+                                      ),
+                                      child: _pc.inspectorOpen
+                                          ? SizedBox(
+                                              key: const ValueKey(
+                                                'pc_inspector_slot',
+                                              ),
+                                              width: 321,
+                                              child: Row(
+                                                children: [
+                                                  Container(
+                                                    width: 0.8,
+                                                    color: dividerColor,
+                                                  ),
+                                                  Expanded(
+                                                    child: RepaintBoundary(
+                                                      child: PcRightInspector(
                                                         pc: _pc,
                                                       ),
                                                     ),
                                                   ),
-                                                ),
-
-                                                // Spacious Crystal-Clear 76px GLSL LiquidGlass Dock
-                                                PcPlayerDock(pc: _pc),
-                                              ],
+                                                ],
+                                              ),
+                                            )
+                                          : const SizedBox.shrink(
+                                              key: ValueKey(
+                                                'pc_inspector_closed',
+                                              ),
                                             ),
-                                          ),
-                                        ),
-
-                                        // Column 3: Snappy Collapsible Translucent Right 4-Tab Prism Inspector Island
-                                        AnimatedSwitcher(
-                                          duration: const Duration(milliseconds: 165),
-                                          switchInCurve: Curves.easeOutCubic,
-                                          switchOutCurve: Curves.easeInCubic,
-                                          transitionBuilder: (child, anim) =>
-                                              FadeTransition(
-                                            opacity: anim,
-                                            child: child,
-                                          ),
-                                          child: _pc.inspectorOpen
-                                              ? Padding(
-                                                  key: const ValueKey(
-                                                    'pc_inspector_slot',
-                                                  ),
-                                                  padding: const EdgeInsets.only(
-                                                    left: 10,
-                                                  ),
-                                                  child: PcRightInspector(pc: _pc),
-                                                )
-                                              : const SizedBox.shrink(
-                                                  key: ValueKey(
-                                                    'pc_inspector_closed',
-                                                  ),
-                                                ),
-                                        ),
-                                      ],
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -556,6 +524,7 @@ class _MelunePcShellState extends State<MelunePcShell>
                                   pc: _pc,
                                   initialMode: widget.initialImmersiveMode,
                                   isFullscreen: isFs,
+                                  isActive: !_immersiveCtrl.isDismissed,
                                   isTransitioning: _immersiveCtrl.isAnimating,
                                   onClose: () => _pc.setImmersiveOpen(false),
                                   onToggleFullscreen: () =>

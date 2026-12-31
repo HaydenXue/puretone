@@ -127,38 +127,22 @@ class _PcRightInspectorState extends State<PcRightInspector> {
     _syncTrackFeeds(app);
 
     final tabIndex = widget.pc.inspectorTab.index;
-    final prismTokens = PcPrismTokens.resolve(
-      app.colorStyle,
-      reducedTransparency: app.glassPreset == GlassPreset.off,
-    );
+    final reduced = app.glassPreset == GlassPreset.off;
     final ambientOn =
         app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
+    final paneTint = reduced
+        ? (dark ? const Color(0xFF10131C) : const Color(0xFFF6F7FB))
+        : (dark ? const Color(0x52080A10) : const Color(0x82FFFFFF));
 
     return Container(
       key: const ValueKey('pc_right_inspector'),
-      width: 324,
-      decoration: BoxDecoration(
-        color: dark
-            ? prismTokens.inspectorBgDark
-            : prismTokens.inspectorBgLight,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: dark ? const Color(0x28FFFFFF) : const Color(0x70FFFFFF),
-          width: 0.9,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF000000).withValues(alpha: dark ? 0.24 : 0.05),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
+      width: 320,
+      decoration: BoxDecoration(color: paneTint),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Full-Height 3-Orb Dynamic Album Prism Wash (1:1 MELUNE v2.9.1!)
+          // Subtle soft accent glow inside expanded inspector pane
           Positioned.fill(
             child: PcPrismWashLayer(
               surface: PcPrismWashSurface.inspector,
@@ -451,17 +435,14 @@ class _PcRightInspectorState extends State<PcRightInspector> {
 
               const AppleHairline(),
 
-              // 3. Persistent Zero-Flicker 4-Tab Content
+              // 3. Zero-Idle-Ticker 4-Tab Content (mounts KrcLyricsView ONLY when Lyrics tab is active!)
               Expanded(
-                child: IndexedStack(
-                  index: tabIndex,
-                  children: [
-                    _buildLyricsTab(context, app, song),
-                    _buildQueueTab(context, app),
-                    _buildCommentsTab(context, app, song),
-                    _buildSimilarTab(context, app, song),
-                  ],
-                ),
+                child: switch (widget.pc.inspectorTab) {
+                  PcInspectorTab.lyrics => _buildLyricsTab(context, app, song),
+                  PcInspectorTab.queue => _buildQueueTab(context, app),
+                  PcInspectorTab.comments => _buildCommentsTab(context, app, song),
+                  PcInspectorTab.similar => _buildSimilarTab(context, app, song),
+                },
               ),
             ],
           ),

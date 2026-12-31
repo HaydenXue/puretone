@@ -47,6 +47,7 @@ class PcImmersiveStage extends StatefulWidget {
     required this.onClose,
     required this.onToggleFullscreen,
     this.isFullscreen = false,
+    this.isActive = true,
     this.isTransitioning = false,
     this.initialMode = PcImmersiveMode.studio,
   });
@@ -55,6 +56,7 @@ class PcImmersiveStage extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onToggleFullscreen;
   final bool isFullscreen;
+  final bool isActive;
   final bool isTransitioning;
   final PcImmersiveMode initialMode;
 
@@ -78,8 +80,36 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_onTick)..start();
+    _ticker = createTicker(_onTick);
     _bumpHud();
+  }
+
+  void _syncTickerState(MeluneAppState? app) {
+    final shouldRun = widget.isActive &&
+        !widget.isTransitioning &&
+        (app?.isPlaying ?? false) &&
+        _mode == PcImmersiveMode.studio;
+    if (shouldRun) {
+      if (!_ticker.isActive) {
+        _lastTick = Duration.zero;
+        _ticker.start();
+      }
+    } else if (_ticker.isActive) {
+      _ticker.stop();
+      _lastTick = Duration.zero;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTickerState(MeluneAppScope.maybeOf(context));
+  }
+
+  @override
+  void didUpdateWidget(covariant PcImmersiveStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTickerState(MeluneAppScope.maybeOf(context));
   }
 
   void _onTick(Duration elapsed) {
@@ -88,8 +118,15 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
         : ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.004, 0.05);
     _lastTick = elapsed;
     final app = MeluneAppScope.maybeOf(context);
-    if (app != null && app.isPlaying && _mode == PcImmersiveMode.studio) {
+    if (widget.isActive &&
+        !widget.isTransitioning &&
+        app != null &&
+        app.isPlaying &&
+        _mode == PcImmersiveMode.studio) {
       _animClock.value += dt;
+    } else if (_ticker.isActive) {
+      _ticker.stop();
+      _lastTick = Duration.zero;
     }
   }
 

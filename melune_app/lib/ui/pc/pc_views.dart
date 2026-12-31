@@ -7,13 +7,13 @@ import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_connect_view.dart';
+import 'package:melune_v3/ui/pc/pc_plugins_view.dart';
+import 'package:melune_v3/ui/pc/pc_replay_view.dart';
+import 'package:melune_v3/ui/pc/pc_settings_view.dart';
 import 'package:melune_v3/ui/pc/pc_song_table.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/account_settings_sheet.dart';
-import 'package:melune_v3/ui/sheets/melune_connect_sheet.dart';
-import 'package:melune_v3/ui/sheets/plugin_hub_tab.dart';
-import 'package:melune_v3/ui/sheets/profile_stats_tab.dart';
-import 'package:melune_v3/ui/sheets/settings_panel_tab.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -39,11 +39,7 @@ class PcCenterCanvasBody extends StatelessWidget {
         PcRouteKind.local => PcLocalMusicView(pc: pc),
         PcRouteKind.cloud => PcCloudView(pc: pc),
         PcRouteKind.recent => PcRecentView(pc: pc),
-        PcRouteKind.replay => const _PcFramedWorkbench(
-            title: 'Replay · 听歌档案',
-            subtitle: '按秒记录的端侧听歌统计与年度热敏小票',
-            child: ProfileStatsTab(),
-          ),
+        PcRouteKind.replay => PcReplayView(pc: pc),
         PcRouteKind.playlist => PcPlaylistView(
             pc: pc,
             playlist: route.playlist,
@@ -53,82 +49,13 @@ class PcCenterCanvasBody extends StatelessWidget {
         PcRouteKind.album => PcAlbumView(pc: pc, album: route.album!),
         PcRouteKind.artist => PcArtistView(pc: pc, artist: route.artist!),
         PcRouteKind.search => PcSearchView(pc: pc, query: route.searchQuery ?? ''),
-        PcRouteKind.connect => const _PcFramedWorkbench(
-            title: '弥音接力 2.0',
-            subtitle: '局域网扫码互控 · 电脑无损 NAS 串流 · WebDAV 云同步',
-            child: MeluneConnectWorkbench(),
-          ),
-        PcRouteKind.plugins => const _PcFramedWorkbench(
-            title: '扩展插件中心',
-            subtitle: 'melune-ext/v1 安全沙盒扩展管理与官方商店',
-            child: PluginHubTab(),
-          ),
-        PcRouteKind.settings => _PcFramedWorkbench(
-            title: '偏好设置',
-            subtitle: '外观质感 · 音质解码 · 歌词排版 · 系统更新',
-            child: SettingsPanelTab(
-              onSwitchToPlugins: () => pc.goTo(PcRouteKind.plugins),
-            ),
+        PcRouteKind.connect => PcConnectView(pc: pc),
+        PcRouteKind.plugins => PcPluginsView(pc: pc),
+        PcRouteKind.settings => PcSettingsView(
+            pc: pc,
+            initialCategory: route.settingsCategory,
           ),
       },
-    );
-  }
-}
-
-class _PcFramedWorkbench extends StatelessWidget {
-  const _PcFramedWorkbench({
-    required this.title,
-    required this.subtitle,
-    required this.child,
-  });
-
-  final String title;
-  final String subtitle;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(26, 20, 26, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                  color: ApplePalette.label(context),
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: ApplePalette.secondaryLabel(context),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const AppleHairline(),
-        Expanded(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1480),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 92),
-                child: child,
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -880,6 +807,7 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
   String _filter = '';
   bool _loading = false;
   bool _initialized = false;
+  bool _multiSelectMode = false;
   List<Song> _rawSongs = const [];
 
   String _cacheKey(PlaylistSummary pl) =>
@@ -1001,6 +929,12 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
       songs: songs,
       pc: widget.pc,
       filterQuery: _filter,
+      externalMultiSelect: _multiSelectMode,
+      onMultiSelectChanged: (v) {
+        if (mounted && _multiSelectMode != v) {
+          setState(() => _multiSelectMode = v);
+        }
+      },
       emptyTitle: _loading ? '正在同步曲目…' : '歌单暂无歌曲',
       onRemoveSong: pl != null && !pl.isCollected && pl.listId != null
           ? (song) => unawaited(
@@ -1066,6 +1000,15 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
                 app.setPlaylistSortMode(sortKey, next);
                 setState(() {});
               },
+            ),
+            AppleGlassPillButton(
+              icon: CupertinoIcons.checkmark_square,
+              label: _multiSelectMode ? '完成批量' : '批量管理',
+              accentFill: _multiSelectMode,
+              height: 36,
+              horizontalPadding: 13,
+              fontSize: 12.5,
+              onTap: () => setState(() => _multiSelectMode = !_multiSelectMode),
             ),
             AppleGlassPillButton(
               icon: CupertinoIcons.refresh,
@@ -1693,111 +1636,117 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
   Widget build(BuildContext context) {
     final accent = ApplePalette.accent(context);
     final dark = ApplePalette.isDark(context);
-    return Stack(
-      children: [
-        if (widget.coverUrl.isNotEmpty)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      accent.withValues(alpha: dark ? 0.20 : 0.12),
-                      accent.withValues(alpha: dark ? 0.06 : 0.03),
-                      const Color(0x00000000),
-                    ],
-                  ),
+    final hasFilter = widget.filterController.text.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              borderRadius:
+                  BorderRadius.circular(widget.circularCover ? 96 : 16),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF000000)
+                      .withValues(alpha: dark ? 0.42 : 0.16),
+                  blurRadius: 28,
+                  offset: const Offset(0, 12),
                 ),
-              ),
+              ],
+            ),
+            child: MeluneArtwork(
+              url: widget.coverUrl,
+              size: 192,
+              radius: 16,
+              circular: widget.circularCover,
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(26, 22, 26, 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  borderRadius:
-                      BorderRadius.circular(widget.circularCover ? 80 : 18),
-                  boxShadow: AppleSurfaceTokens.elevatedShadows(context),
-                ),
-                child: MeluneArtwork(
-                  url: widget.coverUrl,
-                  size: 152,
-                  radius: 18,
-                  circular: widget.circularCover,
-                ),
-              ),
-          const SizedBox(width: 22),
+          const SizedBox(width: 26),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 Text(
                   widget.badge,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: 1.0,
+                    letterSpacing: 1.1,
                     color: accent,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Text(
                   widget.title,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 28,
+                    fontSize: 32,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: -0.6,
+                    height: 1.12,
+                    letterSpacing: -0.8,
                     color: ApplePalette.label(context),
                   ),
                 ),
-                const SizedBox(height: 5),
+                const SizedBox(height: 8),
                 Text(
                   widget.subtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13,
                     color: ApplePalette.secondaryLabel(context),
                   ),
                 ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                const SizedBox(height: 18),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    AppleGlassPillButton(
-                      icon: CupertinoIcons.play_fill,
-                      label: '播放全部',
-                      accentFill: true,
-                      height: 36,
-                      horizontalPadding: 16,
-                      fontSize: 12.5,
-                      onTap: widget.onPlayAll,
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          AppleGlassPillButton(
+                            icon: CupertinoIcons.play_fill,
+                            label: '播放全部',
+                            accentFill: true,
+                            height: 36,
+                            horizontalPadding: 18,
+                            fontSize: 13,
+                            onTap: widget.onPlayAll,
+                          ),
+                          AppleGlassPillButton(
+                            icon: CupertinoIcons.shuffle,
+                            label: '随机播放',
+                            height: 36,
+                            horizontalPadding: 14,
+                            fontSize: 12.5,
+                            onTap: widget.onShuffle,
+                          ),
+                          for (final act in widget.extraActions) act,
+                        ],
+                      ),
                     ),
-                    AppleGlassPillButton(
-                      icon: CupertinoIcons.shuffle,
-                      label: '随机播放',
-                      height: 36,
-                      horizontalPadding: 14,
-                      fontSize: 12.5,
-                      onTap: widget.onShuffle,
-                    ),
-                    for (final act in widget.extraActions) act,
+                    const SizedBox(width: 12),
                     Container(
-                      width: 184,
+                      width: 214,
                       height: 34,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
                       decoration: BoxDecoration(
-                        color: ApplePalette.subtleFill(context),
+                        color: dark
+                            ? const Color(0x16FFFFFF)
+                            : const Color(0x100B0D14),
                         borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _filterFocus.hasFocus
+                              ? accent.withValues(alpha: 0.55)
+                              : ApplePalette.hairline(context),
+                          width: 0.8,
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -1806,15 +1755,15 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
                             size: 13.5,
                             color: ApplePalette.tertiaryLabel(context),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 7),
                           Expanded(
                             child: Stack(
                               alignment: Alignment.centerLeft,
                               children: [
-                                if (widget.filterController.text.isEmpty)
+                                if (!hasFilter)
                                   IgnorePointer(
                                     child: Text(
-                                      '筛选列表曲目…',
+                                      '筛选歌单曲目…',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: ApplePalette.tertiaryLabel(context),
@@ -1830,11 +1779,30 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
                                   ),
                                   cursorColor: accent,
                                   backgroundCursorColor: const Color(0x00000000),
-                                  onChanged: widget.onFilterChanged,
+                                  onChanged: (v) {
+                                    setState(() {});
+                                    widget.onFilterChanged(v);
+                                  },
                                 ),
                               ],
                             ),
                           ),
+                          if (hasFilter)
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () {
+                                  widget.filterController.clear();
+                                  setState(() {});
+                                  widget.onFilterChanged('');
+                                },
+                                child: Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 13.5,
+                                  color: ApplePalette.tertiaryLabel(context),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -1845,8 +1813,6 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
           ),
         ],
       ),
-    ),
-      ],
     );
   }
 }

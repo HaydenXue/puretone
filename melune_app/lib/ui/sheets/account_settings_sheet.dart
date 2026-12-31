@@ -11,6 +11,8 @@ import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_login_dialog.dart';
+import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/sheets/plugin_hub_tab.dart';
 import 'package:melune_v3/ui/sheets/profile_stats_tab.dart';
 import 'package:melune_v3/ui/sheets/settings_panel_tab.dart';
@@ -31,8 +33,16 @@ Future<void> showAccountSettingsSheet(BuildContext context, {int initialTab = 0}
   );
 }
 
-/// Opens the Unified Single-Surface 4-Mode KuGou Login Sheet (`微信 / 验证码 / 密码 / 扫码`).
+/// Opens the Unified Single-Surface 4-Mode KuGou Login experience.
+/// Automatically routes to the Centered Desktop Frosted QR Modal (`showPcLoginDialog`)
+/// on Windows / macOS / Linux PC (zero mobile sheets or "只有一台手机？" copy on PC!).
 Future<void> showLoginSheet(BuildContext context) {
+  final inPcShell = context.findAncestorWidgetOfExactType<MelunePcShell>() != null;
+  final isWideDesktop =
+      MeluneEditionConfig.isDesktopOs && MediaQuery.sizeOf(context).width >= 680;
+  if (inPcShell || isWideDesktop) {
+    return showPcLoginDialog(context);
+  }
   final app = MeluneAppScope.of(context);
   return showSheet<void>(
     context: context,
